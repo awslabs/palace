@@ -1482,7 +1482,9 @@ EigenSolver::Solve(const std::vector<std::unique_ptr<Mesh>> &mesh) const
       }
     }
   }
-  const bool stage_eigenvectors = post_op.WillWriteFields();
+  // PROTOTYPE (class one): the same staging when the new route serves, so that its
+  // serving runs after the eigensolver and the operators are released.
+  const bool stage_eigenvectors = post_op.WillWriteFields() || static_cast<bool>(v2_route);
   // Field output can construct large libCEED visualization operators. Only in that case,
   // stage the converged eigenvectors in host memory so the eigensolver and matrices can
   // release their device allocations before postprocessing.

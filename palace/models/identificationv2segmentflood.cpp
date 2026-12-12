@@ -184,7 +184,8 @@ std::vector<FloodSeed> LocateFloodSeeds(mfem::ParMesh &mesh, std::span<const dou
       xyz(static_cast<int>(d * n + i)) = points[3 * i + d];
     }
   }
-  DistributedPointLocator locator(mesh, 3);
+  // the candidates by cell, the cell's length taken from the mesh
+  DistributedPointLocator locator(mesh, 3, 0, kLocatorReceiveBarBytes, 0.0);
   const auto found = locator.Locate(xyz, nullptr, false);
   for (std::size_t i = 0; i < n; i++)
   {

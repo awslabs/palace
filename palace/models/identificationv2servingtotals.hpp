@@ -7,6 +7,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <map>
 #include <span>
 #include <string>
 #include <vector>
@@ -38,6 +39,34 @@ bool RecordServed(const OwnerRecord &record);
 // that is none of these: std::logic_error.
 std::string CellClassWord(std::int32_t label, const CellClassTable &table,
                           const ServingPlan &plan, std::span<const ServedRecord> records);
+
+// THE LEDGER READ BOX BY BOX (N1b; the root's totals and rows): each box's sums flat in
+// key order (CellLedger::BoxSums), taken at the first question about the box; Energy,
+// Area and Labels answer what the ledger's own answer (the same accumulators' values, 0.0
+// for an absent key, the labels in increasing order) from the box's list with a finger at
+// the last label asked: the totals and the rows ask a box's labels in increasing order,
+// so the next answer is at or just after it; any other order is found by a binary
+// search. It references the ledger, which must not change while the view lives.
+class LedgerBoxView
+{
+public:
+  explicit LedgerBoxView(const owners::CellLedger &ledger) : ledger(ledger) {}
+  double Area(std::int32_t box, std::int32_t label) const { return Energy(box, label, -1); }
+  double Energy(std::int32_t box, std::int32_t label, std::int32_t channel) const;
+  std::vector<std::int32_t> Labels(std::int32_t box) const;
+
+private:
+  struct Box
+  {
+    std::vector<owners::CellLedger::BoxSum> sums;
+    std::size_t finger = 0;  // the first entry of the last label asked (or its place)
+  };
+  Box &At(std::int32_t box) const;
+  const owners::CellLedger &ledger;
+  mutable std::map<std::int32_t, Box> boxes;
+  mutable Box *last = nullptr;
+  mutable std::int32_t last_box = 0;
+};
 
 // THE TOTALS OF FIELD PART f (contract 3.5; WR-R2 Q4 (A); WR-R9 Q12 (A): EXACT over the
 // UNBOXED target entries of each Type): theta_T(label) = SUM over those entries e of Type T
@@ -157,6 +186,24 @@ V2Rows V2RowsOf(std::size_t f, const owners::CellLedger &ledger,
 // share of a corrected energy; the boxed rows evaluated and their largest line's residual
 // over its bar; the entries NOT-EVALUATED), printed by the run on the root.
 std::string V2RowsLine(const V2Rows &rows, std::size_t f);
+
+// PROTOTYPE ONLY (form V3, placing by energy; identificationv2servingplacing.hpp). THE
+// KEY'S SUMS of one field's ledger whose labels >= 0 are the plan's placements (label i:
+// placement i's one raw record: its owner's WHOLE REGION): thin[i * kServedTypes + T] =
+// theta_T(i) and the returned N_T = the sum of theta_T over every label but OUTSIDE, both
+// over the Type's unboxed entries exactly as V2TotalsOf forms them. No word is asked of a
+// label; a label >= `placements`: std::logic_error.
+std::array<double, kServedTypes>
+PlacingKeySums(const owners::CellLedger &ledger,
+               std::span<const owners::TargetEntry> entries, std::size_t placements,
+               std::vector<double> &thin);
+// WHAT EACH RECORD ADDS TO THE CORRECTED TOTAL of part f a Type: served - thin where
+// V2TotalsOf counts it (a served record at f holding a target region), else 0. After
+// V2TotalsOf (the records' thin).
+std::vector<std::array<double, kServedTypes>>
+RecordGains(std::size_t f, const owners::CellLedger &ledger,
+            std::span<const owners::TargetEntry> entries,
+            std::span<const ServedRecord> records);
 
 }  // namespace palace::identv2
 

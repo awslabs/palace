@@ -346,15 +346,20 @@ std::vector<std::int64_t> FirstCandidateRows(const StoreIndex &index,
 // each of its names and of each parent its names' entry.json give in box_of (read on the
 // rank), in the index's order; the key refusals of those rows' keys. HoldEntries,
 // ServeCandidates and ServeStoredModels read a build of those names from it exactly as
-// from the whole index. Collective.
+// from the whole index. Collective. `read_seconds` (log only): this rank's seconds in its
+// entries' reads, before the first collective.
 StoreIndex IndexRowsOfNames(const StoreIndex &index, const fs::path &store,
-                            const std::vector<std::string> &names, MPI_Comm comm);
+                            const std::vector<std::string> &names, MPI_Comm comm,
+                            double *read_seconds = nullptr);
 
 // Each placement's work (gap of wording W4 of lane p7-4d): the stored triangle count (the
-// rows of T) of its first candidate whose index row is BUILT, read on the root from T's NPY
-// header and broadcast; 0 where none is, or its archive gives no T (it goes to the fallback
-// when read). The index holds no count (a gap of the page): the root reads each such
-// archive once. A property of the list and the store, never of a rank's reads. Collective.
+// rows of T) of its first candidate whose index row is BUILT, read from T's NPY header and
+// broadcast; 0 where none is, or its archive gives no T (it goes to the fallback when
+// read). The index holds no count (a gap of the page): each such archive is read once, the
+// distinct builds dealt over the communicator's ranks (build i by rank i mod its size; a
+// count is the header's integer whichever rank reads it). A property of the list and the
+// store, never of a rank's reads. Collective: `placements` the root's, one entry a
+// placement on every rank.
 std::vector<std::int64_t> PlacementWork(const fs::path &store, const StoreIndex &index,
                                         const std::vector<Placement> &placements,
                                         MPI_Comm comm);

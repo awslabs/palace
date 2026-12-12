@@ -200,8 +200,16 @@ std::string TimedServingPlanLine(const ServingRoute &route);
 // The memory over the ranks (WR-R41 (4); collective): 'over the ranks: current X GB at
 // most, X GB in all; high water X GB at most, X GB in all' (the high water: each rank's
 // getrusage maximum RSS, which the kernel may update after the current RSS; the sum is not
-// a simultaneous peak).
+// a simultaneous peak); then, log only, the heap's own two numbers the same way: '; the
+// heap in use X GB at most, X GB in all; the heap free X GB at most, X GB in all'
+// (ServingHeapBytes: a stage line's resident growth is the allocator's state as much as a
+// list's bytes; the bytes in use are the lists').
 std::string ServingMemoryWords(MPI_Comm comm);
+// THE HEAP'S OWN TWO NUMBERS of this rank (log only): the bytes in use (glibc's mallinfo2:
+// the arenas' allocated bytes and the mapped blocks') and the arenas' free bytes (resident
+// or given back to the system: the allocator does not say which); {0, 0} where the C
+// library does not count them.
+std::array<double, 2> ServingHeapBytes();
 // A serving stage's line (WR-R25 (A); collective: WR-R41 (4)): on the root,
 // 'Identification v2 serving, stage times: <what> X s; the root's high water X GB; <the
 // memory over the ranks>', X the seconds since `started`.

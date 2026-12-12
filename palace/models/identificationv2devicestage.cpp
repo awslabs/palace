@@ -13,6 +13,7 @@
 #include <numeric>
 #include <tuple>
 #include <fmt/format.h>
+#include "models/identificationv2readingpack.hpp"
 #include "models/identificationv2sha256.hpp"
 #include "models/identificationv2statementconstants.hpp"
 #include "models/surfaceresponseidentification.hpp"
@@ -255,6 +256,20 @@ void ReadStationCurvature(StationList &S, const std::vector<KeptPolyline> &kept,
   {
     at[static_cast<std::size_t>(S.chain[i])].push_back(i);
   }
+  // A chain's reading placed at its stations (code, kR of Read, in the stations' order).
+  const auto place = [&](std::size_t ch, const PointReading &r)
+  {
+    const double side = in.statement->chains[ch].reading.metal_left ? 1.0 : -1.0;
+    for (std::size_t k = 0; k < at[ch].size(); k++)
+    {
+      const std::size_t i = at[ch][k];
+      S.kR[i] =
+          (r.code[k] == 0) ? r.kR[k] * side : std::numeric_limits<double>::quiet_NaN();
+      S.kap[i] = S.kR[i] / in.R;
+    }
+  };
+  std::vector<std::size_t> chains_read;  // with the root's spread: the chains of `items`
+  std::vector<std::string> items;
   for (std::size_t ch = 0; ch < at.size(); ch++)
   {
     if (at[ch].empty())
@@ -268,14 +283,31 @@ void ReadStationCurvature(StationList &S, const std::vector<KeptPolyline> &kept,
     {
       q.push_back(ReadingOfKept(kept[ch], res.kept_s, T, S.s[i]));
     }
-    const PointReading r = Read(guard, res.reading, q);
-    const double side = res.reading.metal_left ? 1.0 : -1.0;
-    for (std::size_t k = 0; k < at[ch].size(); k++)
+    if (in.spread)
     {
-      const std::size_t i = at[ch][k];
-      S.kR[i] =
-          (r.code[k] == 0) ? r.kR[k] * side : std::numeric_limits<double>::quiet_NaN();
-      S.kap[i] = S.kR[i] / in.R;
+      // One item a chain (X, its reading, its stations' coordinates): read over the ranks.
+      chains_read.push_back(ch);
+      items.push_back(PackStationCurvatureItem(in.statement->X, res.reading, q));
+      continue;
+    }
+    place(ch, Read(guard, res.reading, q));
+  }
+  if (in.spread)
+  {
+    const std::vector<std::string> read =
+        in.spread->Run(SpreadKind::kStationCurvature, items);
+    for (std::size_t j = 0; j < chains_read.size(); j++)
+    {
+      SpreadReader from{read[j]};
+      PointReading r;
+      r.code = from.Vector<std::int8_t>();
+      r.kR = from.Vector<double>();
+      if (r.code.size() != at[chains_read[j]].size() || r.kR.size() != r.code.size())
+      {
+        throw std::runtime_error(
+            "identification v2 device stage: a chain's station readings came back short");
+      }
+      place(chains_read[j], r);
     }
   }
 }
@@ -399,7 +431,8 @@ void RunDeviceRest(const DeviceStageInput &in, DeviceStageResult &out, DeviceFro
   // contents and flags the taper neighbours once, on its own claims (package S-B).
   const S2Params p{R, D, tau_id, std::sqrt(kGammaMaxSquared), r_o, tau, kADriveR * R};
   const S2Sources src = BuildS2Sources(out.build, out.images);
-  out.test = RunSectionTest(w, pieces, out.kept, n_metal, runs, src, out.build.items, p);
+  out.test = RunSectionTest(w, pieces, out.kept, n_metal, runs, src, out.build.items, p,
+                            in.spread);
   Lap(front, out, "section test");
   out.claims = ClaimSetOf(out.test);
   FillClaimReadings(out.claims, out.kept, in);
@@ -742,7 +775,7 @@ std::string DeviceStageOnRoot(const IoData &iodata, const EdgeStageResult &stage
                               DeviceStageResult &r,
                               std::map<std::string, std::string> &files,
                               std::map<std::string, std::string> &station_files,
-                              std::string &lines)
+                              std::string &lines, const RootSpread *spread)
 {
   return StageStopText(
       "the device stage (package P3b)",
@@ -753,9 +786,10 @@ std::string DeviceStageOnRoot(const IoData &iodata, const EdgeStageResult &stage
             stage.R * k,      kStationTR, kStationAR, MeshFileSha256(iodata.model.mesh),
             NpyDigest(files), 0,          k};
         facts.unit_m = iodata.units.Dimensionalize<Units::ValueType::LENGTH>(1.0) / k;
-        const DeviceStageInput in =
+        DeviceStageInput in =
             DeviceStageInputOf(iodata, stage.classification, chains, statement,
                                stage.gathered, extent_um, stage.R, stage.X);
+        in.spread = spread;
         RunDeviceStage(in, r);
         facts.n_conductors = r.metal.conductors.n_conductors;
         facts.check_findings = r.check.findings;

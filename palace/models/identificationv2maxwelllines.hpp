@@ -95,6 +95,26 @@ std::vector<LinePiece> GatherLinePieces(std::span<const LinePiece> pieces,
                                         std::span<const double> values, int width,
                                         MPI_Comm comm, std::vector<double> &out);
 
+// THE SAME, READ IN PLACE (a memory form; the same pieces in the same order with the same
+// values): the sender writes each record once, straight into its send buffer (its
+// `values` are released before the exchange: they are taken by value), and the owner
+// keeps the received records as they came: piece k's `width` values start at
+// records[at[k]]. A value then exists once on its sender and once on its owner while the
+// exchange runs, and once after it (the two forms above copy the values out). A rank
+// whose records exceed one exchange's count (2^31 - 1 doubles) is a defect told on every
+// rank.
+struct GatheredLinePieces
+{
+  std::vector<LinePiece> pieces;  // ordered by (triangle, segment, t0, t1, holder)
+  std::vector<double> records;    // as received: 7 + width doubles a piece
+  std::vector<std::size_t> at;    // pieces[k]'s values: records[at[k]] on
+  int width = 0;
+  const double *Values(std::size_t k) const { return records.data() + at[k]; }
+};
+GatheredLinePieces GatherLinePiecesInPlace(std::span<const LinePiece> pieces,
+                                           std::vector<double> values, int width,
+                                           MPI_Comm comm);
+
 // THE TILING OF ONE SEGMENT (ledger L7, contract 4): the pieces one triangle gives it,
 // sorted by (t0, t1): the length of [0, 1] they leave uncovered and the length covered
 // twice, each beyond kLineTilingTolerance (a crack's sliver, as the old route's); tiled:

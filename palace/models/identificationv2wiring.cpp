@@ -11,6 +11,7 @@
 #include <exception>
 #include <limits>
 #include <map>
+#include <numeric>
 #include <optional>
 #include <stdexcept>
 #include <fmt/format.h>
@@ -25,6 +26,7 @@
 #include "models/identificationv2serving.hpp"
 #include "models/identificationv2split.hpp"
 #include "models/identificationv2splitstage.hpp"
+#include "models/identificationv2spread.hpp"
 #include "models/identificationv2stationsmp.hpp"
 #include "models/surfaceresponselibrarycheck.hpp"
 #include "utils/communication.hpp"
@@ -394,11 +396,265 @@ HandedOwners HandedOwnersOf(const SplitStageInput &split_input,
   return h;
 }
 
+namespace
+{
+
+// THE STATIONS' SMPs OVER THE RANKS (the root's spread, kind kStationSmps). StationSmpOf
+// reads of station k its own row, its metal and wall rows, its claim's flags and its
+// sub-stretch's rates from r_off + 2 (metal rows) on, four a wall row: a block of stations
+// goes out as those rows alone (the lists sliced; a station's claim and sub-stretch
+// re-numbered to its place in the block; no list of the chip goes to a rank), and the
+// kernel calls StationSmpOf itself on them.
+
+// A section problem in the spread's packed form: every member.
+void PutSectionProblem(SpreadWriter &w, const SectionProblem &p)
+{
+  w.PutBytes(p.disc);
+  w.Put(p.R), w.Put(p.a), w.Put(p.g), w.Put(p.kappa);
+  w.Put<std::uint8_t>(p.facing ? 1 : 0);
+  w.Put(p.own_group);
+  for (std::size_t j = 0; j < 2; j++)
+  {
+    w.PutVector(p.x0[j]), w.PutVector(p.x1[j]), w.PutVector(p.kind[j]);
+    w.PutVector(p.group[j]);
+  }
+  w.PutVector(p.wall_sheet), w.PutVector(p.wall_x), w.PutVector(p.wall_depth);
+  w.PutVector(p.wall_side);
+  w.PutVector(p.image_x), w.PutVector(p.image_h), w.PutVector(p.image_parity);
+}
+
+SectionProblem GetSectionProblem(SpreadReader &in)
+{
+  SectionProblem p;
+  p.disc = std::string(in.Bytes());
+  p.R = in.Get<double>(), p.a = in.Get<double>(), p.g = in.Get<double>();
+  p.kappa = in.Get<double>();
+  p.facing = in.Get<std::uint8_t>() != 0;
+  p.own_group = in.Get<std::int32_t>();
+  for (std::size_t j = 0; j < 2; j++)
+  {
+    p.x0[j] = in.Vector<double>(), p.x1[j] = in.Vector<double>();
+    p.kind[j] = in.Vector<std::uint8_t>(), p.group[j] = in.Vector<std::int32_t>();
+  }
+  p.wall_sheet = in.Vector<std::uint8_t>(), p.wall_x = in.Vector<double>();
+  p.wall_depth = in.Vector<double>(), p.wall_side = in.Vector<std::int8_t>();
+  p.image_x = in.Vector<double>(), p.image_h = in.Vector<double>();
+  p.image_parity = in.Vector<std::int8_t>();
+  return p;
+}
+
+// The library's process as StationProcessOf reads it.
+void PutProcess(SpreadWriter &w, const LibraryProcess &p)
+{
+  w.Put(p.R), w.Put(p.R_um);
+  w.Put<std::uint8_t>(p.profile ? 1 : 0);
+  w.Put(p.profile ? *p.profile : std::array<double, 5>{});
+  w.PutBytes(p.length_unit);
+  w.Put<std::uint8_t>(p.layers ? 1 : 0);
+  w.Put(p.layers ? *p.layers : std::array<std::array<double, 2>, 3>{});
+  w.Put<std::uint8_t>(p.substrate_permittivity ? 1 : 0);
+  w.Put(p.substrate_permittivity ? *p.substrate_permittivity : 0.0);
+}
+
+LibraryProcess GetProcess(SpreadReader &in)
+{
+  LibraryProcess p;
+  p.R = in.Get<double>(), p.R_um = in.Get<double>();
+  const bool profile = in.Get<std::uint8_t>() != 0;
+  const auto numbers = in.Get<std::array<double, 5>>();
+  p.profile = profile ? std::optional(numbers) : std::nullopt;
+  p.length_unit = std::string(in.Bytes());
+  const bool layers = in.Get<std::uint8_t>() != 0;
+  const auto three = in.Get<std::array<std::array<double, 2>, 3>>();
+  p.layers = layers ? std::optional(three) : std::nullopt;
+  const bool eps = in.Get<std::uint8_t>() != 0;
+  const double value = in.Get<double>();
+  p.substrate_permittivity = eps ? std::optional(value) : std::nullopt;
+  return p;
+}
+
+// Every station's rows lie within the lists as StationSmpOf's own checks ask, and its
+// rates' four a wall row lie wholly in the rate list: the blocks' slices are then the
+// rows StationSmpOf reads, and none of its input checks can fire. Where this does not
+// hold the stations are read one by one on the root as before (the checks' own stops).
+bool StationsSliceable(const StationSmpInputs &in)
+{
+  const StationList &S = *in.stations;
+  const SubStretches &U = *in.subs;
+  const std::size_t n = S.s.size();
+  const auto rows =
+      [n](const std::vector<std::int64_t> &off, std::initializer_list<std::size_t> sizes)
+  {
+    if (off.size() < n + 1)
+    {
+      return false;
+    }
+    for (std::size_t k = 0; k < n; k++)
+    {
+      if (off[k] < 0 || off[k] > off[k + 1])
+      {
+        return false;
+      }
+    }
+    return std::all_of(sizes.begin(), sizes.end(), [&](std::size_t size)
+                       { return n == 0 || static_cast<std::uint64_t>(off[n]) <= size; });
+  };
+  const std::initializer_list<std::size_t> fields = {
+      S.claim.size(), S.flags.size(), S.s_lo.size(),     S.s_hi.size(),
+      S.kap.size(),   S.kR.size(),    S.h_facing.size(), S.sub_stretch.size(),
+      S.u.size(),     S.n_m.size(),   S.n_z.size()};
+  if (!std::all_of(fields.begin(), fields.end(),
+                   [n](std::size_t size) { return n <= size; }) ||
+      !rows(S.m_off, {S.m_sheet.size(), S.m_x_lo.size(), S.m_x_hi.size(),
+                      S.m_conductor.size(), S.m_relation.size()}) ||
+      !rows(S.w_off, {S.w_seg.size(), S.w_side.size()}))
+  {
+    return false;
+  }
+  const auto rates = static_cast<std::int64_t>(U.rate.size());
+  for (std::size_t k = 0; k < n; k++)
+  {
+    const std::int32_t j = S.sub_stretch[k];
+    if (S.claim[k] < 0 || static_cast<std::size_t>(S.claim[k]) >= in.claim_flags.size() ||
+        j < 0 || static_cast<std::size_t>(j) >= U.r_off.size() || U.r_off[j] < 0 ||
+        U.r_off[j] + 2 * (S.m_off[k + 1] - S.m_off[k]) + 4 * (S.w_off[k + 1] - S.w_off[k]) >
+            rates)
+    {
+      return false;
+    }
+  }
+  return true;
+}
+
+// Stations [k0, k1) as one block of the kernel kStationSmps (side: each one's substrate
+// side as StationsHandedOf hands it to StationSmpOf).
+std::string PackStationBlock(const StationSmpInputs &in, const LibraryProcess &process,
+                             std::size_t k0, std::size_t k1,
+                             std::span<const std::int32_t> side)
+{
+  const StationList &S = *in.stations;
+  const SubStretches &U = *in.subs;
+  const std::size_t n = k1 - k0;
+  SpreadWriter w;
+  w.Put(in.length_scale), w.Put(in.unit_m), w.Put(in.R_header);
+  PutProcess(w, process);
+  w.Put<std::uint64_t>(n);
+  w.PutRange(side.data(), n);
+  std::vector<std::uint8_t> claim_flags(n);
+  std::vector<std::int64_t> m_off(n + 1), w_off(n + 1), r_off(n);
+  std::vector<double> rate;
+  for (std::size_t i = 0; i < n; i++)
+  {
+    const std::size_t k = k0 + i;
+    claim_flags[i] = in.claim_flags[static_cast<std::size_t>(S.claim[k])];
+    m_off[i] = S.m_off[k] - S.m_off[k0], w_off[i] = S.w_off[k] - S.w_off[k0];
+    // Its rates: from its sub-stretch's first (two a metal row, unread, then four a wall
+    // row).
+    const std::int64_t r0 = U.r_off[static_cast<std::size_t>(S.sub_stretch[k])];
+    const std::int64_t r1 =
+        r0 + 2 * (S.m_off[k + 1] - S.m_off[k]) + 4 * (S.w_off[k + 1] - S.w_off[k]);
+    r_off[i] = static_cast<std::int64_t>(rate.size());
+    rate.insert(rate.end(), U.rate.begin() + r0, U.rate.begin() + r1);
+  }
+  m_off[n] = S.m_off[k1] - S.m_off[k0], w_off[n] = S.w_off[k1] - S.w_off[k0];
+  w.PutVector(claim_flags);
+  w.PutRange(S.flags.data() + k0, n), w.PutRange(S.s_lo.data() + k0, n);
+  w.PutRange(S.s_hi.data() + k0, n), w.PutRange(S.kap.data() + k0, n);
+  w.PutRange(S.kR.data() + k0, n), w.PutRange(S.h_facing.data() + k0, n);
+  w.PutRange(S.u.data() + k0, n), w.PutRange(S.n_m.data() + k0, n);
+  w.PutRange(S.n_z.data() + k0, n);
+  const auto m0 = static_cast<std::size_t>(S.m_off[k0]),
+             m = static_cast<std::size_t>(m_off[n]);
+  w.PutVector(m_off);
+  w.PutRange(S.m_sheet.data() + m0, m), w.PutRange(S.m_x_lo.data() + m0, m);
+  w.PutRange(S.m_x_hi.data() + m0, m), w.PutRange(S.m_conductor.data() + m0, m);
+  w.PutRange(S.m_relation.data() + m0, m);
+  const auto w0 = static_cast<std::size_t>(S.w_off[k0]),
+             ws = static_cast<std::size_t>(w_off[n]);
+  w.PutVector(w_off);
+  w.PutRange(S.w_seg.data() + w0, ws), w.PutRange(S.w_side.data() + w0, ws);
+  w.PutVector(r_off), w.PutVector(rate);
+  return std::move(w.out);
+}
+
+// A station's answer as the kernel packs it, read back.
+StationSmp TakeStationSmp(SpreadReader &in)
+{
+  StationSmp smp;
+  smp.cause = std::string(in.Bytes());
+  smp.weight_pm = in.Get<std::int64_t>();
+  smp.effective_side = in.Get<std::int32_t>();
+  if (smp.cause.empty())
+  {
+    smp.problem = GetSectionProblem(in);
+  }
+  return smp;
+}
+
+}  // namespace
+
+// One block of stations (PackStationBlock) to each one's cause, weight, effective side
+// and, for a member, its section problem: StationSmpOf on the block's own rows, as
+// StationsHandedOf calls it (no text; the block's one process block checked once).
+std::string StationSmpsKernel(std::string_view block)
+{
+  SpreadReader in{block};
+  StationSmpInputs smp_in;
+  smp_in.length_scale = in.Get<double>();
+  smp_in.unit_m = in.Get<double>();
+  smp_in.R_header = in.Get<double>();
+  smp_in.process = StationProcessOf(GetProcess(in));
+  const auto n = in.Get<std::uint64_t>();
+  const std::vector<std::int32_t> side = in.Vector<std::int32_t>();
+  const std::vector<std::uint8_t> claim_flags = in.Vector<std::uint8_t>();
+  StationList S;
+  SubStretches U;
+  S.flags = in.Vector<std::uint8_t>();
+  S.s_lo = in.Vector<double>(), S.s_hi = in.Vector<double>();
+  S.kap = in.Vector<double>(), S.kR = in.Vector<double>();
+  S.h_facing = in.Vector<double>();
+  S.u = in.Vector<std::array<double, 3>>(), S.n_m = in.Vector<std::array<double, 3>>();
+  S.n_z = in.Vector<std::array<double, 3>>();
+  S.m_off = in.Vector<std::int64_t>();
+  S.m_sheet = in.Vector<std::uint8_t>();
+  S.m_x_lo = in.Vector<double>(), S.m_x_hi = in.Vector<double>();
+  S.m_conductor = in.Vector<std::int32_t>();
+  S.m_relation = in.Vector<std::uint8_t>();
+  S.w_off = in.Vector<std::int64_t>();
+  S.w_seg = in.Vector<std::array<double, 4>>();
+  S.w_side = in.Vector<std::int8_t>();
+  U.r_off = in.Vector<std::int64_t>();
+  U.rate = in.Vector<double>();
+  if (side.size() != n || claim_flags.size() != n)
+  {
+    throw std::runtime_error("identification v2 wiring: a block of stations is short");
+  }
+  S.claim.resize(n), S.sub_stretch.resize(n);
+  std::iota(S.claim.begin(), S.claim.end(), 0);
+  std::iota(S.sub_stretch.begin(), S.sub_stretch.end(), 0);
+  smp_in.stations = &S, smp_in.subs = &U, smp_in.claim_flags = claim_flags;
+  bool process_checked = false;
+  SpreadWriter w;
+  for (std::size_t i = 0; i < n; i++)
+  {
+    const StationSmp smp = StationSmpOf(smp_in, i, side[i], false, &process_checked);
+    w.PutBytes(smp.cause);
+    w.Put<std::int64_t>(smp.weight_pm);
+    w.Put<std::int32_t>(smp.effective_side);
+    if (smp.cause.empty())
+    {
+      PutSectionProblem(w, smp.problem);
+    }
+  }
+  return std::move(w.out);
+}
+
 HandedStations StationsHandedOf(const DeviceStageResult &device,
                                 const SplitStageInput &split_input,
                                 const SplitStageResult &split,
                                 const PreflightStageResult &preflight,
-                                const LibraryProcess &process, const StationFacts &facts)
+                                const LibraryProcess &process, const StationFacts &facts,
+                                const RootSpread *spread)
 {
   const auto started = std::chrono::steady_clock::now();
   HandedStations h;
@@ -424,57 +680,117 @@ HandedStations StationsHandedOf(const DeviceStageResult &device,
   in.unit_m = facts.unit_m;
   in.R_header = facts.R_header;
   in.process = limited ? nlohmann::json() : StationProcessOf(process);
-  for (std::size_t k = 0; k < S.s.size(); k++)
+  bool process_checked = false;  // of in.process, unchanged over the loop
+  // A station's own layer and the side StationSmpOf is handed for it.
+  const auto layer_of = [&](std::size_t k)
+  { return split_input.chains.at(S.chain[k]).layer; };
+  const auto side_of = [&](std::int32_t l) -> int
   {
-    if (limited)
+    return (l >= 0 && static_cast<std::size_t>(l) < preflight.layer_side.size())
+               ? preflight.layer_side[l].side
+               : 0;
+  };
+  // With the root's spread (given): the stations' SMPs by rounds of blocks over the ranks
+  // (a round's packed rows stay bounded), each station's taken in its order below; else,
+  // and where the lists cannot be sliced, one by one here.
+  const bool spread_smps = spread && !limited && StationsSliceable(in);
+  constexpr std::size_t kRoundStations = std::size_t(1) << 20;
+  for (std::size_t k0 = 0; k0 < S.s.size();)
+  {
+    const std::size_t k1 =
+        spread_smps ? std::min(S.s.size(), k0 + kRoundStations) : S.s.size();
+    std::vector<std::string> replies;
+    std::vector<std::size_t> lo;  // block b of the round: stations lo[b] .. lo[b + 1] - 1
+    if (spread_smps)
     {
-      raw(std::string(mesh_unit ? kMeshUnitWord : kNoProcessWord), k);
-      continue;
+      std::vector<std::int32_t> side(k1 - k0);
+      for (std::size_t k = k0; k < k1; k++)
+      {
+        side[k - k0] = side_of(layer_of(k));
+      }
+      const std::size_t K =
+          std::min<std::size_t>(static_cast<std::size_t>(spread->Size()), k1 - k0);
+      std::vector<std::string> blocks(K);
+      lo.resize(K + 1);
+      for (std::size_t b = 0; b <= K; b++)
+      {
+        lo[b] = k0 + (k1 - k0) * b / K;
+      }
+      for (std::size_t b = 0; b < K; b++)
+      {
+        blocks[b] = PackStationBlock(
+            in, process, lo[b], lo[b + 1],
+            std::span<const std::int32_t>(side).subspan(lo[b] - k0, lo[b + 1] - lo[b]));
+      }
+      replies = spread->Run(SpreadKind::kStationSmps, blocks);
+      h.spread_blocks += static_cast<std::int64_t>(K);
     }
-    const std::int32_t l = split_input.chains.at(S.chain[k]).layer;
-    const int side = (l >= 0 && static_cast<std::size_t>(l) < preflight.layer_side.size())
-                         ? preflight.layer_side[l].side
-                         : 0;
-    StationSmp smp = StationSmpOf(in, k, side);
-    if (!smp.cause.empty())
+    std::size_t b = 0;
+    SpreadReader taken{spread_smps ? std::string_view(replies[0]) : std::string_view()};
+    for (std::size_t k = k0; k < k1; k++)
     {
-      h.open_face += (smp.cause == "STATION-CHECK" &&
-                      (device.claims.flags.at(S.claim[k]) & kClaimOpenFace))
-                         ? 1
-                         : 0;
-      raw(smp.cause, k);
-      continue;
+      if (limited)
+      {
+        raw(std::string(mesh_unit ? kMeshUnitWord : kNoProcessWord), k);
+        continue;
+      }
+      const std::int32_t l = layer_of(k);
+      const int side = side_of(l);
+      if (spread_smps && k == lo[b + 1])
+      {
+        taken = SpreadReader{replies[++b]};
+      }
+      // The SMP's text is read by nobody here (the cause, the problem, the weight and the
+      // side are); the run's one process block is checked at the first station reaching it.
+      StationSmp smp = spread_smps ? TakeStationSmp(taken)
+                                   : StationSmpOf(in, k, side, false, &process_checked);
+      if (!smp.cause.empty())
+      {
+        h.open_face += (smp.cause == "STATION-CHECK" &&
+                        (device.claims.flags.at(S.claim[k]) & kClaimOpenFace))
+                           ? 1
+                           : 0;
+        raw(smp.cause, k);
+        continue;
+      }
+      // A T1 station of a home whose owner row carries a side word: RAW by it (P6-R123).
+      const auto &home_row = split.owners.home_row;
+      const std::int64_t hr = (S.claim_kind[k] == kClaimKindT1 && S.stretch[k] >= 0 &&
+                               static_cast<std::size_t>(S.stretch[k]) < home_row.size())
+                                  ? home_row[static_cast<std::size_t>(S.stretch[k])]
+                                  : -1;
+      if (const auto side =
+              (hr >= 0)
+                  ? SideWordOf(split.owners.list.flags.at(static_cast<std::size_t>(hr)))
+                  : std::nullopt)
+      {
+        raw(std::string(NotHandedWord(*side)), k);
+        continue;
+      }
+      // A member: handed, its cell in mesh units as the station file writes it (x k).
+      LookupStations &L = h.stations;
+      L.claim_kind.push_back(S.claim_kind[k]);
+      L.stretch.push_back(S.stretch[k]);
+      L.claim.push_back(S.claim[k]);
+      L.s_lo.push_back(S.s_lo[k] * facts.length_scale);
+      L.s_hi.push_back(S.s_hi[k] * facts.length_scale);
+      h.chain.push_back(S.chain[k]);
+      h.effective_side.push_back(static_cast<std::int8_t>(smp.effective_side));
+      LookupStation st;
+      st.station = static_cast<std::int64_t>(k);
+      st.problem = std::move(smp.problem);
+      st.substrate_side = side;
+      st.sheet = fmt::format("layer {:d} z {:.17g} um", l,
+                             split_input.layer_z.at(l) * split_input.to_um);
+      st.length_pm = smp.weight_pm;
+      L.problems.push_back(std::move(st));
     }
-    // A T1 station of a home whose owner row carries a side word: RAW by it (P6-R123).
-    const auto &home_row = split.owners.home_row;
-    const std::int64_t hr = (S.claim_kind[k] == kClaimKindT1 && S.stretch[k] >= 0 &&
-                             static_cast<std::size_t>(S.stretch[k]) < home_row.size())
-                                ? home_row[static_cast<std::size_t>(S.stretch[k])]
-                                : -1;
-    if (const auto side =
-            (hr >= 0) ? SideWordOf(split.owners.list.flags.at(static_cast<std::size_t>(hr)))
-                      : std::nullopt)
+    if (spread_smps && (b + 2 != lo.size() || taken.at != taken.in.size()))
     {
-      raw(std::string(NotHandedWord(*side)), k);
-      continue;
+      throw std::runtime_error(
+          "identification v2 wiring: the stations' answers of a round were not all taken");
     }
-    // A member: handed, its cell in mesh units as the station file writes it (x k).
-    LookupStations &L = h.stations;
-    L.claim_kind.push_back(S.claim_kind[k]);
-    L.stretch.push_back(S.stretch[k]);
-    L.claim.push_back(S.claim[k]);
-    L.s_lo.push_back(S.s_lo[k] * facts.length_scale);
-    L.s_hi.push_back(S.s_hi[k] * facts.length_scale);
-    h.chain.push_back(S.chain[k]);
-    h.effective_side.push_back(static_cast<std::int8_t>(smp.effective_side));
-    LookupStation st;
-    st.station = static_cast<std::int64_t>(k);
-    st.problem = std::move(smp.problem);
-    st.substrate_side = side;
-    st.sheet = fmt::format("layer {:d} z {:.17g} um", l,
-                           split_input.layer_z.at(l) * split_input.to_um);
-    st.length_pm = smp.weight_pm;
-    L.problems.push_back(std::move(st));
+    k0 = k1;
   }
   h.seconds =
       std::chrono::duration<double>(std::chrono::steady_clock::now() - started).count();
@@ -676,13 +992,14 @@ std::string WiringLine(const HandedOwners &handed, const HandedStations &station
       "METAL-SIDE-UNDECIDED "
       "{:d}, OTHER {:d}; tier 4: {} {:d}; "
       "stations {:d}: handed {:d}, not handed (RAW) "
-      "{} (OPEN-FACE within STATION-CHECK {:d}; {:.3f} s); the lookup: {}; written: {:d} "
+      "{} (OPEN-FACE within STATION-CHECK {:d}; {:.3f} s, the SMPs in {:d} blocks over "
+      "the ranks); the lookup: {}; written: {:d} "
       "files of the hand-over's dump; nothing applied; {:.3f} s\n{}",
       handed.rows, handed.owners.size(), handed.formed, handed.trunc_cond, handed.own_count,
       handed.sheet_side, nh[0], nh[1], nh[2], nh[3], nh[4], nh[6], nh[7], nh[9], nh[10],
       nh[8], NotHandedWord(NotHanded::kContent), nh[5], stations.rows,
       stations.stations.problems.size(), raw.empty() ? "none" : raw, stations.open_face,
-      stations.seconds, handover.summary, files, seconds,
+      stations.seconds, stations.spread_blocks, handover.summary, files, seconds,
       stations.limit.empty() ? "" : stations.limit + "\n");
 }
 
@@ -698,7 +1015,8 @@ LibraryProcess Version4Process(const ResponseCorrection &request, double length_
 WiringRoot WiringRootOf(const EdgeClassification &classification, const ChainSet &chains,
                         const DeviceStageResult &device, const SplitStageInput &split_input,
                         const SplitStageResult &split, PreflightStageResult &&preflight,
-                        const LibraryProcess &process, const StationFacts &facts)
+                        const LibraryProcess &process, const StationFacts &facts,
+                        const RootSpread *spread)
 {
   WiringRoot w;
   std::vector<std::vector<Point3>> n_metal;
@@ -709,7 +1027,8 @@ WiringRoot WiringRootOf(const EdgeClassification &classification, const ChainSet
   w.chains = KeptChainsOf(device.kept, n_metal);
   w.handed = HandedOwnersOf(split_input, split, preflight, device.claims, w.chains);
   CheckLedger(w.handed, split.owners.list.tier);
-  w.stations = StationsHandedOf(device, split_input, split, preflight, process, facts);
+  w.stations =
+      StationsHandedOf(device, split_input, split, preflight, process, facts, spread);
   CheckStationLedger(w.stations);
   w.sheets = std::move(preflight.sheets);
   w.to_um = split_input.to_um;
@@ -1119,6 +1438,13 @@ WiredLookup WireLookup(MPI_Comm comm, const ResponseCorrection &request,
   // broadcast's work below: told to every rank); the stations answered over the ranks
   // (WR-R25 (A)); the root's 3D owners and runs; the hand-over's broadcast.
   const bool on_root = Mpi::Root(comm);
+  // What the stages before left freed on every rank (the owner cells' lists, the spread's
+  // blocks) is given back to the system first; the processes' memory after it (collective).
+  ReleaseFreedMemory();
+  Mpi::Print(comm,
+             "Identification v2 wiring: the freed memory given back to the system before "
+             "the store read; after it {}\n",
+             ServingMemoryWords(comm));
   std::optional<Library> library;
   std::optional<LibraryLookup> lookup;
   std::exception_ptr unread;
@@ -1218,19 +1544,30 @@ WiredLookup WireLookup(MPI_Comm comm, const ResponseCorrection &request,
   const auto spread = std::chrono::steady_clock::now();
   StationAnswers answers;
   double slowest = 0.0, seconds_3d = 0.0;
+  // The processes' memory before and after the section lookup and after the contacts'
+  // read (collective; the lines below): where the lookups' high water is set.
+  std::string memory_before, memory_sections, memory_contacts;
+  std::string released_sections, released_contacts;  // after the freed memory is given back
   if (read == 1)
   {
+    memory_before = ServingMemoryWords(comm);
     answers = SpreadStationAnswers(comm, on_root ? &*lookup : nullptr,
                                    on_root ? &problems : nullptr, &slowest);
+    memory_sections = ServingMemoryWords(comm);
+    ReleaseFreedMemory();  // an answering rank's entries and block
+    released_sections = ServingMemoryWords(comm);
   }
   if (on_root && read == 1)
   {
     const double n = std::max<double>(1.0, static_cast<double>(problems.size()));
     Mpi::Print(comm,
                "Identification v2 wiring, stage times: the section lookup {:.2f} s (the "
-               "slowest rank {:.2f} s; {:d} pairs tested, {:.1f} a station)\n",
+               "slowest rank {:.2f} s; {:d} pairs for the stations one by one, {:.1f} a "
+               "station; the {:d} distinct problems answered once each, on {:d} ranks); "
+               "before it {}; after it {}; after the freed memory is given back {}\n",
                since(spread), slowest, answers.pairs_tested,
-               static_cast<double>(answers.pairs_tested) / n);
+               static_cast<double>(answers.pairs_tested) / n, answers.distinct,
+               answers.ranks, memory_before, memory_sections, released_sections);
   }
   // The candidates' contacts over the ranks (WR-R41 (3)).
   std::vector<std::pair<std::string, std::string>> offered =
@@ -1241,16 +1578,41 @@ WiredLookup WireLookup(MPI_Comm comm, const ResponseCorrection &request,
   if (read == 1)
   {
     spread_contacts = SpreadSheetContacts(comm, v4.store, offered, contact_blocks);
+    memory_contacts = ServingMemoryWords(comm);
+    ReleaseFreedMemory();  // the archives a rank read
+    released_contacts = ServingMemoryWords(comm);
   }
   const double contacts_seconds = since(contacts_started);
+  if (on_root && read == 1)
+  {
+    Mpi::Print(comm,
+               "Identification v2 wiring, stage times: the candidates' contacts read over "
+               "the ranks {:.2f} s; after it {}; after the freed memory is given back {}\n",
+               contacts_seconds, memory_contacts, released_contacts);
+  }
   const std::size_t contacts_spread = spread_contacts.size(),
                     contacts_offered = offered.size();
   offered.clear();
   double find3d_seconds = 0.0;
+  std::array<std::size_t, 2> packed = {0, 0};
+  // The root's spread for the owners' reading pairs (identificationv2spread.hpp): while
+  // the root forms the hand-over the other ranks answer its blocks, until the root's
+  // Finish at the end of its work, on every path, before the hand-over's broadcast.
+  RootSpread pairs_spread(comm);
+  Pairs3DSpread pairs3d;
+  if (!on_root)
+  {
+    pairs_spread.Finish();
+  }
   out.handover = BroadcastHandOver(
       comm,
       [&]() -> HandOver
       {
+        struct SessionEnd
+        {
+          RootSpread &session;
+          ~SessionEnd() { session.Finish(); }
+        } session_end{pairs_spread};
         if (unread)
         {
           std::rethrow_exception(unread);
@@ -1264,34 +1626,53 @@ WiredLookup WireLookup(MPI_Comm comm, const ResponseCorrection &request,
             root ? std::span<const owners::KeptChain>(root->chains)
                  : std::span<const owners::KeptChain>();
         auto h = LookupRun(*lookup, v4.run, handed.owners, handed.spans, metal,
-                           stations.stations, chains, std::move(answers), &find3d_seconds);
+                           stations.stations, chains, std::move(answers), &find3d_seconds,
+                           &pairs_spread, &pairs3d);
         seconds_3d = since(run);
         return h;
       },
-      ReadHandOverPolicy(request, request.preflight_only));
+      ReadHandOverPolicy(request, request.preflight_only), &packed);
+  ReleaseFreedMemory();  // the hand-over's packed forms and the pairs' blocks
   const std::string memory = ServingMemoryWords(comm);  // collective (WR-R41 (4))
   Mpi::Print(comm,
              "Identification v2 wiring, stage times: the 3D lookup of {:d} owners and the "
              "runs {:.2f} s (on the root; the contacts of {:d} of {:d} offered 3D entries "
              "read over the ranks in {:.2f} s, {:d} of {:d} blocks received; the owners' "
-             "Find3D {:.2f} s, the contacts read on the root among them {:.2f} s: {:d} "
+             "Find3D {:.2f} s: their {:d} reading pairs (of {:d} rows in the finder's "
+             "windows) listed in {:.2f} s and decided "
+             "over the ranks in {:.2f} s, in {:d} blocks; the contacts read on the root "
+             "among them {:.2f} s: {:d} "
              "reads, {:d} bytes of archives; {:d} WEDGE nodes); {}\n",
              handed.owners.size(), seconds_3d, contacts_spread, contacts_offered,
              contacts_seconds, contact_blocks, Mpi::Size(comm), find3d_seconds,
-             root_read_seconds, root_reads, root_read_bytes, out.handover.wedge.size(),
-             memory);
+             pairs3d.pairs, pairs3d.window_rows, pairs3d.list_seconds,
+             pairs3d.decide_seconds, pairs3d.blocks, root_read_seconds, root_reads,
+             root_read_bytes, out.handover.wedge.size(), memory);
   const HandOver &h = out.handover;
   out.owner_row = BroadcastOwnerRows(comm, handed.owner_row);
-  if (out.owner_row.size() != h.owners.size())
+  if (out.owner_row.size() != h.OwnerCount())
   {
     throw std::logic_error("the wiring: the owners' rows are not one a hand-over owner");
   }
   out.builds = BroadcastNames(comm, names);
-  std::int64_t bytes =
-      Mpi::Root(comm) ? static_cast<std::int64_t>(PackHandOver(h).size()) : 0;
-  MPI_Bcast(&bytes, 1, MPI_INT64_T, 0, comm);
-  out.handover_bytes = static_cast<std::size_t>(bytes);
-  auto files = HandOverDumpFiles(h);
+  out.handover_bytes = packed[0], out.handover_rank_bytes = packed[1];
+  // The dump's files are made where they are written: on the root (its hand-over is the
+  // whole); a failure there is told to every rank before the next collective.
+  std::map<std::string, std::string> files;
+  std::string dump_stop;
+  if (Mpi::Root(comm))
+  {
+    try
+    {
+      files = HandOverDumpFiles(h);
+    }
+    catch (const std::exception &e)
+    {
+      dump_stop =
+          std::string("IDENTIFICATION v2 STOP in the hand-over's dump: ") + e.what();
+    }
+  }
+  StopOnRootText(comm, dump_stop);
   EnsureDirectory(dir / "handover", comm);
   if (Mpi::Root(comm))
   {

@@ -2444,6 +2444,26 @@ ElectrostaticSolverData::ElectrostaticSolverData(const json &electrostatic,
           "identification v2, a development path; set \"Developer\": true in the same "
           "response-correction block to use it!");
     }
+    // PROTOTYPE ONLY (lane cost-proto-s, form V3; rulings CP-R18, CP-R19, CP-R21; never
+    // product code): where the stored 3D models are placed. Absent or "All": every
+    // placement (today's bytes).
+    if (auto placing = correction.find("IdentificationV2Placing");
+        placing != correction.end())
+    {
+      MFEM_VERIFY(placing->is_string() && data.identification_v2,
+                  "Response-correction \"IdentificationV2Placing\" must be a string and "
+                  "needs \"IdentificationV2\": true in the same block!");
+      const auto word = placing->get<std::string>();
+      const std::array<const char *, 5> words = {"All", "ByEnergy", "ByEnergyForced",
+                                                 "ByEnergyRuns", "ByEnergyRunsForced"};
+      const auto at = std::find(words.begin(), words.end(), word);
+      MFEM_VERIFY(at != words.end(),
+                  "Response-correction \"IdentificationV2Placing\": \""
+                      << word
+                      << "\" is not one of \"All\", \"ByEnergy\", \"ByEnergyForced\", "
+                         "\"ByEnergyRuns\", \"ByEnergyRunsForced\"!");
+      data.identification_v2_placing = static_cast<int>(at - words.begin());
+    }
     // The old route's keys given (presence, not value): refused by name at load where an
     // eigenmode or driven run holds identification v2's route (ruling WM-R58 m6).
     for (const char *key : {"Magnetic", "ConductorConsistency", "TraceCoupling",

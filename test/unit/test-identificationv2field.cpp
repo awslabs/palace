@@ -2196,6 +2196,51 @@ TEST_CASE("IdentificationV2 store: palace::npy's typed readers and its archive m
   CHECK(headers == 25 + 25 + 35 + 16 + 6 + 6 + 25 + 25 + 16 + 22);
 }
 
+TEST_CASE("IdentificationV2 store: one sized read gives a character-at-a-time read's bytes",
+          "[identificationv2][Serial]")
+{
+  // npy::StreamBytes: the file system's size is the read's HINT only: the bytes are those
+  // of a character-at-a-time read of the stream whether the hint is the file's size, too
+  // small, too large or missing (a path that is not the stream's file); every byte value,
+  // sizes around a stream buffer's.
+  palace::test::PerRankTempDir dir;
+  const auto old_read = [](const fs::path &path)
+  {
+    std::ifstream in(path, std::ios::binary);
+    REQUIRE(in);
+    return std::string((std::istreambuf_iterator<char>(in)),
+                       std::istreambuf_iterator<char>());
+  };
+  const std::vector<std::size_t> sizes = {0, 1, 255, 4095, 4096, 4097, 65536, 200003};
+  for (const std::size_t n : sizes)
+  {
+    std::string bytes(n, '\0');
+    for (std::size_t i = 0; i < n; i++)
+    {
+      bytes[i] = static_cast<char>((i * 131 + n) % 256);
+    }
+    WriteBytes(dir.temp_dir / ("s" + std::to_string(n)), bytes);
+  }
+  for (const std::size_t n : sizes)
+  {
+    const fs::path path = dir.temp_dir / ("s" + std::to_string(n));
+    const std::string want = old_read(path);
+    REQUIRE(want.size() == n);
+    // The right hint, then every other file's size as the hint, then no file at all.
+    std::vector<fs::path> hints = {path, dir.temp_dir / "absent"};
+    for (const std::size_t m : sizes)
+    {
+      hints.push_back(dir.temp_dir / ("s" + std::to_string(m)));
+    }
+    for (const fs::path &hint : hints)
+    {
+      std::ifstream in(path, std::ios::binary);
+      REQUIRE(in);
+      CHECK(npy::StreamBytes(in, hint) == want);
+    }
+  }
+}
+
 TEST_CASE_METHOD(palace::test::PerRankTempDir,
                  "IdentificationV2 store: a local header not its own is CRC in both reads",
                  "[identificationv2][Serial]")

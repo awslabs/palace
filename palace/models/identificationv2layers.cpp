@@ -24,13 +24,19 @@ namespace
 // read), then every chain's uncertain corners [PRh:955-958].
 void OffsetsAndUncertain(std::span<const MapChain> chains,
                          const std::vector<CornerRows> &ctx, const ArmTable &table,
-                         CtxPrune prune, LayerMaps &out, std::vector<CornerRows> &unc)
+                         CtxPrune prune, LayerMaps &out, std::vector<CornerRows> &unc,
+                         const RootSpread *spread)
 {
   const LayerCorners rows = LayerCornersOf(ctx, {});
   for (std::size_t i = 0; i < chains.size(); i++)
   {
     const ChainContext cx{&rows, i, prune, &table};
     out.maps[i].offsets = OffsetIntervals(*chains[i].guard, *chains[i].reading, cx);
+  }
+  if (spread)  // over the ranks: the same rows (UncertainCornersSpread)
+  {
+    unc = UncertainCornersSpread(*spread, chains, out.maps, ctx);
+    return;
   }
   for (std::size_t i = 0; i < chains.size(); i++)
   {
@@ -162,7 +168,8 @@ std::string LayerLine(const ProviderLayers &L)
          " (they read the layers they meet and link none)";
 }
 
-LayerMaps MapLayer(std::span<const MapChain> chains, const ArmTable &table, CtxPrune prune)
+LayerMaps MapLayer(std::span<const MapChain> chains, const ArmTable &table, CtxPrune prune,
+                   const RootSpread *spread)
 {
   std::vector<CornerRows> ctx, unc;
   LayerMaps out;
@@ -174,7 +181,7 @@ LayerMaps MapLayer(std::span<const MapChain> chains, const ArmTable &table, CtxP
   {
     out.maps.push_back(BuildProviderMap(*c.guard, *c.reading, table, *c.calls));
   }
-  OffsetsAndUncertain(chains, ctx, table, prune, out, unc);
+  OffsetsAndUncertain(chains, ctx, table, prune, out, unc, spread);
   out.corners = LayerCornersOf(ctx, unc);
   return out;
 }
@@ -208,7 +215,8 @@ NonPlanarMap MapNonPlanar(const MapChain &c, std::size_t index,
 }
 
 ProviderMaps MapByLayer(std::span<const MapChain> chains, const ProviderLayers &L,
-                        const FramePlace &place, const ArmTable &table, CtxPrune prune)
+                        const FramePlace &place, const ArmTable &table, CtxPrune prune,
+                        const RootSpread *spread)
 {
   ProviderMaps out;
   out.map.assign(chains.size(), nullptr), out.context.resize(chains.size());
@@ -219,7 +227,7 @@ ProviderMaps MapByLayer(std::span<const MapChain> chains, const ProviderLayers &
     {
       lc.push_back(chains[i]);
     }
-    out.layers.push_back(MapLayer(lc, table, prune));
+    out.layers.push_back(MapLayer(lc, table, prune, spread));
   }
   for (std::size_t k = 0; k < L.chains.size(); k++)
   {

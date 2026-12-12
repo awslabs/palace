@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <bit>
 #include <cmath>
+#include <map>
 #include <numeric>
 #include <stdexcept>
 #include <tuple>
@@ -206,8 +207,18 @@ void SplitSequence(const std::vector<Point3> &node, const KdTree &tree, std::int
 // every edge is split at every node of the triangles strictly inside it, each sub-edge
 // keeping its triangle's far node; sorted, so an edge's incidences are consecutive in C3's
 // order.
+// keep: the edges of this subdivision that hold a node inside, each with its nodes inside
+// in SplitSequence's order, are kept there. kept: the triangles are a SUBSET of those of
+// the subdivision that kept it (so are their corner nodes): the nodes inside one of their
+// edges are then the kept ones of that edge that are corner nodes of the subset, in the
+// kept order (a node lies inside an edge by one test of three positions, whatever the
+// triangles), and no tree is visited.
+using SplitMemo = std::map<std::array<std::int64_t, 2>, std::vector<std::int64_t>>;
+
 std::vector<Incidence> SubdividedIncidences(const std::vector<Point3> &node,
-                                            const std::vector<Triangle> &tri, double tol)
+                                            const std::vector<Triangle> &tri, double tol,
+                                            SplitMemo *keep = nullptr,
+                                            const SplitMemo *kept = nullptr)
 {
   std::vector<Incidence> inc;
   std::vector<std::int64_t> candidate;
@@ -225,6 +236,16 @@ std::vector<Incidence> SubdividedIncidences(const std::vector<Point3> &node,
   std::sort(inc.begin(), inc.end());
   std::sort(candidate.begin(), candidate.end());
   candidate.erase(std::unique(candidate.begin(), candidate.end()), candidate.end());
+  std::vector<std::uint8_t> own;  // with kept: the subset's corner nodes
+  if (kept)
+  {
+    own.assign(node.size(), 0);
+    for (const std::int64_t v : candidate)
+    {
+      own[static_cast<std::size_t>(v)] = 1;
+    }
+    candidate.clear();
+  }
   const KdTree tree(node, std::move(candidate));
   std::vector<Incidence> out;
   out.reserve(inc.size());
@@ -236,7 +257,29 @@ std::vector<Incidence> SubdividedIncidences(const std::vector<Point3> &node,
     {
       j++;
     }
-    SplitSequence(node, tree, inc[i].lo, inc[i].hi, tol, hit, seq);
+    if (kept)
+    {
+      seq.assign(1, inc[i].lo);
+      if (const auto at = kept->find({inc[i].lo, inc[i].hi}); at != kept->end())
+      {
+        for (const std::int64_t v : at->second)
+        {
+          if (own[static_cast<std::size_t>(v)])
+          {
+            seq.push_back(v);
+          }
+        }
+      }
+      seq.push_back(inc[i].hi);
+    }
+    else
+    {
+      SplitSequence(node, tree, inc[i].lo, inc[i].hi, tol, hit, seq);
+      if (keep && seq.size() > 2)
+      {
+        (*keep)[{inc[i].lo, inc[i].hi}].assign(seq.begin() + 1, seq.end() - 1);
+      }
+    }
     for (std::size_t k = i; k < j; k++)
     {
       for (std::size_t s = 0; s + 1 < seq.size(); s++)
@@ -414,12 +457,12 @@ std::size_t EdgeEnd(const std::vector<Incidence> &inc, std::size_t i)
 // the metal attribute is the smallest attribute over the edge's metal incidences (C2,
 // MINOR-2; not a conductor: P5-R1).
 void ClassifyEdges(const std::vector<WeldedTriangle> &tri, double tol,
-                   EdgeClassification &out)
+                   EdgeClassification &out, SplitMemo &split)
 {
   std::vector<Triangle> v(tri.size());
   std::transform(tri.begin(), tri.end(), v.begin(),
                  [](const WeldedTriangle &t) { return t.v; });
-  const std::vector<Incidence> inc = SubdividedIncidences(out.node, v, tol);
+  const std::vector<Incidence> inc = SubdividedIncidences(out.node, v, tol, &split);
   std::vector<Point3> w;
   out.edge_tri_offsets.assign(1, 0);
   for (std::size_t i = 0, j = 0; i < inc.size(); i = j)
@@ -468,7 +511,7 @@ void ClassifyEdges(const std::vector<WeldedTriangle> &tri, double tol,
 // on their own common subdivision; the exterior and the metal edges (m >= 1) removed.
 void ClassifyDielectricEdges(const std::vector<WeldedTriangle> &boundary,
                              const std::vector<WeldedTriangle> &untagged, double tol,
-                             EdgeClassification &out)
+                             EdgeClassification &out, const SplitMemo &split)
 {
   constexpr std::uint8_t kinds = kKindMetal | kKindTruncation;
   std::vector<Triangle> surface, exterior;
@@ -491,8 +534,12 @@ void ClassifyDielectricEdges(const std::vector<WeldedTriangle> &boundary,
   }
   std::sort(surface.begin(), surface.end());
   out.surface_triangle = surface;
-  const std::vector<Incidence> ext = SubdividedIncidences(out.node, exterior, tol);
-  const std::vector<Incidence> inc = SubdividedIncidences(out.node, surface, tol);
+  // The exterior triangles are triangles of ClassifyEdges' subdivision (split); so are
+  // the surface's when no untagged face joins them: their splits are read from it.
+  const std::vector<Incidence> ext =
+      SubdividedIncidences(out.node, exterior, tol, nullptr, &split);
+  const std::vector<Incidence> inc = SubdividedIncidences(
+      out.node, surface, tol, nullptr, untagged.empty() ? &split : nullptr);
   std::vector<Point3> w;
   out.surface_edge_tri_offsets.assign(1, 0);
   for (std::size_t i = 0, j = 0; i < inc.size(); i = j)
@@ -562,8 +609,9 @@ EdgeClassification ClassifyBoundaryTriangles(const BoundaryTriangles &triangles,
   }
   MergeBoundaryTriangles(boundary, out);
   DropUntagged(untagged, boundary, out);
-  ClassifyEdges(boundary, tol, out);
-  ClassifyDielectricEdges(boundary, untagged, tol, out);
+  SplitMemo split;
+  ClassifyEdges(boundary, tol, out, split);
+  ClassifyDielectricEdges(boundary, untagged, tol, out, split);
   return out;
 }
 

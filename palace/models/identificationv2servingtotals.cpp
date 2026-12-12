@@ -79,7 +79,8 @@ UnboxedSlots(std::span<const owners::TargetEntry> entries)
 }
 
 // The labels with a sum in any of the slots, ascending, once each.
-std::vector<std::int32_t> LabelsOf(const owners::CellLedger &ledger,
+template <typename Ledger>
+std::vector<std::int32_t> LabelsOf(const Ledger &ledger,
                                    std::span<const std::int32_t> slots)
 {
   std::vector<std::int32_t> out;
@@ -97,8 +98,9 @@ std::vector<std::int32_t> LabelsOf(const owners::CellLedger &ledger,
 // unless its net thin energy and its net area over the Type's slots are both exactly 0
 // (P4's signed copies of one region cancelling in one class): a served record that holds
 // none enters neither U_T nor the rows.
-bool HoldsTargetRegion(const owners::CellLedger &ledger,
-                       std::span<const std::int32_t> slots, std::int32_t label)
+template <typename Ledger>
+bool HoldsTargetRegion(const Ledger &ledger, std::span<const std::int32_t> slots,
+                       std::int32_t label)
 {
   std::vector<double> energy, area;
   for (const std::int32_t s : slots)
@@ -136,7 +138,8 @@ void ShareUnit(double amount, std::span<const double> weights, double total, boo
 // ONE SERVED RECORD'S PART OF A TYPE'S ROWS (W4d): -theta_e(k) to each row; its units
 // shared by their thin energy (a unit without any is left to the rest); the rest by the
 // record's own shares (theta_T(k) = 0: by its areas).
-void ShareRecord(std::int32_t label, std::size_t T, const owners::CellLedger &ledger,
+template <typename Ledger>
+void ShareRecord(std::int32_t label, std::size_t T, const Ledger &ledger,
                  std::span<const std::int32_t> slots, const ServedRecord &sr,
                  std::vector<std::vector<double>> &terms, std::span<V2Row *const> rows,
                  double &abs_sum)
@@ -178,7 +181,8 @@ void ShareRecord(std::int32_t label, std::size_t T, const owners::CellLedger &le
 // the whole's own samples in the box (slot `share`), its denominator the whole's; a share
 // not in [0, 1] stops by name (a guard: it cannot be by construction). A unit shared by
 // both rows is CROSSING: its served energy adds to the box row's crossing_served.
-void BoxShareRecord(std::int32_t label, std::size_t T, const owners::CellLedger &ledger,
+template <typename Ledger>
+void BoxShareRecord(std::int32_t label, std::size_t T, const Ledger &ledger,
                     std::int32_t whole, std::int32_t box, std::int32_t share,
                     const ServedRecord &sr, std::vector<std::vector<double>> &terms,
                     std::span<V2Row *const> rows, double &abs_sum)
@@ -237,9 +241,10 @@ void BoxShareRecord(std::int32_t label, std::size_t T, const owners::CellLedger 
 // raw_c) - SUM_k (served_k - theta_whole(k))| against (terms + 2) 2^-52 SUM |terms|; its
 // coverage's energies: theta_b over its labels but OUTSIDE (box_near), of those not served
 // (box_raw).
+template <typename Ledger>
 void BoxRowOf(std::size_t f, std::int32_t box, std::int32_t share, std::int32_t whole,
-              std::size_t T, const owners::CellLedger &ledger,
-              std::span<const ServedRecord> records, V2Row &row)
+              std::size_t T, const Ledger &ledger, std::span<const ServedRecord> records,
+              V2Row &row)
 {
   V2Row complement;
   const std::array<V2Row *, 2> rows = {&row, &complement};
@@ -350,12 +355,85 @@ std::string CellClassWord(std::int32_t label, const CellClassTable &table,
   TotalsDefect(fmt::format("the label {} has no word", label));
 }
 
+LedgerBoxView::Box &LedgerBoxView::At(std::int32_t box) const
+{
+  if (last != nullptr && last_box == box)
+  {
+    return *last;
+  }
+  auto it = boxes.find(box);
+  if (it == boxes.end())
+  {
+    it = boxes.emplace(box, Box{ledger.BoxSums(box), 0}).first;
+  }
+  last = &it->second, last_box = box;
+  return *last;
+}
+
+double LedgerBoxView::Energy(std::int32_t box, std::int32_t label,
+                             std::int32_t channel) const
+{
+  Box &b = At(box);
+  const auto &v = b.sums;
+  // The label's first entry: at the finger, a few entries after it (the labels asked in
+  // increasing order), else by a binary search of the side it lies on.
+  std::size_t i = b.finger;
+  if (i > v.size() || (i > 0 && v[i - 1].label >= label))
+  {
+    i = static_cast<std::size_t>(
+        std::lower_bound(v.begin(),
+                         v.begin() + static_cast<std::ptrdiff_t>(std::min(i, v.size())),
+                         label, [](const owners::CellLedger::BoxSum &s, std::int32_t l)
+                         { return s.label < l; }) -
+        v.begin());
+  }
+  else
+  {
+    std::size_t steps = 0;
+    for (; i < v.size() && v[i].label < label && steps < 32; i++, steps++)
+    {
+    }
+    if (i < v.size() && v[i].label < label)
+    {
+      i = static_cast<std::size_t>(
+          std::lower_bound(v.begin() + static_cast<std::ptrdiff_t>(i), v.end(), label,
+                           [](const owners::CellLedger::BoxSum &s, std::int32_t l)
+                           { return s.label < l; }) -
+          v.begin());
+    }
+  }
+  b.finger = i;
+  for (; i < v.size() && v[i].label == label && v[i].channel <= channel; i++)
+  {
+    if (v[i].channel == channel)
+    {
+      return v[i].value;
+    }
+  }
+  return 0.0;
+}
+
+std::vector<std::int32_t> LedgerBoxView::Labels(std::int32_t box) const
+{
+  std::vector<std::int32_t> labels;
+  for (const owners::CellLedger::BoxSum &s : At(box).sums)
+  {
+    if (labels.empty() || labels.back() != s.label)
+    {
+      labels.push_back(s.label);
+    }
+  }
+  return labels;
+}
+
 V2Totals V2TotalsOf(std::size_t f, const owners::CellLedger &ledger,
                     std::span<const owners::TargetEntry> entries,
                     const CellClassTable &table, const ServingPlan &plan,
                     std::vector<ServedRecord> &records,
                     const std::array<double, kServedTypes> &raw)
 {
+  // N1b: the ledger read box by box (the same values; a finger a box).
+  const LedgerBoxView view(ledger);
   const auto slots = UnboxedSlots(entries);
   V2Totals out;
   out.field = {static_cast<std::int32_t>(f), 0};
@@ -369,12 +447,12 @@ V2Totals V2TotalsOf(std::size_t f, const owners::CellLedger &ledger,
     std::vector<double> corrected = {raw[T]}, near, rest;
     std::array<std::vector<double>, kServedByCount> by;
     std::map<std::string, std::vector<double>> by_word;
-    for (const std::int32_t label : LabelsOf(ledger, slots[T]))
+    for (const std::int32_t label : LabelsOf(view, slots[T]))
     {
       std::vector<double> terms;
       for (const std::int32_t e : slots[T])
       {
-        terms.push_back(ledger.Energy(e, label, 0));
+        terms.push_back(view.Energy(e, label, 0));
       }
       const double theta = owners::ExactSum(terms);
       if (label == owners::kPartOutside)
@@ -394,7 +472,7 @@ V2Totals V2TotalsOf(std::size_t f, const owners::CellLedger &ledger,
         o.thin[T] = theta;
         if (RecordServed(o))  // THE REPLACEMENT FORM (WR-R2 Q4 (A))
         {
-          if (HoldsTargetRegion(ledger, slots[T], label))  // else none of it (D6)
+          if (HoldsTargetRegion(view, slots[T], label))  // else none of it (D6)
           {
             corrected.push_back(-theta), corrected.push_back(o.served[T]);
             by[static_cast<std::size_t>(o.by)].push_back(theta);
@@ -419,6 +497,76 @@ V2Totals V2TotalsOf(std::size_t f, const owners::CellLedger &ledger,
     for (const auto &[word, terms] : by_word)
     {
       out.raw_by_word[word][T] = owners::ExactSum(terms);
+    }
+  }
+  return out;
+}
+
+std::array<double, kServedTypes>
+PlacingKeySums(const owners::CellLedger &ledger,
+               std::span<const owners::TargetEntry> entries, std::size_t placements,
+               std::vector<double> &thin)
+{
+  // N1b: the ledger read box by box (the same values; a finger a box).
+  const LedgerBoxView view(ledger);
+  const auto slots = UnboxedSlots(entries);
+  thin.assign(placements * kServedTypes, 0.0);
+  std::array<double, kServedTypes> near_edge{};
+  for (std::size_t T = 0; T < kServedTypes; T++)
+  {
+    std::vector<double> near;
+    for (const std::int32_t label : LabelsOf(view, slots[T]))
+    {
+      std::vector<double> terms;
+      for (const std::int32_t e : slots[T])
+      {
+        terms.push_back(view.Energy(e, label, 0));
+      }
+      const double theta = owners::ExactSum(terms);
+      if (label == owners::kPartOutside)
+      {
+        continue;
+      }
+      near.push_back(theta);
+      if (label >= 0)
+      {
+        if (static_cast<std::size_t>(label) >= placements)
+        {
+          TotalsDefect(fmt::format("the key's label {} is not one of the {} placements",
+                                   label, placements));
+        }
+        thin[static_cast<std::size_t>(label) * kServedTypes + T] = theta;
+      }
+    }
+    near_edge[T] = owners::ExactSum(near);
+  }
+  return near_edge;
+}
+
+std::vector<std::array<double, kServedTypes>>
+RecordGains(std::size_t f, const owners::CellLedger &ledger,
+            std::span<const owners::TargetEntry> entries,
+            std::span<const ServedRecord> records)
+{
+  // N1b: the ledger read box by box (the same values; a finger a box).
+  const LedgerBoxView view(ledger);
+  const auto slots = UnboxedSlots(entries);
+  std::vector<std::array<double, kServedTypes>> out(records.size(),
+                                                    std::array<double, kServedTypes>{});
+  for (std::size_t T = 0; T < kServedTypes; T++)
+  {
+    for (const std::int32_t label : LabelsOf(view, slots[T]))
+    {
+      if (label < 0 || static_cast<std::size_t>(label) >= records.size())
+      {
+        continue;
+      }
+      const OwnerRecord &o = records[static_cast<std::size_t>(label)].record;
+      if (o.field.field == static_cast<std::int32_t>(f) && RecordServed(o) &&
+          HoldsTargetRegion(view, slots[T], label))
+      {
+        out[static_cast<std::size_t>(label)][T] = o.served[T] - o.thin[T];
+      }
     }
   }
   return out;
@@ -600,6 +748,8 @@ V2Rows V2RowsOf(std::size_t f, const owners::CellLedger &ledger,
                 std::span<const ServedRecord> records, const V2Totals &totals,
                 std::span<const double> raw_entry)
 {
+  // N1b: the ledger read box by box (the same values; a finger a box).
+  const LedgerBoxView view(ledger);
   const auto slots = UnboxedSlots(entries);
   const auto raw = RawByType(entries, raw_entry);
   V2Rows out;
@@ -633,7 +783,7 @@ V2Rows V2RowsOf(std::size_t f, const owners::CellLedger &ledger,
       rows.push_back(&out.rows[static_cast<std::size_t>(slots[T][i])]);
       terms[i].push_back(rows[i]->raw), abs_sum += std::abs(rows[i]->raw);
     }
-    for (const std::int32_t label : LabelsOf(ledger, slots[T]))
+    for (const std::int32_t label : LabelsOf(view, slots[T]))
     {
       const auto k = static_cast<std::size_t>(label);
       if (label >= 0 && (k >= records.size() ||
@@ -642,9 +792,9 @@ V2Rows V2RowsOf(std::size_t f, const owners::CellLedger &ledger,
         TotalsDefect(fmt::format("the label {} is not a record at part {}", label, f));
       }
       if (label >= 0 && RecordServed(records[k].record) &&  // raw labels stay in U_e^raw
-          HoldsTargetRegion(ledger, slots[T], label))       // as in V2TotalsOf (D6)
+          HoldsTargetRegion(view, slots[T], label))         // as in V2TotalsOf (D6)
       {
-        ShareRecord(label, T, ledger, slots[T], records[k], terms, rows, abs_sum);
+        ShareRecord(label, T, view, slots[T], records[k], terms, rows, abs_sum);
       }
     }
     std::vector<double> check = {-totals.corrected[T]};
@@ -669,7 +819,7 @@ V2Rows V2RowsOf(std::size_t f, const owners::CellLedger &ledger,
     {
       BoxRowOf(f, static_cast<std::int32_t>(entries.size() + b),
                BoxShareSlot(entries.size(), b),
-               TypeWholeSlot(entries.size(), entries[b].type), out.rows[b].type, ledger,
+               TypeWholeSlot(entries.size(), entries[b].type), out.rows[b].type, view,
                records, out.rows[b]);
     }
   }

@@ -8,6 +8,8 @@
 #include <cstdint>
 #include <functional>
 #include <map>
+#include <optional>
+#include <span>
 #include <stdexcept>
 #include <string>
 #include <string_view>
@@ -198,6 +200,27 @@ class LibraryLookup
 public:
   LibraryLookup(const Library &library, LookupOptions options, ContactsFunction contacts);
   LookupAnswer Find3D(const LookupOwner3D &owner, const PlaneMetalFunction &metal);
+  // FIND3D IN TWO STEPS, for a caller that has the pairs' decisions made elsewhere (the
+  // root's spread, identificationv2handover.cpp). Pairs3D: the reading pairs Find3D
+  // decides by the exact distance for this owner, in Find3D's own order (none for an
+  // owner decided before any search); it throws Find3D's LookupInputError for an owner's
+  // problem that fails its check. Decide3D: one pair's decision (pure; `checked`: the
+  // entry's problem passed its check when the lookup was made, EntryChecked3D). Find3D
+  // with an owner's pairs and decisions[k] = Decide3D of pairs[k]: Find3D's answer.
+  // window_rows (given): the rows of the finder's windows the pairs were admitted from,
+  // added to it.
+  struct Pair3D
+  {
+    std::size_t entry = 0;
+    std::int32_t reading = 0, i_m = 0;
+  };
+  std::vector<Pair3D> Pairs3D(const LookupOwner3D &owner,
+                              std::int64_t *window_rows = nullptr) const;
+  static Decision Decide3D(const Problem3D &owner, const Problem3D &entry, bool checked,
+                           std::int32_t reading, std::int32_t i_m);
+  bool EntryChecked3D(std::size_t entry) const { return problem_checked_.at(entry) != 0; }
+  LookupAnswer Find3D(const LookupOwner3D &owner, const PlaneMetalFunction &metal,
+                      std::span<const Pair3D> pairs, std::span<const Decision> decisions);
   LookupAnswer FindStation(const LookupStation &station,
                            std::int64_t *pairs_tested = nullptr) const;
   const Library &library() const { return library_; }
@@ -234,6 +257,16 @@ private:
     std::vector<std::size_t> unchecked;
   };
   std::map<std::string, SectionIndex> index2d_;
+  // By entry index: 1 where a section entry's problem passed CheckSectionProblem when the
+  // index was made (the check is pure): FindStation, which checks the station itself,
+  // then asks Within2DRead (checked) for the pair; elsewhere Within2D, with its own checks.
+  std::vector<std::uint8_t> section_checked_;
+  // By entry index, for the entries marked above: what Within2D reads of the entry's
+  // problem alone, made at the entry's first pair and kept (FindStation tests an entry
+  // against many stations and a station against many entries: Within2DRead).
+  std::vector<std::optional<SectionReading2D>> section_readings_;
+  // The same for a 3D entry's problem and CheckProblem3D (Find3D checks the owner's).
+  std::vector<std::uint8_t> problem_checked_;
   std::vector<std::size_t> SectionPlaces(const SectionIndex &index,
                                          const SectionProblem &station) const;
   std::map<std::string, std::vector<std::size_t>> box_entries_;  // by parent name

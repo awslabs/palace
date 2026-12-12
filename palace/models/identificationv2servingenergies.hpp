@@ -5,6 +5,7 @@
 #define PALACE_MODELS_IDENTIFICATION_V2_SERVING_ENERGIES_HPP
 
 #include <array>
+#include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <functional>
@@ -45,6 +46,79 @@ namespace palace::identv2
 // (a larger placement is a chunk of its own); every rank makes as many walk calls as the
 // rank with the most chunks (empty blocks elsewhere).
 inline constexpr std::int64_t kServingTriangleBudget = 1000000;
+
+// THE CHUNK'S BYTES (a memory law, not physics; no value depends on a chunk's size): what
+// a rank's chunk holds in flight grows with its stored triangles AND with the field parts
+// of the batch, so the budget in triangles follows from a budget in BYTES (ChunkRankBytes
+// below: the run's scale a rank, with a floor, inside a share of the node's headroom); a
+// stored triangle costs `once` bytes whatever the parts and `a_part` bytes a field part:
+// - kChunkBytesProjected (a scalar field's walls: the located wall, the visits, the
+//   seven-point values): 768 B and 176 B a part;
+// - kChunkBytesLines (a Maxwell field's walls): about 14 line pieces a stored triangle
+//   (counted: printed for every run as the stage line's counts; 13.86 on the second
+//   chip): a piece's 48 B on its cell's rank, its 56 B record sent and got, its 48 B on
+//   the owner, the visit: 2,048 B; a part: a piece's value once on its cell's rank and
+//   once on its owner while the gather runs (GatherLinePiecesInPlace): 2 x 8 B x 14 =
+//   224 B.
+// The budget: floor(rank_bytes / (once + a_part x parts)) triangles, never above `most`
+// (the settings' triangle budget), at least 1 (a placement larger than it is a chunk of
+// its own).
+struct ChunkBytes
+{
+  double once, a_part;
+};
+inline constexpr ChunkBytes kChunkBytesProjected = {768.0, 176.0};
+inline constexpr ChunkBytes kChunkBytesLines = {2048.0, 224.0};
+std::int64_t ChunkTriangleBudget(std::int64_t most, std::size_t parts,
+                                 const ChunkBytes &bytes, double rank_bytes);
+
+// THE BYTE LAWS' BASE: THE HEADROOM (memory laws, not physics; no value depends on them):
+// what a node can still take, never what the run holds (a share of the run's own resident
+// memory shrinks with every byte the route saves: three fields a batch became one). A
+// node's headroom: its total memory less the sum of its ranks' resident memory, never
+// above what the node reports as available (a node shared with other processes) when
+// that was read (positive), never below 0; -1 when the total is not a positive number
+// (nothing read: unknown).
+double HeadroomBytes(double total_bytes, double resident_bytes, double available_bytes);
+// THE NODE WITH THE LEAST HEADROOM (collective): each rank reads its node's MemTotal and
+// MemAvailable (/proc/meminfo; 0 where one cannot be read) and its own resident memory;
+// `bytes` is the least HeadroomBytes over the nodes (-1: unknown on some node); beside
+// it: the least total, the most and the least resident (a node's sum) and the least
+// available over the nodes, and the most ranks on a node.
+struct NodeHeadroom
+{
+  double bytes = -1.0, total = 0.0, resident_most = 0.0, resident_least = 0.0,
+         available = 0.0;
+  long ranks = 1;
+};
+NodeHeadroom GetNodeHeadroom(MPI_Comm comm);
+// THE SHARE: what the laws count (a batch's held fields with one chunk of the stored
+// models; a rank's chunk; a rank's round of the section pass's values) may take
+// kHeadroomShare of the headroom. Derived from the counts: with one field held a batch
+// counted 7.01 GiB a node on the second chip while the serving rose by 55 to 73 GiB a
+// node: the laws count one byte in 11.4 of what the serving takes.
+inline constexpr double kHeadroomShare = 1.0 / 12.0;
+// A RANK'S CHUNK AND ROUND IN BYTES: THE RUN'S SCALE A RANK (kChunkResidentShare of what
+// the node's ranks hold, over its ranks: a run of few ranks holds much a rank, and every
+// round has a cost of its own), AT LEAST kChunkBytesLeast (what a chunk needs whatever
+// the run holds: a placement is never cut; the second chip's mean placement is 52.6 MB
+// at 6 field parts and 59.6 MB at 8 by kChunkBytesLines), NEVER ABOVE THE SHARE OF THE
+// HEADROOM over the node's ranks when the headroom is known (not negative; it wins over
+// the floor on a full node), at least 1 byte (a chunk of one triangle, a round of one
+// item).
+inline constexpr double kChunkResidentShare = 0.05;
+inline constexpr double kChunkBytesLeast = 64.0 * 1024.0 * 1024.0;
+double ChunkRankBytes(double headroom_bytes, double resident_bytes, long ranks);
+
+// THE MEAN PLACEMENT'S STORED TRIANGLES (for the batch's byte law, MaxwellBatchFields):
+// of the root's serving plan `plan` (formed once a run by the caller and kept; nullptr on
+// the other ranks, and on the root where it could not be formed): the root reads the
+// store's index; each placement's work (PlacementWork: the stored triangles of its first
+// built candidate) is read over the ranks; the mean over the placements with any,
+// broadcast; 0 when there is none or when the plan or the index is not there (never a stop
+// here: the serving tells its own; the same 0 on every rank). Collective.
+double MeanPlacementTriangles(const ServingRoute &route, const ServingPlan *plan,
+                              const StoreReadOptions &options, MPI_Comm comm);
 
 // The run-time words of the fallback (contract 4, 5; design note 8.4, 19.9, 21), beside
 // application.hpp's kSubSlotRefusalReason (SLOTS).
@@ -235,6 +309,61 @@ std::vector<ServedRecord> GatherServedRecords(const std::vector<ServedRecord> &r
 // collective: every rank throws std::runtime_error with the texts gathered on the root.
 void StopOnAnyRank(MPI_Comm comm, const std::string &local_error);
 
+// A STAGE'S PARTS BY RANK (the stage lines' addition): seconds a rank adds under a name
+// while a stage runs (ServingPartAdd; ServingPartTimer adds the time it lived), told once
+// in the stage's line as '<name> X s on the slowest rank, Y s on the mean rank; ...' in the
+// order the root first added them (ServingPartsWords: collective; a rank answers the
+// root's names, 0 for one it never added; the list is emptied). A part inside a
+// collective call counts the rank's wait for the others with its own work.
+void ServingPartAdd(std::string_view name, double seconds);
+std::string ServingPartsWords(MPI_Comm comm);
+class ServingPartTimer
+{
+  std::string_view name;
+  std::chrono::steady_clock::time_point started = std::chrono::steady_clock::now();
+
+public:
+  explicit ServingPartTimer(std::string_view name_) : name(name_) {}
+  ServingPartTimer(const ServingPartTimer &) = delete;
+  ServingPartTimer &operator=(const ServingPartTimer &) = delete;
+  ~ServingPartTimer()
+  {
+    ServingPartAdd(
+        name,
+        std::chrono::duration<double>(std::chrono::steady_clock::now() - started).count());
+  }
+};
+// THE BYTES A LIST HOLDS, BY THE HEAP'S OWN COUNT (log only): this rank's heap bytes in use
+// (ServingHeapBytes) when the object dies less when it was made, added as the count
+// '<name> bytes (count)' of the running stage's parts: what was allocated in between and
+// still lives (the allocator's count, its headers included; below zero where more was
+// freed than allocated: told as it is). Not inside a loop: a reading walks the heap's bins.
+class ServingBytesScope
+{
+  std::string name;
+  double before;
+
+public:
+  explicit ServingBytesScope(std::string_view name_);
+  ServingBytesScope(const ServingBytesScope &) = delete;
+  ServingBytesScope &operator=(const ServingBytesScope &) = delete;
+  ~ServingBytesScope();
+};
+// A STAGE LINE BETWEEN THE STAGES THAT PRINT THEIR OWN (the batch form's places without
+// one): PrintServingStage's line of the root's seconds since `lap`, read after the
+// collective that tells the ranks' parts (so the slowest rank's end is inside them), with
+// the parts the ranks added since the last line ('<what> (its parts: ...)'); `lap` becomes
+// now. Collective; log only. A caller sets `lap` to now after a stage that prints its own
+// lines.
+void PrintServingStageWithParts(MPI_Comm comm, std::string_view what,
+                                std::chrono::steady_clock::time_point &lap);
+// THE POINT LOCATOR'S LOG-ONLY COUNTERS AS PARTS of the running stage (a caller passes
+// DistributedPointLocator::Stats()'s numbers after its Locate calls): the candidate scans,
+// the all-to-all calls, the answers (seconds); the exchange rounds, the queries sent and
+// received (counts).
+void ServingLocatorParts(double scan, double calls, double answers, double rounds,
+                         double sent, double received);
+
 // THE PLAN'S PIECES IN BYTES (the driver's blocks to the ranks, W3d): every field of each,
 // in order (no padding byte); Unpack throws std::runtime_error on bytes that are not one
 // such list.
@@ -252,6 +381,9 @@ struct ServingRunSettings
   ServingSettings models;
   int order = 1;
   double R_um = 0.0;
+  // PROTOTYPE ONLY (form V3; identificationv2servingplacing.hpp): where the stored 3D
+  // models are placed, the block's "IdentificationV2Placing" (0: every placement).
+  int placing = 0;
 };
 
 // ONE RUN OF THE SECTION PASS: the run, its owner (-1: a section home's), its cause (a 3D
@@ -358,6 +490,13 @@ struct ServedCover
   std::vector<std::vector<std::array<double, 2>>> cover, spans;
   std::vector<std::vector<std::int64_t>> span_unit;
 };
+// PROTOTYPE ONLY (form V3; identificationv2servingplacing.hpp): ServeEnergies' last
+// argument (null: every placement placed and booked at every part, today's route). With
+// it: a plan placement booked at no part is not placed (no build held, no round); its
+// records, and a placed owner's records at the parts where it is not booked, are raw under
+// kNotPlacedWord (or, `runs`, its own station runs' under kSectionConductors); the 3D
+// placements' contact counts read the booked parts alone.
+struct PlacingBooked;
 struct ServedEnergies
 {
   std::vector<ServedRecord> records;
@@ -373,7 +512,7 @@ ServeEnergies(mfem::ParMesh &mesh, const ServingRoute &route, const ServingPlan 
               const ChunkConsumer &consumer = {}, std::size_t parts = 0,
               const SectionConsumer &section_consumer = {},
               std::span<const mfem::ParGridFunction *const> section_fields = {},
-              const SectionIntegrand &integrand = {});
+              const SectionIntegrand &integrand = {}, PlacingBooked *placing = nullptr);
 
 // THE COVERS IN BYTES (as the plan's pieces): every field in order; Unpack throws
 // std::runtime_error on bytes that are not one such list.

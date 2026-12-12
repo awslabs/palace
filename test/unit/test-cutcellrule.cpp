@@ -6,8 +6,10 @@
 
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <chrono>
 #include <cmath>
+#include <cstdint>
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
@@ -15,7 +17,9 @@
 #include <memory>
 #include <numbers>
 #include <random>
+#include <span>
 #include <sstream>
+#include <stdexcept>
 #include <string>
 #include <vector>
 #include <fmt/format.h>
@@ -2057,6 +2061,414 @@ TEST_CASE("CutCellRule the rules formed once applied to several fields equal eac
       CHECK(counted[3] > 0);
     }
   }
+}
+
+TEST_CASE("CutCellRule the rules and their energies an element at a time equal the rules "
+          "formed and applied",
+          "[CutCell][Serial][Parallel]")
+{
+  // StreamPartitionCellEnergies (no element's rules held) for the integrands {phi's
+  // density, psi's density, 2} against BuildPartitionCellRules once and
+  // ApplyPartitionCellRules a integrand: BIT FOR BIT at both levels, in 2D and 3D, on the
+  // plain and the curved fixture mesh, at every rank count; the build's counts the kept
+  // build's; the sums held for the slots met alone (a slot wanted far from every element:
+  // never met, its energy the apply's 0); a throwing integrand's throw is the caller's.
+  MPI_Comm comm = Mpi::World();
+  const double R = 0.3, tol = 1e-12;
+  for (const int dim : {2, 3})
+  {
+    for (const int nodes : {0, 2})
+    {
+      auto serial = FixtureMesh(dim, nodes);
+      mfem::ParMesh mesh(comm, serial);
+      mfem::H1_FECollection fec(2, dim);
+      mfem::ParFiniteElementSpace fespace(&mesh, &fec);
+      mfem::ParGridFunction phi(&fespace), psi(&fespace);
+      mfem::FunctionCoefficient f([](const mfem::Vector &x)
+                                  { return std::sin(x(0)) * x(1) + x(0); });
+      mfem::FunctionCoefficient g([](const mfem::Vector &x)
+                                  { return std::cos(x(1)) + x(0) * x(0); });
+      phi.ProjectCoefficient(f);
+      psi.ProjectCoefficient(g);
+      auto segments = PartitionSegments(dim);
+      cutcell::Segment far = segments.front();
+      far.slot = 99;
+      far.first[0] += 1.0e3;  // a wanted slot no element is near
+      segments.push_back(far);
+      const std::vector<int> slots = {3, 99, 0, 7, 4};
+      const std::vector<cutcell::CellIntegrand> q = {
+          cutcell::PotentialDensity(phi), cutcell::PotentialDensity(psi),
+          [](mfem::ElementTransformation &, const mfem::DenseMatrix &) { return 2.0; }};
+      const auto rules =
+          cutcell::BuildPartitionCellRules(fespace, segments, R, tol, slots, false);
+      const auto streamed = cutcell::StreamPartitionCellEnergies(
+          fespace, q, FixturePermittivity, segments, R, tol, slots, false);
+      REQUIRE(streamed.local.size() == q.size());
+      CHECK(streamed.work.elements == rules.work.elements);
+      CHECK(streamed.work.slot_elements == rules.work.slot_elements);
+      CHECK(streamed.work.near_segments == rules.work.near_segments);
+      CHECK(streamed.work.balls == rules.work.balls);
+      CHECK(streamed.work.points == rules.work.points);
+      CHECK(streamed.work.rule_points == rules.work.rule_points);
+      CHECK(streamed.work.kept == 0);
+      CHECK(streamed.energy_seconds >= 0.0);
+      CHECK(std::find(streamed.met.begin(), streamed.met.end(), std::size_t(1)) ==
+            streamed.met.end());  // slot 99 is met by no element
+      for (std::size_t i = 0; i < q.size(); i++)
+      {
+        const auto applied =
+            cutcell::ApplyPartitionCellRules(rules, fespace, q[i], FixturePermittivity);
+        const auto together = streamed.Energies(i, slots.size(), comm);
+        REQUIRE(together.size() == slots.size());
+        REQUIRE(streamed.local[i].size() == streamed.met.size());
+        for (std::size_t k = 0; k < slots.size(); k++)
+        {
+          INFO("dim " << dim << " nodes " << nodes << " integrand " << i << " slot "
+                      << slots[k]);
+          CHECK(std::bit_cast<std::uint64_t>(together[k][0]) ==
+                std::bit_cast<std::uint64_t>(applied[k][0]));
+          CHECK(std::bit_cast<std::uint64_t>(together[k][1]) ==
+                std::bit_cast<std::uint64_t>(applied[k][1]));
+        }
+        CHECK((together[1][0] == 0.0 && together[1][1] == 0.0));
+        CHECK(std::any_of(together.begin(), together.end(),
+                          [](const auto &e) { return e[1] != 0.0; }));
+      }
+      // One integrand alone: the group's first field's numbers (a group changes none).
+      const auto alone = cutcell::StreamPartitionCellEnergies(
+          fespace, std::span(q).subspan(1, 1), FixturePermittivity, segments, R, tol, slots,
+          false);
+      CHECK(alone.Energies(0, slots.size(), comm) ==
+            streamed.Energies(1, slots.size(), comm));
+      const std::vector<cutcell::CellIntegrand> bad = {
+          q[0], [](mfem::ElementTransformation &, const mfem::DenseMatrix &) -> double
+          { throw std::runtime_error("a planted integrand"); }};
+      bool local_elements = rules.work.rule_points > 0;
+      if (local_elements)
+      {
+        CHECK_THROWS_AS(cutcell::StreamPartitionCellEnergies(
+                            fespace, bad, FixturePermittivity, segments, R, tol, slots),
+                        std::runtime_error);
+      }
+    }
+  }
+}
+
+namespace
+{
+
+// A TEST INTEGRAND WITH A TRAVELLING FORM (cutcell::GivenIntegrand): (the element's dofs .
+// its H1 shapes at the point)^2 eps(0, 0), by ONE never-inlined body for a rank's own
+// elements (the dofs read from phi) and for the elements given to it (the packet's dofs).
+[[gnu::noinline]] double ShapeSquare(const mfem::FiniteElement &fe,
+                                     mfem::ElementTransformation &T,
+                                     const mfem::Vector &dofs, const mfem::DenseMatrix &eps,
+                                     mfem::Vector &shape)
+{
+  shape.SetSize(fe.GetDof());
+  fe.CalcShape(T.GetIntPoint(), shape);
+  const double v = shape * dofs;
+  return v * v * eps(0, 0);
+}
+struct Travelling
+{
+  cutcell::CellIntegrand q;
+  cutcell::GivenIntegrand given;
+};
+Travelling TravellingOf(const mfem::ParGridFunction &phi, bool travels = true,
+                        bool throws = false)
+{
+  const mfem::ParFiniteElementSpace *fes = phi.ParFESpace();
+  Travelling out;
+  out.q = [&phi, fes, element = -1, dofs = mfem::Vector(), vdofs = mfem::Array<int>(),
+           shape = mfem::Vector()](mfem::ElementTransformation &T,
+                                   const mfem::DenseMatrix &eps) mutable
+  {
+    if (T.ElementNo != element)
+    {
+      element = T.ElementNo;
+      fes->GetElementVDofs(element, vdofs);
+      phi.GetSubVector(vdofs, dofs);
+    }
+    return ShapeSquare(*fes->GetFE(element), T, dofs, eps, shape);
+  };
+  out.given.travels = [travels]() { return travels; };
+  out.given.pack = [&phi, fes, vdofs = mfem::Array<int>(),
+                    dofs = mfem::Vector()](int element, std::vector<double> &data) mutable
+  {
+    fes->GetElementVDofs(element, vdofs);
+    phi.GetSubVector(vdofs, dofs);
+    data.insert(data.end(), dofs.GetData(), dofs.GetData() + dofs.Size());
+  };
+  struct Held
+  {
+    mfem::Vector dofs, shape;
+    cutcell::CellIntegrand q;
+  };
+  auto held = std::make_shared<Held>();
+  held->q =
+      [fes, h = held.get()](mfem::ElementTransformation &T, const mfem::DenseMatrix &eps)
+  {
+    return ShapeSquare(*fes->FEColl()->FiniteElementForGeometry(T.GetGeometryType()), T,
+                       h->dofs, eps, h->shape);
+  };
+  // (A planted throw at the element's hand-over: every given element meets it, whether a
+  // slot's cell meets the element or not.)
+  out.given.given = [held,
+                     throws](std::span<const double> data) -> const cutcell::CellIntegrand &
+  {
+    if (throws)
+    {
+      throw std::runtime_error("a planted travelling integrand");
+    }
+    held->dofs.SetSize(static_cast<int>(data.size()));
+    std::copy(data.begin(), data.end(), held->dofs.GetData());
+    return held->q;
+  };
+  return out;
+}
+
+}  // namespace
+
+TEST_CASE("CutCellRule the build levelled over the ranks equals each rank's own build",
+          "[CutCell][Serial][Parallel]")
+{
+  // StreamPartitionCellEnergiesLevelled against StreamPartitionCellEnergies for the
+  // integrands {phi's density, psi's density, 2}: BIT FOR BIT at both levels, in 2D and
+  // 3D, on the plain and the curved fixture mesh (the curved elements travel as their
+  // nodal element's point matrix), at every rank count, with the segments standing in ONE
+  // CORNER of the mesh (its rank holds more than the mean: under the bar 1 it gives at 2
+  // ranks and more, others help: the elements given are the elements helped, more than
+  // none); the build's counts summed over the ranks the same; under a bar no rank reaches
+  // nothing is given and the numbers stand; a throwing integrand is raised after the last
+  // message (no rank waits).
+  MPI_Comm comm = Mpi::World();
+  const double R = 0.3, tol = 1e-12;
+  const std::vector<int> slots = {3, 0, 7, 4, 1, 2};
+  for (const int dim : {2, 3})
+  {
+    for (const int nodes : {0, 2})
+    {
+      auto serial = FixtureMesh(dim, nodes);
+      mfem::ParMesh mesh(comm, serial);
+      mfem::H1_FECollection fec(2, dim);
+      mfem::ParFiniteElementSpace fespace(&mesh, &fec);
+      mfem::ParGridFunction phi(&fespace), psi(&fespace);
+      mfem::FunctionCoefficient f([](const mfem::Vector &x)
+                                  { return std::sin(x(0)) * x(1) + x(0); });
+      mfem::FunctionCoefficient g([](const mfem::Vector &x)
+                                  { return std::cos(x(1)) + x(0) * x(0); });
+      phi.ProjectCoefficient(f);
+      psi.ProjectCoefficient(g);
+      std::vector<Segment> segments;  // a bundle of short lines in one corner
+      for (int i = 0; i < 5; i++)
+      {
+        for (int j = 0; j < ((dim == 3) ? 4 : 1); j++)
+        {
+          segments.push_back(
+              {(i + 2 * j) % 5,
+               {0.05 + 0.02 * j, 0.15 + 0.22 * i, (dim == 3) ? 0.4 + 0.3 * j : 0.0},
+               {0.9, 0.03 * i, 0.0}});
+        }
+      }
+      const std::vector<cutcell::CellIntegrand> q = {
+          cutcell::PotentialDensity(phi), cutcell::PotentialDensity(psi),
+          [](mfem::ElementTransformation &, const mfem::DenseMatrix &) { return 2.0; }};
+      const auto plain = cutcell::StreamPartitionCellEnergies(
+          fespace, q, FixturePermittivity, segments, R, tol, slots, false);
+      const auto sum_of = [comm](const cutcell::PartitionWork &w, std::int64_t given)
+      {
+        std::array<long long, 7> n = {w.elements, w.slot_elements, w.near_segments,
+                                      w.balls,    w.points,        w.rule_points,
+                                      given};
+        Mpi::GlobalSum(7, n.data(), comm);
+        return n;
+      };
+      const auto plain_counts = sum_of(plain.work, 0);
+      // The bars: 1 (any rank above the mean gives: the corner's rank does, whatever the
+      // partition), the product's 1.5, and one no rank reaches.
+      for (const double above : {1.0, 1.5, 1.0e9})
+      {
+        INFO("dim " << dim << " nodes " << nodes << " above " << above);
+        const auto levelled = cutcell::StreamPartitionCellEnergiesLevelled(
+            fespace, q, FixturePermittivity, segments, R, tol, slots, false, 0.0, above, 0);
+        auto counts = sum_of(levelled.work, levelled.given);
+        long long helped = levelled.helped;
+        Mpi::GlobalSum(1, &helped, comm);
+        CHECK(counts[6] == helped);
+        CHECK((above > 1.25 || (counts[6] > 0) == (Mpi::Size(comm) > 1)));
+        CHECK((above < 2.0 || counts[6] == 0));
+        CHECK((levelled.rounds > 0) == (counts[6] > 0));
+        counts[6] = 0;
+        CHECK(counts == plain_counts);
+        for (std::size_t i = 0; i < q.size(); i++)
+        {
+          const auto a = plain.Energies(i, slots.size(), comm);
+          const auto b = levelled.Energies(i, slots.size(), comm);
+          REQUIRE(a.size() == b.size());
+          for (std::size_t k = 0; k < a.size(); k++)
+          {
+            INFO("integrand " << i << " slot " << slots[k]);
+            CHECK(std::bit_cast<std::uint64_t>(a[k][0]) ==
+                  std::bit_cast<std::uint64_t>(b[k][0]));
+            CHECK(std::bit_cast<std::uint64_t>(a[k][1]) ==
+                  std::bit_cast<std::uint64_t>(b[k][1]));
+          }
+          CHECK(std::any_of(a.begin(), a.end(), [](const auto &e) { return e[1] != 0.0; }));
+        }
+      }
+      const std::vector<cutcell::CellIntegrand> bad = {
+          q[0], [](mfem::ElementTransformation &, const mfem::DenseMatrix &) -> double
+          { throw std::runtime_error("a planted integrand"); }};
+      bool threw = false;
+      try
+      {
+        cutcell::StreamPartitionCellEnergiesLevelled(
+            fespace, bad, FixturePermittivity, segments, R, tol, slots, false, 0.0, 1.5, 0);
+      }
+      catch (const std::runtime_error &)
+      {
+        threw = true;
+      }
+      Mpi::GlobalOr(1, &threw, comm);
+      CHECK(threw);
+      // THE ENERGIES ON THE HELPING RANK (values travel, not rules): integrands with a
+      // travelling form (one body for own and given elements): the levelled energies are
+      // the streamed form's BIT FOR BIT; every given element came back as values; an
+      // integrand that does not travel sends its rules as before (no values); a helping
+      // rank's throw is raised on the giving and the helping rank after the last message.
+      const Travelling ta = TravellingOf(phi), tb = TravellingOf(psi);
+      const std::vector<cutcell::CellIntegrand> tq = {ta.q, tb.q};
+      const auto travel_plain = cutcell::StreamPartitionCellEnergies(
+          fespace, tq, FixturePermittivity, segments, R, tol, slots, false);
+      for (const int form : {0, 1, 2})  // travelling; one not travelling; the helper throws
+      {
+        INFO("dim " << dim << " nodes " << nodes << " travelling form " << form);
+        const Travelling tc = TravellingOf(psi, form != 1, form == 2);
+        const std::vector<cutcell::GivenIntegrand> given = {ta.given, tc.given};
+        cutcell::StreamedCellEnergies levelled;
+        bool stopped = false;
+        try
+        {
+          levelled = cutcell::StreamPartitionCellEnergiesLevelled(
+              fespace, tq, FixturePermittivity, segments, R, tol, slots, false, 0.0, 1.0, 0,
+              given);
+        }
+        catch (const std::runtime_error &)
+        {
+          stopped = true;
+        }
+        Mpi::GlobalOr(1, &stopped, comm);
+        if (form == 2)
+        {
+          CHECK(stopped == (Mpi::Size(comm) > 1));  // at one rank nothing is given
+          continue;
+        }
+        REQUIRE(!stopped);
+        long long moved[3] = {levelled.given, levelled.helped, levelled.valued};
+        Mpi::GlobalSum(3, moved, comm);
+        CHECK(moved[0] == moved[1]);
+        CHECK((moved[0] > 0) == (Mpi::Size(comm) > 1));
+        CHECK(moved[2] == ((form == 0) ? moved[0] : 0));
+        CHECK(sum_of(levelled.work, 0) == sum_of(travel_plain.work, 0));
+        if (form == 0)
+        {
+          // THE ROUND'S BYTE LAW: packets of 512 B a round: more rounds, the same bits.
+          const auto pieces = cutcell::StreamPartitionCellEnergiesLevelled(
+              fespace, tq, FixturePermittivity, segments, R, tol, slots, false, 0.0, 1.0, 0,
+              given, 512);
+          CHECK((moved[0] == 0 || pieces.rounds > levelled.rounds));
+          CHECK(sum_of(pieces.work, pieces.given) == sum_of(levelled.work, levelled.given));
+          for (std::size_t i = 0; i < tq.size(); i++)
+          {
+            const auto a = levelled.Energies(i, slots.size(), comm);
+            const auto b = pieces.Energies(i, slots.size(), comm);
+            std::size_t differ = 0;
+            for (std::size_t k = 0; k < a.size(); k++)
+            {
+              differ += (std::bit_cast<std::uint64_t>(a[k][0]) !=
+                             std::bit_cast<std::uint64_t>(b[k][0]) ||
+                         std::bit_cast<std::uint64_t>(a[k][1]) !=
+                             std::bit_cast<std::uint64_t>(b[k][1]))
+                            ? 1
+                            : 0;
+            }
+            CHECK(differ == 0);
+          }
+        }
+        for (std::size_t i = 0; i < tq.size(); i++)
+        {
+          const auto a = travel_plain.Energies(i, slots.size(), comm);
+          const auto b = levelled.Energies(i, slots.size(), comm);
+          REQUIRE(a.size() == b.size());
+          for (std::size_t k = 0; k < a.size(); k++)
+          {
+            INFO("integrand " << i << " slot " << slots[k]);
+            CHECK(std::bit_cast<std::uint64_t>(a[k][0]) ==
+                  std::bit_cast<std::uint64_t>(b[k][0]));
+            CHECK(std::bit_cast<std::uint64_t>(a[k][1]) ==
+                  std::bit_cast<std::uint64_t>(b[k][1]));
+          }
+          CHECK(std::any_of(a.begin(), a.end(), [](const auto &e) { return e[1] != 0.0; }));
+        }
+      }
+    }
+  }
+}
+
+TEST_CASE("CutCellRule the levelling's plan fills the helping ranks to the target",
+          "[CutCell][Serial]")
+{
+  // PlanRuleLevelling: the target is the mean, rounded up; a rank above 1.5 targets gives
+  // what it holds beyond the target; the helping ranks take, in rank order, what brings
+  // each to the target and no more; a giving rank's shares sum to its excess; a helper may
+  // take from two giving ranks; a rank between the target and the bar neither gives nor
+  // helps; a bar no rank reaches, or no helper: no plan. LevelShareBefore deals a given
+  // load by the shares (0 before the first helper, all of it after the last).
+  const std::vector<std::int64_t> load = {100, 10, 10, 40, 60, 0}, may(6, 1);
+  const auto plan = cutcell::PlanRuleLevelling(load, may, 1.5, 0, true);
+  CHECK(plan.target == 37);
+  CHECK(plan.giving == std::vector<int>{0, 4});
+  CHECK(plan.helping == std::vector<int>{1, 2, 5});
+  REQUIRE(plan.share.size() == 2);
+  CHECK(plan.first == std::vector<int>{0, 2});
+  CHECK(plan.count == std::vector<int>{3, 1});
+  CHECK(plan.share[0] == std::vector<std::int64_t>{27, 27, 9});
+  CHECK(plan.share[1] == std::vector<std::int64_t>{23});
+  std::vector<std::int64_t> after = load;
+  for (std::size_t j = 0; j < plan.giving.size(); j++)
+  {
+    for (std::size_t k = 0; k < plan.share[j].size(); k++)
+    {
+      after[static_cast<std::size_t>(plan.giving[j])] -= plan.share[j][k];
+      after[static_cast<std::size_t>(
+          plan.helping[static_cast<std::size_t>(plan.first[j]) + k])] += plan.share[j][k];
+    }
+  }
+  CHECK(after == std::vector<std::int64_t>{37, 37, 37, 40, 37, 32});
+  CHECK(cutcell::LevelShareBefore(plan.share[0], 0, 630) == 0);
+  CHECK(cutcell::LevelShareBefore(plan.share[0], 1, 630) == 270);
+  CHECK(cutcell::LevelShareBefore(plan.share[0], 2, 630) == 540);
+  CHECK(cutcell::LevelShareBefore(plan.share[0], 3, 630) == 630);
+  // EQUAL SHARES (the rules' law): the windows in proportion to what is given, the
+  // helpers of a window taking alike: LevelShareBefore is then the h-th part of W.
+  const auto equal = cutcell::PlanRuleLevelling(load, may, 1.5, 0, false);
+  CHECK(equal.giving == plan.giving);
+  CHECK(equal.helping == plan.helping);
+  CHECK(equal.first == std::vector<int>{0, 2});
+  CHECK(equal.count == std::vector<int>{2, 1});
+  REQUIRE(equal.share.size() == 2);
+  CHECK(equal.share[0] == std::vector<std::int64_t>{1, 1});
+  CHECK(equal.share[1] == std::vector<std::int64_t>{1});
+  CHECK(cutcell::LevelShareBefore(equal.share[0], 1, 631) == 315);
+  CHECK(cutcell::LevelShareBefore(equal.share[0], 2, 631) == 631);
+  CHECK(cutcell::PlanRuleLevelling(load, may, 3.0, 0, true).giving.empty());
+  CHECK(cutcell::PlanRuleLevelling(load, may, 1.5, 64, true).giving.empty());
+  const std::vector<std::int64_t> none(6, 0);
+  CHECK(cutcell::PlanRuleLevelling(load, none, 1.5, 0, true).giving.empty());
+  CHECK(cutcell::PlanRuleLevelling(load, none, 1.5, 0, false).giving.empty());
+  const std::vector<std::int64_t> flat(4, 9), may4(4, 1);
+  CHECK(cutcell::PlanRuleLevelling(flat, may4, 1.5, 0, true).giving.empty());
 }
 
 TEST_CASE("CutCellRule a rebuild from held rules equals the build",

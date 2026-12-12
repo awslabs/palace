@@ -6,6 +6,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <iosfwd>
 #include <map>
 #include <stdexcept>
 #include <string>
@@ -83,6 +84,12 @@ std::vector<NpzMember> ReadNpzMembers(const fs::path &path);
 // work of an owner block from T's rows). A damaged archive, a member missing or not
 // stored, or its local header not its own (signature or name) throws std::runtime_error.
 NpyArray ReadNpzMemberHeader(const fs::path &path, const std::string &member);
+
+// The bytes of the open binary file `in` (opened on `path`, at its start) by ONE SIZED
+// READ: the file system's size of `path` is the read's hint only; whatever a wrong hint
+// leaves is read to the stream's end as a character-at-a-time read would, so the bytes
+// are those of such a read in every case (a hint too large ends at the file's end).
+std::string StreamBytes(std::ifstream &in, const fs::path &path);
 
 // Write one .npy file through the checked writer (utils/outputfile.hpp): not collective.
 void WriteNpy(const fs::path &path, const NpyArray &array);

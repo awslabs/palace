@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstring>
 #include <map>
 #include <numeric>
 #include <queue>
@@ -110,12 +111,22 @@ EdgeDistanceTree::NearestResult EdgeDistanceTree::Search(int node_index,
   {
     return best;
   }
+  if (node.IsStub())
+  {
+    MFEM_ABORT("An edge-distance tree query left the nodes this rank kept (rank "
+               << trim_rank << ", the tree of " << trim_label << ", " << global_size
+               << " segments, kept " << segments.size() << "; the point (" << point[0]
+               << ", " << point[1] << ", " << (point.Size() > 2 ? point[2] : 0.0)
+               << ")): a defect of the trimming bound of the surface post set-up, not of "
+                  "the input: please report it!");
+  }
   if (node.IsLeaf())
   {
     for (std::size_t i = node.begin; i < node.end; i++)
     {
-      const std::size_t segment = indices[i];
-      const double distance_squared = DistanceSquaredToSegment(point, segments[segment]);
+      const std::size_t position = indices[i];
+      const std::size_t segment = global_ids.empty() ? position : global_ids[position];
+      const double distance_squared = DistanceSquaredToSegment(point, segments[position]);
       if (distance_squared < best.distance_squared ||
           (distance_squared == best.distance_squared && segment < best.segment))
       {
@@ -148,7 +159,10 @@ EdgeDistanceTree::EdgeDistanceTree(std::vector<mesh::BoundaryEdgeSegment> segmen
   MFEM_VERIFY(metadata.empty() || metadata.size() == segments.size(),
               "Edge-distance tree metadata must match its segments!");
   std::iota(indices.begin(), indices.end(), 0);
-  nodes.reserve(2 * segments.size());
+  global_size = segments.size();
+  has_process_normals = !process_normals.empty();
+  has_metadata = !metadata.empty();
+  nodes.reserve(NodeCount(segments.size()));
   Build(0, segments.size());
 }
 
@@ -159,7 +173,7 @@ double EdgeDistanceTree::DistanceSquared(const mfem::Vector &point) const
 
 EdgeDistanceTree::NearestResult EdgeDistanceTree::Nearest(const mfem::Vector &point) const
 {
-  return Search(0, point, {mfem::infinity(), segments.size()});
+  return Search(0, point, {mfem::infinity(), global_size});
 }
 
 double
@@ -170,8 +184,9 @@ EdgeDistanceTree::DistanceAlongEdgeToNonregularVertex(const mfem::Vector &point,
   {
     return mfem::infinity();
   }
-  MFEM_ASSERT(segment_index < segments.size(), "Invalid edge segment index!");
-  const auto &segment = segments[segment_index];
+  MFEM_ASSERT(segment_index < global_size, "Invalid edge segment index!");
+  const std::size_t position = Position(segment_index);
+  const auto &segment = segments[position];
   double length_squared = 0.0;
   double projection = 0.0;
   for (int d = 0; d < point.Size(); d++)
@@ -184,8 +199,257 @@ EdgeDistanceTree::DistanceAlongEdgeToNonregularVertex(const mfem::Vector &point,
               "Automatic 3D edge topology contains a zero-length segment!");
   const double length = std::sqrt(length_squared);
   const double coordinate = std::clamp(projection / length, 0.0, length);
-  const auto &distances = metadata[segment_index].vertex_distances;
+  const auto &distances = metadata[position].vertex_distances;
   return std::min(distances[0] + coordinate, distances[1] + length - coordinate);
+}
+
+namespace
+{
+
+// The squared distance between two axis-aligned boxes (0 when they meet).
+double BoxGapSquared(const std::array<double, 3> &amin, const std::array<double, 3> &amax,
+                     const std::array<double, 3> &bmin, const std::array<double, 3> &bmax)
+{
+  double gap_squared = 0.0;
+  for (int d = 0; d < 3; d++)
+  {
+    const double gap = std::max({0.0, bmin[d] - amax[d], amin[d] - bmax[d]});
+    gap_squared += gap * gap;
+  }
+  return gap_squared;
+}
+
+}  // namespace
+
+std::size_t EdgeDistanceTree::HeapBytes() const
+{
+  return segments.capacity() * sizeof(mesh::BoundaryEdgeSegment) +
+         process_normals.capacity() * sizeof(std::array<double, 3>) +
+         metadata.capacity() * sizeof(SegmentMetadata) +
+         (indices.capacity() + global_ids.capacity()) * sizeof(std::size_t) +
+         nodes.capacity() * sizeof(Node) + trim_label.capacity();
+}
+
+std::uint64_t EdgeDistanceTree::InputDigest() const
+{
+  MFEM_VERIFY(!IsTrimmed(), "The input digest is read on a whole edge-distance tree!");
+  std::uint64_t digest = 14695981039346656037ULL;  // FNV-1a 64: its offset basis and prime
+  auto Add = [&digest](const auto &value)
+  {
+    unsigned char bytes[sizeof(value)];
+    std::memcpy(bytes, &value, sizeof(value));
+    for (const unsigned char byte : bytes)
+    {
+      digest = (digest ^ byte) * 1099511628211ULL;
+    }
+  };
+  for (std::size_t i = 0; i < segments.size(); i++)
+  {
+    Add(segments[i].p0);
+    Add(segments[i].p1);
+    if (has_process_normals)
+    {
+      Add(process_normals[i]);
+    }
+    if (has_metadata)
+    {
+      const auto &entry = metadata[i];
+      Add(entry.component);
+      Add(entry.chain);
+      Add(entry.vertex_types);
+      Add(entry.vertex_distances);
+    }
+  }
+  return digest;
+}
+
+std::size_t EdgeDistanceTree::NodeCount(std::size_t count)
+{
+  // The nodes Build makes for `count` segments (it splits at the middle above leaf_size).
+  return (count <= leaf_size) ? 1 : 1 + NodeCount(count / 2) + NodeCount(count - count / 2);
+}
+
+std::size_t EdgeDistanceTree::Position(std::size_t index) const
+{
+  if (!IsTrimmed())
+  {
+    return index;
+  }
+  const auto it = std::lower_bound(global_ids.begin(), global_ids.end(), index);
+  MFEM_VERIFY(it != global_ids.end() && *it == index,
+              "An edge-distance tree read segment "
+                  << index << " that this rank did not keep (rank " << trim_rank
+                  << ", the tree of " << trim_label
+                  << "): a defect of the trimming of the surface post set-up, not of the "
+                     "input: please report it!");
+  return static_cast<std::size_t>(it - global_ids.begin());
+}
+
+double EdgeDistanceTree::TrimReachSquared(const QueryBox &box) const
+{
+  MFEM_VERIFY(!IsTrimmed(), "The reach of a trim is read on a whole edge-distance tree!");
+  // A distance to a segment or to a box is convex in the point: its largest value over the
+  // box is at one of the box's corners.
+  std::array<mfem::Vector, 8> corners;
+  for (int k = 0; k < 8; k++)
+  {
+    corners[k].SetSize(3);
+    for (int d = 0; d < 3; d++)
+    {
+      corners[k](d) = ((k >> d) & 1) ? box.max[d] : box.min[d];
+    }
+  }
+  auto Farthest = [&corners](const auto &distance_squared)
+  {
+    double farthest = 0.0;
+    for (const auto &corner : corners)
+    {
+      farthest = std::max(farthest, distance_squared(corner));
+    }
+    return farthest;
+  };
+  // Every leaf that is the FIRST leaf of the search of some point of the box (the search
+  // follows the nearer child while it has found nothing): a child is passed over only when
+  // it is farther from every point of the box than its sibling is from the farthest. After
+  // that leaf the search enters no node farther than the distance it found there, which
+  // over the box is at most the least farthest-corner distance of the leaf's segments.
+  double reach_squared = 0.0;
+  std::vector<int> stack = {0};
+  while (!stack.empty())
+  {
+    const Node &node = nodes[stack.back()];
+    stack.pop_back();
+    if (node.IsLeaf())
+    {
+      double leaf_squared = mfem::infinity();
+      for (std::size_t i = node.begin; i < node.end; i++)
+      {
+        const auto &segment = segments[indices[i]];
+        leaf_squared = std::min(leaf_squared,
+                                Farthest([&segment](const mfem::Vector &p)
+                                         { return DistanceSquaredToSegment(p, segment); }));
+      }
+      reach_squared = std::max(reach_squared, leaf_squared);
+      continue;
+    }
+    const Node &left = nodes[node.left];
+    const Node &right = nodes[node.right];
+    if (BoxGapSquared(box.min, box.max, left.min, left.max) <=
+        Farthest([&right](const mfem::Vector &p)
+                 { return DistanceSquaredToBox(p, right); }))
+    {
+      stack.push_back(node.left);
+    }
+    if (BoxGapSquared(box.min, box.max, right.min, right.max) <=
+        Farthest([&left](const mfem::Vector &p) { return DistanceSquaredToBox(p, left); }))
+    {
+      stack.push_back(node.right);
+    }
+  }
+  return reach_squared;
+}
+
+std::shared_ptr<const EdgeDistanceTree>
+EdgeDistanceTree::Trimmed(const std::vector<QueryBox> &boxes,
+                          const std::vector<double> &reaches_squared, int rank,
+                          std::string label) const
+{
+  MFEM_VERIFY(!IsTrimmed() && boxes.size() == reaches_squared.size() && rank >= 0,
+              "An edge-distance tree is trimmed from the whole tree, one reach a box!");
+  // Every node within the reach of a box (a child's box lies inside its parent's).
+  std::vector<char> kept(nodes.size(), 0);
+  for (std::size_t i = 0; i < boxes.size(); i++)
+  {
+    std::vector<int> stack = {0};
+    while (!stack.empty())
+    {
+      const int n = stack.back();
+      stack.pop_back();
+      const Node &node = nodes[n];
+      if (BoxGapSquared(boxes[i].min, boxes[i].max, node.min, node.max) <=
+          reaches_squared[i])
+      {
+        kept[n] = 1;
+        if (!node.IsLeaf())
+        {
+          stack.insert(stack.end(), {node.left, node.right});
+        }
+      }
+    }
+  }
+  // The kept leaves' segments, in global order.
+  std::shared_ptr<EdgeDistanceTree> trimmed(new EdgeDistanceTree());
+  std::vector<std::size_t> compact(segments.size(), segments.size());
+  for (std::size_t n = 0; n < nodes.size(); n++)
+  {
+    for (std::size_t i = nodes[n].begin; kept[n] && nodes[n].IsLeaf() && i < nodes[n].end;
+         i++)
+    {
+      compact[indices[i]] = 0;
+    }
+  }
+  for (std::size_t s = 0; s < segments.size(); s++)
+  {
+    if (compact[s] < segments.size())
+    {
+      compact[s] = trimmed->global_ids.size();
+      trimmed->global_ids.push_back(s);
+      trimmed->segments.push_back(segments[s]);
+    }
+  }
+  for (const std::size_t s : trimmed->global_ids)
+  {
+    if (HasProcessNormals())
+    {
+      trimmed->process_normals.push_back(process_normals[s]);
+    }
+    if (HasMetadata())
+    {
+      trimmed->metadata.push_back(metadata[s]);
+    }
+  }
+  // The kept nodes in the same tree order; an unkept child of a kept node becomes a stub.
+  auto Copy = [&](const auto &self, int n) -> int
+  {
+    Node node = nodes[n];
+    const int index = static_cast<int>(trimmed->nodes.size());
+    if (!kept[n] || node.IsLeaf())
+    {
+      node.begin = trimmed->indices.size();
+      for (std::size_t i = nodes[n].begin; kept[n] && i < nodes[n].end; i++)
+      {
+        trimmed->indices.push_back(compact[indices[i]]);
+      }
+      node.end = trimmed->indices.size();
+      if (!kept[n])
+      {
+        node.left = node.right = -2;
+      }
+      trimmed->nodes.push_back(node);
+      return index;
+    }
+    trimmed->nodes.push_back(node);
+    const int left = self(self, node.left);
+    const int right = self(self, node.right);
+    trimmed->nodes[index].left = left;
+    trimmed->nodes[index].right = right;
+    return index;
+  };
+  Copy(Copy, 0);
+  for (auto *ids : {&trimmed->global_ids, &trimmed->indices})
+  {
+    ids->shrink_to_fit();
+  }
+  trimmed->segments.shrink_to_fit();
+  trimmed->process_normals.shrink_to_fit();
+  trimmed->metadata.shrink_to_fit();
+  trimmed->nodes.shrink_to_fit();
+  trimmed->global_size = global_size;
+  trimmed->has_process_normals = has_process_normals;
+  trimmed->has_metadata = has_metadata;
+  trimmed->trim_rank = rank;
+  trimmed->trim_label = std::move(label);
+  return trimmed;
 }
 
 EdgeFrame BuildEdgeFrame(const mesh::BoundaryEdgeSegment &segment,

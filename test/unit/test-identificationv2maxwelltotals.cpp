@@ -6,10 +6,12 @@
 // field records with the time-average weight, the serving's totals on them.
 
 #include <array>
+#include <bit>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <memory>
+#include <span>
 #include <stdexcept>
 #include <string>
 #include <utility>
@@ -183,6 +185,99 @@ TEST_CASE("IdentificationV2 Maxwell totals: MXT-8a the cell integrand of a Nedel
     mfem::ParFiniteElementSpace nd2(&mesh, &nd_fec);
     mfem::ParGridFunction other(&nd2);
     CHECK_THROWS_AS(MaxwellCellIntegrand(curl, other), std::invalid_argument);
+  }
+}
+
+TEST_CASE("IdentificationV2 Maxwell totals: MXT-8d the cell integrand on a helping rank",
+          "[identificationv2][Serial][Parallel]")
+{
+  // THE ENERGIES OF GIVEN ELEMENTS ON THE HELPING RANK (MaxwellGivenIntegrand; values
+  // travel, not rules): at Nedelec orders 1 and 2, on the cube in 384 tetrahedra, plain and
+  // curved (a nodal space of order 2, its nodes moved), two complex fields a group, the
+  // segments crowded in one corner (its rank gives under the bar 1): the levelled energies
+  // with the travelling integrands are StreamPartitionCellEnergies's BIT FOR BIT at both
+  // levels; every given element came back as values; without them (the rules travel) the
+  // same bits; an H1 field and parts on two spaces are refused.
+  MPI_Comm comm = Mpi::World();
+  const double R = 0.3, tol = 1e-12;
+  const std::vector<int> slots = {2, 0, 1};
+  std::vector<cutcell::Segment> segments;
+  for (int i = 0; i < 6; i++)
+  {
+    segments.push_back(
+        {i % 3, {0.03 + 0.01 * i, 0.1 + 0.07 * i, 0.12 + 0.05 * i}, {0.5, 0.02 * i, 0.01}});
+  }
+  for (const bool curved : {false, true})
+  {
+    mfem::Mesh serial =
+        mfem::Mesh::MakeCartesian3D(4, 4, 4, mfem::Element::TETRAHEDRON, 1.0, 1.0, 1.0);
+    if (curved)
+    {
+      serial.SetCurvature(2);
+      serial.Transform(
+          [](const mfem::Vector &x, mfem::Vector &y)
+          {
+            y = x;
+            y(0) += 0.03 * std::sin(3.0 * x(1)) * x(2);
+            y(2) += 0.02 * x(0) * x(1);
+          });
+    }
+    mfem::ParMesh mesh(comm, serial);
+    for (const int p : {1, 2})
+    {
+      INFO("curved " << curved << " p " << p);
+      mfem::ND_FECollection nd_fec(p, 3);
+      mfem::ParFiniteElementSpace nd(&mesh, &nd_fec);
+      mfem::ParGridFunction curl(&nd), grad(&nd);
+      mfem::VectorFunctionCoefficient fc(3, [p](const mfem::Vector &x, mfem::Vector &E)
+                                         { TotalsCurlField(x, p + 1, E); });
+      mfem::VectorFunctionCoefficient fg(3, [p](const mfem::Vector &x, mfem::Vector &E)
+                                         { TotalsGradientField(x, p + 1, E); });
+      curl.ProjectCoefficient(fc);
+      grad.ProjectCoefficient(fg);
+      const std::vector<cutcell::CellIntegrand> q = {MaxwellCellIntegrand(curl, grad),
+                                                     MaxwellCellIntegrand(grad, curl)};
+      const std::vector<cutcell::GivenIntegrand> given = {
+          MaxwellGivenIntegrand(curl, grad), MaxwellGivenIntegrand(grad, curl)};
+      CHECK(given[0].travels());
+      const auto plain = cutcell::StreamPartitionCellEnergies(
+          nd, q, TotalsPermittivity, segments, R, tol, slots, false);
+      for (const bool values : {true, false})
+      {
+        INFO("values " << values);
+        const auto levelled = cutcell::StreamPartitionCellEnergiesLevelled(
+            nd, q, TotalsPermittivity, segments, R, tol, slots, false, 0.0, 1.0, 0,
+            values ? std::span<const cutcell::GivenIntegrand>(given)
+                   : std::span<const cutcell::GivenIntegrand>());
+        long long moved[3] = {levelled.given, levelled.helped, levelled.valued};
+        Mpi::GlobalSum(3, moved, comm);
+        CHECK(moved[0] == moved[1]);
+        CHECK((moved[0] > 0) == (Mpi::Size(comm) > 1));
+        CHECK(moved[2] == (values ? moved[0] : 0));
+        for (std::size_t i = 0; i < q.size(); i++)
+        {
+          const auto a = plain.Energies(i, slots.size(), comm);
+          const auto b = levelled.Energies(i, slots.size(), comm);
+          REQUIRE(a.size() == b.size());
+          for (std::size_t k = 0; k < a.size(); k++)
+          {
+            INFO("integrand " << i << " slot " << slots[k]);
+            CHECK(a[k][1] > 0.0);
+            CHECK(std::bit_cast<std::uint64_t>(a[k][0]) ==
+                  std::bit_cast<std::uint64_t>(b[k][0]));
+            CHECK(std::bit_cast<std::uint64_t>(a[k][1]) ==
+                  std::bit_cast<std::uint64_t>(b[k][1]));
+          }
+        }
+      }
+      mfem::H1_FECollection h1_fec(p, 3);
+      mfem::ParFiniteElementSpace h1(&mesh, &h1_fec);
+      mfem::ParGridFunction phi(&h1);
+      CHECK_THROWS_AS(MaxwellGivenIntegrand(phi, phi), std::invalid_argument);
+      mfem::ParFiniteElementSpace nd2(&mesh, &nd_fec);
+      mfem::ParGridFunction other(&nd2);
+      CHECK_THROWS_AS(MaxwellGivenIntegrand(curl, other), std::invalid_argument);
+    }
   }
 }
 
@@ -401,6 +496,62 @@ TEST_CASE("IdentificationV2 Maxwell totals: MXT-8c the serving's totals on a who
   const ServedEnergies whole = {MaxwellFieldRecords(parts.records, 2), parts.runs,
                                 parts.covers};
   const CellClassTable t = CellClassTableOf(h, TotalsStations(h), plan, whole, 2);
+  const auto same_table = [](const CellClassTable &a, const CellClassTable &b)
+  {
+    return a.parts == b.parts && a.owner_by == b.owner_by &&
+           a.owner_record_by == b.owner_record_by && a.owner_record == b.owner_record &&
+           a.owner_cover == b.owner_cover && a.run_record == b.run_record &&
+           a.run_raw_off == b.run_raw_off && a.run_end_off == b.run_end_off &&
+           a.run_chain == b.run_chain && a.run_closed == b.run_closed &&
+           a.run_served == b.run_served && a.run_word == b.run_word &&
+           a.run_raw == b.run_raw && a.run_end == b.run_end && a.run_s == b.run_s &&
+           a.covers.size() == b.covers.size();
+  };
+  // ONE FIELD READ IN PLACE (CellClassTableOfField) = the table over that field's records
+  // copied with field 0, its record indices mapped back to the whole list's.
+  for (std::int32_t F = 0; F < 2; F++)
+  {
+    ServedEnergies one;
+    one.runs = whole.runs, one.covers = whole.covers, one.contacts = whole.contacts;
+    std::vector<std::int64_t> index;
+    for (std::size_t k = 0; k < whole.records.size(); k++)
+    {
+      if (whole.records[k].record.field.field == F)
+      {
+        one.records.push_back(whole.records[k]);
+        one.records.back().record.field.field = 0;
+        index.push_back(static_cast<std::int64_t>(k));
+      }
+    }
+    CellClassTable copy = CellClassTableOf(h, TotalsStations(h), plan, one, 1);
+    for (auto *v : {&copy.owner_record, &copy.run_record})
+    {
+      for (auto &k : *v)
+      {
+        k = (k >= 0) ? index.at(static_cast<std::size_t>(k)) : k;
+      }
+    }
+    const CellClassTable at = CellClassTableOfField(h, TotalsStations(h), plan, whole, F);
+    CHECK((!index.empty() && index.size() < whole.records.size()));
+    CHECK(same_table(at, copy));
+  }
+  CHECK_THROWS_AS(CellClassTableOfField(h, TotalsStations(h), plan, whole, -1),
+                  std::invalid_argument);
+  // ANOTHER FIELD ON A KEPT TABLE (CellClassTableSetField) = that field's own table; the
+  // two fields' tables differ (their records' indices).
+  {
+    CellClassTable kept = CellClassTableOfField(h, TotalsStations(h), plan, whole, 0);
+    CHECK(!same_table(kept, CellClassTableOfField(h, TotalsStations(h), plan, whole, 1)));
+    for (const std::int32_t F : {1, 0, 1})
+    {
+      CellClassTableSetField(h, plan, whole, F, kept);
+      CHECK(same_table(kept, CellClassTableOfField(h, TotalsStations(h), plan, whole, F)));
+    }
+    CHECK_THROWS_AS(CellClassTableSetField(h, plan, whole, -1, kept),
+                    std::invalid_argument);
+    CellClassTable two = t;  // a table of two parts: not one field's
+    CHECK_THROWS_AS(CellClassTableSetField(h, plan, whole, 0, two), std::invalid_argument);
+  }
   const std::int32_t raw_label = kClassOwnerWord - 2;  // owner 2: raw by NO-MODEL
   const int scale = owners::ScaleExponent(100.0);
   {

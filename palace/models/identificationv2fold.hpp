@@ -9,12 +9,15 @@
 #include <cstdint>
 #include <stdexcept>
 #include <string>
+#include <string_view>
 #include <vector>
 #include "models/identificationv2geometry.hpp"
 #include "models/identificationv2guard.hpp"
 
 namespace palace::identv2
 {
+
+class RootSpread;
 
 //
 // THE FOLD DECISION (package P2, design note 7; its pinned form is the fold-pin lane's
@@ -144,7 +147,12 @@ struct FoldDecision
 // mesh's, ruling P2-R3 / Q5), and the classification updated: an UNDECIDED edge read SMOOTH
 // becomes INTERIOR with edge_facet, FOLD becomes kClassF (F_box in edge_fbox); a
 // DIEL-UNDECIDED edge read FOLD becomes DIEL, SMOOTH is dropped.
-FoldDecision DecideFolds(EdgeClassification &classification, double X, double R);
+// With a spread (identificationv2spread.hpp) each edge's flood is made on the root and the
+// rest of its reading on a rank (kind kFoldSections: FoldSectionsKernel); the readings,
+// their order and a stop's words are the same.
+FoldDecision DecideFolds(EdgeClassification &classification, double X, double R,
+                         const RootSpread *spread = nullptr);
+std::string FoldSectionsKernel(std::string_view item);
 
 // A NAMED STOP OF THE FOLD PAGE's FORM (FOLD-PIN S2c (3), S2d; foldpin.FormStop): an
 // internal assertion of the page (FP-POLY, FP-DUP-BITS, I1, I2), never a class, that

@@ -77,6 +77,16 @@ SurfaceDensity MaxwellFieldDensity(SurfaceDensity part_density);
 cutcell::CellIntegrand MaxwellCellIntegrand(const mfem::ParGridFunction &E_re,
                                             const mfem::ParGridFunction &E_im);
 
+// THE SAME INTEGRAND FOR ELEMENTS GIVEN TO A HELPING RANK (cutcell::GivenIntegrand; the
+// levelled form's energies: values travel, not rules): `pack` writes an element's two
+// parts' local dofs as MaxwellCellIntegrand's state holds them (after InvTransformPrimal);
+// `given` is the integrand on one element held by those dofs, on any rank of the space:
+// the Nedelec element is the collection's of the transformation's geometry and the
+// point's body is MaxwellCellIntegrand's (one never-inlined function): the same bits.
+// `travels`: every local element is the collection's one element of its geometry.
+cutcell::GivenIntegrand MaxwellGivenIntegrand(const mfem::ParGridFunction &E_re,
+                                              const mfem::ParGridFunction &E_im);
+
 }  // namespace palace::identv2
 
 #endif  // PALACE_MODELS_IDENTIFICATION_V2_MAXWELL_TOTALS_HPP
