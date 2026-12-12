@@ -36,12 +36,12 @@ bool SameBits(const std::vector<mesh::BoundaryEdgeSegment> &a,
   return true;
 }
 
-// The root's list against the replicated one; on another rank nothing is held (a count).
+// The root's list against the replicated one (an empty one too: a closed surface has no
+// perimeter); on another rank nothing is held (a count).
 void CheckRootOnly(const mfem::ParMesh &mesh,
                    const std::vector<mesh::BoundaryEdgeSegment> &replicated,
                    const std::vector<mesh::BoundaryEdgeSegment> &root_only)
 {
-  REQUIRE(!replicated.empty());
   if (Mpi::Root(mesh.GetComm()))
   {
     CHECK(SameBits(replicated, root_only));
