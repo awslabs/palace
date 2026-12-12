@@ -5,7 +5,8 @@
 // ranks cut the parts (the root alone, or helpers holding an exact copy of the root's
 // tree: group sizes P, 2 and 1), every rank keeps the trim of its own boxes made on the
 // whole tree, field for field, or the root's whole tree field for field where the trim is
-// not smaller; and the rule of the helpers' group size.
+// not smaller, and answers as the tree made on that rank without Pack and Unpack; and the
+// rule of the helpers' group size.
 
 #include <algorithm>
 #include <array>
@@ -17,6 +18,7 @@
 #include <vector>
 #include <mfem.hpp>
 #include <catch2/catch_test_macros.hpp>
+#include "edgedistancetesting.hpp"
 #include "models/surfacepostoperator.hpp"
 #include "utils/communication.hpp"
 #include "utils/edgedistance.hpp"
@@ -29,8 +31,9 @@ namespace
 
 using Box = EdgeDistanceTree::QueryBox;
 
-// Short planar segments of random direction with normals and metadata (every packed field).
-std::shared_ptr<const EdgeDistanceTree> MakeShareTree(std::size_t count)
+// Short planar segments of random direction with normals and metadata (every packed field);
+// `wall`: the same with y and z swapped (a node's box narrower in y than in z).
+std::shared_ptr<const EdgeDistanceTree> MakeShareTree(std::size_t count, bool wall)
 {
   std::mt19937 rng(20261212);
   std::uniform_real_distribution<double> unit(0.0, 1.0);
@@ -48,6 +51,12 @@ std::shared_ptr<const EdgeDistanceTree> MakeShareTree(std::size_t count)
     metadata[i].chain = static_cast<int>(i / 13);
     metadata[i].vertex_types = {static_cast<int>(i % 3), -1};
     metadata[i].vertex_distances = {unit(rng), 2.0 * unit(rng)};
+  }
+  for (std::size_t i = 0; wall && i < count; i++)
+  {
+    std::swap(segments[i].p0[1], segments[i].p0[2]);
+    std::swap(segments[i].p1[1], segments[i].p1[2]);
+    normals[i] = {0.0, 1.0, 0.0};
   }
   return std::make_shared<EdgeDistanceTree>(std::move(segments), std::move(normals),
                                             std::move(metadata));
@@ -96,69 +105,84 @@ TEST_CASE("EdgeDistanceTreeShareByHelpers", "[edgedistance][Serial][Parallel]")
   const MPI_Comm comm = Mpi::World();
   const int rank = Mpi::Rank(comm), size = Mpi::Size(comm);
   const bool root = Mpi::Root(comm);
-  const auto whole = root ? MakeShareTree(3000) : nullptr;
-  // The root's packed tree on every rank (compared below by bytes) and its copy there.
-  std::vector<double> root_reals;
-  std::vector<long long int> root_ints;
-  if (root)
+  // A flat perimeter and a wall. Every rank makes the tree without Pack and Unpack (the
+  // reference of the answers); the share's source is the root's.
+  for (const bool wall : {false, true})
   {
-    whole->Pack(root_reals, root_ints);
-  }
-  long long int sizes[2] = {static_cast<long long int>(root_reals.size()),
-                            static_cast<long long int>(root_ints.size())};
-  Mpi::Broadcast(2, sizes, 0, comm);
-  root_reals.resize(sizes[0]);
-  root_ints.resize(sizes[1]);
-  Mpi::BroadcastLarge(sizes[0], root_reals.data(), 0, comm);
-  Mpi::BroadcastLarge(sizes[1], root_ints.data(), 0, comm);
-  const auto reference = root ? whole : EdgeDistanceTree::Unpack(root_reals, root_ints);
-  long long int heap_bytes = root ? static_cast<long long int>(whole->HeapBytes()) : 0;
-  Mpi::Broadcast(1, &heap_bytes, 0, comm);
-  const auto root_bytes = static_cast<std::size_t>(heap_bytes);  // the root's whole tree's
-  for (const bool large : {false, true})
-  {
-    // A rank's own boxes: element-sized boxes in its strip, or one box over everything
-    // (its trim is not smaller than the whole tree: it keeps the whole tree).
-    std::vector<Box> boxes;
-    std::mt19937 rng(7 + rank);
-    std::uniform_real_distribution<double> unit(0.0, 1.0);
-    const double strip = 10.0 / size;
-    for (int k = 0; !large && k < 40; k++)
+    const auto original = MakeShareTree(3000, wall);
+    const auto whole = root ? original : nullptr;
+    // The root's packed tree on every rank (compared below by bytes) and its copy there.
+    std::vector<double> root_reals;
+    std::vector<long long int> root_ints;
+    if (root)
     {
-      const double s = 0.02 + 0.1 * unit(rng);
-      const std::array<double, 3> lo = {rank * strip + strip * unit(rng), 10.0 * unit(rng),
-                                        -0.05};
-      boxes.push_back({lo, {lo[0] + s, lo[1] + s, 0.2}});
+      whole->Pack(root_reals, root_ints);
     }
-    if (large)
+    long long int sizes[2] = {static_cast<long long int>(root_reals.size()),
+                              static_cast<long long int>(root_ints.size())};
+    Mpi::Broadcast(2, sizes, 0, comm);
+    root_reals.resize(sizes[0]);
+    root_ints.resize(sizes[1]);
+    Mpi::BroadcastLarge(sizes[0], root_reals.data(), 0, comm);
+    Mpi::BroadcastLarge(sizes[1], root_ints.data(), 0, comm);
+    REQUIRE(SamePacked(*original, root_reals, root_ints));  // the same tree on every rank
+    const auto reference = root ? whole : EdgeDistanceTree::Unpack(root_reals, root_ints);
+    long long int heap_bytes = root ? static_cast<long long int>(whole->HeapBytes()) : 0;
+    Mpi::Broadcast(1, &heap_bytes, 0, comm);
+    const auto root_bytes =
+        static_cast<std::size_t>(heap_bytes);  // the root's whole tree's
+    for (const bool large : {false, true})
     {
-      boxes.push_back({{-1.0, -1.0, -1.0}, {14.0, 14.0, 1.0}});
-    }
-    std::vector<double> reaches;
-    for (const auto &box : boxes)
-    {
-      reaches.push_back(reference->TrimReachSquared(box));
-    }
-    const auto expected = reference->Trimmed(boxes, reaches, rank, "the test tree");
-    const bool expect_whole = !root && expected->HeapBytes() >= root_bytes;
-    CHECK((!large || root || expect_whole));
-    for (const int group : {size, 2, 1, EdgeDistanceTreeGroupSize(size)})
-    {
-      const auto share = ShareEdgeDistanceTree(root ? whole : nullptr, boxes,
-                                               "the test tree", comm, group);
-      CHECK(share.whole_bytes == root_bytes);
-      CHECK(share.whole == expect_whole);
-      REQUIRE(share.tree);
-      if (root || expect_whole)
+      // A rank's own boxes: element-sized boxes in its strip, or one box over everything
+      // (its trim is not smaller than the whole tree: it keeps the whole tree).
+      std::vector<Box> boxes;
+      std::mt19937 rng(7 + rank);
+      std::uniform_real_distribution<double> unit(0.0, 1.0);
+      const double strip = 10.0 / size;
+      for (int k = 0; !large && k < 40; k++)
       {
-        CHECK(
-            SamePacked(*share.tree, root_reals, root_ints));  // the root's, field for field
-        continue;
+        const double s = 0.02 + 0.1 * unit(rng);
+        const std::array<double, 3> lo = {rank * strip + strip * unit(rng),
+                                          10.0 * unit(rng), -0.05};
+        boxes.push_back({lo, {lo[0] + s, lo[1] + s, 0.2}});
       }
-      std::vector<double> reals;
-      std::vector<long long int> ints;
-      expected->Pack(reals, ints);
-      CHECK(SamePacked(*share.tree, reals, ints));  // the trim on the whole tree
+      if (large)
+      {
+        boxes.push_back({{-1.0, -1.0, -1.0}, {14.0, 14.0, 1.0}});
+      }
+      for (auto &box : boxes)
+      {
+        box = wall ? edgedistance::testing::SwappedYZ(box) : box;
+      }
+      std::vector<double> reaches;
+      for (const auto &box : boxes)
+      {
+        reaches.push_back(reference->TrimReachSquared(box));
+      }
+      const auto expected = reference->Trimmed(boxes, reaches, rank, "the test tree");
+      const bool expect_whole = !root && expected->HeapBytes() >= root_bytes;
+      CHECK((!large || root || expect_whole));
+      for (const int group : {size, 2, 1, EdgeDistanceTreeGroupSize(size)})
+      {
+        const auto share = ShareEdgeDistanceTree(root ? whole : nullptr, boxes,
+                                                 "the test tree", comm, group);
+        CHECK(share.whole_bytes == root_bytes);
+        CHECK(share.whole == expect_whole);
+        REQUIRE(share.tree);
+        // Its answers in the rank's boxes and every segment it keeps: the original's.
+        CHECK(edgedistance::testing::AnswerDifferences(*original, *share.tree, boxes,
+                                                       13 + rank) == 0);
+        if (root || expect_whole)
+        {
+          CHECK(SamePacked(*share.tree, root_reals,
+                           root_ints));  // the root's, field for field
+          continue;
+        }
+        std::vector<double> reals;
+        std::vector<long long int> ints;
+        expected->Pack(reals, ints);
+        CHECK(SamePacked(*share.tree, reals, ints));  // the trim on the whole tree
+      }
     }
   }
 }
