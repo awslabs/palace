@@ -310,6 +310,19 @@ TEST_CASE(
           {7, {-0.3, -0.2, (dim == 3) ? -0.25 : 0.0}, {1.1, 0.9, (dim == 3) ? 1.0 : 0.0}});
       segments.push_back({0, {0.9, 0.1, (dim == 3) ? 0.9 : 0.0}, {0.02, 0.01, 0.0}});
       segments.push_back({2, {0.2, 0.2, (dim == 3) ? 0.15 : 0.0}, {0.0, 0.0, 0.0}});
+      // Point sites scattered over the domain (a fixed pseudo-random draw): each is
+      // registered in one cell of the grid alone, so a cell the walk skips loses one.
+      std::uint32_t seed = 271828u;
+      const auto draw = [&seed]()
+      {
+        seed = seed * 1664525u + 1013904223u;
+        return static_cast<double>(seed >> 8) / static_cast<double>(1u << 24);
+      };
+      for (int k = 0; k < 150; k++)
+      {
+        const double x = draw(), y = draw(), z = (dim == 3) ? draw() : 0.0;
+        segments.push_back({slots[k % slots.size()], {x, y, z}, {0.0, 0.0, 0.0}});
+      }
       const auto rules = cutcell::BuildPartitionCellRules(fespace, segments, R, tol, slots);
       mfem::IsoparametricTransformation T;
       std::size_t stored = 0, different = 0, met = 0;
