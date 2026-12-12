@@ -106,13 +106,30 @@ public:
   // point of the box can enter: the largest, over the leaves that can be such a search's
   // first leaf, of the least squared distance of the leaf's segments from the farthest
   // corner. Kept squared, as the search compares (no square root rounded and squared again
-  // drops a node at exactly the reach). A whole tree only.
+  // drops a node at exactly the reach). On a rank's part (a trimmed tree) a stub the search
+  // would enter is a named stop.
   double TrimReachSquared(const QueryBox &box) const;
   // Keep every node whose squared distance from boxes[i] is at most reaches_squared[i] for
-  // some i; `rank` and `label` name the tree in the stop's text.
+  // some i; `rank` and `label` name the tree in the stop's text. From a rank's part (a
+  // trimmed tree, its global indices kept) a stub within a reach is a named stop.
   std::shared_ptr<const EdgeDistanceTree>
   Trimmed(const std::vector<QueryBox> &boxes, const std::vector<double> &reaches_squared,
           int rank, std::string label) const;
+  // The box of the root node (every segment's ends lie in it).
+  QueryBox RootBox() const { return {nodes[0].min, nodes[0].max}; }
+  // A RANK'S PART (the root's side of the surface post set-up): the squared distance from
+  // `box` within which lies every node that the trim or the reach of any box inside `box`
+  // can need: TrimReachSquared(box) (1 + 2^-20) + 2^-40 D^2, D the diagonal of the box that
+  // holds `box` and the root box. The two margins bound rounding only (a box gap's few
+  // ulps; a segment distance's error, below 2^-46 D^2): they can add nodes to the part,
+  // never change an answer; a part found short is a named stop (Trimmed, TrimReachSquared).
+  static constexpr double part_reach_relative = 0x1p-20, part_reach_absolute = 0x1p-40;
+  double PartReachSquared(const QueryBox &box) const;
+  // A trimmed tree as two flat arrays and back, field for field (a rank's part, sent by
+  // the root of the surface post set-up).
+  void Pack(std::vector<double> &reals, std::vector<long long int> &ints) const;
+  static std::shared_ptr<const EdgeDistanceTree>
+  Unpack(const std::vector<double> &reals, const std::vector<long long int> &ints);
   // Distance to ONE segment of the tree (the per-segment test of the sagitta-aware
   // exclusion, ExcludeCoincidentEdgeSegments).
   double DistanceSquaredToSegment(const mfem::Vector &point, std::size_t index) const
@@ -202,6 +219,8 @@ void RecordEdgeExclusionEnds(const std::vector<mesh::BoundaryEdgeSegment> &segme
                              const std::vector<std::array<double, 6>> &exclude_segments,
                              double tolerance, EdgeExclusionRecord &record);
 
+// With root_only the lists are gathered on the root alone and the tree is the root's
+// (nullptr on the other ranks, which make the same collective calls). Collective.
 std::shared_ptr<const EdgeDistanceTree> BuildEdgeDistanceTree(
     const mfem::ParMesh &mesh, const std::vector<int> &edge_attributes,
     const std::vector<int> &edge_exclude_attributes,
@@ -209,7 +228,7 @@ std::shared_ptr<const EdgeDistanceTree> BuildEdgeDistanceTree(
     const std::vector<std::array<double, 6>> &edge_exclude_segments = {},
     double edge_exclude_segment_tolerance = 0.0,
     const std::vector<double> &edge_exclude_segment_sagittas = {},
-    EdgeExclusionRecord *record = nullptr);
+    EdgeExclusionRecord *record = nullptr, bool root_only = false);
 
 void ExcludeCoincidentEdgeSegments(
     const std::vector<std::array<double, 6>> &exclude_segments,
@@ -233,10 +252,13 @@ GetInterfaceMetalEdgeSegmentIndices(const MetalEdgeGeometry &geometry, int inter
                                     InterfaceDielectric interface_type,
                                     bool physical_only = true);
 
+// With root_only the excluded faces' list is gathered on the root alone, which filters the
+// indices (another rank's are left as given). Collective.
 void ExcludeMetalEdgeSegmentIndices(const mfem::ParMesh &mesh,
                                     const MetalEdgeGeometry &geometry,
                                     const std::vector<int> &exclude_attributes,
-                                    std::vector<std::size_t> &segment_indices);
+                                    std::vector<std::size_t> &segment_indices,
+                                    bool root_only = false);
 
 // `physical_only` (the default) refuses a non-physical segment (the energy tables' trees);
 // false admits every segment type (the exclusion-energy export's classified tree, decision

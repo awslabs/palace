@@ -10,7 +10,9 @@
 #include <numeric>
 #include <queue>
 #include <set>
+#include <string>
 #include <tuple>
+#include "utils/communication.hpp"
 #include "utils/configfile.hpp"
 #include "utils/diagnostic.hpp"
 #include "utils/metaledge.hpp"
@@ -219,6 +221,15 @@ double BoxGapSquared(const std::array<double, 3> &amin, const std::array<double,
   return gap_squared;
 }
 
+// The stop of a rank's part that lacks a node its own trim or reach needs.
+std::string TrimShortfall(int rank, const std::string &label, const char *step)
+{
+  return "The " + std::string(step) + " of rank " + std::to_string(rank) +
+         "'s part of the edge-distance tree of " + label +
+         " reached a node the root did not send: a defect of the part's reach in the "
+         "surface post set-up, not of the input: please report it!";
+}
+
 }  // namespace
 
 std::size_t EdgeDistanceTree::HeapBytes() const
@@ -287,7 +298,8 @@ std::size_t EdgeDistanceTree::Position(std::size_t index) const
 
 double EdgeDistanceTree::TrimReachSquared(const QueryBox &box) const
 {
-  MFEM_VERIFY(!IsTrimmed(), "The reach of a trim is read on a whole edge-distance tree!");
+  // On a rank's part (a trimmed tree) the search below enters only the part's nodes when
+  // the part holds what the whole tree's search enters: a stub entered is a named stop.
   // A distance to a segment or to a box is convex in the point: its largest value over the
   // box is at one of the box's corners.
   std::array<mfem::Vector, 8> corners;
@@ -319,6 +331,7 @@ double EdgeDistanceTree::TrimReachSquared(const QueryBox &box) const
   {
     const Node &node = nodes[stack.back()];
     stack.pop_back();
+    MFEM_VERIFY(!node.IsStub(), TrimShortfall(trim_rank, trim_label, "reach"));
     if (node.IsLeaf())
     {
       double leaf_squared = mfem::infinity();
@@ -349,15 +362,31 @@ double EdgeDistanceTree::TrimReachSquared(const QueryBox &box) const
   return reach_squared;
 }
 
+double EdgeDistanceTree::PartReachSquared(const QueryBox &box) const
+{
+  MFEM_VERIFY(!IsTrimmed(), "A rank's part is cut from the whole edge-distance tree!");
+  double diagonal_squared = 0.0;
+  for (int d = 0; d < 3; d++)
+  {
+    const double extent =
+        std::max(box.max[d], nodes[0].max[d]) - std::min(box.min[d], nodes[0].min[d]);
+    diagonal_squared += extent * extent;
+  }
+  return TrimReachSquared(box) * (1.0 + part_reach_relative) +
+         part_reach_absolute * diagonal_squared;
+}
+
 std::shared_ptr<const EdgeDistanceTree>
 EdgeDistanceTree::Trimmed(const std::vector<QueryBox> &boxes,
                           const std::vector<double> &reaches_squared, int rank,
                           std::string label) const
 {
-  MFEM_VERIFY(!IsTrimmed() && boxes.size() == reaches_squared.size() && rank >= 0,
-              "An edge-distance tree is trimmed from the whole tree, one reach a box!");
-  // Every node within the reach of a box (a child's box lies inside its parent's).
-  std::vector<char> kept(nodes.size(), 0);
+  MFEM_VERIFY(boxes.size() == reaches_squared.size() && rank >= 0,
+              "An edge-distance tree is trimmed with one reach a box!");
+  // Every node within the reach of a box (a child's box lies inside its parent's), in
+  // index order. Trimming a rank's part (a trimmed tree): a stub within the reach is a node
+  // the part lacks, a named stop (never another answer).
+  std::vector<int> kept;
   for (std::size_t i = 0; i < boxes.size(); i++)
   {
     std::vector<int> stack = {0};
@@ -369,7 +398,8 @@ EdgeDistanceTree::Trimmed(const std::vector<QueryBox> &boxes,
       if (BoxGapSquared(boxes[i].min, boxes[i].max, node.min, node.max) <=
           reaches_squared[i])
       {
-        kept[n] = 1;
+        MFEM_VERIFY(!node.IsStub(), TrimShortfall(trim_rank, trim_label, "trim"));
+        kept.push_back(n);
         if (!node.IsLeaf())
         {
           stack.insert(stack.end(), {node.left, node.right});
@@ -377,28 +407,23 @@ EdgeDistanceTree::Trimmed(const std::vector<QueryBox> &boxes,
       }
     }
   }
-  // The kept leaves' segments, in global order.
+  std::sort(kept.begin(), kept.end());
+  kept.erase(std::unique(kept.begin(), kept.end()), kept.end());
+  // The kept leaves' segments (their positions in this tree), in global order.
   std::shared_ptr<EdgeDistanceTree> trimmed(new EdgeDistanceTree());
-  std::vector<std::size_t> compact(segments.size(), segments.size());
-  for (std::size_t n = 0; n < nodes.size(); n++)
+  std::vector<std::size_t> positions;
+  for (const int n : kept)
   {
-    for (std::size_t i = nodes[n].begin; kept[n] && nodes[n].IsLeaf() && i < nodes[n].end;
-         i++)
+    for (std::size_t i = nodes[n].begin; nodes[n].IsLeaf() && i < nodes[n].end; i++)
     {
-      compact[indices[i]] = 0;
+      positions.push_back(indices[i]);
     }
   }
-  for (std::size_t s = 0; s < segments.size(); s++)
+  std::sort(positions.begin(), positions.end());
+  for (const std::size_t s : positions)
   {
-    if (compact[s] < segments.size())
-    {
-      compact[s] = trimmed->global_ids.size();
-      trimmed->global_ids.push_back(s);
-      trimmed->segments.push_back(segments[s]);
-    }
-  }
-  for (const std::size_t s : trimmed->global_ids)
-  {
+    trimmed->global_ids.push_back(global_ids.empty() ? s : global_ids[s]);
+    trimmed->segments.push_back(segments[s]);
     if (HasProcessNormals())
     {
       trimmed->process_normals.push_back(process_normals[s]);
@@ -408,20 +433,26 @@ EdgeDistanceTree::Trimmed(const std::vector<QueryBox> &boxes,
       trimmed->metadata.push_back(metadata[s]);
     }
   }
+  auto IsKept = [&kept](int n) { return std::binary_search(kept.begin(), kept.end(), n); };
+  auto Compact = [&positions](std::size_t s)
+  {
+    return static_cast<std::size_t>(
+        std::lower_bound(positions.begin(), positions.end(), s) - positions.begin());
+  };
   // The kept nodes in the same tree order; an unkept child of a kept node becomes a stub.
   auto Copy = [&](const auto &self, int n) -> int
   {
     Node node = nodes[n];
     const int index = static_cast<int>(trimmed->nodes.size());
-    if (!kept[n] || node.IsLeaf())
+    if (!IsKept(n) || node.IsLeaf())
     {
       node.begin = trimmed->indices.size();
-      for (std::size_t i = nodes[n].begin; kept[n] && i < nodes[n].end; i++)
+      for (std::size_t i = nodes[n].begin; IsKept(n) && i < nodes[n].end; i++)
       {
-        trimmed->indices.push_back(compact[indices[i]]);
+        trimmed->indices.push_back(Compact(indices[i]));
       }
       node.end = trimmed->indices.size();
-      if (!kept[n])
+      if (!IsKept(n))
       {
         node.left = node.right = -2;
       }
@@ -450,6 +481,123 @@ EdgeDistanceTree::Trimmed(const std::vector<QueryBox> &boxes,
   trimmed->trim_rank = rank;
   trimmed->trim_label = std::move(label);
   return trimmed;
+}
+
+void EdgeDistanceTree::Pack(std::vector<double> &reals,
+                            std::vector<long long int> &ints) const
+{
+  ints = {static_cast<long long int>(nodes.size()),
+          static_cast<long long int>(segments.size()),
+          static_cast<long long int>(indices.size()),
+          static_cast<long long int>(global_ids.size()),
+          static_cast<long long int>(global_size),
+          has_process_normals,
+          has_metadata,
+          trim_rank,
+          static_cast<long long int>(trim_label.size())};
+  reals.clear();
+  for (const auto &node : nodes)
+  {
+    reals.insert(reals.end(), node.min.begin(), node.min.end());
+    reals.insert(reals.end(), node.max.begin(), node.max.end());
+    ints.insert(ints.end(), {static_cast<long long int>(node.begin),
+                             static_cast<long long int>(node.end), node.left, node.right});
+  }
+  for (std::size_t s = 0; s < segments.size(); s++)
+  {
+    reals.insert(reals.end(), segments[s].p0.begin(), segments[s].p0.end());
+    reals.insert(reals.end(), segments[s].p1.begin(), segments[s].p1.end());
+  }
+  for (const auto &normal : process_normals)
+  {
+    reals.insert(reals.end(), normal.begin(), normal.end());
+  }
+  for (const auto &entry : metadata)
+  {
+    reals.insert(reals.end(), entry.vertex_distances.begin(), entry.vertex_distances.end());
+    ints.insert(ints.end(), {entry.component, entry.chain, entry.vertex_types[0],
+                             entry.vertex_types[1]});
+  }
+  for (const std::size_t i : indices)
+  {
+    ints.push_back(static_cast<long long int>(i));
+  }
+  for (const std::size_t id : global_ids)
+  {
+    ints.push_back(static_cast<long long int>(id));
+  }
+  ints.insert(ints.end(), trim_label.begin(), trim_label.end());
+}
+
+std::shared_ptr<const EdgeDistanceTree>
+EdgeDistanceTree::Unpack(const std::vector<double> &reals,
+                         const std::vector<long long int> &ints)
+{
+  MFEM_VERIFY(ints.size() >= 9, "An edge-distance tree's packed form is too short!");
+  const auto n_nodes = static_cast<std::size_t>(ints[0]),
+             n_seg = static_cast<std::size_t>(ints[1]);
+  const auto n_ind = static_cast<std::size_t>(ints[2]),
+             n_ids = static_cast<std::size_t>(ints[3]);
+  std::shared_ptr<EdgeDistanceTree> tree(new EdgeDistanceTree());
+  tree->global_size = static_cast<std::size_t>(ints[4]);
+  tree->has_process_normals = ints[5] != 0;
+  tree->has_metadata = ints[6] != 0;
+  tree->trim_rank = static_cast<int>(ints[7]);
+  const auto n_label = static_cast<std::size_t>(ints[8]);
+  const std::size_t n_meta = tree->has_metadata ? n_seg : 0;
+  const std::size_t n_normals = tree->has_process_normals ? n_seg : 0;
+  MFEM_VERIFY(ints.size() == 9 + 4 * n_nodes + 4 * n_meta + n_ind + n_ids + n_label &&
+                  reals.size() == 6 * n_nodes + 6 * n_seg + 3 * n_normals + 2 * n_meta,
+              "An edge-distance tree's packed form does not match its sizes!");
+  tree->nodes.resize(n_nodes);
+  tree->segments.resize(n_seg);
+  tree->process_normals.resize(n_normals);
+  tree->metadata.resize(n_meta);
+  tree->indices.resize(n_ind);
+  tree->global_ids.resize(n_ids);
+  const double *real = reals.data();
+  const long long int *integer = ints.data() + 9;
+  for (auto &node : tree->nodes)
+  {
+    std::copy(real, real + 3, node.min.begin());
+    std::copy(real + 3, real + 6, node.max.begin());
+    real += 6;
+    node.begin = static_cast<std::size_t>(integer[0]);
+    node.end = static_cast<std::size_t>(integer[1]);
+    node.left = static_cast<int>(integer[2]);
+    node.right = static_cast<int>(integer[3]);
+    integer += 4;
+  }
+  for (auto &segment : tree->segments)
+  {
+    std::copy(real, real + 3, segment.p0.begin());
+    std::copy(real + 3, real + 6, segment.p1.begin());
+    real += 6;
+  }
+  for (auto &normal : tree->process_normals)
+  {
+    std::copy(real, real + 3, normal.begin());
+    real += 3;
+  }
+  for (auto &entry : tree->metadata)
+  {
+    std::copy(real, real + 2, entry.vertex_distances.begin());
+    real += 2;
+    entry.component = static_cast<int>(integer[0]);
+    entry.chain = static_cast<int>(integer[1]);
+    entry.vertex_types = {static_cast<int>(integer[2]), static_cast<int>(integer[3])};
+    integer += 4;
+  }
+  for (auto &i : tree->indices)
+  {
+    i = static_cast<std::size_t>(*integer++);
+  }
+  for (auto &id : tree->global_ids)
+  {
+    id = static_cast<std::size_t>(*integer++);
+  }
+  tree->trim_label.assign(integer, integer + n_label);
+  return tree;
 }
 
 EdgeFrame BuildEdgeFrame(const mesh::BoundaryEdgeSegment &segment,
@@ -1016,21 +1164,30 @@ BuildEdgeDistanceTree(const mfem::ParMesh &mesh, const std::vector<int> &edge_at
                       const std::vector<std::array<double, 6>> &edge_exclude_segments,
                       double edge_exclude_segment_tolerance,
                       const std::vector<double> &edge_exclude_segment_sagittas,
-                      EdgeExclusionRecord *record)
+                      EdgeExclusionRecord *record, bool root_only)
 {
+  // root_only: the lists are the root's alone; another rank makes the same collective
+  // calls on empty lists and returns nullptr.
+  const bool holder = !root_only || Mpi::Root(mesh.GetComm());
   auto edge_marker = mesh::BdrAttrToMarker(mesh, edge_attributes, true);
-  auto edge_segments = mesh::GetBoundaryEdgeSegments(mesh, edge_marker);
-  MFEM_VERIFY(!edge_segments.empty(),
+  auto edge_segments = mesh::GetBoundaryEdgeSegments(mesh, edge_marker, root_only);
+  MFEM_VERIFY(!holder || !edge_segments.empty(),
               "No perimeter was found for interface dielectric edge attributes!");
   if (!edge_exclude_attributes.empty())
   {
     auto exclude_marker = mesh::BdrAttrToMarker(mesh, edge_exclude_attributes, true);
-    auto excluded_segments = mesh::GetBoundaryElementEdgeSegments(mesh, exclude_marker);
-    MFEM_VERIFY(!excluded_segments.empty(),
+    auto excluded_segments =
+        mesh::GetBoundaryElementEdgeSegments(mesh, exclude_marker, false, root_only);
+    MFEM_VERIFY(!holder || !excluded_segments.empty(),
                 "No boundary geometry was found for interface dielectric edge exclusion "
                 "attributes!");
-    const EdgeDistanceTree excluded_tree(std::move(excluded_segments));
     mfem::Vector bbmin, bbmax;
+    if (!holder)
+    {
+      mesh::GetAxisAlignedBoundingBox(mesh, bbmin, bbmax);  // collective
+      return nullptr;
+    }
+    const EdgeDistanceTree excluded_tree(std::move(excluded_segments));
     mesh::GetAxisAlignedBoundingBox(mesh, bbmin, bbmax);
     double extent = 0.0;
     for (int d = 0; d < mesh.SpaceDimension(); d++)
@@ -1050,6 +1207,10 @@ BuildEdgeDistanceTree(const mfem::ParMesh &mesh, const std::vector<int> &edge_at
                         edge_segments.end());
     MFEM_VERIFY(!edge_segments.empty(),
                 "Interface dielectric edge exclusion removed the entire perimeter!");
+  }
+  if (!holder)
+  {
+    return nullptr;  // no collective below
   }
   ExcludeCoincidentEdgeSegments(edge_exclude_segments, edge_exclude_segment_sagittas,
                                 edge_exclude_segment_tolerance, mesh.SpaceDimension(),
@@ -1120,19 +1281,27 @@ GetInterfaceMetalEdgeSegmentIndices(const MetalEdgeGeometry &geometry, int inter
 void ExcludeMetalEdgeSegmentIndices(const mfem::ParMesh &mesh,
                                     const MetalEdgeGeometry &geometry,
                                     const std::vector<int> &exclude_attributes,
-                                    std::vector<std::size_t> &segment_indices)
+                                    std::vector<std::size_t> &segment_indices,
+                                    bool root_only)
 {
   if (exclude_attributes.empty())
   {
     return;
   }
+  const bool holder = !root_only || Mpi::Root(mesh.GetComm());
   auto exclude_marker = mesh::BdrAttrToMarker(mesh, exclude_attributes, true);
-  auto excluded_segments = mesh::GetBoundaryElementEdgeSegments(mesh, exclude_marker);
-  MFEM_VERIFY(!excluded_segments.empty(),
+  auto excluded_segments =
+      mesh::GetBoundaryElementEdgeSegments(mesh, exclude_marker, false, root_only);
+  MFEM_VERIFY(!holder || !excluded_segments.empty(),
               "No boundary geometry was found for interface dielectric edge exclusion "
               "attributes!");
-  const EdgeDistanceTree excluded_tree(std::move(excluded_segments));
   mfem::Vector bbmin, bbmax;
+  if (!holder)
+  {
+    mesh::GetAxisAlignedBoundingBox(mesh, bbmin, bbmax);  // collective
+    return;
+  }
+  const EdgeDistanceTree excluded_tree(std::move(excluded_segments));
   mesh::GetAxisAlignedBoundingBox(mesh, bbmin, bbmax);
   double extent = 0.0;
   for (int d = 0; d < mesh.SpaceDimension(); d++)

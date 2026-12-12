@@ -235,6 +235,7 @@ add_executable(unit-tests
   ${CMAKE_CURRENT_SOURCE_DIR}/test-edgedistanceweight.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/test-edgedistancebroadcast.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/test-rootonlyedgesegments.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/test-edgedistancepart.cpp
 )
 
 if(PALACE_WITH_ENZYME)
