@@ -3471,6 +3471,16 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
 
 #### Performance Improvements
 
+  - THE SERVING'S ORCHESTRATION IN BYTES (identification v2): the stored 3D models are
+    placed in rounds whose size follows a byte law (a stored triangle's bytes counting the
+    field parts; a process's round 5 % of what its node's processes hold over their
+    number, at least 64 MiB, never above 1 / 12 of the node's headroom over them), not a
+    process's whole block at once; a Maxwell run's fields a batch (at most 16) are set once
+    by the same headroom (one field a batch where nothing can be read); the served models'
+    records (MA's and the stored entries') are read once a run over the processes, not on
+    the root at every batch; a placement list's work is read over the processes. Every
+    output is unchanged, at every process count and batch.
+
   - THE MATCHING BEFORE THE SOLVE SPREAD OVER THE WAITING PROCESSES (identification v2):
     while the root process runs the matching's stages, the other processes, which only
     waited for it, answer blocks of independent items it packs for them (`RootSpread`,
