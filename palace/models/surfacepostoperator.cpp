@@ -1479,16 +1479,58 @@ SurfacePostOperator::SurfacePostOperator(
 
       const bool leaf = data.localize_edge_energy && leaf_extraction;
       const MetalEdgeGeometry &edges = leaf ? leaf_metal_edges : metal_edges;
-      auto segment_indices =
-          holds_perimeter ? GetInterfaceMetalEdgeSegmentIndices(edges, idx, data.type)
-                          : std::vector<std::size_t>{};
-      ExcludeMetalEdgeSegmentIndices(mesh, edges, data.edge_exclude_attributes,
-                                     segment_indices, perimeter_on_root);
+      // The interface's segments of the perimeter and its exclusions, where the perimeter
+      // is held: on the root alone a stop is told on every rank before the next collective
+      // (the exclusion record is the root's: SaveMetadata writes it there).
+      const std::string perimeter_step = "the metal perimeter of interface " + std::to_string(idx);
+      auto HeldStep = [&](std::string &stop, const auto &step)
+      {
+        try
+        {
+          if (holds_perimeter)
+          {
+            step();
+          }
+        }
+        catch (const std::exception &error)
+        {
+          if (!perimeter_on_root)
+          {
+            throw;  // every rank holds the perimeter: a stop is raised on every rank
+          }
+          stop = error.what();
+        }
+      };
+      auto InterfaceSegments = [&](bool physical_only, EdgeExclusionRecord *record)
+      {
+        std::vector<std::size_t> indices;
+        std::string stop;
+        HeldStep(stop, [&]
+                 {
+                   indices = GetInterfaceMetalEdgeSegmentIndices(edges, idx, data.type,
+                                                                 physical_only);
+                 });
+        if (perimeter_on_root)
+        {
+          StopEveryRankIfAny(mesh.GetComm(), perimeter_step, stop);
+        }
+        ExcludeMetalEdgeSegmentIndices(mesh, edges, data.edge_exclude_attributes, indices,
+                                       perimeter_on_root);  // tells its own stop
+        HeldStep(stop, [&]
+                 {
+                   ExcludeCoincidentMetalEdgeSegmentIndices(
+                       edges, data.edge_exclude_segments, data.edge_exclude_segment_sagittas,
+                       data.edge_exclude_segment_tolerance, mesh.SpaceDimension(), indices,
+                       record);
+                 });
+        if (perimeter_on_root)
+        {
+          StopEveryRankIfAny(mesh.GetComm(), perimeter_step, stop);
+        }
+        return indices;
+      };
       EdgeExclusionRecord exclusion_record;
-      ExcludeCoincidentMetalEdgeSegmentIndices(
-          edges, data.edge_exclude_segments, data.edge_exclude_segment_sagittas,
-          data.edge_exclude_segment_tolerance, mesh.SpaceDimension(), segment_indices,
-          &exclusion_record);
+      auto segment_indices = InterfaceSegments(true, &exclusion_record);
       if (!data.edge_exclude_segments.empty())
       {
         it->second.edge_exclusion = exclusion_record;
@@ -1509,15 +1551,7 @@ SurfacePostOperator::SurfacePostOperator(
       {
         continue;
       }
-      auto classified_indices =
-          holds_perimeter
-              ? GetInterfaceMetalEdgeSegmentIndices(edges, idx, data.type, false)
-              : std::vector<std::size_t>{};
-      ExcludeMetalEdgeSegmentIndices(mesh, edges, data.edge_exclude_attributes,
-                                     classified_indices, perimeter_on_root);
-      ExcludeCoincidentMetalEdgeSegmentIndices(
-          edges, data.edge_exclude_segments, data.edge_exclude_segment_sagittas,
-          data.edge_exclude_segment_tolerance, mesh.SpaceDimension(), classified_indices);
+      auto classified_indices = InterfaceSegments(false, nullptr);
       const AutomaticEdgeDistanceTreeKey classified_key{
           leaf, classified_indices, data.edge_frame_normal, data.edge_exclude_segments,
           data.edge_exclude_segment_sagittas};
@@ -1556,20 +1590,9 @@ SurfacePostOperator::SurfacePostOperator(
   }
   // The deferred automatic trees, in the order of their first reader: whole on every rank
   // where a LocalizeEdgeEnergy entry reads one (its process normals are a collective), on
-  // the root alone otherwise.
-  for (const auto &tree : deferred_trees)
+  // the root alone otherwise (a stop there told on every rank).
+  auto BuildDeferredTree = [&](const DeferredTree &tree)
   {
-    const bool whole = std::any_of(tree_readers.begin(), tree_readers.end(),
-                                   [&tree](const TreeReader &reader)
-                                   {
-                                     return reader.localized &&
-                                            reader.classified == tree.classified &&
-                                            reader.key == tree.key;
-                                   });
-    if (!whole && !Mpi::Root(mesh.GetComm()))
-    {
-      continue;
-    }
     const MetalEdgeGeometry &edges = std::get<0>(tree.key) ? leaf_metal_edges : metal_edges;
     const auto &indices = std::get<1>(tree.key);
     auto &slot = (tree.classified ? classified_edge_distance_trees
@@ -1583,6 +1606,35 @@ SurfacePostOperator::SurfacePostOperator(
     }
     slot =
         BuildEdgeDistanceTree(edges, indices, std::move(process_normals), !tree.classified);
+  };
+  for (const auto &tree : deferred_trees)
+  {
+    const bool whole = std::any_of(tree_readers.begin(), tree_readers.end(),
+                                   [&tree](const TreeReader &reader)
+                                   {
+                                     return reader.localized &&
+                                            reader.classified == tree.classified &&
+                                            reader.key == tree.key;
+                                   });
+    if (whole)
+    {
+      BuildDeferredTree(tree);  // on every rank: a stop is raised on every rank
+      continue;
+    }
+    std::string stop;
+    try
+    {
+      if (Mpi::Root(mesh.GetComm()))
+      {
+        BuildDeferredTree(tree);  // no collective
+      }
+    }
+    catch (const std::exception &error)
+    {
+      stop = error.what();
+    }
+    StopEveryRankIfAny(mesh.GetComm(), "the edge-distance trees of the metal perimeter",
+                       stop);
   }
   // Every reader holds its tree (on another rank, nullptr for a tree of the root alone
   // until TrimEdgeDistanceTrees gives it its part); the AMR cache likewise.

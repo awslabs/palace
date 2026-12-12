@@ -1156,38 +1156,29 @@ void ExcludeCoincidentMetalEdgeSegmentIndices(
   }
 }
 
-std::shared_ptr<const EdgeDistanceTree>
-BuildEdgeDistanceTree(const mfem::ParMesh &mesh, const std::vector<int> &edge_attributes,
-                      const std::vector<int> &edge_exclude_attributes,
-                      const std::optional<std::array<double, 3>> &process_normal,
-                      const std::vector<std::array<double, 6>> &edge_exclude_segments,
-                      double edge_exclude_segment_tolerance,
-                      const std::vector<double> &edge_exclude_segment_sagittas,
-                      EdgeExclusionRecord *record, bool root_only)
+namespace
 {
-  // root_only: the lists are the root's alone; another rank makes the same collective
-  // calls on empty lists and returns nullptr.
-  const bool holder = !root_only || Mpi::Root(mesh.GetComm());
-  auto edge_marker = mesh::BdrAttrToMarker(mesh, edge_attributes, true);
-  auto edge_segments = mesh::GetBoundaryEdgeSegments(mesh, edge_marker, root_only);
-  MFEM_VERIFY(!holder || !edge_segments.empty(),
+
+// BuildEdgeDistanceTree's tree of the perimeter `edge_segments` once every list is formed
+// (with exclusion attributes: `excluded_segments` and the mesh's box `bbmin`, `bbmax`); no
+// collective.
+std::shared_ptr<const EdgeDistanceTree> EdgeDistanceTreeOfSegments(
+    const mfem::ParMesh &mesh, std::vector<mesh::BoundaryEdgeSegment> edge_segments,
+    bool exclude_attributes, std::vector<mesh::BoundaryEdgeSegment> excluded_segments,
+    const mfem::Vector &bbmin, const mfem::Vector &bbmax,
+    const std::optional<std::array<double, 3>> &process_normal,
+    const std::vector<std::array<double, 6>> &edge_exclude_segments,
+    double edge_exclude_segment_tolerance,
+    const std::vector<double> &edge_exclude_segment_sagittas, EdgeExclusionRecord *record)
+{
+  MFEM_VERIFY(!edge_segments.empty(),
               "No perimeter was found for interface dielectric edge attributes!");
-  if (!edge_exclude_attributes.empty())
+  if (exclude_attributes)
   {
-    auto exclude_marker = mesh::BdrAttrToMarker(mesh, edge_exclude_attributes, true);
-    auto excluded_segments =
-        mesh::GetBoundaryElementEdgeSegments(mesh, exclude_marker, false, root_only);
-    MFEM_VERIFY(!holder || !excluded_segments.empty(),
+    MFEM_VERIFY(!excluded_segments.empty(),
                 "No boundary geometry was found for interface dielectric edge exclusion "
                 "attributes!");
-    mfem::Vector bbmin, bbmax;
-    if (!holder)
-    {
-      mesh::GetAxisAlignedBoundingBox(mesh, bbmin, bbmax);  // collective
-      return nullptr;
-    }
     const EdgeDistanceTree excluded_tree(std::move(excluded_segments));
-    mesh::GetAxisAlignedBoundingBox(mesh, bbmin, bbmax);
     double extent = 0.0;
     for (int d = 0; d < mesh.SpaceDimension(); d++)
     {
@@ -1206,10 +1197,6 @@ BuildEdgeDistanceTree(const mfem::ParMesh &mesh, const std::vector<int> &edge_at
                         edge_segments.end());
     MFEM_VERIFY(!edge_segments.empty(),
                 "Interface dielectric edge exclusion removed the entire perimeter!");
-  }
-  if (!holder)
-  {
-    return nullptr;  // no collective below
   }
   ExcludeCoincidentEdgeSegments(edge_exclude_segments, edge_exclude_segment_sagittas,
                                 edge_exclude_segment_tolerance, mesh.SpaceDimension(),
@@ -1245,6 +1232,56 @@ BuildEdgeDistanceTree(const mfem::ParMesh &mesh, const std::vector<int> &edge_at
   return std::make_shared<EdgeDistanceTree>(std::move(edge_segments));
 }
 
+}  // namespace
+
+std::shared_ptr<const EdgeDistanceTree>
+BuildEdgeDistanceTree(const mfem::ParMesh &mesh, const std::vector<int> &edge_attributes,
+                      const std::vector<int> &edge_exclude_attributes,
+                      const std::optional<std::array<double, 3>> &process_normal,
+                      const std::vector<std::array<double, 6>> &edge_exclude_segments,
+                      double edge_exclude_segment_tolerance,
+                      const std::vector<double> &edge_exclude_segment_sagittas,
+                      EdgeExclusionRecord *record, bool root_only)
+{
+  // Every collective first (root_only: the lists are the root's alone; another rank makes
+  // the same calls on empty lists and gets nullptr), then the holder's steps: a stop of the
+  // root's steps is told on every rank.
+  auto edge_marker = mesh::BdrAttrToMarker(mesh, edge_attributes, true);
+  auto edge_segments = mesh::GetBoundaryEdgeSegments(mesh, edge_marker, root_only);
+  std::vector<mesh::BoundaryEdgeSegment> excluded_segments;
+  mfem::Vector bbmin, bbmax;
+  if (!edge_exclude_attributes.empty())
+  {
+    auto exclude_marker = mesh::BdrAttrToMarker(mesh, edge_exclude_attributes, true);
+    excluded_segments =
+        mesh::GetBoundaryElementEdgeSegments(mesh, exclude_marker, false, root_only);
+    mesh::GetAxisAlignedBoundingBox(mesh, bbmin, bbmax);  // collective
+  }
+  auto Tree = [&]()
+  {
+    return EdgeDistanceTreeOfSegments(
+        mesh, std::move(edge_segments), !edge_exclude_attributes.empty(),
+        std::move(excluded_segments), bbmin, bbmax, process_normal, edge_exclude_segments,
+        edge_exclude_segment_tolerance, edge_exclude_segment_sagittas, record);
+  };
+  if (!root_only)
+  {
+    return Tree();  // every rank holds the lists: a stop is raised on every rank
+  }
+  std::shared_ptr<const EdgeDistanceTree> tree;
+  std::string stop;
+  try
+  {
+    tree = Mpi::Root(mesh.GetComm()) ? Tree() : nullptr;
+  }
+  catch (const std::exception &error)
+  {
+    stop = error.what();
+  }
+  StopEveryRankIfAny(mesh.GetComm(), "the edge-distance tree of edge attributes", stop);
+  return tree;
+}
+
 std::vector<std::size_t>
 GetInterfaceMetalEdgeSegmentIndices(const MetalEdgeGeometry &geometry, int interface_index,
                                     InterfaceDielectric interface_type, bool physical_only)
@@ -1277,31 +1314,20 @@ GetInterfaceMetalEdgeSegmentIndices(const MetalEdgeGeometry &geometry, int inter
   return indices;
 }
 
-void ExcludeMetalEdgeSegmentIndices(const mfem::ParMesh &mesh,
-                                    const MetalEdgeGeometry &geometry,
-                                    const std::vector<int> &exclude_attributes,
-                                    std::vector<std::size_t> &segment_indices,
-                                    bool root_only)
+namespace
 {
-  if (exclude_attributes.empty())
-  {
-    return;
-  }
-  const bool holder = !root_only || Mpi::Root(mesh.GetComm());
-  auto exclude_marker = mesh::BdrAttrToMarker(mesh, exclude_attributes, true);
-  auto excluded_segments =
-      mesh::GetBoundaryElementEdgeSegments(mesh, exclude_marker, false, root_only);
-  MFEM_VERIFY(!holder || !excluded_segments.empty(),
+
+// ExcludeMetalEdgeSegmentIndices' step once every list is formed; no collective.
+void ExcludeIndicesOnExcludedBoundary(const mfem::ParMesh &mesh,
+                                      const MetalEdgeGeometry &geometry,
+                                      std::vector<mesh::BoundaryEdgeSegment> excluded_segments,
+                                      const mfem::Vector &bbmin, const mfem::Vector &bbmax,
+                                      std::vector<std::size_t> &segment_indices)
+{
+  MFEM_VERIFY(!excluded_segments.empty(),
               "No boundary geometry was found for interface dielectric edge exclusion "
               "attributes!");
-  mfem::Vector bbmin, bbmax;
-  if (!holder)
-  {
-    mesh::GetAxisAlignedBoundingBox(mesh, bbmin, bbmax);  // collective
-    return;
-  }
   const EdgeDistanceTree excluded_tree(std::move(excluded_segments));
-  mesh::GetAxisAlignedBoundingBox(mesh, bbmin, bbmax);
   double extent = 0.0;
   for (int d = 0; d < mesh.SpaceDimension(); d++)
   {
@@ -1329,6 +1355,48 @@ void ExcludeMetalEdgeSegmentIndices(const mfem::ParMesh &mesh,
   MFEM_VERIFY(!segment_indices.empty(),
               "Interface dielectric edge exclusion removed the entire automatically "
               "extracted perimeter!");
+}
+
+}  // namespace
+
+void ExcludeMetalEdgeSegmentIndices(const mfem::ParMesh &mesh,
+                                    const MetalEdgeGeometry &geometry,
+                                    const std::vector<int> &exclude_attributes,
+                                    std::vector<std::size_t> &segment_indices,
+                                    bool root_only)
+{
+  if (exclude_attributes.empty())
+  {
+    return;
+  }
+  // Every collective first (root_only: the lists are the root's alone), then the holder's
+  // step: a stop of the root's step is told on every rank.
+  auto exclude_marker = mesh::BdrAttrToMarker(mesh, exclude_attributes, true);
+  auto excluded_segments =
+      mesh::GetBoundaryElementEdgeSegments(mesh, exclude_marker, false, root_only);
+  mfem::Vector bbmin, bbmax;
+  mesh::GetAxisAlignedBoundingBox(mesh, bbmin, bbmax);  // collective
+  std::string stop;
+  try
+  {
+    if (!root_only || Mpi::Root(mesh.GetComm()))
+    {
+      ExcludeIndicesOnExcludedBoundary(mesh, geometry, std::move(excluded_segments), bbmin,
+                                       bbmax, segment_indices);
+    }
+  }
+  catch (const std::exception &error)
+  {
+    if (!root_only)
+    {
+      throw;  // every rank holds the lists: a stop is raised on every rank
+    }
+    stop = error.what();
+  }
+  if (root_only)
+  {
+    StopEveryRankIfAny(mesh.GetComm(), "the edge exclusion attributes", stop);
+  }
 }
 
 std::shared_ptr<const EdgeDistanceTree> BuildEdgeDistanceTree(
