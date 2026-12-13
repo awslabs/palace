@@ -16,19 +16,25 @@ longer be the root's to the bit.
 
 This check disassembles the objects of libpalace under <build-dir> (objdump; the units'
 flags from <build-dir>'s compile_commands.json) and follows every function a kernel wrapper
-reaches: a call or jump, and a function whose address is taken (a callback, a function
-object's invoker), from object to object. A function is known by its object and its name
-(a local function of one unit is not another unit's of the same name; an inline function
-defined in several units is checked in every one of them). It fails if a function on a
-wrapper's path holds a floating-point multiply, add or subtract, fused or not (AArch64 or
-x86-64), and its unit is not compiled with -ffp-contract=off: with none, contraction cannot
-make the spread's result differ from the root's. Functions outside libpalace (the C and C++
-libraries, MPI, MFEM) are not followed: they are compiled once, apart from these flags.
+reaches: a call or jump, a function whose address is taken (a callback, a function
+object's invoker), and every function a data object it addresses names by a relocation (a
+table of function pointers, const or not, a virtual table; data within data too), from
+object to object. A function is known by its object and its name (a local function of one
+unit is not another unit's of the same name; an inline function defined in several units
+is checked in every one of them). It fails if a function on a wrapper's path holds a
+floating-point multiply, add or subtract, fused or not (AArch64 or x86-64), and its unit is
+not compiled exactly: its compile line's last -ffp-contract= value is not off, or it holds
+a flag that lets the compiler re-associate or contract (-ffast-math, -Ofast,
+-funsafe-math-optimizations, -fassociative-math). With none, contraction cannot make the
+spread's result differ from the root's. Functions outside libpalace (the C and C++
+libraries, MPI, MFEM) are not followed: they are compiled once, apart from these flags; nor
+is a pointer that reaches the path only from outside libpalace.
 """
 
 import json
 import pathlib
 import re
+import shlex
 import subprocess
 import sys
 
@@ -36,6 +42,7 @@ WRAPPERS = ["SpreadKernel", "ChainReadingKernel", "StationCurvatureKernel",
             "Within3DPairsKernel", "StationSmpsKernel", "FoldSectionsKernel",
             "UncertainCornersKernel"]
 NO_CONTRACTION = "-ffp-contract=off"
+REASSOCIATING = ("-ffast-math", "-Ofast", "-funsafe-math-optimizations", "-fassociative-math")
 # The instructions that contraction forms or feeds: the floating-point multiplies, adds and
 # subtracts and their fused forms (AArch64 scalar, Advanced SIMD and SVE; x86-64). A compare,
 # a conversion or a move is the same under any contraction.
@@ -55,10 +62,16 @@ RELOC = re.compile(
     r"|LD64_GOT_LO12_NC)|X86_64_(?:PLT32|PC32|GOTPCRELX?|REX_GOTPCRELX))\s+([^\s+-]+)"
     r"(?:\+0x([0-9a-f]+))?"
 )
+# A symbol of objdump -t (its flags' last letter O: a data object), a relocation records'
+# section of objdump -r and an absolute relocation in it (a pointer held in data).
+SYMBOL = re.compile(r"^([0-9a-f]+) (.{7}) (\S+)\t([0-9a-f]+) (?:\.\w+ )?(\S+)$")
+RECORDS = re.compile(r"^RELOCATION RECORDS FOR \[(\S+)\]:$")
+ABS = re.compile(r"^([0-9a-f]+) R_(?:AARCH64_ABS64|X86_64_64)\s+([^\s+-]+)(?:\+0x([0-9a-f]+))?")
 
 
 def units(root):
-    """Each libpalace object under root: whether its unit is compiled without contraction."""
+    """Each libpalace object under root: '' if its unit is compiled exactly (its last
+    -ffp-contract= value off, no re-associating flag), else what its compile line lacks."""
     paths = sorted(root.rglob("compile_commands.json"))
     if len(paths) != 1:
         raise SystemExit(f"compile_commands.json: {len(paths)} found under {root}")
@@ -67,30 +80,61 @@ def units(root):
         obj = entry.get("output", "")
         if "libpalace.dir" not in obj:
             continue
-        command = entry.get("command") or " ".join(entry.get("arguments", []))
-        out[str(pathlib.Path(entry["directory"], obj).resolve())] = NO_CONTRACTION in command
+        args = entry.get("arguments") or shlex.split(entry.get("command", ""))
+        contract = [a for a in args if a.startswith("-ffp-contract=")]
+        fast = [a for a in args if a in REASSOCIATING]
+        out[str(pathlib.Path(entry["directory"], obj).resolve())] = (
+            f"with {fast[0]}" if fast else "" if contract[-1:] == [NO_CONTRACTION]
+            else f"without {NO_CONTRACTION} as its last -ffp-contract=")
     return out
 
 
 def definitions(objs):
-    """Each defined text symbol: the objects defining it, and whether it is local there."""
+    """Each defined text symbol and each defined data symbol: the objects defining it, and
+    whether it is local there."""
     out = subprocess.run(["nm", "-A", "--defined-only"] + objs, check=True,
                          capture_output=True, text=True).stdout
-    defs = {}
+    defs, data = {}, {}
     for line in out.splitlines():
         head, _, rest = line.rpartition(":")
         fields = rest.split()
         if len(fields) == 3 and fields[1] in "TtWw":
             defs.setdefault(fields[2], []).append((head, fields[1] == "t"))
-    return defs
+        elif len(fields) == 3 and fields[1] in "DdRrVvBb":
+            data.setdefault(fields[2], []).append((head, fields[1] in "drb"))
+    return defs, data
+
+
+def tables(obj):
+    """The data objects of obj: (by name, the symbols its absolute relocations name: a
+    function, another data object, a section + offset; by section, each object's span)."""
+    run = lambda *a: subprocess.run(["objdump", *a, obj], check=True, capture_output=True,
+                                    text=True).stdout.splitlines()
+    spans, names, section = {}, {}, None
+    for line in run("-t"):
+        m = SYMBOL.match(line)
+        if m and m.group(2)[6] == "O":
+            lo = int(m.group(1), 16)
+            spans.setdefault(m.group(3), []).append((lo, lo + int(m.group(4), 16), m.group(5)))
+    for line in run("-r"):
+        m = RECORDS.match(line)
+        section = m.group(1) if m else section
+        m = ABS.match(line)
+        for lo, hi, name in spans.get(section, []) if m else []:
+            if lo <= int(m.group(1), 16) < hi:
+                t = m.group(2)
+                names.setdefault(name, set()).add(
+                    (t, int(m.group(3) or "0", 16)) if t.startswith(".") else t)
+    return names, spans
 
 
 
 def functions(obj):
     """Each function of an object: its FP instruction count and the functions it calls or
-    takes the address of. A branch that carries a relocation goes where the relocation
-    says (its encoded target is a placeholder); a section symbol + offset is resolved to
-    the function at that offset."""
+    takes the address of (a section + offset that is no function's: kept as such, a data
+    object's place); and each function's (section, offset). A branch that carries a
+    relocation goes where the relocation says (its encoded target is a placeholder); a
+    section symbol + offset is resolved to the function at that offset."""
     out = subprocess.run(["objdump", "-d", "-r", "--no-show-raw-insn", obj],
                          check=True, capture_output=True, text=True).stdout
     fns, at, section, name, branch = {}, {}, None, None, None
@@ -125,8 +169,8 @@ def functions(obj):
             fns[name][1].add((target, int(offset or "0", 16)) if target.startswith(".")
                              else target)
     for f in fns.values():
-        f[1] = {at.get(t, t[0]) if isinstance(t, tuple) else t for t in f[1]}
-    return fns
+        f[1] = {at.get(t, t) if isinstance(t, tuple) else t for t in f[1]}
+    return fns, at
 
 
 def demangle(names):
@@ -145,17 +189,30 @@ def main():
     if len(objs) != len(flags) or not objs:
         print(f"libpalace objects: {len(objs)} of {len(flags)} found", file=sys.stderr)
         return 2
-    defs, cache = definitions(objs), {}
+    (defs, data), cache, held = definitions(objs), {}, {}
+
+    def parsed(obj):  # functions(obj), once
+        if obj not in cache:
+            cache[obj] = functions(obj)
+        return cache[obj]
 
     def body(key):  # (FP count, names reached) of the function `name` in `obj`, or None
-        if key[0] not in cache:
-            cache[key[0]] = functions(key[0])
-        return cache[key[0]].get(key[1])
+        return parsed(key[0])[0].get(key[1])
 
-    def resolved(obj, name):  # obj's own local, else every global or weak definition
-        if (obj, True) in defs.get(name, []):
+    def table(obj, name):  # what a data object of obj names (by its name or a place in it)
+        if obj not in held:
+            held[obj] = tables(obj)
+        names, spans = held[obj]
+        if isinstance(name, tuple):
+            name = next((n for lo, hi, n in spans.get(name[0], []) if lo <= name[1] < hi), None)
+        return names.get(name, set())
+
+    def resolved(obj, name, where=defs):  # obj's own local, else every global or weak one
+        if isinstance(name, tuple):  # a place in obj's own data
+            return [(obj, name)] if where is data else []
+        if (obj, True) in where.get(name, []):
             return [(obj, name)]
-        return [(o, name) for o, local in defs.get(name, []) if not local]
+        return [(o, name) for o, local in where.get(name, []) if not local]
 
     # Each wrapper by its mangled name (a function of namespace palace::identv2), defined
     # once, wherever it is.
@@ -167,24 +224,33 @@ def main():
             print(f"kernel wrapper {w}: {len(found)} definitions found", file=sys.stderr)
             return 2
         todo += found
-    seen, bad = set(todo), []
+    seen, bad, tabled = set(todo), [], set()
     while todo:
         key = todo.pop()
         fp, reached = body(key)
-        if fp > 0 and not flags[key[0]]:
+        if fp > 0 and flags[key[0]]:
             bad.append((key, fp))
-        for name in reached:
-            for nxt in resolved(key[0], name):
+        out = [(key[0], t) for t in reached]
+        stack = list(out)
+        while stack:  # the data objects it addresses, and the data they hold, followed
+            for d in resolved(*stack.pop(), data):
+                if d not in tabled:
+                    tabled.add(d)
+                    more = [(d[0], t) for t in table(*d)]
+                    out, stack = out + more, stack + more
+        for obj, name in out:
+            name = parsed(obj)[1].get(name, name) if isinstance(name, tuple) else name
+            for nxt in resolved(obj, name):
                 if nxt not in seen and body(nxt) is not None:
                     seen.add(nxt)
                     todo.append(nxt)
     names = demangle(sorted({f for _, f in seen}))
     for (obj, f), fp in sorted(bad):
         print(f"{fp} floating-point multiplies, adds or subtracts: {names[f]} "
-              f"({pathlib.Path(obj).name}, without {NO_CONTRACTION})")
+              f"({pathlib.Path(obj).name}, {flags[obj]})")
     print(f"kernel paths: {len(seen)} functions in {len({o for o, _ in seen})} of "
-          f"{len(objs)} libpalace objects; {len(bad)} with a floating-point multiply, add "
-          f"or subtract outside a unit compiled with {NO_CONTRACTION}")
+          f"{len(objs)} libpalace objects ({len(tabled)} data objects read); {len(bad)} "
+          f"with a floating-point multiply, add or subtract outside a unit compiled exactly")
     return 1 if bad else 0
 
 
