@@ -154,11 +154,11 @@ TEST_CASE("IdentificationV2 placing pass: the estimate of a field by known answe
                           t.records, t.rows)
              .acted);
   CHECK(PlacingEstimateLine(FieldPlacingSummary{}, 0, {1.0, 1.0, 1.0}).empty());
-  // THE RUN'S SETTING from the block: the default places by energy; "All" every model.
+  // THE RUN'S SETTING from the block: the default places every model; "ByEnergy" by energy.
   ResponseCorrection request;
-  CHECK(PlacingSettingsOf(request).mode == StoredModelPlacing::kByEnergy);
-  request.stored_model_placing = ResponseCorrection::StoredModelPlacing::ALL;
   CHECK(PlacingSettingsOf(request).mode == StoredModelPlacing::kAll);
+  request.stored_model_placing = ResponseCorrection::StoredModelPlacing::BY_ENERGY;
+  CHECK(PlacingSettingsOf(request).mode == StoredModelPlacing::kByEnergy);
   CHECK(PlacingSettingsOf(request).constants.count == 4096);
 }
 
