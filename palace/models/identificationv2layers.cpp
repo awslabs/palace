@@ -34,9 +34,12 @@ void OffsetsAndUncertain(std::span<const MapChain> chains,
     const ChainContext cx{&rows, i, prune, &table};
     out.maps[i].offsets = OffsetIntervals(*chains[i].guard, *chains[i].reading, cx);
   }
-  const bool sinkless = std::all_of(chains.begin(), chains.end(), [](const MapChain &c)
-                                    { return c.guard->Sink() == nullptr; });
-  if (spread && sinkless)  // over the ranks: the same rows (UncertainCornersSpread)
+  // the kernel reads with a guard without a sink and with ProviderStageCalls: the spread
+  // only where every chain's guard and calls are those (else the one-by-one loop below)
+  const bool alike =
+      std::all_of(chains.begin(), chains.end(), [](const MapChain &c)
+                  { return c.guard->Sink() == nullptr && IsProviderStageCalls(*c.calls); });
+  if (spread && alike)  // over the ranks: the same rows (UncertainCornersSpread)
   {
     try
     {

@@ -580,8 +580,8 @@ struct MapChain
 // root's spread (identificationv2spread.hpp): a chain's members' part goes out in blocks
 // of members with the chain's corner positions, its seam part with its reading; the root
 // joins a chain's positions in the serial order and makes its rows. For the stage's
-// chains alone: guards without a sink and the calls of ProviderStageCalls, which the
-// kernel binds on its rank.
+// chains alone: guards without a sink and calls for which IsProviderStageCalls holds,
+// since the kernel binds ProviderStageCalls on its rank.
 std::vector<CornerRows> UncertainCornersSpread(const RootSpread &spread,
                                                std::span<const MapChain> chains,
                                                std::span<const ProviderMap> maps,
@@ -643,6 +643,9 @@ FramePlace FramePlaceOf(std::span<const StatementChainResult> chains);
 // The statement calls the provider stage binds (ruling P3-R9): P2's own Read,
 // SectionStretches and ArcLengthOf of identificationv2statement.hpp.
 StatementCalls ProviderStageCalls();
+// Whether every call of calls is ProviderStageCalls' own function (each target compared):
+// then a kernel that binds ProviderStageCalls on its rank reads what calls read.
+bool IsProviderStageCalls(const StatementCalls &calls);
 
 // THE PROVIDER STAGE ON THE ROOT (design note 12; identificationv2providerstage.cpp; ruling
 // P3-R25): of every chain of P2's result st (P1's order), LayersOf on raw (each chain's

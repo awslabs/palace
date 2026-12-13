@@ -215,6 +215,27 @@ StatementCalls ProviderStageCalls()
   return calls;
 }
 
+namespace
+{
+
+// Whether call holds the function pointer function (a lambda or another function: no).
+template <typename Signature, typename Function>
+bool Holds(const std::function<Signature> &call, Function *function)
+{
+  const auto *target = call.template target<Function *>();
+  return target != nullptr && *target == function;
+}
+
+}  // namespace
+
+bool IsProviderStageCalls(const StatementCalls &calls)
+{
+  return Holds(calls.read, &Read) && Holds(calls.section_stretches, &SectionStretches) &&
+         Holds(calls.arc_length_of, &ArcLengthOf) &&
+         Holds(calls.read_bands, &ReadBandsOf) &&
+         Holds(calls.read_with_bands, &ReadWithBands);
+}
+
 ProviderStageResult RunProviderStage(const StatementStageResult &st,
                                      std::span<const std::vector<double>> raw,
                                      std::span<const StatementDumpPoints> points,
@@ -231,7 +252,7 @@ ProviderStageResult RunProviderStage(const StatementStageResult &st,
   ProviderStageResult out;
   out.layers = LayersOf(guard, raw);
   // The guard above has no sink and the calls are ProviderStageCalls: the two conditions
-  // of the uncertain corners' spread (UncertainCornersSpread).
+  // of the uncertain corners' spread (UncertainCornersSpread; checked in MapLayer).
   out.maps = MapByLayer(chains, out.layers, FramePlaceOf(st.chains), table, CtxPrune::kGrid,
                         spread);
   for (std::size_t k = 0; k < st.chains.size(); k++)

@@ -9,9 +9,12 @@
 // Run at 1, 2 and 8 ranks: every rank opens the spread; the root alone runs the stage with
 // it.
 
+#include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstring>
 #include <filesystem>
+#include <span>
 #include <string>
 #include <vector>
 #include <catch2/catch_message.hpp>
@@ -23,6 +26,7 @@
 #include "models/identificationv2provider.hpp"
 #include "models/identificationv2spread.hpp"
 #include "models/identificationv2statement.hpp"
+#include "models/identificationv2statementconstants.hpp"
 #include "utils/communication.hpp"
 #include "utils/npyarray.hpp"
 
@@ -177,4 +181,151 @@ TEST_CASE("IdentificationV2 provider spread: hand-made chains' uncertain corners
            SameBits(u.convex, v.convex) && SameBits(u.vertex, v.vertex) &&
            SameBits(u.s, v.s) && SameBits(u.ra, v.ra) && u.chain == v.chain));
   }
+}
+
+namespace
+{
+
+// The nodes of a closed polygon P (its corners as rows x, y) about every 1 um, as a mesh's.
+std::vector<double> Noded(const std::vector<double> &P)
+{
+  std::vector<double> out;
+  for (std::size_t k = 0; k < P.size(); k += 2)
+  {
+    const double x0 = P[k], y0 = P[k + 1];
+    const double x1 = P[(k + 2) % P.size()], y1 = P[(k + 3) % P.size()];
+    const int n = std::max(1, static_cast<int>(std::lround(std::hypot(x1 - x0, y1 - y0))));
+    for (int j = 0; j < n; j++)
+    {
+      out.push_back(x0 + (x1 - x0) * j / n), out.push_back(y0 + (y1 - y0) * j / n);
+    }
+  }
+  return out;
+}
+
+// Hand-made closed chains in statement um, counter-clockwise (the metal inside), one input
+// each, noded about every 1 um: an L, a pad with a trace, and bars with a bump or a dent
+// of slope 4, 12, 30 and 60 degrees on one side (up to 30 degrees, both parts of the
+// uncertain corners give positions).
+std::vector<std::vector<double>> CornerShapes()
+{
+  std::vector<std::vector<double>> shapes = {
+      {0, 0, 24, 0, 24, 8, 8, 8, 8, 24, 0, 24},
+      {0, 0, 20, 0, 20, 7.5, 50, 7.5, 50, 12.5, 20, 12.5, 20, 20, 0, 20}};
+  for (const double deg : {4.0, 12.0, 30.0, 60.0})
+  {
+    for (const double sign : {1.0, -1.0})
+    {
+      const double h = sign * 5.0 * std::tan(deg * 3.14159265358979323846 / 180.0);
+      shapes.push_back({0, 0, 80, 0, 80, 12, 45, 12, 40, 12 + h, 35, 12, 0, 12});
+    }
+  }
+  for (auto &P : shapes)
+  {
+    P = Noded(P);
+  }
+  return shapes;
+}
+
+// The provider stage's calls but a read with the concave seam's bit on every point: a
+// seam part's position wherever the read is a section's.
+StatementCalls SeamEverywhereCalls()
+{
+  StatementCalls calls = ProviderStageCalls();
+  calls.read =
+      [](const Guard &guard, const ChainReading &reading, std::span<const double> q)
+  {
+    PointReading o = Read(guard, reading, q);
+    for (auto &m : o.mask)
+    {
+      m |= kSeamConc;
+    }
+    return o;
+  };
+  return calls;
+}
+
+bool SameRows(const CornerRows &u, const CornerRows &v)
+{
+  return SameBits(u.x, v.x) && SameBits(u.y, v.y) && SameBits(u.th, v.th) &&
+         SameBits(u.convex, v.convex) && SameBits(u.vertex, v.vertex) &&
+         SameBits(u.s, v.s) && SameBits(u.ra, v.ra) && u.chain == v.chain;
+}
+
+// One shape's chain read by Classify, its guard of the reading's X.
+struct ShapeChain
+{
+  std::vector<ChainReading> readings;
+  Guard guard;
+  explicit ShapeChain(const std::vector<double> &P)
+    : readings(Classify(StatementInput{{{P, true, true}}, {{}}, 0.0})),
+      guard(readings.at(0).guard_X)
+  {
+  }
+};
+
+}  // namespace
+
+TEST_CASE("IdentificationV2 provider spread: chains whose calls are not the provider "
+          "stage's own are read one by one, with their own calls",
+          "[identificationv2][Serial][Parallel]")
+{
+  // The kernel binds ProviderStageCalls on its rank, so a chain read with other calls does
+  // not go over the ranks: here a read with a seam's bit on every point, whose rows differ
+  // from the provider stage's, with the spread as without it.
+  CHECK(IsProviderStageCalls(ProviderStageCalls()));
+  CHECK(!IsProviderStageCalls(StatementCalls{}));
+  for (int k = 0; k < 5; k++)
+  {
+    CAPTURE(k);
+    StatementCalls c = ProviderStageCalls();
+    if (k == 0)
+    {
+      c.read = SeamEverywhereCalls().read;
+    }
+    else if (k == 1)
+    {
+      c.section_stretches = [](const Guard &g, std::span<const std::array<double, 2>> ext,
+                               double T, bool closed)
+      { return SectionStretches(g, ext, T, closed); };
+    }
+    else if (k == 2)
+    {
+      c.arc_length_of = [](double L_um) { return ArcLengthOf(L_um); };
+    }
+    else if (k == 3)
+    {
+      c.read_bands = [](const Guard &g, const ChainReading &r)
+      { return ReadBandsOf(g, r); };
+    }
+    else
+    {
+      c.read_with_bands = nullptr;
+    }
+    CHECK(!IsProviderStageCalls(c));
+  }
+  const auto &table = StatementArmTable();
+  const StatementCalls calls = ProviderStageCalls(), seamed = SeamEverywhereCalls();
+  const bool root = Mpi::Root(Mpi::World());
+  int differ = 0;
+  for (const std::vector<double> &P : CornerShapes())
+  {
+    const ShapeChain s(P);
+    const std::vector<MapChain> chains = {{&s.guard, &s.readings.at(0), &seamed}};
+    const std::vector<MapChain> stage = {{&s.guard, &s.readings.at(0), &calls}};
+    const LayerMaps one = MapLayer(chains, table, CtxPrune::kGrid);
+    differ += SameRows(one.corners.unc, MapLayer(stage, table, CtxPrune::kGrid).corners.unc)
+                  ? 0
+                  : 1;
+    RootSpread spread(Mpi::World());
+    LayerMaps over;
+    if (root)
+    {
+      over = MapLayer(chains, table, CtxPrune::kGrid, &spread);
+    }
+    spread.Finish();
+    CAPTURE(P.size(), one.corners.unc.Size(), over.corners.unc.Size());
+    CHECK((!root || SameRows(one.corners.unc, over.corners.unc)));
+  }
+  CHECK(differ > 0);
 }
