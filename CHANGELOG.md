@@ -145,7 +145,7 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     the in-plane magnetic field `H_t = μ⁻¹ B_t`, instead of `B_t`, which was only correct
     for `μ_r = 1`. Where the current path crosses materials of different permeability, the
     tangential `H_t` is averaged between them.
-    [PR XXXX](https://github.com/awslabs/palace/pull/XXXX).
+    [PR 1374](https://github.com/awslabs/palace/pull/1374).
   - Fixed wrong results of the x86 containers, for example of adaptive driven sweeps with a
     frequency-dependent PML: the containers are built with GCC 16, which Spack builds,
     instead of GCC 15.2, which miscompiles complex arithmetic for x86 targets with FMA
