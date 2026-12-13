@@ -325,29 +325,35 @@ TEST_CASE("IdentificationV2 placing: a negative thin energy ranks as 0 and stops
   const std::vector<double> sa = {8.0, 4.0, 2.0, 0.0, 1.0, 0.5, 0.25, 0.125};
   PlacingTypes zero = OneType(sa, 16.0);
   zero.holds[3 * kServedTypes] = 1;  // owner 3 holds the region, its energy 0 or below
-  PlacingTypes negative = zero;
-  negative.thin[3 * kServedTypes] = -0.03125;
   std::vector<PlacingColumn> boxes(1);
   boxes[0].thin = {0.0, 0.0, 1.0, 0.0, 1.0, 0.0, 0.0, 0.0};
   boxes[0].holds = {0, 0, 1, 1, 1, 0, 0, 0};
   boxes[0].near_edge = 4.0;
-  std::vector<PlacingColumn> negative_boxes = boxes;
-  negative_boxes[0].thin[3] = -0.03125;
   const auto keys = Keys(sa.size());
   const PlacingConstants c{0.125, 2, 0};
-  FieldPlacing a;
-  REQUIRE_NOTHROW(a = PlaceByEnergy(keys, negative, negative_boxes, {}, c));
   const FieldPlacing b = PlaceByEnergy(keys, zero, boxes, {}, c);
-  CHECK(a.whole == PlacedWhole::kNo);
-  CHECK(a.kept == 4);
-  CHECK((a.state == b.state && a.p == b.p));
-  CHECK((a.kept == b.kept && a.sampled == b.sampled && a.not_placed == b.not_placed));
-  CHECK((a.line_last_key == b.line_last_key && a.line_first_key == b.line_first_key));
-  CHECK(a.state[3] != Placed::kKept);
-  const double signed_part = (a.state[3] == Placed::kNot) ? -0.03125 : 0.0;
-  CHECK(a.thin_not_placed[0] == b.thin_not_placed[0] + signed_part);
-  CHECK(a.box_thin_not_placed[0] == b.box_thin_not_placed[0] + signed_part);
-  CHECK(a.holds_not_placed[0] == (a.state[3] == Placed::kNot));
+  // -4 is larger in size than the Types' bar (eps x 16 = 2): a line on the signed thin
+  // would end at owner 1, not at owner 2 (the box keeps owner 2 all the same).
+  for (const double negative_thin : {-0.03125, -4.0})
+  {
+    CAPTURE(negative_thin);
+    PlacingTypes negative = zero;
+    negative.thin[3 * kServedTypes] = negative_thin;
+    std::vector<PlacingColumn> negative_boxes = boxes;
+    negative_boxes[0].thin[3] = negative_thin;
+    FieldPlacing a;
+    REQUIRE_NOTHROW(a = PlaceByEnergy(keys, negative, negative_boxes, {}, c));
+    CHECK(a.whole == PlacedWhole::kNo);
+    CHECK(a.kept == 4);
+    CHECK((a.state == b.state && a.p == b.p));
+    CHECK((a.kept == b.kept && a.sampled == b.sampled && a.not_placed == b.not_placed));
+    CHECK((a.line_last_key == b.line_last_key && a.line_first_key == b.line_first_key));
+    CHECK(a.state[3] != Placed::kKept);
+    const double signed_part = (a.state[3] == Placed::kNot) ? negative_thin : 0.0;
+    CHECK(a.thin_not_placed[0] == b.thin_not_placed[0] + signed_part);
+    CHECK(a.box_thin_not_placed[0] == b.box_thin_not_placed[0] + signed_part);
+    CHECK(a.holds_not_placed[0] == (a.state[3] == Placed::kNot));
+  }
 }
 
 // THE TESTS ON THE REGION, NOT ON THE THIN ENERGY (a region of thin energy 0 can still be
