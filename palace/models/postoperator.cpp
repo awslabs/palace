@@ -2141,7 +2141,7 @@ void PostOperator<solver_t>::MeasureLumpedPorts(
       }
       if (std::abs(data.L) > 0.0)
       {
-        const double phi = lumped_port_flux.at(idx);
+        const double phi = lumped_port_flux_linkage.at(idx);
         vi.inductor_energy = 0.5 * phi * phi / std::abs(data.L);
         measurement_cache.lumped_port_inductor_energy += vi.inductor_energy;
       }
@@ -3126,16 +3126,15 @@ double PostOperator<solver_t>::MeasureAndPrintAll(int step, const Vector &a,
 }
 
 template <ProblemType solver_t>
-double
-PostOperator<solver_t>::MeasureAndPrintAll(int step, const Vector &e, const Vector &b,
-                                           double time, double J_coef,
-                                           const std::map<int, double> &lumped_port_flux)
+double PostOperator<solver_t>::MeasureAndPrintAll(
+    int step, const Vector &e, const Vector &b, double time, double J_coef,
+    const std::map<int, double> &lumped_port_flux_linkage)
   requires(solver_t == ProblemType::TRANSIENT)
 {
   BlockTimer bt0(Timer::POSTPRO);
   SetEGridFunction(e);
   SetBGridFunction(b);
-  this->lumped_port_flux = lumped_port_flux;
+  this->lumped_port_flux_linkage = lumped_port_flux_linkage;
 
   measurement_cache = {};
   measurement_cache.Jcoeff_excitation = J_coef;

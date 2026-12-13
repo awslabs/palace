@@ -495,7 +495,7 @@ const KspSolver &TimeOperator::GetLinearSolver() const
   return *first_order.kspA;
 }
 
-std::map<int, double> TimeOperator::GetFlux() const
+std::map<int, double> TimeOperator::GetFluxLinkage() const
 {
   const auto &first_order = dynamic_cast<const TimeDependentFirstOrderOperator &>(*op);
   const int n = static_cast<int>(first_order.flux_ports.size());
@@ -509,12 +509,12 @@ std::map<int, double> TimeOperator::GetFlux() const
     std::copy(s, s + n, phi.begin());
   }
   Mpi::Broadcast(n, phi.data(), 0, first_order.comm);
-  std::map<int, double> flux;
+  std::map<int, double> flux_linkage;
   for (int j = 0; j < n; j++)
   {
-    flux.emplace(first_order.flux_ports[j], phi[j]);
+    flux_linkage.emplace(first_order.flux_ports[j], phi[j]);
   }
-  return flux;
+  return flux_linkage;
 }
 
 void TimeOperator::Init()

@@ -57,7 +57,7 @@ public:
 
   // Flux linkage Φ = ∫ V dt of each inductive lumped port, keyed by port index
   // (nondimensional). The same on every process.
-  std::map<int, double> GetFlux() const;
+  std::map<int, double> GetFluxLinkage() const;
 
   // Return the linear solver associated with the implicit or explicit time integrator.
   const KspSolver &GetLinearSolver() const;

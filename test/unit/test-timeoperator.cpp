@@ -112,7 +112,7 @@ TEST_CASE("TimeOperator inductor flux linkage", "[timeoperator][Serial][Parallel
       E.Real().SetFromTrueDofs(time_op.GetE());
       return port.GetVoltage(E).real();
     };
-    auto flux = time_op.GetFlux();
+    auto flux = time_op.GetFluxLinkage();
     REQUIRE(flux.size() == 1);
     REQUIRE(flux.count(2) == 1);
     CHECK(flux.at(2) == 0.0);
@@ -127,7 +127,7 @@ TEST_CASE("TimeOperator inductor flux linkage", "[timeoperator][Serial][Parallel
       phi_ref += 0.5 * dt * (V_prev + V);
       V_prev = V;
       phi_max = std::max(phi_max, std::abs(phi_ref));
-      err = std::max(err, std::abs(time_op.GetFlux().at(2) - phi_ref));
+      err = std::max(err, std::abs(time_op.GetFluxLinkage().at(2) - phi_ref));
     }
     REQUIRE(phi_max > 0.0);
     return err / phi_max;
