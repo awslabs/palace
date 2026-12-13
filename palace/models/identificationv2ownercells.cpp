@@ -8,6 +8,7 @@
 #include "identificationv2ownercells.hpp"
 
 #include <algorithm>
+#include <bit>
 #include <cmath>
 #include <cstdio>
 #include <iterator>
@@ -486,8 +487,123 @@ std::vector<OwnerSegment> BuildOwnerSegments(std::span<const OwnerRecord> owners
   return out;
 }
 
+namespace
+{
+
+// floor(k / side) for side >= 1.
+std::int64_t FloorDiv(std::int64_t k, std::int64_t side)
+{
+  const std::int64_t q = k / side;
+  return (k % side != 0 && k < 0) ? q - 1 : q;
+}
+
+}  // namespace
+
+CellBlocks::CellBlocks(double cell, std::int64_t side) : h(cell), side(side)
+{
+  if (side < 1 || !(cell > 0.0) || !std::isfinite(cell))
+  {
+    throw std::invalid_argument("the candidate grid's blocks: a side of at least one cell "
+                                "of a positive finite size");
+  }
+}
+
+std::int64_t CellBlocks::SideFor(double radius, double cell)
+{
+  const double cells = std::floor(2.0 * radius / cell);
+  if (!(cells >= 0.0) || !(cells < static_cast<double>(std::numeric_limits<int>::max())))
+  {
+    throw std::invalid_argument("the candidate grid's blocks: a query radius that is not "
+                                "a finite number of cells");
+  }
+  return static_cast<std::int64_t>(cells) + 2;
+}
+
+std::array<std::int64_t, 3> CellBlocks::BlockOf(const std::array<std::int64_t, 3> &k) const
+{
+  return {FloorDiv(k[0], side), FloorDiv(k[1], side), FloorDiv(k[2], side)};
+}
+
+void CellBlocks::Add(const Point3 &lo, const Point3 &hi, double reach)
+{
+  std::array<std::int64_t, 3> b0{}, b1{};
+  for (std::size_t d = 0; d < 3; d++)
+  {
+    const double a = std::floor((lo[d] - reach) / h), b = std::floor((hi[d] + reach) / h);
+    if (!std::isfinite(a) || !std::isfinite(b) || b < a)
+    {
+      throw std::invalid_argument("the candidate grid's blocks: a box that is not finite");
+    }
+    b0[d] = FloorDiv(static_cast<std::int64_t>(a) - 1, side);
+    b1[d] = FloorDiv(static_cast<std::int64_t>(b) + 1, side);
+  }
+  for (auto i0 = b0[0]; i0 <= b1[0]; i0++)
+  {
+    for (auto i1 = b0[1]; i1 <= b1[1]; i1++)
+    {
+      for (auto i2 = b0[2]; i2 <= b1[2]; i2++)
+      {
+        blocks.push_back({i0, i1, i2});
+      }
+    }
+  }
+  if (blocks.size() > 2 * compact)  // amortised: the list stays within twice its set
+  {
+    Compact();
+  }
+}
+
+void CellBlocks::Compact()
+{
+  std::sort(blocks.begin(), blocks.end());
+  blocks.erase(std::unique(blocks.begin(), blocks.end()), blocks.end());
+  compact = blocks.size();
+}
+
+bool CellBlocks::Holds(const std::array<std::int64_t, 3> &block) const
+{
+  return std::binary_search(blocks.begin(), blocks.end(), block);
+}
+
 SegmentGrid::SegmentGrid(std::span<const OwnerSegment> segments, double cell) : h(cell)
 {
+  Fill(segments);
+}
+
+SegmentGrid::SegmentGrid(std::span<const OwnerSegment> segments, double cell,
+                         CellBlocks blocks)
+  : h(cell), only(std::move(blocks))
+{
+  if (std::bit_cast<std::uint64_t>(only->h) != std::bit_cast<std::uint64_t>(cell))
+  {
+    throw std::invalid_argument("the candidate grid: blocks of another cell size");
+  }
+  only->Compact();
+  Fill(segments);
+}
+
+void SegmentGrid::Fill(std::span<const OwnerSegment> segments)
+{
+  // A restricted grid walks a segment's cells inside its blocks' box alone, and keeps the
+  // cells of held blocks (`all` stays the WHOLE range's: the entries are the whole grid's).
+  std::array<std::int64_t, 3> held_lo{}, held_hi{};
+  if (only)
+  {
+    if (only->blocks.empty())
+    {
+      return;  // no block: no cell, no entry
+    }
+    held_lo.fill(std::numeric_limits<std::int64_t>::max());
+    held_hi.fill(std::numeric_limits<std::int64_t>::min());
+    for (const auto &b : only->blocks)
+    {
+      for (int d = 0; d < 3; d++)
+      {
+        held_lo[d] = std::min(held_lo[d], b[d] * only->side);
+        held_hi[d] = std::max(held_hi[d], b[d] * only->side + only->side - 1);
+      }
+    }
+  }
   std::vector<std::pair<std::array<std::int64_t, 3>, std::int32_t>> entries;
   for (std::size_t i = 0; i < segments.size(); i++)
   {
@@ -499,12 +615,20 @@ SegmentGrid::SegmentGrid(std::span<const OwnerSegment> segments, double cell) : 
       hi[d] = static_cast<std::int64_t>(std::floor(std::max(s.a[d], s.b[d]) / h));
     }
     const bool all = (hi[0] - lo[0] + 1) * (hi[1] - lo[1] + 1) * (hi[2] - lo[2] + 1) <= 64;
+    for (int d = 0; only && d < 3; d++)
+    {
+      lo[d] = std::max(lo[d], held_lo[d]), hi[d] = std::min(hi[d], held_hi[d]);
+    }
     for (auto i0 = lo[0]; i0 <= hi[0]; i0++)
     {
       for (auto i1 = lo[1]; i1 <= hi[1]; i1++)
       {
         for (auto i2 = lo[2]; i2 <= hi[2]; i2++)
         {
+          if (only && !only->Holds(only->BlockOf({i0, i1, i2})))
+          {
+            continue;
+          }
           // A cell the segment crosses has its centre within 0.87 h of it: a superset.
           const Point3 c{(i0 + 0.5) * h, (i1 + 0.5) * h, (i2 + 0.5) * h};
           if (all || SegmentDistance(c, s.a, s.b) <= h)
@@ -552,6 +676,30 @@ std::vector<std::int32_t> SegmentGrid::Near(const Point3 &x, double radius) cons
 {
   std::array<std::int64_t, 3> lo{}, hi{};
   Range(x, radius, lo, hi);
+  if (only)  // every cell it reads must be held: else a stop, never a shorter list
+  {
+    const auto b0 = only->BlockOf(lo), b1 = only->BlockOf(hi);
+    for (auto j0 = b0[0]; j0 <= b1[0]; j0++)
+    {
+      for (auto j1 = b0[1]; j1 <= b1[1]; j1++)
+      {
+        for (auto j2 = b0[2]; j2 <= b1[2]; j2++)
+        {
+          if (!only->Holds({j0, j1, j2}))
+          {
+            char b[256];
+            std::snprintf(b, sizeof(b),
+                          "IDENTIFICATION v2 the candidate grid: a query at (%.17g, %.17g, "
+                          "%.17g) of radius %.17g reads the cell block (%lld, %lld, %lld), "
+                          "which this process's grid does not hold",
+                          x[0], x[1], x[2], radius, static_cast<long long>(j0),
+                          static_cast<long long>(j1), static_cast<long long>(j2));
+            throw std::logic_error(b);
+          }
+        }
+      }
+    }
+  }
   std::vector<std::int32_t> found;
   for (auto i0 = lo[0]; i0 <= hi[0]; i0++)
   {

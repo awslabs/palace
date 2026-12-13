@@ -15,6 +15,7 @@
 #include <numbers>
 #include <random>
 #include <span>
+#include <stdexcept>
 #include <string>
 #include <tuple>
 #include <utility>
@@ -601,4 +602,74 @@ TEST_CASE("IdentificationV2 P4 T-WALL: points on an owner wall and a medial wall
     CHECK(b->Id(OwnerOfPoint(b->g, grid, {2.0, 0.5, 0.0}).owner) == 1);
     CHECK(b->Id(OwnerOfPoint(b->g, grid, {2.0, 0.5 + 1e-3, 0.0}).owner) == 2);
   }
+}
+
+TEST_CASE("IdentificationV2 the candidate grid restricted to a process's cell blocks: the "
+          "whole grid's candidates inside, a stop outside",
+          "[identificationv2][Serial]")
+{
+  // Segments of a zigzag, a long diagonal (more than 64 cells: the distance rule) and a
+  // short vertical one; cell R = 1.9, queries of radius R + delta.
+  const double R = 1.9, delta = 0.05, r = R + delta;
+  std::vector<OwnerSegment> segs;
+  for (int i = 0; i < 24; i++)
+  {
+    OwnerSegment s;
+    s.a = {2.0 * i, (i % 2 == 0) ? 0.0 : 3.1, 0.0};
+    s.b = {2.0 * (i + 1), (i % 2 == 0) ? 3.1 : 0.0, 0.0};
+    segs.push_back(s);
+  }
+  segs.push_back({{-5.0, -7.0, -1.0}, {41.0, 29.0, 1.5}});
+  segs.push_back({{9.5, 1.0, -4.0}, {9.5, 1.0, 4.0}});
+  const SegmentGrid whole(segs, R);
+  const std::int64_t side = CellBlocks::SideFor(r, R);
+  CHECK(side == 4);  // floor(2 (R + delta) / R) + 2
+  // Two boxes far apart: a process whose points are in two places.
+  CellBlocks blocks(R, side);
+  const Point3 lo1{0.5, -0.5, 0.0}, hi1{4.5, 2.5, 0.0}, lo2{40.0, 0.0, 0.0},
+      hi2{43.0, 3.0, 0.0};
+  blocks.Add(lo1, hi1, r);
+  blocks.Add(lo2, hi2, r);
+  const SegmentGrid mine(segs, R, blocks);
+  std::mt19937_64 gen(7);
+  std::uniform_real_distribution<double> u(0.0, 1.0);
+  for (int k = 0; k < 400; k++)
+  {
+    const bool first = (k % 2 == 0);
+    const Point3 &lo = first ? lo1 : lo2, &hi = first ? hi1 : hi2;
+    const Point3 x{lo[0] + u(gen) * (hi[0] - lo[0]), lo[1] + u(gen) * (hi[1] - lo[1]), 0.0};
+    const double rk = (k % 3 == 0) ? r : u(gen) * r;
+    CHECK(mine.Near(x, rk) == whole.Near(x, rk));
+  }
+  // The boxes' corners exactly, and a point one ulp outside a corner: the margin cell.
+  for (const Point3 &x : {lo1, hi1, lo2, hi2})
+  {
+    CHECK(mine.Near(x, r) == whole.Near(x, r));
+  }
+  const Point3 off{std::nextafter(lo1[0], -1.0), std::nextafter(lo1[1], -1.0), 0.0};
+  CHECK(mine.Near(off, r) == whole.Near(off, r));
+  // Between the two boxes, and beyond the reach: a stop by name, never a shorter list.
+  for (const Point3 &x : {Point3{22.0, 1.5, 0.0}, Point3{4.5, 2.5, 6.0}})
+  {
+    try
+    {
+      (void)mine.Near(x, r);
+      FAIL("a query outside the blocks returned");
+    }
+    catch (const std::logic_error &e)
+    {
+      CHECK(std::string(e.what()).find("the candidate grid") != std::string::npos);
+    }
+  }
+  // A radius beyond the reach at a held point reads cells of blocks not held: a stop.
+  CHECK_THROWS_AS(mine.Near(hi1, 4.0 * r), std::logic_error);
+  // No block: every query stops; the refusals.
+  const SegmentGrid none(segs, R, CellBlocks(R, side));
+  CHECK_THROWS_AS(none.Near(lo1, r), std::logic_error);
+  CHECK_THROWS_AS(CellBlocks(R, 0), std::invalid_argument);
+  CHECK_THROWS_AS(CellBlocks(0.0, 4), std::invalid_argument);
+  CHECK_THROWS_AS(SegmentGrid(segs, R, CellBlocks(2.0 * R, side)), std::invalid_argument);
+  CellBlocks bad(R, side);
+  CHECK_THROWS_AS(bad.Add(lo1, {std::numeric_limits<double>::infinity(), 0.0, 0.0}, r),
+                  std::invalid_argument);
 }
