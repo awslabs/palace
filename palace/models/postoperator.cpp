@@ -3435,6 +3435,26 @@ std::optional<double> PostOperator<solver_t>::MeasureAndPrintAll(
   };
   std::set<int> filled_voltage_postpro;
 
+  // The current I = ∮ H · t dl needs Ht = μ⁻¹ Bt, not Bt (they differ when μ_r ≠ 1). Build
+  // Ht on the ND space only if some impedance entry has a current path. Averaging the
+  // projection gives a single tangential value on edges where μ is discontinuous; for
+  // the exact solution these traces agree since tangential H is continuous there.
+  std::unique_ptr<GridFunction> Ht_inplane;
+  if (std::any_of(impedance_postpro.begin(), impedance_postpro.end(),
+                  [](const auto &kv) { return kv.second.has_current; }))
+  {
+    const auto &mat_op = fem_op->GetMaterialOp();
+    Ht_inplane = std::make_unique<GridFunction>(fem_op->GetNDSpace(), true);
+    ModeInPlaneHCoefficient ht_real_coeff(mat_op, E->Real(), E->Imag(), En->Real(),
+                                          En->Imag(), kn.real(), kn.imag(), omega, true);
+    ModeInPlaneHCoefficient ht_imag_coeff(mat_op, E->Real(), E->Imag(), En->Real(),
+                                          En->Imag(), kn.real(), kn.imag(), omega, false);
+    Ht_inplane->Real().ProjectDiscCoefficient(ht_real_coeff, mfem::GridFunction::ARITHMETIC);
+    Ht_inplane->Imag().ProjectDiscCoefficient(ht_imag_coeff, mfem::GridFunction::ARITHMETIC);
+    Ht_inplane->Real().ExchangeFaceNbrData();
+    Ht_inplane->Imag().ExchangeFaceNbrData();
+  }
+
   // Compute impedance for each configured entry. P is the Poynting power of the
   // power-normalized mode (|P| ≈ 1), computed by the caller on the mode eigensolver.
   for (const auto &[idx, cfg] : impedance_postpro)
@@ -3464,7 +3484,7 @@ std::optional<double> PostOperator<solver_t>::MeasureAndPrintAll(
     if (cfg.has_current)
     {
       auto I = ComputeCurrent(cfg.current_path, cfg.has_current_path, cfg.current_marker,
-                              cfg.current_integrator.get(), *Bt_inplane);
+                              cfg.current_integrator.get(), *Ht_inplane);
       if (std::abs(I) > 1e-30)
       {
         result.Z_VI = V / I;
