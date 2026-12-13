@@ -3740,7 +3740,8 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     edge, on a mesh of straight tetrahedra); a knot there is held by that leaf alone and
     takes its edge; every other knot, and every knot on another mesh, is located as before.
     A run's lower median is taken over both sets, so every output is the same to the bit;
-    the log adds one line with the counts of the knots read and of the points located.
+    the log adds one line with the counts of the knots read, the knots located and the
+    wall vertices located.
 
 #### Bug Fixes
 

@@ -239,20 +239,21 @@ SectionConsumer WallsCensus::Sections(SectionConsumer next)
 std::vector<double> WallsCensus::Readings(const std::vector<ServedRecord> &records) const
 {
   const auto started = std::chrono::steady_clock::now();
-  // Pieces, points (every point: located, or read from its walked leaf), those read.
-  std::array<long long, 3> count = {static_cast<long long>(keys.size()), 0, 0};
-  for (const auto &x : points)
+  // Pieces; wall vertices located; knots located; knots read from their walked leaves.
+  std::array<long long, 4> count = {static_cast<long long>(keys.size()), 0, 0, 0};
+  for (std::size_t k = 0; k < keys.size(); k++)
   {
-    count[1] += static_cast<long long>(x.size());
-  }
-  for (const auto &values : walked)
-  {
-    for (const auto &v : values)
+    const std::size_t end = (k + 1 < keys.size()) ? first_patch.at(k + 1) : points.size();
+    for (std::size_t p = first_patch.at(k); p < end; p++)
     {
-      count[2] += static_cast<long long>(v.second);
+      count[(keys[k].first == 0) ? 1 : 2] += static_cast<long long>(points[p].size());
+    }
+    for (const auto &v : walked.at(k))
+    {
+      count[3] += static_cast<long long>(v.second);
     }
   }
-  Mpi::GlobalSum(3, count.data(), mesh.GetComm());
+  Mpi::GlobalSum(4, count.data(), mesh.GetComm());
   const auto located = LocateResolutionPatchKnots(mesh, 3, points);
   std::vector<double> mine;  // kind, key, h / R a piece
   for (std::size_t k = 0; k < keys.size(); k++)
@@ -280,12 +281,12 @@ std::vector<double> WallsCensus::Readings(const std::vector<ServedRecord> &recor
   StopOnAnyRank(mesh.GetComm(), error);
   PrintServingStage(mesh.GetComm(),
                     fmt::format("the walls census ({} pieces, {} points located once)",
-                                count[0], count[1] + count[2]),
+                                count[0], count[1] + count[2] + count[3]),
                     started);
   Mpi::Print(mesh.GetComm(),
              "Identification v2 resolution, the walls census: {} knots read from their "
-             "walked leaves, {} points located\n",
-             count[2], count[1]);
+             "walked leaves; located: {} knots and {} wall vertices\n",
+             count[3], count[2], count[1]);
   std::vector<double> out;
   for (const ServedRecord &r : records)
   {
