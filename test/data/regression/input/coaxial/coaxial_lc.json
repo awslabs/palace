@@ -17,8 +17,7 @@
       {
         "Attributes": [1],
         "Permeability": 1.0,
-        "Permittivity": 2.08,
-        "Conductivity": 4.629e-2  // 100 x tan(δ) = 0.0004 @ 10 GHz
+        "Permittivity": 2.08
       }
     ]
   },
@@ -33,15 +32,14 @@
       {
         "Index": 1,
         "Attributes": [3],
-        "R": 50.0,  // Ω
+        "C": 1.0e-12,  // F
         "Direction": "+R",  // Coaxial lumped port
         "Excitation": true
       },
       {
         "Index": 2,
         "Attributes": [4],
-        "L": 1.0e-9,  // H, parallel LC load, resonance near 5 GHz
-        "C": 1.0e-12,  // F
+        "L": 1.0e-9,  // H
         "Direction": "+R"  // Coaxial lumped port
       }
     ]
@@ -56,7 +54,7 @@
       "Excitation": "ModulatedGaussian",
       "ExcitationFreq": 10.0,  // GHz
       "ExcitationWidth": 0.05,  // ns, BW ∼ 1/τ
-      "MaxTime": 1.0,  // ns
+      "MaxTime": 0.7,  // ns
       "TimeStep": 0.005,  // ns
       "SaveStep": 10
     },

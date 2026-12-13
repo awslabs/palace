@@ -4341,56 +4341,35 @@ TEST_CASE("coaxial_matched", "[Serial][Parallel][GPU][Regression]")
   palace::test::RunRegressionCase("coaxial", "coaxial_matched.json", "matched", opts);
 }
 
-// Coaxial line driven by a 50 Ω lumped port and loaded by a parallel LC lumped port.
-// Besides the reference diff, the stored energy of the lossless load, E_cap + E_ind, must
-// match the energy delivered to it, ∫ V I dt, up to the time discretization error.
+// Lossless coaxial line between an excited 1 pF lumped port and a 1 nH load. After the
+// pulse, E_elec + E_mag + E_cap + E_ind must be constant up to the discretization error.
 TEST_CASE("coaxial_lc", "[Serial][Parallel][GPU][Regression]")
 {
   palace::test::RegressionOptions opts;
   opts.rtol = 2.0e-2;
-  opts.atol = 1.0e-11;
+  opts.atol = 1.0e-13;
   opts.excluded_columns = {"Maximum", "Minimum"};
-  opts.custom_checks["domain-E.csv"] = [opts](palace::Table &actual,
-                                              palace::Table &reference,
-                                              const std::filesystem::path &path)
+  opts.custom_checks["domain-E.csv"] =
+      [opts](palace::Table &actual, palace::Table &reference, const std::filesystem::path &)
   {
     palace::test::CompareCSVFiles(actual, reference, opts);
-    auto V = palace::test::LoadTable(path.parent_path() / "port-V.csv");
-    auto I = palace::test::LoadTable(path.parent_path() / "port-I.csv");
-    auto column = [](palace::Table &table, std::string_view header)
-    {
-      for (std::size_t k = 0; k < table.n_cols(); k++)
-      {
-        if (table[k].header_text.find(header) != std::string::npos)
-        {
-          return k;
-        }
-      }
-      FAIL("Missing column " << header);
-      return std::size_t(0);
-    };
-    const auto e_cap = column(actual, "E_cap"), e_ind = column(actual, "E_ind");
-    const auto v2 = column(V, "V[2]"), i2 = column(I, "I[2]");
-    REQUIRE(V.n_rows() == actual.n_rows());
-    REQUIRE(I.n_rows() == actual.n_rows());
-
-    // I[2] points out of the load, so the power into it is -V I.
-    double W = 0.0, E_max = 0.0, err_max = 0.0;
+    double E_min = std::numeric_limits<double>::infinity(), E_max = 0.0;
     for (std::size_t i = 0; i < actual.n_rows(); i++)
     {
-      if (i > 0)
+      if (actual[0].data[i] < 0.45)  // t (ns): the pulse is still on
       {
-        const double dt = 1.0e-9 * (V[0].data[i] - V[0].data[i - 1]);  // ns to s
-        W += -0.5 * dt *
-             (V[v2].data[i - 1] * I[i2].data[i - 1] + V[v2].data[i] * I[i2].data[i]);
+        continue;
       }
-      const double E = actual[e_cap].data[i] + actual[e_ind].data[i];
+      double E = 0.0;  // E_elec + E_mag + E_cap + E_ind
+      for (std::size_t k = 1; k < actual.n_cols(); k++)
+      {
+        E += actual[k].data[i];
+      }
+      E_min = std::min(E_min, E);
       E_max = std::max(E_max, E);
-      err_max = std::max(err_max, std::abs(E - W));
     }
-    INFO("max E_cap + E_ind = " << E_max << " J, max |E - ∫P dt| = " << err_max << " J");
     CHECK(E_max > 0.0);
-    CHECK(err_max <= 3.0e-2 * E_max);
+    CHECK(E_max - E_min <= 1.0e-3 * E_max);
   };
   palace::test::RunRegressionCase("coaxial", "coaxial_lc.json", "lc", opts);
 }
