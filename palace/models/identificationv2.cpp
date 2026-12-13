@@ -468,6 +468,12 @@ RouteIdentification(const config::ElectrostaticSolverData::ResponseCorrectionDat
     {
       stop = err.what();
     }
+    catch (const std::exception &err)
+    {
+      // raised on the root alone (a pack it could not hold): a named stop, told on every
+      // rank by StopAfterEdgeStage below
+      stop = fmt::format("IDENTIFICATION v2 STOP in the edges' folds: {}", err.what());
+    }
     fold_spread.Finish();
     const auto read_at = std::chrono::steady_clock::now();
     cost.fold_seconds = std::chrono::duration<double>(read_at - fold_at).count();
