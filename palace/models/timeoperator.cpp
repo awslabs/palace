@@ -9,6 +9,7 @@
 #include <map>
 #include <utility>
 #include <vector>
+#include "fem/gridfunction.hpp"
 #include "linalg/iterative.hpp"
 #include "linalg/jacobi.hpp"
 #include "linalg/solver.hpp"
@@ -68,11 +69,13 @@ public:
   int size_E, size_B;
 
   // Flux linkage Φⱼ = ∫ Vⱼ dt of each inductive lumped port, appended to the state on the
-  // root process: dΦⱼ/dt = vⱼ ⋅ E, with vⱼ the true-dof dual of the port voltage. The rows
-  // are lower triangular, like those of B, so the linear solves do not change.
+  // root process: dΦⱼ/dt = Vⱼ(E), the port voltage of the field. The rows are lower
+  // triangular, like those of B, so the linear solves do not change.
   std::vector<int> flux_ports;
-  std::vector<Vector> flux_dual;
   int size_flux;
+  const LumpedPortOperator &lumped_port_op;
+  mutable GridFunction E_gf;
+  mutable Vector flux_rates;
 
   const Operator &Curl;
 
@@ -92,6 +95,7 @@ public:
       comm(space_op.GetComm()), dJ_coef(std::move(dJ_coef)),
       size_E(space_op.GetNDSpace().GetTrueVSize()),
       size_B(space_op.GetCurlSpace().GetTrueVSize()), size_flux(LocalFluxSize(space_op)),
+      lumped_port_op(space_op.GetLumpedPortOp()), E_gf(space_op.GetNDSpace()),
       Curl(space_op.GetCurlMatrix())
   {
     // Construct the system matrices defining the linear operator. PEC boundaries are
@@ -110,14 +114,12 @@ public:
     space_op.GetExcitationVector(excitation_idx, NegJ);
     RHS.SetSize(2 * size_E + size_B + size_flux);
 
-    // Dual vectors of the port voltages for the flux linkage of inductive ports.
-    flux_ports = InductivePorts(space_op);
-    for (int idx : flux_ports)
-    {
-      space_op.GetLumpedPortOp().GetPort(idx).GetVoltageDual(space_op.GetNDSpace(),
-                                                             flux_dual.emplace_back());
-    }
     RHS.UseDevice(true);
+
+    // Inductive ports, whose flux linkage is integrated in time.
+    flux_ports = InductivePorts(space_op);
+    flux_rates.SetSize(size_flux);
+    flux_rates.UseDevice(true);
 
     // Set up linear solvers.
     {
@@ -153,27 +155,24 @@ public:
     }
   }
 
-  // outⱼ += a vⱼ ⋅ x, with the dot product summed over processes. Collective: every process
-  // calls it, only the root holds the flux block.
+  // outⱼ += a Vⱼ(x) for the true-dof field x. Collective: every process calls it, only the
+  // root holds the flux block.
   void AddFluxRates(const Vector &x, double a, Vector &out) const
   {
-    if (flux_dual.empty())
+    if (flux_ports.empty())
     {
       return;
     }
-    std::vector<double> dots(flux_dual.size());
-    for (std::size_t j = 0; j < flux_dual.size(); j++)
-    {
-      dots[j] = linalg::LocalDot(flux_dual[j], x);
-    }
-    Mpi::GlobalSum(static_cast<int>(dots.size()), dots.data(), comm);
+    E_gf.Real().SetFromTrueDofs(x);
+    const auto V = lumped_port_op.GetVoltages(E_gf);
     if (size_flux > 0)
     {
-      double *o = out.HostReadWrite();
+      double *rates = flux_rates.HostWrite();
       for (int j = 0; j < size_flux; j++)
       {
-        o[j] += a * dots[j];
+        rates[j] = V.at(flux_ports[j]).real();
       }
+      out.Add(a, flux_rates);  // on the device: out is an alias into a device vector
     }
   }
 
@@ -207,7 +206,7 @@ public:
     // rhs1 = -(K * u2 + C * u1) - J(t)
     // rhs2 = u1
     // rhs3 = -curl u2
-    // rhs4 = v ⋅ u2
+    // rhs4 = V(u2)
     K->Mult(u2, rhs1);
     if (C)
     {
@@ -230,7 +229,7 @@ public:
   // |M 0 0 0| |du1| = |-(K * u2 + C * u1) - J(t) |
   // |0 I 0 0| |du2|   | u1                       |
   // |0 0 I 0| |du3|   |-curl u2                  |
-  // |0 0 0 I| |du4|   | v ⋅ u2                   |
+  // |0 0 0 I| |du4|   | V(u2)                    |
   void Mult(const Vector &u, Vector &du) const override
   {
     if (kspM->NumTotalMult() == 0)
@@ -308,7 +307,7 @@ public:
     k3 = RHS3;
     Curl.AddMult(k2, k3, -dt);
 
-    // k4 = rhs4 + dt v ⋅ k2
+    // k4 = rhs4 + dt V(k2)
     Vector k4, RHS4;
     FluxBlock(k, k4);
     FluxBlock(RHS, RHS4);
@@ -371,7 +370,7 @@ public:
     x3 = b3;
     Curl.AddMult(x2, x3, -saved_gamma);
 
-    // x4 = b4 + dt v ⋅ x2
+    // x4 = b4 + γ V(x2)
     Vector b4, x4;
     FluxBlock(b, b4);
     FluxBlock(x, x4);
