@@ -314,7 +314,7 @@ ServedSolve ServeSolvedRun(mfem::ParMesh &mesh, const ServingRoute &route,
   // served (one order of the passes), and held through the stored models' stage.
   const SurfaceCells cells =
       CutSurfaceCells(comm, mesh, run.entries, run.density_degree, run.nm_per_unit,
-                      root ? route.cells_input.get() : nullptr);
+                      root ? route.cells_input.get() : nullptr, root ? nullptr : &mesh);
   const SurfaceDensity density = [&](std::int32_t e, std::size_t f, int be, const Point3 &x)
   { return joule * run.density(e, f, be, x); };
   // THE STORED MODELS' PLACING BY THE SOLVED FIELD: the key's ledger a part at a time.
@@ -349,8 +349,8 @@ ServedSolve ServeSolvedRun(mfem::ParMesh &mesh, const ServingRoute &route,
   }
   StopOnAnyRank(comm, local_error);
   BroadcastCellClassTable(comm, table);
-  const CellClassifier classify(cells.geometry, table, route.handover, route.owner_row,
-                                to_um);
+  const CellClassifier classify(cells.geometry, cells.grid, table, route.handover,
+                                route.owner_row, to_um);
   const std::vector<owners::CellLedger> ledgers =
       ServingCellLedgers(comm, cells, classify, parts.size(), density, run.density_part);
   // Per part on the root: the totals, the ledgers' identities, the per-entry rows.
