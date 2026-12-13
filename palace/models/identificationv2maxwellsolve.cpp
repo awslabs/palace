@@ -440,14 +440,27 @@ MaxwellDeviceCellEnergies(MPI_Comm comm, std::span<const MaxwellSolvedField> fie
       throw std::invalid_argument("the device cells' energies: a field without both parts");
     }
   }
-  // The rules kept with the cells and the space of the field that formed them (WR-R34).
-  std::optional<cutcell::PartitionCellRules> rules;
-  DeviceCells first;
-  std::size_t rules_field = 0;
+  // A GROUP: the fields in a row whose cells are one geometry on one space (the root's
+  // whole cells decide); ONE build of the rules, never held, serves its energies (its
+  // fields' integrands share one table of reference shapes).
+  std::optional<DeviceCells> first;
+  std::vector<std::vector<std::int64_t>> group_record;
+  std::size_t f0 = 0;
   MaxwellDeviceCellCounts out;
   out.boundary_wedges.assign(fields.size(), 0);
   std::string local_error;
   const auto started = std::chrono::steady_clock::now();
+  const auto serve = [&](std::size_t end)  // the group's fields f0 to end - 1
+  {
+    const auto shapes = MaxwellCellShapes();
+    std::vector<cutcell::CellIntegrand> q;
+    for (std::size_t F = f0; F < end; F++)
+    {
+      q.push_back(MaxwellCellIntegrand(*fields[F].re, *fields[F].im, shapes));
+    }
+    DeviceCellEnergiesStreamed(*fields[f0].re->ParFESpace(), q, epsilon, *first,
+                               group_record, to_joule, f0, records);
+  };
   for (std::size_t F = 0; F < fields.size(); F++)
   {
     DeviceCells at;
@@ -463,20 +476,26 @@ MaxwellDeviceCellEnergies(MPI_Comm comm, std::span<const MaxwellSolvedField> fie
     ShareDeviceCellSlots(comm, at);
     out.boundary_wedges[F] = at.boundary_wedges;
     const mfem::ParFiniteElementSpace &fespace = *fields[F].re->ParFESpace();
-    bool same = rules.has_value() && SameCellGeometry(first, at) &&
-                &fespace == fields[rules_field].re->ParFESpace();
+    bool same = first.has_value() && SameCellGeometry(*first, at) &&
+                &fespace == fields[f0].re->ParFESpace();
     Mpi::Broadcast(1, &same, 0, comm);  // the root's whole cells decide
-    if (!same)
+    if (same)
     {
-      rules = DeviceCellRules(fespace, at, F);
-      rules_field = F, out.rule_builds++;
+      group_record.push_back(std::move(at.record));
+      continue;
     }
-    DeviceCellEnergies(*rules, fespace, MaxwellCellIntegrand(*fields[F].re, *fields[F].im),
-                       epsilon, at.record, to_joule, F, records);
-    if (!same)
+    if (first.has_value())
     {
-      first = std::move(at);
+      serve(F);  // the next field's cells are formed before the group's energies
     }
+    group_record.clear();
+    group_record.push_back(std::move(at.record));
+    first = std::move(at);
+    f0 = F, out.rule_builds++;
+  }
+  if (first.has_value())
+  {
+    serve(fields.size());
   }
   PrintServingStage(comm,
                     fmt::format("the device cells: {} fields on {} rules", fields.size(),
