@@ -332,6 +332,42 @@ void CutToReach(const cutcell::RulesReach &reach, const owners::OwnerGeometry &g
   }
 }
 
+// THE DEVICE'S CUT (one function for the pieces and for the candidate grid's blocks): the
+// sites and the P4 segments wanted (1) for the cut-cell rules on cut_for's local elements;
+// none: every site and segment.
+struct DeviceCut
+{
+  std::vector<DeviceSiteAt> sites;
+  std::vector<std::uint8_t> wanted;
+};
+DeviceCut DeviceCutOf(const owners::OwnerGeometry &g, const mfem::ParMesh *cut_for)
+{
+  // Per (chain, piece) its first and last P4 segment: the segments of the sites' pieces.
+  std::map<std::pair<std::int32_t, std::int32_t>, std::array<std::size_t, 2>> of_piece;
+  for (std::size_t s = 0; s < g.segments.size(); s++)
+  {
+    const owners::OwnerSegment &seg = g.segments[s];
+    const auto [it, fresh] =
+        of_piece.try_emplace({seg.chain, seg.piece}, std::array<std::size_t, 2>{s, s});
+    if (!fresh && seg.t0 < g.segments[it->second[0]].t0)
+    {
+      it->second[0] = s;
+    }
+    if (!fresh && seg.t1 > g.segments[it->second[1]].t1)
+    {
+      it->second[1] = s;
+    }
+  }
+  DeviceCut out;
+  out.sites = DeviceSitesAt(g, of_piece);
+  out.wanted.assign(g.segments.size(), 1);
+  if (cut_for != nullptr)
+  {
+    CutToReach(DeviceReach(g, *cut_for), g, out.sites, out.wanted);
+  }
+  return out;
+}
+
 }  // namespace
 
 DevicePieces DevicePiecesOf(const owners::BroadcastGeometry &geometry,
@@ -360,28 +396,7 @@ DevicePieces DevicePiecesOf(const owners::BroadcastGeometry &geometry,
   CoverCuts(geometry, table, owner_row, to_um, lambda);
   DevicePieces out;
   out.radius = g.R, out.tie_tolerance = g.delta, out.cut_for = cut_for;
-  // Per (chain, piece) its first and last P4 segment: the segments of the sites' pieces.
-  std::map<std::pair<std::int32_t, std::int32_t>, std::array<std::size_t, 2>> of_piece;
-  for (std::size_t s = 0; s < g.segments.size(); s++)
-  {
-    const owners::OwnerSegment &seg = g.segments[s];
-    const auto [it, fresh] =
-        of_piece.try_emplace({seg.chain, seg.piece}, std::array<std::size_t, 2>{s, s});
-    if (!fresh && seg.t0 < g.segments[it->second[0]].t0)
-    {
-      it->second[0] = s;
-    }
-    if (!fresh && seg.t1 > g.segments[it->second[1]].t1)
-    {
-      it->second[1] = s;
-    }
-  }
-  std::vector<DeviceSiteAt> sites = DeviceSitesAt(g, of_piece);
-  std::vector<std::uint8_t> wanted(g.segments.size(), 1);
-  if (cut_for != nullptr)
-  {
-    CutToReach(DeviceReach(g, *cut_for), g, sites, wanted);
-  }
+  auto [sites, wanted] = DeviceCutOf(g, cut_for);
   std::vector<std::int64_t> first_piece(g.segments.size(), -1),
       last_piece(g.segments.size(), -1);
   for (std::size_t s = 0; s < g.segments.size(); s++)
@@ -414,8 +429,8 @@ DevicePieces DevicePiecesOf(const owners::BroadcastGeometry &geometry,
     }
     last_piece[s] = static_cast<std::int64_t>(out.pieces.size()) - 1;
   }
-  // The sites' points, keys and adjacent pieces.
-  const owners::SegmentGrid grid(g.segments, g.R);
+  // The sites' points, keys and adjacent pieces (on the classifier's candidate grid).
+  const owners::SegmentGrid &grid = classify.Grid();
   for (const DeviceSiteAt &at : sites)
   {
     DeviceSite &site = out.sites.emplace_back();
@@ -426,6 +441,30 @@ DevicePieces DevicePiecesOf(const owners::BroadcastGeometry &geometry,
     site.out = (at.out < 0) ? -1 : first_piece[static_cast<std::size_t>(at.out)];
   }
   return out;
+}
+
+void AddDeviceKeyBlocks(const owners::OwnerGeometry &g, const mfem::ParMesh &cut_for,
+                        owners::CellBlocks &blocks)
+{
+  const DeviceCut cut = DeviceCutOf(g, &cut_for);
+  const double reach = g.R + g.delta;  // the keys' query: Near(x, R + delta)
+  for (std::size_t s = 0; s < g.segments.size(); s++)
+  {
+    if (cut.wanted[s] != 0)  // its pieces' key points lie on it
+    {
+      const owners::OwnerSegment &seg = g.segments[s];
+      blocks.Add({std::min(seg.a[0], seg.b[0]), std::min(seg.a[1], seg.b[1]),
+                  std::min(seg.a[2], seg.b[2])},
+                 {std::max(seg.a[0], seg.b[0]), std::max(seg.a[1], seg.b[1]),
+                  std::max(seg.a[2], seg.b[2])},
+                 reach);
+    }
+  }
+  for (const DeviceSiteAt &at : cut.sites)
+  {
+    const Point3 &x = g.chains[at.chain].x[at.node];
+    blocks.Add(x, x, reach);
+  }
 }
 
 DeviceCells DeviceCellsAt(const DevicePieces &pieces, const CellClassifier &classify,

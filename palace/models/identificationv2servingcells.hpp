@@ -8,6 +8,7 @@
 #include <cstdint>
 #include <functional>
 #include <map>
+#include <optional>
 #include <span>
 #include <string>
 #include <vector>
@@ -29,18 +30,28 @@ namespace palace::identv2
 // (OwnerCellsStage: stations none, the stored inputs empty) on the rank's local target
 // elements, and per element its boundary element. `entries`: OwnerCellsTargetsOf's; D:
 // DensityDegree's. A defect or a named stop of the cut on any rank is told on every rank
-// (std::runtime_error, the same text). Collective.
+// (std::runtime_error, the same text). Collective. `grid`: THE BATCH'S ONE CANDIDATE GRID,
+// formed with the cut (every classifier, the device pieces and the port keys read it):
+// with pieces_for null the whole grid (the root: it keys the whole lists); else the grid
+// restricted to the cell blocks this process's keys read (Near(x, R + delta)): each cut
+// element's box of its samples' points (the ledgers' own FromFace), the device pieces'
+// segments and sites of DevicePiecesOf(.., pieces_for) (AddDeviceKeyBlocks) and the
+// caller's `port_points`; block side CellBlocks::SideFor(R + delta, R). A key elsewhere
+// stops by name.
 struct SurfaceCells
 {
   owners::BroadcastGeometry geometry;
   std::vector<owners::TargetEntry> entries;
   std::vector<int> boundary_elements;
   owners::OwnerCellsResult result;
+  owners::SegmentGrid grid;
 };
 SurfaceCells CutSurfaceCells(MPI_Comm comm, const mfem::ParMesh &mesh,
                              std::vector<owners::TargetEntry> entries, int D,
                              double nm_per_unit,
-                             const owners::OwnerCellsRootInput *root_input);
+                             const owners::OwnerCellsRootInput *root_input,
+                             const mfem::ParMesh *pieces_for = nullptr,
+                             std::span<const Point3> port_points = {});
 
 // THE CLASS TABLE (W4b): made on the root from the hand-over, the handed stations, the plan
 // and the served records (ServeEnergies' root result), the same on every rank after
@@ -123,17 +134,24 @@ struct SampleKey
 // references to its arguments. It never reads an owner's canonical key end (direction and
 // metal side) apart: that end flips with a last-bit move of p_min (MINORS 144); the case A
 // STORED MODEL'S UNITS IN A BOX flips it and reads every class and energy bit for bit.
+// `grid`: the candidate grid the feet are found on (the batch's: SurfaceCells::grid), the
+// caller's, alive as long as this.
 class CellClassifier
 {
 public:
+  CellClassifier(const owners::BroadcastGeometry &geometry, const owners::SegmentGrid &grid,
+                 const CellClassTable &table, const HandOver &handover,
+                 std::span<const std::int64_t> owner_row, double to_um);
   CellClassifier(const owners::BroadcastGeometry &geometry, const CellClassTable &table,
                  const HandOver &handover, std::span<const std::int64_t> owner_row,
                  double to_um);
   SampleKey Key(std::int32_t label, const Point3 &x) const;
   std::int32_t Class(const SampleKey &key, std::size_t f) const;
   std::int64_t Unit(const SampleKey &key, std::size_t f) const;
+  const owners::SegmentGrid &Grid() const { return grid; }
 
 private:
+  void Index(std::span<const std::int64_t> owner_row);
   std::int64_t RunHolding(std::span<const std::int64_t> runs,
                           const owners::Foot &foot) const;
   double RunOffset(std::int64_t r, const owners::Foot &foot) const;
@@ -143,7 +161,8 @@ private:
   const owners::BroadcastGeometry &geometry;
   const CellClassTable &table;
   const HandOver &handover;
-  owners::SegmentGrid grid;
+  std::optional<owners::SegmentGrid> own_grid;  // the five-argument form's whole grid
+  const owners::SegmentGrid &grid;
   std::map<std::int64_t, std::int64_t> owner_of_row;
   std::map<std::int32_t, std::vector<std::int64_t>> home_runs;  // chain -> its runs
   double to_um;

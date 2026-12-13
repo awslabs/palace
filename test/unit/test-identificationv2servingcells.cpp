@@ -516,6 +516,98 @@ TEST_CASE("IdentificationV2 serving THE CELLS CUT AGAIN on a mesh: its boundary 
   CHECK_THROWS_AS(ServingCellLedgers(world, cells, classify, 2, bad), std::runtime_error);
 }
 
+TEST_CASE("IdentificationV2 serving THE BATCH'S CANDIDATE GRID: a process's own blocks key "
+          "every sample, piece, site and port point as the whole grid does",
+          "[identificationv2][Serial][Parallel]")
+{
+  // The cut of THE CELLS CUT AGAIN with the pieces' mesh (null on the root: its grid is the
+  // whole) and one port point: every key a rank forms on the cut's grid equals the key on a
+  // whole grid, field for field; its device pieces and sites are the whole grid's; a key
+  // at a point no element of a non-root rank reaches stops by name.
+  const MPI_Comm world = MPI_COMM_WORLD;
+  const bool root = Mpi::Root(world);
+  mfem::Mesh serial =
+      mfem::Mesh::MakeCartesian3D(14, 2, 1, mfem::Element::HEXAHEDRON, 14.0, 2.0, 1.0);
+  for (int v = 0; v < serial.GetNV(); v++)
+  {
+    serial.GetVertex(v)[0] -= 1.0, serial.GetVertex(v)[1] -= 1.0;
+  }
+  int bottom = -1;
+  mfem::Array<int> vertices;
+  for (int be = 0; be < serial.GetNBE(); be++)
+  {
+    serial.GetBdrElementVertices(be, vertices);
+    bool z0 = true;
+    for (const int v : vertices)
+    {
+      z0 = z0 && serial.GetVertex(v)[2] == 0.0;
+    }
+    bottom = z0 ? serial.GetBdrAttribute(be) : bottom;
+  }
+  REQUIRE(bottom > 0);
+  mfem::ParMesh mesh(world, serial);
+  auto entries = CellsEntries();
+  entries[0].attributes = entries[1].attributes = {bottom};
+  const auto in = CellsRoot();
+  const std::vector<Point3> ports = {{6.0, 0.25, 0.0}};
+  const SurfaceCells cells = CutSurfaceCells(
+      world, mesh, entries, 2, 1.0, root ? &in : nullptr, root ? nullptr : &mesh, ports);
+  const OwnerGeometry &g = cells.geometry.g;
+  const SegmentGrid whole(g.segments, g.R);
+  const HandOver h = CellsHandOver();
+  CellClassTable t =
+      root ? CellClassTableOf(h, CellsStations(h), CellsPlan(), CellsServed(), 2)
+           : CellClassTable{};
+  BroadcastCellClassTable(world, t);
+  const std::vector<std::int64_t> owner_row = {1, 2, 3};
+  const CellClassifier mine(cells.geometry, cells.grid, t, h, owner_row, 1.0);
+  const CellClassifier all(cells.geometry, whole, t, h, owner_row, 1.0);
+  const auto same = [](const SampleKey &a, const SampleKey &b)
+  {
+    return std::tie(a.fixed, a.owner, a.run, a.slot_unit, a.run_unit, a.in_cover, a.wedge,
+                    a.clipped) == std::tie(b.fixed, b.owner, b.run, b.slot_unit, b.run_unit,
+                                           b.in_cover, b.wedge, b.clipped);
+  };
+  const OwnerCellsResult &res = cells.result;
+  std::int32_t label = kPartOutside;
+  for (std::size_t k = 0; k + 1 < res.sample_off.size(); k++)
+  {
+    const auto f0 = static_cast<std::size_t>(res.frame_off[k]);
+    for (auto i = res.sample_off[k]; i < res.sample_off[k + 1]; i++)
+    {
+      const OwnedSample &q = res.samples[static_cast<std::size_t>(i)];
+      const Point3 x = FromFace(res.frames[f0 + static_cast<std::size_t>(q.triangle)], q.x);
+      CHECK(same(mine.Key(q.owner, x), all.Key(q.owner, x)));
+      label = (q.owner >= 0) ? q.owner : label;
+    }
+  }
+  const PointOwner po = OwnerOfPoint(g, cells.grid, ports[0]);
+  CHECK(po.owner == OwnerOfPoint(g, whole, ports[0]).owner);
+  const std::int32_t port_label = SampleLabelOf(cells.geometry, po.owner);
+  CHECK(same(mine.Key(port_label, ports[0]), all.Key(port_label, ports[0])));
+  const mfem::ParMesh *cut_for = root ? nullptr : &mesh;
+  const DevicePieces a =
+      DevicePiecesOf(cells.geometry, t, h, owner_row, mine, 1.0, cut_for);
+  const DevicePieces b = DevicePiecesOf(cells.geometry, t, h, owner_row, all, 1.0, cut_for);
+  REQUIRE(a.pieces.size() == b.pieces.size());
+  REQUIRE(a.sites.size() == b.sites.size());
+  for (std::size_t i = 0; i < a.pieces.size(); i++)
+  {
+    CHECK((a.pieces[i].segment == b.pieces[i].segment &&
+           a.pieces[i].first == b.pieces[i].first && a.pieces[i].last == b.pieces[i].last &&
+           same(a.pieces[i].key, b.pieces[i].key)));
+  }
+  for (std::size_t i = 0; i < a.sites.size(); i++)
+  {
+    CHECK((a.sites[i].x == b.sites[i].x && a.sites[i].in == b.sites[i].in &&
+           a.sites[i].out == b.sites[i].out && same(a.sites[i].key, b.sites[i].key)));
+  }
+  if (!root && label >= 0)
+  {
+    CHECK_THROWS_AS(mine.Key(label, Point3{1.0e3, 0.0, 0.0}), std::logic_error);
+  }
+}
+
 TEST_CASE("IdentificationV2 serving A RUN'S CAUSE: one definition for the plan and the "
           "totals",
           "[identificationv2][Serial]")

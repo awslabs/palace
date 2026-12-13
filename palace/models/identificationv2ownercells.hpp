@@ -256,6 +256,7 @@ private:
 class SegmentGrid
 {
 public:
+  SegmentGrid();  // a restricted grid of no block: it holds nothing, every query stops
   SegmentGrid(std::span<const OwnerSegment> segments, double cell);
   SegmentGrid(std::span<const OwnerSegment> segments, double cell, CellBlocks blocks);
   // The segments whose bounding box meets the box of the ball (x, radius), increasing.

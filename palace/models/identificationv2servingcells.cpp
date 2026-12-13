@@ -15,6 +15,7 @@
 #include <fmt/format.h>
 #include <mfem.hpp>
 #include "models/identificationv2ownercellscut.hpp"
+#include "models/identificationv2servingdevice.hpp"
 #include "utils/communication.hpp"
 #include "utils/labels.hpp"
 
@@ -44,12 +45,72 @@ bool SectionCause(ServedBy by)
   return by != ServedBy::kStoredModel && by != ServedBy::kRaw;
 }
 
+// The batch's candidate grid (SurfaceCells::grid): whole for pieces_for null; else over the
+// cell blocks of this process's keys (each a query Near(x, R + delta)).
+owners::SegmentGrid BatchSegmentGrid(const SurfaceCells &cells,
+                                     const mfem::ParMesh *pieces_for,
+                                     std::span<const Point3> port_points)
+{
+  const owners::OwnerGeometry &g = cells.geometry.g;
+  if (pieces_for == nullptr)
+  {
+    return owners::SegmentGrid(g.segments, g.R);
+  }
+  const owners::OwnerCellsResult &res = cells.result;
+  if (res.sample_off.size() != cells.boundary_elements.size() + 1 ||
+      res.frame_off.size() != res.sample_off.size())
+  {
+    throw std::logic_error("the cut's offsets are not its elements'");
+  }
+  const double reach = g.R + g.delta;
+  owners::CellBlocks blocks(g.R, owners::CellBlocks::SideFor(reach, g.R));
+  for (std::size_t k = 0; k + 1 < res.sample_off.size(); k++)
+  {
+    const auto f0 = static_cast<std::size_t>(res.frame_off[k]);
+    const auto i0 = static_cast<std::size_t>(res.sample_off[k]),
+               i1 = static_cast<std::size_t>(res.sample_off[k + 1]);
+    if (i1 < i0 || i1 > res.samples.size())
+    {
+      throw std::logic_error("the cut's sample offsets are not its samples'");
+    }
+    if (i1 == i0)
+    {
+      continue;  // an element of no sample: no key
+    }
+    const double inf = std::numeric_limits<double>::infinity();
+    Point3 lo{inf, inf, inf}, hi{-inf, -inf, -inf};
+    for (auto i = i0; i < i1; i++)  // the point a ledger keys (ServingCellLedgers)
+    {
+      const owners::OwnedSample &q = res.samples[i];
+      const auto t = f0 + static_cast<std::size_t>(q.triangle);
+      if (q.triangle < 0 || t >= res.frames.size())
+      {
+        throw std::logic_error("a sample's triangle is not one of its element's frames");
+      }
+      const Point3 x = owners::FromFace(res.frames[t], q.x);
+      for (std::size_t d = 0; d < 3; d++)
+      {
+        lo[d] = std::min(lo[d], x[d]), hi[d] = std::max(hi[d], x[d]);
+      }
+    }
+    blocks.Add(lo, hi, reach);
+  }
+  AddDeviceKeyBlocks(g, *pieces_for, blocks);
+  for (const Point3 &x : port_points)
+  {
+    blocks.Add(x, x, reach);
+  }
+  return owners::SegmentGrid(g.segments, g.R, std::move(blocks));
+}
+
 }  // namespace
 
 SurfaceCells CutSurfaceCells(MPI_Comm comm, const mfem::ParMesh &mesh,
                              std::vector<owners::TargetEntry> entries, int D,
                              double nm_per_unit,
-                             const owners::OwnerCellsRootInput *root_input)
+                             const owners::OwnerCellsRootInput *root_input,
+                             const mfem::ParMesh *pieces_for,
+                             std::span<const Point3> port_points)
 {
   const auto started = std::chrono::steady_clock::now();  // its stage line (WR-R25 (A))
   SurfaceCells out;
@@ -98,6 +159,15 @@ SurfaceCells CutSurfaceCells(MPI_Comm comm, const mfem::ParMesh &mesh,
     throw std::runtime_error("IDENTIFICATION v2 STOP " + out.result.stop.stop + ": " +
                              out.result.stop.message);
   }
+  try  // the batch's one candidate grid, formed with the cut
+  {
+    out.grid = BatchSegmentGrid(out, pieces_for, port_points);
+  }
+  catch (const std::exception &err)
+  {
+    local_error = std::string("the batch's candidate grid: ") + err.what();
+  }
+  StopOnAnyRank(comm, local_error);
   PrintServingStage(comm, "the surface cells cut", started);
   return out;
 }
@@ -335,10 +405,25 @@ void BroadcastCellClassTable(MPI_Comm comm, CellClassTable &table)
 }
 
 CellClassifier::CellClassifier(const owners::BroadcastGeometry &geometry,
+                               const owners::SegmentGrid &grid, const CellClassTable &table,
+                               const HandOver &handover,
+                               std::span<const std::int64_t> owner_row, double to_um)
+  : geometry(geometry), table(table), handover(handover), grid(grid), to_um(to_um)
+{
+  Index(owner_row);
+}
+
+CellClassifier::CellClassifier(const owners::BroadcastGeometry &geometry,
                                const CellClassTable &table, const HandOver &handover,
                                std::span<const std::int64_t> owner_row, double to_um)
   : geometry(geometry), table(table), handover(handover),
-    grid(geometry.g.segments, geometry.g.R), to_um(to_um)
+    own_grid(std::in_place, geometry.g.segments, geometry.g.R), grid(*own_grid),
+    to_um(to_um)
+{
+  Index(owner_row);
+}
+
+void CellClassifier::Index(std::span<const std::int64_t> owner_row)
 {
   const std::size_t no = handover.owners.size(), nr = handover.runs.size();
   const auto P = static_cast<std::size_t>(table.parts);

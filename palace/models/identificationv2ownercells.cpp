@@ -565,6 +565,10 @@ bool CellBlocks::Holds(const std::array<std::int64_t, 3> &block) const
   return std::binary_search(blocks.begin(), blocks.end(), block);
 }
 
+SegmentGrid::SegmentGrid() : h(1.0), only(CellBlocks(1.0, 1))  // any cell: no block
+{
+}
+
 SegmentGrid::SegmentGrid(std::span<const OwnerSegment> segments, double cell) : h(cell)
 {
   Fill(segments);

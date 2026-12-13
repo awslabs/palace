@@ -40,7 +40,9 @@ namespace palace::identv2
 // (S: the largest |coordinate| of the segments' ends and the chains' nodes), and the pieces
 // of a kept site's adjacent segments: every piece and site the cut-cell rules on cut_for's
 // local elements can reach, each as in the whole list and in its order (a site's in and
-// out name the cut list's pieces). Null: the whole lists.
+// out name the cut list's pieces). Null: the whole lists. Every key and a site's owner are
+// found on the classifier's candidate grid (CellClassifier::Grid): a key whose cells that
+// grid does not hold stops by name.
 struct DevicePiece
 {
   std::int64_t segment = -1;
@@ -66,6 +68,13 @@ DevicePieces DevicePiecesOf(const owners::BroadcastGeometry &geometry,
                             std::span<const std::int64_t> owner_row,
                             const CellClassifier &classify, double to_um,
                             const mfem::ParMesh *cut_for = nullptr);
+
+// THE CELL BLOCKS OF THE DEVICE PIECES' KEYS on this process (its share of the batch's
+// candidate grid): the box of each P4 segment DevicePiecesOf(.., cut_for) keeps (its
+// pieces' key points lie on it) and each kept site's point, widened by R + delta (a key's
+// query), added to `blocks`: the same cut as the pieces' (one function).
+void AddDeviceKeyBlocks(const owners::OwnerGeometry &g, const mfem::ParMesh &cut_for,
+                        owners::CellBlocks &blocks);
 
 // THE DEVICE CELLS OF FIELD PART f (W5b): the pieces as the cut-cell rule's segments, a
 // piece's slot by its class at f (Class): n + 1 + k where the class is a SERVED record k
