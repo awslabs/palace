@@ -268,7 +268,7 @@ public:
   void ImplicitSolve(double dt, const Vector &u, Vector &k) override
   {
     // Solve: M k = f(u + dt k, t)
-    // Use block elimination to avoid solving a 3n x 3n linear system.
+    // Use block elimination to avoid solving the linear system for the whole state.
     if (!kspA || dt != dt_)
     {
       // Configure the linear solver, including the system matrix and also the matrix

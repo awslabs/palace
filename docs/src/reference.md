@@ -161,6 +161,12 @@ ODE system which is solved along with the equation for the magnetic flux density
     \left(\begin{matrix}\dot{\bm{E}}\\ \bm{E} \\ \bm{B} \end{matrix}\right) \,.
 ```
 
+For each lumped port ``j`` with an inductance ``L_j``, the state also holds the flux linkage
+``\Phi_j(t) = \int_0^t V_j\,dt'``, with ``V_j`` the port voltage of ``\bm{E}``. Its rows,
+``\dot{\Phi}_j = V_j(\bm{E})``, are lower triangular like those of ``\bm{B}``, so the block
+elimination below is unchanged. ``\Phi_j`` gives the instantaneous inductor energy
+``\Phi_j^2 / (2L_j)``.
+
 The first-order ODE system formulation is chosen to take advantage of implicit adaptive
 time-stepping integration schemes. The ``3 \times 3`` system can be block-eliminated to
 avoid an expensive coupled block system solve. It offers the additional benefit
