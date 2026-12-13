@@ -264,12 +264,13 @@ The compression's own errors, which the updates of each front carry to its later
 levels above, set the tiles' ranks more than the tolerance does: on a large chip at third order, the
 fronts took 30 to 42% of their dense flops at any tolerance from 1e-10 to 1e-8. That chip's leaves
 took 1.6 to 1.7 times less time, and the run 0.4 TB less memory. The S-parameters' error grows about
-in proportion to the tolerance, by a factor that depends on the problem (300 to 800 on that chip:
-4e-7 at 1e-9), so that one frequency is best checked against an exact condensation. The region is
-then solved against the condensed environment, factored once per frequency for all excitations.
-Lumped ports, impedance, absorbing and conductivity boundaries, and lossy materials may lie in the
-region, in the environment, or on both sides, and wave ports inside either side, away from the
-interface (the modal terms of the environment's border its factorization).
+in proportion to the tolerance, by a factor that depends on the problem (from about 20 to 2,500 on
+five chips at third order: 2e-8 to 2.5e-6 at 1e-9), so that one frequency is best checked against an
+exact condensation. The region is then solved against the condensed environment, factored once per
+frequency for all excitations. Lumped ports, impedance, absorbing and conductivity boundaries, and
+lossy materials may lie in the region, in the environment, or on both sides, and wave ports inside
+either side, away from the interface (the modal terms of the environment's border its
+factorization).
 
 An offline sweep saves these per frequency (unless `"SaveModel": false`). An online sweep at saved
 frequencies (any subset of them, matched by value) then solves only the region, which may be
