@@ -3732,6 +3732,15 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     the new route stages its modes in host memory and releases its eigensolver and
     operators before the serving, as it does when fields are written. A library file is
     read by one read of its size. Every output is the same to the bit.
+  - Identification v2: the walls census of the resolution word reads most of a section
+    run's knots from the station walk's own leaves instead of locating them again. The walk
+    reports, with each piece of a wall's sub-segment, its leaf's longest edge and the part of
+    the segment that lies inside the leaf farther from its faces than any other leaf's point
+    test can reach (six times the locator's barycentric tolerance times the mesh's largest
+    edge, on a mesh of straight tetrahedra); a knot there is held by that leaf alone and
+    takes its edge; every other knot, and every knot on another mesh, is located as before.
+    A run's lower median is taken over both sets, so every output is the same to the bit;
+    the log adds one line with the counts of the knots read and of the points located.
 
 #### Bug Fixes
 

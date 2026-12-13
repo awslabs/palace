@@ -1,6 +1,7 @@
 // Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
 // SPDX-License-Identifier: Apache-2.0
 
+#include <algorithm>
 #include <array>
 #include <cmath>
 #include <limits>
@@ -16,6 +17,9 @@
 #include "models/identificationv2stations.hpp"
 #include "models/identificationv2walk.hpp"
 #include "models/identificationv2wallscensus.hpp"
+#include "models/surfaceresponselocator.hpp"
+#include "models/surfaceresponseoperator.hpp"
+#include "models/surfaceresponseresolution.hpp"
 #include "utils/communication.hpp"
 #include "utils/labels.hpp"
 
@@ -297,6 +301,194 @@ TEST_CASE("IdentificationV2 walls census: THE PIECES OF PLACES through the secti
     CHECK(pieces.at(0)[2] == std::array<double, 3>{1.0, 2.0, 3.0});
   }
   CHECK((rank == 0 || pieces.empty()));
+}
+
+TEST_CASE(
+    "IdentificationV2 walls census: THE KNOTS READ FROM THEIR WALKED LEAVES (a point "
+    "in a piece's safe part reads the locator's own value, its leaf's edge, to the bit; "
+    "a leaf's corners, edges' and faces' middles are not taken)",
+    "[identificationv2][Serial][Parallel]")
+{
+  MPI_Comm comm = MPI_COMM_WORLD;
+  // The graded box: leaves of longest edge sqrt(3), sqrt(3), sqrt(6) and sqrt(18) along x.
+  mfem::Mesh serial =
+      mfem::Mesh::MakeCartesian3D(4, 1, 1, mfem::Element::TETRAHEDRON, 4.0, 1.0, 1.0);
+  const std::array<double, 5> X = {0.0, 1.0, 2.0, 4.0, 8.0};
+  for (int v = 0; v < serial.GetNV(); v++)
+  {
+    double *x = serial.GetVertex(v);
+    x[0] = X.at(static_cast<std::size_t>(std::lround(x[0])));
+  }
+  mfem::ParMesh mesh(comm, serial);
+  const double unit = WalkedKnotUnit(mesh);
+  CHECK(unit == ElementPointLocator::kLinearSimplexReferenceTolerance * std::sqrt(18.0));
+  // From each leaf's centroid g toward each corner, edge's middle and face's middle q (the
+  // line to 2 q - g leaves the leaf at q, t = 1/2): the safe part's two ends and middle
+  // (taken: the leaf's edge), and q itself (on the leaf's boundary: not taken).
+  std::vector<std::vector<std::array<double, 3>>> points;
+  std::vector<double> edge;  // the leaf's longest edge a point
+  std::vector<bool> taken;
+  for (int c = 0; c < mesh.GetNE(); c++)
+  {
+    const int *v = mesh.GetElement(c)->GetVertices();
+    std::array<std::array<double, 3>, 4> x{};
+    std::array<double, 3> g = {0.0, 0.0, 0.0};
+    for (int i = 0; i < 4; i++)
+    {
+      for (int d = 0; d < 3; d++)
+      {
+        x[i][d] = mesh.GetVertex(v[i])[d];
+        g[d] += 0.25 * x[i][d];
+      }
+    }
+    std::vector<std::array<double, 3>> targets(x.begin(), x.end());
+    for (int i = 0; i < 4; i++)
+    {
+      for (int j = i + 1; j < 4; j++)
+      {
+        targets.push_back({0.5 * (x[i][0] + x[j][0]), 0.5 * (x[i][1] + x[j][1]),
+                           0.5 * (x[i][2] + x[j][2])});
+      }
+      std::array<double, 3> f = {0.0, 0.0, 0.0};
+      for (int j = 0; j < 4; j++)
+      {
+        for (int d = 0; d < 3 && j != i; d++)
+        {
+          f[d] += x[j][d] / 3.0;
+        }
+      }
+      targets.push_back(f);
+    }
+    const double L = ResolutionElementLongestEdge(mesh, c);
+    for (const auto &q : targets)
+    {
+      const std::array<double, 3> p1 = {2.0 * q[0] - g[0], 2.0 * q[1] - g[1],
+                                        2.0 * q[2] - g[2]};
+      const auto piece = WalkedKnotPiece(mesh, c, g, p1, unit);
+      CHECK(piece[0] == L);
+      REQUIRE(piece[1] <= piece[2]);  // the centroid lies deep inside
+      CHECK(piece[2] < 0.5);          // the leaf's boundary at q is outside it
+      for (const double t : {piece[1], 0.5 * (piece[1] + piece[2]), piece[2], 0.5})
+      {
+        points.push_back({{g[0] + t * (p1[0] - g[0]), g[1] + t * (p1[1] - g[1]),
+                           g[2] + t * (p1[2] - g[2])}});
+        edge.push_back(L);
+        taken.push_back(t != 0.5);
+      }
+    }
+  }
+  const auto located = LocateResolutionPatchKnots(mesh, 3, points);
+  REQUIRE(located.size() == points.size());
+  std::array<double, 3> counts = {0.0, 0.0, 0.0};  // taken, taken and not equal, larger
+  for (std::size_t k = 0; k < points.size(); k++)
+  {
+    const bool equal = located[k].located == 1 && located[k].h == edge[k];
+    counts[0] += taken[k] ? 1.0 : 0.0;
+    counts[1] += (taken[k] && !equal) ? 1.0 : 0.0;
+    counts[2] +=
+        (!taken[k] && located[k].located == 1 && located[k].h > edge[k]) ? 1.0 : 0.0;
+  }
+  Mpi::GlobalSum(3, counts.data(), comm);
+  CHECK(counts[0] == 24.0 * 14.0 * 3.0);
+  CHECK(counts[1] == 0.0);
+  CHECK(counts[2] > 0.0);  // a boundary point a larger leaf also holds: the rule acts there
+}
+
+TEST_CASE("IdentificationV2 walls census: ONE STATION'S KNOTS FROM THEIR WALKED PIECES by "
+          "hand (the piece whose safe part holds the knot; a knot off its item's line; no "
+          "safe part; no unit)",
+          "[identificationv2][Serial]")
+{
+  // A closed wall of five knots in the section's frame: 0 (0, 0), 1 (0.5, 0), 2 (1, 0), 3
+  // (1, 1), 4 (0, 1); sub-segment 0 runs 0 -> 2 through knot 1 (t 1/2), sub-segment 1 runs
+  // 2 -> 3, sub-segment 2 runs 3 -> 0 through knot 4 given the parameter 0.4: off its line.
+  const std::vector<double> xy = {0.0, 0.0, 0.5, 0.0, 1.0, 0.0, 1.0, 1.0, 0.0, 1.0};
+  std::vector<WallSubSegment> subs(3);
+  subs[0].first = 0, subs[0].segments = 2, subs[0].t = {0.0, 0.5};
+  subs[1].first = 2, subs[1].segments = 1, subs[1].t = {0.0};
+  subs[2].first = 3, subs[2].segments = 2, subs[2].t = {0.0, 0.4};
+  StationFrame frame;
+  frame.origin = {10.0, 20.0, 30.0}, frame.normal = {1.0, 0.0, 0.0},
+  frame.up = {0.0, 0.0, 1.0};
+  // A piece: t0, t1, (no values), then its leaf's edge and safe part [ta, tb].
+  const std::vector<std::vector<std::vector<double>>> pieces = {
+      {{0.0, 0.3, 2.0, -0.1, 0.2}, {0.3, 1.0, 3.0, 0.4, 0.9}},
+      {{0.0, 1.0, 5.0, 0.1, 0.9}},
+      {{0.0, 1.0, 7.0, -1.0, 2.0}}};
+  const auto of = [&](std::size_t u) -> const std::vector<std::vector<double>> &
+  { return pieces.at(u); };
+  const auto edges = WalkedKnotEdges(xy, subs, frame, 1.0, 1.0e-9, of);
+  REQUIRE(edges.size() == 5);
+  CHECK(edges[0] == 2.0);       // t 0 in the first piece's safe part
+  CHECK(edges[1] == 3.0);       // t 1/2 in the second's
+  CHECK(std::isnan(edges[2]));  // t 0 in no safe part
+  CHECK(edges[3] == 7.0);       // t 0 on its item's line
+  CHECK(std::isnan(edges[4]));  // 0.72 off its item's line at t 0.4
+  // No unit (a mesh not of straight tetrahedra): no knot is read.
+  const auto none =
+      WalkedKnotEdges(xy, subs, frame, 1.0, std::numeric_limits<double>::quiet_NaN(), of);
+  CHECK(std::all_of(none.begin(), none.end(), [](double h) { return std::isnan(h); }));
+}
+
+TEST_CASE("IdentificationV2 walls census: A RUN'S KNOTS READ FROM THEIR WALKED LEAVES "
+          "beside its located ones (the reading of every knot located, to the bit; the "
+          "stations' values freed by the hook; a station's values of another size unread)",
+          "[identificationv2][Serial][Parallel]")
+{
+  MPI_Comm comm = MPI_COMM_WORLD;
+  const int rank = Mpi::Rank(comm), size = Mpi::Size(comm);
+  mfem::Mesh serial =
+      mfem::Mesh::MakeCartesian3D(4, 1, 1, mfem::Element::TETRAHEDRON, 4.0, 1.0, 1.0);
+  const std::array<double, 5> X = {0.0, 1.0, 2.0, 4.0, 8.0};
+  for (int v = 0; v < serial.GetNV(); v++)
+  {
+    double *x = serial.GetVertex(v);
+    x[0] = X.at(static_cast<std::size_t>(std::lround(x[0])));
+  }
+  mfem::ParMesh mesh(comm, serial);
+  // Run 4's three knots at x = 1.5 (leaves of edge sqrt(3)) and x = 3 (sqrt(6)) on the last
+  // rank: every knot located reads 3 x sqrt(3), 3 x sqrt(6): the lower median sqrt(3).
+  std::vector<SectionStretch> stretches(1);
+  stretches[0].owner = 4, stretches[0].build = "s";
+  std::vector<StretchStations> stations(1);
+  HeldEntries sections;
+  sections.builds["s"].stored.X = {0.0, 0.0, 0.1, 0.2, -0.1, 0.1};
+  if (rank == size - 1)
+  {
+    for (const double x : {1.5, 3.0})
+    {
+      Station &s = stations[0].stations.emplace_back();
+      s.point = {x, 0.5, 0.5}, s.tangent = {1.0, 0.0, 0.0};
+    }
+  }
+  const double a = std::sqrt(3.0), b = std::sqrt(6.0),
+               nan = std::numeric_limits<double>::quiet_NaN();
+  const auto reading = [&](const std::vector<std::vector<double>> &knot_edges)
+  {
+    std::vector<StretchApplication> apps;
+    if (rank == size - 1)
+    {
+      apps.resize(1);
+      apps[0].stretch = 0, apps[0].knot_edges = knot_edges;
+    }
+    WallsCensus census(mesh, 2.0, 1.0);
+    census.Sections()(SectionPass{stretches, stations, sections, apps});
+    CHECK((apps.empty() || apps[0].knot_edges.empty()));  // read once, freed
+    const std::vector<ServedRecord> records = {Record(-1, 4, {1.0, 0.0, 0.0})};
+    return census.Readings(rank == 0 ? records : std::vector<ServedRecord>{});
+  };
+  const auto all = reading({});
+  for (const auto &knot_edges : std::vector<std::vector<std::vector<double>>>{
+           {{a, nan, nan}, {b, b, nan}}, {{a, a, a}, {b, b, b}}, {{a, a}, {b, b, b}}})
+  {
+    const auto h = reading(knot_edges);
+    REQUIRE(h.size() == all.size());
+    for (std::size_t k = 0; k < h.size(); k++)
+    {
+      CHECK(h[k] == all[k]);
+      CHECK(h[k] == Catch::Approx(a / 2.0).epsilon(1e-14));
+    }
+  }
 }
 
 }  // namespace palace

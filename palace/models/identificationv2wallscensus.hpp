@@ -6,6 +6,7 @@
 
 #include <array>
 #include <cstdint>
+#include <functional>
 #include <map>
 #include <memory>
 #include <span>
@@ -16,6 +17,7 @@
 #include "models/identificationv2placespieces.hpp"
 #include "models/identificationv2resolution.hpp"
 #include "models/identificationv2servingenergies.hpp"
+#include "models/identificationv2stations.hpp"
 
 namespace mfem
 {
@@ -72,7 +74,9 @@ public:
   }
 
   // The pieces recorded on this rank, in order: their kind (0 a placement, 1 a run) and
-  // key (its OwnerList row, its run), and their points (x y z each, the mesh's unit).
+  // key (its OwnerList row, its run), and the patches located (x y z each, the mesh's
+  // unit): a piece's points as one patch, or, for a run with knots read from their walked
+  // leaves, one patch a point it locates.
   const std::vector<std::pair<int, std::int64_t>> &Keys() const { return keys; }
   const std::vector<std::vector<std::array<double, 3>>> &Points() const { return points; }
 
@@ -84,8 +88,49 @@ private:
   double R_mesh, length_scale;
   std::vector<std::pair<int, std::int64_t>> keys;
   std::vector<std::vector<std::array<double, 3>>> points;
+  // Per piece its first patch (its patches run to the next piece's first) and its knots
+  // read from their walked leaves: (longest edge, count), ascending; empty for most.
+  std::vector<std::size_t> first_patch;
+  std::vector<std::vector<std::pair<double, std::int64_t>>> walked;
   PlacesPieceCensus pieces;
 };
+
+// THE KNOTS READ FROM THEIR WALKED LEAVES. On a straight tetrahedral mesh the census's
+// locator holds a point in a leaf when each of its barycentric coordinates is >= -e (e =
+// ElementPointLocator::kLinearSimplexReferenceTolerance): the leaf scaled by 1 + 4 e
+// about its centroid, at most 3 e L beyond it (L its longest edge); at most 4 e L_max with
+// the coordinates' rounding (at most e / 3: a point on a face is held by both sides). No
+// other leaf meets a leaf's interior, so a knot farther than 4 e L_max inside a leaf is
+// held by that leaf alone: its census value is that leaf's longest edge. The band, in e
+// L_max: 4 for that reach, 1 for the knot's departure from its item's line (checked on
+// each knot), 1 for the band's own rounding.
+inline constexpr double kWalkedKnotBandUnits = 6.0;
+inline constexpr double kWalkedKnotDepartureUnits = 1.0;
+// The values a walked piece's record carries after its own (WalkedKnotPiece's).
+inline constexpr std::size_t kWalkedKnotPieceValues = 3;
+
+// e L_max on `mesh` (L_max: the largest ResolutionElementLongestEdge over every rank); NaN
+// unless every leaf of every rank is a straight tetrahedron. Collective.
+double WalkedKnotUnit(mfem::ParMesh &mesh);
+
+// A walked piece's report, on the rank holding leaf `cell`: the leaf's longest edge, then
+// the safe part [ta, tb] of the item's parameter: the t whose point p0 + t (p1 - p0) lies
+// at least kWalkedKnotBandUnits x `unit` inside each of the leaf's face planes; empty (ta >
+// tb) on a leaf that is not a tetrahedron or for a unit not finite.
+std::array<double, kWalkedKnotPieceValues> WalkedKnotPiece(mfem::ParMesh &mesh, int cell,
+                                                           const std::array<double, 3> &p0,
+                                                           const std::array<double, 3> &p1,
+                                                           double unit);
+
+// One station's knots read from their walked pieces, on the items' owner: per knot of the
+// closed wall `xy` (one value a knot), the longest edge of the piece of its sub-segment
+// whose safe part holds its parameter, when its own point (PlacedKnot) lies within
+// kWalkedKnotDepartureUnits x `unit` of the item's line there; NaN elsewhere (located).
+// `pieces_of(u)`: sub-segment u's pieces, each ending with WalkedKnotPiece's values.
+std::vector<double> WalkedKnotEdges(
+    std::span<const double> xy, std::span<const WallSubSegment> subs,
+    const StationFrame &frame, double length_scale, double unit,
+    const std::function<const std::vector<std::vector<double>> &(std::size_t)> &pieces_of);
 
 // m90_wall OF ONE FIELD (addendum A6; tools/walls_census.py's weighted quantile): per Type
 // T (the order of record), over the records of field `field`, the h / R (`readings`, one
