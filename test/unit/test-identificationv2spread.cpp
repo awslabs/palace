@@ -757,9 +757,9 @@ TEST_CASE("IdentificationV2 spread: a reading's statement parameters go by value
   CHECK_THROWS_AS(UnpackChainReading(in), std::runtime_error);
 }
 
-// The fillets' arc-length table, which the ranks other than the root build while the root
-// decides the folds (identificationv2.cpp), is the root's to the bit on every rank: a
-// chain read on any rank reads the same table.
+// The fillets' arc-length table, which every rank builds at once before the edges' folds
+// (identificationv2.cpp), is the root's to the bit on every rank: a chain read on any rank
+// reads the same table.
 TEST_CASE("IdentificationV2 spread: every rank's arc-length table is the root's to the bit",
           "[identificationv2][Serial][Parallel]")
 {
