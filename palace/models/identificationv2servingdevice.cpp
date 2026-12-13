@@ -197,20 +197,21 @@ std::string DeviceCellRulesStage(MPI_Comm comm, std::size_t f,
 
 // The rules' build on every rank, or a stop told on every rank: cells cut for another mesh
 // than the space's (their pieces reach that mesh's elements only), or a refusal of the
-// build on any rank (a rank's list is its own share: its refusals are its own).
+// build on any rank (a rank's list is its own share: its refusals are its own). The build
+// returns the held rules or, streamed, the energies of its integrands.
 template <typename Build>
-cutcell::PartitionCellRules DeviceCellRulesBy(const mfem::ParFiniteElementSpace &fespace,
-                                              const DeviceCells &cells, const Build &build)
+auto DeviceCellRulesBy(const mfem::ParFiniteElementSpace &fespace, const DeviceCells &cells,
+                       const Build &build)
 {
   std::string error;
-  cutcell::PartitionCellRules rules;
+  decltype(build()) rules{};
   if (cells.cut_for != nullptr && cells.cut_for != fespace.GetParMesh())
   {
     error = "IDENTIFICATION v2 the device cells: cut for another mesh than the space's";
   }
   try
   {
-    rules = error.empty() ? build() : cutcell::PartitionCellRules{};
+    rules = error.empty() ? build() : decltype(build()){};
   }
   catch (const std::exception &e)
   {
@@ -669,6 +670,71 @@ cutcell::PartitionCellRules DeviceCellRules(const mfem::ParFiniteElementSpace &f
   return rules;
 }
 
+namespace
+{
+
+void EnergyScaleOrThrow(double to_joule)
+{
+  if (!std::isfinite(to_joule) || !(to_joule > 0.0))
+  {
+    throw std::invalid_argument(
+        fmt::format("IDENTIFICATION v2 the device cells: the energy scale {} J", to_joule));
+  }
+}
+
+// The root's refusal of part f's slot records (empty: none; another rank's: empty).
+std::string SlotRecordsRefusal(MPI_Comm comm, const std::vector<std::int64_t> &record,
+                               std::size_t slots, std::size_t f,
+                               const std::vector<ServedRecord> &records)
+{
+  if (!Mpi::Root(comm))
+  {
+    return {};
+  }
+  if (record.size() != slots)
+  {
+    return fmt::format("IDENTIFICATION v2 the device cells: part {} holds {} records for "
+                       "{} slots",
+                       f, record.size(), slots);
+  }
+  for (const std::int64_t k : record)
+  {
+    if (k < 0 || static_cast<std::size_t>(k) >= records.size() ||
+        records[static_cast<std::size_t>(k)].record.field.field !=
+            static_cast<std::int32_t>(f))
+    {
+      return fmt::format("IDENTIFICATION v2 the device cells: a slot's record {} is not "
+                         "one of the root's {} at part {}",
+                         k, records.size(), f);
+    }
+  }
+  return {};
+}
+
+// The root's records of a part from its slots' energies e ([slot][level], summed over the
+// processes).
+void SetDeviceCellRecords(const std::vector<std::array<double, 2>> &e,
+                          const std::vector<std::int64_t> &record, double to_joule,
+                          std::vector<ServedRecord> &records)
+{
+  std::map<std::int64_t, std::array<double, 2>> sum;  // per record its levels 2 and 3
+  for (std::size_t i = 0; i < record.size(); i++)
+  {
+    auto &s = sum[record[i]];
+    s[0] += e[i][0], s[1] += e[i][1];
+  }
+  for (const auto &[k, s] : sum)
+  {
+    ServedRecord &r = records[static_cast<std::size_t>(k)];
+    r.record.cell_device = to_joule * s[1];
+    r.record.cell_bar = to_joule * std::abs(s[1] - s[0]);
+    r.record.cell_device_d = (r.cell_word == kCellReadWord) ? r.record.cell_device : 0.0;
+    r.cell_device_evaluated = true;
+  }
+}
+
+}  // namespace
+
 void DeviceCellEnergies(const mfem::ParFiniteElementSpace &fespace,
                         const cutcell::CellIntegrand &q,
                         const cutcell::Permittivity &epsilon, const DeviceCells &cells,
@@ -687,51 +753,69 @@ void DeviceCellEnergies(const cutcell::PartitionCellRules &rules,
                         std::size_t f, std::vector<ServedRecord> &records)
 {
   const auto started = std::chrono::steady_clock::now();  // its stage line (WR-R25 (A))
-  if (!std::isfinite(to_joule) || !(to_joule > 0.0))
-  {
-    throw std::invalid_argument(
-        fmt::format("IDENTIFICATION v2 the device cells: the energy scale {} J", to_joule));
-  }
+  EnergyScaleOrThrow(to_joule);
   MPI_Comm comm = fespace.GetComm();
-  std::string error;
-  if (Mpi::Root(comm) && record.size() != rules.slots)
-  {
-    error = fmt::format("IDENTIFICATION v2 the device cells: part {} holds {} records for "
-                        "{} slots",
-                        f, record.size(), rules.slots);
-  }
-  for (std::size_t i = 0; i < record.size() && error.empty() && Mpi::Root(comm); i++)
-  {
-    const std::int64_t k = record[i];
-    if (k < 0 || static_cast<std::size_t>(k) >= records.size() ||
-        records[static_cast<std::size_t>(k)].record.field.field !=
-            static_cast<std::int32_t>(f))
-    {
-      error = fmt::format("IDENTIFICATION v2 the device cells: a slot's record {} is not "
-                          "one of the root's {} at part {}",
-                          k, records.size(), f);
-    }
-  }
-  StopOnAnyRank(comm, error);
+  StopOnAnyRank(comm, SlotRecordsRefusal(comm, record, rules.slots, f, records));
   const auto e = cutcell::ApplyPartitionCellRules(rules, fespace, q, epsilon);
   if (Mpi::Root(comm))
   {
-    std::map<std::int64_t, std::array<double, 2>> sum;  // per record its levels 2 and 3
-    for (std::size_t i = 0; i < record.size(); i++)
-    {
-      auto &s = sum[record[i]];
-      s[0] += e[i][0], s[1] += e[i][1];
-    }
-    for (const auto &[k, s] : sum)
-    {
-      ServedRecord &r = records[static_cast<std::size_t>(k)];
-      r.record.cell_device = to_joule * s[1];
-      r.record.cell_bar = to_joule * std::abs(s[1] - s[0]);
-      r.record.cell_device_d = (r.cell_word == kCellReadWord) ? r.record.cell_device : 0.0;
-      r.cell_device_evaluated = true;
-    }
+    SetDeviceCellRecords(e, record, to_joule, records);
   }
   PrintServingStage(comm, fmt::format("the device cells' energies, part {}", f), started);
+}
+
+void DeviceCellEnergiesStreamed(const mfem::ParFiniteElementSpace &fespace,
+                                std::span<const cutcell::CellIntegrand> q,
+                                const cutcell::Permittivity &epsilon,
+                                const DeviceCells &cells,
+                                std::span<const std::vector<std::int64_t>> record,
+                                double to_joule, std::size_t f0,
+                                std::vector<ServedRecord> &records, bool axisymmetric)
+{
+  const auto started = std::chrono::steady_clock::now();  // the rules' stage line
+  const auto seconds = [](double s)
+  {
+    return std::chrono::duration_cast<std::chrono::steady_clock::duration>(
+        std::chrono::duration<double>(s));
+  };
+  EnergyScaleOrThrow(to_joule);
+  if (record.size() != q.size())
+  {
+    throw std::invalid_argument("IDENTIFICATION v2 the device cells: one slot records "
+                                "list an integrand");
+  }
+  MPI_Comm comm = fespace.GetComm();
+  for (std::size_t i = 0; i < q.size(); i++)  // every field's refusal before the build
+  {
+    StopOnAnyRank(comm,
+                  SlotRecordsRefusal(comm, record[i], cells.slots.size(), f0 + i, records));
+  }
+  const auto streamed =
+      DeviceCellRulesBy(fespace, cells,
+                        [&]
+                        {
+                          return cutcell::StreamPartitionCellEnergies(
+                              fespace, q, epsilon, cells.segments, cells.radius,
+                              cells.tie_tolerance, cells.slots, axisymmetric, cells.scale);
+                        });
+  double energy = 0.0;  // the build's line: its own seconds, the energies' apart
+  for (const double s : streamed.energy_seconds)
+  {
+    energy += s;
+  }
+  PrintServingStage(comm, DeviceCellRulesStage(comm, f0, streamed.work),
+                    started + seconds(energy));
+  for (std::size_t i = 0; i < q.size(); i++)
+  {
+    const auto at = std::chrono::steady_clock::now();
+    const auto e = streamed.Energies(i, comm);
+    if (Mpi::Root(comm))
+    {
+      SetDeviceCellRecords(e, record[i], to_joule, records);
+    }
+    PrintServingStage(comm, fmt::format("the device cells' energies, part {}", f0 + i),
+                      at - seconds(streamed.energy_seconds[i]));
+  }
 }
 
 }  // namespace palace::identv2

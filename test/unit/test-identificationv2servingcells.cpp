@@ -11,6 +11,7 @@
 #include <numbers>
 #include <optional>
 #include <set>
+#include <span>
 #include <stdexcept>
 #include <string>
 #include <tuple>
@@ -1824,6 +1825,25 @@ TEST_CASE("IdentificationV2 serving THE DEVICE CELLS' ENERGIES: the hand route's
   std::set<std::int64_t> touched(c0.record.begin(), c0.record.end());
   touched.insert(c1.record.begin(), c1.record.end());
   CHECK(evaluated == (root ? touched.size() : 0));
+  // THE RULES NEVER HELD: one streamed build for both parts of the geometry sets the same
+  // records bit for bit; a records list short of the integrands refused.
+  std::vector<ServedRecord> streamed = mine;
+  const std::vector<cutcell::CellIntegrand> q01 = {q0, q1};
+  const std::vector<std::vector<std::int64_t>> r01 = {c0.record, c1.record};
+  DeviceCellEnergiesStreamed(fespace, q01, eps2, c0, r01, 3.0, 0, streamed);
+  REQUIRE(streamed.size() == apart.size());
+  const auto bits = [](double x) { return std::bit_cast<std::uint64_t>(x); };
+  for (std::size_t k = 0; k < apart.size(); k++)
+  {
+    INFO("record " << k);
+    CHECK(bits(streamed[k].record.cell_device) == bits(apart[k].record.cell_device));
+    CHECK(bits(streamed[k].record.cell_bar) == bits(apart[k].record.cell_bar));
+    CHECK(bits(streamed[k].record.cell_device_d) == bits(apart[k].record.cell_device_d));
+    CHECK(streamed[k].cell_device_evaluated == apart[k].cell_device_evaluated);
+  }
+  CHECK_THROWS_AS(DeviceCellEnergiesStreamed(fespace, q01, eps2, c0,
+                                             std::span(r01).first(1), 3.0, 0, streamed),
+                  std::invalid_argument);
   CHECK_THROWS_AS(DeviceCellEnergies(rules, fespace, q0, eps2, std::vector<std::int64_t>{},
                                      3.0, 0, recs),
                   std::runtime_error);
