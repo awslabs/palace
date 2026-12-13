@@ -443,6 +443,12 @@ RouteIdentification(const config::ElectrostaticSolverData::ResponseCorrectionDat
   ChainSet chains;
   StatementStageInput input;
   std::string stop;  // the root's named stop: the fold page's form (FoldFormStop), a needle
+  // The fillets' arc-length table is built once a process, at its first use. Every rank,
+  // the root included, builds it here at the same time, before the folds' spread: the
+  // edges and chains the other ranks read in the spreads below then cost what they cost on
+  // the root, and no rank waits in a spread for another's build (the table is a function
+  // of constants: the same on every rank).
+  stageb::ArcLengths();
   // The root's spread for the folds' readings (identificationv2spread.hpp): while the root
   // floods the surface around each undecided edge, the other ranks read the floods it
   // packs for them, until its Finish.
@@ -475,15 +481,6 @@ RouteIdentification(const config::ElectrostaticSolverData::ResponseCorrectionDat
       const auto needles = Needles(Guard(input.input.X), input.input.chains);
       stop = needles.empty() ? std::string() : NeedleStopText(needles);
     }
-  }
-  else
-  {
-    // The fillets' arc-length table is built once a process, at its first use (on the
-    // root, as a rule, in the fold decision above). The other ranks build it here, while
-    // the root makes the edge stage's files, so that the edges and chains they read in the
-    // spreads below cost what they cost on the root (the table is a function of constants:
-    // the same on every rank).
-    stageb::ArcLengths();
   }
   fold_spread.Finish();  // the other ranks: the folds' readings until the root's end
   StopAfterEdgeStage(comm, iodata, files, stop);
