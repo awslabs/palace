@@ -179,9 +179,10 @@ MaxwellServedSolve ServeMaxwellSolvedRun(mfem::ParMesh &mesh, const ServingRoute
   StopOnAnyRank(comm, local_error);
   // THE CUT FIRST, in every run: the surface cells are cut before any stored model is
   // served (one order of the passes), and held through the stored models' stage.
-  const SurfaceCells cells =
-      CutSurfaceCells(comm, mesh, run.entries, run.density_degree, run.nm_per_unit,
-                      root ? route.cells_input.get() : nullptr);
+  const SurfaceCells cells = CutSurfaceCells(
+      comm, mesh, run.entries, run.density_degree, run.nm_per_unit,
+      root ? route.cells_input.get() : nullptr,
+      root ? nullptr : fields.front().re->ParFESpace()->GetParMesh(), port_points);
   const double tau = run.settings.models.walk.tau;
   // The part density in Palace's units times joule; the whole field's by MaxwellWhole.
   const SurfaceDensity part = [&](std::int32_t e, std::size_t f, int be, const Point3 &x)
@@ -260,8 +261,8 @@ MaxwellServedSolve ServeMaxwellSolvedRun(mfem::ParMesh &mesh, const ServingRoute
   for (std::size_t F = 0; F < n; F++)
   {
     const CellClassTable table = table_of(F);
-    const CellClassifier classify(cells.geometry, table, route.handover, route.owner_row,
-                                  to_um);
+    const CellClassifier classify(cells.geometry, cells.grid, table, route.handover,
+                                  route.owner_row, to_um);
     ledgers.push_back(field_ledger(F, classify));
     try
     {
@@ -308,8 +309,8 @@ MaxwellServedSolve ServeMaxwellSolvedRun(mfem::ParMesh &mesh, const ServingRoute
   std::vector<SampleKey> port_keys;
   {
     const CellClassTable table0 = table_of(0);
-    const CellClassifier classify0(cells.geometry, table0, route.handover, route.owner_row,
-                                   to_um);
+    const CellClassifier classify0(cells.geometry, cells.grid, table0, route.handover,
+                                   route.owner_row, to_um);
     try
     {
       pieces = DevicePiecesOf(
@@ -323,10 +324,9 @@ MaxwellServedSolve ServeMaxwellSolvedRun(mfem::ParMesh &mesh, const ServingRoute
     StopOnAnyRank(comm, local_error);
     try  // PORT-IN-CELL: a port face's point keyed once (P4's rule at a point)
     {
-      const owners::SegmentGrid grid(cells.geometry.g.segments, cells.geometry.g.R);
       for (const Point3 &x : port_points)
       {
-        const owners::PointOwner po = owners::OwnerOfPoint(cells.geometry.g, grid, x);
+        const owners::PointOwner po = owners::OwnerOfPoint(cells.geometry.g, cells.grid, x);
         port_keys.push_back(
             classify0.Key(owners::SampleLabelOf(cells.geometry, po.owner), x));
       }
@@ -351,7 +351,8 @@ MaxwellServedSolve ServeMaxwellSolvedRun(mfem::ParMesh &mesh, const ServingRoute
         std::string error;  // told on every rank before the collectives below
         try
         {
-          classify.emplace(cells.geometry, table, route.handover, route.owner_row, to_um);
+          classify.emplace(cells.geometry, cells.grid, table, route.handover,
+                           route.owner_row, to_um);
         }
         catch (const std::exception &e)
         {
