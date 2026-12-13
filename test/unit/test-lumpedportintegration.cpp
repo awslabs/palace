@@ -371,7 +371,8 @@ TEST_CASE("LumpedPort batched voltages", "[lumped_port][Serial][Parallel][GPU]")
   CheckBatched();
 }
 
-TEST_CASE("LumpedPort_BasicTests_1ElementPort_Cube321", "[lumped_port][Serial][Parallel]")
+TEST_CASE("LumpedPort_BasicTests_1ElementPort_Cube321",
+          "[lumped_port][Serial][Parallel][GPU]")
 {
   // This is a test of a square lumped port with R=50 Ohm. It tests the geometry,
   // integrators, and port vectors associated with lumped port properties.
@@ -1246,7 +1247,7 @@ TEST_CASE("LumpedPort excitation weight from amplitude and phase", "[lumped_port
   }
 }
 
-TEST_CASE("LumpedPort weighted excitation vector", "[lumped_port][Serial][Parallel]")
+TEST_CASE("LumpedPort weighted excitation vector", "[lumped_port][Serial][Parallel][GPU]")
 {
   MPI_Comm comm = Mpi::World();
   auto [mesh_is_hex, mesh_path] =

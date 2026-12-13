@@ -15,6 +15,7 @@
 #include "fem/coefficient.hpp"
 #include "fem/integrator.hpp"
 #include "fem/libceed/ceed.hpp"
+#include "fem/linearform.hpp"
 #include "fem/mesh.hpp"
 #include "fem/multigrid.hpp"
 #include "fem/qfunctions/coeff/coeff_qf.h"
@@ -2084,6 +2085,32 @@ auto BuildLevelParOperator<ComplexOperator>(std::unique_ptr<Operator> &&br,
   return std::make_unique<ComplexParOperator>(std::move(br), std::move(bi), fespace);
 }
 
+namespace
+{
+
+void AssembleBoundaryLoad(FiniteElementSpace &fespace, mfem::VectorCoefficient &Q,
+                          Vector &rhs)
+{
+  if (fespace.Dimension() != fespace.SpaceDimension())
+  {
+    // Retain MFEM assembly for embedded boundary meshes.
+    mfem::LinearForm form(&fespace.Get());
+    form.AddBoundaryIntegrator(new VectorFEBoundaryLFIntegrator(Q));
+    form.UseFastAssembly(false);
+    form.UseDevice(false);
+    form.Assemble();
+    rhs.UseDevice(false);
+    rhs = form;
+    rhs.UseDevice(true);
+    return;
+  }
+  LinearForm form(fespace);
+  form.AddBoundaryIntegrator(Q);
+  form.Assemble(rhs);
+}
+
+}  // namespace
+
 // L2-project a boundary VectorCoefficient onto the Nedelec tangent-trace space on the
 // port surface: assemble the boundary mass M_bdr on port elements and CG-solve
 // M_bdr * e = f. MFEM's ProjectBdrCoefficientTangent is a DOF-functional interpolant,
@@ -2098,12 +2125,8 @@ void ProjectBdrCoefficientViaMassSolve(SumVectorCoefficient &fb, const LumpedPor
                                        Vector &result)
 {
   // Assemble the boundary linear form f = ∫ φ_i · coeff dS (parallel-correct via P^T).
-  mfem::LinearForm rhs(&nd_fespace.Get());
-  rhs.AddBoundaryIntegrator(new VectorFEBoundaryLFIntegrator(fb));
-  rhs.UseFastAssembly(false);
-  rhs.UseDevice(false);
-  rhs.Assemble();
-  rhs.UseDevice(true);
+  Vector rhs;
+  AssembleBoundaryLoad(nd_fespace, fb, rhs);
   nd_fespace.GetProlongationMatrix()->MultTranspose(rhs, result);
 
   // Assemble boundary mass matrix M_bdr = ∫ φ_i · φ_j dS on port surface.
@@ -3191,22 +3214,17 @@ bool SpaceOperator::AddExcitationVector1Internal(int excitation_idx, Vector &RHS
               "A complex excitation weight (ExcitationPhase not a multiple of 180 "
               "degrees) is not supported for real (time domain) excitations!");
 
-  if (!empty[0] || !empty[1])
+  if (!empty[0])
   {
+    Vector rhs1;
+    AssembleBoundaryLoad(GetNDSpace(), fb, rhs1);
+    GetNDSpace().GetProlongationMatrix()->AddMultTranspose(rhs1, RHS1r);
+  }
+  if (!empty[1])
+  {
+    // Point dipoles are distributions, not quadrature-evaluated coefficients.
     mfem::ParLinearForm rhs1(&GetNDSpace().Get());
-
-    // Add boundary integrators
-    if (!empty[0])
-    {
-      rhs1.AddBoundaryIntegrator(new VectorFEBoundaryLFIntegrator(fb));
-    }
-
-    // Add domain integrators for current dipoles
-    if (!empty[1])
-    {
-      current_dipole_op.AddExcitationDomainIntegrators(rhs1);
-    }
-
+    current_dipole_op.AddExcitationDomainIntegrators(rhs1);
     rhs1.UseFastAssembly(false);
     rhs1.UseDevice(false);
     rhs1.Assemble();
@@ -3217,12 +3235,8 @@ bool SpaceOperator::AddExcitationVector1Internal(int excitation_idx, Vector &RHS
   // Imaginary part of the lumped port boundary sources.
   if (!empty[2])
   {
-    mfem::ParLinearForm rhs1i(&GetNDSpace().Get());
-    rhs1i.AddBoundaryIntegrator(new VectorFEBoundaryLFIntegrator(fbi));
-    rhs1i.UseFastAssembly(false);
-    rhs1i.UseDevice(false);
-    rhs1i.Assemble();
-    rhs1i.UseDevice(true);
+    Vector rhs1i;
+    AssembleBoundaryLoad(GetNDSpace(), fbi, rhs1i);
     GetNDSpace().GetProlongationMatrix()->AddMultTranspose(rhs1i, *RHS1i);
   }
   return true;
