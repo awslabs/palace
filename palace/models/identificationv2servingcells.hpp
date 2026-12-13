@@ -8,7 +8,6 @@
 #include <cstdint>
 #include <functional>
 #include <map>
-#include <optional>
 #include <span>
 #include <string>
 #include <vector>
@@ -50,7 +49,7 @@ SurfaceCells CutSurfaceCells(MPI_Comm comm, const mfem::ParMesh &mesh,
                              std::vector<owners::TargetEntry> entries, int D,
                              double nm_per_unit,
                              const owners::OwnerCellsRootInput *root_input,
-                             const mfem::ParMesh *pieces_for = nullptr,
+                             const mfem::ParMesh *pieces_for,
                              std::span<const Point3> port_points = {});
 
 // THE CLASS TABLE (W4b): made on the root from the hand-over, the handed stations, the plan
@@ -142,16 +141,12 @@ public:
   CellClassifier(const owners::BroadcastGeometry &geometry, const owners::SegmentGrid &grid,
                  const CellClassTable &table, const HandOver &handover,
                  std::span<const std::int64_t> owner_row, double to_um);
-  CellClassifier(const owners::BroadcastGeometry &geometry, const CellClassTable &table,
-                 const HandOver &handover, std::span<const std::int64_t> owner_row,
-                 double to_um);
   SampleKey Key(std::int32_t label, const Point3 &x) const;
   std::int32_t Class(const SampleKey &key, std::size_t f) const;
   std::int64_t Unit(const SampleKey &key, std::size_t f) const;
   const owners::SegmentGrid &Grid() const { return grid; }
 
 private:
-  void Index(std::span<const std::int64_t> owner_row);
   std::int64_t RunHolding(std::span<const std::int64_t> runs,
                           const owners::Foot &foot) const;
   double RunOffset(std::int64_t r, const owners::Foot &foot) const;
@@ -161,7 +156,6 @@ private:
   const owners::BroadcastGeometry &geometry;
   const CellClassTable &table;
   const HandOver &handover;
-  std::optional<owners::SegmentGrid> own_grid;  // the five-argument form's whole grid
   const owners::SegmentGrid &grid;
   std::map<std::int64_t, std::int64_t> owner_of_row;
   std::map<std::int32_t, std::vector<std::int64_t>> home_runs;  // chain -> its runs

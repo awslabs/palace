@@ -410,21 +410,6 @@ CellClassifier::CellClassifier(const owners::BroadcastGeometry &geometry,
                                std::span<const std::int64_t> owner_row, double to_um)
   : geometry(geometry), table(table), handover(handover), grid(grid), to_um(to_um)
 {
-  Index(owner_row);
-}
-
-CellClassifier::CellClassifier(const owners::BroadcastGeometry &geometry,
-                               const CellClassTable &table, const HandOver &handover,
-                               std::span<const std::int64_t> owner_row, double to_um)
-  : geometry(geometry), table(table), handover(handover),
-    own_grid(std::in_place, geometry.g.segments, geometry.g.R), grid(*own_grid),
-    to_um(to_um)
-{
-  Index(owner_row);
-}
-
-void CellClassifier::Index(std::span<const std::int64_t> owner_row)
-{
   const std::size_t no = handover.owners.size(), nr = handover.runs.size();
   const auto P = static_cast<std::size_t>(table.parts);
   if (owner_row.size() != no || table.owner_by.size() != no ||

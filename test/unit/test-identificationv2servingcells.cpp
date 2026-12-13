@@ -301,8 +301,10 @@ TEST_CASE("IdentificationV2 serving THE SAMPLES' CLASSES AND ENERGIES: the hand 
          t_world.run_raw_off == t_self.run_raw_off && t_world.run_raw == t_self.run_raw &&
          t_self.run_word.size() == 4));
   const std::vector<std::int64_t> owner_row = {1, 2, 3};
-  const CellClassifier k_world(c_world.geometry, t_world, h, owner_row, 1.0);
-  const CellClassifier k_self(c_self.geometry, t_self, h, owner_row, 1.0);
+  const SegmentGrid k_world_grid(c_world.geometry.g.segments, c_world.geometry.g.R);
+  const CellClassifier k_world(c_world.geometry, k_world_grid, t_world, h, owner_row, 1.0);
+  const SegmentGrid k_self_grid(c_self.geometry.g.segments, c_self.geometry.g.R);
+  const CellClassifier k_self(c_self.geometry, k_self_grid, t_self, h, owner_row, 1.0);
   // Every sample's class (the whole's of entry 0) against the route's sentence.
   const auto &r = c_self.result;
   std::int64_t checked = 0, wrong = 0;
@@ -342,7 +344,8 @@ TEST_CASE("IdentificationV2 serving THE SAMPLES' CLASSES AND ENERGIES: the hand 
   const CellClassTable t4 = CellClassTableOf(h4, hs4, CellsPlan(), served, 2);
   CHECK((t4.run_s == t_self.run_s && t4.run_raw == t_self.run_raw &&
          t4.run_end == t_self.run_end && t_world.run_s == t_self.run_s));
-  const CellClassifier k4(c_self.geometry, t4, h4, owner_row, 1.0);
+  const SegmentGrid k4_grid(c_self.geometry.g.segments, c_self.geometry.g.R);
+  const CellClassifier k4(c_self.geometry, k4_grid, t4, h4, owner_row, 1.0);
   std::int64_t differ = 0;
   for (std::size_t k = 0; k + 1 < r.sample_off.size(); k++)
   {
@@ -481,7 +484,7 @@ TEST_CASE("IdentificationV2 serving THE CELLS CUT AGAIN on a mesh: its boundary 
   entries[0].attributes = entries[1].attributes = {bottom};
   const auto in = CellsRoot();
   const SurfaceCells cells =
-      CutSurfaceCells(world, mesh, entries, 2, 1.0, root ? &in : nullptr);
+      CutSurfaceCells(world, mesh, entries, 2, 1.0, root ? &in : nullptr, nullptr);
   REQUIRE(cells.boundary_elements.size() + 1 == cells.result.sample_off.size());
   for (const int be : cells.boundary_elements)
   {
@@ -493,7 +496,8 @@ TEST_CASE("IdentificationV2 serving THE CELLS CUT AGAIN on a mesh: its boundary 
            : CellClassTable{};
   BroadcastCellClassTable(world, t);
   const std::vector<std::int64_t> owner_row = {1, 2, 3};
-  const CellClassifier classify(cells.geometry, t, h, owner_row, 1.0);
+  const SegmentGrid classify_grid(cells.geometry.g.segments, cells.geometry.g.R);
+  const CellClassifier classify(cells.geometry, classify_grid, t, h, owner_row, 1.0);
   const int last = Mpi::Size(world) - 1, rank = Mpi::Rank(world);
   const SurfaceDensity flat = [](std::int32_t, std::size_t, int, const Point3 &)
   { return 1.0; };
@@ -688,7 +692,8 @@ TEST_CASE(
   served.runs.push_back(clip);
   CHECK_THROWS_AS(CellClassTableOf(h, CellsStations(h), plan, served, 2), std::logic_error);
   const std::vector<std::int64_t> owner_row = {1, 2, 3};
-  const CellClassifier classify(cells.geometry, t, h, owner_row, 1.0);
+  const SegmentGrid classify_grid(cells.geometry.g.segments, cells.geometry.g.R);
+  const CellClassifier classify(cells.geometry, classify_grid, t, h, owner_row, 1.0);
   const SurfaceDensity density = [](std::int32_t, std::size_t f, int, const Point3 &x)
   { return (1.0 + double(f)) * (1.0 + x[0] + 2.0 * x[1] * x[1]); };
   const auto ledgers = ServingCellLedgers(MPI_COMM_SELF, cells, classify, 2, density);
@@ -842,7 +847,8 @@ TEST_CASE("IdentificationV2 serving THE PER-ENTRY ROWS: two unboxed entries of o
   CHECK(t.run_end_off == std::vector<std::int64_t>{0, 3, 3, 3, 3});
   CHECK(t.run_end == std::vector<double>{0.0, 1.0, 2.0});
   const std::vector<std::int64_t> owner_row = {1, 2, 3};
-  const CellClassifier classify(cells.geometry, t, h, owner_row, 1.0);
+  const SegmentGrid classify_grid(cells.geometry.g.segments, cells.geometry.g.R);
+  const CellClassifier classify(cells.geometry, classify_grid, t, h, owner_row, 1.0);
   const SurfaceDensity density = [](std::int32_t e, std::size_t f, int, const Point3 &x)
   { return (1.0 + double(f)) * (e == 0 ? 1.0 + x[0] : (x[0] < 2.0 ? 1.0 : 0.0)); };
   const auto ledgers = ServingCellLedgers(MPI_COMM_SELF, cells, classify, 2, density);
@@ -957,7 +963,8 @@ TEST_CASE(
     }
     cells.result = RunOwnerCells(MPI_COMM_SELF, targets, all, cells.geometry,
                                  MfemPieceRules(2), {}, nullptr, &in);
-    const CellClassifier classify(cells.geometry, t, h, owner_row, 1.0);
+    const SegmentGrid classify_grid(cells.geometry.g.segments, cells.geometry.g.R);
+    const CellClassifier classify(cells.geometry, classify_grid, t, h, owner_row, 1.0);
     return ServingCellLedgers(MPI_COMM_SELF, cells, classify, 2, density);
   };
   const auto ledgers = ledgers_of(entries), all_boxed = ledgers_of(boxed);
@@ -1164,7 +1171,8 @@ TEST_CASE("IdentificationV2 serving A STORED MODEL'S UNITS IN A BOX: one sub-slo
   }
   cells.result = RunOwnerCells(MPI_COMM_SELF, entries, all, cells.geometry,
                                MfemPieceRules(2), {}, nullptr, &in);
-  const CellClassifier classify(cells.geometry, t, h, owner_row, 1.0);
+  const SegmentGrid classify_grid(cells.geometry.g.segments, cells.geometry.g.R);
+  const CellClassifier classify(cells.geometry, classify_grid, t, h, owner_row, 1.0);
   const auto ledgers = ServingCellLedgers(MPI_COMM_SELF, cells, classify, 2, density);
   const auto near = [](double a, double b)
   { return std::abs(a - b) <= 1e-10 * (1.0 + std::abs(b)); };
@@ -1222,7 +1230,8 @@ TEST_CASE("IdentificationV2 serving A STORED MODEL'S UNITS IN A BOX: one sub-slo
       key.direction[d] = -key.direction[d], key.metal_side[d] = -key.metal_side[d];
     }
   }
-  const CellClassifier flipped(cells.geometry, t, h, owner_row, 1.0);
+  const SegmentGrid flipped_grid(cells.geometry.g.segments, cells.geometry.g.R);
+  const CellClassifier flipped(cells.geometry, flipped_grid, t, h, owner_row, 1.0);
   const auto ledgers_f = ServingCellLedgers(MPI_COMM_SELF, cells, flipped, 2, density);
   for (std::size_t f = 0; f < 2; f++)
   {
@@ -1528,7 +1537,8 @@ TEST_CASE(
   {
     const auto in = DeviceRouteRoot(bent);
     const auto geometry = BroadcastOwnerGeometry(MPI_COMM_SELF, &in, 1.0);
-    const CellClassifier classify(geometry, table, h, owner_row, 1.0);
+    const SegmentGrid classify_grid(geometry.g.segments, geometry.g.R);
+    const CellClassifier classify(geometry, classify_grid, table, h, owner_row, 1.0);
     const DevicePieces pieces =
         DevicePiecesOf(geometry, table, h, owner_row, classify, 1.0);
     CHECK(pieces.sites.size() == (bent ? 3u : 2u));
@@ -1562,7 +1572,9 @@ TEST_CASE(
     {
       raw_geometry.raw[c] = (raw_geometry.row[c] == 2) ? kRawPartition : 0;
     }
-    const CellClassifier raw_classify(raw_geometry, table, h, owner_row, 1.0);
+    const SegmentGrid raw_classify_grid(raw_geometry.g.segments, raw_geometry.g.R);
+    const CellClassifier raw_classify(raw_geometry, raw_classify_grid, table, h, owner_row,
+                                      1.0);
     const DevicePieces raw_pieces =
         DevicePiecesOf(raw_geometry, table, h, owner_row, raw_classify, 1.0);
     const DeviceCells raw_cells = DeviceCellsAt(raw_pieces, raw_classify, table, flags, 0);
@@ -1600,7 +1612,8 @@ TEST_CASE("IdentificationV2 serving THE DEVICE CELLS' ENERGIES: the hand route's
   const auto in = DeviceRouteRoot(false);
   const auto geometry = BroadcastOwnerGeometry(world, root ? &in : nullptr, 1.0);
   const std::vector<std::int64_t> owner_row = {1, 2, 3};
-  const CellClassifier classify(geometry, table, h, owner_row, 1.0);
+  const SegmentGrid classify_grid(geometry.g.segments, geometry.g.R);
+  const CellClassifier classify(geometry, classify_grid, table, h, owner_row, 1.0);
   const DevicePieces pieces = DevicePiecesOf(geometry, table, h, owner_row, classify, 1.0);
   std::vector<ServedRecord> all = served.records;
   all[0].cell_word = all[2].cell_word = kCellReadWord, all[5].cell_word = "D-ABSENT";
@@ -2182,7 +2195,8 @@ TEST_CASE("IdentificationV2 serving THE DEVICE CELLS A RANK'S RULES CAN REACH: t
     }
     const auto geometry = BroadcastOwnerGeometry(world, root ? &in : nullptr, 1.0);
     const std::vector<std::int64_t> owner_row = {1, 2, 3};
-    const CellClassifier classify(geometry, table, h, owner_row, 1.0);
+    const SegmentGrid classify_grid(geometry.g.segments, geometry.g.R);
+    const CellClassifier classify(geometry, classify_grid, table, h, owner_row, 1.0);
     const DevicePieces whole = DevicePiecesOf(geometry, table, h, owner_row, classify, 1.0);
     const DevicePieces cut =
         DevicePiecesOf(geometry, table, h, owner_row, classify, 1.0, &mesh);
