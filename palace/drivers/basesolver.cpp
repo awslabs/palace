@@ -1194,8 +1194,8 @@ void BaseSolver::SaveMetadata(SurfaceResponseOperator &response) const
 
 void BaseSolver::SaveMetadata(const SurfacePostOperator &surf_post_op) const
 {
-  // The perimeter is gathered globally by every rank (GetBoundaryEdgeSegments), so the
-  // record is rank-consistent and the root writes it.
+  // The exclusion record is formed where the metal perimeter is held, the root at least
+  // (without a LocalizeEdgeEnergy entry the root alone holds it), and the root writes it.
   if (!root)
   {
     return;
