@@ -2022,13 +2022,16 @@ TEST_CASE("IdentificationV2 serving THE DEVICE CELLS A RANK'S RULES CAN REACH: t
           "them the whole lists' bit for bit, at every rank count",
           "[identificationv2][Serial][Parallel]")
 {
-  // The hand route (straight and bent) on tetrahedra of [-1, 6] x [-0.75, 0.75]^2 (edge
-  // 0.25 = R / 2) in slabs of x over the ranks, rank 1 also holding the first slab (its box
-  // spans the mesh); the chain runs to x = 12 (bent: up to y = 8), so every rank's cut
-  // drops some. A cut piece or site is the whole list's (by value, in order); a part's cut
-  // cells with the whole cells' slots, records and scale build the whole cells' rules on
-  // every rank (every element, slot, point and weight; the near segments by value) and set
-  // every record's cell energies bit for bit; the root's whole cells shared give the same.
+  // The hand route (straight, bent, and straight with its chain noded every 0.25: fine
+  // claim-plane segments) on tetrahedra of [-1, 6] x [-0.75, 0.75]^2 (edge 0.25 = R / 2) in
+  // slabs of x over the ranks: the last rank holds x > 4.5 (beyond the reach of the served
+  // pieces of x < 3: its own slots are fewer than the root's), from 3 ranks on also the
+  // first slab (its box spans the mesh); the chain runs to x = 12 (bent: up to y = 8), so
+  // every rank's cut drops some. A cut piece or site is the whole list's (by value, in
+  // order); a part's cut cells with the whole cells' slots, records and scale build the
+  // whole cells' rules on every rank (every element, slot, point and weight; the near
+  // segments by value) and set every record's cell energies bit for bit; the root's whole
+  // cells shared give the same.
   const MPI_Comm world = Mpi::World();
   const bool root = Mpi::Root(world);
   const int size = Mpi::Size(world);
@@ -2052,7 +2055,9 @@ TEST_CASE("IdentificationV2 serving THE DEVICE CELLS A RANK'S RULES CAN REACH: t
     mfem::Vector c(3);
     serial.GetElementCenter(e, c);
     const int slab = std::clamp(static_cast<int>(std::floor((c(0) + 1.0) / 0.25)), 0, 27);
-    part[e] = (slab == 0 && size > 1) ? 1 : slab * size / 28;
+    part[e] = (size == 1)                               ? 0
+              : (slab >= 22 || (slab == 0 && size > 2)) ? size - 1
+                                                        : slab * (size - 1) / 22;
   }
   mfem::ParMesh mesh(world, serial, part.data());
   mfem::H1_FECollection fec(2, 3);
@@ -2069,9 +2074,20 @@ TEST_CASE("IdentificationV2 serving THE DEVICE CELLS A RANK'S RULES CAN REACH: t
       e(i, i) = 2.0;
     }
   };
-  for (const bool bent : {false, true})
+  for (const int form : {0, 1, 2})
   {
-    const auto in = DeviceRouteRoot(bent);
+    auto in = DeviceRouteRoot(form == 1);
+    if (form == 2)
+    {
+      KeptChain &c = in.chains[0];
+      c.x.clear(), c.xi.clear();
+      for (int k = 0; k <= 48; k++)
+      {
+        c.x.push_back({0.25 * k, 0.0, 0.0});
+        c.xi.push_back(0.25 * k);
+      }
+      c.n_metal.assign(48, {0.0, 1.0, 0.0});
+    }
     const auto geometry = BroadcastOwnerGeometry(world, root ? &in : nullptr, 1.0);
     const std::vector<std::int64_t> owner_row = {1, 2, 3};
     const CellClassifier classify(geometry, table, h, owner_row, 1.0);
@@ -2112,7 +2128,9 @@ TEST_CASE("IdentificationV2 serving THE DEVICE CELLS A RANK'S RULES CAN REACH: t
       const auto rules_w = DeviceCellRules(fespace, w, f);
       const auto rules_c = DeviceCellRules(fespace, c, f);
       const auto rules_s = DeviceCellRules(fespace, shared, f);
-      CHECK(rules_w.elements.size() > 0);
+      double built = static_cast<double>(rules_w.elements.size());
+      Mpi::GlobalSum(1, &built, world);
+      CHECK(built > 0.0);  // some rank's elements own a served slot (a rank may own none)
       CHECK(SameRules(rules_w, w.segments, rules_c, c.segments));
       CHECK(SameRules(rules_w, w.segments, rules_s, shared.segments));
       std::vector<ServedRecord> e_w = root ? all : std::vector<ServedRecord>{}, e_s = e_w;
@@ -2126,7 +2144,7 @@ TEST_CASE("IdentificationV2 serving THE DEVICE CELLS A RANK'S RULES CAN REACH: t
                bits(a.cell_device_d) == bits(b.cell_device_d) &&
                e_w[k].cell_device_evaluated == e_s[k].cell_device_evaluated));
       }
-      if (bent || f > 0)
+      if (form > 0 || f > 0)
       {
         continue;
       }
