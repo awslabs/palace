@@ -3449,8 +3449,10 @@ std::optional<double> PostOperator<solver_t>::MeasureAndPrintAll(
                                           En->Imag(), kn.real(), kn.imag(), omega, true);
     ModeInPlaneHCoefficient ht_imag_coeff(mat_op, E->Real(), E->Imag(), En->Real(),
                                           En->Imag(), kn.real(), kn.imag(), omega, false);
-    Ht_inplane->Real().ProjectDiscCoefficient(ht_real_coeff, mfem::GridFunction::ARITHMETIC);
-    Ht_inplane->Imag().ProjectDiscCoefficient(ht_imag_coeff, mfem::GridFunction::ARITHMETIC);
+    Ht_inplane->Real().ProjectDiscCoefficient(ht_real_coeff,
+                                              mfem::GridFunction::ARITHMETIC);
+    Ht_inplane->Imag().ProjectDiscCoefficient(ht_imag_coeff,
+                                              mfem::GridFunction::ARITHMETIC);
     Ht_inplane->Real().ExchangeFaceNbrData();
     Ht_inplane->Imag().ExchangeFaceNbrData();
   }
