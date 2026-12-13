@@ -192,14 +192,16 @@ TEST_CASE(
     cells.geometry.row.push_back(static_cast<std::int32_t>(100 + perm[i]));
     cells.geometry.tier.push_back(0), cells.geometry.g.keys.push_back(key(perm[i]));
   }
-  for (const auto type : {InterfaceDielectric::SA, InterfaceDielectric::MS})
+  for (const auto type :
+       {InterfaceDielectric::SA, InterfaceDielectric::MS, InterfaceDielectric::SA})
   {
     owners::TargetEntry &e = cells.entries.emplace_back();
     e.index = static_cast<int>(cells.entries.size()), e.type = static_cast<int>(type);
   }
   // Field F's key ledger: owner i's SA sa_of(i, F) (field 1 reverses the order, so that
   // its decision differs) and MS ms[i]; a section owner's raw label (-7) 50 of each;
-  // OUTSIDE (-1) 1000, never read as near-edge energy.
+  // OUTSIDE (-1) 1000, never read as near-edge energy. Entry 2 (SA): every owner's area
+  // and no energy (a region of thin energy 0 that each owner not placed holds).
   const auto sa_of = [&](std::size_t i, std::size_t F)
   { return (F == 0) ? sa[i] : 2.0 * sa[n - 1 - i]; };
   const int s = owners::ScaleExponent(1.0e4);
@@ -211,6 +213,7 @@ TEST_CASE(
     {
       L.AddTerm(0, static_cast<std::int32_t>(i), 0, sa_of(i, F));
       L.AddTerm(1, static_cast<std::int32_t>(i), 0, ms[i]);
+      L.AddTerm(2, static_cast<std::int32_t>(i), -1, 1.0);
     }
     for (std::int32_t e = 0; e < 2; e++)
     {
@@ -240,12 +243,13 @@ TEST_CASE(
   {
     CAPTURE(F);
     PlacingTypes types;
-    std::vector<PlacingColumn> targets(2);
+    std::vector<PlacingColumn> targets(3);
     for (std::size_t i = 0; i < n; i++)
     {
       const double x = sa_of(i, F);
       types.thin.insert(types.thin.end(), {x, ms[i], 0.0});
       targets[0].thin.push_back(x), targets[1].thin.push_back(ms[i]);
+      targets[2].thin.push_back(0.0);
     }
     std::vector<double> near_sa = {50.0}, near_ms = {50.0};
     for (std::size_t i = 0; i < n; i++)
@@ -261,6 +265,7 @@ TEST_CASE(
       types.holds.insert(types.holds.end(), {1, 1, 0});
     }
     targets[0].holds.assign(n, 1), targets[1].holds.assign(n, 1);
+    targets[2].holds.assign(n, 1);  // by its area alone
     const FieldPlacing want = PlaceByEnergy(keys, types, {}, targets, settings.constants);
     const FieldPlacing &got = b.fields[F];
     CHECK((got.state == want.state && got.p == want.p && got.kept == want.kept &&
@@ -268,7 +273,15 @@ TEST_CASE(
     CHECK(got.thin_not_placed == want.thin_not_placed);
     CHECK(got.holds_not_placed == want.holds_not_placed);
     const std::uint8_t held = (want.not_placed > 0) ? 1 : 0;  // the key ledger's regions
-    CHECK(b.entry_holds_not_placed.at(F) == std::vector<std::uint8_t>{held, held});
+    CHECK(b.entry_holds_not_placed.at(F) == std::vector<std::uint8_t>{held, held, held});
+    CHECK(b.entry_thin_not_placed.at(F).at(2) == 0.0);
+    // Entry 2's row, no sampled owner's term on it (s = 0): not estimated where an owner
+    // not placed holds its region, never '0 +- 0'.
+    const bool row_held = b.entry_holds_not_placed.at(F).at(2) != 0;
+    CHECK(PlacingEstimated(PlacingEstimate{}, row_held) == (held == 0));
+    CHECK((PlacingRowInformation(PlacingEstimate{}, 0.0, row_held, 2.0)
+               .starts_with("3D models not placed: not estimated by the sample") ==
+           (held != 0)));
     CHECK(b.near_edge.at(F) == types.near_edge);
     for (std::size_t i = 0; i < n; i++)
     {
