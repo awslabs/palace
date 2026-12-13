@@ -9,6 +9,7 @@
 // Run at 1, 2 and 8 ranks: every rank opens the spread; the root alone runs the stage with
 // it.
 
+#include <cmath>
 #include <cstring>
 #include <filesystem>
 #include <string>
@@ -127,4 +128,53 @@ TEST_CASE("IdentificationV2 provider spread: the uncertain corners over the rank
   }
   CAPTURE(rows);
   CHECK((!root || chains > 0));
+}
+
+TEST_CASE("IdentificationV2 provider spread: hand-made chains' uncertain corners over the "
+          "ranks are the layer's without it, by their bytes",
+          "[identificationv2][Serial][Parallel]")
+{
+  // A sawtooth and a fine polygon (open and closed; rows x, y in R), each chain's context
+  // the other's nodes: members with risks and seams, so both parts of the uncertain
+  // corners are read.
+  StatementInput in;
+  std::vector<double> saw, gon;
+  for (int k = 0; k <= 16; k++)
+  {
+    saw.push_back(k * 1.5), saw.push_back(-12.0 + ((k % 2) ? 1.0 : 0.0));
+  }
+  for (int k = 0; k < 24; k++)
+  {
+    gon.push_back(30.0 + 6.0 * std::cos(k * 3.14159265358979323846 / 12.0));
+    gon.push_back(6.0 * std::sin(k * 3.14159265358979323846 / 12.0));
+  }
+  in.chains.push_back({saw, false, true});
+  in.chains.push_back({gon, true, false});
+  in.others = {gon, saw};
+  const std::vector<ChainReading> readings = Classify(in);
+  const Guard guard(readings.at(0).guard_X);
+  const StatementCalls calls = ProviderStageCalls();
+  std::vector<MapChain> chains;
+  for (const ChainReading &r : readings)
+  {
+    chains.push_back({&guard, &r, &calls});
+  }
+  const auto &table = StatementArmTable();
+  const LayerMaps one = MapLayer(chains, table, CtxPrune::kGrid);
+  const bool root = Mpi::Root(Mpi::World());
+  RootSpread spread(Mpi::World());
+  LayerMaps over;
+  if (root)
+  {
+    over = MapLayer(chains, table, CtxPrune::kGrid, &spread);
+  }
+  spread.Finish();
+  if (root)
+  {
+    const auto &u = one.corners.unc, &v = over.corners.unc;
+    CHECK(u.Size() > 0);
+    CHECK((SameBits(u.x, v.x) && SameBits(u.y, v.y) && SameBits(u.th, v.th) &&
+           SameBits(u.convex, v.convex) && SameBits(u.vertex, v.vertex) &&
+           SameBits(u.s, v.s) && SameBits(u.ra, v.ra) && u.chain == v.chain));
+  }
 }

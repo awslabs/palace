@@ -90,3 +90,25 @@ TEST_CASE("IdentificationV2 edges: a later subdivision keeps a split node only w
   CHECK(Diel(e, {50, 0, 0}, {51, 0, 0}) == -1);
   CHECK(e.diel_edge.size() == 3);
 }
+
+TEST_CASE("IdentificationV2 edges: with an untagged face the surface searches its own "
+          "splits",
+          "[identificationv2][Serial]")
+{
+  using identv2::kClassDielUndecided;
+  using identv2::kKindUntagged;
+  BoundaryTriangles t;
+  // (61, 0, 0) hangs on the interface edge 60-62 as a corner node of an untagged face
+  // alone: no boundary triangle holds it, so the first subdivision keeps no split there,
+  // and the surface's own search (untagged faces join it) splits the edge.
+  Add(t, {60, 0, 0, 62, 0, 0, 61, 1, 0}, 0, 1, 2);
+  Add(t, {60, 0, 0, 62, 0, 0, 61, 0, 1}, 0, 2, 3);
+  Add(t, {61, 0, 0, 61, -1, 0, 61, 0, -1}, kKindUntagged, 1, 2);
+  const EdgeClassification e = identv2::ClassifyBoundaryTriangles(t, 70.0, 1.9);
+  CHECK(e.untagged_dropped == 0);
+  CHECK(SurfaceEdge(e, {60, 0, 0}, {61, 0, 0}));
+  CHECK(SurfaceEdge(e, {61, 0, 0}, {62, 0, 0}));
+  CHECK(!SurfaceEdge(e, {60, 0, 0}, {62, 0, 0}));
+  CHECK(Diel(e, {60, 0, 0}, {61, 0, 0}) == kClassDielUndecided);
+  CHECK(Diel(e, {61, 0, 0}, {62, 0, 0}) == kClassDielUndecided);
+}
