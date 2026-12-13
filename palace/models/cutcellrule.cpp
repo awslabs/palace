@@ -2169,14 +2169,19 @@ double CellRuleReach(double radius, double r, double tie_tolerance, double scale
 }
 
 // BuildPartitionCellRules, an element's rules taken from `held` (when not null) where
-// KeepElementRules finds them this build's (ruling WR-R41 (2)).
+// KeepElementRules finds them this build's (ruling WR-R41 (2)). With a `sink`, each
+// element's rules are handed to it and dropped in place of being kept (the rules returned
+// hold no element; the work's counts are the build's): the same loop body, so an element's
+// rules are the kept build's bit for bit.
+using ElementSink = std::function<void(const PartitionCellRules::Element &)>;
 PartitionCellRules BuildRulesFrom(const mfem::ParFiniteElementSpace &fespace,
                                   const std::vector<Segment> &segments, double radius,
                                   double tie_tolerance, const std::vector<int> &slots,
                                   bool axisymmetric, PartitionCellRules *held,
                                   const std::vector<Segment> &held_segments,
                                   const std::vector<int> &held_slots,
-                                  std::array<double, 3> whole_scale)
+                                  std::array<double, 3> whole_scale,
+                                  const ElementSink *sink)
 {
   std::map<int, std::size_t> wanted;
   if (!(radius > 0.0) || !std::isfinite(radius))
@@ -2333,6 +2338,11 @@ PartitionCellRules BuildRulesFrom(const mfem::ParFiniteElementSpace &fespace,
       local.rule_points +=
           slot_rules.level[0].GetNPoints() + slot_rules.level[1].GetNPoints();
     }
+    if (sink != nullptr)
+    {
+      (*sink)(stored);  // read and dropped: no element's rules are kept
+      continue;
+    }
     out.elements.push_back(std::move(stored));
   }
   local.seconds =
@@ -2349,7 +2359,7 @@ PartitionCellRules BuildPartitionCellRules(const mfem::ParFiniteElementSpace &fe
                                            std::array<double, 3> whole_scale)
 {
   return BuildRulesFrom(fespace, segments, radius, tie_tolerance, slots, axisymmetric,
-                        nullptr, {}, {}, whole_scale);
+                        nullptr, {}, {}, whole_scale, nullptr);
 }
 
 PartitionCellRules RebuildPartitionCellRules(
@@ -2361,7 +2371,7 @@ PartitionCellRules RebuildPartitionCellRules(
 {
   PartitionCellRules out =
       BuildRulesFrom(fespace, segments, radius, tie_tolerance, slots, axisymmetric, &held,
-                     held_segments, held_slots, whole_scale);
+                     held_segments, held_slots, whole_scale, nullptr);
   held = PartitionCellRules{};
   return out;
 }
@@ -2393,6 +2403,38 @@ RulesReach RulesReachOf(const mfem::ParMesh &mesh, double radius, double tie_tol
   return box;
 }
 
+namespace
+{
+
+// ONE ELEMENT'S ENERGIES ADDED TO THE SLOTS' SUMS (one body for the held rules' apply and
+// the streamed form, never inlined: a sum's terms are the same machine's work in both): the
+// element's transformation and permittivity, then per slot it holds (in its stored order)
+// and level the rule's energy into sums[k] (`at` null: the slot's index k) or sums[at[k]].
+[[gnu::noinline]] void
+AddElementEnergies(const PartitionCellRules::Element &element, mfem::ParMesh &mesh,
+                   bool axisymmetric, const CellIntegrand &q, const Permittivity &epsilon,
+                   mfem::IsoparametricTransformation &T, mfem::DenseMatrix &eps,
+                   mfem::Vector &x, std::array<CompensatedSum, 2> *sums,
+                   const std::int64_t *at)
+{
+  if (element.slots.empty())
+  {
+    return;  // near a wanted slot, met by none
+  }
+  mesh.GetElementTransformation(element.element, &T);
+  epsilon(mesh.GetAttribute(element.element), eps);
+  for (const auto &[k, slot_rules] : element.slots)
+  {
+    std::array<CompensatedSum, 2> &to = sums[at ? static_cast<std::size_t>(at[k]) : k];
+    for (int l = 0; l < 2; l++)
+    {
+      to[l].Add(ElementCellEnergy(T, slot_rules.level[l], eps, axisymmetric, x, q));
+    }
+  }
+}
+
+}  // namespace
+
 std::vector<std::array<double, 2>>
 ApplyPartitionCellRules(const PartitionCellRules &rules,
                         const mfem::ParFiniteElementSpace &fespace, const CellIntegrand &q,
@@ -2410,20 +2452,8 @@ ApplyPartitionCellRules(const PartitionCellRules &rules,
   mfem::Vector x(dim);
   for (const auto &element : rules.elements)
   {
-    if (element.slots.empty())
-    {
-      continue;  // near a wanted slot, met by none
-    }
-    mesh.GetElementTransformation(element.element, &T);
-    epsilon(mesh.GetAttribute(element.element), eps);
-    for (const auto &[k, slot_rules] : element.slots)
-    {
-      for (int l = 0; l < 2; l++)
-      {
-        totals[k][l].Add(
-            ElementCellEnergy(T, slot_rules.level[l], eps, rules.axisymmetric, x, q));
-      }
-    }
+    AddElementEnergies(element, mesh, rules.axisymmetric, q, epsilon, T, eps, x,
+                       totals.data(), nullptr);
   }
   std::vector<std::array<double, 2>> energies(rules.slots);
   for (std::size_t k = 0; k < rules.slots; k++)
@@ -2432,6 +2462,80 @@ ApplyPartitionCellRules(const PartitionCellRules &rules,
   }
   Mpi::GlobalSum(static_cast<int>(2 * rules.slots), energies.data()->data(),
                  mesh.GetComm());
+  return energies;
+}
+
+StreamedCellEnergies
+StreamPartitionCellEnergies(const mfem::ParFiniteElementSpace &fespace,
+                            std::span<const CellIntegrand> q, const Permittivity &epsilon,
+                            const std::vector<Segment> &segments, double radius,
+                            double tie_tolerance, const std::vector<int> &slots,
+                            bool axisymmetric, std::array<double, 3> whole_scale)
+{
+  auto &mesh = *fespace.GetParMesh();
+  const int dim = mesh.SpaceDimension();
+  StreamedCellEnergies out;
+  out.slots = slots.size();
+  out.energy_seconds.assign(q.size(), 0.0);
+  // The sums of the slots this process's elements meet, in the order first met (a slot
+  // never met keeps the apply's empty sum: 0).
+  std::vector<std::int64_t> met_at(slots.size(), -1);
+  std::vector<std::vector<std::array<CompensatedSum, 2>>> totals(q.size());
+  mfem::IsoparametricTransformation T;
+  mfem::DenseMatrix eps(dim);
+  mfem::Vector x(dim);
+  const ElementSink sink = [&](const PartitionCellRules::Element &element)
+  {
+    for (const auto &slot : element.slots)
+    {
+      if (met_at[slot.first] < 0)
+      {
+        met_at[slot.first] = static_cast<std::int64_t>(out.met.size());
+        out.met.push_back(slot.first);
+        for (auto &sums : totals)
+        {
+          sums.emplace_back();
+        }
+      }
+    }
+    for (std::size_t i = 0; i < q.size(); i++)
+    {
+      const auto started = std::chrono::steady_clock::now();
+      AddElementEnergies(element, mesh, axisymmetric, q[i], epsilon, T, eps, x,
+                         totals[i].data(), met_at.data());
+      out.energy_seconds[i] +=
+          std::chrono::duration<double>(std::chrono::steady_clock::now() - started).count();
+    }
+  };
+  out.work = BuildRulesFrom(fespace, segments, radius, tie_tolerance, slots, axisymmetric,
+                            nullptr, {}, {}, whole_scale, &sink)
+                 .work;
+  for (const double s : out.energy_seconds)
+  {
+    out.work.seconds -= s;  // the build's own
+  }
+  out.local.resize(q.size());
+  for (std::size_t i = 0; i < q.size(); i++)
+  {
+    out.local[i].reserve(totals[i].size());
+    for (const auto &sums : totals[i])
+    {
+      out.local[i].push_back({sums[0].Value(), sums[1].Value()});
+    }
+    std::vector<std::array<CompensatedSum, 2>>().swap(totals[i]);
+  }
+  return out;
+}
+
+std::vector<std::array<double, 2>> StreamedCellEnergies::Energies(std::size_t i,
+                                                                  MPI_Comm comm) const
+{
+  std::vector<std::array<double, 2>> energies(slots);
+  for (std::size_t j = 0; j < met.size(); j++)
+  {
+    energies[met[j]] = local.at(i)[j];
+  }
+  Mpi::GlobalSum(static_cast<int>(2 * slots), energies.data()->data(), comm);
   return energies;
 }
 
