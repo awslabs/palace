@@ -502,7 +502,10 @@ std::map<int, double> TimeOperator::GetFlux() const
   std::vector<double> phi(n, 0.0);
   if (first_order.size_flux > 0)
   {
-    const double *s = sol.HostRead() + (sol.Size() - first_order.size_flux);
+    Vector flux;
+    flux.MakeRef(const_cast<Vector &>(sol), sol.Size() - first_order.size_flux,
+                 first_order.size_flux);
+    const double *s = flux.HostRead();
     std::copy(s, s + n, phi.begin());
   }
   Mpi::Broadcast(n, phi.data(), 0, first_order.comm);
