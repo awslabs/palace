@@ -526,14 +526,15 @@ TEST_CASE("IdentificationV2 serving THE BATCH'S CANDIDATE GRID: a process's own 
           "every sample, piece, site and port point as the whole grid does",
           "[identificationv2][Serial][Parallel]")
 {
-  // The cut of THE CELLS CUT AGAIN with the pieces' mesh (null on the root: its grid is the
-  // whole) and one port point: every key a rank forms on the cut's grid equals the key on a
-  // whole grid, field for field; its device pieces and sites are the whole grid's; a key
-  // at a point no element of a non-root rank reaches stops by name.
+  // The cut of THE CELLS CUT AGAIN (its box in tetrahedra: the rules' reach needs
+  // simplices) with the pieces' mesh (null on the root: its grid is the whole) and one port
+  // point: every key a rank forms on the cut's grid equals the key on a whole grid, field
+  // for field; its device pieces and sites are the whole grid's; a key at a point no
+  // element of a non-root rank reaches stops by name.
   const MPI_Comm world = MPI_COMM_WORLD;
   const bool root = Mpi::Root(world);
   mfem::Mesh serial =
-      mfem::Mesh::MakeCartesian3D(14, 2, 1, mfem::Element::HEXAHEDRON, 14.0, 2.0, 1.0);
+      mfem::Mesh::MakeCartesian3D(14, 2, 1, mfem::Element::TETRAHEDRON, 14.0, 2.0, 1.0);
   for (int v = 0; v < serial.GetNV(); v++)
   {
     serial.GetVertex(v)[0] -= 1.0, serial.GetVertex(v)[1] -= 1.0;
