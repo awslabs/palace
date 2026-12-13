@@ -227,6 +227,20 @@ std::vector<std::vector<double>> CornerShapes()
   return shapes;
 }
 
+// The provider stage's calls but a read without the seam mask: no seam part's position.
+StatementCalls NoSeamCalls()
+{
+  StatementCalls calls = ProviderStageCalls();
+  calls.read =
+      [](const Guard &guard, const ChainReading &reading, std::span<const double> q)
+  {
+    PointReading o = Read(guard, reading, q);
+    o.mask.assign(o.mask.size(), 0);
+    return o;
+  };
+  return calls;
+}
+
 // The provider stage's calls but a read with the concave seam's bit on every point: a
 // seam part's position wherever the read is a section's.
 StatementCalls SeamEverywhereCalls()
@@ -265,6 +279,48 @@ struct ShapeChain
 };
 
 }  // namespace
+
+TEST_CASE("IdentificationV2 provider spread: hand-made chains whose members' part and seam "
+          "part both give positions are the layer's without the spread, by their bytes",
+          "[identificationv2][Serial][Parallel]")
+{
+  // Each chain's two parts read alone first (the members' part with a read without the
+  // seam mask; the seam part with the map's risks emptied): on some chain both give
+  // positions, so the order in which a chain's parts come back from the ranks is read.
+  const auto &table = StatementArmTable();
+  const StatementCalls calls = ProviderStageCalls(), no_seam = NoSeamCalls();
+  const bool root = Mpi::Root(Mpi::World());
+  int both = 0;
+  const auto shapes = CornerShapes();
+  for (std::size_t k = 0; k < shapes.size(); k++)
+  {
+    const std::vector<double> &P = shapes[k];
+    const ShapeChain s(P);
+    const std::vector<MapChain> chains = {{&s.guard, &s.readings.at(0), &calls}};
+    const LayerMaps one = MapLayer(chains, table, CtxPrune::kGrid);
+    const CornerRows own = CtxCorners(s.guard, s.readings[0], {}, calls);
+    ProviderMap bare = one.maps.at(0);
+    for (auto &r : bare.risks)
+    {
+      r.clear();
+    }
+    const auto members =
+        UncertainCorners(s.guard, s.readings[0], one.maps[0], own, no_seam);
+    const auto seam = UncertainCorners(s.guard, s.readings[0], bare, own, calls);
+    CAPTURE(k, members.Size(), seam.Size(), one.corners.unc.Size());
+    CHECK(members.Size() + seam.Size() == one.corners.unc.Size());
+    both += (members.Size() > 0 && seam.Size() > 0) ? 1 : 0;
+    RootSpread spread(Mpi::World());
+    LayerMaps over;
+    if (root)
+    {
+      over = MapLayer(chains, table, CtxPrune::kGrid, &spread);
+    }
+    spread.Finish();
+    CHECK((!root || SameRows(one.corners.unc, over.corners.unc)));
+  }
+  CHECK(both > 0);
+}
 
 TEST_CASE("IdentificationV2 provider spread: chains whose calls are not the provider "
           "stage's own are read one by one, with their own calls",
