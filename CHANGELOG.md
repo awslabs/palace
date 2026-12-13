@@ -3554,6 +3554,24 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     a cell that is not a local element and a scalar element keep the per-part form; the
     electrostatic route is unchanged.
 
+  - THE SURFACE POSTPROCESSING'S SET-UP HOLDS NOTHING OF THE WHOLE MESH'S SIZE ON A RANK
+    BUT THE ROOT AND ITS HELPERS (always on): the metal-edge extraction forms the lists of
+    the support trees of its perimeter classification (the SA sheets' perimeters, the
+    junction tests, the port faces and the domain's exterior faces) on the root alone, where
+    every rank formed them before (`mesh::GetBoundaryEdgeSegments` and
+    `mesh::GetBoundaryElementEdgeSegments` take `root_only`); the perimeter stays on the
+    root and the edge-distance trees are built there. Every other rank receives its own
+    part of each tree (cut at `EdgeDistanceTree::PartReachSquared`, whose margin bounds
+    rounding only) and makes on it the trim it made on the whole tree before, so it keeps
+    the same nodes. The parts are cut by the root below 16 ranks, else by every G-th rank
+    (a helper; G about the square root of the rank count), each from an exact copy of the
+    root's tree for the ranks of its group, one tree at a time (`ShareEdgeDistanceTree`).
+    At an `EdgeDistanceSmoothing` of 0 (the default) every output is equal bit for bit
+    (above 0: as before). A stop of the root's or a helper's steps, or a part found short,
+    stops every rank with a named error. A run with a LocalizeEdgeEnergy entry keeps the
+    trees that entry reads whole on every rank, and the perimeter there, because its table
+    sums every segment on every rank.
+
   - THE BATCHED INTERFACE EVALUATION of the interface response matrices (ruling AC-R2 Q4;
     always on): the N coefficients of the pass share, at each sample, the neighbour
     transformations and the normal made by the first one

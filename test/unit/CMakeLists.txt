@@ -238,11 +238,16 @@ add_executable(unit-tests
   ${CMAKE_CURRENT_SOURCE_DIR}/test-tracepotentialfile.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/test-edgedistancetrim.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/test-edgedistanceweight.cpp
-  ${CMAKE_CURRENT_SOURCE_DIR}/test-edgedistancebroadcast.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/test-cutcellrulework.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/test-identificationv2maxwellintegrand.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/test-npyarraystreambytes.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/test-eigensolverstaged.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/test-rootonlyedgesegments.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/test-edgedistancepart.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/test-edgedistancepartsrun.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/test-edgeexclusionrootperimeter.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/test-edgedistanceshare.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/test-edgedistancestopeveryrank.cpp
 )
 
 if(PALACE_WITH_ENZYME)

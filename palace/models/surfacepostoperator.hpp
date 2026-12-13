@@ -78,13 +78,28 @@ inline double EdgeDistanceOutsideWeight(double distance, double radius, double s
   return std::fma(x * x, std::fma(-2.0, x, 3.0), 0.0);
 }
 
-// A whole edge-distance tree from the root to every rank: the root passes its tree (and
-// gets nullptr), every other rank rebuilds it from its inputs in order and stops by name
-// unless the rebuilt tree has the root's segment count and input digest (`label` names the
-// tree). Collective: the trim's rebuild at an AMR reuse.
-std::shared_ptr<const EdgeDistanceTree>
-BroadcastWholeEdgeDistanceTree(const EdgeDistanceTree *tree, MPI_Comm comm,
-                               const std::string &label);
+// THE SHARE OF A WHOLE EDGE-DISTANCE TREE in the surface post set-up (a tree that no
+// LocalizeEdgeEnergy entry reads): the root holds `whole`; every other rank passes the
+// query boxes of its own boundary elements and keeps its trim of the tree, made on its part
+// (the tree cut at EdgeDistanceTree::PartReachSquared of the boxes' bounding box), or the
+// whole tree where the trim is not smaller. The parts are cut by the HELPERS, every
+// `group_size`-th rank, each for the ranks of its group, from an exact copy of the root's
+// tree (packed, broadcast to the helpers, checked by its digest): the same bytes whichever
+// rank cuts. Every stop is told on every rank. Collective.
+struct EdgeDistanceTreeShare
+{
+  std::shared_ptr<const EdgeDistanceTree> tree;  // the root's whole; else the kept tree
+  std::size_t whole_bytes = 0;                   // the root's whole tree's heap bytes
+  bool whole = false;                            // the kept tree is the whole tree
+};
+EdgeDistanceTreeShare
+ShareEdgeDistanceTree(const std::shared_ptr<const EdgeDistanceTree> &whole,
+                      const std::vector<EdgeDistanceTree::QueryBox> &boxes,
+                      const std::string &label, MPI_Comm comm, int group_size);
+
+// The group size of the share at `ranks` ranks: `ranks` (the root alone) below 16 ranks;
+// else ceil(ranks / K), K the least integer with K * K >= ranks.
+int EdgeDistanceTreeGroupSize(int ranks);
 
 // Whether the run's surface-response correction (electrostatic ResponseCorrection or
 // Maxwell SurfaceResponseCorrection) requests the exclusion-energy export
@@ -287,12 +302,11 @@ private:
   // requested (the d1073 review's MINOR-5: an unrequested tree is memory with no reader).
   const bool classified_edge_trees;
 
-  // Every rank but the root keeps of each edge-distance tree (but the LocalizeEdgeEnergy
-  // trees) the nodes its own boundary elements can query (EdgeDistanceTree::Trimmed); a
-  // tree reused from the AMR cache (`reused`) is rebuilt whole from the root's and trimmed
-  // again for the new partition. Collective; one count line.
-  void TrimEdgeDistanceTrees(const std::set<const EdgeDistanceTree *> &reused,
-                             SurfacePostGeometry *new_geometry);
+  // Every rank but the root receives of each edge-distance tree (but the LocalizeEdgeEnergy
+  // trees, whole on every rank) its own part from the root's whole tree and keeps of it the
+  // nodes its own boundary elements can query (EdgeDistanceTree::Trimmed); a tree reused
+  // from the AMR cache goes the same way for the new partition. Collective; one count line.
+  void TrimEdgeDistanceTrees(SurfacePostGeometry *new_geometry);
   mutable EdgeLocateTally edge_locate_tally;
 
   struct LocalVolumeEdgeEnergyCache
