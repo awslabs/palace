@@ -297,9 +297,11 @@ TEST_CASE("IdentificationV2 serving THE SAMPLES' CLASSES AND ENERGIES: the hand 
          t_world.owner_record_by == t_self.owner_record_by &&
          t_world.run_record == t_self.run_record && t_world.run_chain == t_self.run_chain &&
          t_world.run_closed == t_self.run_closed && t_world.covers.size() == 1));
-  CHECK((t_world.run_word == t_self.run_word && t_world.run_served == t_self.run_served &&
+  CHECK((t_world.run_served == t_self.run_served &&
          t_world.run_raw_off == t_self.run_raw_off && t_world.run_raw == t_self.run_raw &&
          t_self.run_word.size() == 4));
+  // The runs' words stay on the root (their one reader runs there).
+  CHECK((root ? t_world.run_word == t_self.run_word : t_world.run_word.empty()));
   const std::vector<std::int64_t> owner_row = {1, 2, 3};
   const SegmentGrid k_world_grid(c_world.geometry.g.segments, c_world.geometry.g.R);
   const CellClassifier k_world(c_world.geometry, k_world_grid, t_world, h, owner_row, 1.0);

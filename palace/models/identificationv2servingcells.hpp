@@ -54,7 +54,8 @@ SurfaceCells CutSurfaceCells(MPI_Comm comm, const mfem::ParMesh &mesh,
 
 // THE CLASS TABLE (W4b): made on the root from the hand-over, the handed stations, the plan
 // and the served records (ServeEnergies' root result), the same on every rank after
-// BroadcastCellClassTable. Per hand-over owner h: the plan's cause; per field part f (at
+// BroadcastCellClassTable but the runs' words (run_word: the root's alone; another rank's
+// list empty). Per hand-over owner h: the plan's cause; per field part f (at
 // h * parts + f) the index of its own record among the root's records (-1: none) and that
 // record's cause (none: the plan's); its cover's index (-1: none). Per run r of
 // HandOver::runs: its chain (that of its stations; -1: none), whether it is the last run of

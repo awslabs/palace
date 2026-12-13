@@ -381,19 +381,11 @@ void BroadcastCellClassTable(MPI_Comm comm, CellClassTable &table)
   BroadcastArray(table.run_end_off, comm);
   BroadcastArray(table.run_end, comm);
   BroadcastArray(table.run_s, comm);
-  std::string words;  // the runs' words, each ended by a newline (no word holds one)
-  for (std::size_t r = 0; Mpi::Root(comm) && r < table.run_word.size(); r++)
+  // The runs' words stay on the root: their one reader (CellClassWord, the root's totals)
+  // runs there; another rank's list is empty.
+  if (!Mpi::Root(comm))
   {
-    words += table.run_word[r] + '\n';
-  }
-  std::vector<char> word_bytes(words.begin(), words.end());
-  BroadcastArray(word_bytes, comm);
-  table.run_word.clear();
-  for (auto at = word_bytes.begin(); at != word_bytes.end();)
-  {
-    const auto end = std::find(at, word_bytes.end(), '\n');
-    table.run_word.emplace_back(at, end);
-    at = (end == word_bytes.end()) ? end : end + 1;
+    table.run_word.clear();
   }
   const std::string packed = Mpi::Root(comm) ? PackServedCovers(table.covers) : "";
   std::vector<char> bytes(packed.begin(), packed.end());
