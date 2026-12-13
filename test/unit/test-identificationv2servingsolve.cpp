@@ -115,3 +115,60 @@ TEST_CASE(
                                          ServedBy3d({kBuilds[0], "3d/none"}), fresh),
                   std::runtime_error);
 }
+
+TEST_CASE(
+    "IdentificationV2 serving THE SERVED BUILDS' RECORDS OF SECTION RUNS: each build's "
+    "own MA record (two distinct ones) and its list and key, at every rank count",
+    "[identificationv2][Serial][Parallel]")
+{
+  const bool root = Mpi::Root(MPI_COMM_WORLD);
+  const fs::path store =
+      fs::path(PALACE_TEST_DATA_DIR) / "identificationv2" / "p7s" / "store";
+  const std::string tail = "/p10a-2.0.0/7cddf6691501a692/THEORY/b0001";
+  const std::vector<std::string> builds = {
+      "sections/880997bce37f0b046d83db3605295196331476043dc1ef13becfae064e2db2f6" + tail,
+      "sections/c7a6bdad56241e368c44a1a320f1f187f3e8f2126fc32f12335f34d894839ed6" + tail};
+  // Three section runs' records: runs 3 and 7 on the second build, run 5 on the first.
+  ServedEnergies served;
+  for (const auto &[run, b] :
+       std::vector<std::pair<std::int64_t, std::size_t>>{{3, 1}, {5, 0}, {7, 1}})
+  {
+    ServedRecord &k = served.records.emplace_back();
+    k.run = run, k.record.by = ServedBy::kSectionOwner;
+    ServedRun &r = served.runs.emplace_back();
+    r.run = run, r.build = builds[b];
+  }
+  ServingRoute route;
+  route.store = store;
+  const StoreReadOptions options;
+  ServedBuildRecords held;
+  ReadServedBuildRecords(MPI_COMM_WORLD, route, options, served, held);
+  StoreReadOptions json = options;
+  json.json_only = true;
+  const StoreIndex index = ReadStoreIndex(store, json);
+  REQUIRE(!index.refusal);
+  for (std::size_t b = 0; root && b < builds.size(); b++)
+  {
+    const auto row =
+        std::find_if(index.rows.begin(), index.rows.end(),
+                     [&](const StoreIndexRow &r) { return r.name == builds[b]; });
+    REQUIRE(row != index.rows.end());
+    const auto m = MaRecordOf(ReadStoredBuild(store, index, *row, false, json).entry);
+    REQUIRE(m.has_value());
+    REQUIRE(held.ma.at(builds[b]).has_value());
+    const MaRecord &h = *held.ma.at(builds[b]);
+    CHECK((h.b_conv == m->b_conv && h.r == m->r && h.r_bar == m->r_bar));
+  }
+  if (root)  // the two records differ: a record filed under the other build is seen
+  {
+    CHECK(held.ma.at(builds[0])->b_conv != held.ma.at(builds[1])->b_conv);
+    const auto a = StoredEntriesOf(served.records, served, held);
+    const auto b = StoredEntriesOf(served.records, served, index);
+    REQUIRE(a.size() == 3);
+    for (std::size_t k = 0; k < a.size(); k++)
+    {
+      CHECK((a[k].list == "Sections" && a[k].list == b[k].list && a[k].key == b[k].key &&
+             a[k].build == b[k].build));
+    }
+  }
+}
