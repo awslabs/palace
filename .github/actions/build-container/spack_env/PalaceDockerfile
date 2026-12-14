@@ -18,13 +18,8 @@ RUN /opt/palace/spack_repo/patches/apply.sh "$(spack location --spack-root)" \
 # "Extend archspec" step in the build-container action.
 ENV ARCHSPEC_EXTENSION_CPU_DIR=/opt/palace/spack_repo/archspec
 
-# Set up spack repo and apply patches to builtin spack packages
-RUN mkdir -p /opt/spack-environment && \
-    # Link our local spack repo to /opt/spack-environment
-    ln -s /opt/palace/spack_repo /opt/spack-environment/spack_repo && \
-    # Add it to spack
-    spack repo add /opt/palace/spack_repo/local && \
-    # Apply patches to builtin repo
+# Add the local Spack repository, and patch the builtin one
+RUN spack repo add /opt/palace/spack_repo/local && \
     /opt/palace/spack_repo/patches/apply.sh "$(spack location --repo builtin)" \
       /opt/palace/spack_repo/patches
 
