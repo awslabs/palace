@@ -5,10 +5,6 @@ name: Build Palace Containers
 description: Build a Palace container image from the stored Spack environment
 
 inputs:
-  spack-packages-commit:
-    description: 'spack-packages commit used by the builtin Spack repository'
-    required: false
-    default: '168a3ca1eeebad33ffdf9cbd3d6eccffc10c411e'
   target:
     description: >-
       Spack microarchitecture to build for (e.g. x86_64_v3, neoverse_v2).
@@ -45,7 +41,6 @@ runs:
         # Pin to the Spack 1.2 release series for reproducible CI (instead of
         # the moving `develop` branch).
         spack-version: 'releases/v1.2'
-        spack-packages-commit: ${{ inputs.spack-packages-commit }}
         llvm-version: 'dont-install'
         setup-intel: 'false'
 
@@ -191,10 +186,10 @@ runs:
         CACHE_WRITE_ENABLED: ${{ github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository }}
         IMAGE_NAME: ${{ steps.name.outputs.image_name }}
         PALACE_TARGET: ${{ inputs.target }}
-        SPACK_PACKAGES_COMMIT: ${{ inputs.spack-packages-commit }}
       run: |
         source /tmp/timing_functions.sh
         start_timer
+        SPACK_PACKAGES_COMMIT=$(cat spack_repo/spack-packages-commit)
 
         # TODO: Ubuntu 26 provides Podman 5.4+; use environment-backed secrets
         # once the runners upgrade.
