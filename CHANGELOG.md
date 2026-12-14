@@ -339,6 +339,9 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     camp, with a backport of [LLNL/blt#792](https://github.com/LLNL/blt/pull/792) to the BLT
     of Umpire.
     [PR 1378](https://github.com/awslabs/palace/pull/1378).
+  - A CI job builds the superbuild with CUDA and cuDSS on the GPU runner and runs the unit
+    tests, for changes to the build system.
+    [PR 1378](https://github.com/awslabs/palace/pull/1378).
   - Added long regression cases on the 17-transmon processor of the DemoQPU17 example of
     DeviceLayout.jl: `qpu17_driven_uniform`, `qpu17_driven_synth` (adaptive sweep with
     circuit synthesis), and `qpu17_eigenmode`. Their mesh is gzip-compressed, so they are
