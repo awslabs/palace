@@ -151,30 +151,10 @@ if(PALACE_WITH_ARPACK AND NOT APPLE)
 endif()
 
 # Handle device source code
-set(TARGET_SOURCES_DEVICE
-  ${CMAKE_SOURCE_DIR}/fem/libceed/operator.cpp
+set_device_sources(
   ${CMAKE_CURRENT_SOURCE_DIR}/test-orthog.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/test-vector.cpp
 )
-if(MFEM_USE_CUDA OR MFEM_USE_HIP)
-  if(MFEM_USE_CUDA)
-    set(LANGUAGE_PROPERTY CUDA)
-  elseif(MFEM_USE_HIP)
-    set(LANGUAGE_PROPERTY HIP)
-  endif()
-  set(COMPILE_OPTIONS_PROPERTY "-Wno-pedantic")
-  if(MFEM_USE_OPENMP)
-    set(COMPILE_OPTIONS_PROPERTY "${COMPILE_OPTIONS_PROPERTY} ${OpenMP_CXX_FLAGS}")
-  endif()
-  set_property(
-    SOURCE ${TARGET_SOURCES_DEVICE}
-    PROPERTY LANGUAGE ${LANGUAGE_PROPERTY}
-  )
-  set_property(
-    SOURCE ${TARGET_SOURCES_DEVICE}
-    APPEND PROPERTY COMPILE_OPTIONS "${COMPILE_OPTIONS_PROPERTY}"
-  )
-endif()
 
 # Add JIT source file path definition for libCEED
 set_property(

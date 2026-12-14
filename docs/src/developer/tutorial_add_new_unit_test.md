@@ -112,11 +112,11 @@ We added GPU compatibility by (see, [MFEM documentation](https://mfem.org/gpu-su
  3. Using `forall` to execute the function on the device.
 
 When we add GPU code, we need to make sure that the file is compiled with the
-correct compiler. To do so, we add the file to `TARGET_SOURCES_DEVICE` in the
-`CMakeLists.txt` file, it is not already there.
+correct compiler. To do so, we add the file to the `set_device_sources` call in the
+`CMakeLists.txt` file, if it is not already there.
 
 ```cmake
-set(TARGET_SOURCES_DEVICE
+set_device_sources(
   # ... existing files ...
   ${CMAKE_CURRENT_SOURCE_DIR}/test-vector-sum.cpp
 )
