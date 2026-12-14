@@ -43,15 +43,6 @@ static void PrintPalaceVersion(MPI_Comm comm)
   }
 }
 
-static consteval const char *GetPalaceCeedJitSourceDir()
-{
-#if defined(PALACE_LIBCEED_JIT_SOURCE)
-  return PALACE_LIBCEED_JIT_SOURCE_DIR;
-#else
-  return "";
-#endif
-}
-
 static std::string ConfigureDevice(Device device)
 {
   std::string device_str;
@@ -103,7 +94,7 @@ static void ConfigureCeedBackend(const std::string &ceed_backend)
   }
   const std::string &backend =
       !ceed_backend.empty() ? ceed_backend.c_str() : default_ceed_backend.c_str();
-  ceed::Initialize(backend.c_str(), GetPalaceCeedJitSourceDir());
+  ceed::Initialize(backend.c_str(), PALACE_LIBCEED_JIT_SOURCE_DIR);
 
   // Check that the provided resource matches the requested one.
   std::string ceed_resource = ceed::Print();
