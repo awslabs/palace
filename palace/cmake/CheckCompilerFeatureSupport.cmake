@@ -5,11 +5,6 @@
 # Check for known bugs of the compilers
 #
 
-if(__check_compiler_feature_support)
-  return()
-endif()
-set(__check_compiler_feature_support YES)
-
 # Warn if the compiler of the language _lang (C, CXX, or Fortran), with the flags of the
 # build, has GCC PR 124802 (https://gcc.gnu.org/PR124802): GCC 15.1 and 15.2, and the
 # development snapshots before the fix, miscompile complex arithmetic in the vectorizer with
