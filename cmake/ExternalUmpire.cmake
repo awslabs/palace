@@ -37,6 +37,15 @@ endif()
 string(REPLACE ";" "; " UMPIRE_OPTIONS_PRINT "${UMPIRE_OPTIONS}")
 message(STATUS "UMPIRE_OPTIONS: ${UMPIRE_OPTIONS_PRINT}")
 
+# Let projects that do not use BLT, like Palace, enable CUDA without setting
+# CMAKE_CUDA_HOST_COMPILER before they find Umpire: camp and Umpire install BLT's
+# BLTSetupCUDA.cmake in their CMake configs. Backport of
+# https://github.com/LLNL/blt/pull/792, which does not apply to the BLT of Umpire
+# v2026.07.2.
+set(UMPIRE_PATCH_FILES
+  "${CMAKE_SOURCE_DIR}/extern/patch/umpire/patch_blt_cuda_host_compiler.diff"
+)
+
 include(ExternalProject)
 ExternalProject_Add(umpire
   DEPENDS           ${UMPIRE_DEPENDENCIES}
@@ -47,6 +56,7 @@ ExternalProject_Add(umpire
   INSTALL_DIR       ${CMAKE_INSTALL_PREFIX}
   PREFIX            ${CMAKE_BINARY_DIR}/extern/umpire-cmake
   UPDATE_COMMAND    ""
+  PATCH_COMMAND     git apply "${UMPIRE_PATCH_FILES}"
   CONFIGURE_COMMAND ${CMAKE_COMMAND} <SOURCE_DIR> "${UMPIRE_OPTIONS}"
   TEST_COMMAND      ""
 )
