@@ -351,7 +351,7 @@ The `CMakeLists.txt` in
 important settings:
 
   - The list of files compiled as part of the tests
-  - The list of files that need to be compiled with a GPU compiler (`TARGET_SOURCES_DEVICE`)
+  - The list of files that need to be compiled with a GPU compiler (`set_device_sources`)
   - Path variables used in tests, such as `PALACE_TEST_DATA_DIR` and
     `PALACE_MFEM_DATA_DIR`, the `data/` folder of the MFEM installation with the
     [MFEM sample meshes](https://github.com/mfem/mfem/tree/master/data) (see
