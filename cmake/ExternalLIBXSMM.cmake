@@ -17,9 +17,7 @@ set(LIBXSMM_OPTIONS
   "CXX=${CMAKE_CXX_COMPILER}"
   "FC="
   "FORTRAN=0"
-  "BLAS=0"  # For now, no BLAS linkage (like PyFR)
   "SYM=1"   # Always build with symbols
-  "VERBOSE=1"
 )
 
 # macOS SDK from xcrun (https://github.com/libxsmm/libxsmm/pull/1116, in the next release)
