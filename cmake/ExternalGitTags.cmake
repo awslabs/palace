@@ -231,7 +231,7 @@ set(EXTERN_SUNDIALS_GIT_TAG
   "Git tag for external SUNDIALS build"
 )
 
-# Umpire (for HYPRE)
+# Umpire (for HYPRE and MFEM)
 set(EXTERN_UMPIRE_URL
   "https://github.com/LLNL/Umpire.git" CACHE STRING
   "URL for external UMPIRE build"
