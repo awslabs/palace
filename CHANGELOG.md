@@ -364,6 +364,9 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     [PR 1113](https://github.com/awslabs/palace/pull/1113).
   - Fixed the superbuild dropping `CMAKE_C_FLAGS` from METIS with `PALACE_WITH_OPENMP`.
     [PR 1113](https://github.com/awslabs/palace/pull/1113).
+  - Fixed the superbuild passing only the first architecture of `CMAKE_HIP_ARCHITECTURES`
+    to the dependencies.
+    [PR 1113](https://github.com/awslabs/palace/pull/1113).
 
 ## [0.20.0] - 2026-11-23
 

@@ -36,7 +36,7 @@ if(PALACE_WITH_CUDA)
     "-DSUNDIALS_ENABLE_CUDA=ON"
     "-DSUNDIALS_ENABLE_CUDA_EXAMPLES=OFF"
   )
-  palace_append_cuda_architectures(SUNDIALS_OPTIONS)
+  palace_append_architectures(SUNDIALS_OPTIONS CUDA)
 endif()
 
 string(REPLACE ";" "; " SUNDIALS_OPTIONS_PRINT "${SUNDIALS_OPTIONS}")

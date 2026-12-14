@@ -72,15 +72,13 @@ if(PALACE_WITH_CUDA)
     # https://github.com/hypre-space/hypre/issues/1404
     -DCUDAToolkit_ROOT=${CUDAToolkit_LIBRARY_ROOT}
   )
-  palace_append_cuda_architectures(HYPRE_OPTIONS)
+  palace_append_architectures(HYPRE_OPTIONS CUDA)
 endif()
 if(PALACE_WITH_HIP)
   list(APPEND HYPRE_OPTIONS
     -DHYPRE_ENABLE_HIP=ON
   )
-  if(NOT "${CMAKE_HIP_ARCHITECTURES}" STREQUAL "")
-    list(APPEND HYPRE_OPTIONS -DCMAKE_HIP_ARCHITECTURES=${CMAKE_HIP_ARCHITECTURES})
-  endif()
+  palace_append_architectures(HYPRE_OPTIONS HIP)
 endif()
 
 string(REPLACE ";" "; " HYPRE_OPTIONS_PRINT "${HYPRE_OPTIONS}")

@@ -145,7 +145,7 @@ if(PALACE_WITH_CUDA)
     list(APPEND MFEM_DEPENDENCIES cudss_commlayer_mpi)
     list(APPEND MFEM_OPTIONS "-DMFEM_CUDSS_COMM_LIB=${PALACE_CUDSS_COMM_LIB}")
   endif()
-  palace_append_cuda_architectures(MFEM_OPTIONS)
+  palace_append_architectures(MFEM_OPTIONS CUDA)
 else()
   list(APPEND MFEM_OPTIONS
     "-DMFEM_USE_CUDA=NO"
@@ -159,12 +159,7 @@ if(PALACE_WITH_HIP)
     "-DCMAKE_HIP_COMPILER=${CMAKE_HIP_COMPILER}"
     "-DCMAKE_HIP_FLAGS=${MFEM_HIP_FLAGS}"
   )
-  if(NOT "${CMAKE_HIP_ARCHITECTURES}" STREQUAL "")
-    list(APPEND MFEM_OPTIONS
-      "-DCMAKE_HIP_ARCHITECTURES=${CMAKE_HIP_ARCHITECTURES}"
-      "-DHIP_ARCH=${CMAKE_HIP_ARCHITECTURES}"
-    )
-  endif()
+  palace_append_architectures(MFEM_OPTIONS HIP)
 else()
   list(APPEND MFEM_OPTIONS
     "-DMFEM_USE_HIP=NO"
