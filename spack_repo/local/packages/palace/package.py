@@ -1060,13 +1060,6 @@ class Palace(CMakePackage, CudaPackage, ROCmPackage):
 
             # MPI compiler wrappers are not required, but MFEM test builds need to know to link
             # against MPI libraries.
-            if self.spec.satisfies("+superlu-dist"):
-                superlu_packages = ["ParMETIS", "METIS", "LAPACK", "BLAS", "MPI"]
-                if self.spec.satisfies("+openmp"):
-                    superlu_packages.append("OpenMP")
-                args.append(
-                    self.define("SuperLUDist_REQUIRED_PACKAGES", ";".join(superlu_packages))
-                )
             if self.spec.satisfies("+sundials"):
                 sundials_packages = ["LAPACK", "BLAS", "MPI"]
                 if self.spec.satisfies("+openmp"):
