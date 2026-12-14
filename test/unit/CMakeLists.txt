@@ -247,9 +247,36 @@ set(PALACE_REGRESSION_NUMPROC 2 CACHE STRING
     "MPI ranks per [Regression]/[Long] case.")
 set(PALACE_TESTS_OMP_THREADS 1 CACHE STRING
     "OpenMP threads per test process.")
-math(EXPR PALACE_TESTS_PROCESSORS "${PALACE_TESTS_NUMPROC} * ${PALACE_TESTS_OMP_THREADS}")
-math(EXPR PALACE_REGRESSION_PROCESSORS "${PALACE_REGRESSION_NUMPROC} * ${PALACE_TESTS_OMP_THREADS}")
 set(PALACE_TESTS_OMP_ENV "OMP_NUM_THREADS=${PALACE_TESTS_OMP_THREADS}")
+
+# Register the cases of unit-tests that match the Catch2 test spec _spec as the tests
+# <_prefix>-<case>, with the extra arguments EXTRA_ARGS and the test properties PROPERTIES.
+# They run on _ranks MPI processes, or without the MPI launcher if _ranks is 0, and coverage
+# builds with LLVM write their profiles to coverage/<_coverage>.
+function(discover_unit_tests _prefix _spec _ranks _coverage)
+  cmake_parse_arguments(PARSE_ARGV 4 arg "" "" "EXTRA_ARGS;PROPERTIES")
+  set(_processors ${PALACE_TESTS_OMP_THREADS})
+  set(_executor)
+  if(_ranks GREATER 0)
+    math(EXPR _processors "${_ranks} * ${PALACE_TESTS_OMP_THREADS}")
+    set(_executor TEST_EXECUTOR
+      ${MPIEXEC_EXECUTABLE} ${MPIEXEC_NUMPROC_FLAG} ${_ranks} ${MPIEXEC_PREFLAGS}
+    )
+    list(PREPEND arg_EXTRA_ARGS ${MPIEXEC_POSTFLAGS})
+  endif()
+  catch_discover_tests(unit-tests
+    TEST_PREFIX "${_prefix}-"
+    TEST_SPEC "${_spec}"
+    ${_executor}
+    EXTRA_ARGS ${arg_EXTRA_ARGS}
+    PROPERTIES
+      ${arg_PROPERTIES}
+      PROCESSORS ${_processors}
+      SKIP_RETURN_CODE 4
+      # Pin OpenMP threads; set LLVM_PROFILE_FILE for parallel coverage runs.
+      ENVIRONMENT "${PALACE_TESTS_OMP_ENV};$<${SHOULD_SET_LLVM_PROFILE_FILE}:LLVM_PROFILE_FILE=${CMAKE_BINARY_DIR}/coverage/${_coverage}/coverage-%p.profraw>"
+  )
+endfunction()
 
 # Install-only test runners (e.g. Spack jobs that install from a buildcache)
 # have no build tree, so the CTestTestfiles `catch_discover_tests` writes below
@@ -265,44 +292,22 @@ install(
   RENAME CTestTestfile.cmake
 )
 
-# Serial tests
-catch_discover_tests(unit-tests
-  TEST_PREFIX "serial-"
-  # Exclude [Regression] (slow, own registration) and [Long] (run only via the
-  # long-* registration), keeping the default sweep fast. [Long] is an
-  # orthogonal modifier: it applies to unit tests too, not just regression.
-  TEST_SPEC "[Serial]~[Regression]~[Long]"
+# Serial tests. Exclude [Regression] (slow, own registration) and [Long] (run only via the
+# long-* registration), keeping the default sweep fast. [Long] is an orthogonal modifier: it
+# applies to unit tests too, not just regression.
+discover_unit_tests(serial "[Serial]~[Regression]~[Long]" 0 serial
   EXTRA_ARGS --skip-benchmarks
-  PROPERTIES
-    PROCESSORS ${PALACE_TESTS_OMP_THREADS}
-    SKIP_RETURN_CODE 4
-    # Pin OpenMP threads; set LLVM_PROFILE_FILE for parallel coverage runs.
-    ENVIRONMENT "${PALACE_TESTS_OMP_ENV};$<${SHOULD_SET_LLVM_PROFILE_FILE}:LLVM_PROFILE_FILE=${CMAKE_BINARY_DIR}/coverage/serial/coverage-%p.profraw>"
 )
 
 # MPI tests
-catch_discover_tests(unit-tests
-  TEST_PREFIX "mpi-"
-  TEST_SPEC "[Parallel]~[Regression]~[Long]"
-  TEST_EXECUTOR ${MPIEXEC_EXECUTABLE} ${MPIEXEC_NUMPROC_FLAG} ${PALACE_TESTS_NUMPROC} ${MPIEXEC_PREFLAGS}
-  EXTRA_ARGS ${MPIEXEC_POSTFLAGS} --skip-benchmarks
-  PROPERTIES
-    PROCESSORS ${PALACE_TESTS_PROCESSORS}
-    SKIP_RETURN_CODE 4
-    ENVIRONMENT "${PALACE_TESTS_OMP_ENV};$<${SHOULD_SET_LLVM_PROFILE_FILE}:LLVM_PROFILE_FILE=${CMAKE_BINARY_DIR}/coverage/mpi/coverage-%p.profraw>"
+discover_unit_tests(mpi "[Parallel]~[Regression]~[Long]" ${PALACE_TESTS_NUMPROC} mpi
+  EXTRA_ARGS --skip-benchmarks
 )
 
 # Device code paths that MFEM's debug device runs on the host, so that CPU builds test them
 if(NOT (MFEM_USE_CUDA OR MFEM_USE_HIP))
-  catch_discover_tests(unit-tests
-    TEST_PREFIX "debug-"
-    TEST_SPEC "[lowrank][Parallel]"
-    TEST_EXECUTOR ${MPIEXEC_EXECUTABLE} ${MPIEXEC_NUMPROC_FLAG} ${PALACE_TESTS_NUMPROC} ${MPIEXEC_PREFLAGS}
-    EXTRA_ARGS ${MPIEXEC_POSTFLAGS} --device debug --skip-benchmarks
-    PROPERTIES
-      PROCESSORS ${PALACE_TESTS_PROCESSORS}
-      SKIP_RETURN_CODE 4
-      ENVIRONMENT "${PALACE_TESTS_OMP_ENV};$<${SHOULD_SET_LLVM_PROFILE_FILE}:LLVM_PROFILE_FILE=${CMAKE_BINARY_DIR}/coverage/mpi/coverage-%p.profraw>"
+  discover_unit_tests(debug "[lowrank][Parallel]" ${PALACE_TESTS_NUMPROC} mpi
+    EXTRA_ARGS --device debug --skip-benchmarks
   )
 endif()
 
@@ -311,16 +316,8 @@ endif()
 # prefix (`ctest -L "^regression$"` to select, `-LE "^(regression|long)$"` to
 # skip both regression flavors). Ranks use PALACE_REGRESSION_NUMPROC (more than
 # the unit count); threads/slots follow the shared PALACE_TESTS_OMP_THREADS.
-catch_discover_tests(unit-tests
-  TEST_PREFIX "regression-"
-  TEST_SPEC "[Regression]~[Long]"
-  TEST_EXECUTOR ${MPIEXEC_EXECUTABLE} ${MPIEXEC_NUMPROC_FLAG} ${PALACE_REGRESSION_NUMPROC} ${MPIEXEC_PREFLAGS}
-  EXTRA_ARGS ${MPIEXEC_POSTFLAGS}
-  PROPERTIES
-    LABELS regression
-    PROCESSORS ${PALACE_REGRESSION_PROCESSORS}
-    SKIP_RETURN_CODE 4
-    ENVIRONMENT "${PALACE_TESTS_OMP_ENV};$<${SHOULD_SET_LLVM_PROFILE_FILE}:LLVM_PROFILE_FILE=${CMAKE_BINARY_DIR}/coverage/regression/coverage-%p.profraw>"
+discover_unit_tests(regression "[Regression]~[Long]" ${PALACE_REGRESSION_NUMPROC} regression
+  PROPERTIES LABELS regression
 )
 
 # Long tests: cases too slow to run on every PR, tagged `[Long]`. These
@@ -335,16 +332,8 @@ catch_discover_tests(unit-tests
 # Default `palace-unit-tests` and `ctest -L "^regression$"` runs skip
 # them; the long-tests CI workflow (triggered by the `trigger-long-tests`
 # PR label) selects them via `ctest -L "^long$"`.
-catch_discover_tests(unit-tests
-  TEST_PREFIX "long-"
-  TEST_SPEC "[Long]"
-  TEST_EXECUTOR ${MPIEXEC_EXECUTABLE} ${MPIEXEC_NUMPROC_FLAG} ${PALACE_REGRESSION_NUMPROC} ${MPIEXEC_PREFLAGS}
-  EXTRA_ARGS ${MPIEXEC_POSTFLAGS}
-  PROPERTIES
-    LABELS long
-    PROCESSORS ${PALACE_REGRESSION_PROCESSORS}
-    SKIP_RETURN_CODE 4
-    ENVIRONMENT "${PALACE_TESTS_OMP_ENV};$<${SHOULD_SET_LLVM_PROFILE_FILE}:LLVM_PROFILE_FILE=${CMAKE_BINARY_DIR}/coverage/regression/coverage-%p.profraw>"
+discover_unit_tests(long "[Long]" ${PALACE_REGRESSION_NUMPROC} regression
+  PROPERTIES LABELS long
 )
 
 # GPU tests (if available)
@@ -355,21 +344,13 @@ elseif(MFEM_USE_HIP)
 endif()
 
 if(MFEM_USE_CUDA OR MFEM_USE_HIP)
-  catch_discover_tests(unit-tests
-    TEST_PREFIX "gpu-"
-    # Exclude [Regression] (own registration) and [Long] (long-* only) so the
-    # GPU sweep stays focused on fast unit tests.
-    TEST_SPEC "[GPU]~[Regression]~[Long]"
+  # Exclude [Regression] (own registration) and [Long] (long-* only) so the GPU sweep stays
+  # focused on fast unit tests.
+  discover_unit_tests(gpu "[GPU]~[Regression]~[Long]" 0 gpu
     EXTRA_ARGS --device ${PALACE_GPU_DEVICE} --skip-benchmarks
-    PROPERTIES
-      # Don't allow more than one GPU test at a time.
-      # In theory, we could allow one per GPU, but that's much harder to implement.
-      RESOURCE_LOCK gpu
-      PROCESSORS ${PALACE_TESTS_OMP_THREADS}
-      SKIP_RETURN_CODE 4
-
-      # Pin OpenMP threads; set LLVM_PROFILE_FILE for parallel coverage runs.
-      ENVIRONMENT "${PALACE_TESTS_OMP_ENV};$<${SHOULD_SET_LLVM_PROFILE_FILE}:LLVM_PROFILE_FILE=${CMAKE_BINARY_DIR}/coverage/gpu/coverage-%p.profraw>"
+    # Don't allow more than one GPU test at a time.
+    # In theory, we could allow one per GPU, but that's much harder to implement.
+    PROPERTIES RESOURCE_LOCK gpu
   )
 
   # TODO: ADD MPI+GPU tests. This requires checking that we have enough GPUs
