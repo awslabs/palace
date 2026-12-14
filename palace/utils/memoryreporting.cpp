@@ -3,11 +3,13 @@
 
 #include "memoryreporting.hpp"
 
+#include <unistd.h>
 #include <sys/resource.h>
 
 #if defined(__APPLE__)
 #include <mach/mach.h>
 #elif defined(__linux__)
+#include <filesystem>
 #include <fstream>
 #include <string>
 #endif
@@ -81,6 +83,79 @@ long GetPeakMemory()
 #endif
   }
   return 0;
+}
+
+#if defined(__linux__)
+namespace
+{
+
+// The least memory limit of the control groups of this process and of their ancestors, in
+// bytes (0: none): memory.max of cgroup v2, which is "max" without a limit, and
+// memory.limit_in_bytes of the memory controller of cgroup v1, a huge number without one.
+long ControlGroupMemoryLimit()
+{
+  long limit = 0;
+  std::ifstream groups("/proc/self/cgroup");
+  std::string line;
+  while (std::getline(groups, line))
+  {
+    // hierarchy-ID:controllers:path, with no controllers for cgroup v2.
+    const auto a = line.find(':');
+    const auto b = (a == std::string::npos) ? a : line.find(':', a + 1);
+    if (b == std::string::npos)
+    {
+      continue;
+    }
+    const std::string controllers = "," + line.substr(a + 1, b - a - 1) + ",";
+    const bool v2 = (controllers == ",,");
+    if (!v2 && controllers.find(",memory,") == std::string::npos)
+    {
+      continue;
+    }
+    const std::filesystem::path root = v2 ? "/sys/fs/cgroup" : "/sys/fs/cgroup/memory";
+    const char *file = v2 ? "memory.max" : "memory.limit_in_bytes";
+    for (auto dir = std::filesystem::path(line.substr(b + 1)).relative_path();;
+         dir = dir.parent_path())
+    {
+      std::ifstream f(root / dir / file);
+      long v = 0;
+      if (f >> v && v > 0 && (limit == 0 || v < limit))
+      {
+        limit = v;
+      }
+      if (dir.empty())
+      {
+        break;
+      }
+    }
+  }
+  return limit;
+}
+
+}  // namespace
+#endif
+
+long GetNodeMemoryLimit()
+{
+  const long pages = sysconf(_SC_PHYS_PAGES), page = sysconf(_SC_PAGESIZE);
+  long limit = (pages > 0 && page > 0) ? pages * page : 0;
+#if defined(__linux__)
+  const long group = ControlGroupMemoryLimit();
+  if (group > 0 && (limit == 0 || group < limit))
+  {
+    limit = group;
+  }
+#endif
+  return limit;
+}
+
+bool NodeMemoryAllows(long extra, double fraction, MPI_Comm comm)
+{
+  const auto use = ComputeNodeMemoryStats("", GetPeakMemory() + extra, comm);
+  long limit = GetNodeMemoryLimit();
+  Mpi::GlobalMin(1, &limit, comm);
+  return limit <= 0 ||
+         static_cast<double>(use.max) <= fraction * static_cast<double>(limit);
 }
 
 std::string FormatBytes(double bytes)

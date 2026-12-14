@@ -29,6 +29,7 @@
 #include "utils/communication.hpp"
 #include "utils/constants.hpp"
 #include "utils/iodata.hpp"
+#include "utils/memoryreporting.hpp"
 #include "utils/prettyprint.hpp"
 #include "utils/timer.hpp"
 
@@ -37,6 +38,11 @@ namespace palace
 
 namespace
 {
+
+// The fraction of the memory of each node which the adaptive sampling of the environment
+// takes at most: it stops before a sample whose condensation, which peaks as the last one
+// did, and record would take more.
+constexpr double kSamplingMemoryFraction = 0.9;
 
 // The functional of a wave port's S-parameter at ω as a true-DOF vector l (S = l^T E), as
 // in WavePortData::GetSParameter: s / (sqrt(2) R), the unconjugated reaction of the field
@@ -209,6 +215,11 @@ void DrivenSubstructuredSweep::SetUpModel()
     MFEM_VERIFY(iodata.solver.driven.adaptive_max_size >= n_init,
                 "Adaptive frequency sweep must sample at least " << n_init
                                                                  << " frequency points!");
+    MFEM_VERIFY(sub.adaptive_max_samples >= n_init,
+                "The adaptive sampling of the environment must sample at least "
+                    << n_init
+                    << " frequencies: raise "
+                       "config[\"Solver\"][\"Substructuring\"][\"AdaptiveMaxSamples\"]!");
   }
   else
   {
@@ -225,7 +236,7 @@ void DrivenSubstructuredSweep::SetUpModel()
     Mpi::Print(" Saving the substructuring model to {} (ID {}, {}{:d} frequencies, {:d} "
                "excitations with environment sources, {:d} environment ports)\n",
                model_path, model.id, adaptive ? "up to " : "",
-               adaptive ? iodata.solver.driven.adaptive_max_size : omega_sample.size(),
+               adaptive ? sub.adaptive_max_samples : omega_sample.size(),
                model.excitations.size(), env_ports.size());
     // The mesh of the region for online runs, with the environment's ports, and the record
     // of the environment and of its part in that mesh.
@@ -383,12 +394,14 @@ void DrivenSubstructuredSweep::SampleEnvironment()
 {
   BlockTimer bt(Timer::KSP);
   const double tol = iodata.solver.driven.adaptive_tol;
-  const std::size_t max_samples = iodata.solver.driven.adaptive_max_size,
+  const std::size_t max_samples = sub.adaptive_max_samples,
                     memory_size = iodata.solver.driven.adaptive_memory;
   Mpi::Print("\nAdaptive sampling of the condensed environment (tol = {:.3e}, at most "
              "{:d} frequencies):\n",
              tol, max_samples);
   model.tol = tol;
+  // The bytes of a sample on this process, which the fit holds, as of the first.
+  long sample_bytes = 0;
   // The relative error of the rational model at a new sample, before adding it.
   auto sample = [&](double omega)
   {
@@ -398,6 +411,7 @@ void DrivenSubstructuredSweep::SampleEnvironment()
       model.AppendRecord(model_path, rec, comm);
     }
     auto x = DrivenSubstructureModel::Flatten(std::move(rec));
+    sample_bytes = static_cast<long>(x.size() * sizeof(std::complex<double>));
     ScaleRecord(x, false);
     double err = std::numeric_limits<double>::infinity();
     if (fit.Samples().size() >= 2)
@@ -436,7 +450,16 @@ void DrivenSubstructuredSweep::SampleEnvironment()
   {
     memory++;
   }
-  while (model.omega.size() < max_samples && memory < memory_size)
+  // Whether another sample fits in the memory of the nodes, its condensation peaking as the
+  // last one did, with all the records so far, and its record added.
+  bool out_of_memory = false;
+  auto room = [&]()
+  {
+    out_of_memory =
+        !memory_reporting::NodeMemoryAllows(sample_bytes, kSamplingMemoryFraction, comm);
+    return !out_of_memory;
+  };
+  while (model.omega.size() < max_samples && memory < memory_size && room())
   {
     double omega = root ? fit.FindMaxError() : 0.0;
     Mpi::Broadcast(1, &omega, 0, comm);
@@ -447,12 +470,26 @@ void DrivenSubstructuredSweep::SampleEnvironment()
                model.omega.size() - iodata.solver.driven.prom_indices.size(),
                omega * unit_GHz, errors.back(), memory, memory_size);
   }
-  Mpi::Print("\nAdaptive sampling{} {:d} frequency samples: error = {:.3e}, tol = {:.3e}, "
-             "memory = {:d}/{:d}\n",
-             (memory < memory_size) ? " reached maximum" : " converged with",
-             model.omega.size(), errors.back(), tol, memory, memory_size);
   const bool converged = (memory >= memory_size);
   const double error = errors.back();
+  Mpi::Print("\nAdaptive sampling{} {:d} frequency samples: error = {:.3e}, tol = {:.3e}, "
+             "memory = {:d}/{:d}\n",
+             converged       ? " converged with"
+             : out_of_memory ? " stopped for the memory of the nodes at"
+                             : " reached maximum",
+             model.omega.size(), error, tol, memory, memory_size);
+  if (!converged)
+  {
+    Mpi::Warning("The rational environment model did not converge: its sampling stopped at "
+                 "{:d} frequencies{}, with an error of {:.3e} at the last for "
+                 "\"AdaptiveTol\" {:.3e}, so that the results between them are "
+                 "unreliable. {}, or narrow the band!\n",
+                 model.omega.size(),
+                 out_of_memory ? ", as another would not fit in the memory of the nodes"
+                               : " (config[\"Solver\"][\"Substructuring\"]"
+                                 "[\"AdaptiveMaxSamples\"])",
+                 error, tol, out_of_memory ? "Run on more nodes" : "Raise it");
+  }
   // Passivity between the samples, tested by Cholesky factorizations: the least eigenvalue
   // of Im S_E at a midpoint is to be no lower than at the samples beside it, which is zero
   // for a passive environment and can be negative for one that is not, as with a
@@ -492,7 +529,7 @@ void DrivenSubstructuredSweep::SampleEnvironment()
         }
       }
     }
-    if (passivity >= -tol || model.omega.size() >= max_samples)
+    if (passivity >= -tol || model.omega.size() >= max_samples || !room())
     {
       break;
     }
@@ -504,9 +541,11 @@ void DrivenSubstructuredSweep::SampleEnvironment()
   if (passivity < -tol)
   {
     Mpi::Warning("The rational environment model is not passive between its samples "
-                 "(least eigenvalue of Im S_E / ‖S_E‖ {:.3e} below the samples'): raise "
-                 "\"AdaptiveMaxSamples\"!\n",
-                 passivity);
+                 "(least eigenvalue of Im S_E / ‖S_E‖ {:.3e} below the samples'): {}!\n",
+                 passivity,
+                 out_of_memory ? "run on more nodes"
+                               : "raise config[\"Solver\"][\"Substructuring\"]"
+                                 "[\"AdaptiveMaxSamples\"]");
   }
   else
   {

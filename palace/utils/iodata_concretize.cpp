@@ -687,6 +687,7 @@ json IoData::ConcretizeDefaults(const IoData &iodata, json config)
     Concretize(j_sub, "Condensation", ToString(sub.condensation));
     Concretize(j_sub, "LeafSize", sub.leaf_size);
     Concretize(j_sub, "CompressionTol", sub.compression_tol);
+    Concretize(j_sub, "AdaptiveMaxSamples", sub.adaptive_max_samples);
   }
 
   if (config.contains("Domains"))

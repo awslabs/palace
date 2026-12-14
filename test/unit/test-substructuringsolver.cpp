@@ -5886,21 +5886,28 @@ TEST_CASE_METHOD(
     "Driven substructuring warns about a rational model which did not converge",
     "[substructure][Serial][Parallel][Long]")
 {
-  // An online sweep warns about a rational model whose sampling stopped before it met
-  // "AdaptiveTol": at "AdaptiveMaxSamples", or in an offline run cut short, which leaves
-  // the header of its last sample.
-  auto offline = [&](int max_samples)
+  // An offline sweep warns about a rational model whose sampling stopped before it met
+  // "AdaptiveTol", at the "AdaptiveMaxSamples" of "Substructuring", not at that of the
+  // driven solver, which bounds each excitation's sweep of the region; and so does an
+  // online sweep with the model, or with that of an offline run cut short, which leaves the
+  // header of its last sample.
+  auto offline = [&](int env_max_samples, int max_samples)
   {
-    RunDrivenSheetSquare(temp_dir, "Offline",
-                         [&](json &config)
-                         {
-                           config["Solver"]["Driven"] = {
-                               {"MinFreq", 1000.0},
-                               {"MaxFreq", 3000.0},
-                               {"FreqStep", 250.0},
-                               {"AdaptiveTol", 1.0e-8},
-                               {"AdaptiveMaxSamples", max_samples}};
-                         });
+    return CaptureStdout(
+        [&]()
+        {
+          RunDrivenSheetSquare(
+              temp_dir, "Offline",
+              [&](json &config)
+              {
+                config["Solver"]["Driven"] = {{"MinFreq", 1000.0},
+                                              {"MaxFreq", 3000.0},
+                                              {"FreqStep", 250.0},
+                                              {"AdaptiveTol", 1.0e-8},
+                                              {"AdaptiveMaxSamples", max_samples}};
+                config["Solver"]["Substructuring"]["AdaptiveMaxSamples"] = env_max_samples;
+              });
+        });
   };
   auto online = [&]()
   {
@@ -5916,9 +5923,9 @@ TEST_CASE_METHOD(
                                });
         });
   };
-  offline(3);
+  const auto capped_offline = offline(3, 20);
   const auto capped = online();
-  offline(20);
+  const auto converged_offline = offline(100, 3);
   const auto converged = online();
   const bool root = Mpi::Root(Mpi::World());
   if (root)
@@ -5943,7 +5950,9 @@ TEST_CASE_METHOD(
   if (root)
   {
     using Catch::Matchers::ContainsSubstring;
+    CHECK_THAT(capped_offline, ContainsSubstring("did not converge"));
     CHECK_THAT(capped, ContainsSubstring("did not converge"));
+    CHECK_THAT(converged_offline, !ContainsSubstring("did not converge"));
     CHECK_THAT(converged, !ContainsSubstring("did not converge"));
     CHECK_THAT(cut, ContainsSubstring("did not converge"));
   }

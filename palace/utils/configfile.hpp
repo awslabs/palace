@@ -1613,6 +1613,13 @@ public:
   // none, the condensation exact but for rounding.
   double compression_tol = 0.0;
 
+  // The most frequencies at which an offline adaptive sweep condenses the environment, for
+  // its rational model (see DrivenSubstructuredSweep). Sampled once for all excitations,
+  // the environment can need more than config["Solver"]["Driven"]["AdaptiveMaxSamples"]
+  // gives each excitation's sweep of the region: as many as its resonances in the band,
+  // with the interface held, take.
+  std::size_t adaptive_max_samples = 100;
+
   SubstructuringData() = default;
   SubstructuringData(const json &substructuring);
 };

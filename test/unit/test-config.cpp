@@ -196,6 +196,14 @@ TEST_CASE("Config Substructuring", "[config][Serial]")
     solver["Substructuring"]["CompressionTol"] = -1.0;
     CHECK_THROWS(config::SolverData(solver));
     solver["Substructuring"].erase("CompressionTol");
+    // The adaptive sampling of the environment has its own bound, not that of the driven
+    // solver (for each excitation's sweep of the region).
+    CHECK(config::SolverData(solver).substructuring->adaptive_max_samples == 100);
+    solver["Substructuring"]["AdaptiveMaxSamples"] = 40;
+    CHECK(config::SolverData(solver).substructuring->adaptive_max_samples == 40);
+    solver["Substructuring"]["AdaptiveMaxSamples"] = 0;
+    CHECK_THROWS(config::SolverData(solver));
+    solver["Substructuring"].erase("AdaptiveMaxSamples");
   }
 
   SECTION("Hierarchical condensation is for driven adaptive sweeps, with MUMPS")
@@ -3612,6 +3620,8 @@ TEST_CASE("ConcretizeDefaults", "[config][Serial]")
           iodata1.solver.substructuring->leaf_size);
     CHECK(iodata2.solver.substructuring->compression_tol ==
           iodata1.solver.substructuring->compression_tol);
+    CHECK(iodata2.solver.substructuring->adaptive_max_samples ==
+          iodata1.solver.substructuring->adaptive_max_samples);
 
     auto sub_gaps = SchemaCoverageGaps("/properties/Solver/properties/Substructuring",
                                        config["Solver"]["Substructuring"]);

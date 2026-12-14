@@ -314,20 +314,27 @@ offline sweep continues the model it was saving, so it runs in the same configur
 processes.
 
 An [adaptive sweep](../guide/problem.md#Driven-problems-in-the-frequency-domain) (nonzero
-`"AdaptiveTol"`) instead condenses the environment at frequencies chosen greedily, as the
-adaptive fast frequency sweep chooses its samples, for a rational model of the condensed data: a
-barycentric interpolant with one denominator for all of it. Sampling stops when the model
-predicts `"AdaptiveConvergenceMemory"` consecutive new samples to `"AdaptiveTol"` (relative to
-the condensed data), or at `"AdaptiveMaxSamples"` samples. The model's passivity is then checked
+`"AdaptiveTol"`) instead condenses the environment at frequencies chosen greedily, as the adaptive
+fast frequency sweep chooses its samples, for a rational model of the condensed data: a barycentric
+interpolant with one denominator for all of it. Sampling stops when the model predicts
+`"AdaptiveConvergenceMemory"` consecutive new samples to `"AdaptiveTol"` (relative to the condensed
+data), at the `"AdaptiveMaxSamples"` of `"Substructuring"` (100 by default), or before another
+sample would take the memory of a node past 90% of what it has. The environment is sampled once for
+all excitations, and can need more samples than the driven `"AdaptiveMaxSamples"` gives each
+excitation's sweep of the region: as many as its resonances in the band, with the interface held,
+take, each a condensation of the environment. A model whose sampling stops short of `"AdaptiveTol"`
+gives results which are unreliable between its samples, with a warning: raise its
+`"AdaptiveMaxSamples"`, run on more nodes, or narrow the band. The model's passivity is then checked
 between the samples (the imaginary part of the condensed environment operator, the power the
-environment absorbs, is positive semidefinite), and a violation beyond `"AdaptiveTol"` adds a
-sample there. The adaptive fast frequency sweep then reduces the region against the model, as it
-reduces a whole device, by Galerkin projection onto its fields at greedily chosen frequencies,
-which gives every frequency of the sweep with the outputs of an online sweep. Saved, such a model
-serves online sweeps at any frequency between its lowest and highest samples, reduced the same
-way with a nonzero `"AdaptiveTol"`, or solved frequency by frequency. An online sweep warns when the
-sampling of the model did not converge (it stopped at `"AdaptiveMaxSamples"` samples, or the
-offline run stopped before it ended), and when the model is not passive between its samples.
+environment absorbs, is positive semidefinite), and a violation beyond `"AdaptiveTol"` adds a sample
+there. The adaptive fast frequency sweep then reduces the region against the model, as it reduces a
+whole device, by Galerkin projection onto its fields at greedily chosen frequencies, which gives
+every frequency of the sweep with the outputs of an online sweep. Saved, such a model serves online
+sweeps at any frequency between its lowest and highest samples, reduced the same way with a nonzero
+`"AdaptiveTol"`, or solved frequency by frequency. An online sweep warns when the sampling of the
+model did not converge (it stopped at its `"AdaptiveMaxSamples"`, for the memory of the nodes, or
+because the offline run stopped before it ended), and when the model is not passive between its
+samples.
 
 A saved model, and an adaptive sweep, need the lumped ports and the other sources (surface
 currents, current dipoles) away from the interface: the excitation of a source on it, and the
