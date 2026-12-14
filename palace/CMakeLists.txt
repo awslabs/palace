@@ -361,7 +361,7 @@ set_property(
   APPEND PROPERTY COMPILE_DEFINITIONS "PALACE_LIBCEED_JIT_SOURCE_DIR=\"${CMAKE_INSTALL_PREFIX}/include/palace/\""
 )
 
-# Generate embedded schema header from JSON schema files
+# Generate the header that embeds the JSON schema of the configuration file
 include(${CMAKE_SOURCE_DIR}/../cmake/EmbedSchema.cmake)
 
 # Add Git revision information. Builds without usable Git metadata (e.g. Spack) can supply
