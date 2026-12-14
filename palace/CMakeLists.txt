@@ -223,7 +223,9 @@ set(LIBCEED_TEST_DEPS ${GPU_LIBRARIES})
 if(MFEM_USE_OPENMP)
   list(APPEND LIBCEED_TEST_DEPS OpenMP::OpenMP_CXX)
 endif()
-find_libceed_pkgconfig("${LIBCEED_TEST_DEPS}" LIBCEED_TARGET)
+find_pkgconfig_target(LIBCEED_TARGET libCEED MODULES ceed DEPS ${LIBCEED_TEST_DEPS}
+  SOURCE ${CMAKE_SOURCE_DIR}/cmake/pkgconfig/libceed.cpp
+)
 if("${LIBCEED_TARGET}" STREQUAL "")
   message(FATAL_ERROR "libCEED could not be found, be sure to set LIBCEED_DIR")
 endif()
@@ -234,11 +236,16 @@ if(PALACE_WITH_SLEPC)
   if(MFEM_USE_OPENMP)
     list(APPEND PETSC_TEST_DEPS OpenMP::OpenMP_CXX)
   endif()
-  find_petsc_pkgconfig("${PETSC_TEST_DEPS}" PETSC_TARGET)
+  find_pkgconfig_target(PETSC_TARGET PETSc MODULES PETSc petsc DEPS ${PETSC_TEST_DEPS} RUN
+    SOURCE ${CMAKE_SOURCE_DIR}/cmake/pkgconfig/petsc.cpp
+  )
   if("${PETSC_TARGET}" STREQUAL "")
     message(FATAL_ERROR "PETSc could not be found, be sure to set PETSC_DIR")
   endif()
-  find_slepc_pkgconfig("${PETSC_TARGET};${PETSC_TEST_DEPS}" SLEPC_TARGET)
+  find_pkgconfig_target(SLEPC_TARGET SLEPc MODULES SLEPc slepc
+    DEPS ${PETSC_TARGET} ${PETSC_TEST_DEPS} RUN
+    SOURCE ${CMAKE_SOURCE_DIR}/cmake/pkgconfig/slepc.cpp
+  )
   if("${SLEPC_TARGET}" STREQUAL "")
     message(FATAL_ERROR "SLEPc could not be found, be sure to set SLEPC_DIR")
   endif()
