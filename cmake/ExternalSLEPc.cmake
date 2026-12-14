@@ -47,9 +47,6 @@ endif()
 
 # User might specify the MPI compiler wrappers directly, otherwise we need to supply MPI
 # as found from the CMake module
-if(NOT MPI_FOUND)
-  message(FATAL_ERROR "MPI is not found when trying to build PETSc")
-endif()
 if(NOT CMAKE_CXX_COMPILER STREQUAL MPI_CXX_COMPILER)
   # For OpenMPI at least, when given a C++ compiler, PETSc needs the C++ MPI libraries for
   # its CxxMPICheck
@@ -62,15 +59,13 @@ if(NOT CMAKE_CXX_COMPILER STREQUAL MPI_CXX_COMPILER)
 endif()
 
 # Configure BLAS/LAPACK
-if(NOT "${BLAS_LAPACK_LIBRARIES}" STREQUAL "")
-  string(REPLACE "$<SEMICOLON>" "," PETSC_BLAS_LAPACK_LIBRARIES "${BLAS_LAPACK_LIBRARIES}")
-  list(APPEND PETSC_OPTIONS
-    "--with-blaslapack-lib=[${PETSC_BLAS_LAPACK_LIBRARIES}]"
-  )
-  # PETSc detects the optional MKL extensions from the headers
-  if(BLA_VENDOR MATCHES "^Intel" AND NOT MKL_DIR STREQUAL "")
-    list(APPEND PETSC_OPTIONS "--with-blaslapack-include=[${MKL_DIR}/include]")
-  endif()
+string(REPLACE "$<SEMICOLON>" "," PETSC_BLAS_LAPACK_LIBRARIES "${BLAS_LAPACK_LIBRARIES}")
+list(APPEND PETSC_OPTIONS
+  "--with-blaslapack-lib=[${PETSC_BLAS_LAPACK_LIBRARIES}]"
+)
+# PETSc detects the optional MKL extensions from the headers
+if(BLA_VENDOR MATCHES "^Intel" AND NOT MKL_DIR STREQUAL "")
+  list(APPEND PETSC_OPTIONS "--with-blaslapack-include=[${MKL_DIR}/include]")
 endif()
 
 # Configure GPU support
