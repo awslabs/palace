@@ -29,18 +29,9 @@
 
 using namespace palace;
 
-static consteval const char *GetPalaceGitTag()
-{
-#if defined(PALACE_GIT_COMMIT)
-  return PALACE_GIT_COMMIT_ID;
-#else
-  return "UNKNOWN";
-#endif
-}
-
 static void PrintPalaceVersion(MPI_Comm comm)
 {
-  Mpi::Print(comm, "Palace version: {}\nSchema version: {}\n", GetPalaceGitTag(),
+  Mpi::Print(comm, "Palace version: {}\nSchema version: {}\n", PALACE_GIT_COMMIT_ID,
              GetSchemaVersion());
 #if defined(PALACE_BUILD_ID)
   Mpi::Print(comm, "Build: {}\n", PALACE_BUILD_ID);
@@ -135,9 +126,9 @@ static void PrintPalaceBanner(MPI_Comm comm)
 
 static void PrintPalaceInfo(MPI_Comm comm, int np, int nt, int ngpu, mfem::Device &device)
 {
-  if (std::strcmp(GetPalaceGitTag(), "UNKNOWN"))
+  if (std::strcmp(PALACE_GIT_COMMIT_ID, "UNKNOWN"))
   {
-    Mpi::Print(comm, "Git changeset ID: {}\n", GetPalaceGitTag());
+    Mpi::Print(comm, "Git changeset ID: {}\n", PALACE_GIT_COMMIT_ID);
   }
   Mpi::Print(comm, "Running with {:d} MPI process{}", np, (np > 1) ? "es" : "");
   if (nt > 0)
@@ -319,7 +310,7 @@ int main(int argc, char *argv[])
   // BlockTimer::Finalize pops this frame.
   PrintPalaceInfo(world_comm, world_size, omp_threads, ngpu, device);
   init_timer.reset();
-  palace::Run(iodata, world_comm, omp_threads, GetPalaceGitTag());
+  palace::Run(iodata, world_comm, omp_threads, PALACE_GIT_COMMIT_ID);
 
   // Finalize libCEED.
   ceed::Finalize();
