@@ -358,7 +358,7 @@ target_link_libraries(${LIB_TARGET_NAME} PUBLIC ${GPU_LIBRARIES})
 # Add JIT source file path definition for libCEED
 set_property(
   SOURCE ${CMAKE_SOURCE_DIR}/main.cpp
-  APPEND PROPERTY COMPILE_DEFINITIONS "PALACE_LIBCEED_JIT_SOURCE;PALACE_LIBCEED_JIT_SOURCE_DIR=\"${CMAKE_INSTALL_PREFIX}/include/palace/\""
+  APPEND PROPERTY COMPILE_DEFINITIONS "PALACE_LIBCEED_JIT_SOURCE_DIR=\"${CMAKE_INSTALL_PREFIX}/include/palace/\""
 )
 
 # Generate embedded schema header from JSON schema files
