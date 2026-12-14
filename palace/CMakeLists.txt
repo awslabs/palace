@@ -102,7 +102,7 @@ if(NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYPES)
   )
 endif()
 
-# Centralize Error handling
+# Warning flags of Debug and RelWithDebInfo builds
 add_library(common_warnings INTERFACE)
 target_compile_options(
   common_warnings
@@ -512,7 +512,7 @@ endif()
 
 target_link_libraries(
   ${LIB_TARGET_NAME}
-  PRIVATE $<BUILD_INTERFACE:$<$<CONFIG:Debug,RelWithDebInfo>:common_warnings>>
+  PRIVATE $<$<CONFIG:Debug,RelWithDebInfo>:common_warnings>
           $<$<BOOL:${PALACE_BUILD_WITH_COVERAGE}>:coverage_flags>
           $<$<BOOL:${PALACE_BUILD_WITH_SANITIZERS}>:sanitizer_flags>)
 
