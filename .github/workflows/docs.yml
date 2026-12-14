@@ -27,7 +27,7 @@ concurrency:
 
 # We need spack so that we can install palace for the tutorials
 env:
-  # Must match the sole buildcache writer configured in palace-ci/action.yml.
+  # The palace-1.2 buildcache (see Setup Environment) holds the packages of this Spack version.
   SPACK_VERSION: releases/v1.2
   SPACK_PACKAGES_COMMIT: 168a3ca1eeebad33ffdf9cbd3d6eccffc10c411e
   GITHUB_USER: ${{ github.actor }}
@@ -290,10 +290,6 @@ jobs:
           !cancelled() &&
           (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
         run: |
-          if [[ "${SPACK_VERSION}" != "releases/v1.2" ]]; then
-            echo "Skipping buildcache publish from non-canonical Spack version."
-            exit 0
-          fi
           # Palace itself is branch-specific; publish dependencies only and do
           # not replace an existing DAG-hash tag.
           spack -e . buildcache push --allow-missing --with-build-dependencies --only dependencies --unsigned local-buildcache || true
