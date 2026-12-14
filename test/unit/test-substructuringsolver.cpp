@@ -3709,6 +3709,77 @@ TEST_CASE("Barycentric interpolation of a rational vector function",
   CHECK(a[2] == 1.0);
 }
 
+TEST_CASE("Regions where a rational model's samples are not accurate to its tolerance",
+          "[substructure][Serial]")
+{
+  // On [1, 2], near is a thousandth: three samples within it of each other with errors
+  // above the tolerance limit their region, which accurate or spread samples do not; a
+  // region met again is one with the new one, which takes twice its margin.
+  SampleAccuracy acc(1.0e-6, 1.0, 2.0);
+  for (double omega : {1.2, 1.21, 1.22})
+  {
+    acc.Add(omega, 1.0e-3);
+  }
+  for (int k = 0; k < 3; k++)
+  {
+    acc.Add(1.7 + 1.0e-4 * k, 1.0e-7);
+  }
+  acc.Add(1.5, 1.0e-3);
+  acc.Add(1.5004, 2.0e-3);
+  CHECK_FALSE(acc.Limits());
+  acc.Add(1.5008, 5.0e-4);
+  REQUIRE(acc.Limits());
+  auto lim = acc.Limited();
+  REQUIRE(lim.size() == 3);
+  CHECK(lim[0] == Catch::Approx(1.499));
+  CHECK(lim[1] == Catch::Approx(1.5018));
+  CHECK(lim[2] == 5.0e-4);
+  CHECK(acc.Excludes(1.5004));
+  CHECK(acc.Excludes(1.5017));
+  CHECK_FALSE(acc.Excludes(1.503));
+  CHECK_FALSE(acc.Excludes(1.21));
+  CHECK_FALSE(acc.Excludes(1.7001));
+  CHECK(LimitedRegions(lim, 1.0) == "1.499-1.5018 (5.0e-04)");
+  for (double omega : {1.5025, 1.5027, 1.5029})
+  {
+    acc.Add(omega, 3.0e-3);
+  }
+  lim = acc.Limited();
+  REQUIRE(lim.size() == 3);
+  CHECK(lim[0] == Catch::Approx(1.499));
+  CHECK(lim[1] == Catch::Approx(1.5049));
+  CHECK(lim[2] == 5.0e-4);
+}
+
+TEST_CASE("The greedy sampling of a rational model leaves the excluded frequencies",
+          "[substructure][Serial]")
+{
+  // The point of least denominator outside an excluded interval: the same as without it
+  // when it excludes nothing there, never inside it, and none when it excludes all.
+  constexpr int n = 8;
+  auto x = [](double omega)
+  {
+    std::vector<std::complex<double>> y(n);
+    for (int q = 0; q < n; q++)
+    {
+      y[q] = (1.0 + q) / (omega - std::complex<double>(1.41, 1.0e-3)) + 0.1 * q * omega;
+    }
+    return y;
+  };
+  BarycentricInterpolant fit;
+  for (double omega : {1.0, 2.0, 1.6, 1.3})
+  {
+    fit.AddSample(omega, x(omega));
+  }
+  const double free = fit.FindMaxError();
+  CHECK(fit.FindMaxError([](double) { return false; }) == free);
+  const double lo = free - 0.05, hi = free + 0.05;
+  const double other =
+      fit.FindMaxError([&](double omega) { return omega >= lo && omega <= hi; });
+  CHECK((other < lo || other > hi));
+  CHECK(std::isnan(fit.FindMaxError([](double) { return true; })));
+}
+
 TEST_CASE("Passivity of a condensed environment", "[substructure][Serial][Parallel]")
 {
   // S = Re + i Im with Im = Q diag(d) Q^T (Q a rotation): the least eigenvalue of Im,
@@ -3849,6 +3920,7 @@ TEST_CASE_METHOD(palace::test::SharedTempDir,
   m.error = 0.5;
   m.tol = 1.0e-8;
   m.passivity = -1.0e-3;
+  m.limited = {1.2, 1.3, 4.5e-4};
   const auto path = (temp_dir / "driven-model-cut.bin").string();
   // The position of the payload of the last record with a tag in the file.
   using substructuring::ModelFile;
@@ -3864,6 +3936,7 @@ TEST_CASE_METHOD(palace::test::SharedTempDir,
   CHECK(saved.error == m.error);
   CHECK(saved.tol == m.tol);
   CHECK(saved.passivity == m.passivity);
+  CHECK(saved.limited == m.limited);
   using Catch::Matchers::ContainsSubstring;
   std::filesystem::resize_file(path, std::filesystem::file_size(path) / 2);
   CHECK_THROWS_WITH(saved.ReadHeader(path, Mpi::World()),

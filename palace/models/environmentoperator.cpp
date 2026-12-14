@@ -210,6 +210,15 @@ EnvironmentOperator::EnvironmentOperator(const IoData &iodata, SpaceOperator &sp
                    "sampling reached it)!\n",
                    model.omega.size(), model.error, model.tol);
     }
+    if (!sampled && !model.limited.empty())
+    {
+      Mpi::Warning(
+          "The samples of the saved rational substructuring model are not accurate "
+          "to its \"AdaptiveTol\" {:.3e} in {:d} regions of its band: {} GHz (the "
+          "least error of their samples), so that the results there are as "
+          "accurate as those samples only!\n",
+          model.tol, model.limited.size() / 3, LimitedRegions(model.limited, unit_GHz));
+    }
     if (!sampled && model.passivity < -model.tol)
     {
       Mpi::Warning("The saved rational substructuring model is not passive between its "

@@ -65,6 +65,9 @@ public:
   // is smallest (near a pole, or far from the samples): the next sample.
   double FindMaxError() const;
 
+  // As FindMaxError, but not where excluded(ω): NaN if it excludes all the grid.
+  double FindMaxError(const std::function<bool(double)> &excluded) const;
+
   const std::vector<double> &Samples() const { return z; }
   const std::vector<std::complex<double>> &Weights() const { return w; }
 
@@ -87,6 +90,49 @@ private:
   // x̃(ω) = Σ_i y_i(ω) q_i.
   std::vector<std::complex<double>> BasisCoefficients(double omega) const;
 };
+
+//
+// The regions of a rational model's band where its samples are not accurate to its
+// tolerance. Near a pole of the sampled function which the samples' errors move (as an
+// error τ of the factorization of a condensation near a singularity moves the pole of its
+// Schur complement, by an amount proportional to τ), a sample is off by about that amount
+// over its distance to the pole, and an interpolant of such samples has spurious poles
+// (pole-zero pairs) near them, where its denominator is least: a greedy sampling then
+// samples there again and again, each new sample off by as much as the ones before it.
+// Three samples within a thousandth of the band, all with errors above the tolerance, mark
+// such a region, with the least of their errors as its level: the sampling samples it no
+// more, and a region met again widens twice as far.
+//
+class SampleAccuracy
+{
+public:
+  SampleAccuracy(double tol, double lo, double hi) : tol(tol), width(hi - lo) {}
+
+  // Whether ω lies in a limited region, which the sampling samples no more.
+  bool Excludes(double omega) const;
+
+  // Whether a region is limited.
+  bool Limits() const { return !regions.empty(); }
+
+  // A new sample at ω, where the model before it erred by e.
+  void Add(double omega, double e);
+
+  // The limited regions: the lowest and highest frequency of each, then its level.
+  std::vector<double> Limited() const;
+
+private:
+  struct Region
+  {
+    double lo, hi, margin, level;
+  };
+  double tol, width;
+  std::vector<std::pair<double, double>> above;  // the samples with errors above tol
+  std::vector<Region> regions;
+};
+
+// The limited regions of a model (see DrivenSubstructureModel::limited), "lo-hi (level),
+// ..." in the units of unit (frequencies times it).
+std::string LimitedRegions(const std::vector<double> &limited, double unit);
 
 //
 // A model saved by an offline driven substructuring sweep, written and read on rank 0 (the
@@ -127,6 +173,9 @@ struct DrivenSubstructureModel
   // Im S_E / ‖S_E‖ between its samples below that at the samples (0 if passive).
   bool converged = true;
   double error = 0.0, tol = 0.0, passivity = 0.0;
+  // The regions where the samples limit the model (see SampleAccuracy): the lowest and
+  // highest frequency of each, then the least error of its samples.
+  std::vector<double> limited;
 
   struct Record
   {

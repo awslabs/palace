@@ -1262,6 +1262,7 @@ constexpr std::uint32_t kHeaderTag = ModelFile::Tag("DHED"),
                         kFrequenciesTag = ModelFile::Tag("DFRQ"),
                         kWeightsTag = ModelFile::Tag("DWGT"),
                         kSamplingTag = ModelFile::Tag("DSMP"),
+                        kLimitedTag = ModelFile::Tag("DLIM"),
                         kEnvRecordTag = ModelFile::Tag("ENVR"),
                         kRecordTag = ModelFile::Tag("DREC");
 
@@ -1509,6 +1510,136 @@ double BarycentricInterpolant::FindMaxError() const
   return MinimizeBarycentricDenominator(z, w.data());
 }
 
+double
+BarycentricInterpolant::FindMaxError(const std::function<bool(double)> &excluded) const
+{
+  // As MinimizeBarycentricDenominator, on its grid.
+  MFEM_VERIFY(z.size() >= 2, "Maximum error can only be found once two sample points have "
+                             "been added to the rational model!");
+  const double start = *std::ranges::min_element(z), end = *std::ranges::max_element(z);
+  constexpr int nr_sample = 1000000;
+  const double delta = (end - start) / nr_sample;
+  double best_v = std::numeric_limits<double>::infinity();
+  int best_i = -1;
+  for (int i = 0; i <= nr_sample; i++)
+  {
+    const double x = start + i * delta;
+    if (excluded(x))
+    {
+      continue;
+    }
+    std::complex<double> q = 0.0;
+    for (std::size_t j = 0; j < z.size(); j++)
+    {
+      q += w[j] / (z[j] - x);
+    }
+    const double v = std::abs(q);
+    if (v < best_v)
+    {
+      best_v = v;
+      best_i = i;
+    }
+  }
+  return (best_i < 0) ? std::numeric_limits<double>::quiet_NaN() : start + best_i * delta;
+}
+
+namespace
+{
+
+// Samples within this share of the band of each other are near; this many near ones above
+// the tolerance limit their region.
+constexpr double kNear = 1.0e-3;
+constexpr std::size_t kRepeats = 3;
+
+}  // namespace
+
+bool SampleAccuracy::Excludes(double omega) const
+{
+  return std::ranges::any_of(
+      regions, [&](const Region &r)
+      { return omega >= r.lo - r.margin && omega <= r.hi + r.margin; });
+}
+
+void SampleAccuracy::Add(double omega, double e)
+{
+  if (!std::isfinite(e) || e <= tol)
+  {
+    return;
+  }
+  const double near = kNear * width;
+  double lo = omega, hi = omega, level = e;
+  std::size_t count = 1;
+  for (const auto &[w, err] : above)
+  {
+    if (std::abs(w - omega) <= near)
+    {
+      lo = std::min(lo, w);
+      hi = std::max(hi, w);
+      level = std::min(level, err);
+      count++;
+    }
+  }
+  above.emplace_back(omega, e);
+  if (count < kRepeats)
+  {
+    return;
+  }
+  // The regions it meets are one with it, twice as wide as the widest of them; then those
+  // which meet each other are one, in the order of the band.
+  double margin = near;
+  for (const auto &r : regions)
+  {
+    if (hi + margin >= r.lo - r.margin && lo - margin <= r.hi + r.margin)
+    {
+      margin = std::max(margin, 2.0 * r.margin);
+    }
+  }
+  regions.push_back({lo, hi, margin, level});
+  std::ranges::sort(regions, {}, [](const Region &r) { return r.lo - r.margin; });
+  std::vector<Region> merged;
+  for (const auto &r : regions)
+  {
+    if (!merged.empty() && r.lo - r.margin <= merged.back().hi + merged.back().margin)
+    {
+      auto &m = merged.back();
+      const double a = std::min(m.lo - m.margin, r.lo - r.margin),
+                   b = std::max(m.hi + m.margin, r.hi + r.margin);
+      m.margin = std::max(m.margin, r.margin);
+      m.lo = a + m.margin;
+      m.hi = std::max(b - m.margin, m.lo);
+      m.level = std::min(m.level, r.level);
+    }
+    else
+    {
+      merged.push_back(r);
+    }
+  }
+  regions = std::move(merged);
+}
+
+std::vector<double> SampleAccuracy::Limited() const
+{
+  std::vector<double> out;
+  for (const auto &r : regions)
+  {
+    out.push_back(r.lo - r.margin);
+    out.push_back(r.hi + r.margin);
+    out.push_back(r.level);
+  }
+  return out;
+}
+
+std::string LimitedRegions(const std::vector<double> &limited, double unit)
+{
+  std::string out;
+  for (std::size_t k = 0; k + 2 < limited.size(); k += 3)
+  {
+    out += fmt::format("{}{:.6g}-{:.6g} ({:.1e})", out.empty() ? "" : ", ",
+                       limited[k] * unit, limited[k + 1] * unit, limited[k + 2]);
+  }
+  return out;
+}
+
 std::array<std::size_t, 4> DrivenSubstructureModel::PartSizes() const
 {
   const std::size_t n = nG, ne = excitations.size(), np = ports.size();
@@ -1564,6 +1695,7 @@ void DrivenSubstructureModel::WriteHeader(const std::string &path, bool create) 
   AppendArray(path, kWeightsTag, weights);
   AppendArray(path, kSamplingTag,
               std::vector<double>{error, tol, passivity, converged ? 1.0 : 0.0});
+  AppendArray(path, kLimitedTag, limited);
   const std::vector<char> record = environment.Serialize();
   ModelFile::Append(
       path, MPI_COMM_SELF, kEnvRecordTag, static_cast<long long>(record.size()),
@@ -1652,6 +1784,12 @@ void DrivenSubstructureModel::ReadHeader(const std::string &path, MPI_Comm comm)
   tol = sampling[1];
   passivity = sampling[2];
   converged = sampling[3] != 0.0;
+  // A model whose samples limit no region, or saved before the record was, has none.
+  limited.clear();
+  if (file.Find(kLimitedTag))
+  {
+    read(kLimitedTag, limited);
+  }
   InterfaceRecords iface;
   incomplete(iface.Read(path, file, comm));
   nG = iface.n;

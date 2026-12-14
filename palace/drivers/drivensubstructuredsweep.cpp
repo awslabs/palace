@@ -459,11 +459,30 @@ void DrivenSubstructuredSweep::SampleEnvironment()
         !memory_reporting::NodeMemoryAllows(sample_bytes, kSamplingMemoryFraction, comm);
     return !out_of_memory;
   };
+  // The regions of the band where the samples are not accurate to the tolerance, on root,
+  // which chooses the samples (see SampleAccuracy): the sampling samples them no more.
+  SampleAccuracy accuracy(tol, omega_sample.front(), omega_sample.back());
+  bool exhausted = false;
   while (model.omega.size() < max_samples && memory < memory_size && room())
   {
-    double omega = root ? fit.FindMaxError() : 0.0;
+    double omega = 0.0;
+    if (root)
+    {
+      omega = accuracy.Limits()
+                  ? fit.FindMaxError([&](double x) { return accuracy.Excludes(x); })
+                  : fit.FindMaxError();
+    }
     Mpi::Broadcast(1, &omega, 0, comm);
+    if (std::isnan(omega))
+    {
+      exhausted = true;
+      break;
+    }
     errors.push_back(sample(omega));
+    if (root)
+    {
+      accuracy.Add(omega, errors.back());
+    }
     memory = (errors.back() < tol) ? memory + 1 : 0;
     Mpi::Print(" Greedy iteration {:d}: ω* = {:.6e} GHz, error = {:.3e}, memory = "
                "{:d}/{:d}\n",
@@ -475,10 +494,11 @@ void DrivenSubstructuredSweep::SampleEnvironment()
   Mpi::Print("\nAdaptive sampling{} {:d} frequency samples: error = {:.3e}, tol = {:.3e}, "
              "memory = {:d}/{:d}\n",
              converged       ? " converged with"
+             : exhausted     ? " stopped, the rest of the band limited by its samples, at"
              : out_of_memory ? " stopped for the memory of the nodes at"
                              : " reached maximum",
              model.omega.size(), error, tol, memory, memory_size);
-  if (!converged)
+  if (!converged && !exhausted)
   {
     Mpi::Warning("The rational environment model did not converge: its sampling stopped at "
                  "{:d} frequencies{}, with an error of {:.3e} at the last for "
@@ -534,6 +554,10 @@ void DrivenSubstructuredSweep::SampleEnvironment()
       break;
     }
     errors.push_back(sample(at));
+    if (root)
+    {
+      accuracy.Add(at, errors.back());
+    }
     Mpi::Print(" Passivity sample: ω = {:.6e} GHz (least eigenvalue of Im S_E / ‖S_E‖ "
                "{:.3e} below its samples'), error = {:.3e}\n",
                at * unit_GHz, passivity, errors.back());
@@ -552,6 +576,24 @@ void DrivenSubstructuredSweep::SampleEnvironment()
     Mpi::Print(" Passive between the samples: least eigenvalue of Im S_E / ‖S_E‖ above "
                "the samples' less {:.3e}\n",
                tol);
+  }
+  // The regions where the samples limit the model, which its sampling sampled no more.
+  model.limited = root ? accuracy.Limited() : std::vector<double>{};
+  int num_limited = static_cast<int>(model.limited.size());
+  Mpi::Broadcast(1, &num_limited, 0, comm);
+  model.limited.resize(num_limited);
+  Mpi::Broadcast(num_limited, model.limited.data(), 0, comm);
+  if (num_limited > 0)
+  {
+    Mpi::Warning(
+        "The samples of the rational environment model are not accurate to "
+        "\"AdaptiveTol\" {:.3e} in {:d} regions of the band, where its sampling took "
+        "them again and again without its error falling: {} GHz (the least error of "
+        "their samples). The results there are as accurate as those samples: "
+        "condensing the environment exactly "
+        "(config[\"Solver\"][\"Substructuring\"][\"CompressionTol\"] 0) makes them "
+        "more so!\n",
+        tol, num_limited / 3, LimitedRegions(model.limited, unit_GHz));
   }
   utils::PrettyPrint(model.omega, unit_GHz, " Sampled frequencies (GHz):");
   utils::PrettyPrint(errors, 1.0, " Sample errors:");

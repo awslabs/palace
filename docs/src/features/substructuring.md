@@ -324,17 +324,24 @@ all excitations, and can need more samples than the driven `"AdaptiveMaxSamples"
 excitation's sweep of the region: as many as its resonances in the band, with the interface held,
 take, each a condensation of the environment. A model whose sampling stops short of `"AdaptiveTol"`
 gives results which are unreliable between its samples, with a warning: raise its
-`"AdaptiveMaxSamples"`, run on more nodes, or narrow the band. The model's passivity is then checked
-between the samples (the imaginary part of the condensed environment operator, the power the
-environment absorbs, is positive semidefinite), and a violation beyond `"AdaptiveTol"` adds a sample
-there. The adaptive fast frequency sweep then reduces the region against the model, as it reduces a
-whole device, by Galerkin projection onto its fields at greedily chosen frequencies, which gives
-every frequency of the sweep with the outputs of an online sweep. Saved, such a model serves online
-sweeps at any frequency between its lowest and highest samples, reduced the same way with a nonzero
-`"AdaptiveTol"`, or solved frequency by frequency. An online sweep warns when the sampling of the
-model did not converge (it stopped at its `"AdaptiveMaxSamples"`, for the memory of the nodes, or
-because the offline run stopped before it ended), and when the model is not passive between its
-samples.
+`"AdaptiveMaxSamples"`, run on more nodes, or narrow the band. Near a resonance of the environment
+with the interface held, the condensation's errors (the compression's, of `"CompressionTol"`, most)
+grow, so that its samples there can miss `"AdaptiveTol"` however many are taken: three samples
+within a thousandth of the band of each other, all above it, mark such a region, which the sampling
+then leaves, wider if it meets it again. The regions and the least error of their samples are
+reported, offline and by an online sweep with the model, as where the results are only as accurate
+as those samples; condensing the environment exactly (`"CompressionTol"` 0) makes them more
+accurate. The model's passivity is then checked between the samples (the imaginary part of the
+condensed environment operator, the power the environment absorbs, is positive semidefinite), and a
+violation beyond `"AdaptiveTol"` adds a sample there. The adaptive fast frequency sweep then reduces
+the region against the model, as it reduces a whole device, by Galerkin projection onto its fields
+at greedily chosen frequencies, which gives every frequency of the sweep with the outputs of an
+online sweep. Saved, such a model serves online sweeps at any frequency between its lowest and
+highest samples, reduced the same way with a nonzero `"AdaptiveTol"`, or solved frequency by
+frequency. An online sweep warns when the sampling of the model did not converge (it stopped at its
+`"AdaptiveMaxSamples"`, for the memory of the nodes, or because the offline run stopped before it
+ended), where its samples are not accurate to its tolerance, and when the model is not passive
+between its samples.
 
 A saved model, and an adaptive sweep, need the lumped ports and the other sources (surface
 currents, current dipoles) away from the interface: the excitation of a source on it, and the
