@@ -191,13 +191,12 @@ jobs:
         run: |
           spack -e . install --only-concrete --no-check-signature --fail-fast --show-log-on-error --include-build-deps --only dependencies
 
-        # Explicitly not using cache to get latest develop
+        # The hash of Palace does not depend on its source, so a Palace from a buildcache
+        # could be of another commit.
       - name: Build Palace
         if: needs.filter.outputs.should_build == 'true'
         run: |
           spack -e . install --only-concrete --show-log-on-error --only package --keep-stage --no-cache
-        # If you want to use the branch-local source instead (should we always do this?)
-        # spack -e . develop --path=$(pwd) palace@git."${{ github.head_ref || github.ref_name }}"=develop
 
       - uses: julia-actions/setup-julia@da908477b5db94c10ffce8cfea9f2b3b9d5db687 # v3.0.3
         id: setup-julia

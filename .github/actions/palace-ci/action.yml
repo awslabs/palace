@@ -54,7 +54,7 @@ runs:
         # input default); the lookahead workflow overrides this with `develop`.
         spack-version: ${{ inputs.spack-version }}
         spack-packages-commit: ${{ inputs.spack-packages-commit }}
-        # LLVM 19 because it is the latest supported by CUDA 12.9
+        # The Clang of LLVM 19 is in the range that the recipe requires for +enzyme.
         llvm-version: ${{ inputs.toolchain == 'llvm' && '19' || 'dont-install' }}
         setup-intel: ${{ inputs.toolchain == 'intel-oneapi' && 'true' || 'false' }}
 
