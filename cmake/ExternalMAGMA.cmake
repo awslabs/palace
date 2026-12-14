@@ -44,7 +44,7 @@ if(PALACE_WITH_CUDA)
     list(APPEND MAGMA_OPTIONS
       "-DGPU_TARGET=${MAGMA_CUDA_ARCH}"
     )
-    palace_append_cuda_architectures(MAGMA_OPTIONS)
+    palace_append_architectures(MAGMA_OPTIONS CUDA)
     set(MAKE_GENERATE_INC "${MAKE_GENERATE_INC}GPU_TARGET = ${MAGMA_CUDA_ARCH}\\n")
   endif()
 endif()
@@ -63,8 +63,8 @@ if(PALACE_WITH_HIP)
     string(REPLACE ";" " " MAGMA_HIP_ARCH "${MAGMA_HIP_ARCH}")
     list(APPEND MAGMA_OPTIONS
       "-DGPU_TARGET=${MAGMA_HIP_ARCH}"
-      "-DCMAKE_HIP_ARCHITECTURES=${CMAKE_HIP_ARCHITECTURES}"
     )
+    palace_append_architectures(MAGMA_OPTIONS HIP)
     set(MAKE_GENERATE_INC "${MAKE_GENERATE_INC}GPU_TARGET = ${MAGMA_HIP_ARCH}\\n")
   endif()
 endif()
