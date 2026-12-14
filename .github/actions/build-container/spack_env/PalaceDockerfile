@@ -11,18 +11,8 @@ COPY spack_repo /opt/palace/spack_repo
 # Patch Spack itself, for example with the backport of spack/spack#53111, without
 # which `spack install --only dependencies` skips the gcc of the `compilers`
 # group of spack.yaml (awslabs/palace#731).
-RUN cd "$(spack location --spack-root)" && \
-    for patch in /opt/palace/spack_repo/patches/spack/*.diff; do \
-      if git apply --check "$patch" 2>/dev/null; then \
-        echo "Applying patch: $patch"; \
-        git apply "$patch"; \
-      elif git apply --reverse --check "$patch" 2>/dev/null; then \
-        echo "Patch already applied: $patch"; \
-      else \
-        echo "Patch does not apply cleanly: $patch" >&2; \
-        exit 1; \
-      fi; \
-    done
+RUN /opt/palace/spack_repo/patches/apply.sh "$(spack location --spack-root)" \
+      /opt/palace/spack_repo/patches/spack
 
 # Add neoverse_v3 (Graviton5) to Spack v1.2's vendored archspec; see the
 # "Extend archspec" step in the build-container action.
@@ -35,20 +25,8 @@ RUN mkdir -p /opt/spack-environment && \
     # Add it to spack
     spack repo add /opt/palace/spack_repo/local && \
     # Apply patches to builtin repo
-    cd $(cd $(spack location --repo builtin) && git rev-parse --show-toplevel) && \
-    for patch in /opt/palace/spack_repo/patches/*.diff; do \
-      if [ -f "$patch" ]; then \
-        if git apply --check "$patch" 2>/dev/null; then \
-          echo "Applying patch: $patch"; \
-          git apply "$patch"; \
-        elif git apply --reverse --check "$patch" 2>/dev/null; then \
-          echo "Patch already applied: $patch"; \
-        else \
-          echo "Patch does not apply cleanly: $patch" >&2; \
-          exit 1; \
-        fi; \
-      fi; \
-    done
+    /opt/palace/spack_repo/patches/apply.sh "$(spack location --repo builtin)" \
+      /opt/palace/spack_repo/patches
 
 # Select the CPU or CUDA root spec only after the shared package repository and
 # patch layers have been prepared.

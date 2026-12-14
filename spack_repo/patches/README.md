@@ -22,3 +22,10 @@ file, e.g., `pr2580.diff`.
 
 Patches of Spack itself are in `spack/`, and are applied to the Spack of the
 container build (`.github/actions/build-container/spack_env/PalaceDockerfile`).
+
+CI applies the patches with `apply.sh`. It skips a patch that is already
+applied, and fails on a patch that does not apply:
+
+```bash
+spack_repo/patches/apply.sh "$(spack location --repo builtin)" spack_repo/patches
+```

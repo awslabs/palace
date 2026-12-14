@@ -95,20 +95,7 @@ jobs:
       - name: Patch Spack package.pys for known problems
         if: needs.filter.outputs.should_build == 'true'
         shell: bash
-        run: |
-          PALACE_DIR=$PWD
-          cd $(spack location --repo builtin)
-          for patch in "$PALACE_DIR"/spack_repo/patches/*.diff; do
-            if [ -f "$patch" ]; then
-              if ! git apply --check "$patch" 2>/dev/null; then
-                echo "Cannot apply $patch (PR may have already been merged)"
-                echo "Please remove $patch from the Palace repo if the PR was merged"
-              else
-                echo "Applying patch: $patch"
-                git apply "$patch"
-              fi
-            fi
-          done
+        run: spack_repo/patches/apply.sh "$(spack location --repo builtin)" spack_repo/patches
   
       - name: Setup Environment
         if: needs.filter.outputs.should_build == 'true'
