@@ -29,7 +29,6 @@ concurrency:
 env:
   # The palace-1.2 buildcache (see Setup Environment) holds the packages of this Spack version.
   SPACK_VERSION: releases/v1.2
-  SPACK_PACKAGES_COMMIT: 168a3ca1eeebad33ffdf9cbd3d6eccffc10c411e
   GITHUB_USER: ${{ github.actor }}
   GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
@@ -79,6 +78,13 @@ jobs:
         with:
           ref: ${{ inputs.deploy_tag || github.ref }}
 
+      - name: Read the spack-packages commit
+        id: spack-packages
+        if: needs.filter.outputs.should_build == 'true'
+        run: |
+          commit=$(cat spack_repo/spack-packages-commit)
+          echo "commit=$commit" >> "$GITHUB_OUTPUT"
+
       - name: Setup Spack
         if: needs.filter.outputs.should_build == 'true'
         uses: spack/setup-spack@16b756799ede8b28951287f89bcd3fdb32ec1ca3 # v3.0.0
@@ -87,7 +93,7 @@ jobs:
           # runners) instead of the moving `develop` branch. spack@1.2 pairs
           # with the same pinned spack-packages revision as self-hosted CI.
           spack_ref: ${{ env.SPACK_VERSION }}
-          packages_ref: ${{ env.SPACK_PACKAGES_COMMIT }}
+          packages_ref: ${{ steps.spack-packages.outputs.commit }}
           buildcache: true
           color: true
 

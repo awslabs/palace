@@ -96,7 +96,7 @@ jobs:
           run-regression-tests: 'true'
           spack-version: 'develop'
           # Keep this job on the moving spack-packages tip as well.
-          spack-packages-commit: ''
+          pin-spack-packages: 'false'
 
   # Refresh the palace-develop buildcache index after its sole cache-producing
   # job. Runs even if a later test in that job failed, so the index includes

@@ -22,7 +22,6 @@ concurrency:
   cancel-in-progress: true
 
 env:
-  SPACK_PACKAGES_COMMIT: 168a3ca1eeebad33ffdf9cbd3d6eccffc10c411e
   GITHUB_USER: ${{ github.actor }}
   GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
@@ -67,11 +66,17 @@ jobs:
         with:
           submodules: 'recursive'
 
+      - name: Read the spack-packages commit
+        id: spack-packages
+        run: |
+          commit=$(cat spack_repo/spack-packages-commit)
+          echo "commit=$commit" >> "$GITHUB_OUTPUT"
+
       - name: Setup Spack
         uses: spack/setup-spack@16b756799ede8b28951287f89bcd3fdb32ec1ca3 # v3.0.0
         with:
           spack_ref: releases/v1.2
-          packages_ref: ${{ env.SPACK_PACKAGES_COMMIT }}
+          packages_ref: ${{ steps.spack-packages.outputs.commit }}
           buildcache: true
           color: true
 

@@ -8,10 +8,10 @@ inputs:
     description: 'Spack git ref to use (e.g. develop, releases/v1.2)'
     required: false
     default: 'releases/v1.2'
-  spack-packages-commit:
-    description: 'spack-packages commit used by the builtin Spack repository'
+  pin-spack-packages:
+    description: 'Use the spack-packages commit in spack_repo/spack-packages-commit, not the default of the Spack version'
     required: false
-    default: '168a3ca1eeebad33ffdf9cbd3d6eccffc10c411e'
+    default: 'true'
   llvm-version:
     description: 'Version of LLVM to use (only major version supported, e.g. "19")'
     required: false
@@ -146,11 +146,10 @@ runs:
         echo "SPACK_COLOR=always" >> "$GITHUB_ENV"
 
     - name: Pin Spack packages
-      if: inputs.spack-packages-commit != ''
+      if: inputs.pin-spack-packages == 'true'
       shell: bash
-      env:
-        SPACK_PACKAGES_COMMIT: ${{ inputs.spack-packages-commit }}
       run: |
+        SPACK_PACKAGES_COMMIT=$(cat spack_repo/spack-packages-commit)
         spack repo update --commit "$SPACK_PACKAGES_COMMIT" builtin
         test "$(git -C "$(spack location --repo builtin)" rev-parse HEAD)" = \
           "$SPACK_PACKAGES_COMMIT"
