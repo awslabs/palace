@@ -21,7 +21,6 @@ set(PETSC_OPTIONS
   "--with-precision=double"
   "--with-clanguage=c"
   "--with-x=0"
-  # "--with-petsc4py=1"
 )
 if(CMAKE_BUILD_TYPE MATCHES "Debug|debug|DEBUG")
   list(APPEND PETSC_OPTIONS "--with-debugging=1")
@@ -128,9 +127,7 @@ ExternalProject_Add(petsc
   BUILD_IN_SOURCE     TRUE
   UPDATE_COMMAND      ""
   CONFIGURE_COMMAND   ./configure ${PETSC_OPTIONS}
-  # TEST_COMMAND        ${CMAKE_MAKE_PROGRAM} check  # Use auto-detected PETSC_DIR/PETSC_ARCH
   TEST_COMMAND        ""
-  TEST_BEFORE_INSTALL TRUE
 )
 
 # Configure SLEPc eigenvalue solver (most options come from PETSc)
@@ -138,7 +135,6 @@ set(SLEPC_OPTIONS
   "--prefix=${CMAKE_INSTALL_PREFIX}"
   "--with-feast=0"
   "--with-arpack=0"
-  # "--with-slepc4py=1
 )
 
 string(REPLACE ";" "; " SLEPC_OPTIONS_PRINT "${SLEPC_OPTIONS}")
@@ -158,7 +154,5 @@ ExternalProject_Add(slepc
   CONFIGURE_COMMAND   SLEPC_DIR=<SOURCE_DIR> PETSC_DIR=${CMAKE_INSTALL_PREFIX} PETSC_ARCH= ./configure ${SLEPC_OPTIONS}
   BUILD_COMMAND       SLEPC_DIR=<SOURCE_DIR> PETSC_DIR=${CMAKE_INSTALL_PREFIX} PETSC_ARCH= ${PALACE_MAKE_COMMAND}
   INSTALL_COMMAND     SLEPC_DIR=<SOURCE_DIR> PETSC_DIR=${CMAKE_INSTALL_PREFIX} PETSC_ARCH= ${PALACE_MAKE_COMMAND} install
-  # TEST_COMMAND        SLEPC_DIR=<SOURCE_DIR> PETSC_DIR=${CMAKE_INSTALL_PREFIX} PETSC_ARCH= ${CMAKE_MAKE_PROGRAM} check
   TEST_COMMAND        ""
-  TEST_BEFORE_INSTALL TRUE
 )

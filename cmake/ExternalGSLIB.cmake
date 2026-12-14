@@ -43,31 +43,6 @@ if(NOT CMAKE_C_COMPILER STREQUAL MPI_C_COMPILER)
   set(GSLIB_LDFLAGS "${GSLIB_LDFLAGS} ${GSLIB_MPI_LIBRARIES}")
 endif()
 
-# Don't build GSLIB with external BLAS (default option)
-list(APPEND GSLIB_OPTIONS
-  "BLAS=0"
-)
-
-# # Configure BLAS dependency
-# if(NOT "${BLAS_LAPACK_LIBRARIES}" STREQUAL "")
-#   string(REPLACE "$<SEMICOLON>" " " GSLIB_BLAS_LAPACK_LIBRARIES "${BLAS_LAPACK_LIBRARIES}")
-#   set(GSLIB_LDFLAGS "${GSLIB_LDFLAGS} ${GSLIB_BLAS_LAPACK_LIBRARIES}")
-#   if(BLA_VENDOR MATCHES "Intel")
-#     list(APPEND GSLIB_OPTIONS
-#       "BLAS=1"
-#       "MKL=1"
-#     )
-#   else()
-#     list(APPEND GSLIB_OPTIONS
-#       "BLAS=1"
-#     )
-#   endif()
-# else()
-#   list(APPEND GSLIB_OPTIONS
-#     "BLAS=0"
-#   )
-# endif()
-
 list(APPEND GSLIB_OPTIONS
   "CFLAGS=${GSLIB_CFLAGS}"
   "LDFLAGS=${GSLIB_LDFLAGS}"
