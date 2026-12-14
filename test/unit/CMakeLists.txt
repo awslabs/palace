@@ -280,7 +280,7 @@ catch_discover_tests(unit-tests
     ENVIRONMENT "${PALACE_TESTS_OMP_ENV};$<${SHOULD_SET_LLVM_PROFILE_FILE}:LLVM_PROFILE_FILE=${CMAKE_BINARY_DIR}/coverage/serial/coverage-%p.profraw>"
 )
 
-# MPI tests  
+# MPI tests
 catch_discover_tests(unit-tests
   TEST_PREFIX "mpi-"
   TEST_SPEC "[Parallel]~[Regression]~[Long]"
