@@ -107,7 +107,6 @@ jobs:
           # binaries carry platform=darwin + the microarch in their DAG hash, so
           # they never collide with the Linux OCI tags in the same cache.
           PALACE_BUILD_CACHE_NAME="palace-1.2"
-          echo "PALACE_BUILD_CACHE_NAME=${PALACE_BUILD_CACHE_NAME}" >> "${GITHUB_ENV}"
           echo "GHCR buildcache package: ghcr.io/awslabs/${PALACE_BUILD_CACHE_NAME}"
 
           # CI-specific settings stay out of the developer environment.

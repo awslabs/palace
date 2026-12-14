@@ -74,10 +74,7 @@ runs:
         CACHE_SUFFIX="${CACHE_SUFFIX#v}"
         CACHE_SUFFIX="$(printf '%s' "${CACHE_SUFFIX}" | tr '[:upper:]/' '[:lower:]-' | tr -c 'a-z0-9._-' '-')"
         PALACE_BUILD_CACHE_NAME="palace-${CACHE_SUFFIX}"
-        echo "PALACE_BUILD_CACHE_NAME=${PALACE_BUILD_CACHE_NAME}" >> "${GITHUB_ENV}"
-        echo "PALACE_BUILD_CACHE_WRITE=true" >> "${GITHUB_ENV}"
         echo "GHCR buildcache package: ghcr.io/awslabs/${PALACE_BUILD_CACHE_NAME}"
-        echo "GHCR buildcache access: read/write"
 
         if [[ "${{ inputs.variant }}" == *"+cuda"* ]]; then
           CUDA_ARCH=$(nvidia-smi --query-gpu=compute_cap --format=csv,noheader | head -1 | tr -d '.')
@@ -359,9 +356,7 @@ runs:
           fi
           sleep $((120 * attempt))
         done
-        if [[ "${PALACE_BUILD_CACHE_WRITE:-false}" == "true" ]]; then
-          spack -e compilers buildcache push --allow-missing --with-build-dependencies --unsigned local-buildcache || true
-        fi
+        spack -e compilers buildcache push --allow-missing --with-build-dependencies --unsigned local-buildcache || true
         end_timer "Build Compilers"
 
     - name: Concretize
@@ -392,11 +387,7 @@ runs:
         # non-redistributable specs (the autopush hook does not, so it is not
         # used); skip --update-index since installs probe OCI tags directly.
         bank_progress() {
-          if [[ "${PALACE_BUILD_CACHE_WRITE:-false}" == "true" ]]; then
-            spack -e . buildcache push --allow-missing --with-build-dependencies --only dependencies --unsigned local-buildcache || true
-          else
-            echo "Skipping buildcache publish from non-canonical Spack version."
-          fi
+          spack -e . buildcache push --allow-missing --with-build-dependencies --only dependencies --unsigned local-buildcache || true
         }
         # No --fail-fast: build (and bank) everything possible; retry to ride
         # out transient source-fetch failures.
@@ -521,11 +512,7 @@ runs:
         # container build). Do not force-overwrite existing spec tags: OCI
         # installs probe tags directly, and replacing a tag from another build
         # can invalidate consumers even when the Spack DAG hash is unchanged.
-        if [[ "${PALACE_BUILD_CACHE_WRITE:-false}" == "true" ]]; then
-          spack -e . buildcache push --allow-missing --with-build-dependencies --only dependencies --unsigned local-buildcache || true
-        else
-          echo "Skipping buildcache publish from non-canonical Spack version."
-        fi
+        spack -e . buildcache push --allow-missing --with-build-dependencies --only dependencies --unsigned local-buildcache || true
         end_timer "Push to GHCR cache"
 
     - name: Run Regression Tests
