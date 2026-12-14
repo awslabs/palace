@@ -92,14 +92,6 @@ runs:
         echo 'APT::Periodic::Update-Package-Lists "0";' | sudo tee /etc/apt/apt.conf.d/20auto-upgrades
         echo 'APT::Periodic::Unattended-Upgrade "0";' | sudo tee -a /etc/apt/apt.conf.d/20auto-upgrades
 
-    - name: Setup gh
-      shell: bash
-      run: |
-        source /tmp/timing_functions.sh
-        start_timer
-        sudo apt-get install -y gh
-        end_timer "Setup gh"
-
     - name: Setup Intel OneAPI
       if: inputs.setup-intel == 'true'
       shell: bash
