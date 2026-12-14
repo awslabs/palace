@@ -12,8 +12,7 @@ set(UMPIRE_OPTIONS ${PALACE_SUPERBUILD_DEFAULT_ARGS})
 list(APPEND UMPIRE_OPTIONS
   "-DCMAKE_CXX_COMPILER=${CMAKE_CXX_COMPILER}"
   "-DCMAKE_CXX_FLAGS=${CMAKE_CXX_FLAGS}"
-  "-DENABLE_C=ON"
-  "-DENABLE_FORTRAN=ON"
+  "-DUMPIRE_ENABLE_C=ON"  # hypre uses the C interface
   # Use the fmt of the superbuild, otherwise Umpire installs its own copy of fmt over it
   "-Dfmt_DIR=${CMAKE_INSTALL_PREFIX}"
 )
