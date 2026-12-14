@@ -5,11 +5,6 @@
 # Helper functions to import and test PETSc and SLEPc targets using pkg-config
 #
 
-if(__pkg_config_helpers)
-  return()
-endif()
-set(__pkg_config_helpers YES)
-
 function(set_if_empty _variable _arg)
   if("${${_variable}}" STREQUAL "")
     set(${_variable} ${_arg} PARENT_SCOPE)
