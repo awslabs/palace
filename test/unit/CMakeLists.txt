@@ -226,9 +226,6 @@ install(
     PATTERN "*/postpro/*" EXCLUDE     # Skip palace.json files
 )
 
-# Enable CTest for coverage support
-include(CTest)
-
 # Discover and register tests with CTest using Catch2's built-in function
 include(Catch)
 
