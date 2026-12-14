@@ -110,11 +110,10 @@ elseif(PALACE_WITH_HIP)
     "ROCm installation directory, typically /opt/rocm"
   )
   message(STATUS "Found HIP: ${ROCM_DIR}")
-  if(NOT DEFINED CMAKE_HIP_ARCHITECTURES)
-    message(STATUS "Setting CMAKE_HIP_ARCHITECTURES to 'gfx900' as none were specified")
-    set(CMAKE_HIP_ARCHITECTURES "gfx900" CACHE STRING
-      "Specifies the list of AMD GPU architectures to generate device code for"
-    )
+  # enable_language(HIP) sets a default CMAKE_HIP_ARCHITECTURES only on the first configure
+  if("${CMAKE_HIP_ARCHITECTURES}" STREQUAL "")
+    message(FATAL_ERROR "Set CMAKE_HIP_ARCHITECTURES to the GPU architectures to build for "
+      "(for example gfx90a)")
   endif()
 endif()
 
