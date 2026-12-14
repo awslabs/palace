@@ -176,11 +176,6 @@ if(MFEM_USE_CUDA OR MFEM_USE_HIP)
   )
 endif()
 
-# Resolve linker error with CUDA and static linkage
-if(MFEM_USE_CUDA)
-  set_target_properties(unit-tests PROPERTIES CUDA_RESOLVE_DEVICE_SYMBOLS ON)
-endif()
-
 # Add JIT source file path definition for libCEED
 set_property(
   SOURCE ${CMAKE_CURRENT_SOURCE_DIR}/main.cpp
@@ -206,8 +201,7 @@ target_compile_definitions(
   unit-tests
   PRIVATE "PALACE_TEST_DATA_DIR=\"${CMAKE_INSTALL_PREFIX}/share/palace/test/data\""
           "PALACE_MFEM_DATA_DIR=\"${MFEM_DATA_DIR}\""
-  PRIVATE $<TARGET_PROPERTY:${LIB_TARGET_NAME},COMPILE_DEFINITIONS>
-          $<$<AND:$<BOOL:${PALACE_BUILD_WITH_COVERAGE}>,$<OR:$<CXX_COMPILER_ID:Clang>,$<CXX_COMPILER_ID:AppleClang>,$<CXX_COMPILER_ID:IntelLLVM>>>:PALACE_WITH_COVERAGE="LLVM">
+          $<$<AND:$<BOOL:${PALACE_BUILD_WITH_COVERAGE}>,$<CXX_COMPILER_ID:AppleClang,Clang,IntelLLVM>>:PALACE_WITH_COVERAGE="LLVM">
           $<$<AND:$<BOOL:${PALACE_BUILD_WITH_COVERAGE}>,$<CXX_COMPILER_ID:GNU>>:PALACE_WITH_COVERAGE="GCC">
 )
 
@@ -259,7 +253,7 @@ include(CTest)
 include(Catch)
 
 # Common coverage environment variable setup
-set(SHOULD_SET_LLVM_PROFILE_FILE "$<AND:$<BOOL:${PALACE_BUILD_WITH_COVERAGE}>,$<OR:$<CXX_COMPILER_ID:Clang>,$<CXX_COMPILER_ID:AppleClang>,$<CXX_COMPILER_ID:IntelLLVM>>>")
+set(SHOULD_SET_LLVM_PROFILE_FILE "$<AND:$<BOOL:${PALACE_BUILD_WITH_COVERAGE}>,$<CXX_COMPILER_ID:AppleClang,Clang,IntelLLVM>>")
 
 # Test parallelism is a build-time contract so CTest accounts for every CPU a
 # test process occupies: <ranks> MPI ranks x PALACE_TESTS_OMP_THREADS OpenMP
