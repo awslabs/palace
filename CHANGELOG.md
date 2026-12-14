@@ -355,6 +355,8 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
   - Fixed the build of the unit tests of CUDA builds when a pkg-config file has a library
     path in `Libs.private`, as the libCEED of the superbuild does.
     [PR 1113](https://github.com/awslabs/palace/pull/1113).
+  - Fixed the Git version in `palace --version` and in `GitTag` of `palace.json`, which was
+    `UNKNOWN` for builds from a Git worktree or submodule.
 
 ## [0.20.0] - 2026-11-23
 

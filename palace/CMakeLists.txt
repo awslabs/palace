@@ -361,25 +361,43 @@ set_property(
 # Generate embedded schema header from JSON schema files
 include(${CMAKE_SOURCE_DIR}/../cmake/EmbedSchema.cmake)
 
-# Add Git revision information (forces reconfigure when Git status changes). Builds without
-# usable Git metadata (e.g. Spack) can supply it via PALACE_GIT_COMMIT_ID, as a CMake variable
-# or, failing that, an environment variable.
+# Add Git revision information. Builds without usable Git metadata (e.g. Spack) can supply
+# it via PALACE_GIT_COMMIT_ID, as a CMake variable or, failing that, an environment variable.
+# Each commit or checkout appends to the reflog of HEAD, which reconfigures the build.
 set(PALACE_GIT_COMMIT_ID "" CACHE STRING "Version string to embed instead of git describe")
 if(PALACE_GIT_COMMIT_ID)
   set(GIT_COMMIT_ID "${PALACE_GIT_COMMIT_ID}")
 elseif(NOT "$ENV{PALACE_GIT_COMMIT_ID}" STREQUAL "")
   set(GIT_COMMIT_ID "$ENV{PALACE_GIT_COMMIT_ID}")
 else()
-  include(GetGitDescription)
-  git_describe(GIT_COMMIT_ID)
+  set(GIT_COMMIT_ID "UNKNOWN")
+  find_package(Git QUIET)
+  if(GIT_FOUND)
+    execute_process(
+      COMMAND ${GIT_EXECUTABLE} describe --tags --always --dirty
+      WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}
+      OUTPUT_VARIABLE _git_describe OUTPUT_STRIP_TRAILING_WHITESPACE
+      RESULT_VARIABLE _result ERROR_QUIET
+    )
+    if(_result EQUAL 0)
+      set(GIT_COMMIT_ID "${_git_describe}")
+      execute_process(
+        COMMAND ${GIT_EXECUTABLE} rev-parse --git-path logs/HEAD
+        WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}
+        OUTPUT_VARIABLE _git_head_log OUTPUT_STRIP_TRAILING_WHITESPACE
+      )
+      cmake_path(ABSOLUTE_PATH _git_head_log BASE_DIRECTORY ${CMAKE_SOURCE_DIR} NORMALIZE)
+      if(EXISTS "${_git_head_log}")
+        set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${_git_head_log})
+      endif()
+    endif()
+  endif()
 endif()
 message(STATUS "Git string: ${GIT_COMMIT_ID}")
-if(NOT GIT_COMMIT_ID MATCHES "NOTFOUND")
-  set_property(
-    SOURCE ${CMAKE_SOURCE_DIR}/main.cpp
-    APPEND PROPERTY COMPILE_DEFINITIONS "PALACE_GIT_COMMIT;PALACE_GIT_COMMIT_ID=\"${GIT_COMMIT_ID}\""
-  )
-endif()
+set_property(
+  SOURCE ${CMAKE_SOURCE_DIR}/main.cpp
+  APPEND PROPERTY COMPILE_DEFINITIONS "PALACE_GIT_COMMIT_ID=\"${GIT_COMMIT_ID}\""
+)
 
 # Identifier of the producing build (e.g. the Spack DAG hash), printed by --version
 set(PALACE_BUILD_ID "" CACHE STRING "Build identifier to embed (e.g. Spack DAG hash)")
