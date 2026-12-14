@@ -32,9 +32,6 @@ endif()
 
 # User might specify the MPI compiler wrappers directly, otherwise we need to supply MPI
 # as found from the CMake module
-if(NOT MPI_FOUND)
-  message(FATAL_ERROR "MPI is not found when trying to build GSLIB")
-endif()
 if(NOT CMAKE_C_COMPILER STREQUAL MPI_C_COMPILER)
   foreach(INCLUDE_DIR IN LISTS MPI_C_INCLUDE_DIRS)
     set(GSLIB_CFLAGS "${GSLIB_CFLAGS} -I${INCLUDE_DIR}")
