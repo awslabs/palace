@@ -27,46 +27,27 @@ list(APPEND MAGMA_OPTIONS
   "-DLAPACK_LIBRARIES=${BLAS_LAPACK_LIBRARIES}"
 )
 
-# Configure GPU support
+# Configure GPU support (make generate reads the architectures from make.inc)
 if(PALACE_WITH_CUDA)
   list(APPEND MAGMA_OPTIONS
     "-DMAGMA_ENABLE_CUDA=ON"
     "-DCMAKE_CUDA_COMPILER=${CMAKE_CUDA_COMPILER}"
     "-DCMAKE_CUDA_FLAGS=${CMAKE_CUDA_FLAGS}"
   )
-  set(MAKE_GENERATE_INC "BACKEND = cuda\\n")
-  if(NOT "${CMAKE_CUDA_ARCHITECTURES}" STREQUAL "")
-    set(MAGMA_CUDA_ARCH)
-    foreach(ARCH IN LISTS CMAKE_CUDA_ARCHITECTURES)
-      list(APPEND MAGMA_CUDA_ARCH sm_${ARCH})
-    endforeach()
-    string(REPLACE ";" " " MAGMA_CUDA_ARCH "${MAGMA_CUDA_ARCH}")
-    list(APPEND MAGMA_OPTIONS
-      "-DGPU_TARGET=${MAGMA_CUDA_ARCH}"
-    )
-    palace_append_architectures(MAGMA_OPTIONS CUDA)
-    set(MAKE_GENERATE_INC "${MAKE_GENERATE_INC}GPU_TARGET = ${MAGMA_CUDA_ARCH}\\n")
-  endif()
+  # No GPU_TARGET, which overrides CMAKE_CUDA_ARCHITECTURES and drops -real/-virtual
+  palace_append_architectures(MAGMA_OPTIONS CUDA)
+  palace_cuda_sm_targets(MAGMA_GPU_TARGET "${CMAKE_CUDA_ARCHITECTURES}")
+  set(MAKE_GENERATE_INC "BACKEND = cuda\\nGPU_TARGET = ${MAGMA_GPU_TARGET}\\n")
 endif()
 if(PALACE_WITH_HIP)
+  list(JOIN CMAKE_HIP_ARCHITECTURES " " MAGMA_GPU_TARGET)
   list(APPEND MAGMA_OPTIONS
     "-DMAGMA_ENABLE_HIP=ON"
     "-DCMAKE_HIP_COMPILER=${CMAKE_HIP_COMPILER}"
-    "-DCUDA_HIP_FLAGS=${CMAKE_HIP_FLAGS}"
+    "-DGPU_TARGET=${MAGMA_GPU_TARGET}"
   )
-  set(MAKE_GENERATE_INC "BACKEND = hip\\n")
-  if(NOT "${CMAKE_HIP_ARCHITECTURES}" STREQUAL "")
-    set(MAGMA_HIP_ARCH)
-    foreach(ARCH IN LISTS CMAKE_HIP_ARCHITECTURES)
-      list(APPEND MAGMA_HIP_ARCH sm_${ARCH})
-    endforeach()
-    string(REPLACE ";" " " MAGMA_HIP_ARCH "${MAGMA_HIP_ARCH}")
-    list(APPEND MAGMA_OPTIONS
-      "-DGPU_TARGET=${MAGMA_HIP_ARCH}"
-    )
-    palace_append_architectures(MAGMA_OPTIONS HIP)
-    set(MAKE_GENERATE_INC "${MAKE_GENERATE_INC}GPU_TARGET = ${MAGMA_HIP_ARCH}\\n")
-  endif()
+  palace_append_architectures(MAGMA_OPTIONS HIP)
+  set(MAKE_GENERATE_INC "BACKEND = hip\\nGPU_TARGET = ${MAGMA_GPU_TARGET}\\n")
 endif()
 set(MAKE_GENERATE_INC "${MAKE_GENERATE_INC}FORT = true\\n")
 file(WRITE ${CMAKE_BINARY_DIR}/extern/magma-cmake/make.inc.cmake
