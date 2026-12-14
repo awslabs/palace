@@ -71,9 +71,7 @@ if(PALACE_WITH_CUDA AND PALACE_WITH_HIP)
   message(FATAL_ERROR "PALACE_WITH_CUDA is not compatible with PALACE_WITH_HIP")
 endif()
 if(PALACE_WITH_CUDA)
-  # Note: The new behavior of CMake policy CMP0104 will initialize CMAKE_CUDA_ARCHITECTURES
-  # to an (old) compatible value even when not set by the user.
-  if(NOT DEFINED CMAKE_CUDA_ARCHITECTURES OR CMAKE_CUDA_ARCHITECTURES STREQUAL "52")
+  if(NOT DEFINED CMAKE_CUDA_ARCHITECTURES)
     find_program(NVIDIA_SMI_CMD nvidia-smi)
     if(NVIDIA_SMI_CMD)
       execute_process(COMMAND ${NVIDIA_SMI_CMD} --query-gpu=compute_cap --format=csv,noheader
@@ -108,7 +106,7 @@ elseif(PALACE_WITH_HIP)
   get_filename_component(HIPCC_DIR ${CMAKE_HIP_COMPILER} DIRECTORY)
   get_filename_component(BIN_HIPCC_DIR ${HIPCC_DIR} DIRECTORY)
   set(ROCM_DIR "${BIN_HIPCC_DIR}" CACHE STRING
-    "CUDA installation directory, typically /opt/rocm"
+    "ROCm installation directory, typically /opt/rocm"
   )
   message(STATUS "Found HIP: ${ROCM_DIR}")
   if(NOT DEFINED CMAKE_HIP_ARCHITECTURES)
@@ -171,8 +169,7 @@ foreach(LANG C CXX Fortran)
   endif()
 endforeach()
 
-# Intel classic compilers no longer supported (prior to CMake 3.20, the new compilers are
-# detected as Clang instead of IntelLLVM)
+# Intel classic compilers are not supported
 if(CMAKE_C_COMPILER_ID STREQUAL "Intel" OR CMAKE_CXX_COMPILER_ID STREQUAL "Intel")
   message(WARNING "The Intel classic compilers (icc/icpc) are no longer supported and \
 have been replaced by the newer Clang-based icx/icpx from Intel oneAPI")
