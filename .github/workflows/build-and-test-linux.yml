@@ -103,7 +103,6 @@ jobs:
           with-coverage: true
 
     # Flaky arm builds with ubuntu 24 means we pin to ubuntu 22
-    # (See comment above matrix)
     runs-on: >-
       ${{ matrix.arch != 'x86' && 'ubuntu-22.04-arm' ||
       github.repository == 'awslabs/palace' && 'palace_ubuntu-latest_16-core' ||
@@ -202,11 +201,6 @@ jobs:
             # this breaks the ASan interceptors of these functions: MPI_Init crashes.
             echo "OMPI_MCA_memory=^patcher" >> $GITHUB_ENV
           fi
-      - name: Configure MPICH
-        if: needs.filter.outputs.test == 'true' && matrix.mpi == 'mpich'
-        run: |
-          sudo apt-get install -y mpich libmpich-dev
-
       - name: Configure Intel MPI
         if: needs.filter.outputs.test == 'true' && matrix.mpi == 'intelmpi'
         uses: mpi4py/setup-mpi@231cbb22b6143150c89040e33af4e08f12ee5481 # v1.4.5
@@ -218,9 +212,6 @@ jobs:
         run: |
           sudo apt-get install -y \
             clang lld llvm-dev libclang-dev
-          if [[ "${{ matrix.with-openmp }}" == 'openmp' ]]; then
-            sudo apt-get install -y libomp-dev
-          fi
 
       - name: Configure Intel oneAPI compiler
         if: needs.filter.outputs.test == 'true' && matrix.compiler == 'intel'
@@ -259,22 +250,6 @@ jobs:
         run: |
           sudo apt-get install -y intel-oneapi-mkl intel-oneapi-mkl-devel
 
-      - name: Install math libraries (AOCL)
-        if: needs.filter.outputs.test == 'true' && matrix.math-libs == 'aocl'
-        run: |
-          wget -q https://download.amd.com/developer/eula/aocl/aocl-4-1/aocl-linux-gcc-4.1.0_1_amd64.deb
-          sudo apt-get install -y ./aocl-linux-gcc-4.1.0_1_amd64.deb
-          rm aocl-linux-gcc-*.deb
-          echo "AOCLROOT=/opt/AMD/aocl/aocl-linux-gcc-4.1.0/gcc" >> $GITHUB_ENV
-
-      - name: Install math libraries (ARMPL)
-        if: needs.filter.outputs.test == 'true' && matrix.math-libs == 'armpl'
-        run: |
-          wget -q https://developer.arm.com/-/cdn-downloads/permalink/Arm-Performance-Libraries/Version_24.10/arm-performance-libraries_24.10_deb_gcc.tar
-          tar -xf arm-performance-libraries* && rm -rf arm-performance-libraries*.tar
-          sudo ./arm-performance-libraries*/arm-performance-libraries*.sh -a -f -i /opt/arm
-          echo "ARMPL_DIR=/opt/arm/armpl_24.10_gcc" >> $GITHUB_ENV
-
       - name: Test MPI installation
         if: needs.filter.outputs.test == 'true'
         run: |
@@ -307,9 +282,7 @@ jobs:
           EOF
 
           # Select correct compiler wrapper
-          if [[ "${{ matrix.mpi }}" == "mpich" ]]; then
-              MPICC="mpicc"
-          elif [[ "${{ matrix.mpi }}" == "openmpi" ]]; then
+          if [[ "${{ matrix.mpi }}" == "openmpi" ]]; then
               MPICC="mpicc"
           elif [[ "${{ matrix.mpi }}" == "intelmpi" ]]; then
               source /opt/intel/oneapi/setvars.sh
@@ -385,12 +358,6 @@ jobs:
           if [[ "$NUM_PROC_BUILD" -gt "$NUM_PROC_BUILD_MAX" ]]; then
             NUM_PROC_BUILD=$NUM_PROC_BUILD_MAX
           fi
-          if [[ "${{ matrix.math-libs }}" == 'aocl' ]]; then
-            export LD_LIBRARY_PATH="$AOCLROOT/lib:$LD_LIBRARY_PATH"
-          fi
-          if [[ "${{ matrix.math-libs }}" == 'armpl' ]]; then
-            export LD_LIBRARY_PATH="$ARMPL_DIR/lib:$LD_LIBRARY_PATH"
-          fi
 
           [[ "${{ matrix.build-shared }}" == 'shared' ]] && BUILD_SHARED='ON' || BUILD_SHARED='OFF'
           [[ "${{ matrix.with-64bit-int }}" == 'int64' ]] && WITH_INT64='ON' || WITH_INT64='OFF'
@@ -403,7 +370,6 @@ jobs:
           [[ "${{ matrix.with-eigensolver }}" == 'arpack' ]] && WITH_ARPACK='ON' || WITH_ARPACK='OFF'
           [[ "${{ matrix.with-sanitizers }}" == 'true' ]] && WITH_SANITIZERS='ON' || WITH_SANITIZERS='OFF'
           [[ "${{ matrix.with-coverage }}" == 'true' ]] && WITH_COVERAGE='ON' || WITH_COVERAGE='OFF'
-          [[ "${{ matrix.with-butterflypack }}" == 'true' ]] && WITH_BUTTERFLYPACK='ON' || WITH_BUTTERFLYPACK='OFF'
           [[ "${{ matrix.with-enzyme }}" == 'true' ]] && WITH_ENZYME='ON' || WITH_ENZYME='OFF'
           if [[ "$WITH_ENZYME" == 'ON' ]]; then
             LLVM_CMAKE_DIR=$(llvm-config --cmakedir)
@@ -442,7 +408,6 @@ jobs:
             -DPALACE_WITH_OPENMP=$WITH_OPENMP \
             -DPALACE_WITH_SUPERLU=$WITH_SUPERLU \
             -DPALACE_WITH_STRUMPACK=$WITH_STRUMPACK \
-            -DPALACE_WITH_STRUMPACK_BUTTERFLYPACK=$WITH_BUTTERFLYPACK \
             -DPALACE_WITH_MUMPS=$WITH_MUMPS \
             -DPALACE_WITH_SLEPC=$WITH_SLEPC \
             -DPALACE_WITH_ARPACK=$WITH_ARPACK \
@@ -479,12 +444,6 @@ jobs:
           fi
           export LD_LIBRARY_PATH=$(pwd)/palace-install/lib:$LD_LIBRARY_PATH
           export LD_LIBRARY_PATH=$(pwd)/palace-install/lib64:$LD_LIBRARY_PATH
-          if [[ "${{ matrix.math-libs }}" == 'aocl' ]]; then
-            export LD_LIBRARY_PATH="$AOCLROOT/lib:$LD_LIBRARY_PATH"
-          fi
-          if [[ "${{ matrix.math-libs }}" == 'armpl' ]]; then
-            export LD_LIBRARY_PATH="$ARMPL_DIR/lib:$LD_LIBRARY_PATH"
-          fi
 
           # Configure sanitizer options
           if [[ "${{ matrix.with-sanitizers }}" == 'true' ]]; then
@@ -532,12 +491,6 @@ jobs:
              [[ "${{ matrix.mpi }}" == 'intelmpi' ]] || \
              [[ "${{ matrix.math-libs }}" == 'intelmkl' ]]; then
             source /opt/intel/oneapi/setvars.sh  # Sets PATH, MKLROOT
-          fi
-          if [[ "${{ matrix.math-libs }}" == 'aocl' ]]; then
-            export LD_LIBRARY_PATH="$AOCLROOT/lib:$LD_LIBRARY_PATH"
-          fi
-          if [[ "${{ matrix.math-libs }}" == 'armpl' ]]; then
-            export LD_LIBRARY_PATH="$ARMPL_DIR/lib:$LD_LIBRARY_PATH"
           fi
           export PATH=$(pwd)/palace-install/bin:$PATH
 
