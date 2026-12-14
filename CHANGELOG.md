@@ -365,7 +365,8 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
   - Fixed the superbuild dropping `CMAKE_C_FLAGS` from METIS with `PALACE_WITH_OPENMP`.
     [PR 1113](https://github.com/awslabs/palace/pull/1113).
   - Fixed the superbuild passing only the first architecture of `CMAKE_HIP_ARCHITECTURES`
-    to the dependencies.
+    to the dependencies, and of `CMAKE_CUDA_ARCHITECTURES` to PETSc, whose configure failed
+    when that architecture had a suffix, such as `90a`.
     [PR 1113](https://github.com/awslabs/palace/pull/1113).
   - Fixed the superbuild ignoring the `CUDAARCHS` environment variable, which sets the
     default of `CMAKE_CUDA_ARCHITECTURES`.

@@ -86,7 +86,8 @@ if(PALACE_WITH_HIP)
     "ROCM_DIR=${ROCM_DIR}"
   )
   if(NOT "${CMAKE_HIP_ARCHITECTURES}" STREQUAL "")
-    list(GET CMAKE_HIP_ARCHITECTURES 0 LIBCEED_HIP_ARCH)
+    # HIP_ARCH goes to --offload-arch, which takes a comma-separated list
+    list(JOIN CMAKE_HIP_ARCHITECTURES "," LIBCEED_HIP_ARCH)
     list(APPEND LIBCEED_OPTIONS
       "HIP_ARCH=${LIBCEED_HIP_ARCH}"
     )
