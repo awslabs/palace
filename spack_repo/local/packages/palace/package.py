@@ -125,8 +125,8 @@ class Palace(CMakePackage, CudaPackage, ROCmPackage):
     depends_on("scnlib+shared", when="+shared@0.14:")
     depends_on("scnlib~shared", when="~shared@0.14:")
     depends_on("eigen", type="build")
-    depends_on("lcov@1.15:", when="+coverage@0.16:", type="run")
-    depends_on("enzyme@0.0.206:", when="+enzyme@0.19:")
+    depends_on("lcov@1.15:", when="+coverage", type="run")
+    depends_on("enzyme@0.0.206:", when="+enzyme")
 
     conflicts(
         "~superlu-dist~strumpack~mumps",
@@ -843,9 +843,8 @@ class Palace(CMakePackage, CudaPackage, ROCmPackage):
         depends_on("mfem~rocm", when="~rocm")
         depends_on("mfem~cudss", when="~cudss")
 
-    with when("@0.19:"):
-        depends_on("mfem+cudss", when="+cudss")
-        depends_on("cudss+mpi", when="+cudss")
+    depends_on("mfem+cudss", when="+cudss")
+    depends_on("cudss+mpi", when="+cudss")
 
     with when("+libxsmm"):
         depends_on("libxsmm@2: blas=0")
@@ -870,7 +869,7 @@ class Palace(CMakePackage, CudaPackage, ROCmPackage):
         depends_on("libceed+shared", when="+shared")
         depends_on("libceed~shared", when="~shared")
 
-    with when("+sundials @0.14:"):
+    with when("+sundials"):
         depends_on("sundials+mpi+lapack~examples~examples-install")
         depends_on("sundials+shared", when="+shared")
         depends_on("sundials~shared", when="~shared")
@@ -928,7 +927,7 @@ class Palace(CMakePackage, CudaPackage, ROCmPackage):
             depends_on(f"mfem+umpire{cuda_variant}", when=f"{cuda_variant} @0.16:")
             depends_on(f"magma{cuda_variant}", when=f"{cuda_variant}")
             depends_on(f"libceed{cuda_variant}", when=f"{cuda_variant} @0.14:")
-            depends_on(f"sundials{cuda_variant}", when=f"+sundials{cuda_variant} @0.14:")
+            depends_on(f"sundials{cuda_variant}", when=f"+sundials{cuda_variant}")
             depends_on(f"slepc{cuda_variant}", when=f"+slepc{cuda_variant}")
             depends_on(f"petsc{cuda_variant}", when=f"+slepc{cuda_variant}")
             depends_on(f"superlu-dist{cuda_variant}", when=f"+superlu-dist{cuda_variant}")
@@ -948,7 +947,7 @@ class Palace(CMakePackage, CudaPackage, ROCmPackage):
             depends_on(f"mfem+umpire{rocm_variant}", when=f"{rocm_variant} @0.16:")
             depends_on(f"magma{rocm_variant}", when=f"{rocm_variant}")
             depends_on(f"libceed{rocm_variant}", when=f"{rocm_variant} @0.14:")
-            depends_on(f"sundials{rocm_variant}", when=f"+sundials{rocm_variant} @0.14:")
+            depends_on(f"sundials{rocm_variant}", when=f"+sundials{rocm_variant}")
             depends_on(f"slepc{rocm_variant}", when=f"+slepc{rocm_variant}")
             depends_on(f"petsc{rocm_variant}", when=f"+slepc{rocm_variant}")
             depends_on(f"superlu-dist{rocm_variant}", when=f"+superlu-dist{rocm_variant}")
