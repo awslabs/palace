@@ -192,6 +192,9 @@ private:
   // The tolerance of the fronts' compression (0: dense) and the first row that borders the
   // system.
   double compression_tol = 0.0;
+  // EXPERIMENT (a throwaway container, not for merging): the leaves' tolerance, apart from
+  // the fronts' (see ExpFrontTol).
+  double leaf_tol = 0.0;
   HYPRE_BigInt border0 = 0;
 
   // The rows: the first of each process (in rank order) and this process's, the node of

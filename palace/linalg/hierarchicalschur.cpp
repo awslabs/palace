@@ -262,6 +262,19 @@ constexpr double kBalanceSeconds = 1.0, kBalanceGain = 0.9;
 // rank).
 constexpr double kLeafCompression = 0.01;
 
+// EXPERIMENT (a throwaway container, not for merging): two "CompressionTol" values set the
+// leaves' and the fronts' tolerances apart, to find which one's error grows near a pole of
+// the condensed environment: 1.5e-9, the leaves exact and the fronts within 1e-9; 2.5e-9,
+// the leaves within 1e-11 and the fronts exact. Any other value as before.
+double ExpFrontTol(double tol)
+{
+  return (tol == 1.5e-9) ? 1.0e-9 : (tol == 2.5e-9) ? 0.0 : tol;
+}
+double ExpLeafTol(double tol)
+{
+  return (tol == 1.5e-9) ? 0.0 : (tol == 2.5e-9) ? 1.0e-11 : kLeafCompression * tol;
+}
+
 // An entry sent to the process that holds it, with the node it is assigned to.
 struct Routed
 {
@@ -344,8 +357,9 @@ HierarchicalSchurSolverT<T>::HierarchicalSchurSolverT(
     const std::vector<HYPRE_BigInt> &schur_vars, const NestedDissectionOrder &tree,
     int block, double compression_tol, int border)
   : comm(comm), mb(block), nk(static_cast<int>(schur_vars.size())),
-    compression_tol(compression_tol), border0(n_glob - border), irn(std::move(A.irn)),
-    jcn(std::move(A.jcn)), val(std::move(A.val))
+    compression_tol(ExpFrontTol(compression_tol)), leaf_tol(ExpLeafTol(compression_tol)),
+    border0(n_glob - border), irn(std::move(A.irn)), jcn(std::move(A.jcn)),
+    val(std::move(A.val))
 {
   const double t_setup = Wall(comm);
   const int rank = Mpi::Rank(comm), nranks = Mpi::Size(comm);
@@ -1588,10 +1602,9 @@ void HierarchicalSchurSolverT<T>::MakeLeaf()
   }
   leaf_grid = std::make_unique<BlockCyclicGrid>(leaf_comm, nb, 0, mb);
   leaf = std::make_unique<MumpsSchurSolverT<T>>(
-      leaf_comm, n + nb, nl, std::move(coo), leaf_schur, kLeafCompression * compression_tol,
-      true, false, std::vector<int>{}, SymbolicFactorization::DEFAULT, mb,
-      leaf_grid->NumProcessRows(), leaf_grid->NumProcessCols(), true, std::move(perm),
-      false);
+      leaf_comm, n + nb, nl, std::move(coo), leaf_schur, leaf_tol, true, false,
+      std::vector<int>{}, SymbolicFactorization::DEFAULT, mb, leaf_grid->NumProcessRows(),
+      leaf_grid->NumProcessCols(), true, std::move(perm), false);
 }
 
 template <typename T>
