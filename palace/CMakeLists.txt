@@ -327,30 +327,26 @@ set_target_properties(${LIB_TARGET_NAME}
   PROPERTIES OUTPUT_NAME "${TARGET_NAME}"
 )
 
-# Handle device source code
-#
-# TARGET_SOURCES_DEVICE defines a list of files that contain device code.
-# We manually specify this list because we cannot use compilers like nvcc for
-# everything, since they tend to be slower and do not support everything we need.
-if(NOT "${TARGET_SOURCES_DEVICE}" STREQUAL "" AND (MFEM_USE_CUDA OR MFEM_USE_HIP))
+# Compile the sources ARGN, which contain device code, as CUDA or HIP in GPU builds. Only
+# these sources use the GPU compiler, which tends to be slower and does not support
+# everything the other sources need. TARGET_SOURCES_DEVICE lists those of the library.
+function(set_device_sources)
   if(MFEM_USE_CUDA)
-    set(LANGUAGE_PROPERTY CUDA)
+    set_property(SOURCE ${ARGN} PROPERTY LANGUAGE CUDA)
   elseif(MFEM_USE_HIP)
-    set(LANGUAGE_PROPERTY HIP)
+    set_property(SOURCE ${ARGN} PROPERTY LANGUAGE HIP)
+  else()
+    return()
   endif()
-  set(COMPILE_OPTIONS_PROPERTY "-Wno-pedantic")
+  set(_options -Wno-pedantic)
+  # The OpenMP target only adds its flags to C++ sources
   if(MFEM_USE_OPENMP)
-    set(COMPILE_OPTIONS_PROPERTY "${COMPILE_OPTIONS_PROPERTY} ${OpenMP_CXX_FLAGS}")
+    separate_arguments(_openmp_options NATIVE_COMMAND "${OpenMP_CXX_FLAGS}")
+    list(APPEND _options ${_openmp_options})
   endif()
-  set_property(
-    SOURCE ${TARGET_SOURCES_DEVICE}
-    PROPERTY LANGUAGE ${LANGUAGE_PROPERTY}
-  )
-  set_property(
-    SOURCE ${TARGET_SOURCES_DEVICE}
-    APPEND PROPERTY COMPILE_OPTIONS "${COMPILE_OPTIONS_PROPERTY}"
-  )
-endif()
+  set_property(SOURCE ${ARGN} APPEND PROPERTY COMPILE_OPTIONS ${_options})
+endfunction()
+set_device_sources(${TARGET_SOURCES_DEVICE})
 
 # Palace uses the CUDA runtime, and libCEED cuBLAS and the CUDA driver API. Link them before
 # the dependencies: the -lcuda of libCEED's pkg-config file can name the "cuda" target of
