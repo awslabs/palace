@@ -75,14 +75,13 @@ if(PALACE_WITH_CUDA)
     palace_cuda_gencode_flags(
       PETSC_CUDA_GENCODE_FLAGS "${CMAKE_CUDA_ARCHITECTURES}"
     )
-    list(GET CMAKE_CUDA_ARCHITECTURES 0 PETSC_CUDA_ARCH_RAW)
-    palace_parse_cuda_architecture(
-      "${PETSC_CUDA_ARCH_RAW}" PETSC_CUDA_ARCH PETSC_CUDA_ARCH_KIND
-    )
+    # Without --with-cuda-arch PETSc probes the GPU of the build host. It takes plain
+    # numbers (80,90) and adds their cubins to CUDAFLAGS, which has the exact device code.
+    palace_cuda_sm_targets(PETSC_CUDA_ARCH "${CMAKE_CUDA_ARCHITECTURES}")
+    string(REGEX REPLACE "sm_([0-9]+)[af]?" "\\1" PETSC_CUDA_ARCH "${PETSC_CUDA_ARCH}")
+    string(REPLACE " " "," PETSC_CUDA_ARCH "${PETSC_CUDA_ARCH}")
     list(APPEND PETSC_OPTIONS
       "CUDAFLAGS=${PETSC_CUDA_GENCODE_FLAGS}"
-      # PETSc 3.24 needs one architecture to avoid probing for a local GPU.
-      # CUDAFLAGS above controls the complete set of generated device code.
       "--with-cuda-arch=${PETSC_CUDA_ARCH}"
     )
   endif()
@@ -90,7 +89,8 @@ endif()
 if(PALACE_WITH_HIP)
   list(APPEND PETSC_OPTIONS "--with-hip")
   if(NOT "${CMAKE_HIP_ARCHITECTURES}" STREQUAL "")
-    list(GET CMAKE_HIP_ARCHITECTURES 0 PETSC_HIP_ARCH)
+    # --with-hip-arch goes to --offload-arch, which takes a comma-separated list
+    list(JOIN CMAKE_HIP_ARCHITECTURES "," PETSC_HIP_ARCH)
     list(APPEND PETSC_OPTIONS
       "--with-hip-arch=${PETSC_HIP_ARCH}"
     )
