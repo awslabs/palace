@@ -375,6 +375,9 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     BLAS, LAPACK, MPI, and CUDA libraries they need, for example those in a directory of
     `LIBRARY_PATH`, which the environment scripts of Intel oneAPI set.
     [PR 1113](https://github.com/awslabs/palace/pull/1113).
+  - Fixed the superbuild building SUNDIALS with the BLAS library that SUNDIALS finds, which
+    can differ from the one of the other dependencies.
+    [PR 1113](https://github.com/awslabs/palace/pull/1113).
   - Fixed the Git version in `palace --version` and in `GitTag` of `palace.json`, which was
     `UNKNOWN` for builds from a Git worktree or submodule.
     [PR 1113](https://github.com/awslabs/palace/pull/1113).
