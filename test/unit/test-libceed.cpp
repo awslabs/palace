@@ -2092,13 +2092,14 @@ TEMPLATE_TEST_CASE_SIG("3D libCEED Transposes of Nonsymmetric Forms",
   BilinearForm a(nd_fespace);
   AddIntegrators(a);
   auto op = a.PartialAssemble();
+  const auto &fine = *op;
   if (form == Form::Symmetric)
   {
-    CHECK(typeid(*op) == typeid(ceed::SymmetricOperator));
+    CHECK(typeid(fine) == typeid(ceed::SymmetricOperator));
   }
   else
   {
-    CHECK(typeid(*op) == typeid(ceed::Operator));
+    CHECK(typeid(fine) == typeid(ceed::Operator));
   }
   auto mat = a.FullAssemble(*op, false);
   TestCeedOperatorMult(*op, *mat, true);
@@ -2108,7 +2109,8 @@ TEMPLATE_TEST_CASE_SIG("3D libCEED Transposes of Nonsymmetric Forms",
     mfem::ND_FECollection nd_fec_coarse(order - 1, 3);
     FiniteElementSpace nd_fespace_coarse(mesh, &nd_fec_coarse);
     auto op_coarse = ceed::CeedOperatorCoarsen(*op, nd_fespace_coarse);
-    CHECK(typeid(*op_coarse) == typeid(*op));
+    const auto &coarse = *op_coarse;
+    CHECK(typeid(coarse) == typeid(fine));
     auto mat_coarse = a.FullAssemble(*op_coarse, false);
     TestCeedOperatorMult(*op_coarse, *mat_coarse, true);
   }
