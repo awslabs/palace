@@ -27,10 +27,6 @@ inputs:
     description: 'Spack git ref to use (e.g. develop, releases/v1.2)'
     required: false
     default: 'releases/v1.2'
-  pin-spack-packages:
-    description: 'Use the spack-packages commit in spack_repo/spack-packages-commit, not the default of the Spack version'
-    required: false
-    default: 'true'
   test-cases:
     description: 'Test cases: "default", "long", or space-separated list'
     required: false
@@ -53,7 +49,6 @@ runs:
         # Defaults to the pinned Spack 1.2 release series (see the action's
         # input default); the lookahead workflow overrides this with `develop`.
         spack-version: ${{ inputs.spack-version }}
-        pin-spack-packages: ${{ inputs.pin-spack-packages }}
         # The Clang of LLVM 19 is in the range that the recipe requires for +enzyme.
         llvm-version: ${{ inputs.toolchain == 'llvm' && '19' || 'dont-install' }}
         setup-intel: ${{ inputs.toolchain == 'intel-oneapi' && 'true' || 'false' }}
@@ -374,7 +369,7 @@ runs:
     # Palace develop builds the dependency versions of the superbuild. Lookahead builds newer
     # ones on purpose: the develop versions of hypre and MFEM, or the tip of spack-packages.
     - name: Check dependency versions
-      if: inputs.use-develop-deps != 'true' && inputs.pin-spack-packages == 'true'
+      if: inputs.use-develop-deps != 'true' && inputs.spack-version != 'develop'
       shell: bash
       run: ./scripts/check-spack-versions spack.lock
 

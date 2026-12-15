@@ -8,10 +8,6 @@ inputs:
     description: 'Spack git ref to use (e.g. develop, releases/v1.2)'
     required: false
     default: 'releases/v1.2'
-  pin-spack-packages:
-    description: 'Use the spack-packages commit in spack_repo/spack-packages-commit, not the default of the Spack version'
-    required: false
-    default: 'true'
   llvm-version:
     description: 'Version of LLVM to use (only major version supported, e.g. "19")'
     required: false
@@ -145,8 +141,9 @@ runs:
         echo "SPACK_DISABLE_LOCAL_CONFIG=1" >> "$GITHUB_ENV"
         echo "SPACK_COLOR=always" >> "$GITHUB_ENV"
 
+    # Spack develop uses the tip of spack-packages
     - name: Pin Spack packages
-      if: inputs.pin-spack-packages == 'true'
+      if: inputs.spack-version != 'develop'
       shell: bash
       run: |
         SPACK_PACKAGES_COMMIT=$(cat spack_repo/spack-packages-commit)
