@@ -78,8 +78,9 @@ jobs:
           run-regression-tests: 'true'
           use-develop-deps: 'true'
 
-  # Build against the tip of Spack (develop) rather than the pinned release
-  # series, to catch upstream Spack/spack-packages changes that break Palace.
+  # Build against the tips of Spack (develop) and spack-packages rather than the
+  # pinned versions, to catch upstream Spack/spack-packages changes that break
+  # Palace.
   # Dependencies stay at their pinned versions so a failure points at Spack.
   # This job writes only to the isolated palace-develop buildcache, never the
   # pinned Spack cache used by required CI.
@@ -95,8 +96,6 @@ jobs:
           toolchain: gcc
           run-regression-tests: 'true'
           spack-version: 'develop'
-          # Keep this job on the moving spack-packages tip as well.
-          pin-spack-packages: 'false'
 
   # Refresh the palace-develop buildcache index after its sole cache-producing
   # job. Runs even if a later test in that job failed, so the index includes
