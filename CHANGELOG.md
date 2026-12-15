@@ -384,6 +384,9 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
   - Fixed the superbuild building PETSc and SLEPc without the flags of
     `CMAKE_SHARED_LINKER_FLAGS`, such as an RPATH to the OpenMP library of Clang.
     [PR 1113](https://github.com/awslabs/palace/pull/1113).
+  - Fixed the superbuild with Clang and a GCC Fortran compiler without default PIE failing
+    to link the Fortran objects, for example in the Fortran check of STRUMPACK.
+    [PR 1113](https://github.com/awslabs/palace/pull/1113).
   - Fixed the Git version in `palace --version` and in `GitTag` of `palace.json`, which was
     `UNKNOWN` for builds from a Git worktree or submodule.
     [PR 1113](https://github.com/awslabs/palace/pull/1113).
