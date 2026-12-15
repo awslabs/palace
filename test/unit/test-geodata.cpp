@@ -6,6 +6,7 @@
 #include <cmath>
 #include <fstream>
 #include <memory>
+#include <random>
 #include <sstream>
 #include <utility>
 #include <vector>
@@ -237,9 +238,11 @@ TEST_CASE("TetToHex", "[geodata][Serial]")
 
     // Randomly perturb the non-vertex data with positive values (ensures non-zeros in later
     // comparison).
+    std::mt19937 gen(1234);
     for (int i = 0; i < single_tet.GetNodes()->Size(); i++)
     {
-      (*single_tet.GetNodes())(i) += 0.05 * (1.0 + static_cast<double>(rand()) / RAND_MAX);
+      (*single_tet.GetNodes())(i) +=
+          0.05 * (1.0 + static_cast<double>(gen()) / std::mt19937::max());
     }
 
     auto four_hex = mesh::MeshTetToHex(single_tet);

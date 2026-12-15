@@ -7,6 +7,7 @@
 #include <fstream>
 #include <iterator>
 #include <numbers>
+#include <random>
 #include <sstream>
 #include <string>
 #include <vector>
@@ -64,15 +65,12 @@ public:
   }
 };
 
-// random integer between 0 and n as a double.
-auto randd(int n)
-{
-  return double(rand() % n);
-};
-
-// Random measurement sample over ndomains.
+// Random measurement sample over ndomains, the same in every run.
 auto RandomMeasurement(int ndomain = 5)
 {
+  std::mt19937 gen(1234);
+  // Random integer between 0 and n - 1 as a double.
+  auto randd = [&gen](int n) { return double(gen() % n); };
   Measurement cache;
   double E_all = 0.0;
   cache.domain_H_field_energy_all = 0.0;
@@ -102,10 +100,10 @@ auto RandomMeasurement(int ndomain = 5)
   cache.error_abs = 1e-9 * (randd(99) + 1);
   cache.error_bkwd = 1e-9 * (randd(99) + 1);
 
-  int nport = 2 + (rand() % 10);
+  int nport = 2 + static_cast<int>(gen() % 10);
   for (int i = 1; i <= nport - 2; i++)
   {
-    if (rand() % 2 == 0)
+    if (gen() % 2 == 0)
     {
       cache.lumped_port_vi[i];
     }
@@ -177,7 +175,7 @@ auto RandomMeasurement(int ndomain = 5)
   {
     cache.surface_flux_i.emplace_back(
         Measurement::FluxData{i, std::complex((1 + randd(99)) / 100, randd(100) / 100),
-                              static_cast<SurfaceFlux>(rand() % 3)});
+                              static_cast<SurfaceFlux>(gen() % 3)});
   }
   int ninterface = 5;
   for (int i = 0; i < ninterface; i++)
@@ -415,7 +413,9 @@ TEST_CASE("PostOperator", "[idempotent][Serial]")
     auto dcP = dcE * std::conj(dcB) / electromagnetics::mu0_;
     auto l_c = units.GetScaleFactor<Units::ValueType::LENGTH>();
     CHECK_THAT(std::abs(cP), Catch::Matchers::WithinRel(std::abs(dcP) * l_c * l_c));
-    CHECK_THAT(std::arg(cP), Catch::Matchers::WithinRel(std::arg(dcP)));
+    // The phase, the difference of those of E and B, has an absolute round-off error.
+    CHECK_THAT(std::arg(cP), Catch::Matchers::WithinRel(std::arg(dcP)) ||
+                                 Catch::Matchers::WithinAbs(std::arg(dcP), 1.0e-14));
   }
 
   for (std::size_t i = 0; i < cache.surface_flux_i.size(); i++)
