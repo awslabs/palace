@@ -51,30 +51,6 @@
 #if defined(MFEM_USE_ZLIB)
 #include <zlib.h>
 #endif
-#if defined(PALACE_WITH_ZFP)
-#include <zfp.h>
-#endif
-
-// SLATE, BLAS++, and LAPACK++ version queries, declared here to avoid pulling in their full
-// headers (which require e.g. OpenMP).
-#if defined(PALACE_WITH_SLATE)
-namespace slate
-{
-int version();
-}  // namespace slate
-#endif
-#if defined(PALACE_WITH_BLASPP)
-namespace blas
-{
-int blaspp_version();
-}  // namespace blas
-#endif
-#if defined(PALACE_WITH_LAPACKPP)
-namespace lapack
-{
-int lapackpp_version();
-}  // namespace lapack
-#endif
 
 // LAPACK and vendor BLAS version queries, declared here since their headers are
 // vendor-specific. Integer arguments are 64-bit and zero-initialized so they read correctly
@@ -116,13 +92,6 @@ std::string DecodeVersion(long long version, long long major_scale, long long mi
 {
   return fmt::format("{}.{}.{}", version / major_scale,
                      (version % major_scale) / minor_scale, version % minor_scale);
-}
-
-// Format a date-based version encoded as yyyymmrr (SLATE, BLAS++, LAPACK++).
-[[maybe_unused]] std::string DateVersion(int version)
-{
-  return fmt::format("{:04}.{:02}.{:02}", version / 10000, (version / 100) % 100,
-                     version % 100);
 }
 
 }  // namespace
@@ -191,27 +160,6 @@ std::vector<std::pair<std::string, std::string>> GetDependencyVersions()
   versions.emplace_back("STRUMPACK",
                         fmt::format("{}.{}.{}", STRUMPACK_VERSION_MAJOR,
                                     STRUMPACK_VERSION_MINOR, STRUMPACK_VERSION_PATCH));
-#endif
-#if defined(PALACE_BUTTERFLYPACK_VERSION)
-  versions.emplace_back("ButterflyPACK", PALACE_BUTTERFLYPACK_VERSION);
-#endif
-#if defined(PALACE_WITH_ZFP)
-  // zfp_version_string reads "zfp version X.Y.Z (<release date>)"
-  std::string zfp(zfp_version_string);
-  if (zfp.rfind("zfp version ", 0) == 0)
-  {
-    zfp = zfp.substr(12, zfp.find(' ', 12) - 12);
-  }
-  versions.emplace_back("ZFP", zfp);
-#endif
-#if defined(PALACE_WITH_SLATE)
-  versions.emplace_back("SLATE", DateVersion(slate::version()));
-#endif
-#if defined(PALACE_WITH_BLASPP)
-  versions.emplace_back("BLAS++", DateVersion(blas::blaspp_version()));
-#endif
-#if defined(PALACE_WITH_LAPACKPP)
-  versions.emplace_back("LAPACK++", DateVersion(lapack::lapackpp_version()));
 #endif
 #if defined(MFEM_USE_MUMPS)
   versions.emplace_back("MUMPS", MUMPS_VERSION);
