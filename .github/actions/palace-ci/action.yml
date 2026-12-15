@@ -88,13 +88,8 @@ runs:
             exit 1
           fi
           "${CUDA_PREFIX}/bin/nvcc" --version
-
-          # When some packages are built with OpenMP in a non-OpenMP build,
-          # FindSTRUMPACK in MFEM cannot compile the test program.
-          ALL_REQUIRE="require: ~openmp"
         else
           CUDA_ARGS=""
-          ALL_REQUIRE=""
         fi
 
         # GCC 16, which Spack builds, compiles the gcc toolchain and the Fortran of the llvm one,
@@ -141,7 +136,6 @@ runs:
             # its BLAS libraries, which hides static links that miss the OpenMP runtime.
             all:
               prefer: ["~examples"]
-              ${ALL_REQUIRE}
             petsc:
               require: ~hdf5
             mpi:
