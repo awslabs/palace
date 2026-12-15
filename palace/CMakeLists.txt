@@ -155,13 +155,24 @@ check_gcc_pr124802(CXX)
 # Find MPI
 find_package(MPI REQUIRED)
 
-# Find OpenMP
-if(MFEM_USE_OPENMP)
+# Find OpenMP, which the OpenMP BLAS/LAPACK libraries (BLA_VENDOR ending in _mp) also use
+if(MFEM_USE_OPENMP OR BLA_VENDOR MATCHES "_mp$")
   find_package(OpenMP REQUIRED)
 endif()
 
-# Find LAPACK
+# Find LAPACK. The OpenMP libraries of Arm PL do not link the OpenMP runtime they use, and
+# FindBLAS/FindLAPACK check them without it.
+include(CMakePushCheckState)
+cmake_push_check_state()
+if(BLA_VENDOR MATCHES "_mp$")
+  separate_arguments(_openmp_options NATIVE_COMMAND "${OpenMP_CXX_FLAGS}")
+  list(APPEND CMAKE_REQUIRED_LINK_OPTIONS ${_openmp_options})
+endif()
 find_package(LAPACK REQUIRED)
+cmake_pop_check_state()
+if(BLA_VENDOR MATCHES "_mp$")
+  target_link_libraries(LAPACK::LAPACK INTERFACE ${OpenMP_CXX_LIBRARIES})
+endif()
 
 # Find nlohmann/json
 find_package(nlohmann_json REQUIRED CONFIG)
