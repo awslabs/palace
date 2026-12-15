@@ -110,6 +110,8 @@ Measurement Measurement::Dimensionalize(const Units &units,
   measurement_cache.wave_port_vi =
       dimensionalize_port_post_data(nondim_measurement_cache.wave_port_vi);
   measurement_cache.floquet_port_s = nondim_measurement_cache.floquet_port_s;
+  measurement_cache.floquet_circular_output =
+      nondim_measurement_cache.floquet_circular_output;
 
   measurement_cache.probe_E_field = units.Dimensionalize<Units::ValueType::FIELD_E>(
       nondim_measurement_cache.probe_E_field);
@@ -272,6 +274,7 @@ Measurement Measurement::Nondimensionalize(const Units &units,
   measurement_cache.wave_port_vi =
       dimensionalize_port_post_data(dim_measurement_cache.wave_port_vi);
   measurement_cache.floquet_port_s = dim_measurement_cache.floquet_port_s;
+  measurement_cache.floquet_circular_output = dim_measurement_cache.floquet_circular_output;
 
   measurement_cache.probe_E_field = units.Nondimensionalize<Units::ValueType::FIELD_E>(
       dim_measurement_cache.probe_E_field);

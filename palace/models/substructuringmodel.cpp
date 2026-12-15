@@ -279,12 +279,11 @@ const mfem::Vector &SubstructuringSolver::Impl::CachedFingerprintField(int k) co
   return *fp_fields[k];
 }
 
-void SubstructuringSolver::Impl::AppendEnvRecord(const std::string &path,
-                                                 const std::vector<char> &written)
+void SubstructuringSolver::Impl::AppendEnvRecord(const std::string &path)
 {
   BlockTimer bt(Timer::IO);
   const std::vector<char> record =
-      EnvironmentRecord::Make(parent, env_attributes, *iodata.resolved_config, written)
+      EnvironmentRecord::Make(parent, env_attributes, *iodata.resolved_config)
           .Serialize();  // collective
   AppendRecord(path, kEnvRecordTag, static_cast<long long>(record.size()),
                [&](std::ostream &f) { f.write(record.data(), record.size()); });
@@ -311,7 +310,7 @@ void SubstructuringSolver::Impl::AppendEnvFingerprint(const std::string &path)
 }
 
 std::vector<char>
-SubstructuringSolver::Impl::WrittenEnvTrueDofs(const std::vector<char> &keep) const
+SubstructuringSolver::Impl::CollarTrueDofs(const std::vector<char> &keep) const
 {
   const auto &P = *parent_fes.Dof_TrueDof_Matrix();
   mfem::Vector t(P.Width()), l(P.Height()), lw(P.Height());
@@ -343,12 +342,12 @@ SubstructuringSolver::Impl::WrittenEnvTrueDofs(const std::vector<char> &keep) co
   }
   P.AbsMultTranspose(1.0, lw, 0.0, t);
   const double *tw = t.HostRead();
-  std::vector<char> written(t.Size());
+  std::vector<char> collar(t.Size());
   for (int i = 0; i < t.Size(); i++)
   {
-    written[i] = (tw[i] > 0.0);
+    collar[i] = (tw[i] > 0.0);
   }
-  return written;
+  return collar;
 }
 
 std::vector<char>
@@ -409,11 +408,11 @@ SubstructuringSolver::Impl::RegionFilmClosure(std::vector<char> &keep,
     split[t0] = gamma[t0] && broken->GetNumVersions(t0) > 1;
     keep[t0] = keep[t0] || (gamma[t0] && !split[t0] && r[t0] > 0.0);
   }
-  const auto written = WrittenEnvTrueDofs(keep);
+  const auto collar = CollarTrueDofs(keep);
   int touched = 0;
   for (int t0 = 0; t0 < nt0 && !touched; t0++)
   {
-    touched = split[t0] && written[t0];
+    touched = split[t0] && collar[t0];
   }
   Mpi::GlobalMax(1, &touched, parent.GetComm());
   std::vector<char> plain(parent.GetNBE(), 0);
@@ -454,17 +453,17 @@ SubstructuringSolver::Impl::RegionFilmClosure(std::vector<char> &keep,
   return plain;
 }
 
-std::vector<char> SubstructuringSolver::Impl::WriteRegionMesh(const std::string &model_path)
+void SubstructuringSolver::Impl::WriteRegionMesh(const std::string &model_path)
 {
   BlockTimer bt(Timer::IO);
   if (parent.Nonconforming())
   {
-    // The submesh of a nonconforming mesh also selects by the attributes of the parents of
-    // refined elements, which the written environment elements do not shift.
+    // The serial mesh of a nonconforming mesh also holds the parents of refined elements,
+    // which the collar's marks do not reach.
     Mpi::Warning(parent.GetComm(),
                  "No mesh of the region is written for a nonconforming mesh: online runs "
                  "need the full mesh!\n");
-    return std::vector<char>(parent.GetNE(), 0);
+    return;
   }
   std::vector<char> keep(parent_fes.GetTrueVSize(), 0);
   for (int t = 0; t < nt; t++)
@@ -550,18 +549,18 @@ std::vector<char> SubstructuringSolver::Impl::WriteRegionMesh(const std::string 
   const std::vector<char> plain =
       broken ? RegionFilmClosure(keep, loop_films) : std::vector<char>();
   const auto &sub = *iodata.solver.substructuring;
-  const std::string path = RegionMeshPath(model_path),
-                    interface_path = InterfaceMeshPath(model_path);
-  std::string collar;
-  std::vector<char> written = palace::WriteRegionMesh(
-      path, interface_path, model_id, parent_fes, sub.region_attributes, env_attributes,
-      keep, iodata.units.GetMeshLengthRelativeScale(), iodata.model.L0, collar, plain);
-  ModelFile::AppendBytes(model_path, parent.GetComm(), substructuring::kModelCollarTag,
-                         collar);
-  Mpi::Print(" Writing the mesh of the region for online runs to {}, and the interface to "
-             "{}\n",
-             path, interface_path);
-  return written;
+  const auto &cracked = iodata.boundaries.cracked_attributes;
+  const auto records = palace::WriteRegionMesh(
+      model_path, parent_fes, sub.region_attributes, env_attributes, keep,
+      iodata.units.GetMeshLengthRelativeScale(), iodata.model.L0,
+      std::vector<int>(cracked.begin(), cracked.end()), plain);
+  if (records.written)
+  {
+    AppendRegionMeshRecords(model_path, parent.GetComm(), records);
+    Mpi::Print(" Writing the mesh of the region alone for online runs to {}, and the "
+               "interface to {}\n",
+               RegionMeshPath(model_path), InterfaceMeshPath(model_path));
+  }
 }
 
 std::vector<int> SubstructuringSolver::Impl::ReadEnvLoops(const std::string &path,
@@ -735,21 +734,16 @@ void SubstructuringSolver::Impl::LoadModel(const std::string &model_path, int si
   // permutation. H(curl): signed matches, and blocks for the DOFs whose basis depends on
   // the face orientation (second-order face DOFs on tetrahedra).
   const std::vector<double> signatures = InterfaceSignatures(sig_w);
-  bool matches = saved.nG == nG;
-  SignatureMap map;
-  if (matches)
-  {
-    map = MatchSignatureBasis(signatures, saved.sig, saved.width, &matches);
-  }
-  MFEM_VERIFY(matches, InterfaceDiffersMessage(signatures, sig_w, saved.sig, saved.width,
+  const auto matched = (saved.nG == nG)
+                           ? MatchSignatureBasis(signatures, saved.sig, saved.width)
+                           : std::nullopt;
+  MFEM_VERIFY(matched, InterfaceDiffersMessage(signatures, sig_w, saved.sig, saved.width,
                                                iodata.units.GetMeshLengthRelativeScale(),
                                                model_path));
+  const SignatureMap &map = *matched;
   {
     BlockTimer bt_io(Timer::IO);
     S_grid = ReadTriangle(model_path, saved.S_pos, map);
-    model_id =
-        ModelFile::ReadBytes(model_path, substructuring::kModelIdTag, parent.GetComm())
-            .value_or("");
   }
   {
     // The records after S_E (fingerprint, S^K, modes).
@@ -775,9 +769,6 @@ void SubstructuringSolver::Impl::SaveModel(const std::string &model_path, int si
   {
     BlockTimer bt_io(Timer::IO);
     ModelFile::Create(model_path, parent_fes.GetComm());
-    model_id = ModelFile::NewId(parent_fes.GetComm());
-    ModelFile::AppendBytes(model_path, parent_fes.GetComm(), substructuring::kModelIdTag,
-                           model_id);
     const int head[4] = {kModelVersion, iodata.solver.order, nG, sig_type};
     AppendRecord(model_path, kHeadTag, sizeof(head), [&](std::ostream &f)
                  { f.write(reinterpret_cast<const char *>(head), sizeof(head)); });
@@ -786,7 +777,8 @@ void SubstructuringSolver::Impl::SaveModel(const std::string &model_path, int si
     AppendTriangle(model_path, kSETag, S_grid);  // collective
   }
   AppendEnvFingerprint(model_path);  // collective
-  AppendEnvRecord(model_path, WriteRegionMesh(model_path));
+  WriteRegionMesh(model_path);
+  AppendEnvRecord(model_path);
   AppendRecord(model_path, kEnvLoopsTag,
                static_cast<long long>(sizeof(int) * env_loops.size()),
                [&](std::ostream &f)

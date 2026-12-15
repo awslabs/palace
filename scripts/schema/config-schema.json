@@ -1,6 +1,6 @@
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
-  "$id": "urn:palace:schema:6-8-1",
+  "$id": "urn:palace:schema:6-10-1",
   "title": "Configuration File Schema",
   "description": "Palace configuration file schema for 3D electromagnetic simulations.",
   "type": "object",
@@ -122,7 +122,7 @@
         },
         "ExportPrerefinedMesh": {
           "type": "boolean",
-          "description": "Export the mesh after preprocessing but before AMR refinement.",
+          "description": "Save the mesh after preprocessing, before cracking, as `<mesh>_preprocessed.meshgz` in the output directory (`.mesh` without `zlib`).",
           "default": false,
           "x-palace-advanced": true
         },
@@ -492,6 +492,21 @@
           "type": "boolean",
           "description": "Set to `true` to output fields in MFEM grid function format for visualization with [GLVis](https://glvis.org/).",
           "default": false
+        },
+        "InteriorBoundaries": {
+          "type": "string",
+          "description": "Representation of interior boundary faces, which have domain elements on both sides (such as metal sheets with a `\"PEC\"` boundary condition, or material interfaces), in the boundary data collection of the [ParaView output](../guide/postprocessing.md#Visualization). Exterior boundary faces have a single side, and are written once with either value.",
+          "oneOf": [
+            {
+              "const": "Average",
+              "description": "One cell for each face. The fields, energy densities, and Poynting vector are the averages of their values on the two sides of the face, and the surface charge `Q_s` and surface current `J_s` are the total charge and current of both sides."
+            },
+            {
+              "const": "TwoSided",
+              "description": "One cell for each side of the face, as for a mesh cracked along the face: the fields, energy densities, Poynting vector, surface charge `Q_s`, and surface current `J_s` are those of that side. The cell field `DomainAttribute` is the attribute of the domain element on that side, and the point field `Normal` the unit normal to the face pointing into it."
+            }
+          ],
+          "default": "Average"
         }
       }
     },
@@ -3002,6 +3017,27 @@
         }
       ]
     },
+    "MultigridCycle": {
+      "type": "string",
+      "oneOf": [
+        {
+          "const": "Default",
+          "description": "Use Palace's default V-cycles for the problem type and Krylov solver."
+        },
+        {
+          "const": "Symmetric",
+          "description": "Pre-smooth and post-smooth on each multigrid level."
+        },
+        {
+          "const": "OneSided",
+          "description": "Pre-smooth only, at twice the smoothing order of each level (see [`\"MGSmoothOrder\"`](@ref config-solver-linear-mgsmoothorder)), apart from the auxiliary space correction of distributive relaxation, which follows the coarse-grid correction. The preconditioner is not symmetric, so this requires the GMRES or FGMRES Krylov solver."
+        },
+        {
+          "const": "Auto",
+          "description": "Solve the first linear system with symmetric V-cycles, and the second with one-sided ones, limited to the smoothing work of the first. The next solves use one-sided V-cycles if the second solve converged within the limit, and otherwise symmetric ones, with which the second solve is finished. Requires the GMRES or FGMRES Krylov solver."
+        }
+      ]
+    },
     "MultigridCoarsening": {
       "type": "string",
       "default": "Logarithmic",
@@ -3701,7 +3737,7 @@
         },
         "ModelFile": {
           "type": "string",
-          "description": "A saved model of the environment: the run is online, and solves only the region against the model. The region may be re-meshed, provided the interface is unchanged, and on the mesh of the region, which an online run tells from the full mesh by the environment elements it holds, only the region is read. A run without a model condenses the environment (offline) and, with \"SaveModel\", saves its model as `environment.model` in [`/Problem/Output`](@ref config-problem-output), and on a conforming mesh the mesh of the region, `environment_region.mesh`, next to it."
+          "description": "A saved model of the environment: the run is online, and solves only the region against the model. The region may be re-meshed, provided the interface is unchanged, and on a mesh of the region alone, to which an online run adds the environment elements the model holds, only the region is read. A run without a model condenses the environment (offline) and, with \"SaveModel\", saves its model as `environment.model` in [`/Problem/Output`](@ref config-problem-output), and on a conforming mesh the mesh of the region alone, `environment_region.mesh`, and the interface, `environment_interface.msh`, next to it."
         },
         "SaveModel": {
           "type": "boolean",
@@ -3800,13 +3836,13 @@
         },
         "MGSmoothIts": {
           "type": "integer",
-          "description": "Number of pre- and post-smooth iterations for multigrid preconditioners, when the geometric multigrid preconditioner is enabled.",
+          "description": "Number of pre- and post-smooth iterations for multigrid preconditioners, when the geometric multigrid preconditioner is enabled. One-sided V-cycles ([`\"MGCycleType\"`](@ref config-solver-linear-mgcycletype)) only pre-smooth.",
           "exclusiveMinimum": 0,
           "default": 1
         },
         "MGSmoothOrder": {
           "type": "integer",
-          "description": "Polynomial smoothing order for geometric multigrid. If omitted, Palace uses `max(2 \u00d7 solution order, 4)`.",
+          "description": "Polynomial smoothing order for geometric multigrid, of the pre- and post-smoothers of symmetric V-cycles. One-sided V-cycles ([`\"MGCycleType\"`](@ref config-solver-linear-mgcycletype)) smooth once per level, for about the same smoothing work per V-cycle: at twice this order scaled by the default order of the level relative to the finest level, `2 \u2308m max(2 \u00d7 p_l, 4) / max(2 \u00d7 p, 4)\u2309` for this order `m`, the finite element order `p_l` of the level and the solution order `p`, so at twice the default of each level, `max(4 \u00d7 p_l, 8)`, with the default. If omitted, Palace uses `max(2 \u00d7 solution order, 4)`.",
           "exclusiveMinimum": 0
         },
         "MGSmoothEigScaleMax": {
@@ -3827,6 +3863,11 @@
           "type": "boolean",
           "description": "Use 4th-kind Chebyshev polynomial smoother.",
           "default": true,
+          "x-palace-advanced": true
+        },
+        "MGCycleType": {
+          "$ref": "#/$defs/MultigridCycle",
+          "description": "Multigrid V-cycles. If omitted, Palace uses `\"Auto\"` for eigenmode simulations with GMRES or FGMRES, and `\"Symmetric\"` otherwise: one-sided V-cycles can slow down the strongly indefinite linear systems of some driven simulations and boundary mode solves.",
           "x-palace-advanced": true
         },
         "PCMatReal": {

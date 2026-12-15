@@ -7,6 +7,8 @@
 #include <cmath>
 #include <exception>
 #include <filesystem>
+#include <fstream>
+#include <iterator>
 #include <optional>
 #include <set>
 #include <sstream>
@@ -25,6 +27,7 @@
 #include <catch2/reporters/catch_reporter_registrars.hpp>
 
 #include "driver.hpp"
+#include "fem/substructuremesh.hpp"
 #include "fem/substructuremodel.hpp"
 #include "fixtures.hpp"
 #include "utils/communication.hpp"
@@ -450,6 +453,47 @@ private:
   std::filesystem::path stage_;
 };
 
+// The mesh of the region and the interface that an offline substructuring run writes next
+// to its model (see ExpectedMetadataFiles): the mesh of the region holds the region alone,
+// with Γ's faces of the interface's attribute, and the interface a face for each face of
+// Γ of the mesh it read, unrefined (counted from the file's elements: Gmsh's reader takes
+// no edge of three faces).
+void CheckRegionMeshFiles(const IoData &iodata)
+{
+  const std::string model = substructuring::SaveModelPath(iodata);
+  const auto &m = iodata.model;
+  const auto &r = m.refinement;
+  if (model.empty() || !Mpi::Root(Mpi::World()) || r.max_it > 0 ||
+      r.uniform_ref_levels > 0 || r.ser_uniform_ref_levels > 0 || !r.GetBoxes().empty() ||
+      !r.GetSpheres().empty() || m.make_simplex || m.make_hex)
+  {
+    return;
+  }
+  const auto &region = iodata.solver.substructuring->region_attributes;
+  mfem::Mesh full(m.mesh.c_str(), 1, 0, false);
+  auto in_region = [&](int e)
+  { return std::ranges::find(region, full.GetAttribute(e)) != region.end(); };
+  std::size_t faces = 0;
+  for (int f = 0; f < full.GetNumFaces(); f++)
+  {
+    int e1, e2;
+    full.GetFaceElements(f, &e1, &e2);
+    faces += (e1 >= 0 && e2 >= 0 && in_region(e1) != in_region(e2));
+  }
+  std::ifstream in(InterfaceMeshPath(model));
+  const InterfaceFaces gamma = ParseInterface(
+      std::string(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>()));
+  CHECK(gamma.faces.size() == faces);
+  mfem::Mesh alone(RegionMeshPath(model).c_str(), 1, 0, false);
+  CHECK(RegionElementsOnly(alone, region));
+  std::size_t gamma_bdr = 0;
+  for (int be = 0; be < alone.GetNBE(); be++)
+  {
+    gamma_bdr += (alone.GetBdrAttribute(be) == gamma.attribute);
+  }
+  CHECK(gamma_bdr == faces);
+}
+
 std::string ResolveSolverOverride(SolverOverridePolicy policy,
                                   const std::string &global_override)
 {
@@ -609,6 +653,7 @@ void RunRegressionCase(std::string_view case_dir, std::string_view config_json,
     MakeOutputFolder(setup, comm);
     BlockTimer::Reset();
     palace::Run(setup, comm, omp_threads, /*git_tag=*/nullptr);
+    CheckRegionMeshFiles(setup);
     if (effective_opts.after_setup)
     {
       // A step that fails on some ranks (it may run on rank 0 only) fails the case on all.
@@ -637,6 +682,7 @@ void RunRegressionCase(std::string_view case_dir, std::string_view config_json,
   // Wipe BlockTimer state so timings/peak-memory don't accumulate across cases.
   BlockTimer::Reset();
   palace::Run(iodata, comm, omp_threads, /*git_tag=*/nullptr);
+  CheckRegionMeshFiles(iodata);
   if (effective_opts.after_run)
   {
     effective_opts.after_run(stage.path());

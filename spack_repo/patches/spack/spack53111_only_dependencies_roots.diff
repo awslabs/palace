@@ -1,0 +1,82 @@
+Backport of https://github.com/spack/spack/pull/53111 to Spack 1.2.2, from the v1.2 backports of
+its author: with `spack install --only dependencies` and `spack buildcache push --only
+dependencies`, install and push the requested specs that other requested specs depend on, such
+as the gcc of the `compilers` group of the container environment (awslabs/palace#731). Remove
+when Palace moves to a Spack release with the fix.
+
+diff --git a/lib/spack/spack/cmd/buildcache.py b/lib/spack/spack/cmd/buildcache.py
+index 8284a6f..a5da7ba 100644
+--- a/lib/spack/spack/cmd/buildcache.py
++++ b/lib/spack/spack/cmd/buildcache.py
+@@ -473,14 +473,14 @@ def _specs_to_be_packaged(
+         deptype = dt.ALL
+     else:
+         deptype = dt.RUN | dt.LINK | dt.TEST
++    if "package" not in things_to_install:
++        # Traverse from the dependencies instead, so that requested specs that other requested
++        # specs depend on are still pushed
++        requested = [d for s in requested for d in s.dependencies(deptype=deptype)]
+     specs = [
+         s
+         for s in traverse.traverse_nodes(
+-            requested,
+-            root="package" in things_to_install,
+-            deptype=deptype,
+-            order="breadth",
+-            key=traverse.by_dag_hash,
++            requested, deptype=deptype, order="breadth", key=traverse.by_dag_hash
+         )
+         if not s.external
+     ]
+diff --git a/lib/spack/spack/new_installer.py b/lib/spack/spack/new_installer.py
+index 3a82faa..2b32c8f 100644
+--- a/lib/spack/spack/new_installer.py
++++ b/lib/spack/spack/new_installer.py
+@@ -1480,7 +1480,11 @@ def __init__(
+         be installed. Installed packages are pruned from the graph, and build dependencies are only
+         included when necessary."""
+         self.roots = {s.dag_hash() for s in specs}
+-        self.nodes = {s.dag_hash(): s for s in specs}
++        if not install_package:
++            # Requested specs that other requested specs depend on are not roots: they are
++            # installed like any other dependency, if needed
++            self.roots.difference_update(_dependency_hashes(specs))
++        self.nodes = {s.dag_hash(): s for s in specs if s.dag_hash() in self.roots}
+         self.parent_to_child: Dict[str, Set[str]] = {}
+         self.child_to_parent: Dict[str, Set[str]] = {}
+         overwrite_set = overwrite_set or set()
+@@ -1556,7 +1560,7 @@ def __init__(
+ 
+         # If we're not installing the package itself, mark root specs for pruning too
+         if not install_package:
+-            self.pruned.update(s.dag_hash() for s in specs)
++            self.pruned.update(self.roots)
+ 
+         # Prune specs from the build graph. Their parents become parents of their children and
+         # their children become children of their parents.
+@@ -1864,6 +1868,25 @@ def schedule_builds(
+     return ScheduleResult(blocked, to_start, newly_installed, to_mark_explicit)
+ 
+ 
++def _dependency_hashes(specs: List[spack.spec.Spec]) -> Set[str]:
++    """DAG hashes of the dependencies, and build specs of spliced specs, of all specs reachable
++    from the given specs."""
++    result: Set[str] = set()
++    visited: Set[str] = set()
++    stack = list(specs)
++    while stack:
++        spec = stack.pop()
++        if spec.dag_hash() in visited:
++            continue
++        visited.add(spec.dag_hash())
++        children = spec.dependencies()
++        if spec.build_spec is not spec:
++            children.append(spec.build_spec)
++        result.update(child.dag_hash() for child in children)
++        stack.extend(children)
++    return result
++
++
+ def _node_to_roots(roots: List[spack.spec.Spec]) -> Dict[str, FrozenSet[str]]:
+     """Map each node in a graph to the set of root node DAG hashes that can reach it.
+ 

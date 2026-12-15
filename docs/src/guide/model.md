@@ -18,6 +18,26 @@ coordinates are in ``\mu``m, this is the default value). All other entries in th
 configuration file which have units of length should be specified in units of
 `config["Model"]["L0"]` m.
 
+A 2D mesh is the cross-section of a slab whose depth in the third direction is the
+characteristic length [`config["Model"]["Lc"]`](../config/reference.md#config-model-lc),
+which by default is the largest dimension of the mesh, and so changes with its extent (the
+log prints it in meters). The terminals, current sources, and ports of the configuration
+span this depth, and the results are those of the slab: divide the capacitances, energies,
+powers, and fluxes by the depth in meters for their values per unit length. A source
+current spans the depth too, so the inductances and magnetic energies of a 2D magnetostatic
+model vary inversely with it: multiply the inductances by the depth for values that do not
+depend on it (in H·m). The `"R"`, `"L"`, and `"C"` of a lumped port are those of the port
+over the whole depth, so the same values give different results for another depth: a port
+with `"R": 50` in a slab 0.25 m deep gives the same S-parameters and energies as one with
+`"R": 12.5` in a slab 1 m deep. The surface values `"Rs"`, `"Ls"`, and `"Cs"` of a port do
+not depend on the depth.
+
+In a [`"BoundaryMode"`](problem.md#Mode-analysis-problems) simulation, the mesh is the
+cross-section of a line: the effective indices, impedances, voltages, and the
+per-unit-length inductances and capacitances of `mode-Z.csv` do not depend on the depth,
+while the energies in `domain-E.csv` and the fluxes in `surface-F.csv` are still those of
+the slab.
+
 MFEM supports a [wide variety](https://mfem.org/mesh-formats/) of mesh formats. In
 addition, *Palace* has built-in support for
 [Nastran (`.nas`, `.bdf`)](https://docs.plm.automation.siemens.com/tdoc/scnastran/2020_1/help/#uid:index_element)

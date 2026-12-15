@@ -57,6 +57,7 @@ PALACE_JSON_SERIALIZE_ENUM(TimeSteppingScheme)
 PALACE_JSON_SERIALIZE_ENUM(Excitation)
 PALACE_JSON_SERIALIZE_ENUM(LinearSolver)
 PALACE_JSON_SERIALIZE_ENUM(KrylovSolver)
+PALACE_JSON_SERIALIZE_ENUM(MultigridCycle)
 PALACE_JSON_SERIALIZE_ENUM(MultigridCoarsening)
 PALACE_JSON_SERIALIZE_ENUM(PreconditionerSide)
 PALACE_JSON_SERIALIZE_ENUM(PMLSubdomainSolver)
@@ -66,6 +67,7 @@ PALACE_JSON_SERIALIZE_ENUM(Orthogonalization)
 PALACE_JSON_SERIALIZE_ENUM(DomainOrthogonalizationWeight)
 PALACE_JSON_SERIALIZE_ENUM(Device)
 PALACE_JSON_SERIALIZE_ENUM(InactivePortMode)
+PALACE_JSON_SERIALIZE_ENUM(InteriorBoundaryOutput)
 }  // namespace palace
 
 namespace palace::config
@@ -252,6 +254,15 @@ ProblemData::ProblemData(const json &problem)
     output_formats.paraview = output_formats_it->value("Paraview", output_formats.paraview);
     output_formats.gridfunction =
         output_formats_it->value("GridFunction", output_formats.gridfunction);
+    output_formats.interior_boundaries =
+        output_formats_it->value("InteriorBoundaries", output_formats.interior_boundaries);
+    if (output_formats.interior_boundaries == InteriorBoundaryOutput::TWO_SIDED &&
+        !output_formats.paraview)
+    {
+      Mpi::Warning("config[\"Problem\"][\"OutputFormats\"][\"InteriorBoundaries\"] has no "
+                   "effect without ParaView output, as it only applies to the ParaView "
+                   "boundary data collection!\n");
+    }
   }
 }
 
@@ -2156,6 +2167,7 @@ LinearSolverData::LinearSolverData(const json &linear)
   mg_smooth_sf_max = linear.value("MGSmoothEigScaleMax", mg_smooth_sf_max);
   mg_smooth_sf_min = linear.value("MGSmoothEigScaleMin", mg_smooth_sf_min);
   mg_smooth_cheby_4th = linear.value("MGSmoothChebyshev4th", mg_smooth_cheby_4th);
+  mg_cycle = linear.value("MGCycleType", mg_cycle);
 
   // Preconditioner-specific options.
   pc_mat_real = linear.value("PCMatReal", pc_mat_real);

@@ -1220,6 +1220,7 @@ void WavePortData::Initialize(double omega)
       mode_solver->GetEigenvector(mode_idx - 1, e0);
     }
     WarnNonPassiveFarfield(kn0, omega);
+    WarnRoundoff(kn0, omega);
     if (port_comm != MPI_COMM_NULL)
     {
       linalg::NormalizePhase(port_comm, e0);
@@ -1469,6 +1470,29 @@ void WavePortData::WarnEvanescent(std::complex<double> kn, std::complex<double> 
                "{:.3e}{:+.3e}i): the port is below cutoff, or \"Mode\" or \"Target\" does "
                "not select the intended mode!\n",
                fmt::join(attr_list, ", "), n_eff.real(), n_eff.imag());
+}
+
+void WavePortData::WarnRoundoff(std::complex<double> kn, double omega)
+{
+  // The estimate is the same on all ranks, and collective on the FE space communicator (e0
+  // is empty on the ranks without port elements).
+  if (warned_roundoff)
+  {
+    return;
+  }
+  const double error = mode_solver->EstimateRoundoffError(e0);
+  if (error <= ModeEigenSolver::ROUNDOFF_ERROR_WARNING)
+  {
+    return;
+  }
+  warned_roundoff = true;
+  const std::complex<double> n_eff = kn / omega;
+  Mpi::Warning(
+      "Roundoff limits the accuracy of the propagation constant of the mode of the "
+      "wave port with attributes {} (n_eff = {:.3e}{:+.3e}i, relative error up to about "
+      "{:.0e}). {}\n",
+      fmt::join(attr_list, ", "), n_eff.real(), n_eff.imag(), error,
+      ModeEigenSolver::RoundoffErrorHint());
 }
 
 void WavePortData::WarnNonPassiveFarfield(std::complex<double> kn, double omega)

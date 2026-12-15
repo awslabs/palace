@@ -1208,6 +1208,73 @@ TEST_CASE("WavePortOperator mode which gains energy on second-order absorbing ed
   }
 }
 
+TEST_CASE("WavePortOperator warns once when roundoff limits the accuracy of its mode",
+          "[waveportoperator][Serial][Parallel]")
+{
+  // The ports z = 0 and z = 1 of a parallel-plate guide 1 wide, 0.4 high and 1 long in
+  // units of L0, with PEC plates y = 0 and y = 0.4 and PMC sides, of TEM mode n_eff = 1: a
+  // guide 1 cm wide, or a guide 10 nm wide with elements of a few nanometers, where
+  // roundoff limits the accuracy of the mode at 10 and 20 GHz. Each port then warns once.
+  MPI_Comm comm = Mpi::World();
+  const double L0 = GENERATE(1.0e-2, 1.0e-8);
+  // MakeCartesian3D boundary attributes: z = 0 is 1, y = 0 is 2, x = 1 is 3, y = 0.4 is 4,
+  // x = 0 is 5, and z = 1 is 6.
+  json setup = {
+      {"Problem", {{"Type", "Driven"}, {"Output", ""}}},
+      {"Model", {{"Mesh", "box.mesh"}, {"L0", L0}}},
+      {"Domains", {{"Materials", json::array({{{"Attributes", {1}}}})}}},
+      {"Boundaries",
+       {{"PEC", {{"Attributes", {2, 4}}}},
+        {"WavePort", json::array({{{"Index", 1}, {"Attributes", {1}}, {"Excitation", true}},
+                                  {{"Index", 2}, {"Attributes", {6}}}})}}},
+      {"Solver",
+       {{"Order", 1},
+        {"Driven", {{"Samples", json::array({{{"Type", "Point"}, {"Freq", {10.0}}}})}}}}}};
+  IoData iodata(setup, /*print=*/false);
+  auto smesh = std::make_unique<mfem::Mesh>(
+      mfem::Mesh::MakeCartesian3D(2, 2, 2, mfem::Element::HEXAHEDRON, 1.0, 0.4, 1.0));
+  iodata.model.Lc = mesh::ComputeReferenceLength(smesh, comm);
+  iodata.NondimensionalizeInputs(smesh);
+  std::vector<std::unique_ptr<Mesh>> mesh;
+  mesh.push_back(std::make_unique<Mesh>(std::make_unique<mfem::ParMesh>(comm, *smesh)));
+  SpaceOperator space_op(iodata, mesh);
+  auto &wp_op = space_op.GetWavePortOp();
+  REQUIRE(wp_op.Size() == 2);
+  std::string out;
+  for (const double freq_ghz : {10.0, 20.0})
+  {
+    const double omega =
+        2.0 * std::numbers::pi *
+        iodata.units.Nondimensionalize<Units::ValueType::FREQUENCY>(freq_ghz);
+    out += test::CaptureStdout([&] { wp_op.PrepareFrequency(omega); });
+    for (const auto &[idx, data] : wp_op)
+    {
+      const std::complex<double> n_eff = data.kn0 / omega;
+      CAPTURE(L0, freq_ghz, idx, n_eff);
+      CHECK(std::abs(n_eff - 1.0) < ((L0 < 1.0e-6) ? 1.0e-3 : 1.0e-9));
+    }
+  }
+  if (Mpi::Root(comm))
+  {
+    CAPTURE(L0);
+    for (const int attr : {1, 6})
+    {
+      const auto warning = fmt::format("Roundoff limits the accuracy of the propagation "
+                                       "constant of the mode of the wave port with "
+                                       "attributes {} (",
+                                       attr);
+      int count = 0;
+      for (auto pos = out.find(warning); pos != std::string::npos;
+           pos = out.find(warning, pos + 1))
+      {
+        count++;
+      }
+      CAPTURE(attr);
+      CHECK(count == ((L0 < 1.0e-6) ? 1 : 0));
+    }
+  }
+}
+
 TEST_CASE("WavePortOperator anisotropic permeability",
           "[waveportoperator][Serial][Parallel]")
 {

@@ -13,6 +13,7 @@
 #include <set>
 #include <sstream>
 #include <string>
+#include <string_view>
 #include <unordered_map>
 #include <unordered_set>
 #include <utility>
@@ -20,8 +21,7 @@
 #include <fmt/ranges.h>
 #include "fem/coefficient.hpp"
 #include "fem/interpolator.hpp"
-#include "fem/substructure.hpp"
-#include "fem/substructuremodel.hpp"
+#include "fem/substructuremesh.hpp"
 #include "utils/communication.hpp"
 #include "utils/diagnostic.hpp"
 #include "utils/filesystem.hpp"
@@ -43,13 +43,26 @@ namespace
 // lost!
 constexpr auto MSH_FLT_PRECISION = std::numeric_limits<double>::max_digits10;
 
+// Meshes saved to the output directory are gzip-compressed when MFEM is built with zlib,
+// and written uncompressed otherwise. MFEM detects gzip from the file's magic bytes on
+// read, so a saved mesh reads back as an input mesh regardless of its name.
+#if defined(MFEM_USE_ZLIB)
+constexpr bool COMPRESS_SAVED_MESH = true;
+#else
+constexpr bool COMPRESS_SAVED_MESH = false;
+#endif
+
+// The path of a mesh saved to the output directory: the input mesh name with the given
+// suffix, and the ".meshgz" extension when compressed, or ".mesh" otherwise.
+fs::path SavedMeshPath(const IoData &, std::string_view = {});
+
+// Write the mesh of the root process of the communicator to a file as a serial mesh: a
+// parallel mesh must have all of its elements on the root. Collective.
+void WriteSerialMesh(const fs::path &, MPI_Comm, const mfem::Mesh &);
+
 // Load the serial mesh from disk.
 std::unique_ptr<mfem::Mesh> LoadMesh(const std::string &, bool,
                                      const config::BoundaryData &);
-
-// Add the collar of the model's mesh of the region to the serial mesh of an online
-// substructuring run whose elements are all in the region (see AddRegionCollar).
-void AddModelCollar(std::unique_ptr<mfem::Mesh> &, const IoData &);
 
 // Read a serial mesh from a stream like the mfem::Mesh stream constructor, but removing the
 // boundary elements which are not faces of any element of the mesh.
@@ -73,8 +86,10 @@ void SplitMeshElements(std::unique_ptr<mfem::Mesh> &, bool, bool);
 // cache usage.
 void ReorderMeshElements(mfem::Mesh &, bool = true);
 
-// Check that mesh boundary conditions are given for external boundaries.
-std::unordered_map<int, int> CheckMesh(const mfem::Mesh &, const config::BoundaryData &);
+// Check that mesh boundary conditions are given for external boundaries (but those of the
+// given attribute, of the interface of a mesh of the region alone, if positive).
+std::unordered_map<int, int> CheckMesh(const mfem::Mesh &, const config::BoundaryData &,
+                                       int = 0);
 
 // Adding boundary elements for material interfaces and exterior boundaries, and "crack"
 // desired internal boundary elements to disconnect the elements on either side.
@@ -147,6 +162,36 @@ bool UseNCMeshFile(const IoData &iodata)
          iodata.problem.type != ProblemType::BOUNDARYMODE;
 }
 
+// Remove the given attributes from the boundary conditions which act on boundary faces (on
+// a mesh of the region alone, the environment's, which the mesh lacks: their boundaries are
+// in the substructuring model), so that they are not reported unknown. The list of all
+// attributes keeps them.
+void RemoveBoundaryAttributes(config::BoundaryData &boundaries,
+                              const std::vector<int> &absent)
+{
+  if (absent.empty())
+  {
+    return;
+  }
+  auto gone = [&](int a) { return std::ranges::find(absent, a) != absent.end(); };
+  std::erase_if(boundaries.pec.attributes, gone);
+  std::erase_if(boundaries.pmc.attributes, gone);
+  std::erase_if(boundaries.auxpec.attributes, gone);
+  std::erase_if(boundaries.farfield.attributes, gone);
+  auto prune = [&](auto &entries)
+  {
+    for (auto &data : entries)
+    {
+      std::erase_if(data.attributes, gone);
+    }
+    std::erase_if(entries, [](const auto &data) { return data.attributes.empty(); });
+  };
+  prune(boundaries.conductivity);
+  prune(boundaries.impedance);
+  prune(boundaries.rational_impedance);
+  prune(boundaries.superconductor);
+}
+
 }  // namespace
 
 std::unique_ptr<mfem::Mesh> Load(IoData &iodata, MPI_Comm comm, bool parallel_nc)
@@ -162,6 +207,7 @@ std::unique_ptr<mfem::Mesh> Load(IoData &iodata, MPI_Comm comm, bool parallel_nc
   // nonconforming meshes.
   std::unique_ptr<mfem::Mesh> smesh;
   bool use_mesh_partitioner = !use_amr || !refinement.nonconformal;
+  std::vector<int> absent;  // of the environment, on a mesh of the region alone
   {
     // The coarse mesh of a mesh read in parallel, on every process, without nodes until
     // Partition refines it.
@@ -183,10 +229,21 @@ std::unique_ptr<mfem::Mesh> Load(IoData &iodata, MPI_Comm comm, bool parallel_nc
     if (Mpi::Root(comm) && !nc_file)
     {
       smesh = LoadMesh(iodata.model.mesh, iodata.model.remove_curvature, iodata.boundaries);
-      AddModelCollar(smesh, iodata);
+      iodata.region_mesh_interface = AddModelCollar(smesh, iodata, &absent);
       use_mesh_partitioner &= smesh->Conforming();
     }
     Mpi::Broadcast(1, &use_mesh_partitioner, 0, comm);
+    Mpi::Broadcast(1, &iodata.region_mesh_interface, 0, comm);
+    int nabsent = static_cast<int>(absent.size());
+    Mpi::Broadcast(1, &nabsent, 0, comm);
+    absent.resize(nabsent);
+    Mpi::Broadcast(nabsent, absent.data(), 0, comm);
+    RemoveBoundaryAttributes(iodata.boundaries, absent);
+    MFEM_VERIFY(!iodata.region_mesh_interface ||
+                    (refinement.max_it == 0 && refinement.uniform_ref_levels == 0 &&
+                     refinement.ser_uniform_ref_levels == 0 &&
+                     refinement.GetBoxes().empty() && refinement.GetSpheres().empty()),
+                kRegionMeshRefined);
   }
 
   MPI_Comm node_comm = MPI_COMM_NULL;
@@ -201,7 +258,7 @@ std::unique_ptr<mfem::Mesh> Load(IoData &iodata, MPI_Comm comm, bool parallel_nc
     {
       // Only one process per node reads the serial mesh when not using the partitioner.
       smesh = LoadMesh(iodata.model.mesh, iodata.model.remove_curvature, iodata.boundaries);
-      AddModelCollar(smesh, iodata);
+      AddModelCollar(smesh, iodata);  // as on the root
       MFEM_VERIFY(!(smesh->Nonconforming() && use_mesh_partitioner),
                   "Cannot use mesh partitioner on a nonconforming mesh!");
     }
@@ -375,7 +432,7 @@ std::unique_ptr<mfem::Mesh> Load(IoData &iodata, MPI_Comm comm, bool parallel_nc
   // insertion. Only meaningful on an initial conformal mesh.
   if (smesh->Conforming())
   {
-    auto face_to_be = CheckMesh(*smesh, iodata.boundaries);
+    auto face_to_be = CheckMesh(*smesh, iodata.boundaries, iodata.region_mesh_interface);
     if (iodata.model.crack_bdr_elements.value_or(true) || iodata.model.add_bdr_elements)
     {
       while (AddInterfaceBdrElements(iodata, smesh, face_to_be, comm) != 1)
@@ -3060,46 +3117,26 @@ double RebalanceMesh(const IoData &iodata, std::unique_ptr<mfem::ParMesh> &mesh,
 
   if (iodata.model.refinement.save_adapt_mesh)
   {
-    // Write the mesh to disk as one serial file. When MFEM is built with zlib the mesh
-    // is gzip-compressed and written with a ".meshgz" extension; MFEM detects gzip from the
-    // file's magic bytes on read, so a restart reopens it transparently regardless of the
-    // name. Without zlib it is written uncompressed as ".mesh".
-    auto sfile = fs::path(iodata.problem.output) / fs::path(iodata.model.mesh).stem();
-#if defined(MFEM_USE_ZLIB)
-    constexpr bool compress_mesh = true;
-    sfile += ".meshgz";
-#else
-    constexpr bool compress_mesh = false;
-    sfile += ".mesh";
-#endif
-
+    // Write the mesh to disk as one file, in parallel for a nonconforming mesh if possible.
+    const auto sfile = SavedMeshPath(iodata);
     auto PrintSerial = [&](mfem::Mesh &smesh)
     {
       // The gathered serial mesh holds all elements on the root rank, so the counts are
       // exact global topological counts. Compute before writing (the counts are
-      // scale-invariant, so dimensionalization inside the write is irrelevant).
+      // scale-invariant, so the dimensionalization is irrelevant).
       if (out_counts != nullptr && Mpi::Root(comm))
       {
         FillMeshEntityCounts(smesh, *out_counts);
       }
-      BlockTimer bt(Timer::IO);
-      WriteRootOutputFile(
-          sfile, comm,
-          [&](std::ostream &stream)
-          {
-            stream << std::scientific;
-            stream.precision(MSH_FLT_PRECISION);
-            mesh::DimensionalizeMesh(smesh, iodata.units.GetMeshLengthRelativeScale());
-            smesh.Mesh::Print(
-                stream);  // Do not need to nondimensionalize the temporary mesh
-          },
-          compress_mesh);
+      // Do not need to nondimensionalize the temporary mesh.
+      mesh::DimensionalizeMesh(smesh, iodata.units.GetMeshLengthRelativeScale());
+      WriteSerialMesh(sfile, comm, smesh);
     };
 
     std::string reason;
     if (mesh->Nonconforming() &&
         !PrintParallelNCMesh(*mesh, iodata.units.GetMeshLengthRelativeScale(),
-                             sfile.string(), compress_mesh, out_counts, &reason))
+                             sfile.string(), COMPRESS_SAVED_MESH, out_counts, &reason))
     {
       static bool warned = false;
       if (!warned)
@@ -3132,34 +3169,36 @@ double RebalanceMesh(const IoData &iodata, std::unique_ptr<mfem::ParMesh> &mesh,
   return ratio;
 }
 
+fs::path PreprocessedMeshPath(const IoData &iodata)
+{
+  return SavedMeshPath(iodata, "_preprocessed");
+}
+
 }  // namespace mesh
 
 namespace
 {
 
-void AddModelCollar(std::unique_ptr<mfem::Mesh> &mesh, const IoData &iodata)
+fs::path SavedMeshPath(const IoData &iodata, std::string_view suffix)
 {
-  const auto &sub = iodata.solver.substructuring;
-  if (!sub || !sub->Online() || !RegionElementsOnly(*mesh, sub->region_attributes))
-  {
-    return;
-  }
-  const auto collar = ReadModelCollar(sub->model_file);
-  MFEM_VERIFY(
-      collar || substructuring::ModelFile::Read(sub->model_file, MPI_COMM_SELF).version > 0,
-      "Cannot read the substructuring model \""
-          << sub->model_file << "\" (run offline first, without \"ModelFile\")!");
-  MFEM_VERIFY(collar, "The mesh holds the region only, and the substructuring model \""
-                          << sub->model_file
-                          << "\" holds no collar for it (an offline run writes it with the "
-                             "mesh of the region, from a conforming mesh): run on the full "
-                             "mesh!");
-  if (auto merged = AddRegionCollar(*mesh, *collar))
-  {
-    Mpi::Print("Added the collar of the substructuring model to the mesh: {:d} elements\n",
-               merged->GetNE() - mesh->GetNE());
-    mesh = std::move(merged);
-  }
+  auto path = fs::path(iodata.problem.output) / fs::path(iodata.model.mesh).stem();
+  path += suffix;
+  path += COMPRESS_SAVED_MESH ? ".meshgz" : ".mesh";
+  return path;
+}
+
+void WriteSerialMesh(const fs::path &path, MPI_Comm comm, const mfem::Mesh &mesh)
+{
+  BlockTimer bt(Timer::IO);
+  WriteRootOutputFile(
+      path, comm,
+      [&](std::ostream &stream)
+      {
+        stream << std::scientific;
+        stream.precision(MSH_FLT_PRECISION);
+        mesh.Mesh::Print(stream);
+      },
+      COMPRESS_SAVED_MESH);
 }
 
 std::unique_ptr<mfem::Mesh> LoadMesh(const std::string &mesh_file, bool remove_curvature,
@@ -5081,7 +5120,8 @@ std::unordered_map<int, int> GetFaceToBdrElementMap(const mfem::Mesh &mesh,
 }
 
 std::unordered_map<int, int> CheckMesh(const mfem::Mesh &mesh,
-                                       const config::BoundaryData &boundaries)
+                                       const config::BoundaryData &boundaries,
+                                       int interface_attribute)
 {
   // Check for:
   //   (1) Boundary elements with no prescribed boundary condition, and
@@ -5104,7 +5144,7 @@ std::unordered_map<int, int> CheckMesh(const mfem::Mesh &mesh,
     if (it != face_to_be.end())
     {
       int attr = mesh.GetBdrAttribute(it->second);
-      if (!bdr_marker[attr - 1])
+      if (!bdr_marker[attr - 1] && attr != interface_attribute)
       {
         // Boundary element with no prescribed boundary condition.
         bdr_warn_list.insert(attr);
@@ -5584,17 +5624,11 @@ int AddInterfaceBdrElements(IoData &iodata, std::unique_ptr<mfem::Mesh> &orig_me
     }
   }
 
-  // Export mesh after pre-processing, before cracking boundary elements.
+  // Export the mesh before cracking, as SaveAdaptMesh saves an adapted mesh. Not every
+  // process holds the serial mesh here, so the root writes it alone.
   if (iodata.model.export_prerefined_mesh && Mpi::Root(comm))
   {
-    auto meshfile =
-        fs::path(iodata.model.mesh).replace_extension().string() + "_preprocessed.mesh";
-    WriteOutputFile(meshfile,
-                    [&](std::ostream &fo)
-                    {
-                      fo.precision(MSH_FLT_PRECISION);
-                      orig_mesh->Print(fo);
-                    });
+    WriteSerialMesh(mesh::PreprocessedMeshPath(iodata), MPI_COMM_SELF, *orig_mesh);
   }
 
   // Create the new mesh. We can't just add the new vertices and boundary elements to the
@@ -5752,6 +5786,19 @@ int AddInterfaceBdrElements(IoData &iodata, std::unique_ptr<mfem::Mesh> &orig_me
                                      : orig_mesh->ElementToFaceTable());
     int bdr_attr_max =
         orig_mesh->bdr_attributes.Size() ? orig_mesh->bdr_attributes.Max() : 0;
+    if (iodata.region_mesh_interface > 0)
+    {
+      // A mesh of the region alone lacks the boundary attributes of the environment, which
+      // the configuration names: the new attributes are above them too.
+      for (const auto *attrs :
+           {&iodata.boundaries.attributes, &iodata.boundaries.postpro.attributes})
+      {
+        if (!attrs->empty())
+        {
+          bdr_attr_max = std::max(bdr_attr_max, *std::ranges::max_element(*attrs));
+        }
+      }
+    }
     for (int f = 0; f < orig_mesh->GetNumFaces(); f++)
     {
       if (new_face_bdr_elem[f] > 0)

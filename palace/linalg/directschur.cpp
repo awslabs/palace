@@ -496,7 +496,9 @@ DirectSchurSolverT<T>::DirectSchurSolverT(MPI_Comm comm, HYPRE_BigInt n_glob, in
     n_schur(static_cast<int>(schur_vars.size())), rows(std::move(local_rows)),
     val(std::move(A.val))
 {
-  switch (type)
+  // Without internal variables (every variable a Schur one), the Schur complement is the
+  // matrix itself: there is nothing to factor.
+  switch (n_glob > n_schur ? type : LinearSolver::DEFAULT)
   {
 #if defined(MFEM_USE_STRUMPACK)
     case LinearSolver::STRUMPACK:
@@ -516,8 +518,9 @@ DirectSchurSolverT<T>::DirectSchurSolverT(MPI_Comm comm, HYPRE_BigInt n_glob, in
       break;
 #endif
     default:
-      MFEM_ABORT("DirectSchurSolver factors with STRUMPACK or SuperLU_DIST, and Palace is "
-                 "not built with the one requested!");
+      MFEM_VERIFY(n_glob == n_schur,
+                  "DirectSchurSolver factors with STRUMPACK or SuperLU_DIST, and Palace is "
+                  "not built with the one requested!");
   }
   MFEM_VERIFY(n_glob <= std::numeric_limits<int>::max(),
               "DirectSchurSolver needs fewer than 2^31 unknowns!");
@@ -724,6 +727,11 @@ template <typename T>
 void DirectSchurSolverT<T>::Factor()
 {
   Distribute();
+  if (!fact)
+  {
+    schur = std::move(ss_val);  // no internal variables: S = A_SS
+    return;
+  }
   if (fact->Factor({n_int, n_schur, int_off, n_int_glob, ii_ptr, ii_col, ii_val, is_ptr,
                     is_col, is_val, ss_slots, ss_val},
                    schur))
@@ -773,6 +781,11 @@ template <typename T>
 void DirectSchurSolverT<T>::SolveInterior(const std::vector<T> &b, std::vector<T> &x,
                                           int nb) const
 {
+  if (!fact)
+  {
+    x.assign(b.size(), T(0));  // no internal variables
+    return;
+  }
   fact->Solve(b, x, nb);
 }
 

@@ -94,7 +94,7 @@ runs:
       continue-on-error: true
       shell: bash
       run: |
-        for ppa in apptainer/ppa ubuntu-toolchain-r/test; do
+        for ppa in apptainer/ppa; do
           key_file="$GITHUB_ACTION_PATH/apt-keys/${ppa/\//-}.asc"
           pinned=$(gpg --show-keys --with-colons "$key_file" | awk -F: '/^fpr/ {print $10; exit}')
           if ! current=$(curl -fsS --max-time 15 --retry 1 "https://api.launchpad.net/1.0/~${ppa%/*}/+archive/ubuntu/${ppa#*/}" |
@@ -214,7 +214,6 @@ runs:
             --build-arg "PALACE_TARGET=$PALACE_TARGET" \
             --build-arg "SPACK_PACKAGES_COMMIT=$SPACK_PACKAGES_COMMIT" \
             --build-arg "PALACE_GIT_COMMIT_ID=$PALACE_GIT_COMMIT_ID" \
-            --build-context "apt-keys=$GITHUB_ACTION_PATH/apt-keys" \
             -t "$IMAGE_NAME" .
         }
 
