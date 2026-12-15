@@ -181,6 +181,7 @@ target_compile_definitions(
   unit-tests
   PRIVATE "PALACE_TEST_DATA_DIR=\"${CMAKE_INSTALL_PREFIX}/share/palace/test/data\""
           "PALACE_MFEM_DATA_DIR=\"${MFEM_DATA_DIR}\""
+          "PALACE_SCHEMA_SOURCE_DIR=\"${CMAKE_CURRENT_SOURCE_DIR}/../../scripts/schema\""
           $<$<AND:$<BOOL:${PALACE_BUILD_WITH_COVERAGE}>,$<CXX_COMPILER_ID:AppleClang,Clang,IntelLLVM>>:PALACE_WITH_COVERAGE="LLVM">
           $<$<AND:$<BOOL:${PALACE_BUILD_WITH_COVERAGE}>,$<CXX_COMPILER_ID:GNU>>:PALACE_WITH_COVERAGE="GCC">
 )
