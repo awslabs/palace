@@ -64,10 +64,12 @@ set(ENZYME_DIR "" CACHE PATH
 # Enable Fortran if required
 if(PALACE_WITH_STRUMPACK OR PALACE_WITH_MUMPS OR PALACE_WITH_ARPACK)
   enable_language(Fortran)
-  # Clang links position-independent executables by default, but a GCC without default PIE
-  # compiles Fortran objects that cannot go into them
+  # Clang and GCC can differ in whether they link position-independent executables by
+  # default, and the objects of one then do not link into the executables of the other
   if(CMAKE_Fortran_COMPILER_ID STREQUAL "GNU" AND CMAKE_CXX_COMPILER_ID MATCHES "Clang")
-    string(APPEND CMAKE_Fortran_FLAGS " -fPIC")
+    foreach(_lang IN ITEMS C CXX Fortran)
+      string(APPEND CMAKE_${_lang}_FLAGS " -fPIC")
+    endforeach()
   endif()
 endif()
 
