@@ -190,18 +190,14 @@ if(PALACE_WITH_PARMETIS AND (PALACE_WITH_SUPERLU OR PALACE_WITH_STRUMPACK OR PAL
   list(PREPEND SOLVER_METIS_PACKAGES "ParMETIS")
 endif()
 
-# HYPRE is built with cusparse, curand (or HIP counterparts), and these are added to
-# HYPRE_LIBRARIES by the MFEM CMake build. However, this ignores the include directories
-# (for #include <cusparse.h>, for example), which we can add this way via CMake defining
-# CUDAToolkit_INCLUDE_DIRS (and the HIP counterpart).
+# HYPRE is built with cusparse and curand, and these are added to HYPRE_LIBRARIES by the
+# MFEM CMake build. However, this ignores the include directories (for #include
+# <cusparse.h>, for example), which we can add this way via CMake defining
+# CUDAToolkit_INCLUDE_DIRS. With HIP, MFEM adds the targets of the ROCm libraries, which
+# carry their include directories.
 if(PALACE_WITH_CUDA)
   list(APPEND MFEM_OPTIONS
     "-DHYPRE_REQUIRED_PACKAGES=CUDAToolkit"
-  )
-endif()
-if(PALACE_WITH_HIP)
-  list(APPEND MFEM_OPTIONS
-    "-DHYPRE_REQUIRED_PACKAGES=rocsparse"
   )
 endif()
 
