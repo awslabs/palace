@@ -57,7 +57,9 @@ set(PARMETIS_DIR "" CACHE STRING
 
 # Find MFEM. The mfem target also links HYPRE, METIS, the sparse direct solvers, SUNDIALS,
 # GSLIB, Umpire, and the other libraries MFEM was built with. It can link Threads::Threads,
-# which MFEM's CMake package does not find.
+# which MFEM's CMake package does not find. Palace links the shared CUDA runtime, so make
+# the CUDA targets of BLT, which the CMake package of Umpire creates, link it too.
+set(CUDA_USE_STATIC_CUDA_RUNTIME OFF)
 find_package(Threads REQUIRED)
 find_package(MFEM REQUIRED CONFIG)
 message(STATUS "Found MFEM: ${MFEM_VERSION} in ${MFEM_DIR}")
@@ -68,6 +70,7 @@ endif()
 # Enable CUDA/HIP if required
 if(MFEM_USE_CUDA)
   enable_language(CUDA)
+  set(CMAKE_CUDA_RUNTIME_LIBRARY Shared)
   find_package(CUDAToolkit REQUIRED)
   # C++20 device code: nvcc supports -std=c++20 from 12.0
   if(CMAKE_CUDA_COMPILER_ID STREQUAL "NVIDIA" AND
@@ -359,11 +362,11 @@ function(set_device_sources)
 endfunction()
 set_device_sources(${TARGET_SOURCES_DEVICE})
 
-# Palace uses the CUDA runtime, and libCEED cuBLAS and the CUDA driver API. Link them before
-# the dependencies: the -lcuda of libCEED's pkg-config file can name the "cuda" target of
-# BLT (from Umpire), which links the static CUDA runtime, so the shared one must come first.
-# FindCUDAToolkit resolves CUDA::cuda_driver to the toolkit stub at build time without adding
-# the stub directory to RPATH; the NVIDIA driver provides libcuda.so.1 at runtime.
+# Palace uses the CUDA runtime, and libCEED cuBLAS and the CUDA driver API. Link the driver
+# library: the -lcuda of libCEED's pkg-config file can name the "cuda" target of BLT (from
+# Umpire) instead. FindCUDAToolkit resolves CUDA::cuda_driver to the toolkit stub at build
+# time without adding the stub directory to RPATH; the NVIDIA driver provides libcuda.so.1
+# at runtime.
 target_link_libraries(${LIB_TARGET_NAME} PUBLIC ${GPU_LIBRARIES})
 
 # Add JIT source file path definition for libCEED
