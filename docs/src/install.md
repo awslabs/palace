@@ -292,7 +292,11 @@ make -j install
 ```
 
 Unlike the top-level build, this build installs to the CMake default prefix and sets no
-RPATH unless told otherwise. It finds:
+RPATH unless told otherwise. `CMAKE_INSTALL_RPATH_USE_LINK_PATH=ON` adds the directories
+of the libraries it links, except those that the compiler searches by default, which
+include the directories of `LIBRARY_PATH`. The environment scripts of Intel oneAPI, for
+example, put MKL and Intel MPI there. Add these directories with `-Wl,-rpath,<DIR>`, as
+for `libomp` above, or set `LD_LIBRARY_PATH` for the runs. It finds:
 
   - MFEM built with CMake, with MPI, and with the patches that *Palace* applies to it (in
     `cmake/ExternalMFEM.cmake`; the Spack package applies the same ones), through its CMake
@@ -318,7 +322,10 @@ RPATH unless told otherwise. It finds:
     otherwise `FindLAPACK` can select other libraries, and *Palace* then loads both. For
     example, with dependencies built with the sequential Intel MKL, set
     `-DBLA_VENDOR=Intel10_64lp_seq`, since without a vendor `FindLAPACK` can select the
-    threaded MKL.
+    threaded MKL. `BLA_VENDOR` cannot select the GNU interface and threading layers of MKL
+    (`mkl_gf_lp64`, `mkl_gnu_thread`) that dependencies built with GCC use, and with AOCL
+    it adds `-fopenmp` to the link: in these cases, set `BLAS_LIBRARIES` and
+    `LAPACK_LIBRARIES`.
   - nlohmann/json, pboettch/json-schema-validator, fmt, scnlib, and Eigen, through their
     CMake packages.
   - Catch2 3 for the unit tests. With `PALACE_FETCH_CATCH2=ON`, the build downloads Catch2
