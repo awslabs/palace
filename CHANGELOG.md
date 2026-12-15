@@ -75,7 +75,7 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     (`environment_interface.msh`, the same file whatever the number of processes), for
     meshing a redesigned region against it. Online runs on a mesh of the region alone check
     it against the model's interface, face by face, and add the environment elements the
-    model holds. SchemaVer 6-9-0. [PR 995](https://github.com/awslabs/palace/pull/995).
+    model holds. SchemaVer 6-10-0. [PR 995](https://github.com/awslabs/palace/pull/995).
 
 #### Interface Changes
 
@@ -111,6 +111,11 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     instead of next to the input mesh, where the write could fail or replace the mesh
     exported by another simulation. `SaveAdaptIterations` leaves it in the top-level output
     directory. SchemaVer 6-7-3 [PR 1344](https://github.com/awslabs/palace/pull/1344).
+  - Eigenmode simulations with GMRES or FGMRES now choose the V-cycles of their geometric
+    multigrid preconditioners on the first two linear solves: symmetric ones, or one-sided
+    ones, which only pre-smooth, at twice the smoothing order of each level.
+    `config["Solver"]["Linear"]["MGCycleType"]` (`"Symmetric"`, `"OneSided"` or `"Auto"`)
+    sets them. SchemaVer 6-9-0 [PR 1233](https://github.com/awslabs/palace/pull/1233).
 
 #### Performance Improvements
 
@@ -157,6 +162,12 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     ([GCC PR 124802](https://gcc.gnu.org/PR124802)), and the Spack package conflicts with
     GCC 15.0 to 15.2 and the GCC 16.0 snapshots on x86.
     [PR 1349](https://github.com/awslabs/palace/pull/1349).
+  - Fixed adaptive frequency sweeps which aborted with "Minimal rational interpolation sample
+    in the span of the previous ones". Near high-Q resonances, where the samples are
+    dominated by the same few modes, the state of a new sample can be in the span of those
+    of the previous samples to round-off: such a sample is now a support point of the
+    interpolation which selects the samples, but adds no direction to it, as before 0.20.0.
+    [PR 1360](https://github.com/awslabs/palace/pull/1360).
   - Fixed the eigenvectors of eigenmode simulations with loss tangents which vary between
     materials or directions, or with a lumped port or impedance boundary which has only a
     capacitance: the divergence-free projection of the eigenvalue solve removed part of
@@ -282,6 +293,9 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     [PR 1355](https://github.com/awslabs/palace/pull/1355).
   - Fixed the PML quadrature unit test hanging on 3 or more MPI processes.
     [PR 1366](https://github.com/awslabs/palace/pull/1366).
+  - Fixed two unit tests that failed on some numbers of MPI processes because they checked
+    the values of each process: the boundary mode `Sn` test and the libCEED diagonal check.
+    [PR 1369](https://github.com/awslabs/palace/pull/1369).
 
 #### Documentation
 

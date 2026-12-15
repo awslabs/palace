@@ -143,6 +143,9 @@ private:
   std::vector<double> z;
 
 public:
+  // Add the sample with coefficients c at a frequency which is not a support point yet. A
+  // sample whose snapshot is in the span of the previous ones adds the support point, but
+  // no direction to the snapshot matrix.
   void AddSolutionSample(double omega, const Eigen::VectorXcd &c);
   // Location of the maximum error in the range of the samples. With a communicator, the
   // search is split over its processes (same result).
