@@ -184,8 +184,9 @@ class Palace(CMakePackage, CudaPackage, ROCmPackage):
         depends_on("superlu-dist~shared", when="~shared")
         depends_on("superlu-dist+int64", when="+int64")
         depends_on("superlu-dist~int64", when="~int64")
-        depends_on("superlu-dist+openmp", when="+openmp")
-        depends_on("superlu-dist~openmp", when="~openmp")
+        # CPU-only, as in the superbuild: with OpenMP, the solves can be inaccurate with more
+        # than one thread, and with GPU offload, SuperLU_DIST aborts on hosts without a GPU
+        depends_on("superlu-dist~openmp~cuda~rocm")
 
     with when("+strumpack"):
         depends_on("fortran", type="build", when="@:0.20")
@@ -930,7 +931,6 @@ class Palace(CMakePackage, CudaPackage, ROCmPackage):
             depends_on(f"sundials{cuda_variant}", when=f"+sundials{cuda_variant}")
             depends_on(f"slepc{cuda_variant}", when=f"+slepc{cuda_variant}")
             depends_on(f"petsc{cuda_variant}", when=f"+slepc{cuda_variant}")
-            depends_on(f"superlu-dist{cuda_variant}", when=f"+superlu-dist{cuda_variant}")
             depends_on(f"strumpack{cuda_variant}", when=f"+strumpack{cuda_variant}")
 
     with when("+rocm"):
@@ -950,7 +950,6 @@ class Palace(CMakePackage, CudaPackage, ROCmPackage):
             depends_on(f"sundials{rocm_variant}", when=f"+sundials{rocm_variant}")
             depends_on(f"slepc{rocm_variant}", when=f"+slepc{rocm_variant}")
             depends_on(f"petsc{rocm_variant}", when=f"+slepc{rocm_variant}")
-            depends_on(f"superlu-dist{rocm_variant}", when=f"+superlu-dist{rocm_variant}")
             depends_on(f"strumpack{rocm_variant}", when=f"+strumpack{rocm_variant}")
 
     depends_on("catch2@3:", type="test")

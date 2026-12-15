@@ -400,6 +400,10 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
   - Fixed static Spack builds with ifx failing to configure MFEM, which linked the Fortran
     runtime libraries of STRUMPACK and MUMPS only for gfortran.
     [PR 1113](https://github.com/awslabs/palace/pull/1113).
+  - The Spack package builds SuperLU_DIST without OpenMP and GPU support, as the superbuild
+    does. With OpenMP, eigenvalue solves could be inaccurate with more than one thread, and
+    with GPU support, runs aborted on hosts without a GPU.
+    [PR 1113](https://github.com/awslabs/palace/pull/1113).
 
 ## [0.20.0] - 2026-11-23
 
