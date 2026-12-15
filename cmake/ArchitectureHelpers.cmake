@@ -16,6 +16,16 @@ function(palace_append_architectures options_var lang)
   set(${options_var} "${options}" PARENT_SCOPE)
 endfunction()
 
+# Append -DGPU_TARGETS=<CMAKE_HIP_ARCHITECTURES> to an ExternalProject options list, for
+# dependencies that compile HIP sources as C++ with the hip::device target of ROCm, which
+# adds --offload-arch for each entry of GPU_TARGETS and ignores CMAKE_HIP_ARCHITECTURES.
+function(palace_append_hip_gpu_targets options_var)
+  palace_escape_external_project_list(escaped "${CMAKE_HIP_ARCHITECTURES}")
+  set(options "${${options_var}}")
+  list(APPEND options "-DGPU_TARGETS=${escaped}")
+  set(${options_var} "${options}" PARENT_SCOPE)
+endfunction()
+
 function(palace_parse_cuda_architecture architecture output_number output_kind)
   # Accept bare compute capabilities (80), the arch-conditional feature suffixes
   # nvcc uses for Hopper/Blackwell (90a, 100f), and CMake's -real/-virtual

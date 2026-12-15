@@ -40,13 +40,14 @@ if(PALACE_WITH_CUDA)
   set(MAKE_GENERATE_INC "BACKEND = cuda\\nGPU_TARGET = ${MAGMA_GPU_TARGET}\\n")
 endif()
 if(PALACE_WITH_HIP)
+  # MAGMA compiles its HIP sources as C++, and adds no --offload-arch for GPU_TARGET
   list(JOIN CMAKE_HIP_ARCHITECTURES " " MAGMA_GPU_TARGET)
   list(APPEND MAGMA_OPTIONS
     "-DMAGMA_ENABLE_HIP=ON"
-    "-DCMAKE_HIP_COMPILER=${CMAKE_HIP_COMPILER}"
+    "-DCMAKE_CXX_COMPILER=${CMAKE_HIP_COMPILER}"
     "-DGPU_TARGET=${MAGMA_GPU_TARGET}"
   )
-  palace_append_architectures(MAGMA_OPTIONS HIP)
+  palace_append_hip_gpu_targets(MAGMA_OPTIONS)
   set(MAKE_GENERATE_INC "BACKEND = hip\\nGPU_TARGET = ${MAGMA_GPU_TARGET}\\n")
 endif()
 set(MAKE_GENERATE_INC "${MAKE_GENERATE_INC}FORT = true\\n")
