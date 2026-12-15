@@ -381,6 +381,9 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
   - Fixed the superbuild linking the static CUDA runtime into Umpire, camp, and SUNDIALS,
     and the build of *Palace* adding it to the link after the shared one.
     [PR 1113](https://github.com/awslabs/palace/pull/1113).
+  - Fixed the superbuild building PETSc and SLEPc without the flags of
+    `CMAKE_SHARED_LINKER_FLAGS`, such as an RPATH to the OpenMP library of Clang.
+    [PR 1113](https://github.com/awslabs/palace/pull/1113).
   - Fixed the Git version in `palace --version` and in `GitTag` of `palace.json`, which was
     `UNKNOWN` for builds from a Git worktree or submodule.
     [PR 1113](https://github.com/awslabs/palace/pull/1113).
