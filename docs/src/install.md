@@ -239,6 +239,14 @@ cmake --build . -- -j 4
 
 which installs the binary executable in `${CMAKE_INSTALL_PREFIX}/bin/`.
 
+With Clang and `PALACE_WITH_OPENMP=ON`, the OpenMP library `libomp` can be in a directory
+that the dynamic linker does not search, for example `<LLVM>/lib/x86_64-unknown-linux-gnu`
+in a Spack installation of LLVM. CMake leaves this directory of the compiler out of the
+RPATHs: the installed programs do not find `libomp`, and the checks of MFEM that run test
+programs fail (for example with "Unable to determine HYPRE version"). Add it with
+`-DCMAKE_EXE_LINKER_FLAGS=-Wl,-rpath,<DIR>`, and the same for `CMAKE_SHARED_LINKER_FLAGS`
+and `CMAKE_MODULE_LINKER_FLAGS`, or set `LD_LIBRARY_PATH` for the build and the runs.
+
 ### Math libraries
 
 During the configure step, the build system will try to detect system installations of BLAS
