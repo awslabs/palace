@@ -104,9 +104,9 @@ if(PALACE_WITH_CUDA)
   endif()
 elseif(PALACE_WITH_HIP)
   enable_language(HIP)
-  get_filename_component(HIPCC_DIR ${CMAKE_HIP_COMPILER} DIRECTORY)
-  get_filename_component(BIN_HIPCC_DIR ${HIPCC_DIR} DIRECTORY)
-  set(ROCM_DIR "${BIN_HIPCC_DIR}" CACHE STRING
+  # The ROCm installation of the HIP compiler (clang++ in <ROCm>/llvm/bin), found by CMake
+  file(REAL_PATH "${CMAKE_HIP_COMPILER_ROCM_ROOT}" HIP_COMPILER_ROCM_DIR)
+  set(ROCM_DIR "${HIP_COMPILER_ROCM_DIR}" CACHE STRING
     "ROCm installation directory, typically /opt/rocm"
   )
   message(STATUS "Found HIP: ${ROCM_DIR}")
