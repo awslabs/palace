@@ -2,13 +2,17 @@
 // SPDX-License-Identifier: Apache-2.0
 
 #include <iostream>
+#include <optional>
 #include <string>
 #include <mfem.hpp>
 #include <catch2/catch_session.hpp>
+#include <catch2/reporters/catch_reporter_event_listener.hpp>
+#include <catch2/reporters/catch_reporter_registrars.hpp>
 #include "fem/libceed/ceed.hpp"
 #include "linalg/hypre.hpp"
 #include "linalg/slepc.hpp"
 #include "regression_helpers.hpp"
+#include "test-helpers.hpp"
 #include "utils/communication.hpp"
 #include "utils/device.hpp"
 #include "utils/omp.hpp"
@@ -33,6 +37,26 @@ int benchmark_order = 4;
 bool benchmark_assemble_q_data = false;
 bool benchmark_no_fa = false;
 bool benchmark_no_mfem_pa = false;
+
+namespace
+{
+
+// Restores the global assembly and integration-order settings at the end of each test
+// case, so that every test case starts from the defaults.
+class IntegrationSettingsListener : public Catch::EventListenerBase
+{
+  std::optional<test::IntegrationSettingsGuard> guard;
+
+public:
+  using Catch::EventListenerBase::EventListenerBase;
+
+  void testCaseStarting(const Catch::TestCaseInfo &) override { guard.emplace(); }
+  void testCaseEnded(const Catch::TestCaseStats &) override { guard.reset(); }
+};
+
+CATCH_REGISTER_LISTENER(IntegrationSettingsListener)
+
+}  // namespace
 
 int main(int argc, char *argv[])
 {
