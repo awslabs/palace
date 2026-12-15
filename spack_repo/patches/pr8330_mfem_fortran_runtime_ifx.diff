@@ -1,8 +1,8 @@
 diff --git a/repos/spack_repo/builtin/packages/mfem/package.py b/repos/spack_repo/builtin/packages/mfem/package.py
-index 8fe95ec74e..35e1d59c62 100644
+index 8fe95ec74e6..35e1d59c625 100644
 --- a/repos/spack_repo/builtin/packages/mfem/package.py
 +++ b/repos/spack_repo/builtin/packages/mfem/package.py
-@@ -755,13 +755,13 @@ class Mfem(Package, CMakePackage, CudaPackage, ROCmPackage):
+@@ -755,13 +755,13 @@ def extra_fortran_lib(self, spec):
                  mpi_lib_name = "libmpi_ibm_mpifh"
              if mpi_lib_name:
                  ef_libs += find_libraries(mpi_lib_name, root=mpi.prefix, recursive=True)
