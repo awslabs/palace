@@ -304,9 +304,13 @@ RPATH unless told otherwise. It finds:
     as the C++ compiler.
   - The ParMETIS header, on `CMAKE_PREFIX_PATH` or in `PARMETIS_DIR`, when
     `PALACE_WITH_PARMETIS=ON`.
-  - MPI, BLAS, and LAPACK, with the CMake modules `FindMPI` and `FindLAPACK` (`BLA_VENDOR`
-    selects the library; the environment variables of [Math libraries](#Math-libraries)
-    are not read).
+  - MPI, BLAS, and LAPACK, with the CMake modules `FindMPI` and `FindLAPACK`, which do not
+    read the environment variables of [Math libraries](#Math-libraries). Set `BLA_VENDOR`,
+    or `BLAS_LIBRARIES` and `LAPACK_LIBRARIES`, to the BLAS and LAPACK of the dependencies:
+    otherwise `FindLAPACK` can select other libraries, and *Palace* then loads both. For
+    example, with dependencies built with the sequential Intel MKL, set
+    `-DBLA_VENDOR=Intel10_64lp_seq`, since without a vendor `FindLAPACK` can select the
+    threaded MKL.
   - nlohmann/json, pboettch/json-schema-validator, fmt, scnlib, and Eigen, through their
     CMake packages.
   - Catch2 3 for the unit tests. With `PALACE_FETCH_CATCH2=ON`, the build downloads Catch2
