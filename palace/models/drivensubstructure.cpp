@@ -69,7 +69,7 @@ DrivenSubstructure::DrivenSubstructure(SpaceOperator &space_op,
                                        bool expand, bool nested_dissection,
                                        EnvironmentCondensation condensation,
                                        long long leaf_rows, double compression_tol)
-  : DrivenSubstructure(space_op, region_attributes, environment_attributes, nullptr, false,
+  : DrivenSubstructure(space_op, region_attributes, environment_attributes, nullptr, 0, 1.0,
                        solver, ordering, expand, nested_dissection, condensation, leaf_rows,
                        compression_tol)
 {
@@ -79,20 +79,20 @@ DrivenSubstructure::DrivenSubstructure(SpaceOperator &space_op,
                                        const std::vector<int> &region_attributes,
                                        const std::vector<int> &environment_attributes,
                                        const DrivenSubstructureModel &model,
-                                       bool region_mesh)
+                                       int region_mesh_interface, double length_scale)
   : DrivenSubstructure(space_op, region_attributes, environment_attributes, &model,
-                       region_mesh, LinearSolver::DEFAULT, SymbolicFactorization::DEFAULT,
-                       false, false, EnvironmentCondensation::DEFAULT,
-                       kNestedDissectionLeafRows, 0.0)
+                       region_mesh_interface, length_scale, LinearSolver::DEFAULT,
+                       SymbolicFactorization::DEFAULT, false, false,
+                       EnvironmentCondensation::DEFAULT, kNestedDissectionLeafRows, 0.0)
 {
 }
 
 DrivenSubstructure::DrivenSubstructure(
     SpaceOperator &space_op, const std::vector<int> &region_attributes,
     const std::vector<int> &environment_attributes, const DrivenSubstructureModel *saved,
-    bool region_mesh, LinearSolver solver, SymbolicFactorization ordering, bool expand,
-    bool nested_dissection, EnvironmentCondensation condensation, long long leaf_rows,
-    double compression_tol)
+    int region_mesh_interface, double length_scale, LinearSolver solver,
+    SymbolicFactorization ordering, bool expand, bool nested_dissection,
+    EnvironmentCondensation condensation, long long leaf_rows, double compression_tol)
   : space_op(space_op), solver(solver), ordering(ordering), online(saved != nullptr),
     expand(expand), nested_dissection(nested_dissection), condensation(condensation),
     leaf_rows(leaf_rows), compression_tol(compression_tol), region_attrs(region_attributes)
@@ -136,12 +136,12 @@ DrivenSubstructure::DrivenSubstructure(
   }
   MPI_Comm comm = fes.GetComm();
 
-  // A mesh of the region (online): Γ also holds the region's boundary DOFs at the points
-  // of the saved interface DOFs, where the environment was cut off.
+  // A mesh of the region alone (online): Γ also holds the region's DOFs on Γ's faces at the
+  // points of the saved interface DOFs, where the environment was cut off.
   std::vector<char> cut(nt, 0);
-  // With the saved model, the mesh holds its environment or the part of it in the mesh of
-  // the region, which the sweep tells by the model's record.
-  region_only = saved && region_mesh;
+  // With the saved model, the mesh holds its environment or, read as the region alone, the
+  // model's collar (see AddModelCollar).
+  region_only = saved && region_mesh_interface > 0;
   if (region_only)
   {
     std::vector<char> region_side(nt);
@@ -150,7 +150,8 @@ DrivenSubstructure::DrivenSubstructure(
       region_side[i] = rm[i] && !em[i] && !dbc[i];
     }
     cut = RegionMeshInterface(const_cast<mfem::ParFiniteElementSpace &>(fes), region_side,
-                              {}, saved->signatures, saved->sig_w);
+                              {}, saved->signatures, saved->sig_w, region_mesh_interface,
+                              length_scale);
   }
   iface = SubstructureInterface(ClassifyInterfaceTrueDofs(rm, em, dbc, cut),
                                 fes.GetMyTDofOffset(), comm);
@@ -1092,10 +1093,9 @@ std::vector<int> DrivenSubstructure::InterfaceBoundaryAttributes(
   return attrs;
 }
 
-std::vector<char> DrivenSubstructure::WriteRegionMesh(
-    const std::string &path, const std::string &interface_path, const std::string &model_id,
-    const std::vector<int> &port_attributes, double length_scale, double length_unit,
-    std::string &collar) const
+RegionMeshRecords DrivenSubstructure::WriteRegionMesh(
+    const std::string &model_path, const std::vector<int> &port_attributes,
+    double length_scale, double length_unit, const std::vector<int> &cracked) const
 {
   // The region, and the environment elements touching the DOFs of the environment's ports
   // or the region's Dirichlet DOFs (on Γ, set by boundary conditions of the environment).
@@ -1108,7 +1108,7 @@ std::vector<char> DrivenSubstructure::WriteRegionMesh(
     Mpi::Warning(fes.GetComm(),
                  "No mesh of the region is written for a nonconforming mesh: online runs "
                  "need the full mesh!\n");
-    return std::vector<char>(fes.GetParMesh()->GetNE(), 0);
+    return {};
   }
   std::vector<char> keep = BoundaryTrueDofs(port_attributes);
   mfem::Array<int> rm, em, ra, ea;
@@ -1127,13 +1127,15 @@ std::vector<char> DrivenSubstructure::WriteRegionMesh(
   {
     keep[dl[q]] = keep[dl[q]] || rm[dl[q]];
   }
-  std::vector<char> written =
-      palace::WriteRegionMesh(path, interface_path, model_id, fes, region_attrs, env.attrs,
-                              keep, length_scale, length_unit, collar);
-  Mpi::Print(" Writing the mesh of the region for online runs to {}, and the interface to "
-             "{}\n",
-             path, interface_path);
-  return written;
+  auto records = palace::WriteRegionMesh(model_path, fes, region_attrs, env.attrs, keep,
+                                         length_scale, length_unit, cracked);
+  if (records.written)
+  {
+    Mpi::Print(" Writing the mesh of the region alone for online runs to {}, and the "
+               "interface to {}\n",
+               RegionMeshPath(model_path), InterfaceMeshPath(model_path));
+  }
+  return records;
 }
 
 const Vector &DrivenSubstructure::FingerprintField(int k) const
@@ -1239,19 +1241,17 @@ bool DrivenSubstructure::OnInterface(const ComplexVector &b) const
 namespace
 {
 
-// The records of a driven model in its file (see substructuring::ModelFile): its ID, the
-// interface records and the collar of its mesh of the region; the header, a record per
-// field or group of fields after DHED [kVersion], and the record of the environment (later
-// ones supersede them, as the frequencies of an adaptive sweep are added; a reader skips
-// the records it does not know); and the condensed environment at each frequency, in the
-// order of the frequencies. The header records: DFPC [the fingerprint centers, 9 doubles],
-// DENF [env_fp], DEXC [excitations], DSFP [exc_fp], DPRT [ports], DPRA [port_attributes],
-// DFRQ [omega], DWGT [weights, empty for an exact model] and DSMP [error, tol, passivity,
-// converged (1 or 0)].
+// The records of a driven model in its file (see substructuring::ModelFile): the interface
+// records and those of its mesh of the region (see RegionMeshRecords); the header, a record
+// per field or group of fields after DHED [kVersion], and the record of the environment
+// (later ones supersede them, as the frequencies of an adaptive sweep are added; a reader
+// skips the records it does not know); and the condensed environment at each frequency, in
+// the order of the frequencies. The header records: DFPC [the fingerprint centers, 9
+// doubles], DENF [env_fp], DEXC [excitations], DSFP [exc_fp], DPRT [ports], DPRA
+// [port_attributes], DFRQ [omega], DWGT [weights, empty for an exact model] and DSMP
+// [error, tol, passivity, converged (1 or 0)].
 using ModelFile = substructuring::ModelFile;
 using substructuring::InterfaceRecords;
-using substructuring::kModelCollarTag;
-using substructuring::kModelIdTag;
 constexpr std::uint32_t kHeaderTag = ModelFile::Tag("DHED"),
                         kCentersTag = ModelFile::Tag("DFPC"),
                         kEnvFpTag = ModelFile::Tag("DENF"),
@@ -1263,7 +1263,7 @@ constexpr std::uint32_t kHeaderTag = ModelFile::Tag("DHED"),
                         kWeightsTag = ModelFile::Tag("DWGT"),
                         kSamplingTag = ModelFile::Tag("DSMP"),
                         kLimitedTag = ModelFile::Tag("DLIM"),
-                        kEnvRecordTag = ModelFile::Tag("ENVR"),
+                        kEnvRecordTag = substructuring::kEnvironmentRecordTag,
                         kRecordTag = ModelFile::Tag("DREC");
 
 // Append the entries of x as the record tag.
@@ -1669,14 +1669,10 @@ void DrivenSubstructureModel::WriteHeader(const std::string &path, bool create) 
   if (create)
   {
     ModelFile::Create(path, MPI_COMM_SELF);
-    if (!id.empty())
-    {
-      ModelFile::AppendBytes(path, MPI_COMM_SELF, kModelIdTag, id);
-    }
     InterfaceRecords{nG, sig_w, signatures, length_scale}.Append(path, MPI_COMM_SELF);
-    if (!collar.empty())
+    if (region_mesh.written)
     {
-      ModelFile::AppendBytes(path, MPI_COMM_SELF, kModelCollarTag, collar);
+      AppendRegionMeshRecords(path, MPI_COMM_SELF, region_mesh);
     }
   }
   std::vector<double> centers;
@@ -1750,11 +1746,6 @@ void DrivenSubstructureModel::ReadHeader(const std::string &path, MPI_Comm comm)
     v.resize(p.size() / sizeof(T));
     std::memcpy(v.data(), p.data(), p.size());
   };
-  if (const auto *r = file.Find(kModelIdTag))
-  {
-    const std::vector<char> p = ModelFile::ReadPayload(path, *r, comm);
-    id.assign(p.begin(), p.end());
-  }
   std::vector<int> head;
   read(kHeaderTag, head);
   MFEM_VERIFY(head.size() == 1 && head[0] == kVersion,
@@ -1842,7 +1833,6 @@ bool DrivenSubstructureModel::SameHeader(const DrivenSubstructureModel &saved,
       saved_env.config_hash != env.config_hash ||
       saved_env.excitations_hash != env.excitations_hash ||
       !same(saved_env.moments, env.moments) ||
-      !same(saved_env.region_moments, env.region_moments) ||
       !same(saved_env.bdr_moments, env.bdr_moments))
   {
     return false;

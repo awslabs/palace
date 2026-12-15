@@ -578,7 +578,7 @@ download_patch(MFEM_PATCH_FILES "${MFEM_PATCH_DIR}"
 # without elements.
 download_patch(MFEM_PATCH_FILES "${MFEM_PATCH_DIR}"
   mfem_pr5791.diff
-  "https://github.com/mfem/mfem/pull/5791.diff?full_index=1"
+  "https://github.com/mfem/mfem/commit/74e2b71ebf798d0e64c9be3c0792eb3759dc58a4.diff?full_index=1"
   16843fe49626ded2f85e4f883a65128c2ad218ce56e41c6974f6a9d5828e5850
 )
 
@@ -589,7 +589,7 @@ download_patch(MFEM_PATCH_FILES "${MFEM_PATCH_DIR}"
 if(PALACE_WITH_CUDSS)
   download_patch(MFEM_PATCH_FILES "${MFEM_PATCH_DIR}"
     mfem_pr5758.diff
-    "https://github.com/mfem/mfem/pull/5758.diff?full_index=1"
+    "https://github.com/mfem/mfem/commit/6e14f8141825ad1e26c1b65c0655d73552b49c0c.diff?full_index=1"
     d8a68635d2694311abc6241e97eea059d4bdc7945d19b5d7852bbd6640ea78f5
   )
 endif()
@@ -602,6 +602,16 @@ download_patch(MFEM_PATCH_FILES "${MFEM_PATCH_DIR}"
   mfem_pr5754.diff
   "https://raw.githubusercontent.com/awslabs/palace/7cd9da1d2e2c77e4e272f668504f5e2f90de756a/extern/patch/mfem/mfem_pr5754.diff"
   8a5cfeaf4fa4d7f9e9fe656413096beb8bad0d6ac46558c3484a368e1695577a
+)
+
+# https://github.com/mfem/mfem/pull/5817
+# Parallel spaces on nonconforming meshes with prisms constrain the edges in the interior of
+# a master face which belong to prisms that touch the face only along the edge, when these
+# prisms are on another process than the slave faces. Applied after the patches above.
+download_patch(MFEM_PATCH_FILES "${MFEM_PATCH_DIR}"
+  mfem_pr5817.diff
+  "https://raw.githubusercontent.com/awslabs/palace/57674f6ebf8f3d85acdabdee3973e764dce98305/extern/patch/mfem/mfem_pr5817.diff"
+  45e0b4c05d5dee5b6246c207073249dfcd7e8b40a31c9abc843cccbef05ca1e3
 )
 
 include(ExternalProject)

@@ -63,6 +63,10 @@ private:
   };
 
   std::string pvd_datasets;  // the <DataSet> lines of the collection file
+  // Cells of the boundary output, when not one per boundary element: the boundary element
+  // and the domain attribute (cell field DomainAttribute) of each cell.
+  bool bdr_output_cells_set = false;
+  std::vector<int> bdr_output_cells, bdr_output_domain_attrs;
   std::map<std::string, PointField> boundary_point_fields;
   std::map<std::string, PointField> domain_point_fields;
   std::map<std::string, CellField> domain_cell_fields;
@@ -78,6 +82,15 @@ private:
   static const char *PointFieldLocationName(MeshEntityType location);
   static const char *PointFieldEntityName(MeshEntityType location);
   bool LocationMatchesOutput(MeshEntityType location) const;
+  bool UseBoundaryOutputCells() const { return bdr_output && bdr_output_cells_set; }
+
+  // The mesh of the boundary output cells, as mfem::Mesh::PrintVTU writes that of the
+  // boundary elements, with the extra cell field DomainAttribute, and the fields of
+  // coefficients registered with RegisterCoeffField or RegisterVCoeffField on these cells.
+  void PrintBoundaryCellsVTU(std::ostream &os, int ref) const;
+  void SaveBoundaryCellsCoeffFieldVTU(std::ostream &os, int ref, const std::string &name,
+                                      mfem::Coefficient *coeff,
+                                      mfem::VectorCoefficient *vcoeff);
 
   void RegisterPointField(MeshEntityType location, const std::string &field_name,
                           const Vector &values, const std::vector<int> &bases,
@@ -113,6 +126,13 @@ private:
 
 public:
   using mfem::ParaViewDataCollection::ParaViewDataCollection;
+
+  // Write the boundary output on the given cells instead of one cell per boundary element:
+  // cell i is a copy of boundary element bdr_elems[i] with the cell field DomainAttribute
+  // domain_attrs[i], such as the two copies of an interior boundary element of the
+  // two-sided output (see FaceSamplingPlan). Boundary point fields then have one point
+  // base per cell.
+  void SetBoundaryOutputCells(std::vector<int> bdr_elems, std::vector<int> domain_attrs);
 
   void RegisterBoundaryPointField(const std::string &field_name, const Vector &values,
                                   const std::vector<int> &bases, int num_comp);

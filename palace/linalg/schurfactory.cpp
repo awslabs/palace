@@ -102,8 +102,12 @@ MakeSchurFactorization(LinearSolver type, SymbolicFactorization ordering, MPI_Co
                        bool spd, bool refactor, const BlockCyclicGrid *grid, bool discard,
                        std::vector<int> perm_in, double blr_tol)
 {
+  // Without internal variables, the Schur complement is the matrix itself, which a partial
+  // factorization does not take (MUMPS's analysis fails on it): DirectSchurSolverT gives
+  // it without a factorization.
+  const bool internal = n_glob > static_cast<HYPRE_BigInt>(schur_vars.size());
 #if defined(MFEM_USE_MUMPS)
-  if (type == LinearSolver::MUMPS)
+  if (type == LinearSolver::MUMPS && internal)
   {
     return grid
                ? std::make_unique<MumpsSchurSolverT<T>>(

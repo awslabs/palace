@@ -369,7 +369,8 @@ TEST_CASE("MinimalRationalInterpolation", "[romoperator][Serial][Parallel]")
   CHECK(mri_1.GetSamplePoints().size() == 4);
   CHECK(mri_1.GetSamplePoints() == std::vector<double>{-2.0, -1.0, 1.0, 2.0});
 
-  // The same sample again is in the span of the previous ones.
+  // The same sample again, at one of the support points, is rejected (and leaves the
+  // interpolation unchanged).
   {
     const auto tan_eval = fn_tan_shift(2.0);
     Eigen::VectorXcd c_vec(5);
@@ -454,6 +455,99 @@ TEST_CASE("MinimalRationalInterpolation-DistributedSearch",
       CHECK_THAT(z_max, WithinAbs(z_pole, 0.5 * delta));
     }
   }
+}
+
+TEST_CASE("MinimalRationalInterpolation-DependentSamples",
+          "[romoperator][Serial][Parallel]")
+{
+  // Samples of u(ω) = Σₖ aₖ / (ω - pₖ) in C⁸ with three poles pₖ, one 10⁻⁴ above the real
+  // axis, as in MinimalRationalInterpolation-DistributedSearch but without the smooth term:
+  // the snapshots [uᵢ; iωᵢ uᵢ] are in the span of [aₖ; i pₖ aₖ] and [0; i Σₖ aₖ], so that
+  // from the fifth sample on each one is in the span of the previous ones, at a new
+  // frequency, like samples dominated by the same few high-Q modes. The MRI is given the
+  // coefficients of each sample in the orthonormal basis of the samples so far, which stops
+  // growing at the third one, as a PROM basis does when a sample is in its span. Every
+  // sample is a support point, and the maximum error is compared with a brute-force
+  // evaluation of its definition, where q is the right singular vector of the smallest
+  // singular value of the snapshot matrix that is not below 10⁻¹² times the largest: the
+  // zero singular values of the dependent samples are skipped.
+  MPI_Comm comm = Mpi::World();
+  const std::vector<double> z = {-2.0, 2.0, -1.3, 0.4, 1.0, -0.7, 1.6};
+  constexpr int nr_sample = 1000000, n = 8, rank = 3;
+  const double delta = (z[1] - z[0]) / nr_sample;
+  const std::array<std::complex<double>, 3> p = {0.1 + 1.0e-4i, -0.9 + 0.8i, 1.2 - 0.6i};
+  const auto S = static_cast<Eigen::Index>(z.size());
+  Eigen::MatrixXcd U(2 * n, S);  // Snapshot matrix
+  for (Eigen::Index l = 0; l < S; l++)
+  {
+    for (int r = 0; r < n; r++)
+    {
+      std::complex<double> u = 0.0;
+      for (std::size_t k = 0; k < p.size(); k++)
+      {
+        u += std::complex<double>(std::cos(1.0 + r + 2.0 * k), std::sin(0.5 * r - k)) /
+             (z[l] - p[k]);
+      }
+      U(r, l) = u;
+      U(n + r, l) = (1i * z[l]) * u;
+    }
+  }
+  // The coefficients R of the samples U = Q R in the orthonormal basis Q of their span.
+  const Eigen::MatrixXcd R = Eigen::HouseholderQR<Eigen::MatrixXcd>(U.topRows(n))
+                                 .matrixQR()
+                                 .triangularView<Eigen::Upper>();
+  MinimalRationalInterpolation mri;
+  for (Eigen::Index m = 1; m <= S; m++)
+  {
+    mri.AddSolutionSample(z[m - 1], R.col(m - 1).head(std::min<Eigen::Index>(m, rank)));
+    if (m < 2)
+    {
+      continue;
+    }
+    CAPTURE(m);
+    Eigen::JacobiSVD<Eigen::MatrixXcd, Eigen::ComputeFullV> svd(U.leftCols(m));
+    Eigen::VectorXd sigma = Eigen::VectorXd::Zero(m);
+    sigma.head(svd.singularValues().size()) = svd.singularValues();
+    if (m > 4)
+    {
+      REQUIRE(sigma(4) < 1.0e-14 * sigma(0));
+    }
+    auto k = m - 1;
+    while (k > 0 && sigma(k) < 1.0e-12 * sigma(0))
+    {
+      k--;
+    }
+    CHECK(k == std::min<Eigen::Index>(m - 1, 3));
+    const Eigen::VectorXcd q = svd.matrixV().col(k);
+    double Q_min = std::numeric_limits<double>::infinity(), z_min = z[0];
+    for (int i = 0; i <= nr_sample; i++)
+    {
+      const double x = z[0] + i * delta;
+      std::complex<double> Q = 0.0;
+      for (Eigen::Index l = 0; l < m; l++)
+      {
+        Q += q(l) / (z[l] - x);
+      }
+      if (std::abs(Q) < Q_min)
+      {
+        Q_min = std::abs(Q);
+        z_min = x;
+      }
+    }
+    const double z_max = mri.FindMaxError(comm);
+    CHECK(z_max == mri.FindMaxError());
+    CHECK_THAT(z_max, WithinAbs(z_min, 0.5 * delta));
+  }
+  CHECK(mri.GetSamplePoints() == z);
+
+  // A sample at one of the support points is still rejected, and so is a sample which is
+  // not finite.
+  CHECK_THROWS(mri.AddSolutionSample(z[3], R.col(3).head(rank)));
+  Eigen::VectorXcd c = R.col(3).head(rank);
+  c(0) = std::numeric_limits<double>::quiet_NaN();
+  CHECK_THROWS(mri.AddSolutionSample(0.5, c));
+  CHECK(mri.GetSamplePoints() == z);
+  CHECK(mri.FindMaxError() == mri.FindMaxError(comm));
 }
 
 TEST_CASE("MinimalRationalInterpolation-NarrowSpan", "[romoperator][Serial]")

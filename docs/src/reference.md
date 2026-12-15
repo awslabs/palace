@@ -823,6 +823,10 @@ they inherit the error of the linear solver. If
 to `"AdaptiveTol"`, the interpolation can become ill-conditioned and *Palace* may warn
 about rank-deficient minimal rational interpolation matrices. In that case, tighten the
 linear solver tolerance, loosen the adaptive tolerance, or validate with a uniform solve.
+Near high-Q resonances, where the samples are dominated by the same few modes, the
+linearized state of a new sample can even be in the span of those of the previous samples,
+to round-off: the sample is then a support point of the interpolation, which does not
+suggest it again, but adds no direction to it.
 
 ## Other boundary conditions
 
@@ -1077,7 +1081,9 @@ V_i &= 0 \,,\; \bm{x}\in\Gamma_j \,,\; j\neq i \,.
 \end{aligned}
 ```
 
-The energy of the electric field associated with any solution is
+The unit voltage on ``\Gamma_i`` is that of the nondimensionalization,
+``\sqrt{Z_0} \approx 19.41`` V, reported in `terminal-V.csv`. The energy of the electric
+field associated with any solution is
 
 ```math
 \mathcal{E}(V_i) = \frac{1}{2}\int_\Omega\varepsilon_r\bm{E}_i\cdot\bm{E}_i\,dV
@@ -1104,8 +1110,9 @@ potential formulation:
 \end{aligned}
 ```
 
-For each port with boundary ``\Gamma_i``, a unit source surface current ``\bm{J}_s^{inc}``
-is applied, yielding an associated vector potential solution ``\bm{A}_i(\bm{x})``.
+For each port with boundary ``\Gamma_i``, a unit source surface current ``\bm{J}_s^{inc}``,
+with a total current of ``1/\sqrt{Z_0} \approx 51.5`` mA reported in `terminal-I.csv`, is
+applied, yielding an associated vector potential solution ``\bm{A}_i(\bm{x})``.
 Homogeneous Dirichlet boundary conditions ``\bm{n}\times\bm{A}_i=0`` are also imposed on
 specified surfaces of the model. The magnetic field energy associated with any solution is
 

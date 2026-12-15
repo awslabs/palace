@@ -4,12 +4,10 @@
 #include "substructuremodel.hpp"
 
 #include <algorithm>
-#include <array>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
 #include <limits>
-#include <random>
 #include <stdexcept>
 #include <fmt/format.h>
 #include "utils/communication.hpp"
@@ -200,21 +198,6 @@ std::optional<std::string> ModelFile::ReadBytes(const std::string &path, std::ui
     return std::nullopt;
   }
   return std::string(p.begin(), p.end());
-}
-
-std::string ModelFile::NewId(MPI_Comm comm)
-{
-  std::array<std::uint32_t, 4> words = {};
-  if (Mpi::Root(comm))
-  {
-    std::random_device rd;
-    for (auto &w : words)
-    {
-      w = rd();
-    }
-  }
-  MPI_Bcast(words.data(), static_cast<int>(words.size()), MPI_UINT32_T, 0, comm);
-  return fmt::format("{:08x}{:08x}{:08x}{:08x}", words[0], words[1], words[2], words[3]);
 }
 
 void InterfaceRecords::Append(const std::string &path, MPI_Comm comm) const

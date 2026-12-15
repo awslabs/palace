@@ -6,40 +6,29 @@
 // callbacks through MmsCase; this file owns the common Palace solve and error checks.
 
 #include "test-mms-electrostatic.hpp"
+#include "test-mms-common.hpp"
 
 #include <cmath>
-#include <cstdlib>
 #include <fstream>
 #include <memory>
 #include <string>
 #include <utility>
+#include <vector>
 
 #include <catch2/catch_test_macros.hpp>
-#include <catch2/matchers/catch_matchers_floating_point.hpp>
 #include "linalg/ksp.hpp"
-#include "linalg/operator.hpp"
-#include "linalg/rap.hpp"
 #include "linalg/vector.hpp"
 #include "models/laplaceoperator.hpp"
 #include "utils/communication.hpp"
 #include "utils/geodata.hpp"
 #include "utils/iodata.hpp"
-#include "utils/units.hpp"
 
 using namespace palace;
-using namespace Catch::Matchers;
 
 namespace palace::testing::mms::electrostatic
 {
 namespace
 {
-
-struct MmsError
-{
-  HYPRE_BigInt primary_dofs;
-  double potential;
-  double electric;
-};
 
 MmsError ComputeMmsErrors(LaplaceOperator &laplace_op, const Vector &V,
                           mfem::Coefficient &v_exact, mfem::VectorCoefficient &e_exact)
@@ -53,8 +42,9 @@ MmsError ComputeMmsErrors(LaplaceOperator &laplace_op, const Vector &V,
   mfem::ParGridFunction E_gf(&laplace_op.GetNDSpace().Get());
   E_gf.SetFromTrueDofs(E);
 
-  return {laplace_op.GlobalTrueVSize(), V_gf.ComputeL2Error(v_exact),
-          E_gf.ComputeL2Error(e_exact)};
+  // {‖V_h − V_mms‖, ‖E_h − E_mms‖} with E = −∇V.
+  return {laplace_op.GlobalTrueVSize(),
+          {V_gf.ComputeL2Error(v_exact), E_gf.ComputeL2Error(e_exact)}};
 }
 
 // Solve -div(epsilon grad V) = rho with the production stiffness matrix, H1 space
@@ -110,58 +100,38 @@ Vector SolveManufactured(const IoData &iodata, LaplaceOperator &laplace_op,
     x.ParallelProject(X);
   }
 
-  // Same unwrapping as LaplaceOperator::GetExcitationVector: with multigrid the stiffness
-  // matrix is a MultigridOperator whose finest level holds the eliminated ParOperator.
-  const auto *mg_K = dynamic_cast<const MultigridOperator *>(K.get());
-  const auto *PtAP_K = mg_K ? dynamic_cast<const ParOperator *>(&mg_K->GetFinestOperator())
-                            : dynamic_cast<const ParOperator *>(K.get());
-  REQUIRE(PtAP_K);
-  PtAP_K->EliminateRHS(X, RHS);
-
-  ksp.Mult(RHS, X);
+  SolveEliminated(ksp, *K, X, RHS);
   return X;
 }
 
+// The x = 1 face of the unit cube (see MakeCartesian3D), with outward normal +x̂: the
+// Neumann face of CheckNeumannBoundary.
+constexpr int kNeumannFaceAttribute = 3;
+
+// Every boundary is PEC with the manufactured potential as Dirichlet data, except that
+// with neumann_face the x = 1 face is left out of the Dirichlet set and n·ε∇V_mms is
+// prescribed there.
 MmsError SolveMmsError(const MmsCase &mms, std::unique_ptr<mfem::Mesh> serial_mesh,
-                       int order, double linear_tol = 1.0e-9)
+                       int order, double linear_tol = 1.0e-9, bool neumann_face = false)
 {
-  MPI_Comm comm = Mpi::World();
-
-  Units units(1.0, 1.0);
-  IoData iodata(units);
-  iodata.model.Lc = 1.0;
-  iodata.problem.type = ProblemType::ELECTROSTATIC;
-  auto &material = iodata.domains.materials.emplace_back();
-  material.attributes = {1};
-  material.epsilon_r.s = mms.epsilon_r;
-  for (int i = 0; i < serial_mesh->bdr_attributes.Size(); i++)
-  {
-    iodata.boundaries.pec.attributes.push_back(serial_mesh->bdr_attributes[i]);
-  }
-  iodata.solver.order = order;
-  iodata.solver.linear.tol = linear_tol;
-
-  iodata.NondimensionalizeInputs(serial_mesh);
-  iodata.CheckConfiguration();
-  auto par_mesh = std::make_unique<mfem::ParMesh>(comm, *serial_mesh);
-  std::vector<std::unique_ptr<Mesh>> mesh;
-  mesh.push_back(std::make_unique<Mesh>(std::move(par_mesh)));
+  auto iodata = MakeIoData(ProblemType::ELECTROSTATIC, order, linear_tol);
+  iodata.domains.materials[0].epsilon_r.s = mms.epsilon_r;
+  SetPecBoundaries(iodata, *serial_mesh, neumann_face ? kNeumannFaceAttribute : 0);
+  auto mesh = FinalizeAndDistribute(iodata, serial_mesh);
 
   LaplaceOperator laplace_op(iodata, mesh);
   mfem::FunctionCoefficient v_exact(mms.potential);
   mfem::VectorFunctionCoefficient e_exact(/*vdim=*/3, mms.electric_field);
   mfem::FunctionCoefficient rho_coef(mms.charge_density);
-  const Vector V = SolveManufactured(iodata, laplace_op, rho_coef, &v_exact);
+  std::unique_ptr<mfem::FunctionCoefficient> neumann_coef;
+  if (neumann_face)
+  {
+    REQUIRE(mms.neumann_flux);
+    neumann_coef = std::make_unique<mfem::FunctionCoefficient>(mms.neumann_flux);
+  }
+  const Vector V = SolveManufactured(iodata, laplace_op, rho_coef, &v_exact,
+                                     neumann_coef.get(), {kNeumannFaceAttribute});
   return ComputeMmsErrors(laplace_op, V, v_exact, e_exact);
-}
-
-MmsError
-SolveCartesianMmsError(const MmsCase &mms, int n, int order, double linear_tol = 1.0e-9,
-                       mfem::Element::Type element_type = mfem::Element::HEXAHEDRON)
-{
-  auto serial_mesh = std::make_unique<mfem::Mesh>(
-      mfem::Mesh::MakeCartesian3D(n, n, n, element_type, 1.0, 1.0, 1.0));
-  return SolveMmsError(mms, std::move(serial_mesh), order, linear_tol);
 }
 
 std::unique_ptr<mfem::Mesh> LoadCurvedCylinderMesh(int refinement)
@@ -182,31 +152,11 @@ std::unique_ptr<mfem::Mesh> LoadCurvedCylinderMesh(int refinement)
   return serial_mesh;
 }
 
-double ConvergenceRate(double h0, double e0, double h1, double e1)
-{
-  return std::log(e0 / e1) / std::log(h0 / h1);
-}
-
-const std::vector<int> kOrders = {1, 2, 3};
-const std::vector<int> kResolutions = {4, 8, 16};
 const std::vector<int> kCurvedRefinements = {0, 1, 2};
-
-void ReportMmsData(const std::string &dataset, const std::string &solution,
-                   const std::string &element, int order,
-                   const std::string &resolution_kind, int resolution, double h,
-                   const MmsError &error)
-{
-  if (std::getenv("PALACE_MMS_REPORT"))
-  {
-    Mpi::Print("MMS_DATA,{},{},{},{},{},{},{:.17g},{},{:.17g},{:.17g}\n", dataset, solution,
-               element, order, resolution_kind, resolution, h, error.primary_dofs,
-               error.potential, error.electric);
-  }
-}
-
-constexpr double kRateTol = 0.3;
 constexpr double kCurvedRateTol = 0.35;
-constexpr double kBackendAgreementTol = 1.0e-10;
+
+// The potential converges at order p + 1 and the electric field at order p.
+const RateOffsets kRateOffsets = {1, 0};
 
 }  // namespace
 
@@ -214,21 +164,11 @@ void CheckPolynomialExactness(const MmsCase &polynomial)
 {
   // A degree-2 potential lies exactly in the order-2 H1 space on affine meshes, so only
   // iterative-solver error remains. Exercise both tensor-product and simplex elements.
-  const std::array<std::pair<const char *, mfem::Element::Type>, 2> elements = {
-      std::pair{"hexahedron", mfem::Element::HEXAHEDRON},
-      std::pair{"tetrahedron", mfem::Element::TETRAHEDRON}};
-  for (const auto &[name, type] : elements)
-  {
-    DYNAMIC_SECTION(name)
-    {
-      const auto error = SolveCartesianMmsError(polynomial, /*n=*/4, /*order=*/2,
-                                                /*linear_tol=*/1.0e-13, type);
-      ReportMmsData("affine-polynomial", "polynomial", name, /*order=*/2, "N",
-                    /*resolution=*/4, /*h=*/0.25, error);
-      CHECK(error.potential < 1.0e-10);
-      CHECK(error.electric < 1.0e-10);
-    }
-  }
+  CheckExactness(
+      [&](int n, int order, mfem::Element::Type type, double linear_tol)
+      { return SolveMmsError(polynomial, MakeUnitCubeMesh(n, type), order, linear_tol); },
+      "affine-polynomial",
+      {{kHexahedron, /*order=*/2, /*n=*/4}, {kTetrahedron, /*order=*/2, /*n=*/4}});
 }
 
 void CheckNeumannBoundary(const MmsCase &polynomial)
@@ -236,39 +176,14 @@ void CheckNeumannBoundary(const MmsCase &polynomial)
   // Leave the x = 1 face out of the Dirichlet set and prescribe n·epsilon grad(V) there.
   // The polynomial is FE-exact, so an incorrectly signed or omitted flux produces a large
   // error instead of the near-machine-precision result required below.
-  REQUIRE(polynomial.neumann_flux);
-
-  MPI_Comm comm = Mpi::World();
-  Units units(1.0, 1.0);
-  IoData iodata(units);
-  iodata.model.Lc = 1.0;
-  iodata.problem.type = ProblemType::ELECTROSTATIC;
-  auto &material = iodata.domains.materials.emplace_back();
-  material.attributes = {1};
-  material.epsilon_r.s = polynomial.epsilon_r;
-  iodata.boundaries.pec.attributes = {1, 2, 4, 5, 6};
-  iodata.solver.order = 2;
-  iodata.solver.linear.tol = 1.0e-13;
-
-  auto serial_mesh = std::make_unique<mfem::Mesh>(
-      mfem::Mesh::MakeCartesian3D(4, 4, 4, mfem::Element::HEXAHEDRON, 1.0, 1.0, 1.0));
-  iodata.NondimensionalizeInputs(serial_mesh);
-  iodata.CheckConfiguration();
-  auto par_mesh = std::make_unique<mfem::ParMesh>(comm, *serial_mesh);
-  std::vector<std::unique_ptr<Mesh>> mesh;
-  mesh.push_back(std::make_unique<Mesh>(std::move(par_mesh)));
-
-  LaplaceOperator laplace_op(iodata, mesh);
-  mfem::FunctionCoefficient v_exact(polynomial.potential);
-  mfem::VectorFunctionCoefficient e_exact(/*vdim=*/3, polynomial.electric_field);
-  mfem::FunctionCoefficient rho_coef(polynomial.charge_density);
-  mfem::FunctionCoefficient neumann_coef(polynomial.neumann_flux);
-  const Vector V = SolveManufactured(iodata, laplace_op, rho_coef, &v_exact, &neumann_coef,
-                                     /*neumann_attributes=*/{3});
-
-  const auto error = ComputeMmsErrors(laplace_op, V, v_exact, e_exact);
-  CHECK(error.potential < 1.0e-10);
-  CHECK(error.electric < 1.0e-10);
+  const auto error =
+      SolveMmsError(polynomial, MakeUnitCubeMesh(4, mfem::Element::HEXAHEDRON),
+                    /*order=*/2, /*linear_tol=*/1.0e-13, /*neumann_face=*/true);
+  for (const double e : error.error)
+  {
+    CAPTURE(e);
+    CHECK(e < kExactnessTol);
+  }
 }
 
 void CheckOptimalConvergence(const MmsCase &nonhomogeneous)
@@ -276,39 +191,13 @@ void CheckOptimalConvergence(const MmsCase &nonhomogeneous)
   // The non-homogeneous solution exercises the Dirichlet lift in addition to the interior
   // operator. Check every consecutive refinement pair for the expected p+1 potential rate
   // and p electric-field rate.
-  for (const int order : kOrders)
-  {
-    DYNAMIC_SECTION("non-homogeneous, order " << order)
-    {
-      std::vector<double> h(kResolutions.size());
-      std::vector<MmsError> error(kResolutions.size());
-      for (std::size_t i = 0; i < kResolutions.size(); i++)
+  CheckConvergence(
+      [&](int n, int order, mfem::Element::Type type, double linear_tol)
       {
-        h[i] = 1.0 / kResolutions[i];
-        error[i] = SolveCartesianMmsError(nonhomogeneous, kResolutions[i], order);
-        ReportMmsData("cartesian-smooth", "non-homogeneous", "hexahedron", order, "N",
-                      kResolutions[i], h[i], error[i]);
-      }
-
-      for (std::size_t i = 0; i + 1 < kResolutions.size(); i++)
-      {
-        CAPTURE(kResolutions[i], kResolutions[i + 1], error[i].potential,
-                error[i + 1].potential, error[i].electric, error[i + 1].electric);
-
-        CHECK(error[i + 1].potential < error[i].potential);
-        const double potential_rate =
-            ConvergenceRate(h[i], error[i].potential, h[i + 1], error[i + 1].potential);
-        CAPTURE(potential_rate);
-        CHECK_THAT(potential_rate, WithinAbs(order + 1.0, kRateTol));
-
-        CHECK(error[i + 1].electric < error[i].electric);
-        const double electric_rate =
-            ConvergenceRate(h[i], error[i].electric, h[i + 1], error[i + 1].electric);
-        CAPTURE(electric_rate);
-        CHECK_THAT(electric_rate, WithinAbs(static_cast<double>(order), kRateTol));
-      }
-    }
-  }
+        return SolveMmsError(nonhomogeneous, MakeUnitCubeMesh(n, type), order, linear_tol);
+      },
+      "cartesian-smooth", "non-homogeneous", {kHexahedron},
+      [](int) { return std::vector<int>{4, 8, 16}; }, kRateOffsets);
 }
 
 void CheckCurvedConvergence(const MmsCase &curved)
@@ -317,59 +206,30 @@ void CheckCurvedConvergence(const MmsCase &curved)
   // for the polynomial manufactured potential. Refining the curved map should recover the
   // optimal rates, matching the curved-geometry experiment in the reference paper.
   constexpr int order = 2;
-  std::vector<MmsError> error(kCurvedRefinements.size());
-  for (std::size_t i = 0; i < kCurvedRefinements.size(); i++)
+  std::vector<double> h;
+  std::vector<MmsError> error;
+  for (const int refinement : kCurvedRefinements)
   {
-    error[i] = SolveMmsError(curved, LoadCurvedCylinderMesh(kCurvedRefinements[i]), order);
+    h.push_back(std::pow(0.5, refinement));
+    error.push_back(SolveMmsError(curved, LoadCurvedCylinderMesh(refinement), order));
     ReportMmsData("curved-polynomial", "polynomial", "curved-tetrahedron", order,
-                  "refinement", kCurvedRefinements[i], std::pow(0.5, kCurvedRefinements[i]),
-                  error[i]);
+                  "refinement", refinement, h.back(), error.back());
   }
-
-  for (std::size_t i = 0; i + 1 < kCurvedRefinements.size(); i++)
-  {
-    CAPTURE(kCurvedRefinements[i], kCurvedRefinements[i + 1], error[i].potential,
-            error[i + 1].potential, error[i].electric, error[i + 1].electric);
-
-    CHECK(error[i + 1].potential < error[i].potential);
-    const double potential_rate =
-        ConvergenceRate(1.0, error[i].potential, 0.5, error[i + 1].potential);
-    CAPTURE(potential_rate);
-    CHECK_THAT(potential_rate, WithinAbs(order + 1.0, kCurvedRateTol));
-
-    CHECK(error[i + 1].electric < error[i].electric);
-    const double electric_rate =
-        ConvergenceRate(1.0, error[i].electric, 0.5, error[i + 1].electric);
-    CAPTURE(electric_rate);
-    CHECK_THAT(electric_rate, WithinAbs(static_cast<double>(order), kCurvedRateTol));
-  }
+  CheckRates(h, error, order, kRateOffsets, kCurvedRateTol);
 }
 
 void CheckCurvedBackendAgreement(const MmsCase &candidate, const MmsCase &reference)
 {
-  // Compare a backend's errors against a reference's on the same problem. Unlike a
-  // pointwise comparison, this exercises the callbacks at quadrature points on the curved
-  // map and in the Dirichlet projection. The curved map keeps the errors well above
-  // round-off, so their relative difference is meaningful.
-  REQUIRE(candidate.epsilon_r == reference.epsilon_r);
+  // On the curved map the callbacks are also evaluated in the Dirichlet projection, and the
+  // errors stay well above round-off.
   constexpr int order = 2, refinement = 1;
-  constexpr double linear_tol = 1.0e-13;
-  const auto candidate_error =
-      SolveMmsError(candidate, LoadCurvedCylinderMesh(refinement), order, linear_tol);
-  const auto reference_error =
-      SolveMmsError(reference, LoadCurvedCylinderMesh(refinement), order, linear_tol);
-  REQUIRE(candidate_error.primary_dofs == reference_error.primary_dofs);
-
-  const double potential_disagreement =
-      std::abs(candidate_error.potential - reference_error.potential) /
-      reference_error.potential;
-  const double electric_disagreement =
-      std::abs(candidate_error.electric - reference_error.electric) /
-      reference_error.electric;
-  CAPTURE(candidate_error.potential, reference_error.potential, potential_disagreement,
-          candidate_error.electric, reference_error.electric, electric_disagreement);
-  CHECK(potential_disagreement < kBackendAgreementTol);
-  CHECK(electric_disagreement < kBackendAgreementTol);
+  const auto solve = [&](const MmsCase &mms)
+  {
+    return [&mms](double linear_tol)
+    { return SolveMmsError(mms, LoadCurvedCylinderMesh(refinement), order, linear_tol); };
+  };
+  REQUIRE(candidate.epsilon_r == reference.epsilon_r);
+  CheckAgreement(solve(candidate), solve(reference));
 }
 
 }  // namespace palace::testing::mms::electrostatic

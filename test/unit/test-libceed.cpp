@@ -391,8 +391,14 @@ void TestCeedOperator(T1 &a_test, T2 &a_ref, bool test_transpose, bool skip_zero
       rtol = 1.0;
     }
 
-    // REQUIRE(d_ref * d_ref > 0.0);
-    REQUIRE(d_test * d_test < rtol * std::max(d_ref * d_ref, 1.0));
+    // The approximation error is uneven over the mesh, so compare the global norms with the
+    // tolerance for the whole mesh rather than the local ones of each process.
+    const auto comm = trial_fespace.GetComm();
+    Mpi::GlobalMax(1, &rtol, comm);
+    double norm[2] = {d_test * d_test, d_ref * d_ref};
+    Mpi::GlobalSum(2, norm, comm);
+    // REQUIRE(norm[1] > 0.0);
+    REQUIRE(norm[0] < rtol * std::max(norm[1], 1.0));
   }
 }
 

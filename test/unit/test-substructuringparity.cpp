@@ -5,11 +5,13 @@
 #include <array>
 #include <cmath>
 #include <filesystem>
+#include <fstream>
 #include <functional>
 #include <iterator>
 #include <limits>
 #include <memory>
 #include <random>
+#include <set>
 #include <string>
 #include <tuple>
 #include <vector>
@@ -23,6 +25,7 @@
 #include "fem/integrator.hpp"
 #include "fem/mesh.hpp"
 #include "fem/substructure.hpp"
+#include "fem/substructuremesh.hpp"
 #include "fixtures.hpp"
 #include "linalg/rap.hpp"
 #include "linalg/vector.hpp"
@@ -874,9 +877,10 @@ TEST_CASE_METHOD(palace::test::SharedTempDir,
   const ParityMesh opt{false, 0, true};
   const double E_off = energy(make_config("Offline"), MakeParitySerial(8, opt));
   const double E_on = energy(make_config("Online"), MakeParitySerial(8, opt));
-  mfem::Mesh region_mesh(RegionMeshPath(model_path).c_str());
+  IoData on_region = make_config("Online");
+  mfem::Mesh region_mesh = test::ReadSerialRegionMesh(on_region);
   const int region_ne = region_mesh.GetNE();
-  const double E_region = energy(make_config("Online"), std::move(region_mesh));
+  const double E_region = energy(on_region, std::move(region_mesh));
   CAPTURE(E_off, E_on, E_region, region_ne);
   CHECK(region_ne < 8 * 8 * 8);  // the mesh of the region, not the full mesh
   CHECK(E_off > 0.0);
@@ -910,18 +914,28 @@ TEST_CASE_METHOD(palace::test::SharedTempDir,
   // A cracked boundary across the interface (the patch y = 1/4, of zero charge) doubles its
   // interface DOFs, which a saved model matches by their positions: displaced as by
   // default, the copies are told apart and an online run gives the capacitance of the
-  // offline one, and not displaced, the run is rejected.
-  const std::string mesh_path = (temp_dir / "cracked.mesh").string();
+  // offline one, and not displaced, the run is rejected. The interface file is the
+  // uncracked Γ, its copies of a node one: an online run on the mesh of the region alone
+  // which the offline run writes (cracked), or on the region of the uncracked mesh (as a
+  // mesher writes it), gives the offline capacitance too.
+  const std::string mesh_path = (temp_dir / "cracked.mesh").string(),
+                    uncracked_path = (temp_dir / "uncracked_region.mesh").string();
+  mfem::Mesh uncracked = MakeParitySerial(8, {});
   if (Mpi::Root(Mpi::World()))
   {
-    MakeParitySerial(8, {}).Save(mesh_path);
+    uncracked.Save(mesh_path);
+    SplitRegionMesh(uncracked, kRegion, std::vector<char>(uncracked.GetNE(), 0),
+                    uncracked.bdr_attributes.Max() + 1, 0, 1, 1.0)
+        .region.Save(uncracked_path);
   }
   Mpi::Barrier(Mpi::World());
   const std::string model_path = (temp_dir / "cracked" / "environment.model").string();
-  auto capacitance = [&](const std::string &mode, double displacement)
+  auto capacitance =
+      [&](const std::string &mode, double displacement, const std::string &mesh_file = "")
   {
     json config = ElectrostaticConfig(1);
-    config["Model"] = {{"Mesh", mesh_path}, {"CrackDisplacementFactor", displacement}};
+    config["Model"] = {{"Mesh", mesh_file.empty() ? mesh_path : mesh_file},
+                       {"CrackDisplacementFactor", displacement}};
     config["Boundaries"]["ZeroCharge"] = {{"Attributes", {kSheet}}};
     test::SetModelRun(config, mode, model_path);
     IoData iodata(config, false);
@@ -935,9 +949,34 @@ TEST_CASE_METHOD(palace::test::SharedTempDir,
       capacitance("Offline", 0.0),
       Catch::Matchers::ContainsSubstring("crosses the substructuring interface"));
   const mfem::DenseMatrix C_off = capacitance("Offline", 1.0e-12);
-  mfem::DenseMatrix C_on = capacitance("Online", 1.0e-12);
-  C_on -= C_off;
-  CHECK(C_on.MaxMaxNorm() <= 1.0e-10 * C_off.MaxMaxNorm());
+  {
+    std::set<int> vertices;
+    mfem::Array<int> fv;
+    for (int f = 0; f < uncracked.GetNumFaces(); f++)
+    {
+      int e1, e2;
+      uncracked.GetFaceElements(f, &e1, &e2);
+      auto in_region = [&](int e)
+      { return std::ranges::find(kRegion, uncracked.GetAttribute(e)) != kRegion.end(); };
+      if (e1 >= 0 && e2 >= 0 && in_region(e1) != in_region(e2))
+      {
+        uncracked.GetFaceVertices(f, fv);
+        vertices.insert(fv.begin(), fv.end());
+      }
+    }
+    std::ifstream in(InterfaceMeshPath(model_path));
+    const InterfaceFaces gamma = ParseInterface(
+        std::string(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>()));
+    CHECK(gamma.nodes.size() == vertices.size());
+  }
+  for (const std::string &mesh :
+       {std::string(), RegionMeshPath(model_path), uncracked_path})
+  {
+    CAPTURE(mesh);
+    mfem::DenseMatrix C_on = capacitance("Online", 1.0e-12, mesh);
+    C_on -= C_off;
+    CHECK(C_on.MaxMaxNorm() <= 1.0e-10 * C_off.MaxMaxNorm());
+  }
 }
 
 TEST_CASE_METHOD(palace::test::SharedTempDir,
@@ -981,20 +1020,21 @@ TEST_CASE_METHOD(palace::test::SharedTempDir,
   }
   auto online = [&](bool renumbered)
   {
-    mfem::Mesh region_mesh(RegionMeshPath(model_path).c_str());
-    if (renumbered)
-    {
-      for (int e = 0; e < region_mesh.GetNE(); e++)
-      {
-        const int a = region_mesh.GetAttribute(e);
-        if (std::find(kRegion.begin(), kRegion.end(), a) != kRegion.end())
-        {
-          region_mesh.SetAttribute(e, a + shift);
-        }
-      }
-      region_mesh.SetAttributes();
-    }
     IoData iodata = make_config("Online", renumbered);
+    auto region_mesh = test::ReadSerialRegionMesh(
+        iodata,
+        [&](mfem::Mesh &m)
+        {
+          for (int e = 0; renumbered && e < m.GetNE(); e++)
+          {
+            const int a = m.GetAttribute(e);
+            if (std::find(kRegion.begin(), kRegion.end(), a) != kRegion.end())
+            {
+              m.SetAttribute(e, a + shift);
+            }
+          }
+          m.SetAttributes();
+        });
     auto mesh = MakeMesh(std::move(region_mesh));
     SubstructuringSolver ss(iodata, mesh);
   };

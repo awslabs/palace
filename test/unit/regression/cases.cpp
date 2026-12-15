@@ -37,7 +37,7 @@
 #include "driver.hpp"
 #include "fixtures.hpp"
 
-#include "fem/substructure.hpp"
+#include "fem/substructuremesh.hpp"
 #include "fem/substructuremodel.hpp"
 #include "models/drivensubstructure.hpp"
 #include "regression_helpers.hpp"
@@ -71,13 +71,19 @@ struct SlabLayout
 // ports. Port 2 normalizes the transmitted wave to the power it carries, which in a lossy
 // exit medium of index n is proportional to Re n. The frequencies come from the CSV, and
 // must be those of the reference: they must print exactly in its nine significant digits,
-// or the oracle sees the rounding where the S-parameters are steep.
+// or the oracle sees the rounding where the S-parameters are steep. The reflected and
+// transmitted amplitudes are those of the given polarizations at ports 1 and 2, and the
+// other channels vanish: a linear polarization is kept, and a circular one keeps its
+// handedness in transmission and reverses it in reflection.
 palace::test::CustomCheck
 TestDielectricSlab(std::function<std::complex<double>(double)> epsilon_r, SlabLayout layout,
-                   double amplitude_tol = 1.0e-7)
+                   double amplitude_tol = 1.0e-7, std::string_view reflected = "TE",
+                   std::string_view transmitted = "TE")
 {
-  return [epsilon_r, layout, amplitude_tol](palace::Table &actual, palace::Table &reference,
-                                            const std::filesystem::path &)
+  const auto reflected_header = "|S[P1(0;0)" + std::string(reflected) + "][1]| (dB)";
+  const auto transmitted_header = "|S[P2(0;0)" + std::string(transmitted) + "][1]| (dB)";
+  return [epsilon_r, layout, amplitude_tol, reflected_header, transmitted_header](
+             palace::Table &actual, palace::Table &reference, const std::filesystem::path &)
   {
     REQUIRE(reference.n_rows() > 0);
     REQUIRE(actual.n_rows() == reference.n_rows());
@@ -111,9 +117,9 @@ TestDielectricSlab(std::function<std::complex<double>(double)> epsilon_r, SlabLa
         const double magnitude = std::pow(10.0, actual[column].data[row] / 20.0);
         const double phase = actual[column + 1].data[row] * std::numbers::pi / 180.0;
         const auto amplitude = std::polar(magnitude, phase);
-        const auto expected = header == "|S[P1(0;0)TE][1]| (dB)"   ? reflection
-                              : header == "|S[P2(0;0)TE][1]| (dB)" ? transmission
-                                                                   : std::complex<double>{};
+        const auto expected = header == reflected_header     ? reflection
+                              : header == transmitted_header ? transmission
+                                                             : std::complex<double>{};
         CHECK(std::abs(amplitude - expected) < amplitude_tol);
         outgoing_power += std::norm(amplitude);
       }
@@ -2285,9 +2291,10 @@ palace::test::CustomCheck TestFieldsReproduced(const std::string &offline,
   };
 }
 
-// The check, and that the mesh of the region next to the model (in the staging directory)
-// lacks the boundary attributes left_out and holds those kept.
-palace::test::CustomCheck TestRegionMeshLeavesOut(const std::string &mesh,
+// The check, and that the mesh of the region alone next to the model (in the staging
+// directory), with the model's collar as an online run adds it, lacks the boundary
+// attributes left_out and holds those kept.
+palace::test::CustomCheck TestRegionMeshLeavesOut(const std::string &model,
                                                   const std::vector<int> &left_out,
                                                   const std::vector<int> &kept,
                                                   const palace::test::CustomCheck &check)
@@ -2296,22 +2303,22 @@ palace::test::CustomCheck TestRegionMeshLeavesOut(const std::string &mesh,
              const std::filesystem::path &actual_path)
   {
     check(actual, reference, actual_path);
-    const auto path = actual_path.parent_path().parent_path().parent_path() / mesh;
-    CHECK(std::filesystem::is_regular_file(path));
-    if (!std::filesystem::is_regular_file(path))
-    {
-      return;
-    }
-    mfem::Mesh region_mesh(path.string().c_str());
+    const auto path =
+        (actual_path.parent_path().parent_path().parent_path() / model).string();
+    const auto records = palace::ReadRegionMeshRecords(path);
+    REQUIRE(records);
+    mfem::Mesh region(palace::RegionMeshPath(path).c_str());
+    const auto mesh = palace::AddRegionCollar(region, records->interface, records->collar,
+                                              palace::InterfaceMeshPath(path));
     for (int a : left_out)
     {
       CAPTURE(a);
-      CHECK(region_mesh.bdr_attributes.Find(a) < 0);
+      CHECK(mesh->bdr_attributes.Find(a) < 0);
     }
     for (int a : kept)
     {
       CAPTURE(a);
-      CHECK(region_mesh.bdr_attributes.Find(a) >= 0);
+      CHECK(mesh->bdr_attributes.Find(a) >= 0);
     }
   };
 }
@@ -2486,77 +2493,6 @@ palace::test::CustomCheck TestProbePolarization(double tol)
             tol * std::hypot(std::abs(ex), std::abs(ey)) * mag0);
     }
   };
-}
-
-// After an offline run in dir on mesh_file (unrefined) saving its model in model_dir: its
-// interface file holds the faces of Γ and the model's ID, and the collar the model holds
-// gives back its mesh of the region, which is written without the collar (as a mesher
-// meshing a redesign against Γ would) as region_redesign.mesh, and moved aside, as the
-// online run takes the collar from the model.
-void WriteMeshOfRedesign(const std::filesystem::path &dir, const std::string &mesh_file,
-                         const std::string &model_dir,
-                         const std::vector<int> &region_attributes)
-{
-  if (!palace::Mpi::Root(palace::Mpi::World()))
-  {
-    return;
-  }
-  mfem::Mesh full((dir / mesh_file).string().c_str(), 1, 0, false);
-  auto in_region = [&](int e)
-  {
-    return std::ranges::find(region_attributes, full.GetAttribute(e)) !=
-           region_attributes.end();
-  };
-  int gamma_faces = 0;
-  for (int f = 0; f < full.GetNumFaces(); f++)
-  {
-    int e1, e2;
-    full.GetFaceElements(f, &e1, &e2);
-    gamma_faces += e1 >= 0 && e2 >= 0 && in_region(e1) != in_region(e2);
-  }
-  const std::string model = (dir / model_dir / "environment.model").string();
-  mfem::Mesh region(palace::RegionMeshPath(model).c_str(), 1, 0, false);
-  mfem::Mesh gamma(palace::InterfaceMeshPath(model).c_str());
-  CHECK(gamma.Dimension() == 2);
-  CHECK(gamma.GetNE() == gamma_faces);
-  mfem::Array<int> attrs;
-  for (int a : region_attributes)
-  {
-    attrs.Append(a);
-  }
-  std::ifstream interface_file(palace::InterfaceMeshPath(model));
-  std::string id;
-  for (std::string line; std::getline(interface_file, line) && id.empty();)
-  {
-    if (line.starts_with("model "))
-    {
-      id = line.substr(6);
-    }
-  }
-  CHECK(id == palace::substructuring::ModelFile::ReadBytes(
-                  model, palace::substructuring::kModelIdTag, MPI_COMM_SELF));
-  CHECK(id.size() == 32);
-  mfem::Mesh redesign(mfem::SubMesh::CreateFromDomain(region, attrs));
-  const auto collar = palace::ReadModelCollar(model);
-  REQUIRE(collar);
-  const auto merged = palace::AddRegionCollar(redesign, *collar);
-  REQUIRE(merged);
-  auto count = [](const mfem::Mesh &mesh, bool bdr)
-  {
-    std::map<int, int> n;
-    for (int i = 0; i < (bdr ? mesh.GetNBE() : mesh.GetNE()); i++)
-    {
-      n[bdr ? mesh.GetBdrAttribute(i) : mesh.GetAttribute(i)]++;
-    }
-    return n;
-  };
-  CHECK(count(*merged, false) == count(region, false));
-  CHECK(count(*merged, true) == count(region, true));
-  std::ofstream out(dir / "region_redesign.mesh");
-  out.precision(std::numeric_limits<double>::max_digits10);
-  redesign.Print(out);
-  std::filesystem::rename(palace::RegionMeshPath(model),
-                          palace::RegionMeshPath(model) + ".moved");
 }
 
 }  // namespace
@@ -2814,11 +2750,14 @@ TEST_CASE("parallel_plate_london_sheet", "[Serial][Parallel][GPU][Regression]")
                                   "parallel_plate_london_sheet.json", "london_sheet", opts);
 }
 
+// Substructuring condenses on the host (with sparse and dense direct solvers): only a few
+// of its cases are tagged [GPU], whose jobs run each [GPU] case on one process.
+
 // The line substructured, with the gaps and the middle slab in the region: the currents
 // close through the London slabs on both sides of the interface, and the energy of the
 // field leaves out their kinetic energy. The references are a regular simulation, solved to
 // a tight tolerance.
-TEST_CASE("substructuring_parallel_plate_london", "[Serial][Parallel][GPU][Regression]")
+TEST_CASE("substructuring_parallel_plate_london", "[Serial][Parallel][Regression]")
 {
   palace::test::RegressionOptions opts;
   opts.rtol = 1.0e-6;
@@ -2830,8 +2769,7 @@ TEST_CASE("substructuring_parallel_plate_london", "[Serial][Parallel][GPU][Regre
 }
 
 // The same with the slabs in the environment, condensed without saving a model.
-TEST_CASE("substructuring_parallel_plate_london_unsaved",
-          "[Serial][Parallel][GPU][Regression]")
+TEST_CASE("substructuring_parallel_plate_london_unsaved", "[Serial][Parallel][Regression]")
 {
   palace::test::RegressionOptions opts;
   opts.rtol = 1.0e-6;
@@ -2917,8 +2855,7 @@ TEST_CASE("substructuring_electrostatic", "[Serial][Parallel][GPU][Regression]")
 // The postprocessing of the region: the energy of its domain, and the surface flux and the
 // interface dielectric on its terminal, not those outside it. The references are a regular
 // simulation of these, solved to a tight tolerance (the substructured solves are direct).
-TEST_CASE("substructuring_electrostatic_postprocessing",
-          "[Serial][Parallel][GPU][Regression]")
+TEST_CASE("substructuring_electrostatic_postprocessing", "[Serial][Parallel][Regression]")
 {
   palace::test::RegressionOptions opts;
   opts.rtol = 1.0e-6;
@@ -2931,7 +2868,7 @@ TEST_CASE("substructuring_electrostatic_postprocessing",
 // The same online on the mesh of the region, where the sides of the cube, which the
 // environment also borders, are not in the region either.
 TEST_CASE("substructuring_electrostatic_postprocessing_region",
-          "[Serial][Parallel][GPU][Regression]")
+          "[Serial][Parallel][Regression]")
 {
   palace::test::RegressionOptions opts;
   opts.rtol = 1.0e-6;
@@ -2944,8 +2881,8 @@ TEST_CASE("substructuring_electrostatic_postprocessing_region",
                                   "postpro_online_region", opts);
 }
 
-// An online run on the mesh of the region written by the offline run (the environment's
-// terminal is not in it), against the reference of the full mesh.
+// An online run on the mesh of the region alone written by the offline run (the
+// environment's terminal is not in it), against the reference of the full mesh.
 TEST_CASE("substructuring_electrostatic_region", "[Serial][Parallel][GPU][Regression]")
 {
   palace::test::RegressionOptions opts;
@@ -2956,23 +2893,6 @@ TEST_CASE("substructuring_electrostatic_region", "[Serial][Parallel][GPU][Regres
   opts.custom_checks["terminal-C.csv"] = TestOfflineRunReproduced("base", opts);
   palace::test::RunRegressionCase("substructuring_electrostatic",
                                   "electrostatic_online_region.json", "online_region",
-                                  opts);
-}
-
-// The same on the mesh of the region without its collar, which the online run adds.
-TEST_CASE("substructuring_electrostatic_redesign", "[Serial][Parallel][GPU][Regression]")
-{
-  palace::test::RegressionOptions opts;
-  opts.rtol = 1.0e-6;
-  opts.atol = 1.0e-19;
-  opts.paraview_fields = false;
-  opts.stage = "online_redesign";
-  opts.setup_config = "electrostatic.json";
-  opts.after_setup = [](const std::filesystem::path &dir)
-  { WriteMeshOfRedesign(dir, "mesh/cube.msh", "postpro/base", {1}); };
-  opts.custom_checks["terminal-C.csv"] = TestOfflineRunReproduced("base", opts);
-  palace::test::RunRegressionCase("substructuring_electrostatic",
-                                  "electrostatic_online_redesign.json", "online_region",
                                   opts);
 }
 
@@ -2994,7 +2914,7 @@ TEST_CASE("substructuring_magnetostatic", "[Serial][Parallel][GPU][Regression]")
 // The flux loops of substructuring_magnetostatic in one excitation: the stored energy and
 // the fluxoids of the loops, without an inductance matrix. The references are regular
 // simulations.
-TEST_CASE("substructuring_magnetostatic_grouped", "[Serial][Parallel][GPU][Regression]")
+TEST_CASE("substructuring_magnetostatic_grouped", "[Serial][Parallel][Regression]")
 {
   palace::test::RegressionOptions opts;
   opts.rtol = 1.0e-5;
@@ -3006,7 +2926,7 @@ TEST_CASE("substructuring_magnetostatic_grouped", "[Serial][Parallel][GPU][Regre
 
 // The same with the loop of the environment held at zero fluxoid instead: the inductance of
 // the region's loop, screened by the other.
-TEST_CASE("substructuring_magnetostatic_held", "[Serial][Parallel][GPU][Regression]")
+TEST_CASE("substructuring_magnetostatic_held", "[Serial][Parallel][Regression]")
 {
   palace::test::RegressionOptions opts;
   opts.rtol = 1.0e-5;
@@ -3032,7 +2952,7 @@ TEST_CASE("substructuring_magnetostatic_london", "[Serial][Parallel][GPU][Regres
 // Magnetostatic substructuring with surface currents across two square holes of a film
 // that crosses the interface, one hole in the region and one in the environment. The
 // references are regular simulations of the same configuration.
-TEST_CASE("substructuring_magnetostatic_current", "[Serial][Parallel][GPU][Regression]")
+TEST_CASE("substructuring_magnetostatic_current", "[Serial][Parallel][Regression]")
 {
   palace::test::RegressionOptions opts;
   opts.rtol = 1.0e-5;
@@ -3044,8 +2964,7 @@ TEST_CASE("substructuring_magnetostatic_current", "[Serial][Parallel][GPU][Regre
 
 // As above with a finite-penetration-depth London film (λ = 0.4 μm, d = 0.1 μm), whose
 // supercurrent closes the port currents.
-TEST_CASE("substructuring_magnetostatic_current_london",
-          "[Serial][Parallel][GPU][Regression]")
+TEST_CASE("substructuring_magnetostatic_current_london", "[Serial][Parallel][Regression]")
 {
   palace::test::RegressionOptions opts;
   opts.rtol = 1.0e-5;
@@ -3059,7 +2978,7 @@ TEST_CASE("substructuring_magnetostatic_current_london",
 // As above with the environment a London domain (λ = 2 μm), whose kinetic energy the
 // energy of the field leaves out, as the environment's excitation shows.
 TEST_CASE("substructuring_magnetostatic_current_london_domain",
-          "[Serial][Parallel][GPU][Regression]")
+          "[Serial][Parallel][Regression]")
 {
   palace::test::RegressionOptions opts;
   opts.rtol = 1.0e-5;
@@ -3073,7 +2992,7 @@ TEST_CASE("substructuring_magnetostatic_current_london_domain",
 // Mixed surface-current and flux-loop extraction with substructuring on a small ring-disk
 // mesh: the region holds the ring terminal, and the ring's aperture crosses the interface.
 // The references are regular simulations of the same configurations.
-TEST_CASE("substructuring_magnetostatic_mixed", "[Serial][Parallel][GPU][Regression]")
+TEST_CASE("substructuring_magnetostatic_mixed", "[Serial][Parallel][Regression]")
 {
   palace::test::RegressionOptions opts;
   opts.rtol = 1.0e-5;
@@ -3083,11 +3002,10 @@ TEST_CASE("substructuring_magnetostatic_mixed", "[Serial][Parallel][GPU][Regress
                                   "magnetostatic_mixed.json", "mixed", opts);
 }
 
-// An online run on the mesh of the region written by the offline run of the mixed case
-// (with the environment elements at the surface current, its aperture and the flux-loop
-// film), against the references of the mixed case.
-TEST_CASE("substructuring_magnetostatic_mixed_region",
-          "[Serial][Parallel][GPU][Regression]")
+// An online run on the mesh of the region alone written by the offline run of the mixed
+// case (whose collar holds the environment elements at the surface current, its aperture
+// and the flux-loop film), against the references of the mixed case.
+TEST_CASE("substructuring_magnetostatic_mixed_region", "[Serial][Parallel][Regression]")
 {
   palace::test::RegressionOptions opts;
   opts.rtol = 1.0e-5;
@@ -3100,12 +3018,11 @@ TEST_CASE("substructuring_magnetostatic_mixed_region",
                                   "mixed_online_region", opts);
 }
 
-// An online run on the mesh of the region written by an offline run, for two films with a
-// flux loop each, one in the region and one in the environment: the mesh leaves out the
-// film and the hole of the environment, whose excitation comes from the model. The
-// references are regular simulations.
-TEST_CASE("substructuring_magnetostatic_two_films_region",
-          "[Serial][Parallel][GPU][Regression]")
+// An online run on the mesh of the region alone written by an offline run, for two films
+// with a flux loop each, one in the region and one in the environment: the mesh with the
+// model's collar leaves out the film and the hole of the environment, whose excitation
+// comes from the model. The references are regular simulations.
+TEST_CASE("substructuring_magnetostatic_two_films_region", "[Serial][Parallel][Regression]")
 {
   palace::test::RegressionOptions opts;
   opts.rtol = 1.0e-5;
@@ -3113,7 +3030,7 @@ TEST_CASE("substructuring_magnetostatic_two_films_region",
   opts.paraview_fields = false;  // Solver.Magnetostatic.Save = 0
   opts.setup_config = "magnetostatic_two_films.json";
   opts.custom_checks["terminal-M.csv"] =
-      TestRegionMeshLeavesOut("postpro/two_films/environment_region.mesh", {4, 5}, {2, 3},
+      TestRegionMeshLeavesOut("postpro/two_films/environment.model", {4, 5}, {2, 3},
                               TestOfflineRunReproduced("two_films", opts));
   palace::test::RunRegressionCase("substructuring_magnetostatic",
                                   "magnetostatic_two_films_online_region.json",
@@ -3123,8 +3040,7 @@ TEST_CASE("substructuring_magnetostatic_two_films_region",
 // An online run on the full mesh of the two films: the excitation of the flux loop of the
 // environment, unchanged, needs no generator, as the model holds it. The references are
 // regular simulations.
-TEST_CASE("substructuring_magnetostatic_two_films_online",
-          "[Serial][Parallel][GPU][Regression]")
+TEST_CASE("substructuring_magnetostatic_two_films_online", "[Serial][Parallel][Regression]")
 {
   palace::test::RegressionOptions opts;
   opts.rtol = 1.0e-5;
@@ -3139,8 +3055,7 @@ TEST_CASE("substructuring_magnetostatic_two_films_online",
 
 // The same with the fields of both excitations saved: that of the flux loop of the
 // environment, whose excitation is the model's, has its own drive.
-TEST_CASE("substructuring_magnetostatic_two_films_fields",
-          "[Serial][Parallel][GPU][Regression]")
+TEST_CASE("substructuring_magnetostatic_two_films_fields", "[Serial][Parallel][Regression]")
 {
   palace::test::RegressionOptions opts;
   opts.rtol = 1.0e-5;
@@ -3160,7 +3075,7 @@ TEST_CASE("substructuring_magnetostatic_two_films_fields",
 // that of its generator, whose modes are computed again. The references are regular
 // simulations of this configuration.
 TEST_CASE("substructuring_magnetostatic_two_films_online_changed",
-          "[Serial][Parallel][GPU][Regression]")
+          "[Serial][Parallel][Regression]")
 {
   palace::test::RegressionOptions opts;
   opts.rtol = 1.0e-5;
@@ -3176,7 +3091,7 @@ TEST_CASE("substructuring_magnetostatic_two_films_online_changed",
 // and the flux through the hole of its loop, not those of the environment. The references
 // are a regular simulation of the region's postprocessing (to a tight tolerance).
 TEST_CASE("substructuring_magnetostatic_two_films_postprocessing",
-          "[Serial][Parallel][GPU][Regression]")
+          "[Serial][Parallel][Regression]")
 {
   palace::test::RegressionOptions opts;
   opts.rtol = 1.0e-5;
@@ -3189,7 +3104,7 @@ TEST_CASE("substructuring_magnetostatic_two_films_postprocessing",
 
 // The same online on the mesh of the region.
 TEST_CASE("substructuring_magnetostatic_two_films_postprocessing_region",
-          "[Serial][Parallel][GPU][Regression]")
+          "[Serial][Parallel][Regression]")
 {
   palace::test::RegressionOptions opts;
   opts.rtol = 1.0e-5;
@@ -3205,7 +3120,7 @@ TEST_CASE("substructuring_magnetostatic_two_films_postprocessing_region",
 // The same with the two loops in one excitation: the stored energy and the fluxoids of the
 // loops, that on the loop of the environment from the model.
 TEST_CASE("substructuring_magnetostatic_two_films_grouped_region",
-          "[Serial][Parallel][GPU][Regression]")
+          "[Serial][Parallel][Regression]")
 {
   palace::test::RegressionOptions opts;
   opts.rtol = 1.0e-5;
@@ -3239,8 +3154,7 @@ TEST_CASE("substructuring_magnetostatic_mixed_amr", "[Serial][Parallel][Regressi
 }
 
 // As above with a finite-penetration-depth London disk (λ = 0.4 μm, d = 0.1 μm).
-TEST_CASE("substructuring_magnetostatic_mixed_london",
-          "[Serial][Parallel][GPU][Regression]")
+TEST_CASE("substructuring_magnetostatic_mixed_london", "[Serial][Parallel][Regression]")
 {
   palace::test::RegressionOptions opts;
   opts.rtol = 1.0e-5;
@@ -3253,7 +3167,7 @@ TEST_CASE("substructuring_magnetostatic_mixed_london",
 // As above with a two-sided (two-port) London disk at d > λ (λ = 0.1 μm, d = 0.2 μm) in the
 // environment, on the parent space broken across the film. The references are regular
 // simulations.
-TEST_CASE("substructuring_magnetostatic_two_sided", "[Serial][Parallel][GPU][Regression]")
+TEST_CASE("substructuring_magnetostatic_two_sided", "[Serial][Parallel][Regression]")
 {
   palace::test::RegressionOptions opts;
   opts.rtol = 1.0e-5;
@@ -3263,8 +3177,8 @@ TEST_CASE("substructuring_magnetostatic_two_sided", "[Serial][Parallel][GPU][Reg
                                   "magnetostatic_two_sided.json", "two_sided", opts);
 }
 
-// An online run on the mesh of the region written by the offline run of the two-sided case
-// (which holds the flux-loop film), against its references.
+// An online run on the mesh of the region alone written by the offline run of the
+// two-sided case (whose collar holds the flux-loop film), against its references.
 TEST_CASE("substructuring_magnetostatic_two_sided_region",
           "[Serial][Parallel][GPU][Regression]")
 {
@@ -3282,7 +3196,7 @@ TEST_CASE("substructuring_magnetostatic_two_sided_region",
 // The two-sided case with the region and the environment swapped, so the film lies in the
 // region.
 TEST_CASE("substructuring_magnetostatic_two_sided_swapped",
-          "[Serial][Parallel][GPU][Regression]")
+          "[Serial][Parallel][Regression]")
 {
   palace::test::RegressionOptions opts;
   opts.rtol = 1.0e-5;
@@ -3294,10 +3208,11 @@ TEST_CASE("substructuring_magnetostatic_two_sided_swapped",
 }
 
 // An online run on the mesh of the region, for a surface-current port standing on a
-// two-sided film of the environment, which the mesh holds as a plain boundary under the
-// port (the environment DOFs are not solved for). The references are regular simulations.
+// two-sided film of the environment, which the model's collar holds as a plain boundary
+// under the port (the environment DOFs are not solved for). The references are regular
+// simulations.
 TEST_CASE("substructuring_magnetostatic_two_sided_port_region",
-          "[Serial][Parallel][GPU][Regression]")
+          "[Serial][Parallel][Regression]")
 {
   palace::test::RegressionOptions opts;
   opts.rtol = 1.0e-5;
@@ -3314,13 +3229,12 @@ TEST_CASE("substructuring_magnetostatic_two_sided_port_region",
 // them have a version on each side: a flux-loop washer with the hole in the region (in the
 // environment when swapped) and a surface-current port across the interface, the washer as
 // a film without a flux loop driven by that port ("ground") or by a port inside the region
-// ("inner", whose mesh of the region holds no environment element on the film), and a film
+// ("inner", whose collar holds no environment element on the film), and a film
 // ending on the interface in the region (in the environment when swapped, "end"). The
 // online runs are on the meshes of the region of their offline runs, which they reproduce.
 // The references are regular simulations; the smallest output is the current-flux mutual
 // of about 4.9e-14 H.
-TEST_CASE("substructuring_magnetostatic_two_sided_cross",
-          "[Serial][Parallel][GPU][Regression]")
+TEST_CASE("substructuring_magnetostatic_two_sided_cross", "[Serial][Parallel][Regression]")
 {
   palace::test::RegressionOptions opts;
   opts.rtol = 1.0e-5;
@@ -3332,7 +3246,7 @@ TEST_CASE("substructuring_magnetostatic_two_sided_cross",
 }
 
 TEST_CASE("substructuring_magnetostatic_two_sided_cross_swapped",
-          "[Serial][Parallel][GPU][Regression]")
+          "[Serial][Parallel][Regression]")
 {
   palace::test::RegressionOptions opts;
   opts.rtol = 1.0e-5;
@@ -3346,7 +3260,7 @@ TEST_CASE("substructuring_magnetostatic_two_sided_cross_swapped",
 // Without a saved model, a partial factorization condenses the environment, whose dense
 // Schur root can exceed the workspace estimates of the analysis in parallel.
 TEST_CASE("substructuring_magnetostatic_two_sided_cross_unsaved",
-          "[Serial][Parallel][GPU][Regression]")
+          "[Serial][Parallel][Regression]")
 {
   palace::test::RegressionOptions opts;
   opts.rtol = 1.0e-5;
@@ -3359,7 +3273,7 @@ TEST_CASE("substructuring_magnetostatic_two_sided_cross_unsaved",
 }
 
 TEST_CASE("substructuring_magnetostatic_two_sided_cross_region",
-          "[Serial][Parallel][GPU][Regression]")
+          "[Serial][Parallel][Regression]")
 {
   palace::test::RegressionOptions opts;
   opts.rtol = 1.0e-5;
@@ -3373,7 +3287,7 @@ TEST_CASE("substructuring_magnetostatic_two_sided_cross_region",
 }
 
 TEST_CASE("substructuring_magnetostatic_two_sided_ground_region",
-          "[Serial][Parallel][GPU][Regression]")
+          "[Serial][Parallel][Regression]")
 {
   palace::test::RegressionOptions opts;
   opts.rtol = 1.0e-5;
@@ -3387,7 +3301,7 @@ TEST_CASE("substructuring_magnetostatic_two_sided_ground_region",
 }
 
 TEST_CASE("substructuring_magnetostatic_two_sided_inner_region",
-          "[Serial][Parallel][GPU][Regression]")
+          "[Serial][Parallel][Regression]")
 {
   palace::test::RegressionOptions opts;
   opts.rtol = 1.0e-5;
@@ -3401,7 +3315,7 @@ TEST_CASE("substructuring_magnetostatic_two_sided_inner_region",
 }
 
 TEST_CASE("substructuring_magnetostatic_two_sided_end_region",
-          "[Serial][Parallel][GPU][Regression]")
+          "[Serial][Parallel][Regression]")
 {
   palace::test::RegressionOptions opts;
   opts.rtol = 1.0e-5;
@@ -3415,7 +3329,7 @@ TEST_CASE("substructuring_magnetostatic_two_sided_end_region",
 }
 
 TEST_CASE("substructuring_magnetostatic_two_sided_end_swapped_region",
-          "[Serial][Parallel][GPU][Regression]")
+          "[Serial][Parallel][Regression]")
 {
   palace::test::RegressionOptions opts;
   opts.rtol = 1.0e-5;
@@ -3449,7 +3363,7 @@ TEST_CASE("substructuring_driven", "[Serial][Parallel][GPU][Regression]")
 // (with the model halfway through its second record) and restarted from the fourth: the
 // references are those of the uninterrupted sweep, whose model it reproduces. A sentinel in
 // the first record, which the restart keeps, shows that it continued.
-TEST_CASE("substructuring_driven_offline_restart", "[Serial][Parallel][GPU][Regression]")
+TEST_CASE("substructuring_driven_offline_restart", "[Serial][Parallel][Regression]")
 {
   namespace fs = std::filesystem;
   using palace::DrivenSubstructureModel;
@@ -3577,7 +3491,7 @@ TEST_CASE("substructuring_driven_online", "[Serial][Parallel][GPU][Regression]")
 
 // The online sweep of substructuring_driven_online with surface fluxes: the two the region
 // holds are written, and those in or crossing into the environment are skipped.
-TEST_CASE("substructuring_driven_online_flux", "[Serial][Parallel][GPU][Regression]")
+TEST_CASE("substructuring_driven_online_flux", "[Serial][Parallel][Regression]")
 {
   palace::test::RegressionOptions opts;
   opts.rtol = 1.0e-6;
@@ -3594,7 +3508,7 @@ TEST_CASE("substructuring_driven_online_flux", "[Serial][Parallel][GPU][Regressi
 // between the samples solves the redesigned region of substructuring_driven_online against
 // it. The references are a regular simulation of the redesigned configuration, in the
 // online run's columns.
-TEST_CASE("substructuring_driven_adaptive", "[Serial][Parallel][GPU][Regression]")
+TEST_CASE("substructuring_driven_adaptive", "[Serial][Parallel][Regression]")
 {
   palace::test::RegressionOptions opts;
   opts.rtol = 1.0e-6;
@@ -3626,7 +3540,7 @@ TEST_CASE("substructuring_driven_adaptive_online", "[Serial][Parallel][GPU][Regr
 // modal terms border the factored side), in the region; and in the environment, with an
 // online sweep of a redesigned region (permittivity 2.08 -> 2.3) against a saved model.
 // The references are regular simulations, in the substructured runs' columns.
-TEST_CASE("substructuring_driven_wave", "[Serial][Parallel][GPU][Regression]")
+TEST_CASE("substructuring_driven_wave", "[Serial][Parallel][Regression]")
 {
   palace::test::RegressionOptions opts;
   opts.rtol = 1.0e-6;
@@ -3641,7 +3555,7 @@ TEST_CASE("substructuring_driven_wave", "[Serial][Parallel][GPU][Regression]")
 // and the region, which holds the wave port, reduced by Galerkin projection, with the
 // port's boundary term and modal correction projected at each frequency. The references are
 // those of substructuring_driven_wave, in the adaptive sweep's columns.
-TEST_CASE("substructuring_driven_wave_adaptive", "[Serial][Parallel][GPU][Regression]")
+TEST_CASE("substructuring_driven_wave_adaptive", "[Serial][Parallel][Regression]")
 {
   palace::test::RegressionOptions opts;
   opts.rtol = 1.0e-6;
@@ -3652,7 +3566,7 @@ TEST_CASE("substructuring_driven_wave_adaptive", "[Serial][Parallel][GPU][Regres
                                   "adaptive", opts);
 }
 
-TEST_CASE("substructuring_driven_wave_online", "[Serial][Parallel][GPU][Regression]")
+TEST_CASE("substructuring_driven_wave_online", "[Serial][Parallel][Regression]")
 {
   palace::test::RegressionOptions opts;
   opts.rtol = 1.0e-6;
@@ -3670,8 +3584,7 @@ TEST_CASE("substructuring_driven_wave_online", "[Serial][Parallel][GPU][Regressi
 // simulation, in the online run's columns. As in the other wave port cases, the ports
 // select TM01 by its effective index ("Target", "Mode": 1): as the third mode, after the
 // degenerate pair of TE11, it needs the eigensolver to converge both of them.
-TEST_CASE("substructuring_driven_wave_inactive_online",
-          "[Serial][Parallel][GPU][Regression]")
+TEST_CASE("substructuring_driven_wave_inactive_online", "[Serial][Parallel][Regression]")
 {
   palace::test::RegressionOptions opts;
   opts.rtol = 1.0e-6;
@@ -3684,8 +3597,9 @@ TEST_CASE("substructuring_driven_wave_inactive_online",
                                   opts);
 }
 
-// Online runs on the mesh of the region written by the offline run (with the environment's
-// ports), against the references of the online runs on the full mesh.
+// Online runs on the mesh of the region alone written by the offline run (whose collar
+// holds the environment's ports), against the references of the online runs on the full
+// mesh.
 TEST_CASE("substructuring_driven_region", "[Serial][Parallel][GPU][Regression]")
 {
   palace::test::RegressionOptions opts;
@@ -3698,27 +3612,10 @@ TEST_CASE("substructuring_driven_region", "[Serial][Parallel][GPU][Regression]")
                                   "online_region", opts);
 }
 
-// The same on the mesh of the region without its collar, which the online run adds (its
-// pieces at the environment's ports apart from Γ).
-TEST_CASE("substructuring_driven_redesign", "[Serial][Parallel][GPU][Regression]")
-{
-  palace::test::RegressionOptions opts;
-  opts.rtol = 1.0e-6;
-  opts.atol = 1.0e-22;
-  opts.linear_solver_policy = force_default_solver;
-  opts.paraview_fields = false;
-  opts.stage = "online_redesign";
-  opts.setup_config = "driven_offline.json";
-  opts.after_setup = [](const std::filesystem::path &dir)
-  { WriteMeshOfRedesign(dir, "mesh/sheet_square.msh", "postpro/offline", {1}); };
-  palace::test::RunRegressionCase("substructuring_driven", "driven_online_redesign.json",
-                                  "online_region", opts);
-}
-
 // Absorbing walls crossing Γ, of which the mesh of the region holds the region's part only:
 // an online run on it skips their surface fluxes, as the model records (and writes those
 // in the region). The references are a regular simulation, in the online run's columns.
-TEST_CASE("substructuring_driven_absorbing_region", "[Serial][Parallel][GPU][Regression]")
+TEST_CASE("substructuring_driven_absorbing_region", "[Serial][Parallel][Regression]")
 {
   palace::test::RegressionOptions opts;
   opts.rtol = 1.0e-6;
@@ -3731,7 +3628,7 @@ TEST_CASE("substructuring_driven_absorbing_region", "[Serial][Parallel][GPU][Reg
                                   "online_absorbing_region", opts);
 }
 
-TEST_CASE("substructuring_driven_reduced_region", "[Serial][Parallel][GPU][Regression]")
+TEST_CASE("substructuring_driven_reduced_region", "[Serial][Parallel][Regression]")
 {
   palace::test::RegressionOptions opts;
   opts.rtol = 1.0e-6;
@@ -3744,7 +3641,7 @@ TEST_CASE("substructuring_driven_reduced_region", "[Serial][Parallel][GPU][Regre
                                   "online_reduced_region", opts);
 }
 
-TEST_CASE("substructuring_driven_wave_region", "[Serial][Parallel][GPU][Regression]")
+TEST_CASE("substructuring_driven_wave_region", "[Serial][Parallel][Regression]")
 {
   palace::test::RegressionOptions opts;
   opts.rtol = 1.0e-6;
@@ -3761,7 +3658,7 @@ TEST_CASE("substructuring_driven_wave_region", "[Serial][Parallel][GPU][Regressi
 // from the environment), redesigned: against a regular simulation of the redesign. The
 // sheet is not cracked (the default for PEC): cracking it fails in the mesh preprocessing
 // on 24 or more processes, also without substructuring.
-TEST_CASE("substructuring_driven_box_region", "[Serial][Parallel][GPU][Regression]")
+TEST_CASE("substructuring_driven_box_region", "[Serial][Parallel][Regression]")
 {
   palace::test::RegressionOptions opts;
   opts.rtol = 1.0e-6;
@@ -3771,23 +3668,6 @@ TEST_CASE("substructuring_driven_box_region", "[Serial][Parallel][GPU][Regressio
   opts.setup_config = "driven_offline.json";
   palace::test::RunRegressionCase("substructuring_driven_box", "driven_online_region.json",
                                   "online_region", opts);
-}
-
-// The same on the mesh of the region without its collar, which the online run adds (its
-// elements on the edge of Γ where the sheet ends).
-TEST_CASE("substructuring_driven_box_redesign", "[Serial][Parallel][GPU][Regression]")
-{
-  palace::test::RegressionOptions opts;
-  opts.rtol = 1.0e-6;
-  opts.atol = 1.0e-22;
-  opts.linear_solver_policy = force_default_solver;
-  opts.paraview_fields = false;
-  opts.stage = "online_redesign";
-  opts.setup_config = "driven_offline.json";
-  opts.after_setup = [](const std::filesystem::path &dir)
-  { WriteMeshOfRedesign(dir, "mesh/box.mesh", "postpro/offline", {1}); };
-  palace::test::RunRegressionCase("substructuring_driven_box",
-                                  "driven_online_redesign.json", "online_region", opts);
 }
 
 #if defined(MFEM_USE_MUMPS)
@@ -4422,6 +4302,29 @@ TEST_CASE("rectangular_guide_boundarymode_waveportpec",
                          1.0e-6);
   palace::test::RunRegressionCase("rectangular_guide", "boundarymode_waveportpec.json",
                                   "waveportpec", opts);
+}
+
+// The cross-section of the rectangular_guide_boundarymode cases, PEC all around and filled
+// with vacuum, at 0.1 GHz, below the cutoff c₀ / 2W ≈ 0.15 GHz of TE10:
+// kₙ = −i √((π/W)² − k²), the root which decays along the guide. The error of a mode is
+// estimated only when it is propagating, so that the solve computes no error indicator and
+// writes no error-indicators.csv. The target is the automatic one, not n_eff = 1, where the
+// shift cancels the vacuum mass term of the transverse block: SuperLU_DIST does not factor
+// the system with its curl-curl block accurately, and finds a spurious mode.
+TEST_CASE("rectangular_guide_boundarymode_cutoff", "[Serial][Parallel][GPU][Regression]")
+{
+  palace::test::RegressionOptions opts;
+  opts.rtol = 1.0e-6;
+  opts.atol = 1.0e-16;
+  opts.excluded_columns = eigen_excluded;
+  opts.paraview_fields = false;
+  opts.custom_checks["mode-kn.csv"] = TestBoundaryModeKn(
+      0.1,
+      {[](double k) -> std::complex<double>
+       { return {0.0, -std::sqrt(std::pow(std::numbers::pi, 2) - k * k)}; }},
+      1.0e-6);
+  palace::test::RunRegressionCase("rectangular_guide", "boundarymode_cutoff.json", "cutoff",
+                                  opts);
 }
 
 // TM01 (E_n != 0) swept just above cutoff (~2.9 GHz): small k_n stresses the
@@ -5238,6 +5141,48 @@ TEST_CASE("floquet_dielectric_slab_lossy", "[Serial][Parallel][Regression]")
       TestDielectricSlab([](double) { return std::complex<double>{4.0, -4.0 * 0.05}; },
                          {.front = 0.0375, .thickness = 0.005, .back = 0.0375}, 2.0e-8);
   palace::test::RunRegressionCase("dielectric_slab", "lossy.json", "lossy", opts);
+}
+
+// The lossless slab with a right-hand circular incident wave from port 1, whose outward
+// normal is -z: the reflected wave is left-handed and the transmitted one right-handed,
+// both with the TE amplitudes of the Fresnel solution.
+TEST_CASE("floquet_dielectric_slab_circular", "[Serial][Parallel][Regression]")
+{
+  palace::test::RegressionOptions opts;
+  opts.paraview_fields = false;
+  opts.unstored_files = {"domain-E.csv", "error-indicators.csv"};
+  opts.custom_checks["port-floquet-S.csv"] = TestDielectricSlab(
+      [](double) { return std::complex<double>{4.0, 0.0}; },
+      {.front = 0.0375, .thickness = 0.005, .back = 0.0375}, 2.0e-8, "LHC", "RHC");
+  palace::test::RunRegressionCase("dielectric_slab", "circular.json", "circular", opts);
+}
+
+// A left-hand circular wave at 45° incidence through vacuum between the ports of the slab
+// mesh leaves through port 2 with all its power in the LHC channel. TE and TM carry
+// different powers per unit tangential field at oblique incidence: equal tangential fields
+// would make the wave elliptical, with the fraction (1 - cos θ)² / (2 (1 + cos² θ)) of
+// its power in the RHC channel, -15.4 dB at 45°.
+TEST_CASE("floquet_vacuum_circular_oblique", "[Serial][Parallel][Regression]")
+{
+  palace::test::RegressionOptions opts;
+  opts.paraview_fields = false;
+  opts.unstored_files = {"domain-E.csv", "error-indicators.csv"};
+  opts.custom_checks["port-floquet-S.csv"] =
+      [](palace::Table &actual, palace::Table &, const std::filesystem::path &)
+  {
+    REQUIRE(actual.n_rows() == 1);
+    REQUIRE(actual.n_cols() == 9);
+    for (std::size_t c = 1; c + 1 < actual.n_cols(); c += 2)
+    {
+      const auto &header = actual[c].header_text;
+      INFO("Floquet channel: " << header);
+      const double magnitude = std::pow(10.0, actual[c].data[0] / 20.0);
+      const double expected = (header == "|S[P2(0;0)LHC][1]| (dB)") ? 1.0 : 0.0;
+      CHECK(std::abs(magnitude - expected) < 1.0e-8);
+    }
+  };
+  palace::test::RunRegressionCase("dielectric_slab", "circular_oblique.json",
+                                  "circular_oblique", opts);
 }
 
 // Adaptive sweep of a 5 mm slab with the Lorentz permittivity 2 + f0^2 / (f0^2 - f^2 +

@@ -103,8 +103,11 @@ public:
 // "iterationXX" inside output_dir and moves all files and directories into it, leaving
 // relative symlinks behind so that the output directory always has accessible results.
 // The palace.json metadata file is copied (not moved) since it is read and updated by
-// subsequent iterations. Returns the path of the "iterationXX" subfolder.
-fs::path SaveIteration(MPI_Comm comm, const fs::path &output_dir, int step, int width);
+// subsequent iterations. The resolved configuration and the file keep of output_dir, if
+// given, describe the whole run and stay in place. Returns the path of the "iterationXX"
+// subfolder.
+fs::path SaveIteration(MPI_Comm comm, const fs::path &output_dir, int step, int width,
+                       const fs::path &keep = {});
 
 }  // namespace palace
 

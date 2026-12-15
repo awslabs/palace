@@ -12,6 +12,7 @@
 #include <utility>
 #include <vector>
 #include <mfem.hpp>
+#include "utils/filesystem.hpp"
 
 namespace palace
 {
@@ -44,6 +45,10 @@ namespace mesh
 // in parallel instead (see ReadNCMeshCoarse): every process gets its coarse mesh, which
 // Partition refines, and iodata keeps the rest of the file for Partition.
 std::unique_ptr<mfem::Mesh> Load(IoData &iodata, MPI_Comm comm, bool parallel_nc = true);
+
+// The path of the mesh which Load exports to the output directory before cracking it, with
+// config["Model"]["ExportPrerefinedMesh"].
+fs::path PreprocessedMeshPath(const IoData &iodata);
 
 // Interior conductivity boundary attributes without "Crack" (all of their elements are
 // interior), which are uncracked sheets by default. Serial mesh, no communication.

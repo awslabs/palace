@@ -108,6 +108,11 @@ PALACE_ENUM_STRING_DEFINE(KrylovSolver, {{KrylovSolver::DEFAULT, "Default"},
                                          {KrylovSolver::FGMRES, "FGMRES"},
                                          {KrylovSolver::BICGSTAB, "BiCGSTAB"}})
 
+PALACE_ENUM_STRING_DEFINE(MultigridCycle, {{MultigridCycle::DEFAULT, "Default"},
+                                           {MultigridCycle::SYMMETRIC, "Symmetric"},
+                                           {MultigridCycle::ONE_SIDED, "OneSided"},
+                                           {MultigridCycle::AUTO, "Auto"}})
+
 PALACE_ENUM_STRING_DEFINE(MultigridCoarsening,
                           {{MultigridCoarsening::LINEAR, "Linear"},
                            {MultigridCoarsening::LOGARITHMIC, "Logarithmic"}})
@@ -157,6 +162,9 @@ PALACE_ENUM_STRING_DEFINE(Device, {{Device::CPU, "CPU"},
 PALACE_ENUM_STRING_DEFINE(InactivePortMode, {{InactivePortMode::OPEN, "Open"},
                                              {InactivePortMode::SHORT, "Short"}})
 
+PALACE_ENUM_STRING_DEFINE(InteriorBoundaryOutput,
+                          {{InteriorBoundaryOutput::AVERAGE, "Average"},
+                           {InteriorBoundaryOutput::TWO_SIDED, "TwoSided"}})
 PALACE_ENUM_STRING_DEFINE(EnvironmentCondensation,
                           {{EnvironmentCondensation::MONOLITHIC, "Monolithic"},
                            {EnvironmentCondensation::HIERARCHICAL, "Hierarchical"}})

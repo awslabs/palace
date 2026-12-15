@@ -28,9 +28,9 @@ TEST_CASE("Enzyme generates gradient and Hessian from a scalar potential",
   const MmsCoordinates expected_gradient = {2.0 * x[0] + 4.0 * x[1] + 6.0 * x[2],
                                             4.0 * x[1] + 4.0 * x[0] + 5.0 * x[2],
                                             6.0 * x[2] + 6.0 * x[0] + 5.0 * x[1]};
-  constexpr MmsHessian expected_hessian = {MmsCoordinates{2.0, 4.0, 6.0},
-                                           MmsCoordinates{4.0, 4.0, 5.0},
-                                           MmsCoordinates{6.0, 5.0, 6.0}};
+  constexpr MmsJacobian expected_hessian = {MmsCoordinates{2.0, 4.0, 6.0},
+                                            MmsCoordinates{4.0, 4.0, 5.0},
+                                            MmsCoordinates{6.0, 5.0, 6.0}};
 
   const auto gradient = mms.Gradient(x);
   const auto hessian = mms.Hessian(x);

@@ -55,9 +55,11 @@ void ConcretizeProblem(const config::ProblemData &problem, json &j_problem)
   {
     j_problem["OutputFormats"] = json::object();
   }
-  ApplyEntries(j_problem["OutputFormats"],
-               {{"Paraview", problem.output_formats.paraview},
-                {"GridFunction", problem.output_formats.gridfunction}});
+  ApplyEntries(
+      j_problem["OutputFormats"],
+      {{"Paraview", problem.output_formats.paraview},
+       {"GridFunction", problem.output_formats.gridfunction},
+       {"InteriorBoundaries", ToString(problem.output_formats.interior_boundaries)}});
 }
 
 void ConcretizeLinear(const config::LinearSolverData &linear, json &j_linear)
@@ -78,6 +80,7 @@ void ConcretizeLinear(const config::LinearSolverData &linear, json &j_linear)
                 {"MGSmoothEigScaleMax", linear.mg_smooth_sf_max},
                 {"MGSmoothEigScaleMin", linear.mg_smooth_sf_min},
                 {"MGSmoothChebyshev4th", linear.mg_smooth_cheby_4th},
+                {"MGCycleType", ToString(linear.mg_cycle)},
                 {"MGAuxiliarySmoother", static_cast<bool>(linear.mg_smooth_aux)},
                 {"PCMatReal", linear.pc_mat_real},
                 {"PCMatShifted", static_cast<bool>(linear.pc_mat_shifted)},
