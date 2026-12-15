@@ -105,8 +105,21 @@ if(_BLAS_LAPACK_AUTO STREQUAL "AOCL" AND PALACE_WITH_OPENMP)
     set(BLA_VENDOR "AOCL")
   endif()
 endif()
+# The OpenMP libraries of Arm PL (BLA_VENDOR ending in _mp) do not link the OpenMP runtime
+# they use, and FindBLAS/FindLAPACK check them without it
+include(CMakePushCheckState)
+cmake_push_check_state()
+if(BLA_VENDOR MATCHES "_mp$")
+  find_package(OpenMP REQUIRED COMPONENTS C)
+  separate_arguments(_OPENMP_OPTIONS NATIVE_COMMAND "${OpenMP_C_FLAGS}")
+  list(APPEND CMAKE_REQUIRED_LINK_OPTIONS ${_OPENMP_OPTIONS})
+endif()
 find_package(BLAS REQUIRED)
 find_package(LAPACK REQUIRED)
+cmake_pop_check_state()
+if(BLA_VENDOR MATCHES "_mp$")
+  list(APPEND BLAS_LIBRARIES ${OpenMP_C_LIBRARIES})
+endif()
 
 # FindLAPACK links AOCL libFLAME with -fopenmp, which is not needed
 list(REMOVE_ITEM LAPACK_LIBRARIES "-fopenmp")
