@@ -360,6 +360,11 @@ runs:
         spack -e . concretize -f --test root
         end_timer "Concretize"
 
+    - name: Print the commits of the @develop dependencies
+      if: inputs.use-develop-deps == 'true'
+      shell: bash
+      run: spack -e . find -c --format '{name}@{version} {variants.commit}' hypre mfem
+
     # Palace develop builds the dependency versions of the superbuild. Lookahead builds newer
     # ones on purpose: the develop versions of hypre and MFEM, or the tip of spack-packages.
     - name: Check dependency versions
