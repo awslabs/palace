@@ -36,9 +36,15 @@ if(NOT CMAKE_C_COMPILER STREQUAL MPI_C_COMPILER)
   foreach(INCLUDE_DIR IN LISTS MPI_C_INCLUDE_DIRS)
     set(GSLIB_CFLAGS "${GSLIB_CFLAGS} -I${INCLUDE_DIR}")
   endforeach()
+  # Like CMake, skip the implicit link directories in the RPATHs to the MPI libraries (the
+  # linker flags have those of LIBRARY_PATH)
   foreach(LIB IN LISTS MPI_C_LIBRARIES)
     get_filename_component(LIB_DIR "${LIB}" DIRECTORY)
-    set(GSLIB_LDFLAGS "${GSLIB_LDFLAGS} ${LIB} -Wl,-rpath,${LIB_DIR}")
+    set(GSLIB_LDFLAGS "${GSLIB_LDFLAGS} ${LIB}")
+    if(IS_ABSOLUTE "${LIB}" AND NOT LIB_DIR IN_LIST CMAKE_C_IMPLICIT_LINK_DIRECTORIES AND
+       NOT LIB_DIR IN_LIST CMAKE_PLATFORM_IMPLICIT_LINK_DIRECTORIES)
+      set(GSLIB_LDFLAGS "${GSLIB_LDFLAGS} -Wl,-rpath,${LIB_DIR}")
+    endif()
   endforeach()
 endif()
 
