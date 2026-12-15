@@ -396,6 +396,9 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
   - Fixed the detection of ArmPL with OpenMP (`PALACE_WITH_OPENMP=ON` or
     `BLA_VENDOR=Arm_mp`), whose OpenMP libraries do not link the OpenMP runtime.
     [PR 1113](https://github.com/awslabs/palace/pull/1113).
+  - Fixed static Spack builds with ifx failing to configure MFEM, which linked the Fortran
+    runtime libraries of STRUMPACK and MUMPS only for gfortran.
+    [PR 1113](https://github.com/awslabs/palace/pull/1113).
 
 ## [0.20.0] - 2026-11-23
 
