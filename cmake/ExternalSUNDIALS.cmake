@@ -42,6 +42,15 @@ if(PALACE_WITH_CUDA)
   )
   palace_append_architectures(SUNDIALS_OPTIONS CUDA)
 endif()
+if(PALACE_WITH_HIP)
+  # SUNDIALS compiles its HIP sources as C++
+  list(APPEND SUNDIALS_OPTIONS
+    "-DSUNDIALS_ENABLE_HIP=ON"
+    "-DCMAKE_CXX_COMPILER=${CMAKE_HIP_COMPILER}"
+    "-DROCM_PATH=${ROCM_DIR}"
+  )
+  palace_append_hip_gpu_targets(SUNDIALS_OPTIONS)
+endif()
 
 string(REPLACE ";" "; " SUNDIALS_OPTIONS_PRINT "${SUNDIALS_OPTIONS}")
 message(STATUS "SUNDIALS_OPTIONS: ${SUNDIALS_OPTIONS_PRINT}")
