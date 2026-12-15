@@ -23,6 +23,10 @@ if(PALACE_WITH_CUDA)
     "-DENABLE_CUDA=ON"
     "-DCMAKE_CUDA_COMPILER=${CMAKE_CUDA_COMPILER}"
     "-DCUDA_TOOLKIT_ROOT_DIR=${CUDAToolkit_LIBRARY_ROOT}"
+    # The shared CUDA runtime, which Palace links, for Umpire, camp, and the "cuda" target of
+    # BLT, instead of the static one
+    "-DCMAKE_CUDA_RUNTIME_LIBRARY=Shared"
+    "-DCUDA_USE_STATIC_CUDA_RUNTIME=OFF"
   )
   palace_append_architectures(UMPIRE_OPTIONS CUDA)
 elseif(PALACE_WITH_HIP)

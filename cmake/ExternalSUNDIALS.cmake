@@ -40,6 +40,7 @@ if(PALACE_WITH_CUDA)
   list(APPEND SUNDIALS_OPTIONS
     "-DSUNDIALS_ENABLE_CUDA=ON"
     "-DSUNDIALS_ENABLE_CUDA_EXAMPLES=OFF"
+    "-DCMAKE_CUDA_RUNTIME_LIBRARY=Shared"  # Palace links the shared CUDA runtime
   )
   palace_append_architectures(SUNDIALS_OPTIONS CUDA)
 endif()
