@@ -42,12 +42,15 @@ if(CMAKE_BUILD_TYPE MATCHES "Debug|debug|DEBUG")
   )
 endif()
 
-# Fix libxsmmext library linkage on macOS
+# Link with the linker flags of the other dependencies, and fix libxsmmext library linkage
+# on macOS
+set(LIBXSMM_LDFLAGS "${CMAKE_SHARED_LINKER_FLAGS}")
 if(CMAKE_SYSTEM_NAME MATCHES "Darwin")
-  list(APPEND LIBXSMM_OPTIONS
-    "LDFLAGS=-undefined dynamic_lookup"
-  )
+  string(APPEND LIBXSMM_LDFLAGS " -undefined dynamic_lookup")
 endif()
+list(APPEND LIBXSMM_OPTIONS
+  "LDFLAGS=${LIBXSMM_LDFLAGS}"
+)
 
 string(REPLACE ";" "; " LIBXSMM_OPTIONS_PRINT "${LIBXSMM_OPTIONS}")
 message(STATUS "LIBXSMM_OPTIONS: ${LIBXSMM_OPTIONS_PRINT}")
