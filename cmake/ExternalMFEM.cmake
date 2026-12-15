@@ -115,6 +115,9 @@ if(PALACE_WITH_CUDA)
     "-DCMAKE_CUDA_COMPILER=${CMAKE_CUDA_COMPILER}"
     "-DCMAKE_CUDA_FLAGS=${MFEM_CUDA_FLAGS}"
     "-DMFEM_USE_CUDSS=${PALACE_WITH_CUDSS}"
+    # The shared CUDA runtime, which Palace links, for the "cuda" target of BLT that the
+    # CMake package of Umpire creates
+    "-DCUDA_USE_STATIC_CUDA_RUNTIME=OFF"
   )
   if(PALACE_WITH_CUDSS)
     list(APPEND MFEM_OPTIONS "-DCUDSS_DIR=${CUDSS_DIR}")
