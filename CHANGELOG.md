@@ -377,6 +377,9 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
   - Fixed the Git version in `palace --version` and in `GitTag` of `palace.json`, which was
     `UNKNOWN` for builds from a Git worktree or submodule.
     [PR 1113](https://github.com/awslabs/palace/pull/1113).
+  - Fixed the HIP superbuild, which failed to configure MFEM and SUNDIALS, built MAGMA only
+    for `gfx906`, and built libCEED without its HIP and MAGMA backends.
+    [PR 1113](https://github.com/awslabs/palace/pull/1113).
 
 ## [0.20.0] - 2026-11-23
 
