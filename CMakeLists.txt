@@ -64,6 +64,11 @@ set(ENZYME_DIR "" CACHE PATH
 # Enable Fortran if required
 if(PALACE_WITH_STRUMPACK OR PALACE_WITH_MUMPS OR PALACE_WITH_ARPACK)
   enable_language(Fortran)
+  # Clang links position-independent executables by default, but a GCC without default PIE
+  # compiles Fortran objects that cannot go into them
+  if(CMAKE_Fortran_COMPILER_ID STREQUAL "GNU" AND CMAKE_CXX_COMPILER_ID MATCHES "Clang")
+    string(APPEND CMAKE_Fortran_FLAGS " -fPIC")
+  endif()
 endif()
 
 # Enable CUDA/HIP if required
