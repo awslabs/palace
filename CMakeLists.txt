@@ -203,6 +203,35 @@ find_package(MPI REQUIRED)
 message(STATUS "================= Configuring BLAS/LAPACK dependencies =================")
 include(ExternalBLASLAPACK)
 
+# CMake leaves the implicit link directories out of the RPATHs. They include the directories
+# of LIBRARY_PATH (set by the environment scripts of Intel oneAPI), which the dynamic linker
+# does not search, and the CUDA library directory. Add those of the BLAS/LAPACK, MPI, and
+# CUDA libraries with linker flags, since some dependencies override CMAKE_INSTALL_RPATH.
+if(CMAKE_INSTALL_RPATH_USE_LINK_PATH)
+  set(_library_path)
+  string(REPLACE ":" ";" _dirs "$ENV{LIBRARY_PATH}")
+  foreach(_dir IN LISTS _dirs)
+    get_filename_component(_dir "${_dir}" REALPATH)
+    list(APPEND _library_path "${_dir}")
+  endforeach()
+  set(_rpath_dirs ${CUDAToolkit_LIBRARY_DIR})
+  string(REPLACE "$<SEMICOLON>" ";" _libraries "${BLAS_LAPACK_LIBRARIES}")
+  foreach(_lib IN LISTS _libraries MPI_C_LIBRARIES MPI_CXX_LIBRARIES)
+    get_filename_component(_dir "${_lib}" DIRECTORY)
+    get_filename_component(_real_dir "${_dir}" REALPATH)
+    if(IS_ABSOLUTE "${_lib}" AND _real_dir IN_LIST _library_path)
+      list(APPEND _rpath_dirs "${_dir}")
+    endif()
+  endforeach()
+  list(REMOVE_DUPLICATES _rpath_dirs)
+  foreach(_dir IN LISTS _rpath_dirs)
+    if(NOT _dir IN_LIST CMAKE_PLATFORM_IMPLICIT_LINK_DIRECTORIES)
+      string(APPEND CMAKE_EXE_LINKER_FLAGS " -Wl,-rpath,${_dir}")
+      string(APPEND CMAKE_SHARED_LINKER_FLAGS " -Wl,-rpath,${_dir}")
+    endif()
+  endforeach()
+endif()
+
 # Default arguments for all external CMake builds (needs to happen after BLAS/LAPACK
 # detection in case CMAKE_PREFIX_PATH is modified). Compilers and flags are added on a
 # package by package basis.

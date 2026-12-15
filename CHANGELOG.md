@@ -371,8 +371,9 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
   - Fixed the superbuild ignoring the `CUDAARCHS` environment variable, which sets the
     default of `CMAKE_CUDA_ARCHITECTURES`.
     [PR 1113](https://github.com/awslabs/palace/pull/1113).
-  - Fixed the superbuild installing the shared libraries of hypre and GSLIB without a
-    RUNPATH to the BLAS, LAPACK, and MPI libraries they need.
+  - Fixed the superbuild installing libraries and `palace` without a RUNPATH to some of the
+    BLAS, LAPACK, MPI, and CUDA libraries they need, for example those in a directory of
+    `LIBRARY_PATH`, which the environment scripts of Intel oneAPI set.
     [PR 1113](https://github.com/awslabs/palace/pull/1113).
   - Fixed the Git version in `palace --version` and in `GitTag` of `palace.json`, which was
     `UNKNOWN` for builds from a Git worktree or submodule.
