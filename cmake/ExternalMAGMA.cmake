@@ -33,6 +33,7 @@ if(PALACE_WITH_CUDA)
     "-DMAGMA_ENABLE_CUDA=ON"
     "-DCMAKE_CUDA_COMPILER=${CMAKE_CUDA_COMPILER}"
     "-DCMAKE_CUDA_FLAGS=${CMAKE_CUDA_FLAGS}"
+    "-DCMAKE_CUDA_RUNTIME_LIBRARY=Shared"  # Palace links the shared CUDA runtime
   )
   # No GPU_TARGET, which overrides CMAKE_CUDA_ARCHITECTURES and drops -real/-virtual
   palace_append_architectures(MAGMA_OPTIONS CUDA)
