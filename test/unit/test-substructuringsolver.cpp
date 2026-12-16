@@ -6946,6 +6946,102 @@ TEST_CASE("EnvironmentModes are the poles of the condensed environment",
     }
     CHECK(checked >= 2);
   }
+  // The modal part of the records at a pole of the undamped environment (real, here a
+  // repeated eigenvalue): on either side of the lowest mode the records change sign, and
+  // their remainders, less the modal part of the modes found above the shift, hardly
+  // change. The bordering vectors are the sources b(ω) = iω b¹ of the excitation and a
+  // fixed functional d, as a port's.
+  if (!damped)
+  {
+    DrivenSubstructure poles(space_op, {1}, {2}, LinearSolver::MUMPS);
+    ComplexVector d(nt);
+    linalg::SetRandom(comm, d, 11);
+    auto vectors = [&](double w)
+    {
+      return [&space_op, &d, w](int k, ComplexVector &y)
+      {
+        if (k == 0)
+        {
+          space_op.GetExcitationVector(1, w, y);
+          return;
+        }
+        y = d;
+      };
+    };
+    poles.Condense(omega, 2, vectors(omega));
+    ComplexVector b(nt);
+    space_op.GetExcitationVector(1, omega, b);
+    const auto modes = poles.Modes(omega, opts, {&b, &d});
+    DrivenSubstructureModel model;
+    model.nG = nG;
+    model.excitations = {1};
+    model.ports = {1};
+    double lowest = std::numeric_limits<double>::infinity();
+    for (const auto &mode : modes)
+    {
+      model.modal.lambda.push_back(mode.lambda);
+      model.modal.norm.push_back(mode.norm);
+      model.modal.uK.push_back(mode.uK);
+      model.modal.uC.push_back(mode.uC);
+      model.modal.uM.push_back(mode.uM);
+      model.modal.src.push_back(mode.pairings[0] / std::complex<double>(0.0, omega));
+      model.modal.port.push_back(mode.pairings[1]);
+      lowest = std::min(lowest, mode.lambda.imag());
+    }
+    auto record = [&](double w)
+    {
+      poles.Condense(w, 2, vectors(w));
+      DrivenSubstructureModel::Record r;
+      r.S = poles.TakeSchur();
+      const auto [red, pairings] = poles.TakeBorder();
+      if (root)
+      {
+        r.g.assign(red.begin(), red.begin() + nG);
+        r.h.assign(red.begin() + nG, red.end());
+        r.c = {pairings[1]};
+      }
+      return r;
+    };
+    // The change of each part between the two sides, relative to the part (S over the
+    // processes, the others on rank 0).
+    auto change = [&](const DrivenSubstructureModel::Record &x,
+                      const DrivenSubstructureModel::Record &y)
+    {
+      std::array<double, 8> s = {};
+      auto add = [&s](int p, const std::vector<std::complex<double>> &u,
+                      const std::vector<std::complex<double>> &v)
+      {
+        for (std::size_t q = 0; q < u.size(); q++)
+        {
+          s[2 * p] += std::norm(u[q] - v[q]);
+          s[2 * p + 1] += std::norm(u[q]);
+        }
+      };
+      add(0, x.S, y.S);
+      Mpi::GlobalSum(2, s.data(), comm);
+      add(1, x.g, y.g);
+      add(2, x.h, y.h);
+      add(3, x.c, y.c);
+      std::array<double, 4> rel;
+      for (int p = 0; p < 4; p++)
+      {
+        rel[p] = std::sqrt(s[2 * p] / s[2 * p + 1]);
+      }
+      return rel;
+    };
+    const double delta = 1.0e-5;
+    auto below = record(lowest * (1.0 - delta)), above = record(lowest * (1.0 + delta));
+    const auto jump = change(above, below);
+    model.AddModalPart(lowest * (1.0 - delta), -1.0, iface, below, comm);
+    model.AddModalPart(lowest * (1.0 + delta), -1.0, iface, above, comm);
+    const auto rest = change(above, below);
+    for (int p = 0; p < (root ? 4 : 1); p++)
+    {
+      CAPTURE(p, jump[p], rest[p]);
+      CHECK(jump[p] > 1.0);
+      CHECK(rest[p] < 1.0e-3);
+    }
+  }
   CHECK_THROWS_WITH(ds.Modes(1.1 * omega, opts),
                     Catch::Matchers::ContainsSubstring("its last condensation"));
 }

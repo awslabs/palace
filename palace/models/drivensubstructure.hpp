@@ -178,6 +178,20 @@ struct DrivenSubstructureModel
   // highest frequency of each, then the least error of its samples.
   std::vector<double> limited;
 
+  // The modes of the environment held on Γ that the records exclude (see EnvironmentModes),
+  // which makes them remainders: S_E(ω) = R_S(ω) - Σ_m u_m(ω) u_m(ω)ᵀ / ((iω - λ_m) n_m),
+  // and likewise g, h and c, with the pairings of the modes with the parts b¹ of the
+  // sources of the excitations (b(ω) = iω b¹, of lumped ports) and with the port
+  // functionals. The couplings are the rows of Γ of this process (see
+  // EnvironmentModes::Mode); src (modes x excitations) and port (modes x ports), row-major,
+  // are on every process.
+  struct ModalPart
+  {
+    std::vector<std::complex<double>> lambda, norm, src, port;
+    std::vector<std::vector<std::complex<double>>> uK, uC, uM;
+  };
+  ModalPart modal;
+
   struct Record
   {
     // S (nG x nG, complex symmetric) by the share of this process of its lower triangle
@@ -191,6 +205,11 @@ struct DrivenSubstructureModel
   // in the order of the file: S by the columns of its lower triangle, then g, h and c.
   static std::vector<std::complex<double>> Flatten(Record &&r);
   std::array<std::size_t, 4> PartSizes() const;
+
+  // r += sign times the modal part at omega (see ModalPart) of a record r of this process,
+  // the model's interface being iface. Collective.
+  void AddModalPart(double omega, double sign, const SubstructureInterface &iface,
+                    Record &r, MPI_Comm comm) const;
 
   // The records of the model in its file (see substructuring::ModelFile), written and read
   // by the calling process (AppendRecord and ReadHeader are collective): the interface
