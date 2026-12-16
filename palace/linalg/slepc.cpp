@@ -404,7 +404,8 @@ void SlepcEigenvalueSolver::Customize()
       PetscReal si = PetscImaginaryPart(sigma);
       if (si > 0.0 && q_min > 0.5)
       {
-        ConfigureQualityFactorRegion(GetRG(), si / gamma, q_min);
+        const PetscReal s = (q_bottom > 0.0 && q_bottom < si) ? q_bottom : si;
+        ConfigureQualityFactorRegion(GetRG(), s / gamma, q_min);
         q_region = true;
       }
       else if (si > 0.0)

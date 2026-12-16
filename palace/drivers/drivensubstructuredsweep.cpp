@@ -48,9 +48,13 @@ constexpr double kSamplingMemoryFraction = 0.9;
 // The modes of the environment held apart from its rational model ("EnvironmentModes"):
 // those in the band and a tenth of its width on either side, of quality factor 5 or more,
 // found by shifts from the lowest frequency of that window upward, each of kModesPerShift
-// modes, at most kModeShifts of them.
+// modes within kModeRestarts restarts of the eigensolver, at most kModeShifts of them. The
+// modes nearest a shift converge first, so that a shift stopped by its restarts, where the
+// modes are sparse or far, gives those from it upward, and the next continues from them.
 constexpr double kModeMargin = 0.1, kModeMinQ = 5.0;
-constexpr int kModesPerShift = 40, kModeShifts = 8;
+constexpr int kModesPerShift = 40, kModeRestarts = 20, kModeShifts = 8;
+// The bottom of the region a shift searches, relative to the mode under it.
+constexpr double kModeBottomGap = 1.0e-6;
 
 // The functional of a wave port's S-parameter at ω as a true-DOF vector l (S = l^T E), as
 // in WavePortData::GetSParameter: s / (sqrt(2) R), the unconjugated reaction of the field
@@ -437,38 +441,58 @@ void DrivenSubstructuredSweep::FindModes(std::vector<std::pair<double, Record>> 
                hi = w1 + margin;
   EnvironmentModes::Options opts;
   opts.num_modes = kModesPerShift;
+  opts.max_it = kModeRestarts;
   opts.tol = iodata.solver.driven.adaptive_tol;
   opts.min_q = kModeMinQ;
   Mpi::Print(" The environment's modes held on Γ in {:.6e}–{:.6e} GHz, of quality factor "
              "{:g} or more, apart from the rational model:\n",
              lo * unit_GHz, hi * unit_GHz, kModeMinQ);
-  double shift = lo;
+  // The shifts go up through the window, never at a mode found (a sharp mode there would
+  // leave the shifted system nearly singular).
+  const double tol = EnvironmentModes::kClusterTol, step = (hi - lo) / kModeShifts;
+  double shift = lo, done = lo * (1.0 - tol), bottom = 0.0;
   bool covered = false;
-  for (int k = 0; k < kModeShifts && !covered; k++)
+  for (int k = 0; k < kModeShifts && !covered && shift <= hi; k++)
   {
     DrivenSubstructure at(space_op, sub.region_attributes, sub.environment_attributes,
                           sub.direct_solver, iodata.solver.linear.sym_factorization, true,
                           sub.parallel_ordering, sub.condensation, sub.leaf_size,
                           sub.compression_tol);
     auto rec = CondensedEnvironment(shift, at);
+    // The region searched from just below the mode under the shift: the modes there, found
+    // again, cannot stall the convergence of those above it.
+    opts.bottom = bottom;
     EnvironmentModes::Statistics stats;
     const auto found = at.Modes(shift, opts, Vectors(shift), ne + np, &stats);
-    // The modes below the eigenvalue of the highest, which the next shift may find again
-    // (a repeated eigenvalue cut by the number of modes), are this shift's.
-    double top = shift;
+    // The modes nearest a shift converge first: one that found all the modes asked for may
+    // have cut the eigenvalue of the highest (a repeated one), which the next finds whole;
+    // one that found fewer (stopped by its restarts) found all those from it to the
+    // highest, and the next continues from them. The next starts between the highest and
+    // the next lower mode, or a step above a single one.
+    std::vector<double> f;
     for (const auto &mode : found)
     {
-      top = std::max(top, mode.lambda.imag());
+      f.push_back(mode.lambda.imag());
     }
+    const double top = f.empty() ? shift : *std::ranges::max_element(f);
+    const bool full = (found.size() >= static_cast<std::size_t>(opts.num_modes));
     covered = (top >= hi);
-    const double limit = covered ? hi : top * (1.0 - EnvironmentModes::kClusterTol);
-    int kept = 0;
-    for (const auto &mode : found)
+    double below = done, second = -1.0;
+    for (double x : f)
     {
-      const double f = mode.lambda.imag();
-      if (f >= lo && (covered ? f <= hi : f < limit))
+      if (x < top * (1.0 - tol))
       {
-        model.modal.Add(mode, shift, ne, ds->GetInterface(), comm);
+        below = std::max(below, x);
+        second = std::max(second, x);
+      }
+    }
+    const double upto = covered ? hi : (full ? below : top);
+    int kept = 0;
+    for (std::size_t q = 0; q < found.size(); q++)
+    {
+      if (f[q] > done * (1.0 + tol) && f[q] >= lo && f[q] <= upto)
+      {
+        model.modal.Add(found[q], shift, ne, ds->GetInterface(), comm);
         kept++;
       }
     }
@@ -477,11 +501,10 @@ void DrivenSubstructuredSweep::FindModes(std::vector<std::pair<double, Record>> 
                shift * unit_GHz, found.size(), kept, stats.seconds, stats.solves,
                stats.iterations);
     shifts.emplace_back(shift, std::move(rec));
-    if (found.empty())
-    {
-      break;
-    }
-    shift = limit;
+    done = std::max(done, upto);
+    const double next = (second > shift) ? 0.5 * (second + top) : top + step;
+    bottom = ((second > shift) ? second : top) * (1.0 - kModeBottomGap);
+    shift = std::max(next, shift + 1.0e-3 * (hi - lo));
   }
   if (!covered)
   {
@@ -489,9 +512,18 @@ void DrivenSubstructuredSweep::FindModes(std::vector<std::pair<double, Record>> 
         "The environment's modes held apart from its rational model stop at {:.6e} "
         "GHz, below {:.6e} GHz, after {:d} shifts: the rational model holds those "
         "above!\n",
-        shift * unit_GHz, hi * unit_GHz, shifts.size());
+        done * unit_GHz, hi * unit_GHz, shifts.size());
   }
   Mpi::Print(" {:d} modes held apart from the rational model\n", model.modal.Size());
+  std::vector<double> f;
+  for (const auto &lambda : model.modal.lambda)
+  {
+    f.push_back(lambda.imag());
+  }
+  if (!f.empty())
+  {
+    utils::PrettyPrint(f, unit_GHz, " Frequencies of the modes (GHz):");
+  }
 }
 
 void DrivenSubstructuredSweep::SampleEnvironment()
