@@ -1,6 +1,6 @@
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
-  "$id": "urn:palace:schema:6-10-2",
+  "$id": "urn:palace:schema:6-10-3",
   "title": "Configuration File Schema",
   "description": "Palace configuration file schema for 3D electromagnetic simulations.",
   "type": "object",
@@ -3780,6 +3780,11 @@
           "exclusiveMinimum": 0,
           "description": "The most frequencies at which an offline adaptive sweep (a nonzero [`/Solver/Driven/AdaptiveTol`](@ref config-solver-driven-adaptivetol)) condenses the environment, for its rational model, if its tolerance is not met first. The environment is sampled once for all excitations, before the sweep of the region (whose samples [`/Solver/Driven/AdaptiveMaxSamples`](@ref config-solver-driven-adaptivemaxsamples) bounds for each excitation), and can need more samples: as many as its resonances in the band, with the interface held, take. The sampling also stops before another sample would take the memory of a node past 90% of what it has. A model whose sampling stops short of its tolerance gives results which are unreliable between its samples, with a warning.",
           "default": 100
+        },
+        "EnvironmentModes": {
+          "type": "boolean",
+          "description": "Whether an offline adaptive sweep (a nonzero [`/Solver/Driven/AdaptiveTol`](@ref config-solver-driven-adaptivetol)) holds the environment's resonances with the interface held, in the band and a tenth of its width on either side, of quality factor 5 or more, apart from its rational model: it finds them by an eigenvalue solve with the factors of a condensation of the environment below the band, kept for it (about twice the memory of a condensation), and the rational model then fits only the smooth remainder, from fewer samples and more accurately between them. For environments with lumped ports, and without wave ports or second-order absorbing boundaries.",
+          "default": false
         }
       }
     },

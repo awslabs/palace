@@ -996,14 +996,15 @@ ComplexVector Masked(const ComplexVector &b, const std::vector<char> &mask,
 
 std::vector<EnvironmentModes::Mode>
 DrivenSubstructure::Modes(double omega, const EnvironmentModes::Options &opts,
-                          const std::vector<const ComplexVector *> &vectors,
+                          const EnvironmentModes::VectorFunction &vector, int num_vectors,
                           EnvironmentModes::Statistics *stats)
 {
   MFEM_VERIFY(!online && env.schur && expand,
               "The environment's modes need its factors, kept with expand!");
   MFEM_VERIFY(omega == env_omega, "The environment's modes need its factorization at "
                                   "their shift, that of its last condensation!");
-  return EnvironmentModes::Solve(space_op, iface, *env.schur, omega, opts, vectors, stats);
+  return EnvironmentModes::Solve(space_op, iface, *env.schur, omega, opts, vector,
+                                 num_vectors, stats);
 }
 
 void DrivenSubstructure::ExpandEnvironment(const ComplexVector &b, ComplexVector &E)
@@ -1367,6 +1368,7 @@ constexpr std::uint32_t kHeaderTag = ModelFile::Tag("DHED"),
                         kWeightsTag = ModelFile::Tag("DWGT"),
                         kSamplingTag = ModelFile::Tag("DSMP"),
                         kLimitedTag = ModelFile::Tag("DLIM"),
+                        kModesTag = ModelFile::Tag("DMOD"),
                         kEnvRecordTag = substructuring::kEnvironmentRecordTag,
                         kRecordTag = ModelFile::Tag("DREC");
 
@@ -1760,93 +1762,156 @@ std::vector<std::complex<double>> DrivenSubstructureModel::Flatten(Record &&r)
   return x;
 }
 
-void DrivenSubstructureModel::AddModalPart(double omega, double sign,
-                                           const SubstructureInterface &iface, Record &r,
-                                           MPI_Comm comm) const
+std::vector<std::complex<double>>
+DrivenSubstructureModel::ModalPart::Coupling(std::size_t m, double omega) const
 {
-  const int nm = static_cast<int>(modal.lambda.size());
-  if (nm == 0)
+  const std::complex<double> iw(0.0, omega);
+  std::vector<std::complex<double>> u(uK[m].size());
+  for (std::size_t i = 0; i < u.size(); i++)
   {
-    return;
+    u[i] = uK[m][i] + iw * uC[m][i] - omega * omega * uM[m][i];
   }
-  const int ne = static_cast<int>(excitations.size()), np = static_cast<int>(ports.size());
-  MFEM_VERIFY(modal.norm.size() == modal.lambda.size() &&
-                  modal.src.size() == static_cast<std::size_t>(nm) * ne &&
-                  modal.port.size() == static_cast<std::size_t>(nm) * np &&
-                  iface.size == nG,
-              "The modal part of the environment does not match its model!");
-  using namespace std::complex_literals;
-  const std::complex<double> iw = 1i * omega;
-  // u_m(ω) on Γ, every process holding all of them (nG x modes, column-major), and the
-  // poles' coefficients -1 / ((iω - λ_m) n_m), times sign.
-  std::vector<std::complex<double>> u(static_cast<std::size_t>(nG) * nm), rows(iface.count);
-  std::vector<std::complex<double>> f(nm);
-  for (int m = 0; m < nm; m++)
+  return u;
+}
+
+std::complex<double> DrivenSubstructureModel::ModalPart::Pole(std::size_t m,
+                                                              double omega) const
+{
+  return -1.0 / ((std::complex<double>(0.0, omega) - lambda[m]) * norm[m]);
+}
+
+void DrivenSubstructureModel::ModalPart::Add(const EnvironmentModes::Mode &mode,
+                                             double omega, int num_sources,
+                                             const SubstructureInterface &iface,
+                                             MPI_Comm comm)
+{
+  MFEM_VERIFY(mode.uK.size() == static_cast<std::size_t>(iface.count) &&
+                  static_cast<int>(mode.pairings.size()) >= num_sources,
+              "A mode's couplings or pairings do not match the environment!");
+  auto gather = [&](const std::vector<std::complex<double>> &rows)
   {
-    for (int i = 0; i < iface.count; i++)
-    {
-      rows[i] = modal.uK[m][i] + iw * modal.uC[m][i] - omega * omega * modal.uM[m][i];
-    }
+    std::vector<std::complex<double>> all(iface.size);
     MPI_Allgatherv(rows.data(), iface.count, mpi::DataType<std::complex<double>>(),
-                   u.data() + static_cast<std::size_t>(m) * nG, iface.counts.data(),
-                   iface.offsets.data(), mpi::DataType<std::complex<double>>(), comm);
-    f[m] = -sign / ((iw - modal.lambda[m]) * modal.norm[m]);
+                   all.data(), iface.counts.data(), iface.offsets.data(),
+                   mpi::DataType<std::complex<double>>(), comm);
+    return all;
+  };
+  lambda.push_back(mode.lambda);
+  norm.push_back(mode.norm);
+  uK.push_back(gather(mode.uK));
+  uC.push_back(gather(mode.uC));
+  uM.push_back(gather(mode.uM));
+  // The sources' pairings at omega are iω φᵀ b¹.
+  const std::complex<double> iw(0.0, omega);
+  for (int k = 0; k < num_sources; k++)
+  {
+    src.push_back(mode.pairings[k] / iw);
   }
-  auto U = [&u, this](int a, int m) { return u[static_cast<std::size_t>(m) * nG + a]; };
-  // The share of this process of the lower triangle of S_E, by columns.
-  const auto [e0, e1] = TriangleShare(nG, comm);
-  MFEM_VERIFY(r.S.size() == static_cast<std::size_t>(e1 - e0),
-              "A record's share of S_E is not that of this process!");
+  port.insert(port.end(), mode.pairings.begin() + num_sources, mode.pairings.end());
+}
+
+namespace
+{
+
+// x += the modal part at ω (of sign) of the parts of a record of this process: its share
+// [e0, e1) of the lower triangle of S_E, and, if g, g (nG x ne), h (nG x np) and c (np x
+// ne), column-major.
+void AddModalTerms(const DrivenSubstructureModel::ModalPart &modal, int nG, int ne, int np,
+                   double omega, double sign, long long e0, long long e1,
+                   std::complex<double> *S, std::complex<double> *g,
+                   std::complex<double> *h, std::complex<double> *c)
+{
+  const std::size_t nm = modal.Size();
+  std::vector<std::vector<std::complex<double>>> u(nm);
+  std::vector<std::complex<double>> f(nm);
+  for (std::size_t m = 0; m < nm; m++)
+  {
+    u[m] = modal.Coupling(m, omega);
+    f[m] = sign * modal.Pole(m, omega);
+  }
   auto [a, b] = TriangleEntry(nG, e0);
   for (long long e = e0; e < e1; e++)
   {
     std::complex<double> s = 0.0;
-    for (int m = 0; m < nm; m++)
+    for (std::size_t m = 0; m < nm; m++)
     {
-      s += f[m] * U(static_cast<int>(a), m) * U(static_cast<int>(b), m);
+      s += f[m] * u[m][a] * u[m][b];
     }
-    r.S[e - e0] += s;
+    S[e - e0] += s;
     if (++a == nG)
     {
       a = ++b;
     }
   }
-  // On rank 0: g (nG x excitations), h (nG x ports) and c (ports x excitations),
-  // column-major, the sources' pairings at ω being iω φᵀ b¹.
-  if (r.g.empty() && r.h.empty() && r.c.empty())
+  if (!g)
   {
     return;
   }
-  MFEM_VERIFY(r.g.size() == static_cast<std::size_t>(nG) * ne &&
-                  r.h.size() == static_cast<std::size_t>(nG) * np &&
-                  r.c.size() == static_cast<std::size_t>(np) * ne,
-              "A record's parts do not match its model!");
-  for (int m = 0; m < nm; m++)
+  const std::complex<double> iw(0.0, omega);
+  for (std::size_t m = 0; m < nm; m++)
   {
     for (int k = 0; k < ne; k++)
     {
-      const std::complex<double> fs =
-          f[m] * iw * modal.src[static_cast<std::size_t>(m) * ne + k];
+      const std::complex<double> fs = f[m] * iw * modal.src[m * ne + k];
       for (int i = 0; i < nG; i++)
       {
-        r.g[static_cast<std::size_t>(k) * nG + i] += fs * U(i, m);
+        g[static_cast<std::size_t>(k) * nG + i] += fs * u[m][i];
       }
       for (int j = 0; j < np; j++)
       {
-        r.c[static_cast<std::size_t>(k) * np + j] -=
-            fs * modal.port[static_cast<std::size_t>(m) * np + j];
+        c[static_cast<std::size_t>(k) * np + j] -= fs * modal.port[m * np + j];
       }
     }
     for (int j = 0; j < np; j++)
     {
-      const std::complex<double> fp =
-          f[m] * modal.port[static_cast<std::size_t>(m) * np + j];
+      const std::complex<double> fp = f[m] * modal.port[m * np + j];
       for (int i = 0; i < nG; i++)
       {
-        r.h[static_cast<std::size_t>(j) * nG + i] += fp * U(i, m);
+        h[static_cast<std::size_t>(j) * nG + i] += fp * u[m][i];
       }
     }
   }
+}
+
+}  // namespace
+
+void DrivenSubstructureModel::AddModalPart(double omega, double sign, Record &r,
+                                           MPI_Comm comm) const
+{
+  if (modal.Size() == 0)
+  {
+    return;
+  }
+  const int ne = static_cast<int>(excitations.size()), np = static_cast<int>(ports.size());
+  const auto [e0, e1] = TriangleShare(nG, comm);
+  MFEM_VERIFY(r.S.size() == static_cast<std::size_t>(e1 - e0),
+              "A record's share of S_E is not that of this process!");
+  const bool parts = !r.g.empty() || !r.h.empty() || !r.c.empty();
+  MFEM_VERIFY(!parts || (r.g.size() == static_cast<std::size_t>(nG) * ne &&
+                         r.h.size() == static_cast<std::size_t>(nG) * np &&
+                         r.c.size() == static_cast<std::size_t>(np) * ne),
+              "A record's parts do not match its model!");
+  AddModalTerms(modal, nG, ne, np, omega, sign, e0, e1, r.S.data(),
+                parts ? r.g.data() : nullptr, r.h.data(), r.c.data());
+}
+
+void DrivenSubstructureModel::AddModalPart(double omega, double sign,
+                                           std::vector<std::complex<double>> &x,
+                                           MPI_Comm comm) const
+{
+  if (modal.Size() == 0)
+  {
+    return;
+  }
+  const int ne = static_cast<int>(excitations.size()), np = static_cast<int>(ports.size());
+  const auto [e0, e1] = TriangleShare(nG, comm);
+  const auto sz = PartSizes();
+  const std::size_t share = static_cast<std::size_t>(e1 - e0), rest = sz[1] + sz[2] + sz[3];
+  MFEM_VERIFY(x.size() == share || x.size() == share + rest,
+              "A flat record is not that of this process!");
+  std::complex<double> *g = (x.size() > share) ? x.data() + share : nullptr;
+  AddModalTerms(modal, nG, ne, np, omega, sign, e0, e1, x.data(), g,
+                g ? g + sz[1] : nullptr, g ? g + sz[1] + sz[2] : nullptr);
 }
 
 std::size_t DrivenSubstructureModel::RecordBytes() const
@@ -1873,7 +1938,8 @@ void DrivenSubstructureModel::WriteHeader(const std::string &path, bool create) 
   {
     centers.insert(centers.end(), c.begin(), c.end());
   }
-  AppendArray(path, kHeaderTag, std::vector<int>{kVersion});
+  AppendArray(path, kHeaderTag,
+              std::vector<int>{(modal.Size() > 0) ? kModalVersion : kVersion});
   AppendArray(path, kCentersTag, centers);
   AppendArray(path, kEnvFpTag, env_fp);
   AppendArray(path, kExcitationsTag, excitations);
@@ -1916,6 +1982,26 @@ void DrivenSubstructureModel::AppendRecord(const std::string &path, const Record
       [&]() { ToRoot<T>(comm, r.S, size, kTriangleChunk, {}); });
 }
 
+void DrivenSubstructureModel::WriteModes(const std::string &path) const
+{
+  // Each mode: λ, n, uK, uC and uM on Γ, its pairings with the sources and with the port
+  // functionals.
+  const std::size_t ne = excitations.size(), np = ports.size();
+  std::vector<std::complex<double>> x;
+  for (std::size_t m = 0; m < modal.Size(); m++)
+  {
+    x.push_back(modal.lambda[m]);
+    x.push_back(modal.norm[m]);
+    for (const auto *u : {&modal.uK[m], &modal.uC[m], &modal.uM[m]})
+    {
+      x.insert(x.end(), u->begin(), u->end());
+    }
+    x.insert(x.end(), modal.src.begin() + m * ne, modal.src.begin() + (m + 1) * ne);
+    x.insert(x.end(), modal.port.begin() + m * np, modal.port.begin() + (m + 1) * np);
+  }
+  AppendArray(path, kModesTag, x);
+}
+
 void DrivenSubstructureModel::ReadHeader(const std::string &path, MPI_Comm comm)
 {
   const auto file = ModelFile::Read(path, comm);
@@ -1941,7 +2027,7 @@ void DrivenSubstructureModel::ReadHeader(const std::string &path, MPI_Comm comm)
   };
   std::vector<int> head;
   read(kHeaderTag, head);
-  MFEM_VERIFY(head.size() == 1 && head[0] == kVersion,
+  MFEM_VERIFY(head.size() == 1 && (head[0] == kVersion || head[0] == kModalVersion),
               "The saved substructuring model \""
                   << path
                   << "\" was written by another version of Palace: rerun offline (without "
@@ -1986,6 +2072,29 @@ void DrivenSubstructureModel::ReadHeader(const std::string &path, MPI_Comm comm)
       EnvironmentRecord::Deserialize(ModelFile::ReadPayload(path, *e, comm));
   incomplete(record.has_value());
   environment = *record;
+  // The modal part of a model of the modal version, which its records exclude.
+  modal = {};
+  if (head[0] == kModalVersion)
+  {
+    std::vector<std::complex<double>> x;
+    read(kModesTag, x);
+    const std::size_t ne = excitations.size(), np = ports.size(),
+                      stride = 2 + 3 * static_cast<std::size_t>(nG) + ne + np;
+    incomplete(!x.empty() && x.size() % stride == 0);
+    for (std::size_t q = 0; q < x.size(); q += stride)
+    {
+      auto it = x.begin() + q;
+      modal.lambda.push_back(*it++);
+      modal.norm.push_back(*it++);
+      for (auto *u : {&modal.uK, &modal.uC, &modal.uM})
+      {
+        u->emplace_back(it, it + nG);
+        it += nG;
+      }
+      modal.src.insert(modal.src.end(), it, it + ne);
+      modal.port.insert(modal.port.end(), it + ne, it + ne + np);
+    }
+  }
 }
 
 int DrivenSubstructureModel::NumRecords(const std::string &path) const

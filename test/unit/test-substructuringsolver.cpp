@@ -35,6 +35,7 @@
 #include <catch2/matchers/catch_matchers_string.hpp>
 #include "driver.hpp"
 #include "drivers/drivensolver.hpp"
+#include "drivers/drivensubstructuredsweep.hpp"
 #include "fem/bilinearform.hpp"
 #include "fem/errorindicator.hpp"
 #include "fem/fespace.hpp"
@@ -3933,7 +3934,28 @@ TEST_CASE_METHOD(palace::test::SharedTempDir,
   CHECK(saved.tol == m.tol);
   CHECK(saved.passivity == m.passivity);
   CHECK(saved.limited == m.limited);
+  CHECK(saved.modal.Size() == 0);
   using Catch::Matchers::ContainsSubstring;
+  // A modal part, whose version marks the records as remainders: read back with its record,
+  // and incomplete without it.
+  m.modal.lambda = {{-0.1, 2.0}};
+  m.modal.norm = {{1.0, 0.5}};
+  m.modal.uK = {{{1.0, 0.0}, {0.0, 1.0}}};
+  m.modal.uC = {{{0.5, 0.0}, {0.0, 0.0}}};
+  m.modal.uM = {{{0.25, 0.0}, {0.0, -0.25}}};
+  m.WriteHeader(path);
+  m.WriteModes(path);
+  saved.ReadHeader(path, Mpi::World());
+  CHECK(saved.modal.lambda == m.modal.lambda);
+  CHECK(saved.modal.norm == m.modal.norm);
+  CHECK(saved.modal.uK == m.modal.uK);
+  CHECK(saved.modal.uC == m.modal.uC);
+  CHECK(saved.modal.uM == m.modal.uM);
+  m.WriteHeader(path);
+  CHECK_THROWS_WITH(saved.ReadHeader(path, Mpi::World()),
+                    ContainsSubstring("is incomplete"));
+  m.modal = {};
+  m.WriteHeader(path);
   std::filesystem::resize_file(path, std::filesystem::file_size(path) / 2);
   CHECK_THROWS_WITH(saved.ReadHeader(path, Mpi::World()),
                     ContainsSubstring("is incomplete"));
@@ -3987,7 +4009,7 @@ TEST_CASE_METHOD(palace::test::SharedTempDir,
   {
     const auto pos = payload(header);
     std::fstream f(path, std::ios::binary | std::ios::in | std::ios::out);
-    const int version = DrivenSubstructureModel::kVersion + 1;
+    const int version = DrivenSubstructureModel::kModalVersion + 1;
     f.seekp(pos);
     f.write(reinterpret_cast<const char *>(&version), sizeof(int));
   }
@@ -6820,7 +6842,8 @@ TEST_CASE("EnvironmentModes are the poles of the condensed environment",
   {
     sub->Condense(omega, 1, take);
     EnvironmentModes::Statistics stats;
-    const auto modes = sub->Modes(omega, opts, {&v}, &stats);
+    const auto modes =
+        sub->Modes(omega, opts, [&v](int, ComplexVector &y) { y = v; }, 1, &stats);
     REQUIRE(modes.size() >= 6);
     // Each shift-and-invert solve in one FGMRES iteration, the factors being exact.
     CHECK(stats.solves > 0);
@@ -6969,9 +6992,7 @@ TEST_CASE("EnvironmentModes are the poles of the condensed environment",
       };
     };
     poles.Condense(omega, 2, vectors(omega));
-    ComplexVector b(nt);
-    space_op.GetExcitationVector(1, omega, b);
-    const auto modes = poles.Modes(omega, opts, {&b, &d});
+    const auto modes = poles.Modes(omega, opts, vectors(omega), 2);
     DrivenSubstructureModel model;
     model.nG = nG;
     model.excitations = {1};
@@ -6979,13 +7000,7 @@ TEST_CASE("EnvironmentModes are the poles of the condensed environment",
     double lowest = std::numeric_limits<double>::infinity();
     for (const auto &mode : modes)
     {
-      model.modal.lambda.push_back(mode.lambda);
-      model.modal.norm.push_back(mode.norm);
-      model.modal.uK.push_back(mode.uK);
-      model.modal.uC.push_back(mode.uC);
-      model.modal.uM.push_back(mode.uM);
-      model.modal.src.push_back(mode.pairings[0] / std::complex<double>(0.0, omega));
-      model.modal.port.push_back(mode.pairings[1]);
+      model.modal.Add(mode, omega, 1, iface, comm);
       lowest = std::min(lowest, mode.lambda.imag());
     }
     auto record = [&](double w)
@@ -7032,8 +7047,8 @@ TEST_CASE("EnvironmentModes are the poles of the condensed environment",
     const double delta = 1.0e-5;
     auto below = record(lowest * (1.0 - delta)), above = record(lowest * (1.0 + delta));
     const auto jump = change(above, below);
-    model.AddModalPart(lowest * (1.0 - delta), -1.0, iface, below, comm);
-    model.AddModalPart(lowest * (1.0 + delta), -1.0, iface, above, comm);
+    model.AddModalPart(lowest * (1.0 - delta), -1.0, below, comm);
+    model.AddModalPart(lowest * (1.0 + delta), -1.0, above, comm);
     const auto rest = change(above, below);
     for (int p = 0; p < (root ? 4 : 1); p++)
     {
@@ -7044,6 +7059,188 @@ TEST_CASE("EnvironmentModes are the poles of the condensed environment",
   }
   CHECK_THROWS_WITH(ds.Modes(1.1 * omega, opts),
                     Catch::Matchers::ContainsSubstring("its last condensation"));
+}
+#endif
+
+#if defined(MFEM_USE_MUMPS) && defined(PALACE_WITH_SLEPC)
+TEST_CASE_METHOD(palace::test::SharedTempDir,
+                 "The rational model with the environment's modes holds them between its "
+                 "samples",
+                 "[substructure][Serial][Parallel]")
+{
+  // An offline adaptive sampling of an environment with sharp modes in its band (a lumped
+  // port in it damping them to Q of about 9 to 50), with "EnvironmentModes": its S_E, its
+  // condensed sources and its port values against exact condensations at the frequencies
+  // of the sweep, and the terms of its records and modal part (as a reduced model of the
+  // region takes them) against its S_E and condensed sources; and online, from the model
+  // saved with its modal part, the same.
+  auto make_config = [](double f0, double f1, double df, bool adaptive)
+  {
+    json config = {{"Problem", {{"Type", "Driven"}, {"Output", "test_output"}}},
+                   {"Model", {{"Mesh", "test.msh"}}},
+                   {"Domains",
+                    {{"Materials",
+                      {{{"Attributes", {1}}, {"Permittivity", 2.0}, {"LossTan", 0.01}},
+                       {{"Attributes", {2}}, {"Permittivity", 4.0}}}}}},
+                   {"Boundaries",
+                    {{"PEC", {{"Attributes", {1}}}},
+                     {"LumpedPort",
+                      {{{"Index", 1},
+                        {"R", 1.0},
+                        {"Attributes", {2}},
+                        {"Direction", "+Y"},
+                        {"Excitation", true}}}}}},
+                   {"Solver",
+                    {{"Order", 1},
+                     {"Device", "CPU"},
+                     {"Driven", {{"MinFreq", f0}, {"MaxFreq", f1}, {"FreqStep", df}}},
+                     {"Substructuring",
+                      {{"Region", {{"Attributes", {1}}}},
+                       {"Environment", {{"Attributes", {2}}}},
+                       {"SaveModel", false},
+                       {"EnvironmentModes", true}}}}}};
+    if (adaptive)
+    {
+      config["Solver"]["Driven"]["AdaptiveTol"] = 1.0e-8;
+    }
+    return config;
+  };
+  RegionDesign design;
+  auto mesh_of = [&design]()
+  {
+    std::vector<std::unique_ptr<Mesh>> mesh;
+    mesh.push_back(std::make_unique<Mesh>(MakeGradedSplit(2, 3, 2, design)));
+    return mesh;
+  };
+
+  // The sharp modes of the environment, found above a frequency below them, and a band
+  // about the two lowest of distinct frequencies (in GHz).
+  double f0 = 0.0, f1 = 0.0;
+  {
+    IoData iodata(make_config(1.0, 2.0, 1.0, false), false);
+    auto mesh = mesh_of();
+    SpaceOperator space_op(iodata, mesh);
+    DrivenSubstructure ds(space_op, {1}, {2}, LinearSolver::MUMPS);
+    const double shift = 0.5;
+    ds.Condense(shift, 0, {});
+    EnvironmentModes::Options opts;
+    opts.num_modes = 8;
+    opts.tol = 1.0e-10;
+    opts.min_q = 5.0;
+    std::vector<double> f;
+    for (const auto &mode : ds.Modes(shift, opts))
+    {
+      f.push_back(mode.lambda.imag());
+    }
+    std::ranges::sort(f);
+    REQUIRE(f.size() >= 2);
+    auto second = std::ranges::find_if(f, [&f](double x) { return x > 1.01 * f[0]; });
+    REQUIRE(second != f.end());
+    // The frequencies of the sweep are as its config gives them in GHz, nondimensionalized
+    // as the operators' are: the band in GHz by the ratio of a sweep from 1 GHz.
+    const double per_GHz =
+        IoData(make_config(1.0, 2.0, 1.0, false), false).solver.driven.sample_f[0];
+    f0 = 0.9 * f[0] / per_GHz;
+    f1 = 1.1 * (*second) / per_GHz;
+  }
+  CAPTURE(f0, f1);
+  const double df = (f1 - f0) / 40.0;
+  auto config = make_config(f0, f1, df, true);
+  config["Problem"]["Output"] = (temp_dir / "modal").string();
+  config["Solver"]["Substructuring"]["SaveModel"] = true;
+  std::filesystem::create_directories(temp_dir / "modal");
+  IoData iodata(config, false), exact_io(make_config(f0, f1, df, false), false);
+  auto mesh = mesh_of();
+  SpaceOperator space_op(iodata, mesh);
+  const auto &fes = space_op.GetNDSpace().Get();
+  MPI_Comm comm = fes.GetComm();
+  const int nt = fes.GetTrueVSize();
+  auto model = SampleEnvironmentModel(iodata, space_op);
+  auto exact = ExactEnvironmentModel(exact_io, space_op);
+  REQUIRE(model->NumRecords() > EnvironmentOperator::kModalTerms);
+  ComplexVector x(nt), E(nt);
+  linalg::SetRandom(comm, x, 5);
+  linalg::SetRandom(comm, E, 9);
+  Vector v(nt);
+  v.Randomize(13 + Mpi::Rank(comm));
+  auto rel = [&](const ComplexVector &a, const ComplexVector &b)
+  {
+    ComplexVector d(a);
+    d -= b;
+    return linalg::Norml2(comm, d) / linalg::Norml2(comm, b);
+  };
+  // S_E, the condensed sources and the port values of a model and the exact ones at ω.
+  auto compare = [&](EnvironmentOperator &env, double omega)
+  {
+    ComplexVector y(nt), y_ex(nt), b(nt), b_ex(nt);
+    y = 0.0;
+    y_ex = 0.0;
+    env.AddMult(omega, x, y);
+    exact->AddMult(omega, x, y_ex);
+    CHECK(rel(y, y_ex) < 1.0e-6);
+    b = 0.0;
+    b_ex = 0.0;
+    REQUIRE(env.AddExcitation(1, omega, b));
+    REQUIRE(exact->AddExcitation(1, omega, b_ex));
+    CHECK(rel(b, b_ex) < 1.0e-6);
+    std::map<int, std::complex<double>> V, S, V_ex, S_ex;
+    env.PortValues(1, omega, E, V, S);
+    exact->PortValues(1, omega, E, V_ex, S_ex);
+    REQUIRE(V.size() == 1);
+    CHECK(std::abs(V.at(1) - V_ex.at(1)) < 1.0e-6 * std::abs(V_ex.at(1)));
+    return std::make_pair(y, b);
+  };
+  for (const double omega : iodata.solver.driven.sample_f)
+  {
+    CAPTURE(omega);
+    const auto [y, b] = compare(*model, omega);
+    // The terms, with their coefficients, as a reduced model takes them.
+    const auto a = model->Coefficients(omega);
+    REQUIRE(a.size() == model->NumRecords());
+    ComplexVector z(nt), t(nt);
+    z = 0.0;
+    for (std::size_t k = 0; k < a.size(); k++)
+    {
+      t = 0.0;
+      model->RecordAddMult(k, x, t);
+      z.AXPY(a[k], t);
+    }
+    CHECK(rel(z, y) < 1.0e-10);
+    const auto p = model->RecordExcitationPairings(1, v);
+    REQUIRE(p.size() == a.size());
+    std::complex<double> vb = 0.0, vp = 0.0;
+    for (std::size_t k = 0; k < a.size(); k++)
+    {
+      vp += a[k] * p[k];
+    }
+    {
+      const double *pv = v.HostRead(), *br = b.Real().HostRead(), *bi = b.Imag().HostRead();
+      for (int i = 0; i < nt; i++)
+      {
+        vb += pv[i] * std::complex<double>(br[i], bi[i]);
+      }
+      Mpi::GlobalSum(1, &vb, comm);
+    }
+    CHECK(std::abs(vp - vb) < 1.0e-10 * std::abs(vb));
+  }
+
+  // Online, from the model saved with its modal part.
+  auto online_config = make_config(f0, f1, df, false);
+  online_config["Problem"]["Output"] = (temp_dir / "online").string();
+  online_config["Solver"]["Substructuring"].erase("EnvironmentModes");
+  online_config["Solver"]["Substructuring"].erase("SaveModel");
+  online_config["Solver"]["Substructuring"]["ModelFile"] =
+      substructuring::SaveModelPath(iodata);
+  IoData online_io(online_config, false);
+  auto online_mesh = mesh_of();
+  SpaceOperator online_op(online_io, online_mesh);
+  EnvironmentOperator online(online_io, online_op);
+  REQUIRE(online.NumRecords() == model->NumRecords());
+  for (const double omega : online_io.solver.driven.sample_f)
+  {
+    CAPTURE(omega);
+    compare(online, omega);
+  }
 }
 #endif
 

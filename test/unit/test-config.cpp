@@ -204,6 +204,11 @@ TEST_CASE("Config Substructuring", "[config][Serial]")
     solver["Substructuring"]["AdaptiveMaxSamples"] = 0;
     CHECK_THROWS(config::SolverData(solver));
     solver["Substructuring"].erase("AdaptiveMaxSamples");
+    // The environment's modes apart from its rational model, on request.
+    CHECK_FALSE(config::SolverData(solver).substructuring->environment_modes);
+    solver["Substructuring"]["EnvironmentModes"] = true;
+    CHECK(config::SolverData(solver).substructuring->environment_modes);
+    solver["Substructuring"].erase("EnvironmentModes");
   }
 
   SECTION("Hierarchical condensation is for driven sweeps, with MUMPS")

@@ -3536,6 +3536,22 @@ TEST_CASE("substructuring_driven_adaptive_online", "[Serial][Parallel][GPU][Regr
                                   "online_reduced", opts);
 }
 
+// substructuring_driven_adaptive_online with the environment's modes held apart from its
+// rational model offline (saved with it, and the remainder sampled): the online run against
+// the same references.
+TEST_CASE("substructuring_driven_adaptive_online_modes", "[Serial][Parallel][Regression]")
+{
+  palace::test::RegressionOptions opts;
+  opts.rtol = 1.0e-6;
+  opts.atol = 1.0e-22;
+  opts.linear_solver_policy = force_default_solver;
+  opts.paraview_fields = false;
+  opts.stage = "online_reduced_modes";
+  opts.setup_config = "driven_offline_adaptive_modes.json";
+  palace::test::RunRegressionCase("substructuring_driven", "driven_online_reduced.json",
+                                  "online_reduced", opts);
+}
+
 // Driven substructuring with a wave port (a TM mode of a shorted circular waveguide, whose
 // modal terms border the factored side), in the region; and in the environment, with an
 // online sweep of a redesigned region (permittivity 2.08 -> 2.3) against a saved model.

@@ -83,44 +83,52 @@ std::complex<double> Pairing(MPI_Comm comm, const ComplexVector &x, const Comple
 
 }  // namespace
 
-std::vector<EnvironmentModes::Mode> EnvironmentModes::Solve(
-    SpaceOperator &space_op, const SubstructureInterface &iface,
-    SchurFactorization<std::complex<double>> &schur, double omega, const Options &opts,
-    const std::vector<const ComplexVector *> &vectors, Statistics *stats)
+bool EnvironmentModes::Quadratic(SpaceOperator &space_op,
+                                 const SubstructureInterface &iface, double omega)
+{
+  auto A2 = space_op.GetExtraSystemMatrix<ComplexOperator>(omega, Operator::DIAG_ZERO);
+  if (!A2)
+  {
+    return true;
+  }
+  MPI_Comm comm = space_op.GetComm();
+  const int nt = space_op.GetNDSpace().GetTrueVSize();
+  ComplexVector r(nt), y(nt);
+  r.UseDevice(true);
+  y.UseDevice(true);
+  linalg::SetRandom(comm, r, 1);
+  auto interior = [&iface, nt](ComplexVector &v)
+  {
+    double *vr = v.Real().HostReadWrite(), *vi = v.Imag().HostReadWrite();
+    for (int i = 0; i < nt; i++)
+    {
+      if (!iface.env_int[i])
+      {
+        vr[i] = vi[i] = 0.0;
+      }
+    }
+  };
+  interior(r);
+  A2->Mult(r, y);
+  interior(y);
+  return linalg::Norml2(comm, y) == 0.0;
+}
+
+std::vector<EnvironmentModes::Mode>
+EnvironmentModes::Solve(SpaceOperator &space_op, const SubstructureInterface &iface,
+                        SchurFactorization<std::complex<double>> &schur, double omega,
+                        const Options &opts, const VectorFunction &vector, int num_vectors,
+                        Statistics *stats)
 {
 #if defined(PALACE_WITH_SLEPC)
   using namespace std::complex_literals;
   MPI_Comm comm = space_op.GetComm();
   const double t0 = MPI_Wtime();
-  // The frequency-dependent terms A2(ω) (wave ports, second-order absorbing boundaries)
-  // would make the problem nonlinear: the environment's interior is to have none, which
-  // A2(ω) applied to a vector on it shows.
+  MFEM_VERIFY(Quadratic(space_op, iface, omega),
+              "The environment's modes are those of a quadratic eigenvalue problem: its "
+              "interior is to have no frequency-dependent terms, of wave ports or of "
+              "second-order absorbing boundaries!");
   const int nt = space_op.GetNDSpace().GetTrueVSize();
-  if (auto A2 = space_op.GetExtraSystemMatrix<ComplexOperator>(omega, Operator::DIAG_ZERO))
-  {
-    ComplexVector r(nt), y(nt);
-    r.UseDevice(true);
-    y.UseDevice(true);
-    linalg::SetRandom(comm, r, 1);
-    auto interior = [&iface, nt](ComplexVector &v)
-    {
-      double *vr = v.Real().HostReadWrite(), *vi = v.Imag().HostReadWrite();
-      for (int i = 0; i < nt; i++)
-      {
-        if (!iface.env_int[i])
-        {
-          vr[i] = vi[i] = 0.0;
-        }
-      }
-    };
-    interior(r);
-    A2->Mult(r, y);
-    interior(y);
-    MFEM_VERIFY(linalg::Norml2(comm, y) == 0.0,
-                "The environment's modes are those of a quadratic eigenvalue problem: its "
-                "interior is to have no frequency-dependent terms, of wave ports or of "
-                "second-order absorbing boundaries!");
-  }
   auto K = space_op.GetStiffnessMatrix<ComplexOperator>(Operator::DIAG_ONE);
   auto C = space_op.GetDampingMatrix<ComplexOperator>(Operator::DIAG_ZERO);
   auto M = space_op.GetMassMatrix<ComplexOperator>(Operator::DIAG_ZERO);
@@ -323,9 +331,14 @@ std::vector<EnvironmentModes::Mode> EnvironmentModes::Solve(
     {
       mode.uC.assign(mode.uK.size(), 0.0);
     }
-    for (const auto *v : vectors)
+  }
+  // The pairings with the vectors, one vector at a time.
+  for (int j = 0; j < num_vectors; j++)
+  {
+    vector(j, y);
+    for (int k = 0; k < num_conv; k++)
     {
-      mode.pairings.push_back(Pairing(comm, phi[k], *v));
+      modes[k].pairings.push_back(Pairing(comm, phi[k], y));
     }
   }
   if (stats)
@@ -342,7 +355,8 @@ std::vector<EnvironmentModes::Mode> EnvironmentModes::Solve(
   MFEM_CONTRACT_VAR(schur);
   MFEM_CONTRACT_VAR(omega);
   MFEM_CONTRACT_VAR(opts);
-  MFEM_CONTRACT_VAR(vectors);
+  MFEM_CONTRACT_VAR(vector);
+  MFEM_CONTRACT_VAR(num_vectors);
   MFEM_CONTRACT_VAR(stats);
   MFEM_ABORT("The environment's modes need Palace built with SLEPc!");
   return {};

@@ -901,6 +901,17 @@ void IoData::CheckConfiguration()
 #endif
     }
 
+    // The environment's modes are held apart from the rational model of an offline adaptive
+    // driven sweep only (see DrivenSubstructuredSweep).
+    if (solver.substructuring->environment_modes &&
+        (problem.type != ProblemType::DRIVEN || solver.substructuring->Online() ||
+         solver.driven.adaptive_tol <= 0.0))
+    {
+      Mpi::Warning("The environment's modes are held apart from the rational model of an "
+                   "offline adaptive driven sweep only: "
+                   "\"Solver.Substructuring.EnvironmentModes\" is not used!\n");
+    }
+
     // A driven sweep solves the region as a driven problem with the dense S_E of the
     // environment on Γ (see the SpaceOperator of an environment), by FGMRES preconditioned
     // by the region solver: from the region's exact complex matrix on one level, factored

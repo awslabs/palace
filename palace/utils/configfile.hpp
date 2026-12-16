@@ -1633,6 +1633,11 @@ public:
   // with the interface held, take.
   std::size_t adaptive_max_samples = 100;
 
+  // Whether an offline adaptive sweep holds the environment's modes with the interface
+  // held, in the band and a margin, apart from its rational model, which then fits the
+  // smooth remainder (see DrivenSubstructuredSweep and EnvironmentModes).
+  bool environment_modes = false;
+
   SubstructuringData() = default;
   SubstructuringData(const json &substructuring);
 };
