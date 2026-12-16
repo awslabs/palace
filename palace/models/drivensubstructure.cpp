@@ -1760,6 +1760,95 @@ std::vector<std::complex<double>> DrivenSubstructureModel::Flatten(Record &&r)
   return x;
 }
 
+void DrivenSubstructureModel::AddModalPart(double omega, double sign,
+                                           const SubstructureInterface &iface, Record &r,
+                                           MPI_Comm comm) const
+{
+  const int nm = static_cast<int>(modal.lambda.size());
+  if (nm == 0)
+  {
+    return;
+  }
+  const int ne = static_cast<int>(excitations.size()), np = static_cast<int>(ports.size());
+  MFEM_VERIFY(modal.norm.size() == modal.lambda.size() &&
+                  modal.src.size() == static_cast<std::size_t>(nm) * ne &&
+                  modal.port.size() == static_cast<std::size_t>(nm) * np &&
+                  iface.size == nG,
+              "The modal part of the environment does not match its model!");
+  using namespace std::complex_literals;
+  const std::complex<double> iw = 1i * omega;
+  // u_m(ω) on Γ, every process holding all of them (nG x modes, column-major), and the
+  // poles' coefficients -1 / ((iω - λ_m) n_m), times sign.
+  std::vector<std::complex<double>> u(static_cast<std::size_t>(nG) * nm), rows(iface.count);
+  std::vector<std::complex<double>> f(nm);
+  for (int m = 0; m < nm; m++)
+  {
+    for (int i = 0; i < iface.count; i++)
+    {
+      rows[i] = modal.uK[m][i] + iw * modal.uC[m][i] - omega * omega * modal.uM[m][i];
+    }
+    MPI_Allgatherv(rows.data(), iface.count, mpi::DataType<std::complex<double>>(),
+                   u.data() + static_cast<std::size_t>(m) * nG, iface.counts.data(),
+                   iface.offsets.data(), mpi::DataType<std::complex<double>>(), comm);
+    f[m] = -sign / ((iw - modal.lambda[m]) * modal.norm[m]);
+  }
+  auto U = [&u, this](int a, int m) { return u[static_cast<std::size_t>(m) * nG + a]; };
+  // The share of this process of the lower triangle of S_E, by columns.
+  const auto [e0, e1] = TriangleShare(nG, comm);
+  MFEM_VERIFY(r.S.size() == static_cast<std::size_t>(e1 - e0),
+              "A record's share of S_E is not that of this process!");
+  auto [a, b] = TriangleEntry(nG, e0);
+  for (long long e = e0; e < e1; e++)
+  {
+    std::complex<double> s = 0.0;
+    for (int m = 0; m < nm; m++)
+    {
+      s += f[m] * U(static_cast<int>(a), m) * U(static_cast<int>(b), m);
+    }
+    r.S[e - e0] += s;
+    if (++a == nG)
+    {
+      a = ++b;
+    }
+  }
+  // On rank 0: g (nG x excitations), h (nG x ports) and c (ports x excitations),
+  // column-major, the sources' pairings at ω being iω φᵀ b¹.
+  if (r.g.empty() && r.h.empty() && r.c.empty())
+  {
+    return;
+  }
+  MFEM_VERIFY(r.g.size() == static_cast<std::size_t>(nG) * ne &&
+                  r.h.size() == static_cast<std::size_t>(nG) * np &&
+                  r.c.size() == static_cast<std::size_t>(np) * ne,
+              "A record's parts do not match its model!");
+  for (int m = 0; m < nm; m++)
+  {
+    for (int k = 0; k < ne; k++)
+    {
+      const std::complex<double> fs =
+          f[m] * iw * modal.src[static_cast<std::size_t>(m) * ne + k];
+      for (int i = 0; i < nG; i++)
+      {
+        r.g[static_cast<std::size_t>(k) * nG + i] += fs * U(i, m);
+      }
+      for (int j = 0; j < np; j++)
+      {
+        r.c[static_cast<std::size_t>(k) * np + j] -=
+            fs * modal.port[static_cast<std::size_t>(m) * np + j];
+      }
+    }
+    for (int j = 0; j < np; j++)
+    {
+      const std::complex<double> fp =
+          f[m] * modal.port[static_cast<std::size_t>(m) * np + j];
+      for (int i = 0; i < nG; i++)
+      {
+        r.h[static_cast<std::size_t>(j) * nG + i] += fp * U(i, m);
+      }
+    }
+  }
+}
+
 std::size_t DrivenSubstructureModel::RecordBytes() const
 {
   const auto sz = PartSizes();
