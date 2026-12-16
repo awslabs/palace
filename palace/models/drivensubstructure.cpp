@@ -408,10 +408,12 @@ void DrivenSubstructure::Factor(Side &side, double omega)
     const HYPRE_BigInt n_sys =
         sys.n_glob + static_cast<HYPRE_BigInt>(side.term_dofs.size());
     const int n_loc = static_cast<int>(sys.rows.size());
+    // At full rank: BLR at round-off would save little of the environment's factors, and
+    // its clustering takes memory on every process in proportion to the whole environment.
     side.schur = MakeSchurFactorization<std::complex<double>>(
         SchurSolverFor(solver, SchurKind::ENVIRONMENT), ordering, comm, n_sys, n_loc,
         {std::move(sys.irn), std::move(sys.jcn), std::move(side.val)},
-        sys.Indices(iface.tdofs), sys.rows, false, true, gamma_grid.get());
+        sys.Indices(iface.tdofs), sys.rows, false, true, gamma_grid.get(), 0.0);
     return;
   }
 

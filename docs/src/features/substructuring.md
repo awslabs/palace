@@ -253,7 +253,9 @@ environment operator depends on the frequency, and substructuring condenses it e
 frequency of a sweep (`"Solver"/"Driven"/"Samples"`): one partial factorization of the environment
 gives ``\bm{S}_E(\omega)``, the condensation of the environment's sources onto the interface, and
 the condensed voltages of the environment's lumped ports and wave port overlaps (see the
-[reference](../reference.md#Driven-substructuring)). The region is then solved against them,
+[reference](../reference.md#Driven-substructuring)). MUMPS factors the environment at full rank:
+block low-rank compression at round-off would save little of its factors, and would take memory on
+every process in proportion to the whole environment. The region is then solved against them,
 factored once per frequency for all excitations. Lumped ports, impedance, absorbing and conductivity
 boundaries, and lossy materials may lie in the region, in the environment, or on both sides, and
 wave ports inside either side, away from the interface (the modal terms of the environment's border
