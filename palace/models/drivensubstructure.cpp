@@ -913,6 +913,7 @@ MPI_Comm DrivenSubstructure::GetComm() const
 void DrivenSubstructure::Condense(double omega, int ny, const VectorFunction &vector)
 {
   MFEM_VERIFY(!online, "An online substructure has no environment to condense!");
+  env_omega = omega;
   if (!env.schur && !env.schur_real)
   {
     // The pattern first, so that the assembled operators are released before the
@@ -992,6 +993,18 @@ ComplexVector Masked(const ComplexVector &b, const std::vector<char> &mask,
 }
 
 }  // namespace
+
+std::vector<EnvironmentModes::Mode>
+DrivenSubstructure::Modes(double omega, const EnvironmentModes::Options &opts,
+                          const std::vector<const ComplexVector *> &vectors,
+                          EnvironmentModes::Statistics *stats)
+{
+  MFEM_VERIFY(!online && env.schur && expand,
+              "The environment's modes need its factors, kept with expand!");
+  MFEM_VERIFY(omega == env_omega, "The environment's modes need its factorization at "
+                                  "their shift, that of its last condensation!");
+  return EnvironmentModes::Solve(space_op, iface, *env.schur, omega, opts, vectors, stats);
+}
 
 void DrivenSubstructure::ExpandEnvironment(const ComplexVector &b, ComplexVector &E)
 {

@@ -22,6 +22,7 @@
 #include "linalg/operator.hpp"
 #include "linalg/schursolver.hpp"
 #include "linalg/vector.hpp"
+#include "models/environmentmodes.hpp"
 #include "models/waveportoperator.hpp"
 #include "utils/labels.hpp"
 
@@ -324,6 +325,14 @@ public:
   // Offline only. Collective.
   void ExpandEnvironment(const ComplexVector &b, ComplexVector &E);
 
+  // The modes of the environment held on Γ above omega (see EnvironmentModes), by its
+  // factorization at omega, that of its last condensation, kept with expand, paired with
+  // vectors on the true DOFs. Offline only. Collective.
+  std::vector<EnvironmentModes::Mode>
+  Modes(double omega, const EnvironmentModes::Options &opts,
+        const std::vector<const ComplexVector *> &vectors = {},
+        EnvironmentModes::Statistics *stats = nullptr);
+
   // S_E(ω) of the last condensation (complex symmetric, in interface order), by the share
   // of this process of its lower triangle (see TriangleShare), handed over.
   std::vector<std::complex<double>> TakeSchur() { return std::move(S); }
@@ -389,6 +398,8 @@ private:
   double compression_tol = 0.0;
   std::vector<int> region_attrs;
   SubstructureInterface iface;
+  // The frequency of the last condensation (-1 before the first).
+  double env_omega = -1.0;
 
   DrivenSubstructure(SpaceOperator &space_op, const std::vector<int> &region_attributes,
                      const std::vector<int> &environment_attributes,
