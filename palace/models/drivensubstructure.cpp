@@ -102,13 +102,13 @@ DrivenSubstructure::DrivenSubstructure(
                    (!online && condensation == EnvironmentCondensation::HIERARCHICAL)),
               "The compression of the condensation of the environment needs its "
               "hierarchical condensation (\"Condensation\": \"Hierarchical\"), offline!");
-  // The hierarchical condensation condenses the leaves with MUMPS, discarding the factors.
+  // The hierarchical condensation condenses the leaves with MUMPS, discarding the factors
+  // unless it expands the environment's field, with the factors of the leaves and of the
+  // separators kept.
   if (!online && condensation == EnvironmentCondensation::HIERARCHICAL)
   {
     MFEM_VERIFY(SchurSolverFor(solver, SchurKind::ENVIRONMENT) == LinearSolver::MUMPS,
                 "The hierarchical condensation of the environment needs MUMPS!");
-    MFEM_VERIFY(!expand, "The hierarchical condensation of the environment keeps no "
-                         "factors to expand the environment's field with!");
   }
   env.attrs = environment_attributes;
   const auto &fes = space_op.GetNDSpace().Get();
@@ -856,11 +856,14 @@ void DrivenSubstructure::Factor(Side &side, double omega, int ny,
       }
       if (hierarchical)
       {
+        // With expand, the factors are kept for ExpandEnvironment's solves (in complex
+        // arithmetic: side.real excludes expand), on the system's rows.
         side.schur = std::make_unique<ComplexHierarchicalSchurSolver>(
             comm, n_sys + ny, n_loc,
             ComplexHierarchicalSchurSolver::Coo{std::move(sys.irn), std::move(sys.jcn),
                                                 std::move(side.val)},
-            schur_vars, nd, (compression_tol > 0.0) ? kBlrTile : 64, compression_tol, ny);
+            schur_vars, nd, (compression_tol > 0.0) ? kBlrTile : 64, compression_tol, ny,
+            expand, expand ? sys.rows : std::vector<int>{});
         return;
       }
 #endif

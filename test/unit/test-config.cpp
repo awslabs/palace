@@ -206,7 +206,7 @@ TEST_CASE("Config Substructuring", "[config][Serial]")
     solver["Substructuring"].erase("AdaptiveMaxSamples");
   }
 
-  SECTION("Hierarchical condensation is for driven adaptive sweeps, with MUMPS")
+  SECTION("Hierarchical condensation is for driven sweeps, with MUMPS")
   {
     json config = {{"Problem", {{"Type", "Driven"}, {"Output", "test_output"}}},
                    {"Model", {{"Mesh", "test.msh"}}},
@@ -229,14 +229,13 @@ TEST_CASE("Config Substructuring", "[config][Serial]")
     CHECK_THROWS_WITH(IoData(config, false),
                       ContainsSubstring("with MUMPS, not \"Solver.Linear.Type\""));
     config["Solver"].erase("Linear");
-    // An exact sweep expands the environment's field, with its factors, also as an adaptive
-    // sweep of two frequencies, which DrivenSolver reverts to a uniform one.
+    // An exact sweep keeps the factors, to expand the environment's field, also as an
+    // adaptive sweep of two frequencies, which DrivenSolver reverts to a uniform one.
     config["Solver"]["Driven"]["FreqStep"] = 1.0;
-    CHECK_THROWS_WITH(IoData(config, false),
-                      ContainsSubstring("for more than 2 frequencies"));
+    CHECK_NOTHROW(IoData(config, false));
     config["Solver"]["Driven"]["FreqStep"] = 0.25;
     config["Solver"]["Driven"].erase("AdaptiveTol");
-    CHECK_THROWS_WITH(IoData(config, false), ContainsSubstring("keeps no factors"));
+    CHECK_NOTHROW(IoData(config, false));
     // Online, the environment is not condensed.
     config["Solver"]["Substructuring"]["ModelFile"] = "environment.model";
     CHECK_NOTHROW(IoData(config, false));

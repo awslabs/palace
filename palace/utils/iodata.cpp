@@ -880,26 +880,15 @@ void IoData::CheckConfiguration()
         solver.linear.sym_factorization == SymbolicFactorization::PARMETIS ||
         solver.linear.sym_factorization == SymbolicFactorization::PTSCOTCH;
 
-    // The hierarchical condensation of the environment condenses its leaves with MUMPS and
-    // keeps no factors, which an exact offline sweep needs to expand the environment's
-    // field (see HierarchicalSchurSolver).
+    // The hierarchical condensation of the environment condenses its leaves with MUMPS (see
+    // HierarchicalSchurSolver), discarding the factors in an adaptive sweep, and keeping
+    // them in an exact one to expand the environment's field.
     if (solver.substructuring->condensation == EnvironmentCondensation::HIERARCHICAL &&
         !solver.substructuring->Online())
     {
       MFEM_VERIFY(problem.type == ProblemType::DRIVEN,
                   "\"Solver.Substructuring.Condensation\": \"Hierarchical\" condenses the "
                   "environment of driven simulations only!");
-      // DrivenSolver reverts an adaptive sweep of no more frequencies than its PROM
-      // indices to a uniform one, unless it synthesizes a circuit.
-      const auto &driven = solver.driven;
-      MFEM_VERIFY(
-          driven.adaptive_tol > 0.0 &&
-              (driven.sample_f.size() > driven.prom_indices.size() ||
-               driven.adaptive_circuit_synthesis),
-          "\"Solver.Substructuring.Condensation\": \"Hierarchical\" keeps no factors "
-          "of the environment, which an exact sweep needs to expand its field: set "
-          "\"Solver.Driven.AdaptiveTol\", for more than "
-              << driven.prom_indices.size() << " frequencies!");
 #if defined(MFEM_USE_MUMPS)
       MFEM_VERIFY(solver.linear.type != LinearSolver::STRUMPACK &&
                       solver.linear.type != LinearSolver::SUPERLU,

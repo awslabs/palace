@@ -3688,6 +3688,69 @@ TEST_CASE("substructuring_driven_box_region_order3", "[Serial][Parallel][Regress
                                   "online_region_order3", opts);
 }
 
+// The exact offline sweep of substructuring_driven with the environment condensed
+// hierarchically, with leaves of one process, keeping the factors over the tree to expand
+// the environment's field: against the same references, but for its error indicators,
+// which are checked against those of MUMPS's sweep, run first (the stored ones are of the
+// restarted sweep of substructuring_driven_offline_restart).
+TEST_CASE("substructuring_driven_offline_hierarchical", "[Serial][Parallel][Regression]")
+{
+  namespace fs = std::filesystem;
+  palace::test::RegressionOptions opts;
+  opts.rtol = 1.0e-6;
+  opts.atol = 1.0e-22;
+  opts.linear_solver_policy = force_default_solver;
+  opts.paraview_fields = false;
+  opts.setup_config = "driven_offline.json";
+  opts.excluded_files = {"error-indicators.csv"};
+  opts.after_setup = [](const fs::path &dir)
+  {
+    if (palace::Mpi::Root(palace::Mpi::World()))
+    {
+      fs::copy_file(dir / "postpro" / "offline" / "error-indicators.csv",
+                    dir / "error-indicators-mumps.csv",
+                    fs::copy_options::overwrite_existing);
+    }
+  };
+  opts.after_run = [](const fs::path &dir)
+  {
+    if (!palace::Mpi::Root(palace::Mpi::World()))
+    {
+      return;
+    }
+    // The values of a table, after its header.
+    auto read = [](const fs::path &path)
+    {
+      std::ifstream f(path);
+      std::string line;
+      std::getline(f, line);
+      std::vector<double> v;
+      while (std::getline(f, line))
+      {
+        std::stringstream ss(line);
+        for (std::string cell; std::getline(ss, cell, ',');)
+        {
+          v.push_back(std::stod(cell));
+        }
+      }
+      return v;
+    };
+    const auto x = read(dir / "postpro" / "offline" / "error-indicators.csv"),
+               y = read(dir / "error-indicators-mumps.csv");
+    REQUIRE(x.size() == y.size());
+    REQUIRE(!x.empty());
+    double diff = 0.0, scale = 0.0;
+    for (std::size_t i = 0; i < x.size(); i++)
+    {
+      diff = std::max(diff, std::abs(x[i] - y[i]));
+      scale = std::max(scale, std::abs(y[i]));
+    }
+    CHECK(diff <= 1.0e-10 * scale);
+  };
+  palace::test::RunRegressionCase("substructuring_driven",
+                                  "driven_offline_hierarchical.json", "offline", opts);
+}
+
 // substructuring_driven_adaptive with the environment condensed hierarchically, over the
 // tree of a nested dissection of its partition with leaves of one process: the online run
 // against the same references.

@@ -2680,7 +2680,7 @@
         },
         {
           "const": "Hierarchical",
-          "description": "Over the tree of a nested dissection of the partition of the environment over the processes: each group of processes of at most \"LeafSize\" unknowns is condensed by MUMPS onto its boundary, and the separators above them are eliminated densely, level by level (by ScaLAPACK), so that no process analyzes the whole environment or holds arrays of its size. It needs MUMPS, and keeps no factors of the environment, so it is for adaptive sweeps ([`/Solver/Driven/AdaptiveTol`](@ref config-solver-driven-adaptivetol))."
+          "description": "Over the tree of a nested dissection of the partition of the environment over the processes: each group of processes of at most \"LeafSize\" unknowns is condensed by MUMPS onto its boundary, and the separators above them are eliminated densely, level by level (by ScaLAPACK), so that no process analyzes the whole environment or holds arrays of its size. It needs MUMPS. An adaptive sweep ([`/Solver/Driven/AdaptiveTol`](@ref config-solver-driven-adaptivetol)) discards the factors as it condenses; an exact sweep keeps them, the separators' eliminated densely, at about twice the memory, to expand the environment's field."
         }
       ]
     },

@@ -6434,9 +6434,9 @@ TEST_CASE("DrivenSubstructure condenses the environment exactly",
   auto take = [&b](int k, ComplexVector &y) { y = b[k]; };
   // A substructure that does not expand, whose factors MUMPS discards (real, lossless),
   // and with MUMPS one ordered by the nested dissection of its partition (for a parallel
-  // ordering), and one condensed over the tree of that nested dissection, with leaves of
-  // one process, which cannot expand.
-  std::unique_ptr<DrivenSubstructure> ordered, hierarchical;
+  // ordering), and two condensed over the tree of that nested dissection, with leaves of
+  // one process: one discarding its factors, one keeping them to expand.
+  std::unique_ptr<DrivenSubstructure> ordered, hierarchical, expanding;
   auto twin = std::make_unique<DrivenSubstructure>(space_op, std::vector<int>{1},
                                                    std::vector<int>{2}, type,
                                                    SymbolicFactorization::DEFAULT, false);
@@ -6450,10 +6450,10 @@ TEST_CASE("DrivenSubstructure condenses the environment exactly",
         space_op, std::vector<int>{1}, std::vector<int>{2}, type,
         SymbolicFactorization::DEFAULT, false, false, EnvironmentCondensation::HIERARCHICAL,
         1);
-    CHECK_THROWS_WITH(DrivenSubstructure(space_op, {1}, {2}, type,
-                                         SymbolicFactorization::DEFAULT, true, false,
-                                         EnvironmentCondensation::HIERARCHICAL),
-                      ContainsSubstring("keeps no factors"));
+    expanding = std::make_unique<DrivenSubstructure>(
+        space_op, std::vector<int>{1}, std::vector<int>{2}, type,
+        SymbolicFactorization::DEFAULT, true, false, EnvironmentCondensation::HIERARCHICAL,
+        1);
   }
   if (type == LinearSolver::STRUMPACK)
   {
@@ -6589,7 +6589,9 @@ TEST_CASE("DrivenSubstructure condenses the environment exactly",
     {
       check_same(*ordered, omega, share, red, pairings, exact_tol);
       check_same(*hierarchical, omega, share, red, pairings, exact_tol);
+      check_same(*expanding, omega, share, red, pairings, exact_tol);
       CHECK(!ordered->RealEnvironment());
+      CHECK(!expanding->RealEnvironment());
       CHECK(hierarchical->RealEnvironment() == !lossy);
       CHECK(hierarchical->ComplexTermUnknowns() == twin->ComplexTermUnknowns());
     }
@@ -6602,6 +6604,32 @@ TEST_CASE("DrivenSubstructure condenses the environment exactly",
         CHECK_THROWS_WITH(other->ExpandEnvironment(b[0], E),
                           ContainsSubstring("kept with expand"));
       }
+    }
+    // The environment's field from its values on Γ and its source, by the factors kept over
+    // the tree, against MUMPS's.
+    if (expanding)
+    {
+      ComplexVector E_ref(nt), E_tree(nt);
+      E_ref.Real().Randomize(23 + Mpi::Rank(comm));
+      E_ref.Imag().Randomize(29 + Mpi::Rank(comm));
+      E_tree = E_ref;
+      ds.ExpandEnvironment(b[0], E_ref);
+      expanding->ExpandEnvironment(b[0], E_tree);
+      double d[2] = {0.0, 0.0};
+      for (int i = 0; i < nt; i++)
+      {
+        if (ds.GetInterface().env_int[i])
+        {
+          const std::complex<double> x(E_ref.Real()(i), E_ref.Imag()(i)),
+              y(E_tree.Real()(i), E_tree.Imag()(i));
+          d[0] = std::max(d[0], std::abs(y - x));
+          d[1] = std::max(d[1], std::abs(x));
+        }
+      }
+      Mpi::GlobalMax(2, d, comm);
+      CAPTURE(d[0], d[1]);
+      CHECK(d[1] > 0.0);
+      CHECK(d[0] <= exact_tol * d[1]);
     }
   }
 

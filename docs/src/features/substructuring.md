@@ -263,29 +263,31 @@ factored system, so that its Schur complement holds them all, and an adaptive sw
 more of it, lets MUMPS discard its factors as it factors (about half of its memory). MUMPS factors
 the environment at full rank: block low-rank compression at round-off would save little of its
 factors, and would take memory on every process in proportion to the whole environment. With
-`"Condensation": "Hierarchical"`, an adaptive sweep condenses the environment over the tree of that
-nested dissection instead (see [Solvers](#Solvers)): MUMPS condenses each leaf of the tree onto its
-boundary, discarding the factors, and the separators above the leaves are eliminated densely (by a
-symmetric factorization, each block of a separator sent once along the rows and the columns of the
-grid of its processes), level by level, each level's on all the processes, shared by their work. The
-leaves are factored by the processes of their rows, then, where their first factorizations took
-uneven times, by processes in proportion to them. No process analyzes the whole environment or holds
-arrays of its size, as MUMPS does for one partial factorization of the whole. With
-`"CompressionTol"` (0 by default, exact), the leaves are factored by MUMPS's block low-rank
-factorization within a hundredth of it, and the separators eliminated in block low-rank form within
-it: their blocks are tiles of 256 rows, and each tile of the factor below a block is compressed
-within that tolerance of the block's largest entry, except those of the rows that border the system.
-The compression's own errors, which the updates of each front carry to its later blocks and to the
-levels above, set the tiles' ranks more than the tolerance does: on a large chip at third order, the
-fronts took 30 to 42% of their dense flops at any tolerance from 1e-10 to 1e-8. That chip's leaves
-took 1.6 to 1.7 times less time, and the run 0.4 TB less memory. The S-parameters' error grows about
-in proportion to the tolerance, by a factor that depends on the problem (from about 20 to 2,500 on
-five chips at third order: 2e-8 to 2.5e-6 at 1e-9), so that one frequency is best checked against an
-exact condensation. The region is then solved against the condensed environment, factored once per
-frequency for all excitations. Lumped ports, impedance, absorbing and conductivity boundaries, and
-lossy materials may lie in the region, in the environment, or on both sides, and wave ports inside
-either side, away from the interface (the modal terms of the environment's border its
-factorization).
+`"Condensation": "Hierarchical"`, a sweep condenses the environment over the tree of that nested
+dissection instead (see [Solvers](#Solvers)): MUMPS condenses each leaf of the tree onto its
+boundary, discarding the factors in an adaptive sweep, and the separators above the leaves are
+eliminated densely (by a symmetric factorization, each block of a separator sent once along the rows
+and the columns of the grid of its processes), level by level, each level's on all the processes,
+shared by their work. The leaves are factored by the processes of their rows, then, where their
+first factorizations took uneven times, by processes in proportion to them. No process analyzes the
+whole environment or holds arrays of its size, as MUMPS does for one partial factorization of the
+whole. An exact sweep keeps the factors, the leaves' and the separators' (eliminated densely then,
+also with `"CompressionTol"`), at about twice the memory, and expands the environment's field
+through the tree with them. With `"CompressionTol"` (0 by default, exact), the leaves are factored
+by MUMPS's block low-rank factorization within a hundredth of it, and the separators eliminated in
+block low-rank form within it: their blocks are tiles of 256 rows, and each tile of the factor below
+a block is compressed within that tolerance of the block's largest entry, except those of the rows
+that border the system. The compression's own errors, which the updates of each front carry to its
+later blocks and to the levels above, set the tiles' ranks more than the tolerance does: on a large
+chip at third order, the fronts took 30 to 42% of their dense flops at any tolerance from 1e-10 to
+1e-8. That chip's leaves took 1.6 to 1.7 times less time, and the run 0.4 TB less memory. The
+S-parameters' error grows about in proportion to the tolerance, by a factor that depends on the
+problem (from about 20 to 2,500 on five chips at third order: 2e-8 to 2.5e-6 at 1e-9), so that one
+frequency is best checked against an exact condensation. The region is then solved against the
+condensed environment, factored once per frequency for all excitations. Lumped ports, impedance,
+absorbing and conductivity boundaries, and lossy materials may lie in the region, in the
+environment, or on both sides, and wave ports inside either side, away from the interface (the modal
+terms of the environment's border its factorization).
 
 An offline sweep saves these per frequency (unless `"SaveModel": false`). An online sweep at saved
 frequencies (any subset of them, matched by value) then solves only the region, which may be
