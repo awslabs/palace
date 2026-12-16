@@ -237,11 +237,13 @@ void SubstructuringSolver::Impl::EnsureEnv(bool condense)
   const auto gamma = condense ? side.Indices(iface.tdofs) : std::vector<HYPRE_BigInt>{};
   MFEM_VERIFY(gamma_grid, "The environment is factored before the interface is numbered!");
   env_schur.reset();
+  // At full rank: BLR at round-off would save little of the environment's factors, and its
+  // clustering takes memory on every process in proportion to the whole environment.
   env_schur = MakeSchurFactorization<double>(
       type, iodata.solver.linear.sym_factorization, parent_fes.GetComm(), side.n_glob,
       static_cast<int>(side.rows.size()),
       {std::move(side.irn), std::move(side.jcn), std::move(side.parts[0])}, gamma,
-      side.rows, true, false, condense ? gamma_grid.get() : nullptr);
+      side.rows, true, false, condense ? gamma_grid.get() : nullptr, 0.0);
   env_condenses = condense;
 }
 

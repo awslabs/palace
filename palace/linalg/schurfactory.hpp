@@ -16,8 +16,10 @@ namespace palace
 
 class BlockCyclicGrid;
 
-// The block low-rank (BLR) tolerance of MUMPS's factorizations, at round-off: faster than
-// full rank at no loss of accuracy.
+// The block low-rank (BLR) tolerance of MUMPS's factorizations of a region, at round-off:
+// faster than full rank at no loss of accuracy. An environment is factored at full rank:
+// BLR would save little of its factors, and its clustering takes memory on every process
+// in proportion to the whole matrix.
 inline constexpr double kBlrTol = 1.0e-14;
 
 // The factorizations for a Schur complement: the condensation of an environment onto its
@@ -54,15 +56,14 @@ std::string SchurFactorizationName(LinearSolver type);
 // symmetric) from its lower-triangle COO entries, as the constructors of MumpsSchurSolverT
 // and DirectSchurSolverT take them, by the direct solver of type (see SchurSolverFor):
 // spd if A is real positive definite, and with refactor if it is factored again with new
-// values. With a grid, MUMPS's Schur complement is distributed on it (SchurBlocks).
-// Collective.
+// values. With a grid, MUMPS's Schur complement is distributed on it (SchurBlocks), and
+// blr_tol is MUMPS's BLR tolerance (0: full rank). Collective.
 template <typename T>
-std::unique_ptr<SchurFactorization<T>>
-MakeSchurFactorization(LinearSolver type, SymbolicFactorization ordering, MPI_Comm comm,
-                       HYPRE_BigInt n_glob, int n_loc,
-                       typename SchurFactorization<T>::Coo &&coo,
-                       const std::vector<HYPRE_BigInt> &schur_vars, std::vector<int> rows,
-                       bool spd, bool refactor, const BlockCyclicGrid *grid = nullptr);
+std::unique_ptr<SchurFactorization<T>> MakeSchurFactorization(
+    LinearSolver type, SymbolicFactorization ordering, MPI_Comm comm, HYPRE_BigInt n_glob,
+    int n_loc, typename SchurFactorization<T>::Coo &&coo,
+    const std::vector<HYPRE_BigInt> &schur_vars, std::vector<int> rows, bool spd,
+    bool refactor, const BlockCyclicGrid *grid = nullptr, double blr_tol = kBlrTol);
 
 }  // namespace palace
 
