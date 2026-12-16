@@ -12,11 +12,11 @@ namespace palace
 
 // The most rows of a leaf of the nested dissection of the environment of a driven
 // substructuring (see NestedDissection): the leaves of more processes are ordered jointly
-// by METIS, whose separators make smaller fronts than those between processes. On the
-// 17-transmon QPU at order 2 (30 M rows on 96 processes), this limit made leaves of 12
-// processes (3.75 M rows), whose fronts MUMPS estimates at 1.16 times those of METIS's
-// ordering of the whole matrix, against 1.27 times with leaves of 6 processes and 1.76
-// times with leaves of one.
+// by METIS, whose separators make smaller fronts than those between processes. On a test
+// chip at order 2 (30 M rows on 96 processes), this limit made leaves of 12 processes
+// (3.75 M rows), whose fronts MUMPS estimates at 1.16 times those of METIS's ordering of
+// the whole matrix, against 1.27 times with leaves of 6 processes and 1.76 times with
+// leaves of one.
 inline constexpr long long kNestedDissectionLeafRows = 5000000;
 
 //
