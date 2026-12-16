@@ -192,6 +192,10 @@ private:
   // The tolerance of the fronts' compression (0: dense) and the first row that borders the
   // system.
   double compression_tol = 0.0;
+  // EXPERIMENT (not for merging): the factors kept and the solves measured.
+  bool keep_exp = false;
+  int leaf_nl = 0;
+  void MeasureKept();
   HYPRE_BigInt border0 = 0;
 
   // The rows: the first of each process (in rank order) and this process's, the node of

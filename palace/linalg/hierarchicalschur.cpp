@@ -17,11 +17,44 @@
 #include "utils/communication.hpp"
 #include "utils/memoryreporting.hpp"
 
+#if defined(PALACE_WITH_SCALAPACK)
+extern "C"
+{
+  void descinit_(int *, const int *, const int *, const int *, const int *, const int *,
+                 const int *, const int *, const int *, int *);
+  void pdtrsm_(const char *, const char *, const char *, const char *, const int *,
+               const int *, const double *, const double *, const int *, const int *,
+               const int *, double *, const int *, const int *, const int *);
+  void pztrsm_(const char *, const char *, const char *, const char *, const int *,
+               const int *, const std::complex<double> *, const std::complex<double> *,
+               const int *, const int *, const int *, std::complex<double> *, const int *,
+               const int *, const int *);
+  void pdgemm_(const char *, const char *, const int *, const int *, const int *,
+               const double *, const double *, const int *, const int *, const int *,
+               const double *, const int *, const int *, const int *, const double *,
+               double *, const int *, const int *, const int *);
+  void pzgemm_(const char *, const char *, const int *, const int *, const int *,
+               const std::complex<double> *, const std::complex<double> *, const int *,
+               const int *, const int *, const std::complex<double> *, const int *,
+               const int *, const int *, const std::complex<double> *,
+               std::complex<double> *, const int *, const int *, const int *);
+}
+#endif
+
 namespace palace
 {
 
 namespace
 {
+
+// EXPERIMENT (a throwaway container, not for merging): "CompressionTol" 1.125e-9 keeps the
+// factors, measures the memory and the solves with them, and compresses within 1e-9.
+constexpr double kExpKeep = 1.125e-9;
+double ExpTol(double tol)
+{
+  return (tol == kExpKeep) ? 1.0e-9 : tol;
+}
+
 
 // Of plain records E grouped by destination process (out[q] for process q, released as
 // they are sent): those this process receives, in the order of the processes, and how many
@@ -344,7 +377,8 @@ HierarchicalSchurSolverT<T>::HierarchicalSchurSolverT(
     const std::vector<HYPRE_BigInt> &schur_vars, const NestedDissectionOrder &tree,
     int block, double compression_tol, int border)
   : comm(comm), mb(block), nk(static_cast<int>(schur_vars.size())),
-    compression_tol(compression_tol), border0(n_glob - border), irn(std::move(A.irn)),
+    compression_tol(ExpTol(compression_tol)), keep_exp(compression_tol == kExpKeep),
+    border0(n_glob - border), irn(std::move(A.irn)),
     jcn(std::move(A.jcn)), val(std::move(A.val))
 {
   const double t_setup = Wall(comm);
@@ -1132,7 +1166,19 @@ void HierarchicalSchurSolverT<T>::Factor(bool first)
           }
         }
       }
-      std::vector<T>().swap(ch.front);
+      if (keep_exp && ch.grid->InGrid())
+      {
+        // EXPERIMENT: the eliminated columns kept, a prefix of the local columns.
+        ch.front.resize(static_cast<std::size_t>(ch.grid->LeadingDim()) *
+                        BlockCyclicGrid::LocalCount(ch.nv, ch.grid->BlockSize(),
+                                                    ch.grid->MyCol(),
+                                                    ch.grid->NumProcessCols()));
+        ch.front.shrink_to_fit();
+      }
+      else
+      {
+        std::vector<T>().swap(ch.front);
+      }
     }
     {
       std::array<double, 5> ex = {records ? 1.0 : 0.0, 0.0, MPI_Wtime() - t, 0.0, 0.0};
@@ -1349,6 +1395,126 @@ void HierarchicalSchurSolverT<T>::Factor(bool first)
                k, static_cast<long long>(s[0]), static_cast<long long>(s[1]),
                static_cast<int>(s[2]), (s[2] > 1.0) ? "es" : "", s[3], s[4],
                s[3] / std::max(s[4], 1.0e-9) / 1.0e9);
+  }
+  if (first && keep_exp)
+  {
+    MeasureKept();
+  }
+}
+
+template <typename T>
+void HierarchicalSchurSolverT<T>::MeasureKept()
+{
+  // EXPERIMENT: the memory with the factors kept, and the time of the solves with them: the
+  // leaf's internal solve, and each level's forward and backward substitutions with the
+  // fronts' eliminated columns (unit lower, a front's L11 and L21; the exchanges between the
+  // levels not included).
+  const auto cur = memory_reporting::GetCurrentNodeMemoryStats(comm), peak = memory_reporting::GetPeakNodeMemoryStats(comm);
+  long kept = 0;
+  for (const auto &fr : fronts)
+  {
+    kept += static_cast<long>(fr.front.size() * sizeof(T));
+  }
+  const auto kf = memory_reporting::ComputeNodeMemoryStats("fronts kept", kept, comm);
+  Mpi::Print(comm,
+             " EXPERIMENT, the factors kept: per node now {} on average, {} at most; the peak "
+             "{} at most; the fronts' kept columns {} in all, {} at most on a node\n",
+             memory_reporting::FormatBytes(cur.avg), memory_reporting::FormatBytes(static_cast<double>(cur.max)),
+             memory_reporting::FormatBytes(static_cast<double>(peak.max)), memory_reporting::FormatBytes(static_cast<double>(kf.sum)),
+             memory_reporting::FormatBytes(static_cast<double>(kf.max)));
+  for (int nrhs : {1, 8, 32})
+  {
+    double t_leaf = 0.0;
+    if (leaf)
+    {
+      std::vector<VecType> x(nrhs), y(nrhs);
+      std::vector<const VecType *> X(nrhs);
+      std::vector<VecType *> Y(nrhs);
+      for (int k = 0; k < nrhs; k++)
+      {
+        x[k].SetSize(leaf_nl);
+        y[k].SetSize(leaf_nl);
+        linalg::SetRandom(leaf_comm, x[k], k + 1);
+        X[k] = &x[k];
+        Y[k] = &y[k];
+      }
+      const double t0 = MPI_Wtime();
+      leaf->SolveInternal(X, Y);
+      t_leaf = MPI_Wtime() - t0;
+    }
+    MPI_Allreduce(MPI_IN_PLACE, &t_leaf, 1, MPI_DOUBLE, MPI_MAX, comm);
+    std::vector<double> t_level(fronts.size(), 0.0);
+    for (std::size_t l = 0; l < fronts.size(); l++)
+    {
+      Front &fr = fronts[l];
+#if defined(PALACE_WITH_SCALAPACK)
+      if (fr.grid && fr.nv > 0)
+      {
+        BlacsContext blacs(*fr.grid);
+        if (fr.grid->InGrid())
+        {
+          const int n = fr.nv + fr.nb, nv = fr.nv, nb = fr.nb, mbf = fr.grid->BlockSize(),
+                    izero = 0, ione = 1, iv = nv + 1, ctxt = blacs.Context(),
+                    lld = fr.grid->LeadingDim();
+          int info = 0;
+          std::array<int, 9> da{}, db{};
+          descinit_(da.data(), &n, &nv, &mbf, &mbf, &izero, &izero, &ctxt, &lld, &info);
+          descinit_(db.data(), &n, &nrhs, &mbf, &nrhs, &izero, &izero, &ctxt, &lld, &info);
+          const int bcols = BlockCyclicGrid::LocalCount(nrhs, nrhs, fr.grid->MyCol(),
+                                                        fr.grid->NumProcessCols());
+          std::vector<T> B(static_cast<std::size_t>(lld) * std::max(1, bcols), T(1.0e-3));
+          const T one(1.0), mone(-1.0);
+          const double t0 = MPI_Wtime();
+          if constexpr (std::is_same_v<T, double>)
+          {
+            pdtrsm_("L", "L", "N", "U", &nv, &nrhs, &one, fr.front.data(), &ione, &ione,
+                    da.data(), B.data(), &ione, &ione, db.data());
+            if (nb > 0)
+            {
+              pdgemm_("N", "N", &nb, &nrhs, &nv, &mone, fr.front.data(), &iv, &ione, da.data(),
+                      B.data(), &ione, &ione, db.data(), &one, B.data(), &iv, &ione,
+                      db.data());
+              pdgemm_("T", "N", &nv, &nrhs, &nb, &mone, fr.front.data(), &iv, &ione, da.data(),
+                      B.data(), &iv, &ione, db.data(), &one, B.data(), &ione, &ione,
+                      db.data());
+            }
+            pdtrsm_("L", "L", "T", "U", &nv, &nrhs, &one, fr.front.data(), &ione, &ione,
+                    da.data(), B.data(), &ione, &ione, db.data());
+          }
+          else
+          {
+            pztrsm_("L", "L", "N", "U", &nv, &nrhs, &one, fr.front.data(), &ione, &ione,
+                    da.data(), B.data(), &ione, &ione, db.data());
+            if (nb > 0)
+            {
+              pzgemm_("N", "N", &nb, &nrhs, &nv, &mone, fr.front.data(), &iv, &ione, da.data(),
+                      B.data(), &ione, &ione, db.data(), &one, B.data(), &iv, &ione,
+                      db.data());
+              pzgemm_("T", "N", &nv, &nrhs, &nb, &mone, fr.front.data(), &iv, &ione, da.data(),
+                      B.data(), &iv, &ione, db.data(), &one, B.data(), &ione, &ione,
+                      db.data());
+            }
+            pztrsm_("L", "L", "T", "U", &nv, &nrhs, &one, fr.front.data(), &ione, &ione,
+                    da.data(), B.data(), &ione, &ione, db.data());
+          }
+          t_level[l] = MPI_Wtime() - t0;
+        }
+      }
+#endif
+    }
+    MPI_Allreduce(MPI_IN_PLACE, t_level.data(), static_cast<int>(t_level.size()),
+                  MPI_DOUBLE, MPI_MAX, comm);
+    double total = t_leaf;
+    std::string by;
+    for (std::size_t l = 0; l < t_level.size(); l++)
+    {
+      total += t_level[l];
+      by += fmt::format("{}{:.2f}", l ? ", " : "", t_level[l]);
+    }
+    Mpi::Print(comm,
+               " EXPERIMENT, solves with the kept factors, {:d} vector{}: the slowest leaf "
+               "{:.2f} s, the fronts by level from the deepest {} s; {:.2f} s in all\n",
+               nrhs, (nrhs > 1) ? "s" : "", t_leaf, by, total);
   }
 }
 
@@ -1587,10 +1753,11 @@ void HierarchicalSchurSolverT<T>::MakeLeaf()
     leaf_schur[k] = n + k;
   }
   leaf_grid = std::make_unique<BlockCyclicGrid>(leaf_comm, nb, 0, mb);
+  leaf_nl = nl;
   leaf = std::make_unique<MumpsSchurSolverT<T>>(
       leaf_comm, n + nb, nl, std::move(coo), leaf_schur, kLeafCompression * compression_tol,
       true, false, std::vector<int>{}, SymbolicFactorization::DEFAULT, mb,
-      leaf_grid->NumProcessRows(), leaf_grid->NumProcessCols(), true, std::move(perm),
+      leaf_grid->NumProcessRows(), leaf_grid->NumProcessCols(), !keep_exp, std::move(perm),
       false);
 }
 
