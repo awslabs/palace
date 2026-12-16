@@ -10,6 +10,7 @@
 #include <fstream>
 #include <functional>
 #include <iterator>
+#include <limits>
 #include <map>
 #include <memory>
 #include <numbers>
@@ -6654,6 +6655,299 @@ TEST_CASE("DrivenSubstructure condenses the environment exactly",
   }
   CHECK_THROWS_WITH(ds.Condense(1.0, 3, take),
                     Catch::Matchers::ContainsSubstring("outside its support"));
+}
+#endif
+
+#if defined(MFEM_USE_MUMPS) && defined(PALACE_WITH_SLEPC)
+TEST_CASE("EnvironmentModes are the poles of the condensed environment",
+          "[substructure][Serial][Parallel]")
+{
+  // The modes of the environment held on Γ above a shift, by the factors of its
+  // condensation there (MUMPS's, and the hierarchical condensation's kept over its tree),
+  // against the dense quadratic eigenvalue problem of its interior: the eigenvalues, and
+  // the terms of each mode, u uᵀ / n of S_E at the shift and (φᵀ v)² / n of a pairing,
+  // which the normalization makes independent of the eigenvector's scale. Damped by a
+  // lumped port in the environment (a quadratic problem), and undamped, excited by a
+  // surface current (linear in ω²).
+  const bool damped = GENERATE(true, false);
+  CAPTURE(damped);
+  json config = {{"Problem", {{"Type", "Driven"}, {"Output", "test_output"}}},
+                 {"Model", {{"Mesh", "test.msh"}}},
+                 {"Domains",
+                  {{"Materials",
+                    {{{"Attributes", {1}}, {"Permittivity", 2.0}, {"LossTan", 0.01}},
+                     {{"Attributes", {2}}, {"Permittivity", 4.0}}}}}},
+                 {"Boundaries",
+                  {{"PEC", {{"Attributes", {1}}}},
+                   {"LumpedPort",
+                    {{{"Index", 1},
+                      {"R", 1.0},
+                      {"Attributes", {2}},
+                      {"Direction", "+Y"},
+                      {"Excitation", true}}}}}},
+                 {"Solver",
+                  {{"Order", 1},
+                   {"Device", "CPU"},
+                   {"Driven", {{"MinFreq", 1.0}, {"MaxFreq", 2.0}, {"FreqStep", 1.0}}}}}};
+  if (!damped)
+  {
+    config["Boundaries"].erase("LumpedPort");
+    config["Boundaries"]["SurfaceCurrent"] = {
+        {{"Index", 1}, {"Attributes", {2}}, {"Direction", "+Y"}}};
+  }
+  IoData iodata(config, false);
+  RegionDesign design;
+  std::vector<std::unique_ptr<Mesh>> mesh;
+  mesh.push_back(std::make_unique<Mesh>(MakeGradedSplit(2, 3, 2, design)));
+  SpaceOperator space_op(iodata, mesh);
+  const auto &fes = space_op.GetNDSpace().Get();
+  MPI_Comm comm = fes.GetComm();
+  const bool root = Mpi::Root(comm);
+  DrivenSubstructure ds(space_op, {1}, {2}, LinearSolver::MUMPS);
+  DrivenSubstructure tree(space_op, {1}, {2}, LinearSolver::MUMPS,
+                          SymbolicFactorization::DEFAULT, true, false,
+                          EnvironmentCondensation::HIERARCHICAL, 1);
+  const auto &iface = ds.GetInterface();
+  const int nG = iface.size, nt = fes.GetTrueVSize(), nranks = Mpi::Size(comm);
+  const HYPRE_BigInt tstart = fes.GetMyTDofOffset();
+
+  // The global true DOFs of the environment's interior and of Γ (replicated), and the
+  // dense parts K, C and M of the environment on them at rank 0, from its operators applied
+  // to unit vectors.
+  std::vector<HYPRE_BigInt> E_loc;
+  for (int i = 0; i < nt; i++)
+  {
+    if (iface.env_int[i])
+    {
+      E_loc.push_back(tstart + i);
+    }
+  }
+  std::vector<int> cnt(nranks), disp(nranks, 0);
+  int ne_loc = static_cast<int>(E_loc.size());
+  MPI_Allgather(&ne_loc, 1, MPI_INT, cnt.data(), 1, MPI_INT, comm);
+  std::partial_sum(cnt.begin(), cnt.end() - 1, disp.begin() + 1);
+  std::vector<HYPRE_BigInt> idx(disp.back() + cnt.back());
+  MPI_Allgatherv(E_loc.data(), ne_loc, HYPRE_MPI_BIG_INT, idx.data(), cnt.data(),
+                 disp.data(), HYPRE_MPI_BIG_INT, comm);
+  const int nE = static_cast<int>(idx.size()), n = nE + nG;
+  idx.insert(idx.end(), iface.tdofs.begin(), iface.tdofs.end());
+  std::unique_ptr<ComplexOperator> K, C, M;
+  {
+    AssemblyDomains::Restriction restriction(space_op.GetAssemblyDomains(), {2});
+    K = space_op.GetStiffnessMatrix<ComplexOperator>(Operator::DIAG_ZERO);
+    C = space_op.GetDampingMatrix<ComplexOperator>(Operator::DIAG_ZERO);
+    M = space_op.GetMassMatrix<ComplexOperator>(Operator::DIAG_ZERO);
+  }
+  REQUIRE(static_cast<bool>(C) == damped);
+  MPI_Allgather(&nt, 1, MPI_INT, cnt.data(), 1, MPI_INT, comm);
+  disp.assign(nranks, 0);
+  std::partial_sum(cnt.begin(), cnt.end() - 1, disp.begin() + 1);
+  using Matrix = Eigen::MatrixXcd;
+  auto dense = [&](const ComplexOperator *X)
+  {
+    Matrix D = Matrix::Zero(root ? n : 0, root ? n : 0);
+    if (!X)
+    {
+      return D;
+    }
+    ComplexVector x(nt), y(nt);
+    Vector yr(root ? disp.back() + cnt.back() : 0), yi(yr.Size());
+    for (int j = 0; j < n; j++)
+    {
+      x = 0.0;
+      if (idx[j] >= tstart && idx[j] < tstart + nt)
+      {
+        x.Real().HostReadWrite()[idx[j] - tstart] = 1.0;
+      }
+      X->Mult(x, y);
+      MPI_Gatherv(y.Real().HostRead(), nt, MPI_DOUBLE, yr.HostWrite(), cnt.data(),
+                  disp.data(), MPI_DOUBLE, 0, comm);
+      MPI_Gatherv(y.Imag().HostRead(), nt, MPI_DOUBLE, yi.HostWrite(), cnt.data(),
+                  disp.data(), MPI_DOUBLE, 0, comm);
+      for (int i = 0; root && i < n; i++)
+      {
+        D(i, j) = {yr(idx[i]), yi(idx[i])};
+      }
+    }
+    return D;
+  };
+  const Matrix Kd = dense(K.get()), Cd = dense(C.get()), Md = dense(M.get());
+
+  // The dense eigenproblem of the interior, by its companion linearization: the
+  // eigenvalues λ and eigenvectors φ (on the interior) of (K + λC + λ²M) φ = 0.
+  Eigen::VectorXcd lambda_ref;
+  Matrix phi_ref;
+  if (root)
+  {
+    const Matrix Kee = Kd.topLeftCorner(nE, nE), Cee = Cd.topLeftCorner(nE, nE),
+                 Mee = Md.topLeftCorner(nE, nE);
+    const Eigen::PartialPivLU<Matrix> lu(Mee);
+    Matrix L = Matrix::Zero(2 * nE, 2 * nE);
+    L.topRightCorner(nE, nE).setIdentity();
+    L.bottomLeftCorner(nE, nE) = -lu.solve(Kee);
+    L.bottomRightCorner(nE, nE) = -lu.solve(Cee);
+    Eigen::ComplexEigenSolver<Matrix> eig(L);
+    lambda_ref = eig.eigenvalues();
+    phi_ref = eig.eigenvectors().topRows(nE);
+  }
+  // The shift below the lowest mode, a few modes above it.
+  double omega = 0.0;
+  if (root)
+  {
+    // Not the gradients of the null space of curl-curl, at λ = 0 to rounding.
+    const double scale = lambda_ref.cwiseAbs().maxCoeff();
+    double lowest = std::numeric_limits<double>::infinity();
+    for (int k = 0; k < lambda_ref.size(); k++)
+    {
+      if (lambda_ref(k).imag() > 1.0e-6 * scale)
+      {
+        lowest = std::min(lowest, lambda_ref(k).imag());
+      }
+    }
+    omega = 0.95 * lowest;
+  }
+  Mpi::Broadcast(1, &omega, 0, comm);
+  REQUIRE(std::isfinite(omega));
+  ComplexVector v(nt);
+  linalg::SetRandom(comm, v, 7);
+
+  EnvironmentModes::Options opts;
+  opts.num_modes = 6;
+  opts.tol = 1.0e-10;
+  opts.min_q = 0.54;
+  auto take = [&](int, ComplexVector &y) { y = v; };
+  for (auto *sub : {&ds, &tree})
+  {
+    sub->Condense(omega, 1, take);
+    EnvironmentModes::Statistics stats;
+    const auto modes = sub->Modes(omega, opts, {&v}, &stats);
+    REQUIRE(modes.size() >= 6);
+    // Each shift-and-invert solve in one FGMRES iteration, the factors being exact.
+    CHECK(stats.solves > 0);
+    CHECK(stats.iterations == stats.solves);
+    std::vector<std::complex<double>> v_full(root ? n : 0);
+    {
+      Vector vr(root ? disp.back() + cnt.back() : 0), vi(vr.Size());
+      MPI_Gatherv(v.Real().HostRead(), nt, MPI_DOUBLE, vr.HostWrite(), cnt.data(),
+                  disp.data(), MPI_DOUBLE, 0, comm);
+      MPI_Gatherv(v.Imag().HostRead(), nt, MPI_DOUBLE, vi.HostWrite(), cnt.data(),
+                  disp.data(), MPI_DOUBLE, 0, comm);
+      for (int i = 0; root && i < n; i++)
+      {
+        v_full[i] = {vr(idx[i]), vi(idx[i])};
+      }
+    }
+    // Each mode's u(ω) on Γ at rank 0, in interface order.
+    std::vector<std::vector<std::complex<double>>> u(modes.size());
+    for (std::size_t k = 0; k < modes.size(); k++)
+    {
+      const auto &mode = modes[k];
+      std::vector<std::complex<double>> u_loc(mode.uK.size());
+      for (std::size_t i = 0; i < u_loc.size(); i++)
+      {
+        u_loc[i] = mode.uK[i] + std::complex<double>(0.0, omega) * mode.uC[i] -
+                   omega * omega * mode.uM[i];
+      }
+      u[k] = iface.GatherRows(comm, u_loc, 1);
+    }
+    if (!root)
+    {
+      continue;
+    }
+    // The eigenvalues, each against the nearest of the dense problem; and the terms of the
+    // modes summed over each cluster of a repeated eigenvalue, whose eigenvectors are any
+    // basis of its eigenspace, when the eigensolver gave all of it.
+    auto near = [](std::complex<double> a, std::complex<double> b)
+    { return std::abs(a - b) <= 1.0e-6 * std::max(std::abs(a), std::abs(b)); };
+    const Matrix Age = Kd.bottomLeftCorner(nG, nE) +
+                       std::complex<double>(0.0, omega) * Cd.bottomLeftCorner(nG, nE) -
+                       omega * omega * Md.bottomLeftCorner(nG, nE);
+    std::vector<char> done(modes.size(), 0);
+    int checked = 0;
+    for (std::size_t k = 0; k < modes.size(); k++)
+    {
+      const auto lambda = modes[k].lambda;
+      CAPTURE(lambda);
+      CHECK(lambda.imag() >= omega);
+      double nearest = std::numeric_limits<double>::infinity();
+      for (int j = 0; j < lambda_ref.size(); j++)
+      {
+        nearest = std::min(nearest, std::abs(lambda_ref(j) - lambda));
+      }
+      CHECK(nearest <= 1.0e-8 * std::abs(lambda));
+      if (done[k])
+      {
+        continue;
+      }
+      Matrix T = Matrix::Zero(nG, nG), T_ref = Matrix::Zero(nG, nG);
+      std::complex<double> p = 0.0, p_ref = 0.0;
+      int count = 0, count_ref = 0;
+      for (std::size_t l = k; l < modes.size(); l++)
+      {
+        if (near(modes[l].lambda, lambda))
+        {
+          done[l] = 1;
+          count++;
+          for (int a = 0; a < nG; a++)
+          {
+            for (int b = 0; b < nG; b++)
+            {
+              T(a, b) += u[l][a] * u[l][b] / modes[l].norm;
+            }
+          }
+          REQUIRE(modes[l].pairings.size() == 1);
+          p += modes[l].pairings[0] * modes[l].pairings[0] / modes[l].norm;
+        }
+      }
+      // The dense eigenvectors Φ of the cluster: its term U G^-1 Uᵀ with U = A_ΓE Φ and
+      // G = Φᵀ (2λM + C) Φ, which is independent of the basis.
+      std::vector<int> cols;
+      for (int j = 0; j < lambda_ref.size(); j++)
+      {
+        if (near(lambda_ref(j), lambda))
+        {
+          cols.push_back(j);
+        }
+      }
+      count_ref = static_cast<int>(cols.size());
+      if (count_ref > 0)
+      {
+        Matrix Phi(nE, count_ref);
+        for (int c = 0; c < count_ref; c++)
+        {
+          Phi.col(c) = phi_ref.col(cols[c]);
+        }
+        const Matrix G =
+            Phi.transpose() *
+            (2.0 * lambda * Md.topLeftCorner(nE, nE) + Cd.topLeftCorner(nE, nE)) * Phi;
+        const Eigen::PartialPivLU<Matrix> Glu(G);
+        const Matrix U = Age * Phi;
+        T_ref = U * Glu.solve(U.transpose());
+        Eigen::VectorXcd pv(count_ref);
+        for (int c = 0; c < count_ref; c++)
+        {
+          pv(c) = 0.0;
+          for (int i = 0; i < nE; i++)
+          {
+            pv(c) += Phi(i, c) * v_full[i];
+          }
+        }
+        p_ref = (pv.transpose() * Glu.solve(pv))(0);
+      }
+      if (count != count_ref)
+      {
+        continue;
+      }
+      checked++;
+      const double d = (T - T_ref).cwiseAbs().maxCoeff(), m = T_ref.cwiseAbs().maxCoeff();
+      CAPTURE(count, d, m);
+      CHECK(d <= 1.0e-6 * m);
+      CHECK(std::abs(p - p_ref) <= 1.0e-6 * std::abs(p_ref));
+    }
+    CHECK(checked >= 2);
+  }
+  CHECK_THROWS_WITH(ds.Modes(1.1 * omega, opts),
+                    Catch::Matchers::ContainsSubstring("its last condensation"));
 }
 #endif
 
