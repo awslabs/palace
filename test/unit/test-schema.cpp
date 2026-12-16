@@ -8,6 +8,7 @@
 #include <fstream>
 #include <sstream>
 #include <string>
+#include <tuple>
 #include <utility>
 #include <vector>
 #include <fmt/format.h>
@@ -541,6 +542,87 @@ TEST_CASE("Schema Validation - Sub-schema by Key", "[schema][Serial]")
     std::string err = ValidateConfig(data, "Postprocessing");
     CHECK(!err.empty());
     CHECK(err.find("not found") != std::string::npos);
+  }
+}
+
+TEST_CASE("Schema Validation - Empty Arrays", "[schema][Serial]")
+{
+  // A list which needs an entry rejects [], an optional list accepts it as no entries.
+  SECTION("Arrays of entries")
+  {
+    const std::vector<std::tuple<std::string, std::string, json, bool>> arrays = {
+        {"Boundaries", "/Terminal", {{"Index", 1}, {"Attributes", {1}}}, false},
+        {"Domains", "/Materials", {{"Attributes", {1}}}, false},
+        {"Boundaries",
+         "/LumpedPort",
+         {{"Index", 1}, {"Attributes", {1}}, {"R", 50.0}, {"Direction", "+X"}},
+         true},
+        {"Boundaries",
+         "/Postprocessing/SurfaceFlux",
+         {{"Index", 1}, {"Attributes", {1}}, {"Type", "Electric"}},
+         true},
+        {"Driven", "/Samples", {{"Type", "Point"}, {"Freq", {1.0}}}, true}};
+    for (const auto &[key, pointer, entry, empty_valid] : arrays)
+    {
+      INFO(key << pointer);
+      json config = json::object();
+      config[json::json_pointer(pointer)] = json::array({entry});
+      CHECK(ValidateConfig(config, key).empty());
+      config[json::json_pointer(pointer)] = json::array();
+      CHECK(ValidateConfig(config, key).empty() == empty_valid);
+    }
+  }
+
+  SECTION("Lumped port elements")
+  {
+    json boundaries = {{"LumpedPort",
+                        {{{"Index", 1},
+                          {"R", 50.0},
+                          {"Elements", {{{"Attributes", {1}}, {"Direction", "+X"}}}}}}}};
+    CHECK(ValidateConfig(boundaries, "Boundaries").empty());
+    boundaries["LumpedPort"][0]["Elements"] = json::array();
+    CHECK(!ValidateConfig(boundaries, "Boundaries").empty());
+  }
+
+  SECTION("Flux amounts")
+  {
+    json boundaries = {{"FluxLoop",
+                        {{{"Index", 1},
+                          {"FilmAttributes", {1}},
+                          {"HoleAttributes", {2}},
+                          {"FluxAmounts", {1.0}},
+                          {"Direction", "+Z"}}}}};
+    CHECK(ValidateConfig(boundaries, "Boundaries").empty());
+    boundaries["FluxLoop"][0]["FluxAmounts"] = json::array();
+    CHECK(!ValidateConfig(boundaries, "Boundaries").empty());
+  }
+
+  SECTION("Path lengths")
+  {
+    const json a = {0.0, 0.0, 0.0}, b = {1.0, 0.0, 0.0};
+    for (const auto *key : {"Impedance", "Voltage"})
+    {
+      json boundaries = {
+          {"Postprocessing", {{key, {{{"Index", 1}, {"VoltagePath", {a, b}}}}}}}};
+      CHECK(ValidateConfig(boundaries, "Boundaries").empty());
+      boundaries["Postprocessing"][key][0]["VoltagePath"] = {a};
+      CHECK(!ValidateConfig(boundaries, "Boundaries").empty());
+      boundaries["Postprocessing"][key][0]["VoltagePath"] = json::array();
+      CHECK(!ValidateConfig(boundaries, "Boundaries").empty());
+    }
+    json boundaries = {{"Postprocessing",
+                        {{"Impedance",
+                          {{{"Index", 1},
+                            {"VoltagePath", {a, b}},
+                            {"CurrentPath", {a, b, {0.0, 1.0, 0.0}}}}}}}}};
+    CHECK(ValidateConfig(boundaries, "Boundaries").empty());
+    boundaries["Postprocessing"]["Impedance"][0]["CurrentPath"] = {a, b};
+    CHECK(!ValidateConfig(boundaries, "Boundaries").empty());
+    json port = {
+        {"WavePort", {{{"Index", 1}, {"Attributes", {1}}, {"VoltagePath", {a, b}}}}}};
+    CHECK(ValidateConfig(port, "Boundaries").empty());
+    port["WavePort"][0]["VoltagePath"] = {a};
+    CHECK(!ValidateConfig(port, "Boundaries").empty());
   }
 }
 

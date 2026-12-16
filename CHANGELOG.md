@@ -118,7 +118,10 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     sets them. SchemaVer 6-9-0 [PR 1233](https://github.com/awslabs/palace/pull/1233).
   - The `"Index"` of `config["Boundaries"]["Postprocessing"]["Impedance"]` and
     `config["Boundaries"]["Postprocessing"]["Voltage"]` entries must be positive, as every
-    other `"Index"`. SchemaVer 7-0-0
+    other `"Index"`. `config["Domains"]["Materials"]`, `config["Boundaries"]["Terminal"]`,
+    the `"Elements"` of a lumped port and the `"FluxAmounts"` of a flux loop need at least
+    one entry, so they cannot be empty. A `"VoltagePath"` needs at least two points, and a
+    `"CurrentPath"` at least three. SchemaVer 7-0-0
     [PR 1370](https://github.com/awslabs/palace/pull/1370).
 
 #### Performance Improvements
