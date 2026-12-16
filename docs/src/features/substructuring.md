@@ -179,11 +179,13 @@ are each factored for their Schur complement onto the interface by a sparse dire
 else MUMPS, STRUMPACK or SuperLU_DIST, preferred in this order among those Palace is built with), so
 *Palace* must be built with one of them. MUMPS and STRUMPACK (with the Schur complement interface
 that the superbuild and the Spack package patch in) give it by a partial factorization, the others
-by one solve per interface unknown; MUMPS compresses its fronts at round-off (block low-rank), which
-is faster than full rank at no loss of accuracy. By default, on 32 processes or more, the Schur
+by one solve per interface unknown. MUMPS factors the environment at full rank: block low-rank
+compression at round-off would save little of its factors, and would take memory on every process in
+proportion to the whole environment. It compresses the fronts of the region at round-off, which is
+faster than full rank at no loss of accuracy. By default, on 32 processes or more, the Schur
 complement of a region with at most 10,000 interface unknowns comes from STRUMPACK first, with its
-Schur complement interface: STRUMPACK gathers it on one process, and MUMPS distributes it but with
-a workspace of a few tenths of a GB per process, so that from about 30 processes MUMPS takes more
+Schur complement interface: STRUMPACK gathers it on one process, and MUMPS distributes it but with a
+workspace of a few tenths of a GB per process, so that from about 30 processes MUMPS takes more
 memory (on 192 processes, twice as much), though it stays faster by up to a third. On fewer
 processes, MUMPS is both faster and smaller. The region solve adds ``\bm{S}_E`` to the Schur
 complement of the region and factors this dense interface system by Cholesky, on a grid of processes
