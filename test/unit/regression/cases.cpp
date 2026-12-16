@@ -3686,6 +3686,21 @@ TEST_CASE("substructuring_driven_box_region", "[Serial][Parallel][Regression]")
                                   "online_region", opts);
 }
 
+// An offline adaptive sweep of the box through a mode of its environment with the interface
+// held (at 77.2 GHz), with the environment's modes held apart from its rational model:
+// against the exact sweep's port values (and its region's energies, which agree with the
+// exact sweep's).
+TEST_CASE("substructuring_driven_box_adaptive_modes", "[Serial][Parallel][Regression]")
+{
+  palace::test::RegressionOptions opts;
+  opts.rtol = 1.0e-6;
+  opts.atol = 1.0e-22;
+  opts.linear_solver_policy = force_default_solver;
+  opts.paraview_fields = false;
+  palace::test::RunRegressionCase("substructuring_driven_box", "driven_adaptive_modes.json",
+                                  "adaptive_modes", opts);
+}
+
 #if defined(MFEM_USE_MUMPS)
 
 // The box at order 3 (|Γ| = 1722, the interface system in many blocks over the process

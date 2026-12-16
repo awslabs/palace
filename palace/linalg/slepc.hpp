@@ -120,9 +120,9 @@ protected:
   // Boolean to handle SetFromOptions calls.
   mutable bool cl_custom;
 
-  // Minimum quality factor of the search (see SetMinQualityFactor), and whether the region
-  // of the current solve restricts it.
-  double q_min;
+  // Minimum quality factor of the search and the bottom of its region (see
+  // SetMinQualityFactor), and whether the region of the current solve restricts it.
+  double q_min, q_bottom = 0.0;
   bool q_region;
 
   // Whether the next solve is warm-started, and whether the convergence test of the
@@ -182,7 +182,11 @@ public:
   // Configure the basis vectors object associated with the eigenvalue solver.
   void SetOrthogonalization(bool mgs, bool cgs2);
 
-  void SetMinQualityFactor(double q) override { q_min = q; }
+  void SetMinQualityFactor(double q, double bottom = 0.0) override
+  {
+    q_min = q;
+    q_bottom = bottom;
+  }
 
   void SetWarmStart(bool warm) override { warm_start = warm; }
 

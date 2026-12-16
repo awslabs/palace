@@ -47,7 +47,9 @@ public:
     // less), whether the quadratic problem is solved by its linearization, and the
     // verbosity of the eigensolver.
     int num_modes = 1, max_size = -1, max_it = -1, verbose = 0;
-    double tol = 1.0e-6, min_q = 0.0;
+    // The bottom of the region searched (0: the shift's frequency, see
+    // EigenvalueSolver::SetMinQualityFactor).
+    double tol = 1.0e-6, min_q = 0.0, bottom = 0.0;
     bool linear = true;
   };
 
