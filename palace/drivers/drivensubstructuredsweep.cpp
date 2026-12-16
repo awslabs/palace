@@ -165,6 +165,21 @@ DrivenSubstructuredSweep::DrivenSubstructuredSweep(const IoData &iodata,
       space_op, sub.region_attributes, sub.environment_attributes, sub.direct_solver,
       iodata.solver.linear.sym_factorization, !adaptive_sweep, sub.parallel_ordering,
       sub.condensation, sub.leaf_size, sub.compression_tol);
+  {
+    // EXPERIMENT (not for merging): the environment's eigenmodes, by the settings of
+    // "Eigenmode" (see DrivenSubstructure::SetExpEigen).
+    const auto &em = iodata.solver.eigenmode;
+    DrivenSubstructure::ExpEigen e;
+    e.n = em.n;
+    e.max_it = em.max_it;
+    e.max_size = em.max_size;
+    e.verbose = iodata.problem.verbose;
+    e.tol = em.tol;
+    e.min_q = em.min_q;
+    e.ghz = unit_GHz;
+    e.pep_linear = em.pep_linear;
+    ds->SetExpEigen(e);
+  }
   nG = ds->GetInterface().size;
   MFEM_VERIFY(nG > 0, "The substructuring interface holds no unknowns, as of a region "
                       "enclosed by PEC: the region does not couple to the environment, so "

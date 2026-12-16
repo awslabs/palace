@@ -20,11 +20,15 @@
 #include "fem/substructuremodel.hpp"
 #include "linalg/blockcyclic.hpp"
 #include "linalg/hierarchicalschur.hpp"
+#include "linalg/iterative.hpp"
+#include "linalg/ksp.hpp"
 #include "linalg/lowertriangle.hpp"
 #include "linalg/nesteddissection.hpp"
 #include "linalg/orthog.hpp"
 #include "linalg/rap.hpp"
 #include "linalg/schurfactory.hpp"
+#include "linalg/slepc.hpp"
+#include "linalg/solver.hpp"
 #include "models/portexcitations.hpp"
 #include "models/romoperator.hpp"
 #include "models/spaceoperator.hpp"
@@ -97,6 +101,9 @@ DrivenSubstructure::DrivenSubstructure(
     expand(expand), nested_dissection(nested_dissection), condensation(condensation),
     leaf_rows(leaf_rows), compression_tol(compression_tol), region_attrs(region_attributes)
 {
+  // EXPERIMENT (not for merging): the environment's eigenmodes (see ExpEnvironmentModes).
+  exp_modes = (this->compression_tol == 1.375e-9);
+  this->compression_tol = exp_modes ? 1.0e-9 : this->compression_tol;
   MFEM_VERIFY(compression_tol >= 0.0 &&
                   (compression_tol == 0.0 ||
                    (!online && condensation == EnvironmentCondensation::HIERARCHICAL)),
@@ -521,6 +528,12 @@ void DrivenSubstructure::Setup(Side &side, double omega, int ny,
                 2 * static_cast<long long>(all.size()) <= sys.n_glob;
     side.complex_rows = side.real ? std::move(all) : std::vector<HYPRE_BigInt>{};
   }
+  if (exp_modes)
+  {
+    // EXPERIMENT: in complex arithmetic, so that the factors' solves are P(iω)^-1.
+    side.real = false;
+    side.complex_rows.clear();
+  }
   // The rows among the Schur variables of the entries of imaginary coefficients.
   const int np = static_cast<int>(side.complex_rows.size());
   auto at = [&](HYPRE_BigInt r)
@@ -851,7 +864,8 @@ void DrivenSubstructure::Factor(Side &side, double omega, int ny,
             comm, n_sys + ny, n_loc,
             HierarchicalSchurSolver::Coo{std::move(sys.irn), std::move(sys.jcn),
                                          std::move(side.val_real)},
-            schur_vars, nd, (compression_tol > 0.0) ? kBlrTile : 64, compression_tol, ny);
+            schur_vars, nd, (compression_tol > 0.0) ? kBlrTile : 64, compression_tol, ny,
+            exp_modes, sys.rows);
         return;
       }
       if (hierarchical)
@@ -860,7 +874,8 @@ void DrivenSubstructure::Factor(Side &side, double omega, int ny,
             comm, n_sys + ny, n_loc,
             ComplexHierarchicalSchurSolver::Coo{std::move(sys.irn), std::move(sys.jcn),
                                                 std::move(side.val)},
-            schur_vars, nd, (compression_tol > 0.0) ? kBlrTile : 64, compression_tol, ny);
+            schur_vars, nd, (compression_tol > 0.0) ? kBlrTile : 64, compression_tol, ny,
+            exp_modes, sys.rows);
         return;
       }
 #endif
@@ -906,6 +921,164 @@ MPI_Comm DrivenSubstructure::GetComm() const
   return space_op.GetComm();
 }
 
+namespace
+{
+
+// EXPERIMENT (not for merging): the shift-and-invert of the environment held on Γ, by the
+// hierarchical condensation's kept factors at its frequency.
+class ExpEnvironmentSolve : public Solver<ComplexOperator>
+{
+public:
+  ExpEnvironmentSolve(SchurFactorization<std::complex<double>> &schur,
+                      const mfem::Array<int> &ess)
+    : schur(schur), ess(ess)
+  {
+  }
+  void SetOperator(const ComplexOperator &) override {}
+  // The operator is the identity on the essential DOFs, its rows and columns eliminated:
+  // the factors' solve on the environment's interior, and the essential entries kept.
+  void Mult(const ComplexVector &x, ComplexVector &y) const override
+  {
+    const double t0 = MPI_Wtime();
+    ComplexVector xi(x);
+    for (int i : ess)
+    {
+      xi.Real()[i] = 0.0;
+      xi.Imag()[i] = 0.0;
+    }
+    schur.SolveInternal({&xi}, {&y});
+    const double *xr = x.Real().HostRead(), *xm = x.Imag().HostRead();
+    double *yr = y.Real().HostReadWrite(), *ym = y.Imag().HostReadWrite();
+    for (int i : ess)
+    {
+      yr[i] = xr[i];
+      ym[i] = xm[i];
+    }
+    seconds += MPI_Wtime() - t0;
+    solves++;
+  }
+  mutable long solves = 0;
+  mutable double seconds = 0.0;
+
+private:
+  SchurFactorization<std::complex<double>> &schur;
+  const mfem::Array<int> &ess;
+};
+
+}  // namespace
+
+void DrivenSubstructure::ExpEnvironmentModes(double omega)
+{
+  // EXPERIMENT (not for merging): the eigenmodes of the environment held on Γ nearest
+  // λ = iω, by shift-and-invert with the factors of this condensation (FGMRES with them,
+  // exact, in one iteration), every true DOF but the environment's interior essential.
+#if defined(PALACE_WITH_SLEPC)
+  using namespace std::complex_literals;
+  MFEM_VERIFY(env.schur,
+              "EXPERIMENT: the environment's eigenmodes need its complex factors!");
+  MPI_Comm comm = space_op.GetComm();
+  const auto &e = exp_eigen;
+  const double t0 = MPI_Wtime();
+  auto K = space_op.GetStiffnessMatrix<ComplexOperator>(Operator::DIAG_ONE);
+  auto C = space_op.GetDampingMatrix<ComplexOperator>(Operator::DIAG_ZERO);
+  auto M = space_op.GetMassMatrix<ComplexOperator>(Operator::DIAG_ZERO);
+  const int nt = space_op.GetNDSpace().GetTrueVSize();
+  mfem::Array<int> ess;
+  for (int i = 0; i < nt; i++)
+  {
+    if (!iface.env_int[i])
+    {
+      ess.Append(i);
+    }
+  }
+  auto essential = [&ess](ComplexOperator *op, Operator::DiagonalPolicy policy)
+  {
+    if (op)
+    {
+      auto *par = dynamic_cast<ComplexParOperator *>(op);
+      MFEM_VERIFY(par, "EXPERIMENT: not a parallel operator!");
+      par->SetEssentialTrueDofs(ess, policy);
+    }
+  };
+  essential(K.get(), Operator::DIAG_ONE);
+  essential(C.get(), Operator::DIAG_ZERO);
+  essential(M.get(), Operator::DIAG_ZERO);
+  std::unique_ptr<slepc::SlepcEigenvalueSolver> eigen;
+  if (e.pep_linear)
+  {
+    eigen = std::make_unique<slepc::SlepcPEPLinearSolver>(comm, e.verbose);
+    eigen->SetType(slepc::SlepcEigenvalueSolver::Type::KRYLOVSCHUR);
+  }
+  else
+  {
+    eigen = std::make_unique<slepc::SlepcPEPSolver>(comm, e.verbose);
+    eigen->SetType(slepc::SlepcEigenvalueSolver::Type::TOAR);
+  }
+  eigen->SetProblemType(slepc::SlepcEigenvalueSolver::ProblemType::GEN_NON_HERMITIAN);
+  eigen->SetOperators(*K, *C, *M, EigenvalueSolver::ScaleType::NORM_2);
+  const int max_size = (e.max_size > 0) ? e.max_size : std::max(2 * e.n, e.n + 15);
+  eigen->SetNumModes(e.n, max_size);
+  eigen->SetTol(e.tol);
+  eigen->SetMaxIter(e.max_it);
+  if (e.min_q > 0.5)
+  {
+    eigen->SetMinQualityFactor(e.min_q);
+  }
+  eigen->SetShiftInvert(1i * omega);
+  eigen->SetWhichEigenpairs(EigenvalueSolver::WhichType::TARGET_IMAGINARY);
+  auto A = space_op.GetSystemMatrix(1.0 + 0.0i, 1i * omega, -omega * omega + 0.0i, K.get(),
+                                    C.get(), M.get());
+  essential(A.get(), Operator::DIAG_ONE);
+  config::LinearSolverData linear;
+  linear.krylov_solver = KrylovSolver::FGMRES;
+  linear.tol = 1.0e-10;
+  linear.max_it = 20;
+  linear.max_size = 20;
+  auto pc = std::make_unique<ExpEnvironmentSolve>(*env.schur, ess);
+  const auto *solve = pc.get();
+  {
+    // EXPERIMENT: the factors' solve against the operator, on a random
+    // vector of the environment's interior.
+    ComplexVector b(nt), y(nt), r(nt);
+    linalg::SetRandom(comm, b, 3);
+    for (int i : ess)
+    {
+      b.Real()[i] = 0.0;
+      b.Imag()[i] = 0.0;
+    }
+    pc->Mult(b, y);
+    A->Mult(y, r);
+    r -= b;
+    Mpi::Print(comm, " EXPERIMENT, the factors' solve: |A x - b| / |b| = {:.2e}\n",
+               linalg::Norml2(comm, r) / linalg::Norml2(comm, b));
+  }
+  ComplexKspSolver ksp(linear, e.verbose, comm, std::move(pc));
+  ksp.SetOperators(*A, *A);
+  eigen->SetLinearSolver(ksp);
+  const double t1 = MPI_Wtime();
+  const int num_conv = eigen->Solve();
+  const double t2 = MPI_Wtime();
+  Mpi::Print(
+      comm,
+      " EXPERIMENT, the environment's eigenmodes held on Γ at {:.6f} GHz: {:d} "
+      "converged of {:d} (subspace {:d}, tolerance {:.1e}) in {:.1f} s ({:.1f} s to set "
+      "up): {:d} solves with the kept factors, {:.1f} s ({:.2f} s each), {:d} FGMRES "
+      "iterations\n",
+      omega * e.ghz, num_conv, e.n, max_size, e.tol, t2 - t1, t1 - t0, solve->solves,
+      solve->seconds, solve->seconds / std::max(solve->solves, 1L),
+      ksp.NumTotalMultIterations());
+  for (int i = 0; i < num_conv; i++)
+  {
+    const std::complex<double> w = -1i * eigen->GetEigenvalue(i);
+    Mpi::Print(comm, "  EXPERIMENT mode {:d}: f = {:+.9e} {:+.3e}i GHz, Q = {:.3e}\n", i,
+               w.real() * e.ghz, w.imag() * e.ghz,
+               std::abs(w.real()) / std::max(2.0 * std::abs(w.imag()), 1.0e-300));
+  }
+#else
+  MFEM_ABORT("EXPERIMENT: the environment's eigenmodes need SLEPc!");
+#endif
+}
+
 void DrivenSubstructure::Condense(double omega, int ny, const VectorFunction &vector)
 {
   MFEM_VERIFY(!online, "An online substructure has no environment to condense!");
@@ -944,6 +1117,11 @@ void DrivenSubstructure::Condense(double omega, int ny, const VectorFunction &ve
     blocks = env.schur->ReleaseSchurBlocks(*schur_grid);
   }
   S = ShareFromGrid(*schur_grid, blocks, nG);
+  if (exp_modes && exp_done < 2)
+  {
+    ExpEnvironmentModes(omega);
+    exp_done++;
+  }
   const auto cols = schur_grid->GatherColumnsToRoot(blocks, nG, ny);
   if (Mpi::Root(space_op.GetComm()))
   {

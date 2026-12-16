@@ -378,7 +378,22 @@ public:
   // from the elements of both sides, and from the offline run. Collective.
   bool OnInterface(const ComplexVector &b) const;
 
+  // EXPERIMENT (not for merging): the settings of the eigenmodes of the environment held
+  // on Γ, solved after its first two condensations with "CompressionTol" 1.375e-9.
+  struct ExpEigen
+  {
+    int n = 0, max_it = -1, max_size = -1, verbose = 0;
+    double tol = 1.0e-6, min_q = 0.0, ghz = 1.0;
+    bool pep_linear = true;
+  };
+  void SetExpEigen(const ExpEigen &e) { exp_eigen = e; }
+
 private:
+  bool exp_modes = false;
+  int exp_done = 0;
+  ExpEigen exp_eigen;
+  void ExpEnvironmentModes(double omega);
+
   SpaceOperator &space_op;
   LinearSolver solver;
   SymbolicFactorization ordering;
