@@ -5,6 +5,7 @@
 #define PALACE_MODELS_ENVIRONMENT_MODES_HPP
 
 #include <complex>
+#include <functional>
 #include <vector>
 #include "linalg/vector.hpp"
 
@@ -71,15 +72,25 @@ public:
     double seconds = 0.0, factor_seconds = 0.0;
   };
 
+  // Vector k on the true DOFs, computed when taken.
+  using VectorFunction = std::function<void(int, ComplexVector &)>;
+
+  // Whether the problem is quadratic on the environment's interior: no frequency-dependent
+  // terms A2(ω) of wave ports or second-order absorbing boundaries there, which A2(ω)
+  // applied to a vector on it shows. Collective.
+  static bool Quadratic(SpaceOperator &space_op, const SubstructureInterface &iface,
+                        double omega);
+
   // The modes above omega (by the eigensolver's region from iω upward), with schur the
   // factorization of the environment's system at omega, whose SolveInternal takes and
   // gives vectors on the true DOFs (the rows of its system those of the environment's
-  // interior of iface), and their pairings with vectors on the true DOFs. Collective.
+  // interior of iface), and their pairings with num_vectors vectors on the true DOFs, one
+  // at a time. Collective.
   static std::vector<Mode> Solve(SpaceOperator &space_op,
                                  const SubstructureInterface &iface,
                                  SchurFactorization<std::complex<double>> &schur,
                                  double omega, const Options &opts,
-                                 const std::vector<const ComplexVector *> &vectors = {},
+                                 const VectorFunction &vector = {}, int num_vectors = 0,
                                  Statistics *stats = nullptr);
 };
 

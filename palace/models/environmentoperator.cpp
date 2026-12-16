@@ -18,6 +18,8 @@
 namespace palace
 {
 
+using namespace std::complex_literals;
+
 EnvironmentOperator::EnvironmentOperator(const IoData &iodata, SpaceOperator &space_op,
                                          int grid_procs)
   : EnvironmentOperator(iodata, space_op, nullptr, {}, grid_procs)
@@ -152,6 +154,13 @@ EnvironmentOperator::EnvironmentOperator(const IoData &iodata, SpaceOperator &sp
     {
       saved_to_current[a].emplace_back(g, coef);
     }
+  }
+  // The couplings of the modes on the current interface: dual vectors, as g and h.
+  for (std::size_t m = 0; m < model.modal.Size(); m++)
+  {
+    modal_u.push_back({gamma_map.DualRows(model.modal.uK[m], 1),
+                       gamma_map.DualRows(model.modal.uC[m], 1),
+                       gamma_map.DualRows(model.modal.uM[m], 1)});
   }
   if (region_mesh)
   {
@@ -421,7 +430,75 @@ EnvironmentOperator::DistributeVectors(const std::complex<double> *tail) const
 
 std::vector<std::complex<double>> EnvironmentOperator::Coefficients(double omega) const
 {
-  return BarycentricInterpolant::Coefficients(model.omega, model.weights, omega);
+  auto a = BarycentricInterpolant::Coefficients(model.omega, model.weights, omega);
+  // The modal terms: u_m(ω) u_m(ω)ᵀ f_m(ω) = Σ_pq s_p s_q f_m u_p u_qᵀ and the sources'
+  // iω src f_m u_m(ω) = Σ_p iω s_p f_m src u_p, for s = (1, iω, -ω²) and f_m the pole's
+  // coefficient (the sources' src in their pairings).
+  const std::array<std::complex<double>, 3> s = {1.0, 1i * omega, -omega * omega};
+  for (std::size_t m = 0; m < modal_u.size(); m++)
+  {
+    const std::complex<double> f = model.modal.Pole(m, omega);
+    for (int t = 0; t < 6; t++)
+    {
+      const auto [p, q] = ModalPair(t);
+      a.push_back(f * s[p] * s[q]);
+    }
+    for (int p = 0; p < 3; p++)
+    {
+      a.push_back(f * 1i * omega * s[p]);
+    }
+  }
+  return a;
+}
+
+std::array<int, 2> EnvironmentOperator::ModalPair(int t)
+{
+  static constexpr std::array<std::array<int, 2>, 6> pairs = {
+      {{0, 0}, {1, 1}, {2, 2}, {0, 1}, {0, 2}, {1, 2}}};
+  return pairs[t];
+}
+
+void EnvironmentOperator::AddModalRows(
+    double omega, const std::function<std::complex<double>(std::size_t)> &coef,
+    std::vector<std::complex<double>> &rows) const
+{
+  const std::complex<double> iw = 1i * omega;
+  for (std::size_t m = 0; m < modal_u.size(); m++)
+  {
+    const std::complex<double> c = coef(m);
+    const auto &[uK, uC, uM] = modal_u[m];
+    for (std::size_t a = 0; a < rows.size(); a++)
+    {
+      const std::size_t i = iface.offset + a;
+      rows[a] += c * (uK[i] + iw * uC[i] - omega * omega * uM[i]);
+    }
+  }
+}
+
+template <typename T>
+std::vector<std::complex<double>>
+EnvironmentOperator::ModalProduct(std::size_t k, const std::vector<T> &x) const
+{
+  const std::size_t m = (k - records.size()) / kModalTerms,
+                    t = (k - records.size()) % kModalTerms;
+  std::vector<std::complex<double>> y(nG, 0.0);
+  if (t >= 6)
+  {
+    return y;
+  }
+  const auto [p, q] = ModalPair(static_cast<int>(t));
+  const auto &up = modal_u[m][p], &uq = modal_u[m][q];
+  std::complex<double> dp = 0.0, dq = 0.0;
+  for (int i = 0; i < nG; i++)
+  {
+    dp += up[i] * x[i];
+    dq += uq[i] * x[i];
+  }
+  for (int i = 0; i < nG; i++)
+  {
+    y[i] = up[i] * dq + ((p != q) ? uq[i] * dp : 0.0);
+  }
+  return y;
 }
 
 namespace
@@ -461,11 +538,17 @@ void EnvironmentOperator::Prepare(double omega)
   else
   {
     const auto a = Coefficients(omega);
-    cur.S = ToGrid(Combine(a, records, [](const Rows &r) -> const auto & { return r.S; }));
+    auto S = Combine(a, records, [](const Rows &r) -> const auto & { return r.S; });
+    model.AddModalPart(omega, 1.0, S, comm);
+    cur.S = ToGrid(S);
     cur.g.resize(ne);
     for (int e = 0; e < ne; e++)
     {
       cur.g[e] = Combine(a, records, [e](const Rows &r) -> const auto & { return r.g[e]; });
+      AddModalRows(
+          omega, [&, e](std::size_t m)
+          { return model.modal.Pole(m, omega) * 1i * omega * model.modal.src[m * ne + e]; },
+          cur.g[e]);
     }
   }
   omega_cur = omega;
@@ -490,6 +573,22 @@ void EnvironmentOperator::PrepareFunctionals(double omega)
   for (int j = 0; j < np; j++)
   {
     cur.h[j] = Combine(a, records, [j](const Rows &r) -> const auto & { return r.h[j]; });
+    AddModalRows(
+        omega, [&, j](std::size_t m)
+        { return model.modal.Pole(m, omega) * model.modal.port[m * np + j]; }, cur.h[j]);
+  }
+  // The pairings' modal part, Σ_m (φᵀ d_j)(φᵀ b_e) / ((iω - λ_m) n_m).
+  for (std::size_t m = 0; m < modal_u.size(); m++)
+  {
+    const std::complex<double> f = model.modal.Pole(m, omega);
+    for (int e = 0; e < ne; e++)
+    {
+      for (int j = 0; j < np; j++)
+      {
+        cur.c[static_cast<std::size_t>(e) * np + j] -=
+            f * 1i * omega * model.modal.src[m * ne + e] * model.modal.port[m * np + j];
+      }
+    }
   }
   omega_fun = omega;
 }
@@ -612,6 +711,11 @@ void EnvironmentOperator::AddMult(double omega, const ComplexVector &x, ComplexV
 void EnvironmentOperator::RecordAddMult(std::size_t k, const ComplexVector &x,
                                         ComplexVector &y) const
 {
+  if (k >= records.size())
+  {
+    AddInterfaceValues(ModalProduct(k, AllInterfaceValues(x)), y);
+    return;
+  }
   AddInterfaceValues(ShareProduct(records[k].S, AllInterfaceValues(x),
                                   [](std::complex<double> s) { return s; }),
                      y);
@@ -661,9 +765,19 @@ bool EnvironmentOperator::AddExcitation(int excitation_idx, double omega,
 void EnvironmentOperator::RecordAddMultPart(std::size_t k, bool imag, const Vector &x,
                                             Vector &y) const
 {
-  const auto yG =
-      ShareProduct(records[k].S, AllInterfaceValues(x),
-                   [imag](std::complex<double> s) { return imag ? s.imag() : s.real(); });
+  std::vector<double> yG;
+  if (k >= records.size())
+  {
+    for (const auto &v : ModalProduct(k, AllInterfaceValues(x)))
+    {
+      yG.push_back(imag ? v.imag() : v.real());
+    }
+  }
+  else
+  {
+    yG = ShareProduct(records[k].S, AllInterfaceValues(x), [imag](std::complex<double> s)
+                      { return imag ? s.imag() : s.real(); });
+  }
   const int off = iface.offset;
   double *py = y.HostReadWrite();
   for (std::size_t a = 0; a < gamma_local.size(); a++)
@@ -681,13 +795,26 @@ EnvironmentOperator::RecordExcitationPairings(int excitation_idx, const Vector &
     return {};
   }
   const double *pv = v.HostRead();
-  std::vector<std::complex<double>> p(records.size(), 0.0);
+  std::vector<std::complex<double>> p(NumRecords(), 0.0);
   for (std::size_t k = 0; k < records.size(); k++)
   {
     const auto &g = records[k].g[it->second];
     for (std::size_t a = 0; a < gamma_local.size(); a++)
     {
       p[k] += pv[gamma_local[a]] * g[a];
+    }
+  }
+  // The modal terms of the sources, src u_p of each mode (none for the products).
+  for (std::size_t m = 0; m < modal_u.size(); m++)
+  {
+    const std::complex<double> src = model.modal.src[m * ne + it->second];
+    for (int q = 0; q < 3; q++)
+    {
+      auto &pk = p[records.size() + kModalTerms * m + 6 + q];
+      for (std::size_t a = 0; a < gamma_local.size(); a++)
+      {
+        pk += pv[gamma_local[a]] * modal_u[m][q][iface.offset + a] * src;
+      }
     }
   }
   Mpi::GlobalSum(static_cast<int>(p.size()), p.data(), comm);

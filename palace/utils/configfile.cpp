@@ -2223,6 +2223,7 @@ SubstructuringData::SubstructuringData(const json &substructuring)
   adaptive_max_samples = substructuring.value("AdaptiveMaxSamples", adaptive_max_samples);
   MFEM_VERIFY(adaptive_max_samples > 0,
               "config[\"Substructuring\"][\"AdaptiveMaxSamples\"] must be positive!");
+  environment_modes = substructuring.value("EnvironmentModes", environment_modes);
 }
 
 SolverData::SolverData(const json &solver)

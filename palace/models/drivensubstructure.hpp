@@ -151,6 +151,9 @@ std::string LimitedRegions(const std::vector<double> &limited, double unit);
 struct DrivenSubstructureModel
 {
   static constexpr int kVersion = 14;  // of the model (a new header record leaves it)
+  // Of a model with a modal part, whose records are remainders, which a version that does
+  // not know it would take for the whole condensation.
+  static constexpr int kModalVersion = 15;
   static constexpr int kSourceFp = 7;  // see DrivenSubstructure::SourceFingerprint
   // Relative tolerance of the comparisons of the environment with that of a saved model:
   // its fingerprint and element moments are sums over elements, which the partition changes
@@ -182,13 +185,24 @@ struct DrivenSubstructureModel
   // which makes them remainders: S_E(ω) = R_S(ω) - Σ_m u_m(ω) u_m(ω)ᵀ / ((iω - λ_m) n_m),
   // and likewise g, h and c, with the pairings of the modes with the parts b¹ of the
   // sources of the excitations (b(ω) = iω b¹, of lumped ports) and with the port
-  // functionals. The couplings are the rows of Γ of this process (see
-  // EnvironmentModes::Mode); src (modes x excitations) and port (modes x ports), row-major,
-  // are on every process.
+  // functionals. On every process: the couplings u = uK + iω uC - ω² uM on all of Γ, in
+  // interface order (see EnvironmentModes::Mode), and src (modes x excitations) and port
+  // (modes x ports), row-major.
   struct ModalPart
   {
     std::vector<std::complex<double>> lambda, norm, src, port;
     std::vector<std::vector<std::complex<double>>> uK, uC, uM;
+
+    std::size_t Size() const { return lambda.size(); }
+    // Mode m's coupling u_m(ω) on Γ.
+    std::vector<std::complex<double>> Coupling(std::size_t m, double omega) const;
+    // The coefficient -1 / ((iω - λ_m) n_m) of mode m's pole at ω.
+    std::complex<double> Pole(std::size_t m, double omega) const;
+    // Add a mode, from the rows of Γ of its couplings on each process (gathered on all of
+    // them), and its pairings with the sources at the frequency omega of its eigensolve
+    // (iω b¹, the first num_sources) and with the port functionals. Collective.
+    void Add(const EnvironmentModes::Mode &mode, double omega, int num_sources,
+             const SubstructureInterface &iface, MPI_Comm comm);
   };
   ModalPart modal;
 
@@ -207,9 +221,10 @@ struct DrivenSubstructureModel
   std::array<std::size_t, 4> PartSizes() const;
 
   // r += sign times the modal part at omega (see ModalPart) of a record r of this process,
-  // the model's interface being iface. Collective.
-  void AddModalPart(double omega, double sign, const SubstructureInterface &iface,
-                    Record &r, MPI_Comm comm) const;
+  // or of the same as the vector x of this process (see Flatten). Collective.
+  void AddModalPart(double omega, double sign, Record &r, MPI_Comm comm) const;
+  void AddModalPart(double omega, double sign, std::vector<std::complex<double>> &x,
+                    MPI_Comm comm) const;
 
   // The records of the model in its file (see substructuring::ModelFile), written and read
   // by the calling process (AppendRecord and ReadHeader are collective): the interface
@@ -218,6 +233,9 @@ struct DrivenSubstructureModel
   // (superseding the previous ones), and the records of the frequencies, which rank 0
   // writes, S from the shares of the processes in chunks.
   void WriteHeader(const std::string &path, bool create = true) const;
+  // The record of the modal part, appended once it is known (the header's version then
+  // marks the records as remainders).
+  void WriteModes(const std::string &path) const;
   void AppendRecord(const std::string &path, const Record &r, MPI_Comm comm) const;
   void ReadHeader(const std::string &path, MPI_Comm comm);
   // Number of complete records of frequencies in the file.
@@ -345,10 +363,10 @@ public:
 
   // The modes of the environment held on Γ above omega (see EnvironmentModes), by its
   // factorization at omega, that of its last condensation, kept with expand, paired with
-  // vectors on the true DOFs. Offline only. Collective.
+  // num_vectors vectors on the true DOFs. Offline only. Collective.
   std::vector<EnvironmentModes::Mode>
   Modes(double omega, const EnvironmentModes::Options &opts,
-        const std::vector<const ComplexVector *> &vectors = {},
+        const EnvironmentModes::VectorFunction &vector = {}, int num_vectors = 0,
         EnvironmentModes::Statistics *stats = nullptr);
 
   // S_E(ω) of the last condensation (complex symmetric, in interface order), by the share
