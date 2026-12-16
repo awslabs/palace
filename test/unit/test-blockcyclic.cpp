@@ -318,6 +318,119 @@ TEMPLATE_TEST_CASE("Dense LDL^T factorizations solve symmetric indefinite system
   CHECK(std::sqrt(res[0]) / (std::sqrt(res[2] * res[3]) + std::sqrt(res[1])) < 1.0e-13);
 }
 
+TEMPLATE_TEST_CASE("Fronts solve with the factors that their elimination keeps",
+                   "[blockcyclic][Serial][Parallel]", double, cplx)
+{
+  // A symmetric front [V, B], diagonally dominant, or with 2 x 2 blocks [1e-3, 1; 1, 1e-3]
+  // on V's diagonal (which need 2 x 2 pivots), eliminated with its factors kept: the
+  // forward elimination of right-hand sides leaves their condensation onto B, b_B - A_BV
+  // A_VV^-1 b_V, and the back substitution from a solution x_B on B the solution on V,
+  // A_VV^-1 (b_V - A_VB x_B), against Eigen's.
+  using T = TestType;
+  using Matrix = Eigen::Matrix<T, Eigen::Dynamic, Eigen::Dynamic>;
+  MPI_Comm comm = Mpi::World();
+  const int nranks = Mpi::Size(comm);
+  const int nv = GENERATE(1, 37, 100), nb = GENERATE(0, 5, 60);
+  const int nproc = GENERATE_COPY(Catch::Generators::range(1, nranks + 1));
+  const bool pivoting = GENERATE(false, true);
+  const int n = nv + nb, nrhs = 3;
+  BlockCyclicGrid grid(comm, n, nproc, 16);
+  Matrix A(n, n);
+  for (int j = 0; j < n; j++)
+  {
+    for (int i = j; i < n; i++)
+    {
+      T v = Entry<T>(0.05 * Value(i, j));
+      if (pivoting)
+      {
+        v += (i < nv && i == j + 1 && j % 2 == 0) ? 1.0 : 0.0;
+        v += (i == j) ? ((i % 2 == 0 && i + 1 == nv) || i >= nv ? 1.0 : 1.0e-3) : 0.0;
+      }
+      else
+      {
+        v += (i == j) ? double(n) : 0.0;
+      }
+      A(i, j) = A(j, i) = v;
+    }
+  }
+  std::vector<T> full;
+  if (Mpi::Root(comm))
+  {
+    full.assign(A.data(), A.data() + static_cast<std::size_t>(n) * n);
+  }
+  auto F = grid.ScatterFromRoot(full);
+  LdltFactors<T> kept;
+  EliminateFront(grid, F, nv, nb, nullptr, &kept);
+
+  // The right-hand sides on the grid's first process column, and back on every process.
+  Matrix b(n, nrhs);
+  for (int k = 0; k < nrhs; k++)
+  {
+    for (int i = 0; i < n; i++)
+    {
+      b(i, k) = Entry<T>(Value(i + 7, k - 3));
+    }
+  }
+  const bool first_col = grid.InGrid() && grid.MyCol() == 0;
+  const int mloc = grid.LocalRows(), lld = grid.LeadingDim();
+  std::vector<T> B(first_col ? static_cast<std::size_t>(lld) * nrhs : 1, T(0.0));
+  for (int k = 0; first_col && k < nrhs; k++)
+  {
+    for (int il = 0; il < mloc; il++)
+    {
+      B[il + static_cast<std::size_t>(lld) * k] = b(grid.GlobalRow(il), k);
+    }
+  }
+  auto gather = [&]()
+  {
+    Matrix x = Matrix::Zero(n, nrhs);
+    for (int k = 0; first_col && k < nrhs; k++)
+    {
+      for (int il = 0; il < mloc; il++)
+      {
+        x(grid.GlobalRow(il), k) = B[il + static_cast<std::size_t>(lld) * k];
+      }
+    }
+    Mpi::GlobalSum(static_cast<int>(x.size()), x.data(), comm);
+    return x;
+  };
+  auto rel = [](const Matrix &x, const Matrix &y)
+  { return (x - y).norm() / std::max(y.norm(), 1.0e-300); };
+  const auto lu = A.topLeftCorner(nv, nv).partialPivLu();
+  CAPTURE(nv, nb, nproc, pivoting);
+
+  FrontForward(grid, F, nv, nb, kept, B, nrhs);
+  if (nb > 0)
+  {
+    const Matrix c =
+        b.bottomRows(nb) - A.bottomLeftCorner(nb, nv) * lu.solve(b.topRows(nv));
+    CHECK(rel(gather().bottomRows(nb), c) < 1.0e-12);
+  }
+
+  Matrix xb(nb, nrhs);
+  for (int k = 0; k < nrhs; k++)
+  {
+    for (int i = 0; i < nb; i++)
+    {
+      xb(i, k) = Entry<T>(Value(i - 5, k + 11));
+    }
+  }
+  for (int k = 0; first_col && k < nrhs; k++)
+  {
+    for (int il = 0; il < mloc; il++)
+    {
+      const int g = grid.GlobalRow(il);
+      if (g >= nv)
+      {
+        B[il + static_cast<std::size_t>(lld) * k] = xb(g - nv, k);
+      }
+    }
+  }
+  FrontBackward(grid, F, nv, nb, kept, B, nrhs);
+  const Matrix xv = lu.solve(b.topRows(nv) - A.topRightCorner(nv, nb) * xb);
+  CHECK(rel(gather().topRows(nv), xv) < 1.0e-12);
+}
+
 TEMPLATE_TEST_CASE(
     "Tiles compress within their threshold, to the ranks of their singular values",
     "[blockcyclic][Serial]", double, cplx)

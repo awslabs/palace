@@ -41,8 +41,13 @@ namespace palace
 // grid's), with PBLAS's products; that leaves its Schur complement on its boundary, on the
 // lower triangle, which alone the elimination references. The root's boundary is the Schur
 // variables, so that its front leaves the Schur complement. With the factors discarded, it
-// does no solves. Each factorization prints the time of the leaves, of each level of fronts
-// and of the exchanges between them.
+// does no solves. With them kept, the leaves keep MUMPS's factors and each front its
+// eliminated columns, with their interchanges and D, dense (whatever the compression), for
+// the solves of SchurFactorization through the tree: the forward elimination of the
+// right-hand sides from the leaves to the root, whose boundary leaves their condensation,
+// and the back substitution from the root to the leaves (see Forward and Backward). Each
+// factorization prints the time of the leaves, of each level of fronts and of the exchanges
+// between them.
 //
 template <typename T>
 class HierarchicalSchurSolverT : public SchurFactorization<T>
@@ -58,12 +63,15 @@ public:
   // block: the block size of the grids of the dense Schur complements and fronts.
   // With compression_tol, the leaves are factored by MUMPS's BLR within a hundredth of it,
   // and the fronts eliminated in block low-rank form within it (see EliminateFrontBlr), the
-  // last border rows bordering the system, their tiles dense.
+  // last border rows bordering the system, their tiles dense. With keep, the factors are
+  // kept for solves, of vectors whose local index of each local row is vector_rows (by
+  // default the row's own; -1 for a row outside the vectors, as an extra unknown).
   // Collective; the first factorization prints its memory.
   HierarchicalSchurSolverT(MPI_Comm comm, HYPRE_BigInt n_glob, int n_loc, Coo &&A,
                            const std::vector<HYPRE_BigInt> &schur_vars,
                            const NestedDissectionOrder &tree, int block = 64,
-                           double compression_tol = 0.0, int border = 0);
+                           double compression_tol = 0.0, int border = 0, bool keep = false,
+                           std::vector<int> vector_rows = {});
 
   ~HierarchicalSchurSolverT() override;
 
@@ -81,7 +89,8 @@ public:
   // Onto any grid of the Schur complement's size on the communicator.
   std::vector<T> ReleaseSchurBlocks(const BlockCyclicGrid &grid) override;
 
-  // The factors are discarded: these abort.
+  // The solves with the factors kept (see Forward and Backward); with them discarded, these
+  // abort.
   void SolveInternal(const std::vector<const VecType *> &X,
                      const std::vector<VecType *> &Y) override;
   void Condense(const std::vector<const VecType *> &X, std::vector<T> &g) override;
@@ -162,6 +171,15 @@ private:
     std::unique_ptr<BlockCyclicGrid> grid;
     std::vector<T> front;
     std::vector<int> up;
+    // With the factors kept: those of the separator's elimination; the separator's rows
+    // (global); the right-hand sides of a solve, on the grid's first process column; and to
+    // whom its rows' solution goes in the back substitution, the boundaries of its children
+    // and its leaves: (its local row, the process, its front's level or kLeafSlot for its
+    // leaf, and the row there).
+    LdltFactors<T> kept;
+    std::vector<HYPRE_BigInt> V;
+    std::vector<T> rhs;
+    std::vector<std::array<int, 4>> down;
   };
 
   // Factor the leaf (anew unless first, on its new processes if it is rebalanced), then add
@@ -214,6 +232,49 @@ private:
   std::vector<std::vector<int>> leaf_ranks;
   std::vector<long long> leaf_rows;
   int home_leaf = 0, work_leaf = 0, home_first = 0;
+
+  // With the factors kept: the index in the vectors of each local row; the Schur variables
+  // in the order of their rows, with their positions; where the right-hand side of each
+  // local row goes in a solve (the process, its front's level or kLeafSlot for its leaf,
+  // and the local row there); the leaf this process factors, its local rows, the first
+  // position in its interior of those of this process, and the process and local row that
+  // own each of its interior rows; whether these plans hold (until the leaves move); and
+  // the batch of a pending Reduce.
+  bool keep = false;
+  std::vector<int> vec_rows;
+  std::vector<std::pair<HYPRE_BigInt, int>> schur_sorted;
+  struct Dest
+  {
+    int rank, slot, row;
+  };
+  std::vector<Dest> dest;
+  int leaf_nl = 0;
+  long long leaf_start = 0;
+  std::vector<std::array<int, 2>> leaf_home;
+  bool plans_valid = false;
+  int reduced = 0;
+
+  // The plans of the solves (see dest, leaf_home and Front::down). Collective.
+  void MakeSolvePlans();
+
+  // The forward elimination of a batch of right-hand sides through the tree: from the
+  // leaves, condensed by MUMPS (to be expanded, or not), up the fronts, each eliminating
+  // its separator and sending its boundary's condensation to its parent's. Returns the
+  // root's, onto the Schur variables, on rank 0 (n_schur x |X|), and keeps each front's
+  // right-hand sides for the back substitution. Collective.
+  std::vector<T> Forward(const std::vector<const VecType *> &X, bool expand);
+
+  // The back substitution of the batch of the last Forward, from the Schur part of its
+  // solution (u on rank 0, n_schur x |Y|, or 0 if null) down the fronts to the leaves'
+  // expansions: the solution in Y, u_S on the Schur variables, 0 off the rows of A.
+  // Collective.
+  void Backward(const std::vector<T> *u, const std::vector<VecType *> &Y);
+
+  // The level in fronts of a depth of the tree.
+  int Level(int depth) const
+  {
+    return static_cast<int>(fronts.size()) - 1 - (depth - fronts.back().depth);
+  }
 
   // The time of the leaves' analyses and first factorizations, on all the processes, and of
   // this process's leaf.

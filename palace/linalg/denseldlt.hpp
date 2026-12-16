@@ -53,6 +53,21 @@ template <typename T>
 double EliminateFront(const BlockCyclicGrid &grid, std::vector<T> &F, int nv, int nb,
                       FrontSeconds *seconds = nullptr, LdltFactors<T> *kept = nullptr);
 
+// The solves of a front's systems with the factors that its elimination kept
+// (EliminateFront with kept, F holding at least the first nv columns), for right-hand sides
+// B of [V, B]: nv + nb rows by nrhs, on the grid's first process column (its local rows by
+// the grid's leading dimension, the nrhs columns one block column), a buffer of at least
+// one entry elsewhere. The forward elimination leaves z = L^-1 P^T B_V in their first nv
+// rows and B_B - L21 z, their condensation onto B, in their last nb; the back substitution,
+// from that z and the solution x_B on B in their last nb rows, leaves the solution on V, P
+// L^-T (D^-1 z - L21^T x_B), in their first nv. Collective on the grid's communicator.
+template <typename T>
+void FrontForward(const BlockCyclicGrid &grid, const std::vector<T> &F, int nv, int nb,
+                  const LdltFactors<T> &kept, std::vector<T> &B, int nrhs);
+template <typename T>
+void FrontBackward(const BlockCyclicGrid &grid, const std::vector<T> &F, int nv, int nb,
+                   const LdltFactors<T> &kept, std::vector<T> &B, int nrhs);
+
 // The multiply-adds of the elimination of a front of a separator of nv rows and a boundary
 // of nb (see EliminateFront): for each panel of the separator, the factorization of each of
 // its blocks, the solve of the rows below with it and the update of the panel's columns

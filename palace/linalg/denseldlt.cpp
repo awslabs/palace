@@ -58,6 +58,15 @@ extern "C"
                const int *, const std::complex<double> *, const std::complex<double> *,
                const int *, const int *, const int *, std::complex<double> *, const int *,
                const int *, const int *);
+  void pdgemm_(const char *, const char *, const int *, const int *, const int *,
+               const double *, const double *, const int *, const int *, const int *,
+               const double *, const int *, const int *, const int *, const double *,
+               double *, const int *, const int *, const int *);
+  void pzgemm_(const char *, const char *, const int *, const int *, const int *,
+               const std::complex<double> *, const std::complex<double> *, const int *,
+               const int *, const int *, const std::complex<double> *, const int *,
+               const int *, const int *, const std::complex<double> *,
+               std::complex<double> *, const int *, const int *, const int *);
 #endif
 }
 
@@ -1489,6 +1498,232 @@ void DenseLdltFactorization<T>::Solve(std::vector<T> &b, int nb) const
     std::copy(all.begin(), all.end(), b.begin());
   }
 }
+
+namespace
+{
+
+// The interchanges of the rows of V of right-hand sides on a grid's first process column
+// (see FrontForward), within the blocks, so on each block's process row: P^T B in their
+// order, P X in reverse.
+template <typename T>
+void InterchangeRows(const BlockCyclicGrid &grid, const LdltFactors<T> &kept, int nv,
+                     std::vector<T> &B, int nrhs, bool reverse)
+{
+  const int mloc = grid.LocalRows(), lld = grid.LeadingDim();
+  auto swap_row = [&](int il)
+  {
+    const int g = grid.GlobalRow(il), s = (g < nv) ? kept.partner[g] : g;
+    if (s != g)
+    {
+      for (int k = 0; k < nrhs; k++)
+      {
+        std::swap(B[il + static_cast<std::size_t>(lld) * k],
+                  B[il + (s - g) + static_cast<std::size_t>(lld) * k]);
+      }
+    }
+  };
+  for (int m = 0; m < mloc; m++)
+  {
+    swap_row(reverse ? mloc - 1 - m : m);
+  }
+}
+
+// D^-1 on the rows of V of right-hand sides on a grid's first process column: its 1 x 1 and
+// 2 x 2 blocks, each within a block of the grid, so on its process row.
+template <typename T>
+void SolveD(const BlockCyclicGrid &grid, const LdltFactors<T> &kept, int nv,
+            std::vector<T> &B, int nrhs)
+{
+  const int mloc = grid.LocalRows(), lld = grid.LeadingDim();
+  for (int il = 0; il < mloc; il++)
+  {
+    const int g = grid.GlobalRow(il);
+    if (g >= nv)
+    {
+      break;
+    }
+    for (int k = 0; k < nrhs; k++)
+    {
+      T *x = B.data() + il + static_cast<std::size_t>(lld) * k;
+      if (kept.e[g] != T(0.0))
+      {
+        const T a = kept.d[g], c = kept.e[g], d = kept.d[g + 1], det = a * d - c * c,
+                x0 = x[0];
+        x[0] = (d * x0 - c * x[1]) / det;
+        x[1] = (a * x[1] - c * x0) / det;
+      }
+      else
+      {
+        x[0] /= kept.d[g];
+      }
+    }
+    il += (kept.e[g] != T(0.0)) ? 1 : 0;
+  }
+}
+
+// op(L11)^-1 B_V and B_out -= op(L21) B_in with a front's factors, the rows of [V, B]: by
+// PBLAS on the grid, or by BLAS on its process alone.
+template <typename T>
+class FrontSolves
+{
+public:
+  FrontSolves(const BlockCyclicGrid &grid, const std::vector<T> &F, int nv, int nb,
+              int nrhs)
+    : grid(grid), F(F), nv(nv), nb(nb), nrhs(nrhs)
+#if defined(PALACE_WITH_SCALAPACK)
+      ,
+      blacs(grid)
+#endif
+  {
+#if defined(PALACE_WITH_SCALAPACK)
+    if (grid.InGrid())
+    {
+      const int n = nv + nb, mb = grid.BlockSize(), izero = 0, ctxt = blacs.Context(),
+                lld = grid.LeadingDim();
+      int info = 0;
+      descinit_(da.data(), &n, &nv, &mb, &mb, &izero, &izero, &ctxt, &lld, &info);
+      descinit_(db.data(), &n, &nrhs, &mb, &nrhs, &izero, &izero, &ctxt, &lld, &info);
+    }
+#endif
+  }
+
+  // B_V = op(L11)^-1 B_V, op the identity ("N") or the transpose ("T").
+  void UnitLower(const char *trans, std::vector<T> &B) const
+  {
+    constexpr bool real = std::is_same_v<T, double>;
+    const T one(1.0);
+    if (!grid.InGrid())
+    {
+      return;
+    }
+#if defined(PALACE_WITH_SCALAPACK)
+    const int ione = 1;
+    if constexpr (real)
+    {
+      pdtrsm_("L", "L", trans, "U", &nv, &nrhs, &one, F.data(), &ione, &ione, da.data(),
+              B.data(), &ione, &ione, db.data());
+    }
+    else
+    {
+      pztrsm_("L", "L", trans, "U", &nv, &nrhs, &one, F.data(), &ione, &ione, da.data(),
+              B.data(), &ione, &ione, db.data());
+    }
+#else
+    const int n = nv + nb;
+    if constexpr (real)
+    {
+      dtrsm_("L", "L", trans, "U", &nv, &nrhs, &one, F.data(), &n, B.data(), &n);
+    }
+    else
+    {
+      ztrsm_("L", "L", trans, "U", &nv, &nrhs, &one, F.data(), &n, B.data(), &n);
+    }
+#endif
+  }
+
+  // Forward: B_B -= L21 B_V; backward: B_V -= L21^T B_B.
+  void Couple(bool forward, std::vector<T> &B) const
+  {
+    constexpr bool real = std::is_same_v<T, double>;
+    const T one(1.0), mone(-1.0);
+    if (!grid.InGrid() || nb == 0)
+    {
+      return;
+    }
+    const char *trans = forward ? "N" : "T";
+    const int m = forward ? nb : nv, k = forward ? nv : nb;
+#if defined(PALACE_WITH_SCALAPACK)
+    const int ione = 1, iv = nv + 1, in_row = forward ? ione : iv,
+              out_row = forward ? iv : ione;
+    if constexpr (real)
+    {
+      pdgemm_(trans, "N", &m, &nrhs, &k, &mone, F.data(), &iv, &ione, da.data(), B.data(),
+              &in_row, &ione, db.data(), &one, B.data(), &out_row, &ione, db.data());
+    }
+    else
+    {
+      pzgemm_(trans, "N", &m, &nrhs, &k, &mone, F.data(), &iv, &ione, da.data(), B.data(),
+              &in_row, &ione, db.data(), &one, B.data(), &out_row, &ione, db.data());
+    }
+#else
+    const int n = nv + nb;
+    const T *l21 = F.data() + nv;
+    T *in = B.data() + (forward ? 0 : nv), *out = B.data() + (forward ? nv : 0);
+    if constexpr (real)
+    {
+      dgemm_(trans, "N", &m, &nrhs, &k, &mone, l21, &n, in, &n, &one, out, &n);
+    }
+    else
+    {
+      zgemm_(trans, "N", &m, &nrhs, &k, &mone, l21, &n, in, &n, &one, out, &n);
+    }
+#endif
+  }
+
+private:
+  const BlockCyclicGrid &grid;
+  const std::vector<T> &F;
+  const int nv, nb, nrhs;
+#if defined(PALACE_WITH_SCALAPACK)
+  BlacsContext blacs;
+  std::array<int, 9> da{}, db{};
+#endif
+};
+
+}  // namespace
+
+template <typename T>
+void FrontForward(const BlockCyclicGrid &grid, const std::vector<T> &F, int nv, int nb,
+                  const LdltFactors<T> &kept, std::vector<T> &B, int nrhs)
+{
+  if (nv == 0 || nrhs == 0)
+  {
+    return;
+  }
+  const bool first_col = grid.InGrid() && grid.MyCol() == 0;
+  FrontSolves<T> solves(grid, F, nv, nb, nrhs);
+  if (first_col)
+  {
+    InterchangeRows(grid, kept, nv, B, nrhs, false);
+  }
+  solves.UnitLower("N", B);
+  solves.Couple(true, B);
+}
+
+template <typename T>
+void FrontBackward(const BlockCyclicGrid &grid, const std::vector<T> &F, int nv, int nb,
+                   const LdltFactors<T> &kept, std::vector<T> &B, int nrhs)
+{
+  if (nv == 0 || nrhs == 0)
+  {
+    return;
+  }
+  const bool first_col = grid.InGrid() && grid.MyCol() == 0;
+  FrontSolves<T> solves(grid, F, nv, nb, nrhs);
+  if (first_col)
+  {
+    SolveD(grid, kept, nv, B, nrhs);
+  }
+  solves.Couple(false, B);
+  solves.UnitLower("T", B);
+  if (first_col)
+  {
+    InterchangeRows(grid, kept, nv, B, nrhs, true);
+  }
+}
+
+template void FrontForward(const BlockCyclicGrid &, const std::vector<double> &, int, int,
+                           const LdltFactors<double> &, std::vector<double> &, int);
+template void FrontForward(const BlockCyclicGrid &,
+                           const std::vector<std::complex<double>> &, int, int,
+                           const LdltFactors<std::complex<double>> &,
+                           std::vector<std::complex<double>> &, int);
+template void FrontBackward(const BlockCyclicGrid &, const std::vector<double> &, int, int,
+                            const LdltFactors<double> &, std::vector<double> &, int);
+template void FrontBackward(const BlockCyclicGrid &,
+                            const std::vector<std::complex<double>> &, int, int,
+                            const LdltFactors<std::complex<double>> &,
+                            std::vector<std::complex<double>> &, int);
 
 template class DenseLdltFactorization<double>;
 template class DenseLdltFactorization<std::complex<double>>;
