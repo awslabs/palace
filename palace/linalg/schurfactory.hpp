@@ -16,8 +16,10 @@ namespace palace
 
 class BlockCyclicGrid;
 
-// The block low-rank (BLR) tolerance of MUMPS's factorizations, at round-off: faster than
-// full rank at no loss of accuracy.
+// The block low-rank (BLR) tolerance of MUMPS's factorizations of a region, at round-off:
+// faster than full rank at no loss of accuracy. An environment is factored at full rank:
+// BLR would save little of its factors, and its clustering takes memory on every process
+// in proportion to the whole matrix.
 inline constexpr double kBlrTol = 1.0e-14;
 
 // The factorizations for a Schur complement: the condensation of an environment onto its
