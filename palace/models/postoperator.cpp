@@ -1576,7 +1576,14 @@ void PostOperator<solver_t>::WriteMFEMGridFunctions(double time, int step,
     auto path =
         output_dir / fmt::format("{}_{:0{}d}.gf.{:0{}d}", name, step, pad_digits_default,
                                  local_rank, pad_digits_default);
-    WriteRankOutputFile(path, [&](std::ostream &os) { gridfunc.Save(os); }, error);
+    WriteRankOutputFile(
+        path,
+        [&](std::ostream &os)
+        {
+          os.precision(std::numeric_limits<double>::max_digits10);
+          gridfunc.Save(os);
+        },
+        error);
   };
 
   // Write grid functions using MFEM's built-in Save method.
@@ -1795,7 +1802,7 @@ void PostOperator<solver_t>::WriteBasisGridFunctions(const std::vector<Vector> &
       output_dir / fmt::format("mesh.{:0{}d}", local_rank, pad_digits_default),
       [&](std::ostream &os)
       {
-        os.precision(16);
+        os.precision(std::numeric_limits<double>::max_digits10);
         mesh.Print(os);
       },
       error);
@@ -1895,7 +1902,14 @@ void PostOperator<solver_t>::WriteMFEMGridFunctionsFinal(const ErrorIndicator *i
   {
     auto path = fs::path(gridfunction_output_dir) /
                 fmt::format("{}.gf.{:0{}d}", name, local_rank, pad_digits_default);
-    WriteRankOutputFile(path, [&](std::ostream &os) { gridfunc.Save(os); }, error);
+    WriteRankOutputFile(
+        path,
+        [&](std::ostream &os)
+        {
+          os.precision(std::numeric_limits<double>::max_digits10);
+          gridfunc.Save(os);
+        },
+        error);
   };
 
   // Write mesh partitioning (rank information).
@@ -1922,7 +1936,7 @@ void PostOperator<solver_t>::WriteMFEMGridFunctionsFinal(const ErrorIndicator *i
           fmt::format("mesh.{:0{}d}", local_rank, pad_digits_default),
       [&](std::ostream &os)
       {
-        os.precision(16);
+        os.precision(std::numeric_limits<double>::max_digits10);
         mesh.Print(os);
       },
       error);
