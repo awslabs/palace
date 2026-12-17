@@ -344,6 +344,9 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     circuit synthesis), and `qpu17_eigenmode`. Their mesh is gzip-compressed, so they are
     skipped when MFEM is built without zlib.
     [PR 1342](https://github.com/awslabs/palace/pull/1342).
+  - The Spack package builds MFEM with exceptions, which the unit tests need, when it
+    builds the tests (`--test root`), without `^mfem+exceptions`.
+    [PR 1383](https://github.com/awslabs/palace/pull/1383).
 
 ## [0.20.0] - 2026-11-23
 
