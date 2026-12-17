@@ -110,9 +110,8 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
 
 #### Performance Improvements
 
-  - At `Problem.Verbose: 0`, mesh reports after refinement show the global element
-    count and omit detailed quality statistics.
-
+  - At `Problem.Verbose: 0`, mesh reports show the global element count and omit the
+    detailed quality statistics. [PR 1316](https://github.com/awslabs/palace/pull/1316).
   - Added STRUMPACK patches for
     [pghysels/STRUMPACK#176](https://github.com/pghysels/STRUMPACK/pull/176),
     [pghysels/STRUMPACK#177](https://github.com/pghysels/STRUMPACK/pull/177) and

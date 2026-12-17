@@ -687,13 +687,6 @@ void RefineMesh(const IoData &iodata, std::vector<std::unique_ptr<mfem::ParMesh>
 void PrintMeshInfo(mfem::ParMesh &mesh, const IoData &iodata, bool full,
                    const std::string &prefix)
 {
-  if (!full && iodata.problem.verbose <= 0)
-  {
-    const auto elements = mesh.GetGlobalNE();
-    Mpi::Print(mesh.GetComm(), "\n{}Mesh elements: {}\n", prefix, elements);
-    return;
-  }
-
   if (full)
   {
     mfem::Vector bbmin, bbmax;
@@ -718,6 +711,11 @@ void PrintMeshInfo(mfem::ParMesh &mesh, const IoData &iodata, bool full,
                  " (Xmax, Ymax) = ({:+.3e}, {:+.3e}) m\n",
                  bbmin[0] * Lc, bbmin[1] * Lc, bbmax[0] * Lc, bbmax[1] * Lc);
     }
+  }
+  if (iodata.problem.verbose <= 0)
+  {
+    Mpi::Print(mesh.GetComm(), "\n{}Mesh elements: {}\n", prefix, mesh.GetGlobalNE());
+    return;
   }
   Mpi::Print(mesh.GetComm(), "\n{}", prefix);
   mesh.PrintInfo();

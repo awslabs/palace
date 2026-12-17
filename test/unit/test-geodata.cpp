@@ -83,7 +83,7 @@ void CheckVertex(const mfem::Mesh &mesh, int v, const std::array<double, 3> &coo
 
 }  // namespace
 
-TEST_CASE("Mesh statistics respect quiet refinement reporting", "[geodata][Serial]")
+TEST_CASE("Quiet mesh reports omit the quality statistics", "[geodata][Serial]")
 {
   auto serial_mesh = mfem::Mesh::MakeCartesian3D(1, 1, 1, mfem::Element::TETRAHEDRON);
   mfem::ParMesh parallel_mesh(MPI_COMM_SELF, serial_mesh);
@@ -99,10 +99,12 @@ TEST_CASE("Mesh statistics respect quiet refinement reporting", "[geodata][Seria
     return output.str();
   };
 
-  // The capture covers the MFEM quality report. The element count goes to stdout.
+  // The capture covers the MFEM quality report. The element count, curvature order, and
+  // bounding box go to stdout.
   CHECK(report(0, false).empty());
+  CHECK(report(0, true).empty());
   CHECK(report(1, false).find("Parallel Mesh Stats") != std::string::npos);
-  CHECK(report(0, true).find("Parallel Mesh Stats") != std::string::npos);
+  CHECK(report(1, true).find("Parallel Mesh Stats") != std::string::npos);
 }
 
 // TODO: Add this test when we can access MFEM_DATA_PATH from Spack
