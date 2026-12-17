@@ -207,13 +207,8 @@ runs:
             hypre:
               require: "@develop"
             mfem:
-              require: "@develop+exceptions"
+              require: "@develop"
         DEVEOF
-        else
-          cat << EXEOF >> spack.yaml
-            mfem:
-              require: "+exceptions"
-        EXEOF
         fi
 
         if [[ "${{ inputs.variant }}" == *"+cuda"* ]]; then

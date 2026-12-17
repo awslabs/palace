@@ -812,11 +812,10 @@ class Palace(CMakePackage, CudaPackage, ROCmPackage):
         depends_on("mfem~sundials", when="~sundials")
         depends_on("mfem+gslib", when="+gslib")
         depends_on("mfem~gslib", when="~gslib")
-        # Palace tests require mfem+exceptions, checked at build time.
-        # TODO: depends_on("mfem+exceptions", type="test") should work but
-        # the concretizer enables +exceptions even for non-test builds:
-        # https://github.com/spack/spack/issues/51775
-        # depends_on("mfem+exceptions", type="test")
+        # The unit tests check that MFEM assertions throw. Spack merges the dependencies on a
+        # package with the same condition, test or not, so this must be the only one on mfem
+        # with the condition @0.16: alone (https://github.com/spack/spack/issues/51775)
+        depends_on("mfem+exceptions", type="test")
 
         depends_on("mfem+libunwind", when="build_type=Debug")
         depends_on("eigen@3.5:", type="build")
