@@ -450,6 +450,11 @@ void DrivenSubstructuredSweep::FindModes(std::vector<std::pair<double, Record>> 
   opts.num_modes = kModesPerShift;
   opts.max_it = kModeRestarts;
   opts.tol = kModeTolFactor * iodata.solver.driven.adaptive_tol;
+  // The modes set aside (strongly damped, as of lumped ports) converge to "AdaptiveTol"
+  // only: to the modes' tolerance they take many restarts, holding back the count of the
+  // others.
+  opts.loose_q = kModeMinQ;
+  opts.loose_ratio = 1.0 / kModeTolFactor;
   opts.min_q = kModeRegionMinQ;
   opts.verbose = iodata.problem.verbose;
   Mpi::Print(" The environment's modes held on Γ in {:.6e}–{:.6e} GHz, of quality factor "

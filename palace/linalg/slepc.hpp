@@ -125,8 +125,13 @@ protected:
   double q_min, q_bottom = 0.0;
   bool q_region;
 
-  // Whether the next solve is warm-started, and whether the convergence test of the
-  // warm-started solves with the quality factor region is installed.
+  // The quality factor below which Ritz values converge at the tolerance times loose_ratio
+  // (see SetLooseQualityFactor).
+  double q_loose = 0.0, loose_ratio = 1.0;
+
+  // Whether the next solve is warm-started, and whether a convergence test of its own is
+  // installed (that of the warm-started solves with the quality factor region, or that of
+  // SetLooseQualityFactor).
   bool warm_start, first_restart_test;
 
   // Customize object with command line options set.
@@ -187,6 +192,16 @@ public:
     q_min = q;
     q_bottom = bottom;
   }
+
+  void SetLooseQualityFactor(double q, double ratio) override
+  {
+    q_loose = q;
+    loose_ratio = ratio;
+  }
+
+  // The factor of the error estimate of a Ritz value λ (scaled) for the convergence test:
+  // 1 / loose_ratio below the quality factor q_loose, else 1 (see SetLooseQualityFactor).
+  PetscReal LooseErrorFactor(PetscScalar lambda) const;
 
   void SetWarmStart(bool warm) override { warm_start = warm; }
 

@@ -322,6 +322,12 @@ public:
   // support it.
   virtual void SetMinQualityFactor(double q_min, double bottom = 0.0) {}
 
+  // Accept the Ritz values of quality factor |Q| below q_loose at the tolerance times ratio
+  // (eigenvalues λ = iω of a quadratic problem), so that strongly damped modes which the
+  // caller sets aside, slow to converge to a tight tolerance, do not hold back the count of
+  // the others. A q_loose <= 0 disables it. Not all solvers support it.
+  virtual void SetLooseQualityFactor(double q_loose, double ratio) {}
+
   // Solve the eigenvalue problem. Returns the number of converged eigenvalues.
   virtual int Solve() = 0;
 

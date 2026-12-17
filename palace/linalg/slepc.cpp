@@ -221,6 +221,22 @@ PetscErrorCode __eps_first_restart_test(EPS eps, PetscScalar eigr, PetscScalar e
   PetscFunctionReturn(PETSC_SUCCESS);
 }
 
+PetscErrorCode __eps_loose_test(EPS eps, PetscScalar eigr, PetscScalar eigi, PetscReal res,
+                                PetscReal *errest, void *ctx)
+{
+  // The error estimate relative to the eigenvalue (as EPS_CONV_REL), relaxed below a
+  // quality factor (see SlepcEigenvalueSolver::SetLooseQualityFactor) of the eigenvalue,
+  // that of the Ritz value of the spectral transformation.
+  PetscFunctionBeginUser;
+  PetscCall(EPSConvergedRelative(eps, eigr, eigi, res, errest, nullptr));
+  ST st;
+  PetscScalar lr = eigr, li = eigi;
+  PetscCall(EPSGetST(eps, &st));
+  PetscCall(STBackTransform(st, 1, &lr, &li));
+  *errest *= static_cast<const SlepcEigenvalueSolver *>(ctx)->LooseErrorFactor(lr);
+  PetscFunctionReturn(PETSC_SUCCESS);
+}
+
 }  // namespace
 
 void ConfigureQualityFactorRegion(RG rg, PetscReal s, double q_min)
@@ -424,6 +440,12 @@ void SlepcEigenvalueSolver::Customize()
       MFEM_ABORT("Shift-and-invert with general complex eigenvalue target is unsupported!");
     }
   }
+}
+
+PetscReal SlepcEigenvalueSolver::LooseErrorFactor(PetscScalar lambda) const
+{
+  const PetscReal re = std::abs(PetscRealPart(lambda));
+  return (re > 0.0 && std::abs(lambda) < 2.0 * q_loose * re) ? 1.0 / loose_ratio : 1.0;
 }
 
 PetscReal SlepcEigenvalueSolver::GetEigenvectorNorm(const ComplexVector &x,
@@ -687,17 +709,22 @@ int SlepcEPSSolverBase::Solve()
   // estimate is below a tenth of the tolerance.
   PetscInt num_conv;
   Customize();
-  const bool test = q_region && warm_start;
+  const bool test = q_region && warm_start, loose = (q_loose > 0.0);
   if (test)
   {
     PalacePetscCall(
         EPSSetConvergenceTestFunction(eps, __eps_first_restart_test, nullptr, nullptr));
   }
+  else if (loose)
+  {
+    PalacePetscCall(EPSSetConvergenceTestFunction(
+        eps, __eps_loose_test, static_cast<SlepcEigenvalueSolver *>(this), nullptr));
+  }
   else if (first_restart_test)
   {
     PalacePetscCall(EPSSetConvergenceTest(eps, EPS_CONV_REL));
   }
-  first_restart_test = test;
+  first_restart_test = test || loose;
   PalacePetscCall(EPSSolve(eps));
   EndFirstCycle();
   PalacePetscCall(EPSGetConverged(eps, &num_conv));
