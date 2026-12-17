@@ -931,7 +931,9 @@ class Palace(CMakePackage, CudaPackage, ROCmPackage):
             depends_on(f"superlu-dist{rocm_variant}", when=f"+superlu-dist{rocm_variant}")
             depends_on(f"strumpack{rocm_variant}", when=f"+strumpack{rocm_variant}")
 
-    depends_on("catch2@3:", type="test")
+    # Catch2 3.16.1 passes the EXTRA_ARGS of catch_discover_tests to the test as one argument
+    # (https://github.com/catchorg/Catch2/issues/3239)
+    depends_on("catch2@3:3.16.0,3.16.2:", type="test")
 
     def cmake_args(self):
         args = [
