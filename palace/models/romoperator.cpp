@@ -3194,6 +3194,9 @@ RomOperator::CalculateNormalizedPROMMatrices(const Units &units) const
                      port_idx, rel_err, waveport_synthesis_tol);
       }
     }
+
+    // Restore each port after both dispersion and modal correction sampling.
+    space_op.GetWavePortOp().RestoreEigTol();
   }
 
   // Other frequency-dependent BCs, folded into the same aug-pencil form (each contributes

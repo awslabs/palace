@@ -823,7 +823,8 @@ WavePortData::WavePortData(const config::WavePortData &data,
                            mfem::ParFiniteElementSpace &h1_fespace,
                            const mfem::Array<int> &dbc_attr)
   : mat_op(mat_op), excitation(data.excitation), active(data.active),
-    include_in_synthesis(data.include_in_synthesis), port_linear(linear)
+    include_in_synthesis(data.include_in_synthesis), port_linear(linear),
+    port_eig_tol(data.eig_tol)
 {
   port_linear.max_it = data.ksp_max_its;
   port_linear.tol = data.ksp_tol;
@@ -1011,7 +1012,7 @@ WavePortData::WavePortData(const config::WavePortData &data,
   {
     mode_solver = std::make_unique<ModeEigenSolver>(
         *port_mat_op, &port_normal, *port_surface_terms, *port_nd_fespace, *port_h1_fespace,
-        port_dbc_tdof_list, mode_idx, data.max_size, data.eig_tol,
+        port_dbc_tdof_list, mode_idx, data.max_size, port_eig_tol,
         EigenvalueSolver::WhichType::LARGEST_MAGNITUDE, port_linear, data.eigen_solver,
         data.verbose, port_comm);
   }
@@ -1103,7 +1104,7 @@ void WavePortData::SetSynthesisEigTol(double eig_tol, double ksp_tol)
 {
   mode_solver->SetSynthesisTol(eig_tol, ksp_tol);
   // Invalidate both the cached real-ω solve (omega0 == 0 initially, physical ω > 0) and the
-  // complex mode cache so the next solve re-runs the cross-section EVP at the tightened
+  // complex mode cache so the next solve re-runs the cross-section EVP at the new
   // tolerance instead of reusing a result computed at the old one.
   omega0 = -1.0;
   mode_cache.converged = false;
