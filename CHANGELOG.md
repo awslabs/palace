@@ -285,6 +285,15 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     the quasi-Newton refinement which failed in Debug builds. A quasi-Newton attempt now
     ends when its residual is not finite.
     [PR 1375](https://github.com/awslabs/palace/pull/1375).
+  - Fixed wave port mode solves, with ARPACK, which failed on a process that has elements on
+    the port but owns none of its unknowns (all the edges and vertices of its port elements
+    are shared with lower ranks, which own them), with the misleading error "Must call
+    SetOperators before using SetInitialSpace for ARPACK eigenvalue solver!" while the other
+    processes waited for it. The eigenvalue problem of a port is now solved on the processes
+    which own port unknowns, and the processes without any get the mode through the
+    parallel scatter of its dofs and take part in the sums over the port elements, as the
+    other processes outside the port do.
+    [Issue 1317](https://github.com/awslabs/palace/issues/1317).
 
 #### Documentation
 
