@@ -10,7 +10,6 @@
 #include "fem/substructure.hpp"
 #include "linalg/ksp.hpp"
 #include "linalg/rap.hpp"
-#include "linalg/schursolver.hpp"
 #include "linalg/solver.hpp"
 #include "models/spaceoperator.hpp"
 #include "utils/communication.hpp"
@@ -27,13 +26,13 @@ namespace
 {
 
 // The inverse of the system with the held DOFs eliminated, rows and columns, which is the
-// identity on them: the factorization's solve on the environment's interior, and the held
-// entries passed through.
+// identity on them: the solve on the environment's interior, and the held entries passed
+// through.
 class HeldSolve : public Solver<ComplexOperator>
 {
 public:
-  HeldSolve(SchurFactorization<std::complex<double>> &schur, const mfem::Array<int> &held)
-    : schur(schur), held(held)
+  HeldSolve(const EnvironmentModes::InteriorSolve &solve, const mfem::Array<int> &held)
+    : solve(solve), held(held)
   {
   }
 
@@ -48,7 +47,7 @@ public:
     {
       xir[i] = xii[i] = 0.0;
     }
-    schur.SolveInternal({&xi}, {&y});
+    solve(xi, y);
     const double *xr = x.Real().HostRead(), *xm = x.Imag().HostRead();
     double *yr = y.Real().HostReadWrite(), *ym = y.Imag().HostReadWrite();
     for (int i : held)
@@ -62,7 +61,7 @@ public:
   mutable double seconds = 0.0;
 
 private:
-  SchurFactorization<std::complex<double>> &schur;
+  const EnvironmentModes::InteriorSolve &solve;
   const mfem::Array<int> &held;
 };
 
@@ -116,9 +115,8 @@ bool EnvironmentModes::Quadratic(SpaceOperator &space_op,
 
 std::vector<EnvironmentModes::Mode>
 EnvironmentModes::Solve(SpaceOperator &space_op, const SubstructureInterface &iface,
-                        SchurFactorization<std::complex<double>> &schur, double omega,
-                        const Options &opts, const VectorFunction &vector, int num_vectors,
-                        Statistics *stats)
+                        const InteriorSolve &solve, double omega, const Options &opts,
+                        const VectorFunction &vector, int num_vectors, Statistics *stats)
 {
 #if defined(PALACE_WITH_SLEPC)
   using namespace std::complex_literals;
@@ -214,8 +212,8 @@ EnvironmentModes::Solve(SpaceOperator &space_op, const SubstructureInterface &if
   linear.tol = 1.0e-10;
   linear.max_it = 20;
   linear.max_size = 20;
-  auto pc = std::make_unique<HeldSolve>(schur, held);
-  const HeldSolve *solve = pc.get();
+  auto pc = std::make_unique<HeldSolve>(solve, held);
+  const HeldSolve *held_solve = pc.get();
   ComplexKspSolver ksp(linear, 0, comm, std::move(pc));
   ksp.SetOperators(*A, *A);
   eigen->SetLinearSolver(ksp);
@@ -346,13 +344,13 @@ EnvironmentModes::Solve(SpaceOperator &space_op, const SubstructureInterface &if
     stats->solves = ksp.NumTotalMult();
     stats->iterations = ksp.NumTotalMultIterations();
     stats->seconds = MPI_Wtime() - t0;
-    stats->factor_seconds = solve->seconds;
+    stats->factor_seconds = held_solve->seconds;
   }
   return modes;
 #else
   MFEM_CONTRACT_VAR(space_op);
   MFEM_CONTRACT_VAR(iface);
-  MFEM_CONTRACT_VAR(schur);
+  MFEM_CONTRACT_VAR(solve);
   MFEM_CONTRACT_VAR(omega);
   MFEM_CONTRACT_VAR(opts);
   MFEM_CONTRACT_VAR(vector);

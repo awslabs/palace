@@ -360,10 +360,14 @@ std::vector<T> EliminateLeadingBlr(const BlockCyclicGrid &grid, std::vector<T> &
 
 // The same, of a complex symmetric matrix [V, B]: a real matrix (the local part of this
 // process, which it takes) plus entries (in its lower triangle, from any process, added).
+// With kept, the elimination's factors are kept for the solves of FrontForward and
+// FrontBackward: the first nv of the local columns in front, the rest in kept.
 std::vector<std::complex<double>>
 EliminateLeadingComplex(const BlockCyclicGrid &grid, std::vector<double> &&real,
                         const std::vector<GridEntry<std::complex<double>>> &entries, int nv,
-                        const BlockCyclicGrid &target);
+                        const BlockCyclicGrid &target,
+                        std::vector<std::complex<double>> *front = nullptr,
+                        LdltFactors<std::complex<double>> *kept = nullptr);
 
 }  // namespace palace
 

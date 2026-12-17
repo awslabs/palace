@@ -14,8 +14,6 @@ namespace palace
 
 class SpaceOperator;
 struct SubstructureInterface;
-template <typename T>
-class SchurFactorization;
 
 //
 // The modes of the environment of a driven substructuring held on its interface Γ: the
@@ -28,11 +26,11 @@ class SchurFactorization;
 //
 // The modes are found above a frequency ω by SLEPc's quadratic eigensolver, with
 // shift-and-invert at iω by the environment's factorization there: the solves of FGMRES
-// with SchurFactorization::SolveInternal as its inverse, the essential DOFs passed
-// through, converge in one iteration (a few with compressed factors). The eigenvectors of
-// a repeated eigenvalue (within kClusterTol, as by a symmetry), any basis of its
-// eigenspace, are made orthogonal in the bilinear form φᵀ (2λM + C) ψ, so that the terms of
-// the modes add up to that of the eigenvalue, which their sum is then.
+// with its solve on the interior as its inverse, the essential DOFs passed through,
+// converge in one iteration (a few with compressed factors). The eigenvectors of a
+// repeated eigenvalue (within kClusterTol, as by a symmetry), any basis of its eigenspace,
+// are made orthogonal in the bilinear form φᵀ (2λM + C) ψ, so that the terms of the modes
+// add up to that of the eigenvalue, which their sum is then.
 //
 class EnvironmentModes
 {
@@ -77,23 +75,25 @@ public:
   // Vector k on the true DOFs, computed when taken.
   using VectorFunction = std::function<void(int, ComplexVector &)>;
 
+  // The solution y on the true DOFs of the environment's system on its interior, Γ held
+  // at 0, for the right-hand side x on its interior (its entries elsewhere ignored; y's
+  // there are any). Collective.
+  using InteriorSolve = std::function<void(const ComplexVector &, ComplexVector &)>;
+
   // Whether the problem is quadratic on the environment's interior: no frequency-dependent
   // terms A2(ω) of wave ports or second-order absorbing boundaries there, which A2(ω)
   // applied to a vector on it shows. Collective.
   static bool Quadratic(SpaceOperator &space_op, const SubstructureInterface &iface,
                         double omega);
 
-  // The modes above omega (by the eigensolver's region from iω upward), with schur the
-  // factorization of the environment's system at omega, whose SolveInternal takes and
-  // gives vectors on the true DOFs (the rows of its system those of the environment's
-  // interior of iface), and their pairings with num_vectors vectors on the true DOFs, one
-  // at a time. Collective.
+  // The modes above omega (by the eigensolver's region from iω upward), with solve that of
+  // the environment's system at omega, and their pairings with num_vectors vectors on the
+  // true DOFs, one at a time. Collective.
   static std::vector<Mode> Solve(SpaceOperator &space_op,
                                  const SubstructureInterface &iface,
-                                 SchurFactorization<std::complex<double>> &schur,
-                                 double omega, const Options &opts,
-                                 const VectorFunction &vector = {}, int num_vectors = 0,
-                                 Statistics *stats = nullptr);
+                                 const InteriorSolve &solve, double omega,
+                                 const Options &opts, const VectorFunction &vector = {},
+                                 int num_vectors = 0, Statistics *stats = nullptr);
 };
 
 }  // namespace palace

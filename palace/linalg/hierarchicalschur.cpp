@@ -2241,10 +2241,14 @@ EliminateLeading(const BlockCyclicGrid &, std::vector<std::complex<double>> &&, 
 std::vector<std::complex<double>>
 EliminateLeadingComplex(const BlockCyclicGrid &grid, std::vector<double> &&real,
                         const std::vector<GridEntry<std::complex<double>>> &entries, int nv,
-                        const BlockCyclicGrid &target)
+                        const BlockCyclicGrid &target,
+                        std::vector<std::complex<double>> *front,
+                        LdltFactors<std::complex<double>> *kept)
 {
   MFEM_VERIFY(real.size() == grid.LocalSize() && target.Size() == grid.Size() - nv,
               "EliminateLeadingComplex: wrong sizes of the matrix or of its grids!");
+  MFEM_VERIFY(!kept == !front,
+              "EliminateLeadingComplex: the factors kept need both front and kept!");
   MPI_Comm comm = grid.GetComm();
   std::vector<std::complex<double>> F(real.begin(), real.end());
   std::vector<double>().swap(real);
@@ -2257,7 +2261,20 @@ EliminateLeadingComplex(const BlockCyclicGrid &grid, std::vector<double> &&real,
   {
     F[grid.LocalIndex(e.a, e.b)] += e.v;
   }
-  return EliminateLeading(grid, std::move(F), nv, target);
+  if (!kept)
+  {
+    return EliminateLeading(grid, std::move(F), nv, target);
+  }
+  EliminateFront(grid, F, nv, grid.Size() - nv, nullptr, kept);
+  auto trailing = ReleaseTrailing(comm, grid, F, nv, target);
+  F.resize(grid.InGrid()
+               ? static_cast<std::size_t>(grid.LeadingDim()) *
+                     BlockCyclicGrid::LocalCount(nv, grid.BlockSize(), grid.MyCol(),
+                                                 grid.NumProcessCols())
+               : 0);
+  F.shrink_to_fit();
+  *front = std::move(F);
+  return trailing;
 }
 
 }  // namespace palace

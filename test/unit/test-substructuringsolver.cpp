@@ -6602,19 +6602,19 @@ TEST_CASE("DrivenSubstructure condenses the environment exactly",
     }
 
     // Without its factors, the twin condenses alike (not lossy, in real arithmetic, to
-    // rounding), and expands nothing; in another order, and over the tree of the nested
-    // dissection, the same to rounding.
+    // rounding, as do those that keep their factors), and expands nothing; in another
+    // order, and over the tree of the nested dissection, the same to rounding.
     check_same(*twin, omega, share, red, pairings, lossy ? 1.0e-14 : exact_tol);
     CHECK(twin->RealEnvironment() == !lossy);
     CHECK((twin->ComplexTermUnknowns() > 0) == (env_kind == EnvironmentKind::PORT));
-    CHECK(!ds.RealEnvironment());
+    CHECK(ds.RealEnvironment() == twin->RealEnvironment());
     if (ordered)
     {
       check_same(*ordered, omega, share, red, pairings, exact_tol);
       check_same(*hierarchical, omega, share, red, pairings, exact_tol);
       check_same(*expanding, omega, share, red, pairings, exact_tol);
-      CHECK(!ordered->RealEnvironment());
-      CHECK(!expanding->RealEnvironment());
+      CHECK(ordered->RealEnvironment() == twin->RealEnvironment());
+      CHECK(expanding->RealEnvironment() == twin->RealEnvironment());
       CHECK(hierarchical->RealEnvironment() == !lossy);
       CHECK(hierarchical->ComplexTermUnknowns() == twin->ComplexTermUnknowns());
     }
@@ -6832,6 +6832,15 @@ TEST_CASE("EnvironmentModes are the poles of the condensed environment",
   REQUIRE(std::isfinite(omega));
   ComplexVector v(nt);
   linalg::SetRandom(comm, v, 7);
+  // With a real vector, the environment is real but for the lumped port's unknowns (if
+  // damped), condensed in real arithmetic, and the solves of its modes are those of its
+  // real factors and of the kept elimination of those unknowns.
+  const bool real_vector = GENERATE(false, true);
+  CAPTURE(real_vector);
+  if (real_vector)
+  {
+    v.Imag() = 0.0;
+  }
 
   EnvironmentModes::Options opts;
   opts.num_modes = 6;
@@ -6841,6 +6850,7 @@ TEST_CASE("EnvironmentModes are the poles of the condensed environment",
   for (auto *sub : {&ds, &tree})
   {
     sub->Condense(omega, 1, take);
+    CHECK(sub->RealEnvironment() == real_vector);
     EnvironmentModes::Statistics stats;
     const auto modes =
         sub->Modes(omega, opts, [&v](int, ComplexVector &y) { y = v; }, 1, &stats);

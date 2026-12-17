@@ -462,8 +462,8 @@ void DrivenSubstructure::Setup(Side &side, double omega, int ny,
   // and of the imaginary entries of its bordering vectors join the Schur variables, if few
   // (as for a lossless environment but for its lumped ports), so that it is factored in
   // real arithmetic, a quarter of the flops and half the memory, and they are eliminated
-  // densely in complex arithmetic (see Condense). Not with expand, whose solves are of
-  // complex vectors.
+  // densely in complex arithmetic (see Condense); with expand, their factors kept for the
+  // solves of complex vectors (see SolveRealEnvironment).
   auto extra = ExtraParts(side, omega);
   side.extra = extra[0] || extra[1];
   const auto gamma = sys.Indices(iface.tdofs);
@@ -505,7 +505,7 @@ void DrivenSubstructure::Setup(Side &side, double omega, int ny,
   const long long most = std::max<long long>(iface.size, kComplexTermUnknowns);
   long long count = static_cast<long long>(rows.size());
   Mpi::GlobalSum(1, &count, comm);
-  side.real = !expand && !extra[1] && terms.empty() && count <= 8 * most;
+  side.real = !extra[1] && terms.empty() && count <= 8 * most;
   if (side.real)
   {
     const int nranks = Mpi::Size(comm), m = static_cast<int>(rows.size());
@@ -845,19 +845,20 @@ void DrivenSubstructure::Factor(Side &side, double omega, int ny,
           memory_reporting::FormatBytes(grow[1] / Mpi::Size(comm)), leaves, separators,
           largest, nd.size.empty() ? 0 : nd.size[0]);
 #if defined(MFEM_USE_MUMPS)
+      // With expand, the factors are kept for the solves of ExpandEnvironment and Modes, on
+      // the system's rows.
       if (hierarchical && side.real)
       {
         side.schur_real = std::make_unique<HierarchicalSchurSolver>(
             comm, n_sys + ny, n_loc,
             HierarchicalSchurSolver::Coo{std::move(sys.irn), std::move(sys.jcn),
                                          std::move(side.val_real)},
-            schur_vars, nd, (compression_tol > 0.0) ? kBlrTile : 64, compression_tol, ny);
+            schur_vars, nd, (compression_tol > 0.0) ? kBlrTile : 64, compression_tol, ny,
+            expand, expand ? sys.rows : std::vector<int>{});
         return;
       }
       if (hierarchical)
       {
-        // With expand, the factors are kept for ExpandEnvironment's solves (in complex
-        // arithmetic: side.real excludes expand), on the system's rows.
         side.schur = std::make_unique<ComplexHierarchicalSchurSolver>(
             comm, n_sys + ny, n_loc,
             ComplexHierarchicalSchurSolver::Coo{std::move(sys.irn), std::move(sys.jcn),
@@ -936,7 +937,8 @@ void DrivenSubstructure::Condense(double omega, int ny, const VectorFunction &ve
   {
     blocks = EliminateLeadingComplex(
         *env_grid, env.schur_real->ReleaseSchurBlocks(*env_grid), ComplexTerms(env, omega),
-        ComplexTermUnknowns(), *schur_grid);
+        ComplexTermUnknowns(), *schur_grid, expand ? &env_front : nullptr,
+        expand ? &env_kept : nullptr);
   }
   else if (env.real)
   {
@@ -997,23 +999,38 @@ DrivenSubstructure::Modes(double omega, const EnvironmentModes::Options &opts,
                           const EnvironmentModes::VectorFunction &vector, int num_vectors,
                           EnvironmentModes::Statistics *stats)
 {
-  MFEM_VERIFY(!online && env.schur && expand,
+  MFEM_VERIFY(!online && (env.schur || env.schur_real) && expand,
               "The environment's modes need its factors, kept with expand!");
   MFEM_VERIFY(omega == env_omega, "The environment's modes need its factorization at "
                                   "their shift, that of its last condensation!");
-  return EnvironmentModes::Solve(space_op, iface, *env.schur, omega, opts, vector,
-                                 num_vectors, stats);
+  const EnvironmentModes::InteriorSolve solve =
+      [this](const ComplexVector &x, ComplexVector &y)
+  {
+    if (env.real)
+    {
+      SolveRealEnvironment(x, {}, y);
+    }
+    else
+    {
+      env.schur->SolveInternal({&x}, {&y});
+    }
+  };
+  return EnvironmentModes::Solve(space_op, iface, solve, omega, opts, vector, num_vectors,
+                                 stats);
 }
 
 void DrivenSubstructure::ExpandEnvironment(const ComplexVector &b, ComplexVector &E)
 {
-  MFEM_VERIFY(!online && env.schur && expand,
+  MFEM_VERIFY(!online && (env.schur || env.schur_real) && expand,
               "ExpandEnvironment needs the environment's factors, kept with expand!");
   // The reduction of b paired with the expansion of the values of E on Γ, gathered on root
   // in interface order.
   ComplexVector x = Masked(b, iface.env_int, &iface.gamma);
   std::vector<std::complex<double>> red;
-  env.schur->Reduce({&x}, red);
+  if (!env.real)
+  {
+    env.schur->Reduce({&x}, red);
+  }
   const int nt = static_cast<int>(iface.gamma.size());
   const double *er = E.Real().HostRead(), *ei = E.Imag().HostRead();
   std::vector<std::complex<double>> u_gamma;
@@ -1025,14 +1042,21 @@ void DrivenSubstructure::ExpandEnvironment(const ComplexVector &b, ComplexVector
       u_gamma.emplace_back(er[i], ei[i]);
     }
   }
-  // The bordering unknowns at 0: their columns are the vectors, not unknowns of the
-  // environment.
   auto u = iface.GatherRows(space_op.GetComm(), u_gamma, 1);
-  if (Mpi::Root(space_op.GetComm()))
+  if (env.real)
   {
-    u.resize(u.size() + env.border_dofs.size(), 0.0);
+    SolveRealEnvironment(x, u, x);
   }
-  env.schur->Expand(u, {&x});
+  else
+  {
+    // The bordering unknowns at 0: their columns are the vectors, not unknowns of the
+    // environment.
+    if (Mpi::Root(space_op.GetComm()))
+    {
+      u.resize(u.size() + env.border_dofs.size(), 0.0);
+    }
+    env.schur->Expand(u, {&x});
+  }
   const double *xr = x.Real().HostRead(), *xi = x.Imag().HostRead();
   double *Er = E.Real().HostReadWrite(), *Ei = E.Imag().HostReadWrite();
   for (int i = 0; i < nt; i++)
@@ -1043,6 +1067,82 @@ void DrivenSubstructure::ExpandEnvironment(const ComplexVector &b, ComplexVector
       Ei[i] = xi[i];
     }
   }
+}
+
+void DrivenSubstructure::SolveRealEnvironment(
+    const ComplexVector &b, const std::vector<std::complex<double>> &u_gamma,
+    ComplexVector &x)
+{
+  MFEM_VERIFY(env.schur_real && expand && (env_grid || env.complex_rows.empty()),
+              "SolveRealEnvironment needs a real environment's factors, kept with expand!");
+  MPI_Comm comm = space_op.GetComm();
+  const bool root = Mpi::Root(comm);
+  const int np = ComplexTermUnknowns(), nG = iface.size;
+  const int ns = np + nG + static_cast<int>(env.border_dofs.size());
+  // The real and imaginary parts, reduced onto the Schur variables [the complex terms'
+  // unknowns, Γ, the bordering unknowns], a batch of two.
+  Vector br(b.Real()), bi(b.Imag());
+  std::vector<double> red;
+  env.schur_real->Reduce({&br, &bi}, red);
+  // The values on the Schur variables: on Γ given, the bordering unknowns at 0 (their
+  // columns are the vectors, not unknowns of the environment), and the complex terms'
+  // unknowns solving their reduced system with those, by its kept elimination.
+  std::vector<std::complex<double>> u(root ? ns : 0, 0.0);
+  for (int k = 0; root && k < nG && !u_gamma.empty(); k++)
+  {
+    u[np + k] = u_gamma[k];
+  }
+  if (np > 0)
+  {
+    // [the reduced right-hand side on V, the values on B] on every process, and on the
+    // grid's first process column its rows of each.
+    std::vector<std::complex<double>> v(ns);
+    for (int r = 0; root && r < ns; r++)
+    {
+      v[r] = (r < np) ? std::complex<double>(red[r], red[ns + r]) : u[r];
+    }
+    MPI_Bcast(v.data(), ns, mpi::DataType<std::complex<double>>(), 0, comm);
+    const auto &grid = *env_grid;
+    const bool first = grid.InGrid() && grid.MyCol() == 0;
+    std::vector<std::complex<double>> B(first ? grid.LeadingDim() : 1, 0.0);
+    auto rows = [&](bool on_v)
+    {
+      for (int l = 0; first && l < grid.LocalRows(); l++)
+      {
+        const int g = grid.GlobalRow(l);
+        if ((g < np) == on_v)
+        {
+          B[l] = v[g];
+        }
+      }
+    };
+    rows(true);
+    FrontForward(grid, env_front, np, ns - np, env_kept, B, 1);
+    rows(false);
+    FrontBackward(grid, env_front, np, ns - np, env_kept, B, 1);
+    std::vector<std::complex<double>> xp(np, 0.0);
+    for (int l = 0; first && l < grid.LocalRows(); l++)
+    {
+      const int g = grid.GlobalRow(l);
+      if (g < np)
+      {
+        xp[g] = B[l];
+      }
+    }
+    MPI_Reduce(root ? MPI_IN_PLACE : xp.data(), xp.data(), np,
+               mpi::DataType<std::complex<double>>(), MPI_SUM, 0, comm);
+    std::copy(xp.begin(), xp.begin() + (root ? np : 0), u.begin());
+  }
+  // The parts expanded from their values there.
+  std::vector<double> us(root ? 2 * static_cast<std::size_t>(ns) : 0);
+  for (int r = 0; root && r < ns; r++)
+  {
+    us[r] = u[r].real();
+    us[ns + r] = u[r].imag();
+  }
+  env.schur_real->Expand(us, {&br, &bi});
+  x.Real() = br;
+  x.Imag() = bi;
 }
 
 std::vector<char>
