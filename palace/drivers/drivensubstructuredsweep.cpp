@@ -53,8 +53,11 @@ constexpr double kSamplingMemoryFraction = 0.9;
 // modes are sparse or far, gives those from it upward, and the next continues from them.
 constexpr double kModeMargin = 0.1, kModeMinQ = 5.0;
 constexpr int kModesPerShift = 40, kModeRestarts = 20, kModeShifts = 8;
-// The bottom of the region a shift searches, relative to the mode under it.
-constexpr double kModeBottomGap = 1.0e-6;
+// The bottom of the region a shift searches, relative to the mode under it, and the least
+// quality factor of the modes the region holds: those of the eigenmode solver, so that the
+// strongly damped modes near a shift (as of lumped ports) converge with the others and are
+// set aside, instead of holding back the others from outside the region.
+constexpr double kModeBottomGap = 1.0e-6, kModeRegionMinQ = 0.54;
 
 // The functional of a wave port's S-parameter at ω as a true-DOF vector l (S = l^T E), as
 // in WavePortData::GetSParameter: s / (sqrt(2) R), the unconjugated reaction of the field
@@ -443,7 +446,8 @@ void DrivenSubstructuredSweep::FindModes(std::vector<std::pair<double, Record>> 
   opts.num_modes = kModesPerShift;
   opts.max_it = kModeRestarts;
   opts.tol = iodata.solver.driven.adaptive_tol;
-  opts.min_q = kModeMinQ;
+  opts.min_q = kModeRegionMinQ;
+  opts.verbose = iodata.problem.verbose;
   Mpi::Print(" The environment's modes held on Γ in {:.6e}–{:.6e} GHz, of quality factor "
              "{:g} or more, apart from the rational model:\n",
              lo * unit_GHz, hi * unit_GHz, kModeMinQ);
@@ -490,7 +494,9 @@ void DrivenSubstructuredSweep::FindModes(std::vector<std::pair<double, Record>> 
     int kept = 0;
     for (std::size_t q = 0; q < found.size(); q++)
     {
-      if (f[q] > done * (1.0 + tol) && f[q] >= lo && f[q] <= upto)
+      const double q_mode =
+          std::abs(found[q].lambda) / (2.0 * std::abs(found[q].lambda.real()));
+      if (f[q] > done * (1.0 + tol) && f[q] >= lo && f[q] <= upto && q_mode >= kModeMinQ)
       {
         model.modal.Add(found[q], shift, ne, ds->GetInterface(), comm);
         kept++;
