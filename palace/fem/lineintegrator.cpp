@@ -512,7 +512,8 @@ LineIntegrator::LineIntegrator(const mfem::ParMesh &mesh_,
         continue;
       }
       const int e = local_elem[j];
-      inv.SetTransformation(*mesh.GetElementTransformation(e));
+      auto &T = *mesh.GetElementTransformation(e);
+      inv.SetTransformation(T);
       for (int i = 0; i < nq; i++)
       {
         const auto &ip = ir.IntPoint(i);
@@ -524,8 +525,19 @@ LineIntegrator::LineIntegrator(const mfem::ParMesh &mesh_,
         Sample sample;
         sample.element = e;
         const int res = inv.Transform(x, sample.point);
-        MFEM_VERIFY(res != mfem::InverseElementTransformation::Unknown,
-                    "LineIntegrator failed to locate a quadrature point in its element!");
+        if (res == mfem::InverseElementTransformation::Unknown)
+        {
+          // A quadrature point within rounding of the element boundary (for example where
+          // the path passes through a mesh vertex, so the neighbors' crossings differ by
+          // rounding and leave a sliver sub-interval) can lie just outside the element.
+          // Newton with element projection then stalls on the boundary without meeting its
+          // machine-precision tolerances. Accept the projected point under the same
+          // on-boundary tolerance InElement uses to assign the sub-interval to this element.
+          mfem::Vector y(sdim);
+          T.Transform(sample.point, y);
+          MFEM_VERIFY(y.DistanceTo(x) <= ON_EDGE_TOL * bdrs[e].h,
+                      "LineIntegrator failed to locate a quadrature point in its element!");
+        }
         for (int k = 0; k < 3; k++)
         {
           sample.weighted_tangent[k] = ip.weight * dt * d[k];
