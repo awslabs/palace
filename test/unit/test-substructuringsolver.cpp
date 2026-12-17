@@ -6832,6 +6832,15 @@ TEST_CASE("EnvironmentModes are the poles of the condensed environment",
   REQUIRE(std::isfinite(omega));
   ComplexVector v(nt);
   linalg::SetRandom(comm, v, 7);
+  // With a real vector, the environment is real but for the lumped port's unknowns (if
+  // damped), condensed in real arithmetic, and the solves of its modes are those of its
+  // real factors and of the kept elimination of those unknowns.
+  const bool real_vector = GENERATE(false, true);
+  CAPTURE(real_vector);
+  if (real_vector)
+  {
+    v.Imag() = 0.0;
+  }
 
   EnvironmentModes::Options opts;
   opts.num_modes = 6;
@@ -6841,6 +6850,7 @@ TEST_CASE("EnvironmentModes are the poles of the condensed environment",
   for (auto *sub : {&ds, &tree})
   {
     sub->Condense(omega, 1, take);
+    CHECK(sub->RealEnvironment() == real_vector);
     EnvironmentModes::Statistics stats;
     const auto modes =
         sub->Modes(omega, opts, [&v](int, ComplexVector &y) { y = v; }, 1, &stats);

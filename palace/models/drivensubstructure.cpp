@@ -999,12 +999,24 @@ DrivenSubstructure::Modes(double omega, const EnvironmentModes::Options &opts,
                           const EnvironmentModes::VectorFunction &vector, int num_vectors,
                           EnvironmentModes::Statistics *stats)
 {
-  MFEM_VERIFY(!online && env.schur && expand,
+  MFEM_VERIFY(!online && (env.schur || env.schur_real) && expand,
               "The environment's modes need its factors, kept with expand!");
   MFEM_VERIFY(omega == env_omega, "The environment's modes need its factorization at "
                                   "their shift, that of its last condensation!");
-  return EnvironmentModes::Solve(space_op, iface, *env.schur, omega, opts, vector,
-                                 num_vectors, stats);
+  const EnvironmentModes::InteriorSolve solve =
+      [this](const ComplexVector &x, ComplexVector &y)
+  {
+    if (env.real)
+    {
+      SolveRealEnvironment(x, {}, y);
+    }
+    else
+    {
+      env.schur->SolveInternal({&x}, {&y});
+    }
+  };
+  return EnvironmentModes::Solve(space_op, iface, solve, omega, opts, vector, num_vectors,
+                                 stats);
 }
 
 void DrivenSubstructure::ExpandEnvironment(const ComplexVector &b, ComplexVector &E)
