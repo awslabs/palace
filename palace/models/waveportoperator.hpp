@@ -6,6 +6,7 @@
 
 #include <array>
 #include <complex>
+#include <functional>
 #include <map>
 #include <memory>
 #include <unordered_map>
@@ -224,6 +225,14 @@ public:
   const auto &GetAttrList() const { return attr_list; }
   const auto &GetAttrMarker() const { return attr_marker; }
 
+  struct SolveFailure
+  {
+    int converged_modes, requested_mode, failed_linear_solves;
+    double eigen_tol;
+    std::array<double, 4> last_linear_failure;
+  };
+  using FailureReporter = std::function<void(int, double, const SolveFailure &)>;
+  std::function<void(double, const SolveFailure &)> report_failure;
   void Initialize(double omega);
 
   // Restrict a real-valued field on the parent ND space (given as a grid function on the
@@ -399,6 +408,15 @@ public:
   auto rbegin() const { return ports.rbegin(); }
   auto rend() const { return ports.rend(); }
   auto Size() const { return ports.size(); }
+
+  void SetFailureReporter(const WavePortData::FailureReporter &report)
+  {
+    for (auto &[idx, data] : ports)
+    {
+      data.report_failure = [index = idx, report](double omega, const auto &failure)
+      { report(index, omega, failure); };
+    }
+  }
 
   // Enable or suppress all outputs (log printing and fields to disk).
   void SetSuppressOutput(bool suppress) { suppress_output = suppress; }
