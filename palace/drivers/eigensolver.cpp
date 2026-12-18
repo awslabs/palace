@@ -1306,9 +1306,10 @@ void EigenSolver::PostprocessSensitivities(
 {
   // T(λ) = K + λ C + λ² M + A2(λ), with λ = iω, is complex symmetric, so its left
   // eigenvectors are its right ones: a simple eigenvalue changes by
-  // dλ = -xᵀ ∂T x / xᵀ T'(λ) x, and no adjoint solve is needed. At fixed R, L and C of the
-  // lumped ports, the per-square values R q_e, L q_e and C / q_e of each element e change
-  // with its shape, through q_e = n w_e / l_e (see LumpedPortData).
+  // dλ = -xᵀ ∂T x / xᵀ T'(λ) x where T is holomorphic (see below where it is not), and no
+  // adjoint solve is needed. At fixed R, L and C of the lumped ports, the per-square values
+  // R q_e, L q_e and C / q_e of each element e change with its shape, through
+  // q_e = n w_e / l_e (see LumpedPortData).
   const DesignVelocities velocities(design_velocities.get(), iodata, space_op.GetMesh());
   const int n_modes = static_cast<int>(omega.size());
   Mpi::Print("\nComputing the sensitivities of {:d} mode{}\n", n_modes,
@@ -1462,27 +1463,47 @@ void EigenSolver::PostprocessSensitivities(
     }
     const std::complex<double> lambda = 1i * omega[m], lambda2 = lambda * lambda;
     eigen.GetEigenvector(m, x);
-    std::complex<double> d = 2.0 * lambda * TransposeProduct(comm, M, x, y);
+    // The derivatives d_r and d_i of xᵀ T x along the real and imaginary axes of λ. A2 is
+    // not holomorphic where it has the conductor terms of a conductivity boundary, which
+    // are continued from real frequencies to first order, so its two derivatives are taken.
+    std::complex<double> d_r = 2.0 * lambda * TransposeProduct(comm, M, x, y);
     if (C)
     {
-      d += TransposeProduct(comm, *C, x, y);
+      d_r += TransposeProduct(comm, *C, x, y);
     }
+    std::complex<double> d_i = 1i * d_r;
     if (has_A2)
     {
-      // Fourth-order central difference in λ of xᵀ A2(λ) x.
+      // Fourth-order central differences of xᵀ A2(λ) x along each axis.
       const double h = 1.0e-3 * std::abs(lambda);
-      auto A2 = [&](double t)
+      auto A2 = [&](std::complex<double> t)
       {
         auto A = space_op.GetExtraSystemMatrix((lambda + t) / 1i, Operator::DIAG_ZERO);
         return A ? TransposeProduct(comm, *A, x, y) : 0.0;
       };
-      d += (8.0 * (A2(h) - A2(-h)) - (A2(2.0 * h) - A2(-2.0 * h))) / (12.0 * h);
+      auto Difference = [&](std::complex<double> e)
+      {
+        return (8.0 * (A2(h * e) - A2(-h * e)) - (A2(2.0 * h * e) - A2(-2.0 * h * e))) /
+               (12.0 * h);
+      };
+      d_r += Difference(1.0);
+      d_i += Difference(1i);
     }
 
-    // dω = -i dλ = c xᵀ ∂T x, with c = i / xᵀ T'(λ) x.
-    const std::complex<double> c = 1i / d;
-    auto Derivative = [&](const ComplexOperator *dT) -> std::complex<double>
-    { return dT ? c * TransposeProduct(comm, *dT, x, y) : 0.0; };
+    // For r = xᵀ ∂T x, dλ = dλ_r + i dλ_i solves r + d_r dλ_r + d_i dλ_i = 0, two real
+    // equations, so that dω = -i dλ is real-linear in r: dω = a Re{r} + b Im{r}. For a
+    // holomorphic T, d_i = i d_r, and dω = i r / d_r.
+    const double det = d_r.real() * d_i.imag() - d_i.real() * d_r.imag();
+    auto Solve = [&](std::complex<double> r)
+    {
+      const double dl_r = (d_i.real() * r.imag() - d_i.imag() * r.real()) / det;
+      const double dl_i = (d_r.imag() * r.real() - d_r.real() * r.imag()) / det;
+      return std::complex<double>(dl_i, -dl_r);
+    };
+    const std::complex<double> a = Solve(1.0), b = Solve(1i);
+    auto Omega = [&](std::complex<double> r) { return a * r.real() + b * r.imag(); };
+    auto Product = [&](const ComplexOperator *dT) -> std::complex<double>
+    { return dT ? TransposeProduct(comm, *dT, x, y) : 0.0; };
     std::size_t k = 0;
     if (velocities.Size() > 0)
     {
@@ -1492,26 +1513,26 @@ void EigenSolver::PostprocessSensitivities(
       const auto dr = velocities.Contract(gr), di = velocities.Contract(gi);
       for (std::size_t p = 0; p < velocities.Size(); p++)
       {
-        domega[k++][m] = c * std::complex<double>(dr[p], di[p]);
+        domega[k++][m] = a * dr[p] + b * di[p];
       }
     }
     for (const auto &term : material_terms)
     {
-      auto dw = Derivative(term.parts[0].get()) + lambda * Derivative(term.parts[1].get()) +
-                lambda2 * Derivative(term.parts[2].get());
+      auto r = Product(term.parts[0].get()) + lambda * Product(term.parts[1].get()) +
+               lambda2 * Product(term.parts[2].get());
       if (has_A2)
       {
         const auto dA2 = space_op.GetSystemMaterialDerivative(
             term.property, *term.attributes, 0.0, 0.0, 0.0, omega[m]);
-        dw += Derivative(dA2.get());
+        r += Product(dA2.get());
       }
-      domega[k++][m] = dw;
+      domega[k++][m] = Omega(r);
     }
     const std::array<std::complex<double>, 3> port_scale = {lambda, 1.0, lambda2};
     for (std::size_t t = 0; t < port_terms.size(); t++)
     {
       const auto &term = port_terms[t];
-      const auto dw = port_scale[term.element] * Derivative(port_ops[t].get());
+      const auto dw = Omega(port_scale[term.element] * Product(port_ops[t].get()));
       for (std::size_t p = 0; p < dlogc.size(); p++)
       {
         domega[p][m] += dw * dlogc[p][t];
