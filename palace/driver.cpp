@@ -69,7 +69,7 @@ void Run(IoData &iodata, MPI_Comm comm, int omp_threads, const char *git_tag)
     std::vector<std::unique_ptr<mfem::ParMesh>> mfem_mesh;
     mfem_mesh.push_back(mesh::Partition(iodata, std::move(smesh), comm,
                                         /*try_single_rank_direct=*/true, velocities));
-    mesh::RefineMesh(iodata, mfem_mesh);
+    mesh::RefineMesh(iodata, mfem_mesh, velocities);
     Mpi::Print(comm, "\n");
     memory_reporting::PrintMemoryUsage(comm, memory_reporting::GetCurrentMemoryStats(comm));
     memory_reporting::PrintMemoryUsage(comm,

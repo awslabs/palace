@@ -403,12 +403,20 @@ void BaseSolver::SolveEstimateMarkRefine(std::vector<std::unique_ptr<Mesh>> &mes
       }
       const auto initial_elem_count = fine_mesh.GetGlobalNE();
       fine_mesh.GeneralRefinement(marked_elements, -1, refinement.max_nc_levels);
+      if (design_velocities)
+      {
+        design_velocities->Update();
+      }
       UpdateAfterMeshChange(*mesh.back());
       for (mfem::Array<int> extra;
            fine_mesh.Nonconforming() && AddMarkedElements(*mesh.back(), extra);
            extra.SetSize(0))
       {
         fine_mesh.GeneralRefinement(extra, -1, refinement.max_nc_levels);
+        if (design_velocities)
+        {
+          design_velocities->Update();
+        }
         UpdateAfterMeshChange(*mesh.back());
       }
       const auto final_elem_count = fine_mesh.GetGlobalNE();
@@ -420,7 +428,8 @@ void BaseSolver::SolveEstimateMarkRefine(std::vector<std::unique_ptr<Mesh>> &mes
 
     // Optionally rebalance and write the adapted mesh to file.
     {
-      const auto ratio_pre = mesh::RebalanceMesh(iodata, *mesh.back(), &mesh_counts);
+      const auto ratio_pre =
+          mesh::RebalanceMesh(iodata, *mesh.back(), &mesh_counts, design_velocities.get());
       if (ratio_pre > refinement.maximum_imbalance)
       {
         const auto ratio_post = mesh::GetImbalanceRatio(*mesh.back());
@@ -475,7 +484,7 @@ void BaseSolver::SolveEstimateMarkRefine(std::vector<std::unique_ptr<Mesh>> &mes
   // for example with refinement boxes.
   if (refinement.save_adapt_mesh && it == 0)
   {
-    mesh::RebalanceMesh(iodata, *mesh.back(), &mesh_counts);
+    mesh::RebalanceMesh(iodata, *mesh.back(), &mesh_counts, design_velocities.get());
     mesh::CompleteMeshEntityCounts(*mesh.back(), mesh_counts);
     if (mesh_counts.valid)
     {
