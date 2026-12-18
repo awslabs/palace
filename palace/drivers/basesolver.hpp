@@ -5,8 +5,10 @@
 #define PALACE_DRIVERS_BASE_SOLVER_HPP
 
 #include <memory>
+#include <utility>
 #include <vector>
 #include <fmt/os.h>
+#include <nlohmann/json.hpp>
 #include "fem/errorindicator.hpp"
 #include "utils/filesystem.hpp"
 #include "utils/geodata.hpp"
@@ -38,6 +40,23 @@ protected:
   // Parameters for writing postprocessing outputs.
   fs::path post_dir;
   bool root;
+
+  // Collected only on root, and published with the outputs of the accepted AMR iteration.
+  mutable std::vector<nlohmann::json> convergence_failures;
+  template <typename SolverType>
+  void RecordLinearFailure(const SolverType &solver, nlohmann::json output) const
+  {
+    if (root && !solver.GetConverged() && !solver.GetCorrectionExceeded() &&
+        (solver.GetRelTol() > 0.0 || solver.GetAbsTol() > 0.0))
+    {
+      convergence_failures.push_back({{"Check", "LinearSolve"},
+                                      {"Output", std::move(output)},
+                                      {"ResidualNorm", solver.GetFinalResidualNorm()},
+                                      {"ReferenceNorm", solver.GetReferenceNorm()},
+                                      {"RelativeTolerance", solver.GetRelTol()},
+                                      {"AbsoluteTolerance", solver.GetAbsTol()}});
+    }
+  }
 
   // Performs a solve using the mesh sequence, then reports error indicators and the number
   // of global true dofs.

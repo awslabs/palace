@@ -300,8 +300,29 @@ void BaseSolver::SolveEstimateMarkRefine(std::vector<std::unique_ptr<Mesh>> &mes
     KeepPMLElementSize(iodata, *mesh.back());
   }
 
+  bool previous_failures = false;
+  auto publish_failures = [&]()
+  {
+    if (root && (previous_failures || !convergence_failures.empty()))
+    {
+      json meta = LoadMetadata(post_dir);
+      previous_failures = !convergence_failures.empty();
+      if (previous_failures)
+      {
+        meta["ConvergenceFailures"] = std::move(convergence_failures);
+        WriteMetadata(post_dir, meta);
+      }
+      else if (meta.erase("ConvergenceFailures"))
+      {
+        WriteMetadata(post_dir, meta);
+      }
+      convergence_failures.clear();
+    }
+  };
+
   // Perform initial solve and estimation.
   auto [indicators, ntdof] = Solve(mesh);
+  publish_failures();
   MFEM_VERIFY(solve_converged_,
               "Initial solve did not converge; no converged result to fall back on!");
   auto BuildRefinementIndicators = [&](const ErrorIndicator &current_indicators)
@@ -453,9 +474,11 @@ void BaseSolver::SolveEstimateMarkRefine(std::vector<std::unique_ptr<Mesh>> &mes
           "Solve did not converge after refinement iteration {:d}; halting AMR and "
           "keeping the last converged iteration!\n",
           it);
+      convergence_failures.clear();
       ntdof = prev_ntdof;
       break;
     }
+    publish_failures();
     std::tie(refinement_indicators, masked_pml_elements) =
         BuildRefinementIndicators(indicators);
     err = linalg::Norml2(comm, refinement_indicators);

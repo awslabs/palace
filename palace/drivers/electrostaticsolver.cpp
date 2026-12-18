@@ -67,6 +67,10 @@ ElectrostaticSolver::Solve(const std::vector<std::unique_ptr<Mesh>> &mesh) const
     Mpi::Print("\n");
     laplace_op.GetExcitationVector(idx, *K, V[step], RHS);
     ksp.Mult(RHS, V[step]);
+    if (!ksp.GetConverged())
+    {
+      RecordLinearFailure(ksp, {{"Terminal", idx}});
+    }
 
     // Start Post-processing.
     BlockTimer bt2(Timer::POSTPRO);

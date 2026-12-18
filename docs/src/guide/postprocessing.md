@@ -374,3 +374,27 @@ contributed by each entity depends on its geometry at a given finite-element ord
 the counts this way makes the exact global degree-of-freedom size recoverable for mixed or
 non-simplicial meshes, where triangle and quadrilateral faces (and tetrahedral,
 hexahedral, prism, and pyramid cells) each contribute a different per-order count.
+
+### Convergence diagnostics
+
+When a supported check fails, `palace.json` includes a `ConvergenceFailures` array
+for the reported mesh iteration. A converged run omits the array. Each record identifies
+the check and the output it affects:
+
+- A `LinearSolve` record identifies the electrostatic terminal, magnetostatic current port,
+  or uniform driven-sweep excitation and frequency (GHz). Compare `ResidualNorm` with
+  `max(AbsoluteTolerance, RelativeTolerance * ReferenceNorm)`. These are the norms used
+  by the iterative solver and may include preconditioning. A JSON `null` in a numerical
+  field means the value was nonfinite.
+- An `EigenmodeCount` record gives the requested and converged mode counts when the
+  driver continues with fewer modes. An `EigenvalueEnergyBalance` record gives the
+  mode, relative discrepancy and check threshold. An `EnergyBalance` record lists
+  modes whose imaginary frequency and quality factor use the eigenvalue fallback.
+- An `AdaptiveSweep` record identifies an excitation whose sweep reached its sample
+  limit, the last error estimate and the number of consecutive samples that met
+  the adaptive tolerance. The last estimate alone does not determine convergence.
+  A `ReducedModelSample` record identifies a sampled frequency the reduced model still
+  fails to reproduce after refinement and gives its final relative error.
+
+Coverage currently includes the checks listed above. Internal certification attempts in the
+adaptive sweep can stop early by design and do not produce their own failure records.

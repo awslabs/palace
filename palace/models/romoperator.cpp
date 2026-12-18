@@ -1893,6 +1893,7 @@ RomOperator::SampleUpdate RomOperator::AddSamplePROM(int excitation_idx, double 
       error_full = BasisNorm(update.c - y) / BasisNorm(update.c);
       Mpi::GlobalMax(1, &error_full, comm);
     }
+    update.reproduction_error = error_full;
     update.reproduced = (error_full < tol);
     if (update.reproduced || update.num_refined == max_refine)
     {

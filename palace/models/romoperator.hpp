@@ -771,6 +771,7 @@ public:
     // Number of refinements of u, and whether the PROM with u reproduces it to tol.
     int num_refined = 0;
     bool reproduced = true;
+    double reproduction_error = 0.0;
   };
   static constexpr int max_refine = 4;
   SampleUpdate AddSamplePROM(int excitation_idx, double omega, ComplexVector &u,

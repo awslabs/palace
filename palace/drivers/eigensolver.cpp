@@ -911,6 +911,13 @@ EigenSolver::Solve(const std::vector<std::unique_ptr<Mesh>> &mesh) const
                                   << num_requested << " were requested!");
   if (num_report < num_requested)
   {
+    if (root)
+    {
+      convergence_failures.push_back({{"Check", "EigenmodeCount"},
+                                      {"Converged", num_report},
+                                      {"Requested", num_requested},
+                                      {"RelativeTolerance", iodata.solver.eigenmode.tol}});
+    }
     // Postprocess the converged modes rather than abort, for example when clusters of modes
     // (such as the modes of a PML) keep the eigenvalue solver from converging all of the
     // requested modes within the maximum number of iterations.
@@ -1009,6 +1016,13 @@ EigenSolver::Solve(const std::vector<std::unique_ptr<Mesh>> &mesh) const
         const double error_eb = std::abs(omega - omegas[i]) / std::abs(omegas[i]);
         if (!(error_eb <= tol_eb))
         {
+          if (root)
+          {
+            convergence_failures.push_back({{"Check", "EigenvalueEnergyBalance"},
+                                            {"Output", {{"Mode", i + 1}}},
+                                            {"RelativeError", error_eb},
+                                            {"Tolerance", tol_eb}});
+          }
           modes_eb.push_back(i + 1);
           max_error_eb = std::max(max_error_eb, error_eb);
         }
@@ -1206,6 +1220,13 @@ EigenSolver::Solve(const std::vector<std::unique_ptr<Mesh>> &mesh) const
           break;
         case EnergyBalanceStatus::CONVERGED:
           break;
+      }
+      if (root)
+      {
+        convergence_failures.push_back(
+            {{"Check", "EnergyBalance"},
+             {"Output", {{"Modes", modes}, {"Quantities", {"Im(f)", "Q"}}}},
+             {"Reason", reason}});
       }
       reasons += fmt::format("\n Mode{} {}: {}", (modes.size() > 1) ? "s" : "",
                              fmt::join(modes, ", "), reason);

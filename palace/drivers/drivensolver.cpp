@@ -265,6 +265,14 @@ ErrorIndicator DrivenSolver::SweepUniform(SpaceOperator &space_op) const
 
       Mpi::Print("\n");
       ksp->Mult(RHS, E);
+      if (!ksp->GetConverged())
+      {
+        RecordLinearFailure(
+            *ksp, {{"Excitation", excitation_idx},
+                   {"FrequencyGHz",
+                    iodata.units.Dimensionalize<Units::ValueType::FREQUENCY>(omega) /
+                        (2 * std::numbers::pi)}});
+      }
       E_prev.Push(E);
 
       if (omega_i + 1 == omega_sample.size() &&
@@ -477,6 +485,14 @@ ErrorIndicator DrivenSolver::SweepAdaptive(SpaceOperator &space_op) const
                  update.reproduced ? "" : " (and still does not)");
       num_refined_samples++;
     }
+    if (root && !update.reproduced)
+    {
+      convergence_failures.push_back(
+          {{"Check", "ReducedModelSample"},
+           {"Output", {{"Excitation", excitation_idx}, {"FrequencyGHz", omega * unit_GHz}}},
+           {"RelativeError", update.reproduction_error},
+           {"Tolerance", offline_tol}});
+    }
     num_unreproduced += !update.reproduced;
     prom_op.UpdateMRI(excitation_idx, omega, update.c);
 
@@ -634,6 +650,16 @@ ErrorIndicator DrivenSolver::SweepAdaptive(SpaceOperator &space_op) const
     }
     if (memory < convergence_memory)
     {
+      if (root)
+      {
+        convergence_failures.push_back(
+            {{"Check", "AdaptiveSweep"},
+             {"Output", {{"Excitation", excitation_idx}}},
+             {"LastErrorEstimate", max_errors.back()},
+             {"Tolerance", offline_tol},
+             {"ConsecutiveSamples", memory},
+             {"RequiredConsecutiveSamples", convergence_memory}});
+      }
       Mpi::Warning("Adaptive sampling reached \"AdaptiveMaxSamples\" = {:d} before "
                    "converging to \"AdaptiveTol\" = {:.3e} (last error estimate {:.3e}): "
                    "the outputs may not be accurate to the tolerance. Increase "
