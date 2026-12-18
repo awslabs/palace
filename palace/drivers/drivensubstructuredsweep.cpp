@@ -243,6 +243,20 @@ DrivenSubstructuredSweep::DrivenSubstructuredSweep(const IoData &iodata,
                  "\"Solver.Substructuring.EnvironmentModes\" is not used!\n");
 #endif
   }
+  // A compression's error moves each sharp pole of S_E by about as much: near a mode, a
+  // compressed sample is off by about the tolerance over the distance to it, which the mode
+  // held apart (the exact operator's) does not cancel.
+  if (modes && sub.compression_tol > 0.0)
+  {
+    Mpi::Warning(
+        "The environment's modes are held apart from samples of its condensation "
+        "compressed within \"Solver.Substructuring.CompressionTol\" {:.1e}: near a "
+        "sharp mode a compressed sample is off by about the tolerance over the "
+        "distance to it, which the mode does not cancel, and the sampling can "
+        "return there without converging (condense the environment exactly, "
+        "\"CompressionTol\" 0, for sharp modes)!\n",
+        sub.compression_tol);
+  }
 }
 
 void DrivenSubstructuredSweep::SetUpModel()
