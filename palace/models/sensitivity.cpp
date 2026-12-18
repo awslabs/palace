@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstring>
 #include <limits>
 #include <fmt/format.h>
 #include <nlohmann/json.hpp>
@@ -200,9 +201,89 @@ std::string LumpedPortDerivativeName(int idx, const std::string &element)
   return fmt::format("LumpedPorts[{:d}].{}", idx, element);
 }
 
-void WriteSensitivities(const nlohmann::json &sensitivities,
-                        const std::filesystem::path &post_dir, MPI_Comm comm)
+std::string LumpedPortWidthDerivativeName(int idx, int e)
 {
+  return fmt::format("LumpedPorts[{:d}].Elements[{:d}].Width", idx, e + 1);
+}
+
+std::string SurfaceCurrentWidthDerivativeName(int idx, int e)
+{
+  return fmt::format("SurfaceCurrents[{:d}].Elements[{:d}].Width", idx, e + 1);
+}
+
+namespace
+{
+
+// Three values per node from a true DOF vector, times a scale, as bytes.
+std::string NodeBytes(const std::vector<std::array<int, 3>> &tdofs, const Vector &v,
+                      double scale)
+{
+  const auto *h_v = v.HostRead();
+  std::string bytes(3 * tdofs.size() * sizeof(double), '\0');
+  for (std::size_t k = 0; k < tdofs.size(); k++)
+  {
+    for (int c = 0; c < 3; c++)
+    {
+      const double x = (tdofs[k][c] >= 0) ? h_v[tdofs[k][c]] * scale : 0.0;
+      std::memcpy(bytes.data() + (3 * k + c) * sizeof(double), &x, sizeof(double));
+    }
+  }
+  return bytes;
+}
+
+}  // namespace
+
+NodalGradients::NodalGradients(const IoData &iodata, const Mesh &mesh)
+  : mesh(mesh.Get()), scale(iodata.units.GetMeshLengthRelativeScale())
+{
+  const auto &nodal_fespace =
+      dynamic_cast<const mfem::ParFiniteElementSpace &>(*this->mesh.GetNodes()->FESpace());
+  const int sdim = this->mesh.SpaceDimension();
+  for (int i = 0; i < nodal_fespace.GetNDofs(); i++)
+  {
+    if (nodal_fespace.GetLocalTDofNumber(nodal_fespace.DofToVDof(i, 0)) < 0)
+    {
+      continue;
+    }
+    std::array<int, 3> t = {-1, -1, -1};
+    for (int c = 0; c < sdim; c++)
+    {
+      t[c] = nodal_fespace.GetLocalTDofNumber(nodal_fespace.DofToVDof(i, c));
+    }
+    tdofs.push_back(t);
+  }
+
+  // The positions of the nodes, the first part of the file.
+  Vector X_t(nodal_fespace.GetTrueVSize());
+  nodal_fespace.GetRestrictionMatrix()->Mult(*this->mesh.GetNodes(), X_t);
+  parts.push_back(NodeBytes(tdofs, X_t, scale));
+}
+
+NodalGradients::~NodalGradients() = default;
+
+void NodalGradients::Add(nlohmann::json entry, const Vector &g, double unit)
+{
+  parts.push_back(NodeBytes(tdofs, g, unit / scale));
+  outputs.push_back(std::move(entry));
+}
+
+nlohmann::json NodalGradients::Write(const std::filesystem::path &post_dir) const
+{
+  // The positions of the nodes, then each gradient, each in the order of the processes.
+  constexpr auto file = "sensitivity-gradient.bin";
+  WriteRootOutputFileParts(post_dir / file, mesh.GetComm(), parts);
+  long long n = static_cast<long long>(tdofs.size());
+  Mpi::GlobalSum(1, &n, mesh.GetComm());
+  return {{"File", file}, {"Nodes", n}, {"Outputs", outputs}};
+}
+
+void WriteSensitivities(nlohmann::json sensitivities, const std::filesystem::path &post_dir,
+                        MPI_Comm comm, const NodalGradients *gradients)
+{
+  if (gradients)
+  {
+    sensitivities["Gradient"] = gradients->Write(post_dir);
+  }
   WriteRootOutputFile(post_dir / "sensitivity.json", comm,
                       [&](std::ostream &os) { os << sensitivities.dump(2) << '\n'; });
 }

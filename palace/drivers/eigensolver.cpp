@@ -1318,6 +1318,11 @@ void EigenSolver::PostprocessSensitivities(
   // R q_e, L q_e and C / q_e of each element e change with its shape, through
   // q_e = n w_e / l_e (see LumpedPortData).
   const DesignVelocities velocities(design_velocities.get(), iodata, space_op.GetMesh());
+  std::unique_ptr<NodalGradients> gradients;
+  if (iodata.sensitivity.gradient)
+  {
+    gradients = std::make_unique<NodalGradients>(iodata, space_op.GetMesh());
+  }
   const int n_modes = static_cast<int>(omega.size());
   Mpi::Print("\nComputing the sensitivities of {:d} mode{}\n", n_modes,
              (n_modes > 1) ? "s" : "");
@@ -1434,6 +1439,17 @@ void EigenSolver::PostprocessSensitivities(
     }
   }
 
+  // The derivatives with respect to a relative change of the width of each port element,
+  // to which its per-square values R q_e and L q_e are proportional and C / q_e inversely
+  // so, for the clients of the gradients to chain with the changes of q_e = n w_e / l_e.
+  std::map<std::pair<int, int>, std::size_t> width_names;
+  for (const auto &term : port_terms)
+  {
+    if (width_names.try_emplace({term.idx, term.elem}, names.size()).second)
+    {
+      names.push_back(LumpedPortWidthDerivativeName(term.idx, term.elem));
+    }
+  }
   std::vector<std::vector<std::complex<double>>> domega(
       names.size(), std::vector<std::complex<double>>(n_modes, 0.0));
   std::vector<bool> degenerate(n_modes, false);
@@ -1512,7 +1528,7 @@ void EigenSolver::PostprocessSensitivities(
     auto Product = [&](const ComplexOperator *dT) -> std::complex<double>
     { return dT ? TransposeProduct(comm, *dT, x, y) : 0.0; };
     std::size_t k = 0;
-    if (velocities.Size() > 0)
+    if (velocities.Size() > 0 || gradients)
     {
       const auto dT = space_op.GetSystemShapeDerivative(1.0, lambda, lambda2, omega[m]);
       Vector gr, gi;
@@ -1521,6 +1537,22 @@ void EigenSolver::PostprocessSensitivities(
       for (std::size_t p = 0; p < velocities.Size(); p++)
       {
         domega[k++][m] = a * dr[p] + b * di[p];
+      }
+      if (gradients)
+      {
+        // The real and imaginary parts of the gradient of ω, a gr + b gi, and that of Q.
+        Vector dwr(gr), dwi(gr);
+        dwr *= a.real();
+        dwr.Add(b.real(), gi);
+        dwi *= a.imag();
+        dwi.Add(b.imag(), gi);
+        gradients->Add({{"Quantity", "Frequency"}, {"Mode", m + 1}}, dwr, GHz);
+        if (const auto q = QualityFactor(omega[m]))
+        {
+          dwr *= (*q)[1];
+          dwr.Add((*q)[2], dwi);
+          gradients->Add({{"Quantity", "QualityFactor"}, {"Mode", m + 1}}, dwr, 1.0);
+        }
       }
     }
     for (const auto &term : material_terms)
@@ -1545,6 +1577,7 @@ void EigenSolver::PostprocessSensitivities(
         domega[p][m] += dw * dlogc[p][t];
       }
       domega[port_names.at({term.idx, term.element})][m] += dw;
+      domega[width_names.at({term.idx, term.elem})][m] += (term.element == 2) ? -dw : dw;
     }
   }
 
@@ -1599,7 +1632,7 @@ void EigenSolver::PostprocessSensitivities(
        {{"Unit", "GHz"}, {"Modes", modes}, {"Value", f}, {"Derivatives", std::move(df)}}},
       {"QualityFactor",
        {{"Unit", ""}, {"Modes", modes}, {"Value", Q}, {"Derivatives", std::move(dQ)}}}};
-  WriteSensitivities(sensitivities, post_dir, comm);
+  WriteSensitivities(sensitivities, post_dir, comm, gradients.get());
 }
 
 }  // namespace palace
