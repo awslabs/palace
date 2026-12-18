@@ -97,6 +97,10 @@ protected:
   PetscScalar sigma;
   bool sinvert, region;
 
+  // Whether the eigenvalues are sought nearest the target in magnitude, which keeps a
+  // quality factor region (see SetMinQualityFactor) for an imaginary shift only.
+  bool magnitude = false;
+
   // Storage for computed residual norms and eigenvector normalizations.
   std::unique_ptr<PetscReal[]> res, xscale;
 

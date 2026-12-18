@@ -62,6 +62,10 @@ constexpr double kModeBottomGap = 1.0e-6, kModeRegionMinQ = 0.54;
 // factor Q the condensed environment exceeds its smooth part by up to about 2Q, and the
 // error of a mode held apart enters the remainder's samples near it as much amplified.
 constexpr double kModeTolFactor = 1.0e-4;
+// The tolerance of the modes set aside (strongly damped, as of lumped ports): to the
+// modes', or to "AdaptiveTol", they take many restarts, the more as they come in pairs,
+// holding back the count of the others.
+constexpr double kModeLooseTol = 1.0e-3;
 
 // The functional of a wave port's S-parameter at ω as a true-DOF vector l (S = l^T E), as
 // in WavePortData::GetSParameter: s / (sqrt(2) R), the unconjugated reaction of the field
@@ -450,11 +454,8 @@ void DrivenSubstructuredSweep::FindModes(std::vector<std::pair<double, Record>> 
   opts.num_modes = kModesPerShift;
   opts.max_it = kModeRestarts;
   opts.tol = kModeTolFactor * iodata.solver.driven.adaptive_tol;
-  // The modes set aside (strongly damped, as of lumped ports) converge to "AdaptiveTol"
-  // only: to the modes' tolerance they take many restarts, holding back the count of the
-  // others.
   opts.loose_q = kModeMinQ;
-  opts.loose_ratio = 1.0 / kModeTolFactor;
+  opts.loose_ratio = std::max(1.0, kModeLooseTol / opts.tol);
   opts.min_q = kModeRegionMinQ;
   opts.verbose = iodata.problem.verbose;
   Mpi::Print(" The environment's modes held on Γ in {:.6e}–{:.6e} GHz, of quality factor "

@@ -397,9 +397,20 @@ void SlepcEigenvalueSolver::Customize()
     PalacePetscCall(KSPSetType(ksp, KSPPREONLY));
   }
 
-  // Configure the region based on the given target if necessary.
+  // Configure the region based on the given target if necessary. Nearest the target in
+  // magnitude, only the quality factor region of an imaginary shift (the eigenvalues
+  // sorted as their shift-and-invert's dominate, the strongly damped ones near the shift
+  // last instead of first).
   q_region = false;
-  if (sinvert && region)
+  if (sinvert && magnitude && PetscRealPart(sigma) == 0.0 &&
+      PetscImaginaryPart(sigma) > 0.0 && q_min > 0.5)
+  {
+    const PetscReal si = PetscImaginaryPart(sigma);
+    const PetscReal s = (q_bottom > 0.0 && q_bottom < si) ? q_bottom : si;
+    ConfigureQualityFactorRegion(GetRG(), s / gamma, q_min);
+    q_region = true;
+  }
+  else if (sinvert && region)
   {
     if (PetscImaginaryPart(sigma) == 0.0)
     {
@@ -548,6 +559,7 @@ void SlepcEPSSolverBase::SetMaxIter(int max_it)
 
 void SlepcEPSSolverBase::SetWhichEigenpairs(EigenvalueSolver::WhichType type)
 {
+  magnitude = false;
   switch (type)
   {
     case WhichType::LARGEST_MAGNITUDE:
@@ -573,6 +585,7 @@ void SlepcEPSSolverBase::SetWhichEigenpairs(EigenvalueSolver::WhichType type)
     case WhichType::TARGET_MAGNITUDE:
       PalacePetscCall(EPSSetWhichEigenpairs(eps, EPS_TARGET_MAGNITUDE));
       region = false;
+      magnitude = true;
       break;
     case WhichType::TARGET_REAL:
       PalacePetscCall(EPSSetWhichEigenpairs(eps, EPS_TARGET_REAL));
@@ -1160,6 +1173,7 @@ void SlepcPEPSolverBase::SetMaxIter(int max_it)
 
 void SlepcPEPSolverBase::SetWhichEigenpairs(EigenvalueSolver::WhichType type)
 {
+  magnitude = false;
   switch (type)
   {
     case WhichType::LARGEST_MAGNITUDE:
@@ -1185,6 +1199,7 @@ void SlepcPEPSolverBase::SetWhichEigenpairs(EigenvalueSolver::WhichType type)
     case WhichType::TARGET_MAGNITUDE:
       PalacePetscCall(PEPSetWhichEigenpairs(pep, PEP_TARGET_MAGNITUDE));
       region = false;
+      magnitude = true;
       break;
     case WhichType::TARGET_REAL:
       PalacePetscCall(PEPSetWhichEigenpairs(pep, PEP_TARGET_REAL));
