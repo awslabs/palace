@@ -812,11 +812,10 @@ class Palace(CMakePackage, CudaPackage, ROCmPackage):
         depends_on("mfem~sundials", when="~sundials")
         depends_on("mfem+gslib", when="+gslib")
         depends_on("mfem~gslib", when="~gslib")
-        # Palace tests require mfem+exceptions, checked at build time.
-        # TODO: depends_on("mfem+exceptions", type="test") should work but
-        # the concretizer enables +exceptions even for non-test builds:
-        # https://github.com/spack/spack/issues/51775
-        # depends_on("mfem+exceptions", type="test")
+        # The unit tests check that MFEM assertions throw. Spack merges the dependencies on a
+        # package with the same condition, test or not, so this must be the only one on mfem
+        # with the condition @0.16: alone (https://github.com/spack/spack/issues/51775)
+        depends_on("mfem+exceptions", type="test")
 
         depends_on("mfem+libunwind", when="build_type=Debug")
         depends_on("eigen@3.5:", type="build")
@@ -932,7 +931,9 @@ class Palace(CMakePackage, CudaPackage, ROCmPackage):
             depends_on(f"superlu-dist{rocm_variant}", when=f"+superlu-dist{rocm_variant}")
             depends_on(f"strumpack{rocm_variant}", when=f"+strumpack{rocm_variant}")
 
-    depends_on("catch2@3:", type="test")
+    # Catch2 3.16.1 passes the EXTRA_ARGS of catch_discover_tests to the test as one argument
+    # (https://github.com/catchorg/Catch2/issues/3239)
+    depends_on("catch2@3:3.16.0,3.16.2:", type="test")
 
     def cmake_args(self):
         args = [

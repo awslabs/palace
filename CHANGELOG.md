@@ -346,6 +346,14 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     circuit synthesis), and `qpu17_eigenmode`. Their mesh is gzip-compressed, so they are
     skipped when MFEM is built without zlib.
     [PR 1342](https://github.com/awslabs/palace/pull/1342).
+  - The Spack package builds MFEM with exceptions, which the unit tests need, when it
+    builds the tests (`--test root`), without `^mfem+exceptions`.
+    [PR 1383](https://github.com/awslabs/palace/pull/1383).
+  - The Spack package does not build the unit tests with Catch2 3.16.1, which passes the
+    extra arguments of `catch_discover_tests` to the test as one
+    ([catchorg/Catch2#3239](https://github.com/catchorg/Catch2/issues/3239)), so that the
+    unit tests on MFEM's debug device and on GPUs failed.
+    [PR 1383](https://github.com/awslabs/palace/pull/1383).
 
 ## [0.20.0] - 2026-11-23
 
