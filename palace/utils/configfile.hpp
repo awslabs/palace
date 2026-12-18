@@ -1629,6 +1629,9 @@ public:
   bool enabled = false;
   std::string velocities = "";
 
+  // Write the gradients of the outputs with respect to the positions of the mesh nodes.
+  bool gradient = false;
+
   bool empty() const { return !enabled; }
 
   SensitivityData() = default;

@@ -1011,6 +1011,11 @@ void MagnetostaticSolver::PostprocessSensitivities(CurlCurlOperator &curlcurl_op
   // fixed current densities: at fixed currents, the share b_ie of element e of source i
   // scales with the inverse of its width w_e, which gives T_ij = Σₑ b_ieᵀ A_j ∂log w_e.
   const DesignVelocities velocities(design_velocities.get(), iodata, curlcurl_op.GetMesh());
+  std::unique_ptr<NodalGradients> gradients;
+  if (iodata.sensitivity.gradient)
+  {
+    gradients = std::make_unique<NodalGradients>(iodata, curlcurl_op.GetMesh());
+  }
   Mpi::Print("\nComputing the sensitivities of the inductance matrix\n");
   const auto comm = curlcurl_op.GetComm();
   const double H = iodata.units.GetScaleFactor<Units::ValueType::INDUCTANCE>();
@@ -1024,8 +1029,9 @@ void MagnetostaticSolver::PostprocessSensitivities(CurlCurlOperator &curlcurl_op
   auto derivatives = nlohmann::json::object();
 
   // The products b_ieᵀ A_j of the share of each element of each source with the solutions,
-  // and the derivatives with respect to a relative change of the width of each element, at
-  // fixed geometry: ∂M_ij/∂log w_e = -(T_ij + T_ji) / (I_i I_j) per unit ∂log w_e.
+  // and the derivatives with respect to a relative change of the width of each uniform
+  // element, at fixed geometry: ∂M_ij/∂log w_e = -(T_ij + T_ji) / (I_i I_j) per unit
+  // ∂log w_e.
   std::vector<int> source;
   std::vector<double> bA;
   {
@@ -1052,7 +1058,32 @@ void MagnetostaticSolver::PostprocessSensitivities(CurlCurlOperator &curlcurl_op
              ((source[k] == j) ? bA[k * n + i] : 0.0)) /
            (I_inc[i] * I_inc[j]);
   };
-  if (velocities.Size() > 0)
+  {
+    std::size_t k = 0;
+    for (const auto &[idx, data] : surf_j_op)
+    {
+      for (std::size_t e = 0; e < data.elements.size(); e++, k++)
+      {
+        // The current density of a coaxial element depends on no width of its geometry.
+        if (dynamic_cast<const CoaxialElementData *>(data.elements[e].source.get()))
+        {
+          continue;
+        }
+        mfem::DenseMatrix D(n);
+        for (int i = 0; i < n; i++)
+        {
+          for (int j = 0; j < n; j++)
+          {
+            D(i, j) = WidthDerivative(k, i, j);
+          }
+        }
+        derivatives[SurfaceCurrentWidthDerivativeName(idx, static_cast<int>(e))] =
+            ToJson(D, H);
+      }
+    }
+  }
+
+  if (velocities.Size() > 0 || gradients)
   {
     const auto dlogw = velocities.Differentiate(
         [&](const mfem::ParMesh &moved)
@@ -1098,6 +1129,12 @@ void MagnetostaticSolver::PostprocessSensitivities(CurlCurlOperator &curlcurl_op
           }
           dM[p](i, j) = dM[p](j, i) = d[p] / (I_inc[i] * I_inc[j]) + dw;
         }
+        if (gradients)
+        {
+          gradients->Add(
+              {{"Quantity", "Inductance"}, {"Terminals", {terminals[i], terminals[j]}}}, g,
+              H / (I_inc[i] * I_inc[j]));
+        }
       }
     }
     for (std::size_t p = 0; p < dM.size(); p++)
@@ -1133,7 +1170,7 @@ void MagnetostaticSolver::PostprocessSensitivities(CurlCurlOperator &curlcurl_op
                                           {"Terminals", terminals},
                                           {"Value", ToJson(M, H)},
                                           {"Derivatives", std::move(derivatives)}}}};
-  WriteSensitivities(sensitivities, post_dir, comm);
+  WriteSensitivities(sensitivities, post_dir, comm, gradients.get());
 }
 
 }  // namespace palace

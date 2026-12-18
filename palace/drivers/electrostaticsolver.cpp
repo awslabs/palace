@@ -209,6 +209,11 @@ void ElectrostaticSolver::PostprocessSensitivities(
   // respect to a relative change of the permittivity of a material, it is its share of the
   // form.
   const DesignVelocities velocities(design_velocities.get(), iodata, laplace_op.GetMesh());
+  std::unique_ptr<NodalGradients> gradients;
+  if (iodata.sensitivity.gradient)
+  {
+    gradients = std::make_unique<NodalGradients>(iodata, laplace_op.GetMesh());
+  }
   Mpi::Print("\nComputing the sensitivities of the capacitance matrix\n");
   const auto comm = laplace_op.GetComm();
   const double F = iodata.units.Dimensionalize<Units::ValueType::CAPACITANCE>(1.0);
@@ -219,7 +224,7 @@ void ElectrostaticSolver::PostprocessSensitivities(
     terminals.push_back(idx);
   }
   auto derivatives = nlohmann::json::object();
-  if (velocities.Size() > 0)
+  if (velocities.Size() > 0 || gradients)
   {
     const auto dK = laplace_op.GetStiffnessShapeDerivative();
     std::vector<mfem::DenseMatrix> dC(velocities.Size(), mfem::DenseMatrix(n));
@@ -233,6 +238,12 @@ void ElectrostaticSolver::PostprocessSensitivities(
         for (std::size_t p = 0; p < d.size(); p++)
         {
           dC[p](i, j) = dC[p](j, i) = d[p];
+        }
+        if (gradients)
+        {
+          gradients->Add(
+              {{"Quantity", "Capacitance"}, {"Terminals", {terminals[i], terminals[j]}}}, g,
+              F);
         }
       }
     }
@@ -260,7 +271,7 @@ void ElectrostaticSolver::PostprocessSensitivities(
                                           {"Terminals", terminals},
                                           {"Value", ToJson(C, F)},
                                           {"Derivatives", std::move(derivatives)}}}};
-  WriteSensitivities(sensitivities, post_dir, comm);
+  WriteSensitivities(sensitivities, post_dir, comm, gradients.get());
 }
 
 }  // namespace palace

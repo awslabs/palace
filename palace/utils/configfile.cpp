@@ -2238,6 +2238,7 @@ SensitivityData::SensitivityData(const json &sensitivity)
 {
   enabled = true;
   velocities = sensitivity.value("Velocities", velocities);
+  gradient = sensitivity.value("Gradient", gradient);
 }
 
 int GetNumSteps(double start, double end, double delta)
