@@ -45,6 +45,27 @@ CEED_QFUNCTION(f_shape_hcurl_22)(void *__restrict__ ctx, CeedInt Q,
   return 0;
 }
 
+// Derivative of (Q u, w) for scalar fields mapped by 1 / |J| (curls of H(curl) fields):
+// S = -(w Q u) I. in[1] is the quadrature weight, and u and w are in[2] and in[3].
+CEED_QFUNCTION(f_shape_l2_22)(void *__restrict__ ctx, CeedInt Q,
+                              const CeedScalar *const *in, CeedScalar *const *out)
+{
+  const CeedScalar *attr = in[0], *wdetJ = in[0] + Q, *adjJt = in[0] + 2 * Q, *qw = in[1],
+                   *u = in[2], *w = in[3];
+  CeedScalar *v = out[0];
+
+  CeedPragmaSIMD for (CeedInt i = 0; i < Q; i++)
+  {
+    const CeedScalar s = CoeffUnpack1((const CeedIntScalar *)ctx, (CeedInt)attr[i]) *
+                         qw[i] * qw[i] / wdetJ[i] * u[i] * w[i];
+    for (CeedInt k = 0; k < 4; k++)
+    {
+      v[i + Q * k] = -s * adjJt[i + Q * k];
+    }
+  }
+  return 0;
+}
+
 // Derivative of (Q u, w): S = Q u w I.
 CEED_QFUNCTION(f_shape_mass_22)(void *__restrict__ ctx, CeedInt Q,
                                 const CeedScalar *const *in, CeedScalar *const *out)
