@@ -1132,6 +1132,105 @@ TestSpheresSensitivity(const palace::test::RegressionOptions &opts)
   };
 }
 
+// The design velocities of the cylinder cavity case, in cm: translations, rotations about
+// x and z, and the fields (x, y, 0) and (0, 0, z), which scale its radius and height.
+std::function<void(const palace::IoData &)> CylinderVelocities()
+{
+  using Point = std::array<double, 3>;
+  return WriteVelocities({{"tx", TranslationX},
+                          {"ty", TranslationY},
+                          {"tz", TranslationZ},
+                          {"rx", [](const Point &x) { return Point{0.0, -x[2], x[1]}; }},
+                          {"rz", [](const Point &x) { return Point{-x[1], x[0], 0.0}; }},
+                          {"radial", [](const Point &x) { return Point{x[0], x[1], 0.0}; }},
+                          {"axial", [](const Point &x) { return Point{0.0, 0.0, x[2]}; }}});
+}
+
+// Check the sensitivities of the cylinder cavity case, next to eig.csv: zero for
+// translations and rotations, and the derivatives of the frequencies of TM010 and TM011 and
+// the quality factor of TM010 with respect to the radius, the height and the material
+// properties against their analytic values, to the discretization error.
+palace::test::CustomCheck
+TestCylinderSensitivity(const palace::test::RegressionOptions &opts)
+{
+  return [opts](palace::Table &actual, palace::Table &reference,
+                const std::filesystem::path &path)
+  {
+    palace::test::CompareCSVFiles(actual, reference, opts);
+    const auto sensitivities = ReadSensitivities(path);
+
+    // The cavity has radius a = 2.74 cm and height d = 5.48 cm along z, a dielectric with
+    // relative permittivity 2.08, and walls of surface resistance Rs.
+    const double a = 2.74, d = 5.48, eps_r = 2.08, tan_delta = 4.0e-4, Rs = 0.0184;
+    const double B = palace::electromagnetics::c0_ * 1.0e-7 / std::sqrt(eps_r) /
+                     (2.0 * std::numbers::pi);  // GHz cm
+    const double eta = palace::electromagnetics::Z0_ / std::sqrt(eps_r);
+    const double x01 = 2.404825557695773;
+    // TM010 and TM011 are modes 1 and 4.
+    for (const auto &entry : {std::pair{"Frequency", 0}, std::pair{"Frequency", 3},
+                              std::pair{"QualityFactor", 0}})
+    {
+      const char *quantity = entry.first;
+      const int m = entry.second;
+      const auto &data = sensitivities.at(quantity);
+      const auto &derivatives = data.at("Derivatives");
+      const double value = data.at("Value")[m];
+      const auto D = [&](const char *name)
+      { return derivatives.at(name)[m].get<double>(); };
+      // Rigid motions leave the cavity unchanged.
+      for (const auto *name : {"tx", "ty", "tz", "rx", "rz"})
+      {
+        INFO(quantity << " of mode " << m + 1 << ", " << name << ": " << D(name));
+        CHECK(std::abs(D(name)) <= 1.0e-8 * std::abs(value));
+      }
+
+      const double kd = (m == 0) ? 0.0 : std::numbers::pi / d, ka = x01 / a;
+      double radial_ref, axial_ref, rtol;
+      if (std::string(quantity) == "Frequency")
+      {
+        // f = B √(ka² + kd²) for TM01p, with ka = x01 / a and kd = p π / d, and f ∝ 1 /
+        // √(με) up to the small effect of the impedance of the walls.
+        const double f = B * std::sqrt(ka * ka + kd * kd);
+        radial_ref = -f * ka * ka / (ka * ka + kd * kd);
+        axial_ref = -f * kd * kd / (ka * ka + kd * kd);
+        rtol = 5.0e-3;
+        for (const auto *name : {"Materials[1].Permittivity", "Materials[1].Permeability"})
+        {
+          CHECK_THAT(D(name), Catch::Matchers::WithinRel(-0.5 * value, 1.0e-6));
+        }
+      }
+      else
+      {
+        // 1 / Q = 1 / Qc + tan δ for TM010, with Qc = x01 η / (2 Rs (1 + a / d)) and
+        // η = √(μ / ε).
+        const double Qc = x01 * eta / (2.0 * Rs * (1.0 + a / d)),
+                     s = value * value / Qc * (a / d) / (1.0 + a / d);
+        radial_ref = -s;
+        axial_ref = s;
+        rtol = 1.0e-2;
+        CHECK_THAT(D("Materials[1].LossTan"),
+                   Catch::Matchers::WithinRel(-value * value * tan_delta, 1.0e-5));
+        CHECK_THAT(D("Materials[1].Permittivity"),
+                   Catch::Matchers::WithinRel(-0.5 * value * value / Qc, rtol));
+        CHECK_THAT(D("Materials[1].Permeability"),
+                   Catch::Matchers::WithinRel(0.5 * value * value / Qc, rtol));
+      }
+      INFO(quantity << " of mode " << m + 1 << ": value " << value << ", radial "
+                    << D("radial") << " (analytic " << radial_ref << "), axial "
+                    << D("axial") << " (analytic " << axial_ref << ")");
+      CHECK_THAT(D("radial"), Catch::Matchers::WithinRel(radial_ref, rtol));
+      if (axial_ref == 0.0)
+      {
+        CHECK(std::abs(D("axial")) <= 1.0e-6 * std::abs(value));
+      }
+      else
+      {
+        CHECK_THAT(D("axial"), Catch::Matchers::WithinRel(axial_ref, rtol));
+      }
+    }
+  };
+}
+
 // The design velocities of the rings case, in μm: a dilation, translations, and the radius
 // of the inner ring, of radius r_a = 10 μm and width w = 1 μm in z = 0: a unit radial
 // displacement within 1.5 μm of its center line, 0 beyond 6 μm, which keeps its width.
@@ -3295,6 +3394,23 @@ TEST_CASE("cylinder_cavity_impedance_conductivity_slp",
   opts.paraview_fields = false;
   palace::test::RunRegressionCase("cylinder", "cavity_impedance_conductivity_slp.json",
                                   "cavity_impedance_conductivity_slp", opts);
+}
+
+// The cylinder cavity with impedance walls, with the sensitivities of its eigenmodes (see
+// TestCylinderSensitivity).
+TEST_CASE("cylinder_cavity_sensitivity", "[Serial][Parallel][GPU][Regression]")
+{
+  palace::test::RegressionOptions opts;
+  opts.rtol = 1.0e-4;
+  opts.atol = 1.0e-16;
+  opts.excluded_columns = eigen_excluded;
+  opts.skip_rowcount = true;
+  opts.paraview_fields = false;
+  opts.sensitivity = true;
+  opts.custom_checks["eig.csv"] = TestCylinderSensitivity(opts);
+  opts.prepare = CylinderVelocities();
+  palace::test::RunRegressionCase("cylinder", "cavity_sensitivity.json",
+                                  "cavity_sensitivity", opts);
 }
 
 TEST_CASE("cylinder_waveguide", "[Serial][Parallel][GPU][Regression]")
