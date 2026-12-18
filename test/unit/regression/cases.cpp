@@ -3701,6 +3701,24 @@ TEST_CASE("substructuring_driven_box_adaptive_modes", "[Serial][Parallel][Regres
                                   "adaptive_modes", opts);
 }
 
+// The same, the environment's modes found and saved by one run (EnvironmentModesOnly), and
+// read by the sweep of another (EnvironmentModesFile), as on fewer processes than the
+// shift's kept factors take: against the same references.
+TEST_CASE("substructuring_driven_box_adaptive_modes_split",
+          "[Serial][Parallel][Regression]")
+{
+  palace::test::RegressionOptions opts;
+  opts.rtol = 1.0e-6;
+  opts.atol = 1.0e-22;
+  opts.linear_solver_policy = force_default_solver;
+  opts.paraview_fields = false;
+  opts.stage = "adaptive_modes_split";
+  opts.setup_config = "driven_adaptive_modes_only.json";
+  palace::test::RunRegressionCase("substructuring_driven_box",
+                                  "driven_adaptive_modes_file.json", "adaptive_modes",
+                                  opts);
+}
+
 #if defined(MFEM_USE_MUMPS)
 
 // The box at order 3 (|Γ| = 1722, the interface system in many blocks over the process

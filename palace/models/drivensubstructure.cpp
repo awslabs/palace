@@ -1381,6 +1381,7 @@ constexpr std::uint32_t kHeaderTag = ModelFile::Tag("DHED"),
                         kSamplingTag = ModelFile::Tag("DSMP"),
                         kLimitedTag = ModelFile::Tag("DLIM"),
                         kModesTag = ModelFile::Tag("DMOD"),
+                        kModesWindowTag = ModelFile::Tag("DMWN"),
                         kEnvRecordTag = substructuring::kEnvironmentRecordTag,
                         kRecordTag = ModelFile::Tag("DREC");
 
@@ -2012,6 +2013,7 @@ void DrivenSubstructureModel::WriteModes(const std::string &path) const
     x.insert(x.end(), modal.port.begin() + m * np, modal.port.begin() + (m + 1) * np);
   }
   AppendArray(path, kModesTag, x);
+  AppendArray(path, kModesWindowTag, std::vector<double>{modal.lo, modal.hi});
 }
 
 void DrivenSubstructureModel::ReadHeader(const std::string &path, MPI_Comm comm)
@@ -2090,23 +2092,99 @@ void DrivenSubstructureModel::ReadHeader(const std::string &path, MPI_Comm comm)
   {
     std::vector<std::complex<double>> x;
     read(kModesTag, x);
-    const std::size_t ne = excitations.size(), np = ports.size(),
-                      stride = 2 + 3 * static_cast<std::size_t>(nG) + ne + np;
-    incomplete(!x.empty() && x.size() % stride == 0);
-    for (std::size_t q = 0; q < x.size(); q += stride)
-    {
-      auto it = x.begin() + q;
-      modal.lambda.push_back(*it++);
-      modal.norm.push_back(*it++);
-      for (auto *u : {&modal.uK, &modal.uC, &modal.uM})
-      {
-        u->emplace_back(it, it + nG);
-        it += nG;
-      }
-      modal.src.insert(modal.src.end(), it, it + ne);
-      modal.port.insert(modal.port.end(), it + ne, it + ne + np);
-    }
+    incomplete(SetModalPart(x));
   }
+}
+
+bool DrivenSubstructureModel::SetModalPart(const std::vector<std::complex<double>> &x)
+{
+  const std::size_t ne = excitations.size(), np = ports.size(),
+                    stride = 2 + 3 * static_cast<std::size_t>(nG) + ne + np;
+  if (x.empty() || x.size() % stride != 0)
+  {
+    return false;
+  }
+  for (std::size_t q = 0; q < x.size(); q += stride)
+  {
+    auto it = x.begin() + q;
+    modal.lambda.push_back(*it++);
+    modal.norm.push_back(*it++);
+    for (auto *u : {&modal.uK, &modal.uC, &modal.uM})
+    {
+      u->emplace_back(it, it + nG);
+      it += nG;
+    }
+    modal.src.insert(modal.src.end(), it, it + ne);
+    modal.port.insert(modal.port.end(), it + ne, it + ne + np);
+  }
+  return true;
+}
+
+void DrivenSubstructureModel::ReadModes(const std::string &path, MPI_Comm comm)
+{
+  const auto file = ModelFile::Read(path, comm);
+  MFEM_VERIFY(file.version > 0,
+              "Cannot read the environment's modes \""
+                  << path
+                  << "\" (save them first, with "
+                     "config[\"Solver\"][\"Substructuring\"][\"EnvironmentModesOnly\"])!");
+  auto incomplete = [&](bool ok)
+  {
+    MFEM_VERIFY(ok,
+                "The saved environment's modes \""
+                    << path
+                    << "\" are incomplete: save them again, with "
+                       "config[\"Solver\"][\"Substructuring\"][\"EnvironmentModesOnly\"]!");
+  };
+  auto read = [&](std::uint32_t tag, auto &v)
+  {
+    using T = typename std::decay_t<decltype(v)>::value_type;
+    const auto *r = file.Find(tag);
+    incomplete(r && r->size % static_cast<long long>(sizeof(T)) == 0);
+    const std::vector<char> p = ModelFile::ReadPayload(path, *r, comm);
+    incomplete(p.size() == static_cast<std::size_t>(r->size));
+    v.resize(p.size() / sizeof(T));
+    std::memcpy(v.data(), p.data(), p.size());
+  };
+  std::vector<int> head;
+  read(kHeaderTag, head);
+  MFEM_VERIFY(head.size() == 1 && (head[0] == kVersion || head[0] == kModalVersion),
+              "The saved environment's modes \""
+                  << path
+                  << "\" were written by another version of Palace: save them again, with "
+                     "config[\"Solver\"][\"Substructuring\"][\"EnvironmentModesOnly\"]!");
+  std::vector<double> centers, window;
+  read(kCentersTag, centers);
+  incomplete(centers.size() == 9);
+  for (int k = 0; k < 3; k++)
+  {
+    std::copy_n(centers.begin() + 3 * k, 3, fp_centers[k].begin());
+  }
+  read(kEnvFpTag, env_fp);
+  read(kExcitationsTag, excitations);
+  read(kSourceFpTag, exc_fp);
+  incomplete(exc_fp.size() == kSourceFp * excitations.size());
+  read(kPortsTag, ports);
+  read(kPortAttributesTag, port_attributes);
+  InterfaceRecords iface;
+  incomplete(iface.Read(path, file, comm));
+  nG = iface.n;
+  sig_w = iface.width;
+  signatures = std::move(iface.signatures);
+  length_scale = iface.length;
+  // A model whose search found no mode has no modal part, but its window.
+  modal = {};
+  if (head[0] == kModalVersion)
+  {
+    std::vector<std::complex<double>> x;
+    read(kModesTag, x);
+    incomplete(SetModalPart(x));
+  }
+  incomplete(file.Find(kModesWindowTag));
+  read(kModesWindowTag, window);
+  incomplete(window.size() == 2);
+  modal.lo = window[0];
+  modal.hi = window[1];
 }
 
 int DrivenSubstructureModel::NumRecords(const std::string &path) const

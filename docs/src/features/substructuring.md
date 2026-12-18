@@ -377,6 +377,11 @@ are those of environments with lumped ports, without wave ports or second-order 
 boundaries, which would make them depend on the frequency: with those, the sampling is as without
 it, with a warning. It needs *Palace* built with SLEPc.
 
+The factors kept for the eigenvalue solve take more memory than the sampling: with
+`"EnvironmentModesOnly": true` (and `"SaveModel"`), a run finds the modes, saves them in its model
+and stops, and a run on fewer processes then samples with the modes read from that model by
+`"EnvironmentModesFile"`, of the same mesh, environment, excitations and band.
+
 A saved model, and an adaptive sweep, need the lumped ports and the other sources (surface
 currents, current dipoles) away from the interface: the excitation of a source on it, and the
 voltage of a lumped port, would depend on both sides.

@@ -178,6 +178,12 @@ private:
   // own (twice the memory of a condensation), released before the sampling; and the
   // condensations at the shifts, samples of the remainder once all the modes are known.
   void FindModes(std::vector<std::pair<double, Record>> &shifts);
+  // The window of the modes: the band and a margin on either side (nondimensional ω).
+  std::pair<double, double> ModesWindow() const;
+  // The modes of a model saved by a run with EnvironmentModesOnly, of this environment,
+  // its excitations and ports, and a window covering this sweep's, with their couplings on
+  // this interface (whose order follows the processes).
+  void LoadModes(const std::string &path);
   void ScaleRecord(std::vector<std::complex<double>> &x, bool inverse);
   // Adaptive: sample the environment for the rational model, and check its passivity.
   void SampleEnvironment();
@@ -445,11 +451,91 @@ void DrivenSubstructuredSweep::ScaleRecord(std::vector<std::complex<double>> &x,
   }
 }
 
-void DrivenSubstructuredSweep::FindModes(std::vector<std::pair<double, Record>> &shifts)
+std::pair<double, double> DrivenSubstructuredSweep::ModesWindow() const
 {
   const double w0 = omega_sample.front(), w1 = omega_sample.back(),
-               margin = kModeMargin * (w1 - w0), lo = std::max(w0 - margin, 0.5 * w0),
-               hi = w1 + margin;
+               margin = kModeMargin * (w1 - w0);
+  return {std::max(w0 - margin, 0.5 * w0), w1 + margin};
+}
+
+void DrivenSubstructuredSweep::LoadModes(const std::string &path)
+{
+  const auto [lo, hi] = ModesWindow();
+  DrivenSubstructureModel saved;
+  saved.ReadModes(path, comm);
+  auto differs = [&](const char *what)
+  {
+    return fmt::format("The {} differ from those of the saved environment's modes \"{}\": "
+                       "save them again for this run, with "
+                       "config[\"Solver\"][\"Substructuring\"][\"EnvironmentModesOnly\"]!",
+                       what, path);
+  };
+  MFEM_VERIFY(DrivenSubstructureModel::SameEnvironment(model.env_fp, saved.env_fp),
+              differs("environment's materials and boundaries"));
+  MFEM_VERIFY(saved.ports == model.ports && saved.port_attributes == model.port_attributes,
+              differs("environment's ports"));
+  bool same = (saved.excitations == model.excitations);
+  for (std::size_t e = 0; same && e < model.excitations.size(); e++)
+  {
+    const std::size_t k = DrivenSubstructureModel::kSourceFp * e;
+    same = DrivenSubstructureModel::SameSource(
+        model.exc_fp.data() + k, saved.exc_fp.data() + k, SourceTol(model.excitations[e]));
+  }
+  MFEM_VERIFY(same, differs("environment's sources"));
+  constexpr double tol = 1.0e-10;
+  MFEM_VERIFY(
+      saved.modal.lo <= lo * (1.0 + tol) && saved.modal.hi >= hi * (1.0 - tol),
+      fmt::format("The saved environment's modes \"{}\" are of {:.6e}–{:.6e} GHz, "
+                  "short of this sweep's {:.6e}–{:.6e} GHz: save them again for its "
+                  "band, with "
+                  "config[\"Solver\"][\"Substructuring\"][\"EnvironmentModesOnly\"]!",
+                  path, saved.modal.lo * unit_GHz, saved.modal.hi * unit_GHz, lo * unit_GHz,
+                  hi * unit_GHz));
+  auto matched = (saved.nG == nG)
+                     ? MatchSignatureBasis(model.signatures, saved.signatures, saved.sig_w)
+                     : std::nullopt;
+  MFEM_VERIFY(matched, InterfaceDiffersMessage(
+                           model.signatures, model.sig_w, saved.signatures, saved.sig_w,
+                           iodata.units.GetMeshLengthRelativeScale(), path));
+  // The modes of the window, their couplings mapped to this interface.
+  const auto &m = saved.modal;
+  for (std::size_t q = 0; q < m.Size(); q++)
+  {
+    const double f = m.lambda[q].imag();
+    if (f < lo || f > hi)
+    {
+      continue;
+    }
+    model.modal.lambda.push_back(m.lambda[q]);
+    model.modal.norm.push_back(m.norm[q]);
+    model.modal.uK.push_back(matched->DualRows(m.uK[q], 1));
+    model.modal.uC.push_back(matched->DualRows(m.uC[q], 1));
+    model.modal.uM.push_back(matched->DualRows(m.uM[q], 1));
+    model.modal.src.insert(model.modal.src.end(), m.src.begin() + q * ne,
+                           m.src.begin() + (q + 1) * ne);
+    model.modal.port.insert(model.modal.port.end(), m.port.begin() + q * np,
+                            m.port.begin() + (q + 1) * np);
+  }
+  model.modal.lo = lo;
+  model.modal.hi = hi;
+  Mpi::Print(" {:d} modes held apart from the rational model, read from \"{}\"\n",
+             model.modal.Size(), path);
+  std::vector<double> f;
+  for (const auto &lambda : model.modal.lambda)
+  {
+    f.push_back(lambda.imag());
+  }
+  if (!f.empty())
+  {
+    utils::PrettyPrint(f, unit_GHz, " Frequencies of the modes (GHz):");
+  }
+}
+
+void DrivenSubstructuredSweep::FindModes(std::vector<std::pair<double, Record>> &shifts)
+{
+  const auto [lo, hi] = ModesWindow();
+  model.modal.lo = lo;
+  model.modal.hi = hi;
   EnvironmentModes::Options opts;
   opts.num_modes = kModesPerShift;
   opts.max_it = kModeRestarts;
@@ -559,12 +645,28 @@ void DrivenSubstructuredSweep::SampleEnvironment()
   std::vector<std::pair<double, Record>> shifts;
   if (modes)
   {
-    FindModes(shifts);
+    if (sub.environment_modes_file.empty())
+    {
+      FindModes(shifts);
+    }
+    else
+    {
+      LoadModes(sub.environment_modes_file);
+    }
     if (save && root)
     {
       model.WriteModes(model_path);
       model.WriteHeader(model_path, false);
     }
+  }
+  // The modes alone, for a sampling on fewer processes (see
+  // SubstructuringData::environment_modes_only).
+  if (sub.environment_modes_only)
+  {
+    Mpi::Print(" The environment's modes are saved in \"{}\", for an offline adaptive "
+               "sweep with \"Solver.Substructuring.EnvironmentModesFile\"\n",
+               model_path);
+    return;
   }
   const double w_lo = omega_sample.front(), w_hi = omega_sample.back();
   // The relative error of the rational model at a new sample (its record, less the modal
@@ -797,6 +899,10 @@ void DrivenSubstructuredSweep::SampleEnvironment()
 std::unique_ptr<EnvironmentOperator> DrivenSubstructuredSweep::SampleModel()
 {
   SampleEnvironment();
+  if (sub.environment_modes_only)
+  {
+    return nullptr;
+  }
   // The region is factored without the environment's factorization, against the samples
   // as recorded, one at a time, each process with its part, which the model then holds:
   // the fit is no longer needed.
