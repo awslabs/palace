@@ -16,6 +16,7 @@
 #include "fem/fespace.hpp"
 #include "fem/integrator.hpp"
 #include "fem/mesh.hpp"
+#include "linalg/vector.hpp"
 #include "models/materialoperator.hpp"
 #include "models/waveportoperator.hpp"
 #include "utils/communication.hpp"
@@ -611,6 +612,180 @@ TEST_CASE("WavePort modes with a fragmented mesh partitioning",
       CHECK_THAT(Z, WithinRel(Z_ref, 1.0e-6));
     }
   }
+}
+
+// A process can have elements on a wave port but own none of its unknowns: MFEM gives a
+// dof shared between processes to the lowest rank, so when all the edges and vertices of
+// its port elements are shared with lower ranks, it has local port dofs but no true ones.
+// PARPACK requires unknowns on every process of its communicator, so the mode solve must
+// leave such a process out, while it still takes part in the collective calls and gets the
+// mode on its elements. The hexahedron on the centre face of port 1 is on process 1, all
+// the elements of the layers next to port 1 are on process 0 (and those of the layers
+// beyond are on the other processes, if any): all the port edges and vertices of process 1
+// are shared with process 0. The modes, solved by ARPACK, must be those of the default
+// partitioning.
+TEST_CASE("WavePort ARPACK modes with a process which owns no port unknowns",
+          "[waveportimpedance][Parallel]")
+{
+#if !defined(PALACE_WITH_ARPACK)
+  SKIP("Requires the ARPACK eigensolver");
+#else
+  MPI_Comm comm = Mpi::World();
+  if (Mpi::Size(comm) < 2)
+  {
+    SKIP("Requires at least 2 processes");
+  }
+
+  // Rectangular guide along z of 3 x 3 x 4 hexahedra, broadside a along x and narrow side
+  // b along y, with wave ports on the faces z = 0 (attribute 1) and z = L (attribute 6),
+  // PEC elsewhere. Only TE10 propagates at 8 GHz.
+  const double a_m = 0.03, b_m = 0.015, L_m = 0.04;
+  const int nx = 3, ny = 3, nz = 4;
+  const double f_GHz = 8.0;
+
+  struct Result
+  {
+    std::array<std::pair<double, double>, 2> modes;  // kn, impedance of each port
+    double w_full, w_scalar;                         // |g| ‖s‖² of the modal correction
+  };
+  auto solve = [&](bool no_port_unknowns)
+  {
+    auto serial_mesh = std::make_unique<mfem::Mesh>(mfem::Mesh::MakeCartesian3D(
+        nx, ny, nz, mfem::Element::HEXAHEDRON, a_m, b_m, L_m, false));
+
+    Units units(1.0, 1.0);
+    IoData iodata(units);
+    iodata.model.L0 = 1.0;
+    iodata.model.Lc = 1.0;
+    auto &material = iodata.domains.materials.emplace_back();
+    material.attributes = {1};
+    material.epsilon_r.s = {1.0, 1.0, 1.0};
+    material.mu_r.s = {1.0, 1.0, 1.0};
+    iodata.boundaries.pec.attributes = {2, 3, 4, 5};
+    for (const auto &[index, attr, z] : {std::tuple{1, 1, 0.0}, std::tuple{2, 6, L_m}})
+    {
+      auto &wave = iodata.boundaries.waveport.try_emplace(index).first->second;
+      wave.attributes = {attr};
+      wave.mode_idx = 1;
+      wave.excitation = 0;
+      wave.active = true;
+      wave.eigen_solver = EigenSolverBackend::ARPACK;
+      // Across the narrow side at the broadside center: Z_PV = 2 (b/a) Z_TE.
+      wave.voltage_path = {{a_m / 2.0, 0.0, z}, {a_m / 2.0, b_m, z}};
+      wave.eig_tol = 1.0e-10;
+      wave.ksp_tol = 1.0e-10;
+      wave.ksp_max_its = 200;
+      wave.max_size = std::max(2 * wave.mode_idx, wave.mode_idx + 15);
+    }
+    iodata.solver.order = 1;
+    iodata.solver.linear.tol = 1.0e-10;
+    iodata.solver.linear.max_it = 200;
+    iodata.problem.type = ProblemType::DRIVEN;
+    iodata.NondimensionalizeInputs(serial_mesh);
+    iodata.CheckConfiguration();
+
+    std::unique_ptr<mfem::ParMesh> par_mesh;
+    if (no_port_unknowns)
+    {
+      // Distribute the mesh as mesh::DistributeMesh does, from a partitioning by element.
+      const int size = Mpi::Size(comm);
+      mfem::Array<int> partitioning(serial_mesh->GetNE());
+      mfem::Vector center(3);
+      int num_centre = 0;
+      for (int e = 0; e < serial_mesh->GetNE(); e++)
+      {
+        auto *transformation = serial_mesh->GetElementTransformation(e);
+        transformation->Transform(
+            mfem::Geometries.GetCenter(transformation->GetGeometryType()), center);
+        const int layer = static_cast<int>(center[2] / (L_m / nz));
+        const bool centre_x = std::abs(center[0] - 0.5 * a_m) < a_m / (2 * nx);
+        const bool centre_y = std::abs(center[1] - 0.5 * b_m) < b_m / (2 * ny);
+        const bool centre = (layer == 0 && centre_x && centre_y);
+        num_centre += centre;
+        const int other = e % (size - 1);  // Ranks 0, 2, 3, ... of the far layers
+        partitioning[e] = centre ? 1 : ((layer < 2 || other == 0) ? 0 : other + 1);
+      }
+      REQUIRE(num_centre == 1);
+      mfem::MeshPartitioner partitioner(*serial_mesh, size, partitioning.GetData());
+      mfem::MeshPart part;
+      partitioner.ExtractPart(Mpi::Rank(comm), part);
+      std::stringstream fo;
+      fo.precision(16);
+      part.Print(fo);
+      par_mesh = std::make_unique<mfem::ParMesh>(comm, fo, true, false, false);
+      if (Mpi::Rank(comm) == 1)
+      {
+        CHECK(par_mesh->GetNE() == 1);
+      }
+    }
+    else
+    {
+      par_mesh = std::make_unique<mfem::ParMesh>(comm, *serial_mesh);
+    }
+    Mesh palace_mesh(std::move(par_mesh));
+    auto nd_fec = std::make_unique<mfem::ND_FECollection>(iodata.solver.order,
+                                                          palace_mesh.Dimension());
+    auto h1_fec = std::make_unique<mfem::H1_FECollection>(iodata.solver.order,
+                                                          palace_mesh.Dimension());
+    FiniteElementSpace nd_fespace(palace_mesh, nd_fec.get());
+    FiniteElementSpace h1_fespace(palace_mesh, h1_fec.get());
+    MaterialOperator mat_op(iodata, palace_mesh);
+    ExposedWavePortOperator wave_port_op(iodata, mat_op, nd_fespace.Get(),
+                                         h1_fespace.Get());
+    wave_port_op.SetSuppressOutput(true);
+    const double omega = 2.0 * std::numbers::pi *
+                         iodata.units.Nondimensionalize<Units::ValueType::FREQUENCY>(f_GHz);
+    wave_port_op.Initialize(omega);
+    const double kn_scale =
+        1.0 / iodata.units.Dimensionalize<Units::ValueType::LENGTH>(1.0);
+    Result result;
+    for (int index : {1, 2})
+    {
+      const auto &port = wave_port_op.GetPort(index);
+      result.modes[index - 1] = {port.kn0.real() * kn_scale,
+                                 port.GetCharacteristicImpedance().real() *
+                                     electromagnetics::Z0_};
+    }
+
+    // The modal correction W = Σ g s sᵀ of port 1 does not depend on the scale and phase of
+    // its mode, nor on the partitioning, and neither does the norm of its terms.
+    mfem::Array<int> no_dbc_tdofs;
+    const auto sample = wave_port_op.SampleModalCorrectionVectors(
+        1, std::complex<double>(omega, 0.0), nd_fespace, no_dbc_tdofs);
+    REQUIRE(sample.active);
+    const double s_full = linalg::Norml2(comm, *sample.s_full);
+    const double s_scalar = linalg::Norml2(comm, *sample.s_scalar);
+    result.w_full = std::abs(sample.g_full) * s_full * s_full;
+    result.w_scalar = std::abs(sample.g_scalar) * s_scalar * s_scalar;
+    return result;
+  };
+
+  // The default partitioning gives the TE10 mode.
+  const auto ref = solve(false);
+  const double k0 = 2.0 * std::numbers::pi * f_GHz * 1.0e9 / electromagnetics::c0_;
+  const double kc = std::numbers::pi / a_m;
+  for (int i = 0; i < 2; i++)
+  {
+    CAPTURE(i, ref.modes[i].first);
+    CHECK_THAT(ref.modes[i].first, WithinRel(std::sqrt(k0 * k0 - kc * kc), 0.1));
+  }
+  CHECK(ref.w_full > 0.0);
+  CHECK(ref.w_scalar > 0.0);
+
+  // The partitioning where a process owns none of the unknowns of port 1 gives the same.
+  const auto result = solve(true);
+  for (int i = 0; i < 2; i++)
+  {
+    const auto [kn_ref, Z_ref] = ref.modes[i];
+    const auto [kn, Z] = result.modes[i];
+    CAPTURE(i, kn_ref, kn, Z_ref, Z);
+    CHECK_THAT(kn, WithinRel(kn_ref, 1.0e-8));
+    CHECK_THAT(Z, WithinRel(Z_ref, 1.0e-6));
+  }
+  CAPTURE(ref.w_full, result.w_full, ref.w_scalar, result.w_scalar);
+  CHECK_THAT(result.w_full, WithinRel(ref.w_full, 1.0e-6));
+  CHECK_THAT(result.w_scalar, WithinRel(ref.w_scalar, 1.0e-6));
+#endif
 }
 
 // Validate the COMPLEX-frequency wave-port cross-section solve
