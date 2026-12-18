@@ -1118,7 +1118,11 @@ void IoData::CheckConfiguration()
               "Krylov solver (\"KSPType\")!");
   if (solver.linear.mg_smooth_order < 0)
   {
-    solver.linear.mg_smooth_order = std::max(2 * solver.order, 4);
+    // Driven solves reuse the previous frequency's solution and can use a lower-degree
+    // smoother; eigenmode and other solves keep the higher order for robustness.
+    solver.linear.mg_smooth_order = (problem.type == ProblemType::DRIVEN)
+                                        ? std::max(solver.order, 2)
+                                        : std::max(2 * solver.order, 4);
   }
   // A FilmAttributes boundary not declared a Superconductor is the λ→0 London limit:
   // register it as a sheet with small effective L_ksq = λ⊥ = pec_lperp. The sheet
