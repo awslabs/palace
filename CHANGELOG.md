@@ -137,6 +137,10 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     parts in place, so each row sorts half as many entries. For a matrix with 749k unknowns
     on one process, this step takes 1.6 s instead of 3.6 s.
     [PR 1334](https://github.com/awslabs/palace/pull/1334).
+  - For linear eigenmode problems without extra system terms or ports, the eigensolver
+    applies the finest level of the geometric multigrid preconditioner as the system
+    operator, instead of assembling the same matrix again from the separate stiffness,
+    damping, and mass operators.
 
 #### Bug Fixes
 

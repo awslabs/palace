@@ -814,35 +814,45 @@ EigenSolver::Solve(const std::vector<std::unique_ptr<Mesh>> &mesh) const
   // to the complex system matrix.
   std::unique_ptr<ComplexOperator> A;
   std::unique_ptr<ComplexOperator> A2_shift;
-  if (hybrid_seed)
-  {
-    // Invert the same W-aware polynomial used by the seed eigensolver, with its pole terms
-    // at the target.
-    if (seed_poles)
-    {
-      std::vector<std::complex<double>> coeff;
-      std::vector<const ComplexOperator *> ops;
-      for (std::size_t t = 0; t < pole_ops.size(); t++)
-      {
-        coeff.push_back(PoleTermCoefficient(t, 1i * target));
-        ops.push_back(pole_ops[t].get());
-      }
-      A2_shift = BuildParSumOperator(coeff, ops);
-    }
-    A = space_op.GetSystemMatrix(1.0 + 0.0i, 1i * target, -target * target + 0.0i, Kp.get(),
-                                 Cp.get(), Mp.get(), A2_shift.get());
-  }
-  else
-  {
-    // SLP applies the exact nonlinear operator at the target; with exactly linearized
-    // permittivity poles, A2 at the target completes T(σ); linear problems have no A2.
-    A2_shift = (nonlinear_type == NonlinearEigenSolver::SLP) ? funcA2_full(1i * target)
-                                                             : std::move(A2);
-    A = space_op.GetSystemMatrix(1.0 + 0.0i, 1i * target, -target * target + 0.0i, K.get(),
-                                 C.get(), M.get(), A2_shift.get());
-  }
   auto P = space_op.GetPreconditionerMatrix<ComplexOperator>(
       1.0 + 0.0i, 1i * target, -target * target + 0.0i, target + 0.0i);
+  // For a linear problem without extra system terms or ports, the finest multigrid level is
+  // the system operator.
+  if (!has_A2 && !hybrid_seed && nonlinear_type != NonlinearEigenSolver::SLP &&
+      space_op.GetWavePortOp().Size() == 0 && space_op.GetFloquetPortOp().Empty())
+  {
+    A = space_op.GetSystemOperator(target, *P);
+  }
+  if (!A)
+  {
+    if (hybrid_seed)
+    {
+      // Invert the same W-aware polynomial used by the seed eigensolver, with its pole terms
+      // at the target.
+      if (seed_poles)
+      {
+        std::vector<std::complex<double>> coeff;
+        std::vector<const ComplexOperator *> ops;
+        for (std::size_t t = 0; t < pole_ops.size(); t++)
+        {
+          coeff.push_back(PoleTermCoefficient(t, 1i * target));
+          ops.push_back(pole_ops[t].get());
+        }
+        A2_shift = BuildParSumOperator(coeff, ops);
+      }
+      A = space_op.GetSystemMatrix(1.0 + 0.0i, 1i * target, -target * target + 0.0i,
+                                   Kp.get(), Cp.get(), Mp.get(), A2_shift.get());
+    }
+    else
+    {
+      // SLP applies the exact nonlinear operator at the target; with exactly linearized
+      // permittivity poles, A2 at the target completes T(σ); linear problems have no A2.
+      A2_shift = (nonlinear_type == NonlinearEigenSolver::SLP) ? funcA2_full(1i * target)
+                                                               : std::move(A2);
+      A = space_op.GetSystemMatrix(1.0 + 0.0i, 1i * target, -target * target + 0.0i, K.get(),
+                                   C.get(), M.get(), A2_shift.get());
+    }
+  }
   auto ksp = std::make_unique<ComplexKspSolver>(iodata, space_op.GetNDSpaces(),
                                                 &space_op.GetH1Spaces());
   ksp->SetOperators(*A, *P);
