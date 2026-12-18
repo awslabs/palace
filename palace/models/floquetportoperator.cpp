@@ -183,7 +183,9 @@ FloquetPortData::FloquetPortData(const config::FloquetPortData &data,
     }
   }
 
-  // Compute port normal and area using geodata utilities.
+  // Compute port normal and area using geodata utilities. The port is on the true boundary,
+  // whose elements MFEM orients outward (Mesh::Finalize), so the normal points out of the
+  // domain.
   {
     port_normal = mesh::GetSurfaceNormal(mesh, bdr_marker);
     port_area = mesh::GetSurfaceArea(mesh, bdr_marker);
@@ -1077,6 +1079,25 @@ bool FloquetPortOperator::AddExcitationVector(int excitation_idx, double omega,
     nnz |= port.AddExcitationVector(omega, RHS);
   }
   return nnz;
+}
+
+std::optional<int>
+FloquetPortOperator::GetIlluminatedPort(const mfem::Vector &direction) const
+{
+  std::optional<int> illuminated;
+  for (const auto &[idx, port] : ports)
+  {
+    const double kn = direction * port.GetNormal();
+    if (std::abs(kn) <= 1.0e-6 || (kn < 0.0 && illuminated))
+    {
+      return std::nullopt;
+    }
+    if (kn < 0.0)
+    {
+      illuminated = idx;
+    }
+  }
+  return illuminated;
 }
 
 mfem::Array<int> FloquetPortOperator::GetAttrList() const

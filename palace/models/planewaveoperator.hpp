@@ -56,6 +56,7 @@ public:
     mfem::Vector direction, polarization, origin;  // Nondimensional
     double amplitude;                              // Nondimensional
     double c = 1.0;  // Speed of light of the background (nondimensional), vacuum by default
+    double mu_r = 1.0;  // Relative permeability of the background
     // Floquet wave vector of the solution (nondimensional), empty without one. When
     // kf_scaled, it is k_F / omega and scales with the frequency.
     mfem::Vector kf;
@@ -188,8 +189,9 @@ public:
   // Set the background material of each plane wave from the elements outside of its
   // total-field region which touch its boundary, where the incident field is evaluated,
   // and the Floquet wave vector of the solution, if any. Aborts if these elements are not
-  // one homogeneous, isotropic, lossless and non-dispersive material, or if a PML region
-  // overlaps the total-field region or touches its closure.
+  // one homogeneous, isotropic, lossless and non-dispersive material, if another element
+  // outside of the region, other than in a PML region, does not have this material, or if
+  // a PML region overlaps the total-field region or touches its closure.
   void SetUpBackground(const MaterialOperator &mat_op,
                        const FiniteElementSpace &nd_fespace);
 
