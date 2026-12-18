@@ -378,6 +378,24 @@ void NodalFields::Reset(mfem::Mesh &mesh)
   *values = 0.0;
 }
 
+void NodalFields::ResetNodal(mfem::ParMesh &pmesh)
+{
+  values.reset();
+  fespace.reset();
+  nodal.clear();
+  pmesh.EnsureNodes();
+  auto *nodal_fespace =
+      dynamic_cast<mfem::ParFiniteElementSpace *>(pmesh.GetNodes()->FESpace());
+  MFEM_VERIFY(nodal_fespace && nodal_fespace->GetVDim() == sdim &&
+                  std::string(nodal_fespace->FEColl()->Name()) == fec->Name(),
+              "The design velocities are not on the nodal space of the mesh!");
+  for (std::size_t p = 0; p < names.size(); p++)
+  {
+    nodal.push_back(std::make_unique<mfem::ParGridFunction>(nodal_fespace));
+    *nodal.back() = 0.0;
+  }
+}
+
 void NodalFields::Read(const std::string &path, const std::string &mesh_file,
                        mfem::Mesh &mesh)
 {
@@ -602,6 +620,15 @@ void NodalFields::TransferToChildren(mfem::Mesh &new_mesh, const mfem::Array<int
 
 void NodalFields::Update()
 {
+  // On a parallel mesh, the nodal space was updated with the mesh.
+  for (auto &gf : nodal)
+  {
+    gf->Update();
+  }
+  if (!values)
+  {
+    return;
+  }
   fespace->Update();
   values->Update();
   fespace->UpdatesFinished();
@@ -611,6 +638,28 @@ NodalFields::Record NodalFields::TakeRecord()
 {
   // The space orders the values by component (byNODES).
   Record record;
+  if (!nodal.empty())
+  {
+    const auto &nodal_fespace = *nodal[0]->FESpace();
+    const int n = nodal_fespace.GetNDofs();
+    record.x = DofPositions(nodal_fespace);
+    record.v.SetSize(VDim() * n);
+    auto *h_v = record.v.HostWrite();
+    for (std::size_t p = 0; p < nodal.size(); p++)
+    {
+      const auto *h_gf = nodal[p]->HostRead();
+      for (int d = 0; d < sdim; d++)
+      {
+        const std::size_t c = sdim * p + d;
+        for (int i = 0; i < n; i++)
+        {
+          h_v[c * n + i] = h_gf[nodal_fespace.DofToVDof(i, d)];
+        }
+      }
+    }
+    Release();
+    return record;
+  }
   record.x = DofPositions(*fespace);
   record.v.Swap(*values);
   Release();
@@ -625,6 +674,32 @@ void NodalFields::Reassign(mfem::Mesh &mesh, const Record &record)
                          Tolerance(record.x.data(), n, sdim, 1.0e-12));
   const int vdim = VDim();
   const auto *h_v = record.v.HostRead();
+  if (auto *pmesh = dynamic_cast<mfem::ParMesh *>(&mesh))
+  {
+    ResetNodal(*pmesh);
+    const auto &nodal_fespace = *nodal[0]->FESpace();
+    const auto x = DofPositions(nodal_fespace);
+    std::vector<double *> h_nodal;
+    for (auto &gf : nodal)
+    {
+      h_nodal.push_back(gf->HostReadWrite());
+    }
+    std::vector<int> found;
+    for (int i = 0; i < nodal_fespace.GetNDofs(); i++)
+    {
+      index.Find(&x[static_cast<std::size_t>(sdim) * i], found);
+      MFEM_VERIFY(!found.empty(),
+                  "A node of the mesh is not at a node of the mesh before its change!");
+      for (std::size_t p = 0; p < nodal.size(); p++)
+      {
+        for (int d = 0; d < sdim; d++)
+        {
+          h_nodal[p][nodal_fespace.DofToVDof(i, d)] = h_v[(sdim * p + d) * n + found[0]];
+        }
+      }
+    }
+    return;
+  }
   Reset(mesh);
   const auto x = DofPositions(*fespace);
   auto *h_values = values->HostReadWrite();
@@ -641,10 +716,95 @@ void NodalFields::Reassign(mfem::Mesh &mesh, const Record &record)
   }
 }
 
+void NodalFields::EnsurePositions()
+{
+  if (positions.empty())
+  {
+    positions = DofPositions(*fespace);
+  }
+}
+
+std::vector<double> NodalFields::ExtractPart(const std::vector<int> &elements)
+{
+  EnsurePositions();
+  std::vector<int> dofs;
+  in_part.resize(fespace->GetNDofs(), 0);
+  mfem::Array<int> element_dofs;
+  for (const int e : elements)
+  {
+    fespace->GetElementDofs(e, element_dofs);
+    for (const int i : element_dofs)
+    {
+      if (!in_part[i])
+      {
+        in_part[i] = 1;
+        dofs.push_back(i);
+      }
+    }
+  }
+  for (const int i : dofs)
+  {
+    in_part[i] = 0;
+  }
+  const std::size_t n = dofs.size();
+  const int vdim = VDim();
+  std::vector<double> data(n * (sdim + vdim));
+  const auto *h_v = values->HostRead();
+  for (std::size_t k = 0; k < n; k++)
+  {
+    for (int c = 0; c < sdim; c++)
+    {
+      data[sdim * k + c] = positions[static_cast<std::size_t>(sdim) * dofs[k] + c];
+    }
+    for (int c = 0; c < vdim; c++)
+    {
+      data[(sdim + c) * n + k] = h_v[fespace->DofToVDof(dofs[k], c)];
+    }
+  }
+  return data;
+}
+
+void NodalFields::SetPart(mfem::ParMesh &pmesh, const std::vector<double> &part)
+{
+  const auto n_x = part.size() / (sdim + VDim()) * sdim;
+  Record record;
+  record.x.assign(part.begin(), part.begin() + n_x);
+  record.v.SetSize(static_cast<int>(part.size() - n_x));
+  std::copy(part.begin() + n_x, part.end(), record.v.HostWrite());
+  Reassign(pmesh, record);
+}
+
 void NodalFields::Release()
 {
+  std::vector<char>().swap(in_part);
+  std::vector<double>().swap(positions);
+  nodal.clear();
   values.reset();
   fespace.reset();
+}
+
+void NodalFields::Broadcast(MPI_Comm comm)
+{
+  int n = static_cast<int>(names.size());
+  Mpi::Broadcast(1, &n, 0, comm);
+  names.resize(n);
+  for (auto &name : names)
+  {
+    int length = static_cast<int>(name.size());
+    Mpi::Broadcast(1, &length, 0, comm);
+    name.resize(length);
+    Mpi::Broadcast(length, name.data(), 0, comm);
+  }
+  Mpi::Broadcast(1, &sdim, 0, comm);
+  std::string fec_name = fec ? fec->Name() : "";
+  int length = static_cast<int>(fec_name.size());
+  Mpi::Broadcast(1, &length, 0, comm);
+  fec_name.resize(length);
+  Mpi::Broadcast(length, fec_name.data(), 0, comm);
+  if (!fec)
+  {
+    fec.reset(mfem::FiniteElementCollection::New(fec_name.c_str()));
+  }
 }
 
 bool MovedFileNodes(const mfem::Mesh &mesh, const std::string &mesh_file)
