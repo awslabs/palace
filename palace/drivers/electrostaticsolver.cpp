@@ -36,8 +36,8 @@ ElectrostaticSolver::Solve(const std::vector<std::unique_ptr<Mesh>> &mesh) const
   SaveMetadata(laplace_op.GetH1Spaces());
 
   // Set up the linear solver.
-  KspSolver ksp(iodata, laplace_op.GetH1Spaces());
-  ksp.SetOperators(*K, *K);
+  auto ksp = std::make_unique<KspSolver>(iodata, laplace_op.GetH1Spaces());
+  ksp->SetOperators(*K, *K);
 
   // Terminal indices are the set of boundaries over which to compute the capacitance
   // matrix. Terminal boundaries are aliases for ports.
@@ -50,7 +50,7 @@ ElectrostaticSolver::Solve(const std::vector<std::unique_ptr<Mesh>> &mesh) const
   std::vector<Vector> V(n_step);
 
   // Initialize structures for storing and reducing the results of error estimation.
-  GradFluxErrorEstimator estimator(
+  auto estimator = std::make_unique<GradFluxErrorEstimator<Vector>>(
       laplace_op.GetMaterialOp(), laplace_op.GetNDSpace(), laplace_op.GetRTSpaces(),
       iodata.solver.linear.estimator_tol, iodata.solver.linear.estimator_max_it, 0,
       iodata.solver.linear.estimator_mg, iodata.boundaries.GetSheetAttributes());
@@ -70,7 +70,7 @@ ElectrostaticSolver::Solve(const std::vector<std::unique_ptr<Mesh>> &mesh) const
     // terminal.
     Mpi::Print("\n");
     laplace_op.GetExcitationVector(idx, *K, V[step], RHS);
-    ksp.Mult(RHS, V[step]);
+    ksp->Mult(RHS, V[step]);
 
     // Start Post-processing.
     BlockTimer bt2(Timer::POSTPRO);
@@ -87,7 +87,7 @@ ElectrostaticSolver::Solve(const std::vector<std::unique_ptr<Mesh>> &mesh) const
 
     // Calculate and record the error indicators.
     Mpi::Print(" Updating solution error estimates\n");
-    estimator.AddErrorIndicator(E, total_domain_energy, indicator);
+    estimator->AddErrorIndicator(E, total_domain_energy, indicator);
 
     // Next terminal.
     step++;
@@ -95,7 +95,13 @@ ElectrostaticSolver::Solve(const std::vector<std::unique_ptr<Mesh>> &mesh) const
 
   // Postprocess the capacitance matrix from the computed field solutions.
   BlockTimer bt1(Timer::POSTPRO);
-  SaveMetadata(ksp);
+  SaveMetadata(*ksp);
+
+  // The solver, its preconditioner, the error estimator and the operator are no longer
+  // needed: release them, so that the sensitivities do not add to their memory.
+  ksp.reset();
+  estimator.reset();
+  K.reset();
   const auto C = PostprocessTerminals(post_op, laplace_op.GetSources(), V);
   if (!iodata.sensitivity.empty())
   {
