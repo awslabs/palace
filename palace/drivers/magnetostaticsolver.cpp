@@ -1105,6 +1105,29 @@ void MagnetostaticSolver::PostprocessSensitivities(CurlCurlOperator &curlcurl_op
       derivatives[velocities.GetNames()[p]] = ToJson(dM[p], H);
     }
   }
+  // K scales with the inverse permeability and its London mass L_m with the inverse square
+  // of the London depth, and the excitations with neither, so
+  // μ ∂M_ij/∂μ = A_jᵀ K_m A_i / (I_i I_j) and λ ∂M_ij/∂λ = 2 A_jᵀ L_m A_i / (I_i I_j).
+  const auto &nd_fespace = curlcurl_op.GetNDSpace();
+  std::vector<Vector> u(n);
+  for (int i = 0; i < n; i++)
+  {
+    u[i].SetSize(nd_fespace.GetVSize());
+    u[i].UseDevice(true);
+    nd_fespace.GetProlongationMatrix()->Mult(A[i], u[i]);
+    u[i] *= 1.0 / I_inc[i];
+  }
+  for (std::size_t m = 0; m < iodata.domains.materials.size(); m++)
+  {
+    const auto &material = iodata.domains.materials[m];
+    derivatives[MaterialDerivativeName(m, "Permeability")] =
+        ToJson(GramMatrix(*curlcurl_op.GetStiffness(material.attributes), u, comm), H);
+    if (material.lambda_L > 0.0)
+    {
+      derivatives[MaterialDerivativeName(m, "LondonDepth")] = ToJson(
+          GramMatrix(*curlcurl_op.GetLondonMass(material.attributes), u, comm), 2.0 * H);
+    }
+  }
   const nlohmann::json sensitivities = {{"Inductance",
                                          {{"Unit", "H"},
                                           {"Terminals", terminals},

@@ -519,6 +519,81 @@ TEST_CASE("Magnetostatic inductance sensitivities", "[sensitivity][Serial][Paral
   }
 }
 
+TEST_CASE("Magnetostatic material derivatives", "[sensitivity][Serial][Parallel]")
+{
+  // The derivatives of the inductances with respect to relative changes of the permeability
+  // and the London depth of the upper material, as in MagnetostaticSolver, against finite
+  // differences.
+  auto type = GENERATE(mfem::Element::HEXAHEDRON, mfem::Element::TETRAHEDRON);
+  INFO("Element type: " << type);
+  constexpr int order = 2;
+  constexpr double lambda_L = 0.3;
+  auto Inductances = [&](double mu_scale, double lambda_scale)
+  {
+    MagnetostaticProblem problem(type, order, false, lambda_L);
+    auto &upper = problem.iodata.domains.materials[1];
+    for (auto &mu : upper.mu_r.s)
+    {
+      mu *= mu_scale;
+    }
+    upper.lambda_L *= lambda_scale;
+    CurlCurlOperator curlcurl_op(problem.iodata, problem.mesh);
+    return SolveInductances(problem.iodata, curlcurl_op).second;
+  };
+
+  MagnetostaticProblem problem(type, order, false, lambda_L);
+  CurlCurlOperator curlcurl_op(problem.iodata, problem.mesh);
+  const auto [A, M] = SolveInductances(problem.iodata, curlcurl_op);
+  const auto &attributes = problem.iodata.domains.materials[1].attributes;
+  const auto K_m = curlcurl_op.GetStiffness(attributes);
+  const auto L_m = curlcurl_op.GetLondonMass(attributes);
+  const auto &nd_fespace = curlcurl_op.GetNDSpace();
+  Vector u(nd_fespace.GetVSize()), w(nd_fespace.GetVSize()), y(nd_fespace.GetVSize());
+  u.UseDevice(true);
+  w.UseDevice(true);
+  y.UseDevice(true);
+  std::vector<double> d_mu, d_lambda;
+  for (const auto &[i, j] : {std::pair{0, 0}, std::pair{0, 1}, std::pair{1, 1}})
+  {
+    nd_fespace.GetProlongationMatrix()->Mult(A[i], u);
+    nd_fespace.GetProlongationMatrix()->Mult(A[j], w);
+    K_m->Mult(u, y);
+    d_mu.push_back(linalg::Dot<Vector>(Mpi::World(), w, y));
+    L_m->Mult(u, y);
+    d_lambda.push_back(2.0 * linalg::Dot<Vector>(Mpi::World(), w, y));
+  }
+
+  const double h = 1.0e-3;
+  // Plain variables rather than structured bindings, which lambdas can't capture with all
+  // compilers.
+  for (const auto &property : {std::tuple{"Permeability", &d_mu, 1.0, 0.0},
+                               std::tuple{"LondonDepth", &d_lambda, 0.0, 1.0}})
+  {
+    const char *name = std::get<0>(property);
+    const auto *derivative = std::get<1>(property);
+    const double mu_step = std::get<2>(property), lambda_step = std::get<3>(property);
+    auto CentralDifference = [&](double h)
+    {
+      const auto Mp = Inductances(1.0 + mu_step * h, 1.0 + lambda_step * h);
+      const auto Mm = Inductances(1.0 - mu_step * h, 1.0 - lambda_step * h);
+      std::vector<double> d;
+      for (std::size_t k = 0; k < Mp.size(); k++)
+      {
+        d.push_back((Mp[k] - Mm[k]) / (2.0 * h));
+      }
+      return d;
+    };
+    const auto d1 = CentralDifference(h), d2 = CentralDifference(0.5 * h);
+    for (std::size_t k = 0; k < M.size(); k++)
+    {
+      const double fd = (4.0 * d2[k] - d1[k]) / 3.0;
+      INFO(name << ", entry " << k << ": M = " << M[k]
+                << ", derivative = " << (*derivative)[k] << ", finite difference = " << fd);
+      CHECK(std::abs((*derivative)[k] - fd) <= 1.0e-7 * std::abs(M[k]));
+    }
+  }
+}
+
 TEST_CASE_METHOD(palace::test::SharedTempDir,
                  "Magnetostatic sensitivities at fixed currents",
                  "[sensitivity][Serial][Parallel]")
