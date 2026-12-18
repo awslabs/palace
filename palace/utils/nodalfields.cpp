@@ -774,6 +774,94 @@ void NodalFields::SetPart(mfem::ParMesh &pmesh, const std::vector<double> &part)
   Reassign(pmesh, record);
 }
 
+NodalFields::Record NodalFields::GatherRecord()
+{
+  MFEM_VERIFY(!nodal.empty(), "The design velocities are not on a parallel mesh!");
+  const auto &nodal_fespace = *nodal[0]->ParFESpace();
+  MPI_Comm comm = nodal_fespace.GetComm();
+  const int vdim = VDim(), stride = sdim + vdim;
+
+  // The positions and values of the DOFs which each process owns, point by point.
+  std::vector<double> local;
+  const auto *h_X = nodal_fespace.GetParMesh()->GetNodes()->HostRead();
+  std::vector<const double *> h_nodal;
+  for (const auto &gf : nodal)
+  {
+    h_nodal.push_back(gf->HostRead());
+  }
+  for (int i = 0; i < nodal_fespace.GetNDofs(); i++)
+  {
+    if (nodal_fespace.GetLocalTDofNumber(nodal_fespace.DofToVDof(i, 0)) < 0)
+    {
+      continue;
+    }
+    for (int d = 0; d < sdim; d++)
+    {
+      local.push_back(h_X[nodal_fespace.DofToVDof(i, d)]);
+    }
+    for (std::size_t p = 0; p < nodal.size(); p++)
+    {
+      for (int d = 0; d < sdim; d++)
+      {
+        local.push_back(h_nodal[p][nodal_fespace.DofToVDof(i, d)]);
+      }
+    }
+  }
+  Release();
+  const int count = static_cast<int>(local.size());
+  MFEM_VERIFY(local.size() == static_cast<std::size_t>(count),
+              "Overflow error gathering the design velocities!");
+  const bool root = Mpi::Root(comm);
+  std::vector<int> counts(root ? Mpi::Size(comm) : 0), displs(counts.size(), 0);
+  MPI_Gather(&count, 1, MPI_INT, counts.data(), 1, MPI_INT, 0, comm);
+  long long total = 0;
+  for (std::size_t r = 0; r < counts.size(); r++)
+  {
+    MFEM_VERIFY(total <= std::numeric_limits<int>::max(),
+                "Overflow error gathering the design velocities!");
+    displs[r] = static_cast<int>(total);
+    total += counts[r];
+  }
+  std::vector<double> all(root ? total : 0);
+  MPI_Gatherv(local.data(), count, MPI_DOUBLE, all.data(), counts.data(), displs.data(),
+              MPI_DOUBLE, 0, comm);
+  std::vector<double>().swap(local);
+
+  // The record: the positions point by point, the values component by component.
+  Record record;
+  if (root)
+  {
+    const std::size_t n = all.size() / stride;
+    record.x.resize(n * sdim);
+    record.v.SetSize(static_cast<int>(n * vdim));
+    auto *h_v = record.v.HostWrite();
+    for (std::size_t j = 0; j < n; j++)
+    {
+      for (int d = 0; d < sdim; d++)
+      {
+        record.x[j * sdim + d] = all[j * stride + d];
+      }
+      for (int c = 0; c < vdim; c++)
+      {
+        h_v[c * n + j] = all[j * stride + sdim + c];
+      }
+    }
+  }
+  return record;
+}
+
+void NodalFields::Copy(mfem::Mesh &mesh)
+{
+  auto old = std::move(nodal);
+  ResetNodal(dynamic_cast<mfem::ParMesh &>(mesh));
+  for (std::size_t p = 0; p < nodal.size(); p++)
+  {
+    MFEM_VERIFY(nodal[p]->Size() == old[p]->Size(),
+                "The copy of the mesh of the design velocities has other nodes!");
+    nodal[p]->Swap(*old[p]);
+  }
+}
+
 void NodalFields::Release()
 {
   std::vector<char>().swap(in_part);

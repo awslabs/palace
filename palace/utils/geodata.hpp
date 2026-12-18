@@ -101,7 +101,8 @@ double ComputeReferenceLength(const std::unique_ptr<mfem::Mesh> &mesh, MPI_Comm 
 // If levels of refinement are requested, the refined meshes are stored in order of
 // increased refinement. Ownership of the initial coarse mesh is inherited by the fine
 // meshes and it should not be deleted. The fine mesh hierarchy is owned by the user.
-void RefineMesh(const IoData &iodata, std::vector<std::unique_ptr<mfem::ParMesh>> &mesh);
+void RefineMesh(const IoData &iodata, std::vector<std::unique_ptr<mfem::ParMesh>> &mesh,
+                NodalFields *fields = nullptr);
 
 // Print parallel mesh statistics (element/vertex/edge/face counts, element size h, and
 // shape regularity kappa). When `full` is true, also prints the (refinement-invariant)
@@ -436,7 +437,7 @@ double GetImbalanceRatio(const mfem::ParMesh &mesh);
 // filled on the root rank. Nonconforming vertex and edge counts must then be completed
 // collectively with CompleteMeshEntityCounts.
 double RebalanceMesh(const IoData &iodata, std::unique_ptr<mfem::ParMesh> &mesh,
-                     MeshEntityCounts *out_counts = nullptr);
+                     MeshEntityCounts *out_counts = nullptr, NodalFields *fields = nullptr);
 
 // Complete true vertex and edge counts for a nonconforming mesh using distributed
 // lowest-order H1 and ND spaces. This is collective over the mesh communicator and must be

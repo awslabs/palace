@@ -116,7 +116,8 @@ std::vector<double> ScatterNodeParts(MPI_Comm, MPI_Comm, const mfem::Mesh *, con
 
 // Rebalance a conformal mesh across processor ranks, using the MeshPartitioner. Gathers the
 // mesh onto the root rank before scattering the partitioned mesh.
-void RebalanceConformalMesh(std::unique_ptr<mfem::ParMesh> &);
+void RebalanceConformalMesh(std::unique_ptr<mfem::ParMesh> &,
+                            mesh::NodalFields * = nullptr);
 
 // Apply box/sphere region-based refinement to a serial mesh in-place. For tensor-element
 // meshes the refinement is non-conforming and the mesh must already be nonconforming.
@@ -698,8 +699,21 @@ double ComputeReferenceLength(const std::unique_ptr<mfem::Mesh> &mesh, MPI_Comm 
   return Lc_local;
 }
 
-void RefineMesh(const IoData &iodata, std::vector<std::unique_ptr<mfem::ParMesh>> &mesh)
+void RefineMesh(const IoData &iodata, std::vector<std::unique_ptr<mfem::ParMesh>> &mesh,
+                NodalFields *fields)
 {
+  // The design velocities follow the finest mesh, reassigned where its vertices are
+  // reordered.
+  auto Reorder = [fields](mfem::ParMesh &pmesh, const auto &change)
+  {
+    const auto record = fields ? fields->TakeRecord() : NodalFields::Record{};
+    change(pmesh);
+    if (fields)
+    {
+      fields->Reassign(pmesh, record);
+    }
+  };
+
   // Parallel uniform refinement only. Box / sphere region refinement happens in Load.
   MFEM_VERIFY(mesh.size() == 1,
               "Input mesh vector before refinement has more than a single mesh!");
@@ -719,7 +733,7 @@ void RefineMesh(const IoData &iodata, std::vector<std::unique_ptr<mfem::ParMesh>
   {
     PalacePragmaDiagnosticPush
     PalacePragmaDiagnosticDisableDeprecated
-    mesh[0]->ReorientTetMesh();
+    Reorder(*mesh[0], [](mfem::ParMesh &pmesh) { pmesh.ReorientTetMesh(); });
     PalacePragmaDiagnosticPop
   }
 
@@ -730,8 +744,16 @@ void RefineMesh(const IoData &iodata, std::vector<std::unique_ptr<mfem::ParMesh>
     if (mesh.capacity() > 1)
     {
       mesh.emplace_back(std::make_unique<mfem::ParMesh>(*mesh.back()));
+      if (fields)
+      {
+        fields->Copy(*mesh.back());
+      }
     }
     mesh.back()->UniformRefinement();
+    if (fields)
+    {
+      fields->Update();
+    }
   }
 
   // Simplex meshes need to be re-finalized in order to use local refinement (see
@@ -744,7 +766,8 @@ void RefineMesh(const IoData &iodata, std::vector<std::unique_ptr<mfem::ParMesh>
     Mpi::Print("\nFlattening mesh sequence:\n Local mesh refinement will start from the "
                "final uniformly-refined mesh\n");
     mesh.erase(mesh.begin(), mesh.end() - 1);
-    mesh.back()->Finalize(refine, fix_orientation);
+    Reorder(*mesh.back(),
+            [&](mfem::ParMesh &pmesh) { pmesh.Finalize(refine, fix_orientation); });
   }
 
   // Prior to MFEM's PR #1046, the tetrahedral mesh required reorientation after all mesh
@@ -756,7 +779,7 @@ void RefineMesh(const IoData &iodata, std::vector<std::unique_ptr<mfem::ParMesh>
   {
     PalacePragmaDiagnosticPush
     PalacePragmaDiagnosticDisableDeprecated
-    mesh[0]->ReorientTetMesh();
+    Reorder(*mesh[0], [](mfem::ParMesh &pmesh) { pmesh.ReorientTetMesh(); });
     PalacePragmaDiagnosticPop
   }
 
@@ -3142,7 +3165,7 @@ double GetImbalanceRatio(const mfem::ParMesh &mesh)
 }
 
 double RebalanceMesh(const IoData &iodata, std::unique_ptr<mfem::ParMesh> &mesh,
-                     MeshEntityCounts *out_counts)
+                     MeshEntityCounts *out_counts, NodalFields *fields)
 {
   BlockTimer bt0(Timer::REBALANCE);
   MPI_Comm comm = mesh->GetComm();
@@ -3155,6 +3178,10 @@ double RebalanceMesh(const IoData &iodata, std::unique_ptr<mfem::ParMesh> &mesh,
   if (ratio > tol && mesh->Nonconforming())
   {
     RebalanceRootAligned(*mesh, tol);
+    if (fields)
+    {
+      fields->Update();
+    }
   }
 
   if (iodata.model.refinement.save_adapt_mesh)
@@ -3206,7 +3233,7 @@ double RebalanceMesh(const IoData &iodata, std::unique_ptr<mfem::ParMesh> &mesh,
   {
     // Without access to a refinement tree, partitioning must be done on the root processor
     // and then redistributed.
-    RebalanceConformalMesh(mesh);
+    RebalanceConformalMesh(mesh, fields);
   }
   return ratio;
 }
@@ -6377,7 +6404,8 @@ std::vector<double> ScatterNodeParts(MPI_Comm comm, MPI_Comm node_comm,
   return part;
 }
 
-void RebalanceConformalMesh(std::unique_ptr<mfem::ParMesh> &pmesh)
+void RebalanceConformalMesh(std::unique_ptr<mfem::ParMesh> &pmesh,
+                            mesh::NodalFields *fields)
 {
   // Write the parallel mesh to a stream as a serial mesh, then read back in and partition
   // using METIS.
@@ -6400,12 +6428,19 @@ void RebalanceConformalMesh(std::unique_ptr<mfem::ParMesh> &pmesh)
   }
   else
   {
-    // Directly ingest the generated Mesh and release the no longer needed memory.
+    // Directly ingest the generated Mesh and release the no longer needed memory. The
+    // design velocities are gathered at their positions, to be reassigned once the serial
+    // mesh is finalized.
+    const auto record = fields ? fields->GatherRecord() : mesh::NodalFields::Record{};
     smesh = std::make_unique<mfem::Mesh>(pmesh->GetSerialMesh(0));
     if (Mpi::Root(comm))
     {
       smesh->FinalizeTopology(generate_bdr);
       smesh->Finalize(refine, fix_orientation);
+      if (fields)
+      {
+        fields->Reassign(*smesh, record);
+      }
     }
     else
     {
@@ -6419,7 +6454,7 @@ void RebalanceConformalMesh(std::unique_ptr<mfem::ParMesh> &pmesh)
   {
     partitioning = GetMeshPartitioning(*smesh, Mpi::Size(comm), "", false);
   }
-  pmesh = DistributeMesh(comm, smesh, partitioning.get());
+  pmesh = DistributeMesh(comm, smesh, partitioning.get(), "", fields);
 }
 
 void RegionRefine(const config::RefinementData &refinement, mfem::Mesh &mesh,
