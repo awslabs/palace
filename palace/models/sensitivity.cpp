@@ -195,6 +195,11 @@ std::string MaterialDerivativeName(int m, const std::string &property)
   return fmt::format("Materials[{:d}].{}", m + 1, property);
 }
 
+std::string LumpedPortDerivativeName(int idx, const std::string &element)
+{
+  return fmt::format("LumpedPorts[{:d}].{}", idx, element);
+}
+
 void WriteSensitivities(const nlohmann::json &sensitivities,
                         const std::filesystem::path &post_dir, MPI_Comm comm)
 {
