@@ -50,6 +50,10 @@ public:
     // EigenvalueSolver::SetMinQualityFactor).
     double tol = 1.0e-6, min_q = 0.0, bottom = 0.0;
     bool linear = true;
+    // The quality factor below which the modes of a quadratic problem converge to the
+    // tolerance times loose_ratio, being set aside (none at 0, see
+    // EigenvalueSolver::SetLooseQualityFactor).
+    double loose_q = 0.0, loose_ratio = 1.0;
   };
 
   struct Mode

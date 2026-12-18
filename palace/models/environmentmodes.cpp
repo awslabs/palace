@@ -199,8 +199,12 @@ EnvironmentModes::Solve(SpaceOperator &space_op, const SubstructureInterface &if
     {
       eigen->SetMinQualityFactor(opts.min_q, opts.bottom);
     }
+    if (opts.loose_q > 0.0)
+    {
+      eigen->SetLooseQualityFactor(opts.loose_q, opts.loose_ratio);
+    }
     eigen->SetShiftInvert(1i * omega);
-    eigen->SetWhichEigenpairs(EigenvalueSolver::WhichType::TARGET_IMAGINARY);
+    eigen->SetWhichEigenpairs(EigenvalueSolver::WhichType::TARGET_MAGNITUDE);
   }
   else
   {
