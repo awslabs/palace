@@ -39,10 +39,15 @@ protected:
   // their coefficients are identically zero (see SkipZeroCoefficientElements).
   bool skip_zero_coeff_elems = false;
 
+  // With use_reduced_bases, integrators on affine simplex elements of a square form use the
+  // bases from FiniteElementSpace::GetCeedReducedBasis when they have fewer points. The
+  // integrals are the same up to round-off, since the coefficients are constant on each
+  // element.
   std::unique_ptr<ceed::Operator> PartialAssemble(const FiniteElementSpace &trial_fespace,
                                                   const FiniteElementSpace &test_fespace,
                                                   bool skip_zero_coeff_elems,
-                                                  bool assemble_transpose) const;
+                                                  bool assemble_transpose,
+                                                  bool use_reduced_bases = true) const;
 
 public:
   // Order above which to use partial assembly vs. full.
@@ -108,9 +113,11 @@ public:
     // Full assembly keeps the explicit zeros of the zero-coefficient elements, so that the
     // sparsity pattern does not depend on the coefficient values, and does not need the
     // transposes.
-    constexpr bool skip_zero_coeff_elems = false, assemble_transpose = false;
+    constexpr bool skip_zero_coeff_elems = false, assemble_transpose = false,
+                   use_reduced_bases = false;
     return FullAssemble(*PartialAssemble(GetTrialSpace(), GetTestSpace(),
-                                         skip_zero_coeff_elems, assemble_transpose),
+                                         skip_zero_coeff_elems, assemble_transpose,
+                                         use_reduced_bases),
                         skip_zeros, false);
   }
 

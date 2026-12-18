@@ -3157,6 +3157,10 @@ void PostOperator<solver_t>::MeasureFinalize(const ErrorIndicator &indicator)
     auto indicator_stats = indicator.GetSummaryStatistics(fem_op->GetComm());
     post_op_csv.PrintErrorIndicator(Mpi::Root(fem_op->GetComm()), indicator_stats);
   }
+  else
+  {
+    post_op_csv.RemoveErrorIndicator(Mpi::Root(fem_op->GetComm()));
+  }
   if (ShouldWriteParaviewFields())
   {
     WriteParaviewFieldsFinal(ind_ptr);

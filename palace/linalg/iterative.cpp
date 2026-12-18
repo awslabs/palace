@@ -15,6 +15,7 @@
 #include "linalg/jacobi.hpp"
 #include "linalg/orthog.hpp"
 #include "utils/communication.hpp"
+#include "utils/perfstats.hpp"
 #include "utils/timer.hpp"
 
 namespace palace
@@ -293,6 +294,29 @@ inline void ApplyB(const Solver<OperType> *B, const VecType &x, VecType &y,
   B->Mult(x, y);
 }
 
+// Local inner products (z, r) and (D r, r) for a real diagonal D, in one pass on the host.
+inline std::array<double, 2> LocalDotNorm(const Vector &z, const Vector &r, const Vector &d)
+{
+  const auto *Z = z.HostRead(), *R = r.HostRead(), *D = d.HostRead();
+  return linalg::HostSums<2>(0, r.Size(), [=](int i)
+                             { return std::array{R[i] * Z[i], D[i] * R[i] * R[i]}; });
+}
+
+inline std::array<std::complex<double>, 2>
+LocalDotNorm(const ComplexVector &z, const ComplexVector &r, const Vector &d)
+{
+  const auto *ZR = z.Real().HostRead(), *ZI = z.Imag().HostRead();
+  const auto *RR = r.Real().HostRead(), *RI = r.Imag().HostRead(), *D = d.HostRead();
+  const auto s = linalg::HostSums<3>(
+      0, r.Size(),
+      [=](int i)
+      {
+        return std::array{RR[i] * ZR[i] + RI[i] * ZI[i], RR[i] * ZI[i] - RI[i] * ZR[i],
+                          D[i] * (RR[i] * RR[i] + RI[i] * RI[i])};
+      });
+  return {std::complex<double>(s[0], s[1]), s[2]};
+}
+
 template <typename OperType, typename VecType>
 inline void InitialResidual(PreconditionerSide side, const OperType *A,
                             const Solver<OperType> *B, const VecType &b, VecType &x,
@@ -447,7 +471,7 @@ inline void ApplyBA(PreconditionerSide side, const OperType *A, const Solver<Ope
 
 template <OperatorType OperType>
 IterativeSolver<OperType>::IterativeSolver(MPI_Comm comm, int print)
-  : Solver<OperType>(), comm(comm), A(nullptr), B(nullptr)
+  : Solver<OperType>(), comm(comm), A(nullptr), B(nullptr), final_restarts(0)
 {
   print_opts.Warnings();
   if (print > 0)
@@ -477,6 +501,14 @@ IterativeSolver<OperType>::IterativeSolver(MPI_Comm comm, int print)
 }
 
 template <OperatorType OperType>
+void IterativeSolver<OperType>::SetPerfTallies(const std::string &prefix,
+                                               Timer::Index parent)
+{
+  perf_apply = perf::RegisterTally(prefix + "/ApplyBA", parent);
+  perf_orth = perf::RegisterTally(prefix + "/Orthogonalize", parent);
+}
+
+template <OperatorType OperType>
 void CgSolver<OperType>::Mult(const VecType &b, VecType &x) const
 {
   // Set up workspace.
@@ -493,9 +525,10 @@ void CgSolver<OperType>::Mult(const VecType &b, VecType &x) const
   p.UseDevice(true);
 
   // A Jacobi preconditioner may be applied in the same pass as the residual update and the
-  // inner product (not a subclass, which may change the application).
+  // inner product (not a subclass, which may change the application), unless the stopping
+  // test uses the Jacobi norm, which the unfused pass computes.
   const Vector *dinv = nullptr;
-  if (B && typeid(*B) == typeid(JacobiSmoother<OperType>))
+  if (B && !dinv_norm && typeid(*B) == typeid(JacobiSmoother<OperType>))
   {
     dinv = static_cast<const JacobiSmoother<OperType> *>(B)->GetHostRealScaling();
   }
@@ -519,10 +552,28 @@ void CgSolver<OperType>::Mult(const VecType &b, VecType &x) const
   {
     z = r;
   }
-  beta = linalg::Dot(comm, z, r);
+  // For a residual v and u = B v, the inner product (u, v) and the residual norm of the
+  // stopping test, √|(u, v)| or the Jacobi norm √(D⁻¹ v, v), with one reduction.
+  auto DotNorm = [this](const VecType &u, const VecType &v, RealType &norm)
+  {
+    if (!dinv_norm)
+    {
+      const auto dot = linalg::Dot(comm, u, v);
+      norm = std::sqrt(std::abs(dot));
+      return dot;
+    }
+    auto dot = LocalDotNorm(u, v, *dinv_norm);
+    Mpi::GlobalSum(2, dot.data(), comm);
+    norm = std::sqrt(std::abs(dot[1]));
+    return dot[0];
+  };
+  beta = DotNorm(z, r, res);
   CheckDot(beta, "PCG preconditioner is not positive definite: (Br, r) = ");
-  res = std::sqrt(std::abs(beta));
-  if (this->initial_guess)
+  if (this->initial_guess && dinv_norm)
+  {
+    DotNorm(b, b, initial_res);
+  }
+  else if (this->initial_guess)
   {
     ScalarType beta_rhs;
     if (B)
@@ -568,7 +619,10 @@ void CgSolver<OperType>::Mult(const VecType &b, VecType &x) const
       linalg::AXPYAndAYPX(alpha, p, x, beta / beta_prev, z);
     }
 
-    A->Mult(p, z);
+    {
+      perf::ScopedTally t(this->perf_apply);
+      A->Mult(p, z);
+    }
     denom = linalg::Dot(comm, z, p);
     CheckDot(denom, "PCG operator is not positive definite: (Ap, p) = ");
     MFEM_VERIFY(denom != 0.0,
@@ -582,22 +636,23 @@ void CgSolver<OperType>::Mult(const VecType &b, VecType &x) const
       // it is not timed as a preconditioner application.
       beta = CgUpdateJacobi(alpha, r, z, *dinv);
       Mpi::GlobalSum(1, &beta, comm);
+      res = std::sqrt(std::abs(beta));
     }
     else
     {
       r.Add(-alpha, z);
       if (B)
       {
+        perf::ScopedTally t(this->perf_apply);
         ApplyB(B, r, z, this->use_timer);
       }
       else
       {
         z = r;
       }
-      beta = linalg::Dot(comm, z, r);
+      beta = DotNorm(z, r, res);
     }
     CheckDot(beta, "PCG preconditioner is not positive definite: (Br, r) = ");
-    res = std::sqrt(std::abs(beta));
     converged = (res <= eps);
   }
   if (it > 0)
@@ -655,6 +710,7 @@ void GmresSolver<OperType>::Initialize() const
   cs.resize(std::min(init_size + 1, max_dim + 1));
   sn.resize(std::min(init_size + 1, max_dim + 1));
   H.resize(static_cast<std::size_t>(max_dim + 1) * std::min(init_size, max_dim));
+  Hraw.resize(H.size());
 }
 
 template <OperatorType OperType>
@@ -672,6 +728,7 @@ void GmresSolver<OperType>::Update(int j) const
   if (needed_cols > current_cols)
   {
     H.resize(static_cast<std::size_t>(max_dim + 1) * needed_cols);
+    Hraw.resize(H.size());
   }
   auto needed_size = static_cast<std::size_t>(std::min(j + 2 + add_size, max_dim + 1));
   if (needed_size > s.size())
@@ -700,6 +757,7 @@ typename GmresSolver<OperType>::RealType GmresSolver<OperType>::CorrectionNorm(i
 template <OperatorType OperType>
 void GmresSolver<OperType>::Arnoldi(int j) const
 {
+  perf::ScopedTally t(this->perf_orth);
   const std::size_t ld = max_dim + 1;
   auto rotate = [&](int i)
   {
@@ -717,6 +775,7 @@ void GmresSolver<OperType>::Arnoldi(int j) const
     ScalarType *Hj = H.data() + j * ld;
     Hj[j + 1] = linalg::OrthogonalizeColumn(gs_orthog, comm, std::span(V).first(j + 2), Hj);
     V[j + 1] *= 1.0 / Hj[j + 1];
+    std::copy_n(Hj, j + 2, Hraw.data() + j * ld);
     rotate(j);
     return;
   }
@@ -832,6 +891,26 @@ void GmresSolver<OperType>::Mult(const VecType &b, VecType &x) const
   r.UseDevice(true);
   Initialize();
 
+  // Start from zero instead of an initial guess whose true residual is too large (see
+  // SetInitialGuessCheck). The residual of a zero initial guess is b.
+  if (this->initial_guess && guess_tol > 0.0)
+  {
+    A->Mult(x, r);
+    linalg::AXPBY(1.0, b, -1.0, r);
+    const RealType res0 = linalg::Norml2(comm, r), norm_b0 = linalg::Norml2(comm, b);
+    if (norm_b0 > 0.0 && res0 != norm_b0 && res0 >= guess_tol * norm_b0)
+    {
+      x = 0.0;
+      if (print_opts.summary || print_opts.warnings)
+      {
+        Mpi::Print(comm,
+                   "{}GMRES initial guess discarded: its true residual is {:.3e} "
+                   "norm(b), solving from zero\n",
+                   std::string(tab_width, ' '), res0 / norm_b0);
+      }
+    }
+  }
+
   // Monitor the correction to a nonzero initial guess, if requested: x - x₀ = V y with
   // orthonormal V for left or no preconditioning (first cycle only). With a correction
   // limit, the guess is not scaled, so that the correction is to x₀ as given.
@@ -841,101 +920,251 @@ void GmresSolver<OperType>::Mult(const VecType &b, VecType &x) const
                                   (!B || pc_side == PreconditionerSide::LEFT) &&
                                   (x0_norm = linalg::Norml2(comm, x)) > 0.0;
 
-  // Begin iterations.
+  // Begin iterations. A left-preconditioned solve whose true residual check fails (see
+  // SetTrueResidualCheck) is solved again from zero if it started from a nonzero initial
+  // guess (phase 1). If the check still fails, the iterate is continued with right
+  // preconditioning (phase 2), on the true residual, to test whether a nearby vector
+  // satisfies the check; the iterate is kept if one does, else the solve is falsely
+  // converged.
   converged = false;
-  int it = 0, restart = 0;
+  this->false_converged = false;
+  stagnated = false;
+  res_hist.clear();
+  int it = 0, restart = 0, phase = 0;
+  PreconditionerSide side = pc_side;
+  bool nonzero_guess = false;
+  RealType res_bound = 0.0, norm_b = 0.0, res_left = 0.0, pres_left = 0.0;
+  VecType x_left;
   if (print_opts.iterations)
   {
     Mpi::Print(comm, "{}Residual norms for GMRES solve\n",
                std::string(tab_width + int_width - 1, ' '));
   }
-  for (; it < max_it; restart++)
+  arnoldi_dim = 0;
+  while (true)
   {
-    // Initialize.
-    true_beta =
-        CycleResidual(comm, pc_side, A, B, b, x, r, V[0], it == 0, this->initial_guess,
-                      max_rel_correction <= 0.0, initial_res, this->use_timer);
-    CheckDot(true_beta, "GMRES residual norm is not valid: beta = ");
-    if (it == 0)
+    const int restart0 = restart, it_max = (phase == 0) ? max_it : it + max_it;
+    const bool from_x = (phase == 2);
+    for (; it < it_max; restart++)
     {
-      CheckDot(initial_res, "GMRES residual norm is not valid: initial_res = ");
-      eps = std::max(rel_tol * initial_res, abs_tol);
-    }
-    else if (beta > 0.0 && std::abs(beta - true_beta) > 0.1 * true_beta &&
-             print_opts.warnings)
-    {
-      Mpi::Print(
-          comm,
-          "{}GMRES residual at restart ({:.6e}) is far from the residual norm estimate "
-          "from the recursion formula ({:.6e}) (initial residual = {:.6e})\n",
-          std::string(tab_width, ' '), true_beta, beta, initial_res);
-    }
-    beta = true_beta;
-    if (beta <= eps)
-    {
-      converged = true;
-      break;
-    }
-
-    V[0] = 0.0;
-    V[0].Add(1.0 / beta, r);
-    std::ranges::fill(s, 0.0);
-    s[0] = beta;
-
-    int j = 0;
-    for (;; j++, it++)
-    {
-      if (print_opts.iterations)
+      // Initialize.
+      arnoldi_dim = 0;
+      if (phase == 0)
       {
-        Mpi::Print(comm, "{}{:{}d} (restart {:d}) KSP residual norm {:.6e}\n",
-                   std::string(tab_width, ' '), it, int_width, restart, beta);
+        true_beta =
+            CycleResidual(comm, side, A, B, b, x, r, V[0], it == 0, this->initial_guess,
+                          max_rel_correction <= 0.0, initial_res, this->use_timer);
       }
-      VecType &w = V[j + 1];
-      if (w.Size() == 0)
+      else
       {
-        Update(j);
+        InitialResidual(side, A, B, b, x, r, V[0], (from_x || restart > restart0),
+                        this->use_timer);
+        true_beta = linalg::Norml2(comm, r);
       }
-      ApplyBA(pc_side, A, B, V[j], w, r, this->use_timer);
-      Arnoldi(j);
+      CheckDot(true_beta, "GMRES residual norm is not valid: beta = ");
+      if (it == 0)
+      {
+        CheckDot(initial_res, "GMRES residual norm is not valid: initial_res = ");
+        eps = std::max(rel_tol * initial_res, abs_tol);
 
-      beta = std::abs(s[j + 1]);
-      CheckDot(beta, "GMRES residual norm is not valid: beta = ");
-      converged = (beta <= eps);
-      if (monitor_correction && restart == 0)
-      {
-        const RealType corr = CorrectionNorm(j);
-        correction_exceeded = (corr > max_rel_correction * (x0_norm + corr));
+        // The residual of a zero initial guess is initial_res.
+        nonzero_guess = (true_beta != initial_res);
       }
-      if (converged || correction_exceeded || j + 1 == max_dim || it + 1 == max_it)
+      else if (restart > restart0 && beta > 0.0 &&
+               std::abs(beta - true_beta) > 0.1 * true_beta && print_opts.warnings)
       {
-        it++;
+        Mpi::Print(
+            comm,
+            "{}GMRES residual at restart ({:.6e}) is far from the residual norm estimate "
+            "from the recursion formula ({:.6e}) (initial residual = {:.6e})\n",
+            std::string(tab_width, ' '), true_beta, beta, initial_res);
+      }
+      beta = true_beta;
+      if (beta <= eps)
+      {
+        converged = true;
+        break;
+      }
+      if (it == 0 || restart == restart0)
+      {
+        res_hist.push_back(beta);
+      }
+
+      V[0] = 0.0;
+      V[0].Add(1.0 / beta, r);
+      std::ranges::fill(s, 0.0);
+      s[0] = beta;
+
+      int j = 0;
+      for (;; j++, it++)
+      {
+        if (print_opts.iterations)
+        {
+          Mpi::Print(comm, "{}{:{}d} (restart {:d}) KSP residual norm {:.6e}\n",
+                     std::string(tab_width, ' '), it, int_width, restart, beta);
+        }
+        VecType &w = V[j + 1];
+        if (w.Size() == 0)
+        {
+          Update(j);
+        }
+        {
+          perf::ScopedTally t(this->perf_apply);
+          ApplyBA(side, A, B, V[j], w, r, this->use_timer);
+        }
+        Arnoldi(j);
+
+        beta = std::abs(s[j + 1]);
+        CheckDot(beta, "GMRES residual norm is not valid: beta = ");
+        converged = (beta <= eps);
+        if (monitor_correction && restart == 0)
+        {
+          const RealType corr = CorrectionNorm(j);
+          correction_exceeded = (corr > max_rel_correction * (x0_norm + corr));
+        }
+        if (converged || correction_exceeded || Stagnated(beta) || j + 1 == max_dim ||
+            it + 1 == it_max || (phase == 2 && !std::isfinite(beta)))
+        {
+          it++;
+          break;
+        }
+      }
+
+      // Columns 0, ..., j - 1 of the Hessenberg matrix and the basis vectors V[0], ...,
+      // V[j] are final (with CGS2, column j and V[j + 1] miss their reorthogonalization).
+      // The right-preconditioned continuation of a left-preconditioned solve has no Arnoldi
+      // relation for B A (see GetArnoldiRelation).
+      arnoldi_dim = (side == pc_side) ? j : 0;
+
+      // Reconstruct the solution (for restart or due to convergence or maximum iterations).
+      BackSubstitute(H, max_dim + 1, j, s);
+      if (!B || side == PreconditionerSide::LEFT)
+      {
+        for (int k = 0; k <= j; k++)
+        {
+          x.Add(s[k], V[k]);
+        }
+      }
+      else  // B && side == PreconditionerSide::RIGHT
+      {
+        r = 0.0;
+        for (int k = 0; k <= j; k++)
+        {
+          r.Add(s[k], V[k]);
+        }
+        ApplyB(B, r, V[0], this->use_timer);
+        x += V[0];
+      }
+      if (converged || correction_exceeded || stagnated ||
+          (phase == 2 && !std::isfinite(beta)))
+      {
         break;
       }
     }
-
-    // Reconstruct the solution (for restart or due to convergence or maximum iterations).
-    BackSubstitute(H, max_dim + 1, j, s);
-    if (!B || pc_side == PreconditionerSide::LEFT)
-    {
-      for (int k = 0; k <= j; k++)
-      {
-        x.Add(s[k], V[k]);
-      }
-    }
-    else  // B && pc_side == PreconditionerSide::RIGHT
-    {
-      r = 0.0;
-      for (int k = 0; k <= j; k++)
-      {
-        r.Add(s[k], V[k]);
-      }
-      ApplyB(B, r, V[0], this->use_timer);
-      x += V[0];
-    }
-    if (converged || correction_exceeded)
+    if (phase == 0 && !(converged && it > 0 && B && side == PreconditionerSide::LEFT &&
+                        true_res_tol > 0.0 && rel_tol * initial_res >= abs_tol))
     {
       break;
     }
+
+    // Check the true residual (see SetTrueResidualCheck). A solve from zero (phase 1) which
+    // does not converge leaves the converged iterate from the initial guess to continue.
+    RealType res = res_left;
+    if (phase == 1 && !converged)
+    {
+      x = x_left;
+    }
+    else
+    {
+      A->Mult(x, r);
+      linalg::AXPBY(1.0, b, -1.0, r);
+      res = linalg::Norml2(comm, r);
+    }
+    if (phase == 0)
+    {
+      norm_b = linalg::Norml2(comm, b);
+      res_bound = std::max(true_res_tol, 1.0e7 * rel_tol) * norm_b;
+    }
+    if (phase < 2)
+    {
+      if (res <= res_bound)
+      {
+        break;
+      }
+      if (phase == 0 || converged)
+      {
+        // Keep the left-preconditioned iterate and its explicit preconditioned residual.
+        if (x_left.Size() != x.Size())
+        {
+          x_left.SetSize(x.Size());
+          x_left.UseDevice(true);
+        }
+        x_left = x;
+        res_left = res;
+        ApplyB(B, r, V[0], this->use_timer);
+        pres_left = linalg::Norml2(comm, V[0]);
+      }
+      if (std::isfinite(res))
+      {
+        // A nonzero initial guess can leave residual components which the preconditioned
+        // residual does not see: solve again from zero first.
+        const bool resolve = (phase == 0 && nonzero_guess);
+        Mpi::Warning(comm,
+                     "GMRES converged on the preconditioned residual ({:.3e} relative) but "
+                     "the true residual norm(b-Ax)/norm(b) is {:.3e}: {}!\n",
+                     pres_left / initial_res, res / norm_b,
+                     resolve
+                         ? "solving again from zero"
+                         : "continuing on the true residual with right preconditioning");
+        phase = resolve ? 1 : 2;
+        if (phase == 2)
+        {
+          side = PreconditionerSide::RIGHT;
+          eps = 0.5 * res_bound;
+        }
+        beta = 0.0;
+        converged = stagnated = false;
+        res_hist.clear();
+        restart++;
+        continue;
+      }
+    }
+    else
+    {
+      // The continuation must satisfy the check close to the iterate, which is kept (the
+      // continuation only minimizes the true residual and can drift along the resonant
+      // components which the preconditioned residual resolves).
+      V[0] = x;
+      V[0] -= x_left;
+      const RealType dx = linalg::Norml2(comm, V[0]), norm_x = linalg::Norml2(comm, x_left);
+      x = x_left;
+      if (res <= res_bound && dx <= 1.0e-4 * norm_x)
+      {
+        Mpi::Warning(comm,
+                     "GMRES with right preconditioning reduced the true residual "
+                     "norm(b-Ax)/norm(b) to {:.3e} within {:.1e} of the solution, which is "
+                     "kept (true residual {:.3e}, preconditioned residual {:.3e} relative, "
+                     "{:d} iterations in total)!\n",
+                     res / norm_b, dx / norm_x, res_left / norm_b, pres_left / initial_res,
+                     it);
+        converged = true;
+        beta = pres_left;
+        break;
+      }
+      Mpi::Warning(comm,
+                   "GMRES with right preconditioning reached a true residual "
+                   "norm(b-Ax)/norm(b) of {:.3e} at {:.1e} of the solution!\n",
+                   res / norm_b, dx / norm_x);
+    }
+    converged = false;
+    this->false_converged = true;
+    Mpi::Warning(comm,
+                 "GMRES converged on the preconditioned residual ({:.3e} relative) but the "
+                 "true residual norm(b-Ax)/norm(b) is {:.3e}: the preconditioner is "
+                 "unstable (false convergence)!\n",
+                 pres_left / initial_res, res_left / norm_b);
+    beta = pres_left;
+    break;
   }
   if (print_opts.iterations)
   {
@@ -960,8 +1189,12 @@ void GmresSolver<OperType>::Mult(const VecType &b, VecType &x) const
                converged ? "converged" : "did NOT converge", it, (it == 1) ? "" : "s");
     if (it > 0)
     {
-      Mpi::Print(comm, " (avg. reduction factor: {:.3e})\n",
-                 std::pow(beta / initial_res, 1.0 / it));
+      Mpi::Print(comm, " (avg. reduction factor: {:.3e}){}\n",
+                 std::pow(beta / initial_res, 1.0 / it),
+                 stagnated ? fmt::format(", stagnated: residual reduced by less than "
+                                         "{:.1e} over the last {:d} iterations",
+                                         stag_tol, stag_it)
+                           : "");
     }
     else
     {
@@ -970,6 +1203,7 @@ void GmresSolver<OperType>::Mult(const VecType &b, VecType &x) const
   }
   final_res = beta;
   final_it = it;
+  final_restarts = converged ? restart : std::max(restart - 1, 0);
 }
 
 template <OperatorType OperType>
@@ -1010,6 +1244,8 @@ void FgmresSolver<OperType>::Mult(const VecType &b, VecType &x) const
 
   // Begin iterations.
   converged = false;
+  this->stagnated = false;
+  this->res_hist.clear();
   int it = 0, restart = 0;
   if (print_opts.iterations)
   {
@@ -1043,6 +1279,10 @@ void FgmresSolver<OperType>::Mult(const VecType &b, VecType &x) const
       converged = true;
       break;
     }
+    if (it == 0)
+    {
+      this->res_hist.push_back(beta);
+    }
 
     V[0] = 0.0;
     V[0].Add(1.0 / beta, Z[0]);
@@ -1062,13 +1302,16 @@ void FgmresSolver<OperType>::Mult(const VecType &b, VecType &x) const
       {
         Update(j);
       }
-      ApplyBA(PreconditionerSide::RIGHT, A, B, V[j], w, Z[j], this->use_timer);
+      {
+        perf::ScopedTally t(this->perf_apply);
+        ApplyBA(PreconditionerSide::RIGHT, A, B, V[j], w, Z[j], this->use_timer);
+      }
       this->Arnoldi(j);
 
       beta = std::abs(s[j + 1]);
       CheckDot(beta, "FGMRES residual norm is not valid: beta = ");
       converged = (beta <= eps);
-      if (converged || j + 1 == max_dim || it + 1 == max_it)
+      if (converged || this->Stagnated(beta) || j + 1 == max_dim || it + 1 == max_it)
       {
         it++;
         break;
@@ -1087,7 +1330,7 @@ void FgmresSolver<OperType>::Mult(const VecType &b, VecType &x) const
     {
       x.Add(s[k], Z[k]);
     }
-    if (converged)
+    if (converged || this->stagnated)
     {
       break;
     }
@@ -1104,8 +1347,12 @@ void FgmresSolver<OperType>::Mult(const VecType &b, VecType &x) const
                converged ? "converged" : "did NOT converge", it, (it == 1) ? "" : "s");
     if (it > 0)
     {
-      Mpi::Print(comm, " (avg. reduction factor: {:.3e})\n",
-                 std::pow(beta / initial_res, 1.0 / it));
+      Mpi::Print(comm, " (avg. reduction factor: {:.3e}){}\n",
+                 std::pow(beta / initial_res, 1.0 / it),
+                 this->stagnated ? fmt::format(", stagnated: residual reduced by less than "
+                                               "{:.1e} over the last {:d} iterations",
+                                               this->stag_tol, this->stag_it)
+                                 : "");
     }
     else
     {
@@ -1114,6 +1361,7 @@ void FgmresSolver<OperType>::Mult(const VecType &b, VecType &x) const
   }
   final_res = beta;
   final_it = it;
+  final_restarts = converged ? restart : std::max(restart - 1, 0);
 }
 
 template class IterativeSolver<Operator>;

@@ -14,6 +14,7 @@
 #include "filesystem.hpp"
 #include "iodata.hpp"
 #include "outputfile.hpp"
+#include "perfstats.hpp"
 #include "timer.hpp"
 
 namespace palace
@@ -69,7 +70,10 @@ inline void ApplyOnEachNodeFilesystem(MPI_Comm comm, const std::string &operatio
   {
     apply_here();
   }
-  Mpi::Barrier(comm);
+  {
+    perf::ScopedTally t(perf::RegisterPhaseTally("Wait/IO/NodeFilesystem"));
+    Mpi::Barrier(comm);
+  }
 
   MPI_Comm node_comm = MPI_COMM_NULL;
   MPI_Comm_split_type(comm, MPI_COMM_TYPE_SHARED, Mpi::Rank(comm), MPI_INFO_NULL,

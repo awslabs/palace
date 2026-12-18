@@ -45,6 +45,8 @@ extern "C"
               int *, std::complex<double> *, std::complex<double> *, std::complex<double> *,
               int *, std::complex<double> *, int *, std::complex<double> *, int *, double *,
               int *);
+  void dgeev_(char *, char *, int *, double *, int *, double *, double *, double *, int *,
+              double *, int *, double *, int *, int *);
 }
 
 namespace palace
@@ -495,6 +497,13 @@ void MinimalRationalInterpolation::AddSolutionSample(double omega,
 
 double MinimalRationalInterpolation::FindMaxError(MPI_Comm comm) const
 {
+  return FindMaxError(comm, {}, {});
+}
+
+double MinimalRationalInterpolation::FindMaxError(
+    MPI_Comm comm, const std::vector<std::pair<double, double>> &exclude,
+    const std::vector<double> &candidates) const
+{
   // Return an estimate for argmax_z ||u(z) - V y(z)|| as argmin_z |Q(z)| with Q(z) =
   // sum_i q_z / (z - z_i) (denominator of the barycentric interpolation of u), on a uniform
   // grid over the sampled range. |Q| is taken as infinite where it is not finite (at the
@@ -505,6 +514,8 @@ double MinimalRationalInterpolation::FindMaxError(MPI_Comm comm) const
   const double start = *std::ranges::min_element(z);
   const double end = *std::ranges::max_element(z);
   Eigen::Map<const Eigen::VectorXd> z_map(z.data(), z.size());
+  auto AbsQ = [&](double z_sample)
+  { return std::abs((q.array() / (z_map.array() - z_sample)).sum()); };
 
   // Number of uniformly spaced sample points for brute-force minimization of |Q(z)|. TODO:
   // Consider making configurable or scaling with the parameter range, so that it is e.g.
@@ -522,11 +533,21 @@ double MinimalRationalInterpolation::FindMaxError(MPI_Comm comm) const
   }
   double best_v = std::numeric_limits<double>::infinity();
   int best_i = i_begin;
+  std::size_t k = 0;
   for (int i = i_begin; i < i_end; i++)
   {
     // Index the points rather than accumulate delta, which can be below the spacing of
     // doubles near z. A value which is not finite is never smaller.
-    const double v = std::abs((q.array() / (z_map.array() - (start + i * delta))).sum());
+    const double z_sample = start + i * delta;
+    while (k < exclude.size() && exclude[k].second < z_sample)
+    {
+      k++;
+    }
+    if (k < exclude.size() && exclude[k].first <= z_sample)
+    {
+      continue;
+    }
+    const double v = AbsQ(z_sample);
     if (v < best_v)
     {
       best_v = v;
@@ -537,7 +558,203 @@ double MinimalRationalInterpolation::FindMaxError(MPI_Comm comm) const
   {
     Mpi::GlobalMinLoc(1, &best_v, &best_i, comm);
   }
-  return start + best_i * delta;
+  double z_best = start + best_i * delta;
+  for (auto z_sample : candidates)
+  {
+    if (z_sample >= start && z_sample <= end && std::ranges::find(z, z_sample) == z.end())
+    {
+      if (const double v = AbsQ(z_sample); v < best_v)
+      {
+        best_v = v;
+        z_best = z_sample;
+      }
+    }
+  }
+  if (!std::isfinite(best_v) && !exclude.empty())
+  {
+    return FindMaxError(comm, {}, candidates);  // Everything was excluded
+  }
+  return z_best;
+}
+
+std::vector<std::complex<double>> QuadraticEigenvalues(const Eigen::MatrixXcd &K,
+                                                       const Eigen::MatrixXcd *C,
+                                                       const Eigen::MatrixXcd &M)
+{
+  // Companion linearization of (K + s C + s² M) x = 0 in s = iω, scaled by s = ω₀ s' with
+  // ω₀ = √(‖K‖/‖M‖): [0 I; -K' -C'] [x; s' x] = s' [I 0; 0 M] [x; s' x] with K' = K / ω₀²,
+  // C' = C / ω₀. For real matrices with M symmetric positive definite (lossless materials),
+  // the standard real eigenvalue problem for M⁻¹ times the second block row is ~15x cheaper
+  // than the complex generalized one.
+  const int n = static_cast<int>(K.rows());
+  MFEM_VERIFY(K.cols() == n && M.rows() == n && M.cols() == n &&
+                  (!C || (C->rows() == n && C->cols() == n)),
+              "Invalid matrix sizes for the quadratic eigenvalue problem!");
+  std::vector<std::complex<double>> eig;
+  if (n == 0)
+  {
+    return eig;
+  }
+  const double norm_K = K.cwiseAbs().maxCoeff(), norm_M = M.cwiseAbs().maxCoeff();
+  const double w0 = (norm_K > 0.0 && norm_M > 0.0) ? std::sqrt(norm_K / norm_M) : 1.0;
+  int N = 2 * n, info = 0, one = 1;
+  char jobN = 'N';
+  const bool real =
+      (K.imag().cwiseAbs().maxCoeff() == 0.0 && M.imag().cwiseAbs().maxCoeff() == 0.0 &&
+       (!C || C->imag().cwiseAbs().maxCoeff() == 0.0));
+  if (real)
+  {
+    Eigen::LLT<Eigen::MatrixXd> llt(M.real());
+    if (llt.info() == Eigen::Success)
+    {
+      Eigen::MatrixXd A = Eigen::MatrixXd::Zero(N, N);
+      A.topRightCorner(n, n).setIdentity();
+      A.bottomLeftCorner(n, n) = llt.solve(K.real()) / (-w0 * w0);
+      if (C)
+      {
+        A.bottomRightCorner(n, n) = llt.solve(C->real()) / (-w0);
+      }
+      Eigen::VectorXd wr(N), wi(N), dummy(1);
+      int lwork = 4 * N;
+      Eigen::VectorXd work(lwork);
+      dgeev_(&jobN, &jobN, &N, A.data(), &N, wr.data(), wi.data(), dummy.data(), &one,
+             dummy.data(), &one, work.data(), &lwork, &info);
+      MFEM_VERIFY(info == 0, "dgeev failed with info = " << info);
+      eig.reserve(N);
+      for (int i = 0; i < N; i++)
+      {
+        eig.emplace_back(w0 * wi(i), -w0 * wr(i));  // ω = s / i
+      }
+      return eig;
+    }
+  }
+  Eigen::MatrixXcd A = Eigen::MatrixXcd::Zero(N, N), B = Eigen::MatrixXcd::Zero(N, N);
+  A.topRightCorner(n, n).setIdentity();
+  A.bottomLeftCorner(n, n) = K / (-w0 * w0);
+  if (C)
+  {
+    A.bottomRightCorner(n, n) = *C / (-w0);
+  }
+  B.topLeftCorner(n, n).setIdentity();
+  B.bottomRightCorner(n, n) = M;
+  Eigen::VectorXcd alpha(N), beta(N), work(4 * N), dummy(1);
+  Eigen::VectorXd rwork(8 * N);
+  int lwork = 4 * N;
+  zggev_(&jobN, &jobN, &N, A.data(), &N, B.data(), &N, alpha.data(), beta.data(),
+         dummy.data(), &one, dummy.data(), &one, work.data(), &lwork, rwork.data(), &info);
+  MFEM_VERIFY(info == 0, "zggev failed with info = " << info);
+  eig.reserve(N);
+  for (int i = 0; i < N; i++)
+  {
+    if (std::abs(beta(i)) > 0.0)
+    {
+      eig.push_back(w0 * alpha(i) / beta(i) * std::complex<double>(0.0, -1.0));
+    }
+  }
+  return eig;
+}
+
+std::pair<std::vector<std::complex<double>>, Eigen::MatrixXcd>
+QuadraticEigenpairs(const Eigen::MatrixXcd &K, const Eigen::MatrixXcd *C,
+                    const Eigen::MatrixXcd &M)
+{
+  // The complex companion linearization of QuadraticEigenvalues: the first block of the
+  // right eigenvectors [x; s' x].
+  const int n = static_cast<int>(K.rows());
+  MFEM_VERIFY(K.cols() == n && M.rows() == n && M.cols() == n &&
+                  (!C || (C->rows() == n && C->cols() == n)),
+              "Invalid matrix sizes for the quadratic eigenvalue problem!");
+  std::vector<std::complex<double>> eig;
+  if (n == 0)
+  {
+    return {eig, Eigen::MatrixXcd(0, 0)};
+  }
+  const double norm_K = K.cwiseAbs().maxCoeff(), norm_M = M.cwiseAbs().maxCoeff();
+  const double w0 = (norm_K > 0.0 && norm_M > 0.0) ? std::sqrt(norm_K / norm_M) : 1.0;
+  int N = 2 * n, info = 0, one = 1;
+  char jobN = 'N', jobV = 'V';
+  Eigen::MatrixXcd A = Eigen::MatrixXcd::Zero(N, N), B = Eigen::MatrixXcd::Zero(N, N);
+  A.topRightCorner(n, n).setIdentity();
+  A.bottomLeftCorner(n, n) = K / (-w0 * w0);
+  if (C)
+  {
+    A.bottomRightCorner(n, n) = *C / (-w0);
+  }
+  B.topLeftCorner(n, n).setIdentity();
+  B.bottomRightCorner(n, n) = M;
+  Eigen::MatrixXcd Z(N, N);
+  Eigen::VectorXcd alpha(N), beta(N), work(4 * N), dummy(1);
+  Eigen::VectorXd rwork(8 * N);
+  int lwork = 4 * N;
+  zggev_(&jobN, &jobV, &N, A.data(), &N, B.data(), &N, alpha.data(), beta.data(),
+         dummy.data(), &one, Z.data(), &N, work.data(), &lwork, rwork.data(), &info);
+  MFEM_VERIFY(info == 0, "zggev failed with info = " << info);
+  Eigen::MatrixXcd X(n, N);
+  int m = 0;
+  for (int i = 0; i < N; i++)
+  {
+    if (std::abs(beta(i)) > 0.0)
+    {
+      eig.push_back(w0 * alpha(i) / beta(i) * std::complex<double>(0.0, -1.0));
+      X.col(m++) = Z.col(i).head(n);
+    }
+  }
+  return {eig, X.leftCols(m)};
+}
+
+std::vector<std::pair<double, double>>
+NarrowPoleIntervals(const std::vector<std::complex<double>> &poles,
+                    const std::vector<std::complex<double>> &prev_poles, double omega_min,
+                    double omega_max, double w, double tol)
+{
+  // A pole moved by δ changes the PROM outside of its interval by about δ / (w |p|)
+  // relative to the resonance: it is converged when the last sample moved it by less than
+  // tol w |p|.
+  std::vector<std::pair<double, double>> intervals;
+  for (const auto &p : poles)
+  {
+    const double r = w * std::abs(p);
+    if (!std::isfinite(r) || p.real() < omega_min || p.real() > omega_max ||
+        !(std::abs(p.imag()) < r))
+    {
+      continue;
+    }
+    if (std::ranges::any_of(prev_poles,
+                            [&](const auto &q) { return std::abs(q - p) < tol * r; }))
+    {
+      intervals.emplace_back(p.real() - r, p.real() + r);
+    }
+  }
+  std::ranges::sort(intervals);
+  std::vector<std::pair<double, double>> merged;
+  for (const auto &interval : intervals)
+  {
+    if (!merged.empty() && interval.first <= merged.back().second)
+    {
+      merged.back().second = std::max(merged.back().second, interval.second);
+    }
+    else
+    {
+      merged.push_back(interval);
+    }
+  }
+  return merged;
+}
+
+std::vector<std::size_t> ResonanceIndices(const std::vector<std::complex<double>> &poles,
+                                          double omega_min, double omega_max, double max_Q)
+{
+  std::vector<std::size_t> idx;
+  for (std::size_t i = 0; i < poles.size(); i++)
+  {
+    const auto &p = poles[i];
+    if (p.real() >= omega_min && p.real() <= omega_max &&
+        std::abs(p) < 2.0 * max_Q * std::abs(p.imag()))
+    {
+      idx.push_back(i);
+    }
+  }
+  return idx;
 }
 
 // Hybrid inner-product matrix. This is made from MassIntegrator of the domain and port
@@ -660,7 +877,8 @@ HybridBulkBoundaryOperator::HybridBulkBoundaryOperator(
 
 RomOperator::RomOperator(const IoData &iodata, SpaceOperator &space_op,
                          std::size_t max_size_per_excitation)
-  : space_op(space_op), orthog_type(iodata.solver.driven.adaptive_solver_gs_orthog_type)
+  : space_op(space_op), orthog_type(iodata.solver.driven.adaptive_solver_gs_orthog_type),
+    coarse_reuse(iodata.solver.driven.coarse_reuse_tol)
 {
   // Construct the system matrices defining the linear operator. PEC boundaries are
   // handled simply by setting diagonal entries of the system matrix for the corresponding
@@ -970,6 +1188,13 @@ RomOperator::RomOperator(const IoData &iodata, SpaceOperator &space_op,
       iodata.solver.linear, GetPreconditionerMatrixSymmetry(iodata), iodata.problem.verbose,
       space_op.GetNDSpaces(), &space_op.GetH1Spaces());
 
+  // A PROM solution whose true residual is at least half that of zero (the bound of the
+  // true residual check) is no initial guess for a certification solve: on multiscale
+  // models its residual is dominated by stiff rows, which the preconditioned residual of
+  // GMRES does not see, so that the solve would fail the true residual check. The solve
+  // then starts from zero (see GmresSolver::SetInitialGuessCheck).
+  ksp->SetInitialGuessCheck(0.5);
+
   MFEM_VERIFY(max_size_per_excitation > 0, "Reduced order basis must have > 0 size!");
 
   auto max_prom_size = 2 * max_size_per_excitation * space_op.GetPortExcitations().Size();
@@ -1235,6 +1460,7 @@ bool RomOperator::SolveHDM(int excitation_idx, double omega, ComplexVector &u,
   // the preconditioner (see SpaceOperator::GetSystemOperator), or else built locally with
   // the full frequency-dependent operator (A2 + low-rank Floquet DtN). A refers to P and
   // A2_full, so both must outlive it.
+  bool new_operators = false;
   if (omega != hdm_omega || !hdm_A)
   {
     hdm_A.reset();
@@ -1250,8 +1476,8 @@ bool RomOperator::SolveHDM(int excitation_idx, double omega, ComplexVector &u,
                                        std::complex<double>(-omega * omega, 0.0), K.get(),
                                        C.get(), M.get(), hdm_A2_full.get());
     }
-    ksp->SetOperators(*hdm_A, *hdm_P);
     hdm_omega = omega;
+    new_operators = true;
   }
 
   // The HDM excitation vector is computed as RHS = iω RHS1 + RHS2(ω).
@@ -1276,7 +1502,16 @@ bool RomOperator::SolveHDM(int excitation_idx, double omega, ComplexVector &u,
   {
     ksp->SetRelTol(max_rel_correction);
   }
-  ksp->Mult(r, u);
+  if (new_operators)
+  {
+    // Set the operators, keeping the coarse factorization of a nearby frequency (see
+    // CoarseReuse).
+    coarse_reuse.Solve(*ksp, *hdm_A, *hdm_P, omega, r, u, initial_guess);
+  }
+  else
+  {
+    ksp->Mult(r, u);
+  }
   hdm_b.SetSize(r.Size());
   hdm_b.UseDevice(true);
   hdm_b = r;
@@ -1911,6 +2146,13 @@ RomOperator::SampleUpdate RomOperator::AddSamplePROM(int excitation_idx, double 
 double RomOperator::FindMaxError(int excitation_idx) const
 {
   return mri.at(excitation_idx).FindMaxError(space_op.GetComm());
+}
+
+double RomOperator::FindMaxError(int excitation_idx,
+                                 const std::vector<std::pair<double, double>> &exclude,
+                                 const std::vector<double> &candidates) const
+{
+  return mri.at(excitation_idx).FindMaxError(space_op.GetComm(), exclude, candidates);
 }
 
 void RomOperator::UpdateMRI(int excitation_idx, double omega, const Eigen::VectorXcd &c)
@@ -4396,6 +4638,70 @@ void RomOperator::PrintPROMMatrices(
                      : fmt::format(",  p = {:.3e}", fmt::join(participations[k], ", ")));
     }
   }
+}
+
+std::vector<std::complex<double>> RomOperator::ComputePoles() const
+{
+  BlockTimer bt(Timer::CONSTRUCT_PROM);
+
+  // The frequency-dependent terms of Aᵣ(ω) (boundary terms, frequency-dependent
+  // permittivity, PML, wave and Floquet ports, see SolvePROM) are not part of the quadratic
+  // pencil.
+  if (V.empty() || !bdr_terms.empty() || has_pml_A2 || !floquet_orders.empty() ||
+      space_op.GetWavePortOp().Size() > 0)
+  {
+    return {};
+  }
+  return QuadraticEigenvalues(Kr, C ? &Cr : nullptr, Mr);
+}
+
+std::optional<std::vector<std::pair<std::complex<double>, double>>>
+RomOperator::ComputePoleResiduals(double omega_min, double omega_max, double max_Q) const
+{
+  BlockTimer bt(Timer::CONSTRUCT_PROM);
+  if (V.empty() || !bdr_terms.empty() || has_pml_A2 || !floquet_orders.empty() ||
+      space_op.GetWavePortOp().Size() > 0)
+  {
+    return std::nullopt;
+  }
+
+  // The eigenvectors of the spurious poles of the projection are no eigenvectors of the
+  // HDM: the terms of the residual do not cancel.
+  const auto [eig, X] = QuadraticEigenpairs(Kr, C ? &Cr : nullptr, Mr);
+  MPI_Comm comm = space_op.GetComm();
+  ComplexVector u(K->Width()), t(K->Width()), res(K->Width());
+  u.UseDevice(true);
+  t.UseDevice(true);
+  res.UseDevice(true);
+  const auto n = std::min(V.size(), static_cast<std::size_t>(X.rows()));
+  std::vector<std::pair<std::complex<double>, double>> poles;
+  for (auto i : ResonanceIndices(eig, omega_min, omega_max, max_Q))
+  {
+    u = 0.0;
+    for (std::size_t j = 0; j < n; j++)
+    {
+      const std::complex<double> yj =
+          X(static_cast<Eigen::Index>(j), static_cast<Eigen::Index>(i));
+      linalg::AXPY(yj.real(), V[j], u.Real());
+      linalg::AXPY(yj.imag(), V[j], u.Imag());
+    }
+    const std::complex<double> w = eig[i];
+    K->Mult(u, res);
+    double scale = linalg::Norml2(comm, res);
+    if (C)
+    {
+      C->Mult(u, t);
+      scale += std::abs(w) * linalg::Norml2(comm, t);
+      C->AddMult(u, res, 1i * w);
+    }
+    M->Mult(u, t);
+    scale += std::norm(w) * linalg::Norml2(comm, t);
+    M->AddMult(u, res, -w * w);
+    poles.emplace_back(w, (scale > 0.0) ? linalg::Norml2(comm, res) / scale : 1.0);
+  }
+  std::ranges::sort(poles, [](const auto &a, const auto &b)
+                    { return a.first.real() < b.first.real(); });
+  return poles;
 }
 
 std::vector<RomOperator::EigenvalueEstimate> RomOperator::ComputeEigenvalueEstimates(

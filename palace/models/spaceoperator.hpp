@@ -41,6 +41,13 @@ struct SolverData;
 
 }  // namespace config
 
+namespace ceed
+{
+
+class ElementMatrixTerms;
+
+}  // namespace ceed
+
 enum class ProblemType : char;
 
 //
@@ -67,6 +74,7 @@ private:
   const bool pc_mat_shifted;  // Use shifted mass matrix for preconditioner
   const bool pc_coarse_real;  // Coarse-level solver is applied to the real-valued Br + Bi
   const bool pml_subdomain;   // Provide the PML true DOFs for the PML subdomain correction
+  const bool pc_single;       // Single-precision element matrices for multigrid smoothing
 
   // Threshold of the PML stretch magnitude for the multigrid smoother masks (see
   // GetPreconditionerMatrix).
@@ -288,6 +296,20 @@ private:
   void AssemblePreconditioner(double a0, double a1, double a2, double a3,
                               std::vector<std::unique_ptr<Operator>> &br_vec,
                               std::vector<std::unique_ptr<Operator>> &br_aux_vec);
+
+  // Diagonals of the preconditioner levels in frequency sweeps, which assemble a complex
+  // preconditioner a0 K + a1 C + a2 M at every frequency: for each level above the coarsest
+  // of the Nédélec and auxiliary hierarchies, the diagonals of the three terms (assembled
+  // once, from the second assembly on), which the diagonal at any (a0, a1, a2) combines
+  // since it is linear in the coefficients. Used without frequency-dependent boundary or
+  // material terms, PML or Floquet periodicity. With single-precision smoothing, the
+  // single-precision element matrices of the terms (see ceed::ElementMatrixTerms) similarly
+  // give those of the smoothers of these levels.
+  int num_complex_pc_assemblies = 0;
+  std::vector<std::array<ComplexVector, 3>> pc_term_diags, pc_term_aux_diags;
+  std::vector<std::shared_ptr<const ceed::ElementMatrixTerms>> pc_term_ea, pc_term_aux_ea;
+  bool UsePreconditionerTermDiagonals(double a3);
+  void AssemblePreconditionerTermDiagonals(double a3);
 
 public:
   SpaceOperator(const config::SolverData &solver, const config::DomainData &domains,

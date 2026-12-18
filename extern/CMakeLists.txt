@@ -9,6 +9,10 @@
 message(STATUS "================ Configuring METIS/ParMETIS dependencies ===============")
 include(ExternalMETIS)
 
+# Add Scotch (for PT-Scotch)
+message(STATUS "==================== Configuring Scotch dependency =====================")
+include(ExternalScotch)
+
 # Add SuperLU_DIST
 if(PALACE_WITH_SUPERLU)
   message(STATUS "================= Configuring SuperLU_DIST dependency ==================")

@@ -13,6 +13,7 @@
 #include "linalg/divfree.hpp"
 #include "linalg/nleps.hpp"
 #include "linalg/rap.hpp"
+#include "linalg/solverstats.hpp"
 #include "utils/communication.hpp"
 
 static PetscErrorCode __mat_apply_EPS_A0(Mat, Vec, Vec);
@@ -204,21 +205,97 @@ PetscErrorCode __eps_first_cycle_monitor(EPS eps, PetscInt its, PetscInt nconv,
   PetscFunctionReturn(PETSC_SUCCESS);
 }
 
+PetscErrorCode __eps_relaxation_monitor(EPS eps, PetscInt its, PetscInt nconv,
+                                        PetscScalar *eigr, PetscScalar *eigi,
+                                        PetscReal *errest, PetscInt nest, void *ctx)
+{
+  PetscFunctionBeginUser;
+  PetscInt nev;
+  PetscCall(EPSGetDimensions(eps, &nev, nullptr, nullptr));
+  auto *solver = static_cast<SlepcEPSSolverBase *>(ctx);
+  solver->EndFirstCycle();
+  solver->UpdateLinearSolverTol(static_cast<int>(nconv), static_cast<int>(nev), eigr, eigi,
+                                errest, static_cast<int>(nest));
+  PetscFunctionReturn(PETSC_SUCCESS);
+}
+
+PetscErrorCode __eps_divfree_monitor(EPS eps, PetscInt its, PetscInt nconv,
+                                     PetscScalar *eigr, PetscScalar *eigi,
+                                     PetscReal *errest, PetscInt nest, void *ctx)
+{
+  PetscFunctionBeginUser;
+  PetscInt nev;
+  PetscCall(EPSGetDimensions(eps, &nev, nullptr, nullptr));
+  static_cast<SlepcEPSSolverBase *>(ctx)->CheckDivFreeTol(static_cast<int>(nev), eigr, eigi,
+                                                          static_cast<int>(nest));
+  PetscFunctionReturn(PETSC_SUCCESS);
+}
+
+PetscErrorCode __eps_target_test(EPS eps, PetscScalar eigr, PetscScalar eigi, PetscReal res,
+                                 PetscReal *errest, void *ctx)
+{
+  // The error estimate relative to the eigenvalue (as EPS_CONV_REL), converted to the
+  // eigenvalue with a target apart from the shift.
+  PetscFunctionBeginUser;
+  PetscCall(EPSConvergedRelative(eps, eigr, eigi, res, errest, nullptr));
+  *errest *= static_cast<const SlepcEPSSolverBase *>(ctx)->GetTargetErrorScale(eigr);
+  PetscFunctionReturn(PETSC_SUCCESS);
+}
+
 PetscErrorCode __eps_first_restart_test(EPS eps, PetscScalar eigr, PetscScalar eigi,
                                         PetscReal res, PetscReal *errest, void *ctx)
 {
-  // The error estimate relative to the eigenvalue (as EPS_CONV_REL), with a margin at the
-  // first restart (see SlepcEPSSolverBase::Solve).
+  // The error estimate of __eps_target_test, with a margin at the first restart (see
+  // SlepcEPSSolverBase::Solve).
   constexpr PetscReal first_restart_margin = 0.1;
   PetscFunctionBeginUser;
   PetscInt its;
-  PetscCall(EPSConvergedRelative(eps, eigr, eigi, res, errest, nullptr));
+  PetscCall(__eps_target_test(eps, eigr, eigi, res, errest, ctx));
   PetscCall(EPSGetIterationNumber(eps, &its));
   if (its == 1)
   {
     *errest /= first_restart_margin;
   }
   PetscFunctionReturn(PETSC_SUCCESS);
+}
+
+PetscErrorCode __eps_stopping_test(EPS eps, PetscInt its, PetscInt max_it, PetscInt nconv,
+                                   PetscInt nev, EPSConvergedReason *reason, void *ctx)
+{
+  // SLEPc's default stopping test, which also stops a solve to be repeated with a smaller
+  // divergence-free projection tolerance.
+  PetscFunctionBeginUser;
+  PetscCall(EPSStoppingBasic(eps, its, max_it, nconv, nev, reason, nullptr));
+  if (static_cast<const SlepcEPSSolverBase *>(ctx)->StopForDivFreeTol())
+  {
+    *reason = EPS_CONVERGED_USER;
+  }
+  PetscFunctionReturn(PETSC_SUCCESS);
+}
+
+// Whether the relative tolerance tol of the divergence-free projection of the
+// shift-and-invert linear solve results is too large for the largest ratio
+// r = |λ - σ| / |σ| of the wanted eigenvalues λ for the shift σ, and the tolerance which
+// then replaces it (GetDivFreeSolveTol). Gradients are eigenvectors for λ = 0, so the
+// shift-and-invert operator amplifies them r times more than a wanted eigenvector. A
+// projection to the relative tolerance tol leaves about tol times the gradient components
+// of each result, which the next operator application amplifies r times more than the
+// wanted components: the gradient components of the Krylov basis stay negligible only for
+// tol r << 1, and from tol r ~ 1 on they pollute the Ritz values, which then converge to
+// spurious eigenpairs with small backward errors. A tolerance is kept while tol r <= 0.1;
+// otherwise it becomes 0.01 / r, with a margin for Ritz values which move farther from σ,
+// also below the tolerance of the projector (Solver.Linear.DivFreeTol), which only sets
+// the starting one if larger than 1e-3.
+bool DivFreeTolTooLarge(double tol, double r)
+{
+  constexpr double max_product = 0.1;
+  return tol * r > max_product;
+}
+
+double GetDivFreeSolveTol(double tol, double r)
+{
+  constexpr double product = 0.01;
+  return DivFreeTolTooLarge(tol, r) ? product / r : tol;
 }
 
 }  // namespace
@@ -269,7 +346,8 @@ SlepcEigenvalueSolver::SlepcEigenvalueSolver(int print) : print(print)
 {
   sinvert = false;
   region = true;
-  sigma = 0.0;
+  sigma = tau = 0.0;
+  has_tau = st_shift_set = false;
   gamma = delta = 1.0;
 
   opInv = nullptr;
@@ -281,7 +359,7 @@ SlepcEigenvalueSolver::SlepcEigenvalueSolver(int print) : print(print)
 
   cl_custom = false;
   q_min = 0.0;
-  q_region = warm_start = first_restart_test = false;
+  q_region = warm_start = conv_test_set = false;
 
   // SLEPc passes device arrays to the shell callbacks when the device is in use. SetSize
   // keeps the device flag, so the derived classes only need to size the workspace.
@@ -336,8 +414,30 @@ void SlepcEigenvalueSolver::SetShiftInvert(std::complex<double> s, bool precond)
   }
   PalacePetscCall(STSetTransform(st, PETSC_TRUE));
   PalacePetscCall(STSetMatMode(st, ST_MATMODE_SHELL));
-  sigma = s;  // Wait until solve time to call EPS/PEPSetTarget
+  sigma = tau = s;  // Wait until solve time to call EPS/PEPSetTarget
+  has_tau = false;
   sinvert = true;
+}
+
+void SlepcEigenvalueSolver::SetTarget(std::complex<double> t)
+{
+  MFEM_VERIFY(sinvert && SupportsTarget(),
+              "A target apart from the shift requires the shift-and-invert spectral "
+              "transformation of a solver which supports it!");
+  tau = t;
+  has_tau = (tau != sigma);
+}
+
+PetscReal SlepcEigenvalueSolver::GetTargetErrorScale(PetscScalar theta) const
+{
+  if (!has_tau || theta == 0.0)
+  {
+    return 1.0;
+  }
+  // λ - σ = 1 / θ in the scaled variables of the solver.
+  const PetscScalar l = sigma / gamma + 1.0 / theta;
+  const PetscReal a = PetscAbsScalar(l);
+  return (a > 0.0) ? std::max(PetscReal(1.0), 1.0 / (PetscAbsScalar(theta) * a)) : 1.0;
 }
 
 void SlepcEigenvalueSolver::SetOrthogonalization(bool mgs, bool cgs2)
@@ -385,9 +485,9 @@ void SlepcEigenvalueSolver::Customize()
   q_region = false;
   if (sinvert && region)
   {
-    if (PetscImaginaryPart(sigma) == 0.0)
+    if (PetscImaginaryPart(tau) == 0.0)
     {
-      PetscReal sr = PetscRealPart(sigma);
+      PetscReal sr = PetscRealPart(tau);
       if (sr > 0.0)
       {
         ConfigureRG(GetRG(), sr / gamma, mfem::infinity(), -mfem::infinity(),
@@ -399,9 +499,9 @@ void SlepcEigenvalueSolver::Customize()
                     mfem::infinity());
       }
     }
-    else if (PetscRealPart(sigma) == 0.0)
+    else if (PetscRealPart(tau) == 0.0)
     {
-      PetscReal si = PetscImaginaryPart(sigma);
+      PetscReal si = PetscImaginaryPart(tau);
       if (si > 0.0 && q_min > 0.5)
       {
         ConfigureQualityFactorRegion(GetRG(), si / gamma, q_min);
@@ -496,6 +596,15 @@ SlepcEPSSolverBase::SlepcEPSSolverBase(MPI_Comm comm, int print, const std::stri
   A0 = A1 = nullptr;
   first_cycle_tol = lin_tol = 0.0;
   first_cycle_monitor = first_cycle = false;
+  relax_c = relax_theta_max = relax_max_used = 0.0;
+  relax_monitor = relax_suspend = false;
+  check_interval = 0;
+  v_init = nullptr;
+  has_init = false;
+  divfree_tol = 1.0e-3;
+  divfree_stop = divfree_ratio = divfree_ratio_last = 0.0;
+  divfree_repeats = 0;
+  divfree_final = divfree_monitor = false;
 }
 
 SlepcEPSSolverBase::~SlepcEPSSolverBase()
@@ -503,6 +612,17 @@ SlepcEPSSolverBase::~SlepcEPSSolverBase()
   PalacePetscCall(EPSDestroy(&eps));
   PalacePetscCall(MatDestroy(&A0));
   PalacePetscCall(MatDestroy(&A1));
+  PalacePetscCall(VecDestroy(&v_init));
+}
+
+void SlepcEPSSolverBase::SaveInitialSpace(Vec v)
+{
+  if (!v_init)
+  {
+    PalacePetscCall(VecDuplicate(v, &v_init));
+  }
+  PalacePetscCall(VecCopy(v, v_init));
+  has_init = true;
 }
 
 void SlepcEPSSolverBase::SetNumModes(int num_eig, int num_vec)
@@ -627,14 +747,36 @@ void SlepcEPSSolverBase::SetInitialSpace(const ComplexVector &v)
   PalacePetscCall(ToPetscVec(v, v0));
   Vec is[1] = {v0};
   PalacePetscCall(EPSSetInitialSpace(eps, 1, is));
+  SaveInitialSpace(is[0]);
+}
+
+void SlepcEPSSolverBase::ResetInitialSpace()
+{
+  if (has_init)
+  {
+    Vec is[1] = {v_init};
+    PalacePetscCall(EPSSetInitialSpace(eps, 1, is));
+  }
 }
 
 void SlepcEPSSolverBase::Customize()
 {
   SlepcEigenvalueSolver::Customize();
-  PalacePetscCall(EPSSetTarget(eps, sigma / gamma));
+  PalacePetscCall(EPSSetTarget(eps, tau / gamma));
+  if (has_tau || st_shift_set)
+  {
+    // The target only sets the default shift of the spectral transformation.
+    PalacePetscCall(STSetShift(GetST(), sigma / gamma));
+    st_shift_set = true;
+  }
   if (!cl_custom)
   {
+#if defined(SLEPC_HAVE_EPS_KRYLOVSCHUR_CHECK_INTERVAL)
+    // Convergence checks within the Krylov-Schur cycles (SLEPc patch, see
+    // SetConvergenceCheckInterval); command-line options
+    // (-eps_krylovschur_check_interval) override it.
+    PalacePetscCall(EPSKrylovSchurSetCheckInterval(eps, check_interval));
+#endif
     PalacePetscCall(EPSSetFromOptions(eps));
     if (print > 0)
     {
@@ -654,6 +796,85 @@ void SlepcEPSSolverBase::EndFirstCycle()
   }
 }
 
+void SlepcEPSSolverBase::UpdateLinearSolverTol(int nconv, int nev, const PetscScalar *eigr,
+                                               const PetscScalar *eigi,
+                                               const PetscReal *errest, int nest)
+{
+  // Smallest relaxed tolerance over the wanted unconverged eigenpairs, from their error
+  // estimates, the ratio of the largest transformed eigenvalue so far to theirs, and their
+  // relative separation from the other Ritz values.
+  PetscReal eig_tol;
+  PalacePetscCall(EPSGetTolerances(eps, &eig_tol, nullptr));
+  for (int i = 0; i < nest; i++)
+  {
+    relax_theta_max = std::max(relax_theta_max, SlepcAbsEigenvalue(eigr[i], eigi[i]));
+  }
+  double tol = mfem::infinity(), r_max = 0.0, ratio_max = 1.0;
+  for (int k = nconv; k < std::min(nev, nest); k++)
+  {
+    const PetscReal theta = SlepcAbsEigenvalue(eigr[k], eigi[k]);
+    PetscReal gap = mfem::infinity();
+    for (int j = 0; j < nest; j++)
+    {
+      if (j != k)
+      {
+        gap = std::min(gap, SlepcAbsEigenvalue(eigr[j] - eigr[k], eigi[j] - eigi[k]));
+      }
+    }
+    const double rel_gap = (theta > 0.0) ? gap / theta : 0.0;
+    const double ratio = (theta > 0.0) ? relax_theta_max / theta : mfem::infinity();
+    tol = std::min(tol, GetRelaxedLinearSolverTol(relax_c, eig_tol, lin_tol, errest[k],
+                                                  ratio, rel_gap));
+    r_max = std::max(r_max, static_cast<double>(errest[k]));
+    ratio_max = std::max(ratio_max, ratio);
+  }
+  if (!(tol < mfem::infinity()) || relax_suspend)
+  {
+    tol = lin_tol;
+  }
+  relax_max_used = std::max(relax_max_used, tol);
+  if (tol != opInv->GetRelTol())
+  {
+    opInv->SetRelTol(tol);
+    if (print > 0)
+    {
+      Mpi::Print(GetComm(),
+                 " Linear solver tolerance {:.3e} (wanted error estimates <= {:.3e}, "
+                 "eigenvalue ratio <= {:.1f})\n",
+                 tol, r_max, ratio_max);
+    }
+  }
+}
+
+void SlepcEPSSolverBase::CheckDivFreeTol(int nev, const PetscScalar *eigr,
+                                         const PetscScalar *eigi, int nest)
+{
+  // The gradients have the transformed eigenvalue -1 / σ, so the ratio |λ - σ| / |σ| of a
+  // Ritz value θ of the transformed problem is 1 / (|θ| |σ|), in the scaled variables. Once
+  // the ratio of a wanted one requires a smaller tolerance (see GetDivFreeSolveTol), the
+  // solve stops at the end of the next Krylov cycle, which skips its linear solves, unless
+  // it is the last one allowed. The maximum over the processes makes the decision the
+  // same on all of them.
+  if (divfree_stop > 0.0)
+  {
+    return;
+  }
+  const PetscReal s = PetscAbsScalar(sigma) / gamma;
+  double r = 0.0;
+  for (int k = 0; k < std::min(nev, nest); k++)
+  {
+    const PetscReal theta = SlepcAbsEigenvalue(eigr[k], eigi[k]);
+    r = std::max(r, (theta * s > 0.0) ? 1.0 / (theta * s) : mfem::infinity());
+  }
+  Mpi::GlobalMax(1, &r, GetComm());
+  divfree_ratio = std::max(divfree_ratio, r);
+  divfree_ratio_last = r;
+  if (!divfree_final && DivFreeTolTooLarge(divfree_tol, r))
+  {
+    divfree_stop = r;
+  }
+}
+
 int SlepcEPSSolverBase::Solve()
 {
   MFEM_VERIFY(A0 && A1 && opInv, "Operators are not set for SlepcEPSSolverBase!");
@@ -662,6 +883,7 @@ int SlepcEPSSolverBase::Solve()
   // after the first restart.
   lin_tol = opInv->GetRelTol();
   first_cycle = (first_cycle_tol > 0.0 && first_cycle_tol < lin_tol);
+  const bool tight_first_cycle = first_cycle;
   if (first_cycle)
   {
     if (!first_cycle_monitor)
@@ -677,6 +899,21 @@ int SlepcEPSSolverBase::Solve()
     }
   }
 
+  // With the linear solver relaxation, a monitor updates the linear solver tolerance after
+  // each restart from the error estimates of all Ritz values (EPSSetTrackAll, which does
+  // not change the convergence test), and the tolerance is restored after the solve. A
+  // relaxed linear solve which converges falsely is repeated at the strict tolerance.
+  if (relax_c > 0.0 && !relax_monitor)
+  {
+    PalacePetscCall(EPSMonitorSet(eps, __eps_relaxation_monitor, (void *)this, nullptr));
+    PalacePetscCall(EPSSetTrackAll(eps, PETSC_TRUE));
+    relax_monitor = true;
+  }
+  relax_theta_max = 0.0;
+  relax_max_used = lin_tol;
+  relax_suspend = false;
+  opInv->SetFallbackRelTol((relax_c > 0.0) ? lin_tol : 0.0);
+
   // Solve the eigenvalue problem. For damped modes, the eigenvalue error can be 10 to 40
   // times SLEPc's error estimate when the estimate is close to the tolerance. A
   // warm-started solve can accept eigenpairs at its first restart, without the history of
@@ -689,17 +926,111 @@ int SlepcEPSSolverBase::Solve()
   const bool test = q_region && warm_start;
   if (test)
   {
-    PalacePetscCall(
-        EPSSetConvergenceTestFunction(eps, __eps_first_restart_test, nullptr, nullptr));
+    PalacePetscCall(EPSSetConvergenceTestFunction(eps, __eps_first_restart_test,
+                                                  (void *)this, nullptr));
   }
-  else if (first_restart_test)
+  else if (has_tau)
+  {
+    PalacePetscCall(
+        EPSSetConvergenceTestFunction(eps, __eps_target_test, (void *)this, nullptr));
+  }
+  else if (conv_test_set)
   {
     PalacePetscCall(EPSSetConvergenceTest(eps, EPS_CONV_REL));
   }
-  first_restart_test = test;
+  conv_test_set = test || has_tau;
+
+  // Tolerance of the divergence-free projection of the linear solve results: 1e-3 (or the
+  // one of the projector, if larger), or a smaller one if the eigenvalue estimates require
+  // it, and a monitor checks it against the wanted Ritz values after each restart (see
+  // CheckDivFreeTol and GetDivFreeSolveTol).
+  const bool divfree_check = (opProj && sinvert);
+  if (divfree_check && !divfree_monitor)
+  {
+    PalacePetscCall(EPSMonitorSet(eps, __eps_divfree_monitor, (void *)this, nullptr));
+    PalacePetscCall(
+        EPSSetStoppingTestFunction(eps, __eps_stopping_test, (void *)this, nullptr));
+    divfree_monitor = true;
+  }
+  PetscInt divfree_nev;
+  PalacePetscCall(EPSGetDimensions(eps, &divfree_nev, nullptr, nullptr));
+  auto GetDivFreeRatio = [this](std::complex<double> l)
+  {
+    const std::complex<double> s(sigma);
+    return (std::abs(s) > 0.0) ? std::abs(l - s) / std::abs(s) : mfem::infinity();
+  };
+  divfree_tol = opProj ? std::max(opProj->GetTol(), 1.0e-3) : 1.0e-3;
+  divfree_stop = divfree_ratio = divfree_ratio_last = 0.0;
+  divfree_repeats = 0;
+  divfree_final = false;
+  if (divfree_check && !divfree_estimates.empty())
+  {
+    const std::size_t n = std::min(divfree_estimates.size(), std::size_t(divfree_nev));
+    double r = 0.0;
+    for (std::size_t i = 0; i < n; i++)
+    {
+      r = std::max(r, GetDivFreeRatio(divfree_estimates[i]));
+    }
+    const double tol0 = divfree_tol;
+    divfree_tol = GetDivFreeSolveTol(divfree_tol, r);
+    if (divfree_tol < tol0)
+    {
+      Mpi::Print(GetComm(),
+                 " Divergence-free projection tolerance {:.1e} for the linear solve "
+                 "results (eigenvalue estimates at |λ - σ| / |σ| <= {:.3g})\n",
+                 divfree_tol, r);
+    }
+  }
+
+  // A solve stopped by the divergence-free projection check is repeated from the same
+  // initial space with the tolerance for the ratio |λ - σ| / |σ| which stopped it, at most
+  // twice: the second repeat also takes the tolerance of the projector
+  // (Solver.Linear.DivFreeTol) if smaller, and is not stopped (see the warning at the end
+  // of the solve). Returns the number of iterations of the stopped solves.
+  auto RepeatForDivFreeTol = [&]()
+  {
+    constexpr int max_repeats = 2;
+    PetscInt stopped_its = 0;
+    while (divfree_stop > 0.0)
+    {
+      PetscInt its;
+      PalacePetscCall(EPSGetIterationNumber(eps, &its));
+      stopped_its += its;
+      const double r = divfree_stop;
+      divfree_repeats++;
+      divfree_final = (divfree_repeats >= max_repeats);
+      divfree_tol = GetDivFreeSolveTol(divfree_tol, r);
+      if (divfree_final)
+      {
+        divfree_tol = std::min(divfree_tol, opProj->GetTol());
+      }
+      Mpi::Print(GetComm(),
+                 "\n Repeating the eigenvalue solve with the divergence-free projection "
+                 "tolerance {:.1e} (wanted Ritz values at |λ - σ| / |σ| = {:.3g} after "
+                 "{:d} restart{})\n",
+                 divfree_tol, r, its, (its == 1) ? "" : "s");
+      ResetInitialSpace();
+      relax_theta_max = 0.0;
+      relax_max_used = lin_tol;
+      divfree_stop = divfree_ratio = divfree_ratio_last = 0.0;
+      first_cycle = tight_first_cycle;
+      opInv->SetRelTol(first_cycle ? first_cycle_tol : lin_tol);
+      PalacePetscCall(EPSSolve(eps));
+    }
+    return stopped_its;
+  };
   PalacePetscCall(EPSSolve(eps));
+  const PetscInt divfree_its = RepeatForDivFreeTol();
   EndFirstCycle();
+  opInv->SetRelTol(lin_tol);
   PalacePetscCall(EPSGetConverged(eps, &num_conv));
+  {
+    PetscInt num_it, num_req;
+    PalacePetscCall(EPSGetIterationNumber(eps, &num_it));
+    PalacePetscCall(EPSGetDimensions(eps, &num_req, nullptr, nullptr));
+    perf::RecordEigenSolve(opInv->GetRole(), static_cast<int>(num_it + divfree_its),
+                           static_cast<int>(num_conv), static_cast<int>(num_req));
+  }
   if (print > 0)
   {
     Mpi::Print(GetComm(), "\n");
@@ -712,6 +1043,103 @@ int SlepcEPSSolverBase::Solve()
 
   // Compute and store the eigenpair residuals.
   RescaleEigenvectors(num_conv);
+
+  // A solve with relaxed linear solves is repeated from the same initial space with the
+  // strict linear solver tolerance if fewer eigenpairs than requested converged, or if a
+  // requested one has a backward error above twice the tolerance scaled by
+  // |λ - σ| / |σ|. The gap-aware bound of the relaxation keeps the error of the others at
+  // the level of the strict solves, whose backward errors themselves can exceed the
+  // tolerance several times.
+  if (relax_c > 0.0 && relax_max_used > lin_tol)
+  {
+    PetscInt nev;
+    PetscReal eig_tol;
+    PalacePetscCall(EPSGetDimensions(eps, &nev, nullptr, nullptr));
+    PalacePetscCall(EPSGetTolerances(eps, &eig_tol, nullptr));
+    double worst = 0.0;
+    for (PetscInt i = 0; i < std::min(nev, num_conv); i++)
+    {
+      // The backward error of strict solves grows with the distance of the eigenvalue from
+      // the shift relative to the shift (the residuals of the linear solves enter the
+      // residual of the eigenpair amplified by about |λ - σ| / |σ|): only a backward error
+      // beyond twice that times the tolerance is a sign of relaxed solves gone wrong.
+      const std::complex<double> l = GetEigenvalue(static_cast<int>(i));
+      const double amplification =
+          (std::abs(sigma) > 0.0)
+              ? std::max(1.0, std::abs(l - std::complex<double>(sigma)) / std::abs(sigma))
+              : 1.0;
+      worst = std::max(worst, GetError(static_cast<int>(i), ErrorType::BACKWARD) /
+                                  (amplification * eig_tol));
+    }
+    constexpr double max_error = 2.0;
+    if (num_conv < nev || worst > max_error)
+    {
+      Mpi::Print(GetComm(),
+                 " Repeating the eigenvalue solve with the linear solver tolerance {:.1e} "
+                 "(after relaxed linear solves, {})\n",
+                 lin_tol,
+                 (num_conv < nev)
+                     ? fmt::format("{:d} of {:d} eigenpairs converged", num_conv, nev)
+                     : fmt::format("backward error {:.1f} times the tolerance scaled by "
+                                   "|λ - σ| / |σ|",
+                                   worst));
+      ResetInitialSpace();
+      const int mult0 = opInv->NumTotalMult(), it0 = opInv->NumTotalMultIterations();
+      relax_suspend = true;
+      first_cycle = tight_first_cycle;
+      if (first_cycle)
+      {
+        opInv->SetRelTol(first_cycle_tol);
+      }
+      PalacePetscCall(EPSSolve(eps));
+      RepeatForDivFreeTol();
+      relax_suspend = false;
+      EndFirstCycle();
+      opInv->SetRelTol(lin_tol);
+      PalacePetscCall(EPSGetConverged(eps, &num_conv));
+      if (print > 0)
+      {
+        Mpi::Print(GetComm(), "\n");
+        PalacePetscCall(EPSConvergedReasonView(eps, PETSC_VIEWER_STDOUT_(GetComm())));
+        Mpi::Print(GetComm(),
+                   " Total number of linear systems solved: {:d}\n"
+                   " Total number of linear solver iterations: {:d}\n",
+                   opInv->NumTotalMult() - mult0, opInv->NumTotalMultIterations() - it0);
+      }
+      RescaleEigenvectors(num_conv);
+    }
+  }
+  opInv->SetFallbackRelTol(0.0);
+  if (divfree_check)
+  {
+    if (print > 0)
+    {
+      Mpi::Print(GetComm(),
+                 " Divergence-free projection tolerance {:.1e} for the linear solve "
+                 "results (wanted Ritz values at |λ - σ| / |σ| <= {:.3g})\n",
+                 divfree_tol, divfree_ratio);
+    }
+    if (DivFreeTolTooLarge(divfree_tol, divfree_ratio_last))
+    {
+      // Only the last solve allowed can end with a tolerance too large for its eigenvalues.
+      Mpi::Warning(GetComm(),
+                   "The divergence-free projection tolerance {:.1e} of the eigenvalue "
+                   "solve is too large for its wanted eigenvalues at |λ - σ| / |σ| = "
+                   "{:.3g} (after {:d} repeated solves): gradient components may pollute "
+                   "the eigenpairs!\nDecrease "
+                   "config[\"Solver\"][\"Linear\"][\"DivFreeTol\"], or move the target "
+                   "closer to the eigenvalues.\n",
+                   divfree_tol, divfree_ratio_last, divfree_repeats);
+    }
+    if (num_conv > 0)
+    {
+      divfree_estimates.clear();
+      for (PetscInt i = 0; i < std::min(divfree_nev, num_conv); i++)
+      {
+        divfree_estimates.push_back(GetEigenvalue(static_cast<int>(i)));
+      }
+    }
+  }
   return static_cast<int>(num_conv);
 }
 
@@ -992,6 +1420,7 @@ void SlepcPEPLinearSolver::SetInitialSpace(const ComplexVector &v)
   PalacePetscCall(ToPetscVec(v, zero, v0, &ya));
   Vec is[1] = {v0};
   PalacePetscCall(EPSSetInitialSpace(eps, 1, is));
+  SaveInitialSpace(is[0]);
 }
 
 void SlepcPEPLinearSolver::SetInitialSpaceBlocks(const ComplexVector &v,
@@ -1015,6 +1444,7 @@ void SlepcPEPLinearSolver::SetInitialSpaceBlocks(const ComplexVector &v,
   PalacePetscCall(ToPetscVec(v, v2, v0, &ya));
   Vec is[1] = {v0};
   PalacePetscCall(EPSSetInitialSpace(eps, 1, is));
+  SaveInitialSpace(is[0]);
 }
 
 int SlepcPEPLinearSolver::Solve()
@@ -1234,6 +1664,7 @@ void SlepcPEPSolverBase::SetInitialSpace(const ComplexVector &v)
 void SlepcPEPSolverBase::Customize()
 {
   SlepcEigenvalueSolver::Customize();
+  MFEM_VERIFY(!has_tau, "PEP solvers do not support a target apart from the shift!");
   PalacePetscCall(PEPSetTarget(pep, sigma / gamma));
   if (!cl_custom)
   {
@@ -1256,6 +1687,13 @@ int SlepcPEPSolverBase::Solve()
   Customize();
   PalacePetscCall(PEPSolve(pep));
   PalacePetscCall(PEPGetConverged(pep, &num_conv));
+  {
+    PetscInt num_it, num_req;
+    PalacePetscCall(PEPGetIterationNumber(pep, &num_it));
+    PalacePetscCall(PEPGetDimensions(pep, &num_req, nullptr, nullptr));
+    perf::RecordEigenSolve(opInv->GetRole(), static_cast<int>(num_it),
+                           static_cast<int>(num_conv), static_cast<int>(num_req));
+  }
   if (print > 0)
   {
     Mpi::Print(GetComm(), "\n");
@@ -1484,7 +1922,7 @@ void SlepcNEPSolverBase::SetMaxIter(int max_it)
 
 void SlepcNEPSolverBase::SetShiftInvert(std::complex<double> s, bool precond)
 {
-  sigma = s;  // Wait until solve time to call NEPSetTarget
+  sigma = tau = s;  // Wait until solve time to call NEPSetTarget
   sinvert = false;
 }
 
@@ -1604,6 +2042,13 @@ int SlepcNEPSolverBase::Solve()
   Customize();
   PalacePetscCall(NEPSolve(nep));
   PalacePetscCall(NEPGetConverged(nep, &num_conv));
+  {
+    PetscInt num_it, num_req;
+    PalacePetscCall(NEPGetIterationNumber(nep, &num_it));
+    PalacePetscCall(NEPGetDimensions(nep, &num_req, nullptr, nullptr));
+    perf::RecordEigenSolve(opInv->GetRole(), static_cast<int>(num_it),
+                           static_cast<int>(num_conv), static_cast<int>(num_req));
+  }
   if (print > 0)
   {
     Mpi::Print(GetComm(), "\n");
@@ -1891,6 +2336,13 @@ PetscErrorCode __pc_apply_EPS(PC pc, Vec x, Vec y)
   PetscCall(PCShellGetContext(pc, (void **)&ctx));
   MFEM_VERIFY(ctx, "Invalid PETSc shell PC context for SLEPc!");
 
+  if (ctx->divfree_stop > 0.0)
+  {
+    // The solve stops at the end of the Krylov cycle, to be repeated with a smaller
+    // divergence-free projection tolerance: skip its remaining linear solves.
+    PetscCall(VecCopy(x, y));
+    PetscFunctionReturn(PETSC_SUCCESS);
+  }
   PetscCall(FromPetscVec(x, ctx->x1));
   ctx->opInv->Mult(ctx->x1, ctx->y1);
   if (!ctx->sinvert)
@@ -1903,9 +2355,7 @@ PetscErrorCode __pc_apply_EPS(PC pc, Vec x, Vec y)
   }
   if (ctx->opProj)
   {
-    // Mpi::Print(" Before projection: {:e}\n", linalg::Norml2(ctx->GetComm(), ctx->y1));
-    ctx->opProj->Mult(ctx->y1);
-    // Mpi::Print(" After projection: {:e}\n", linalg::Norml2(ctx->GetComm(), ctx->y1));
+    ctx->opProj->Mult(ctx->y1, ctx->divfree_tol);
   }
   PetscCall(ToPetscVec(ctx->y1, y));
 
@@ -2017,6 +2467,12 @@ PetscErrorCode __pc_apply_PEPLinear(PC pc, Vec x, Vec y)
   PetscCall(PCShellGetContext(pc, (void **)&ctx));
   MFEM_VERIFY(ctx, "Invalid PETSc shell PC context for SLEPc!");
 
+  if (ctx->divfree_stop > 0.0)
+  {
+    // The solve stops at the end of the Krylov cycle (see __pc_apply_EPS).
+    PetscCall(VecCopy(x, y));
+    PetscFunctionReturn(PETSC_SUCCESS);
+  }
   PetscCall(FromPetscVec(x, ctx->x1, ctx->x2, &ctx->xa));
   if (!ctx->sinvert)
   {
@@ -2049,9 +2505,7 @@ PetscErrorCode __pc_apply_PEPLinear(PC pc, Vec x, Vec y)
     ctx->opInv->Mult(ctx->y1, ctx->y2);
     if (ctx->opProj)
     {
-      // Mpi::Print(" Before projection: {:e}\n", linalg::Norml2(ctx->GetComm(), ctx->y2));
-      ctx->opProj->Mult(ctx->y2);
-      // Mpi::Print(" Before projection: {:e}\n", linalg::Norml2(ctx->GetComm(), ctx->y2));
+      ctx->opProj->Mult(ctx->y2, ctx->divfree_tol);
     }
     for (std::size_t k = 0; k < ctx->xa.size(); k++)
     {
@@ -2066,9 +2520,9 @@ PetscErrorCode __pc_apply_PEPLinear(PC pc, Vec x, Vec y)
     {
       // Without this projection, gradients are eigenvectors with λ = 0, which dominate the
       // targeted eigenvalues when these are farther from σ than σ from 0. The divergence of
-      // y1 is already at round-off for a projected basis, so a loose relative tolerance
-      // suffices to keep it from growing.
-      ctx->opProj->Mult(ctx->y1, 1.0e-3);
+      // y1 only comes from those of y2 and of the projected basis, and the tolerance is the
+      // same as for y2 (see GetDivFreeSolveTol).
+      ctx->opProj->Mult(ctx->y1, ctx->divfree_tol);
     }
   }
   PetscCall(ToPetscVec(ctx->y1, ctx->y2, y, &ctx->ya));

@@ -121,6 +121,12 @@ PALACE_ENUM_STRING_DEFINE(PMLSubdomainSolver, {{PMLSubdomainSolver::DEFAULT, "De
                                                {PMLSubdomainSolver::NONE, "None"},
                                                {PMLSubdomainSolver::DIRECT, "Direct"}})
 
+PALACE_ENUM_STRING_DEFINE(MultigridAuxiliaryResidual,
+                          {{MultigridAuxiliaryResidual::DEFAULT, "Default"},
+                           {MultigridAuxiliaryResidual::EXACT, "Exact"},
+                           {MultigridAuxiliaryResidual::UPDATED, "Updated"},
+                           {MultigridAuxiliaryResidual::LAGGED, "Lagged"}})
+
 PALACE_ENUM_STRING_DEFINE(PreconditionerSide, {{PreconditionerSide::DEFAULT, "Default"},
                                                {PreconditionerSide::RIGHT, "Right"},
                                                {PreconditionerSide::LEFT, "Left"}})

@@ -3,6 +3,7 @@
 
 #include "divfree.hpp"
 
+#include <algorithm>
 #include <limits>
 #include <mfem.hpp>
 #include "fem/bilinearform.hpp"
@@ -13,6 +14,7 @@
 #include "linalg/iterative.hpp"
 #include "linalg/rap.hpp"
 #include "models/materialoperator.hpp"
+#include "utils/perfstats.hpp"
 #include "utils/timer.hpp"
 
 namespace palace
@@ -100,6 +102,9 @@ DivFreeSolver<VecType>::DivFreeSolver(
   : Mass(&mass)
 {
   BlockTimer bt(Timer::DIV_FREE);
+  perf::ScopedRole role("DivFree");
+  perf_projections =
+      perf::RegisterCounter(perf::LinearSolverPath("DivFree", "Projections"));
 
   // If no boundaries on the mesh have been marked, add a single degree of freedom
   // constraint so the system for the projection is not singular. This amounts to enforcing
@@ -226,7 +231,8 @@ DivFreeSolver<VecType>::DivFreeSolver(
   solver->SetAbsTol(std::numeric_limits<double>::epsilon());
   solver->SetMaxIter(max_it);
 
-  ksp = std::make_unique<BaseKspSolver<OperType>>(std::move(solver), std::move(pc));
+  ksp = std::make_unique<BaseKspSolver<OperType>>(std::move(solver), std::move(pc),
+                                                  "DivFree");
   ksp->SetOperators(A ? *A : *M, *M);
 
   psi.SetSize(h1_fespaces.GetFinestFESpace().GetTrueVSize());
@@ -241,6 +247,7 @@ template <typename VecType>
 void DivFreeSolver<VecType>::Mult(VecType &y) const
 {
   BlockTimer bt(Timer::DIV_FREE);
+  perf::Add(perf_projections, 1);
 
   // Compute the divergence Gᵀ M y.
   Mass->Mult(y, My);
@@ -280,6 +287,12 @@ void DivFreeSolver<VecType>::Mult(VecType &y, double tol) const
   ksp->SetRelTol(tol);
   Mult(y);
   ksp->SetRelTol(tol0);
+}
+
+template <typename VecType>
+double DivFreeSolver<VecType>::GetTol() const
+{
+  return ksp->GetRelTol();
 }
 
 template class DivFreeSolver<Vector>;

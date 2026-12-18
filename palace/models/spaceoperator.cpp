@@ -15,6 +15,7 @@
 #include "fem/coefficient.hpp"
 #include "fem/integrator.hpp"
 #include "fem/libceed/ceed.hpp"
+#include "fem/libceed/operator.hpp"
 #include "fem/mesh.hpp"
 #include "fem/multigrid.hpp"
 #include "fem/qfunctions/coeff/coeff_qf.h"
@@ -28,6 +29,7 @@
 #include "utils/communication.hpp"
 #include "utils/geodata.hpp"
 #include "utils/iodata.hpp"
+#include "utils/perfstats.hpp"
 #include "utils/prettyprint.hpp"
 #include "utils/units.hpp"
 
@@ -44,6 +46,7 @@ SpaceOperator::SpaceOperator(const config::SolverData &solver,
   : pc_mat_real(solver.linear.pc_mat_real), pc_mat_shifted(solver.linear.pc_mat_shifted),
     pc_coarse_real(UseRealCoarseApproximation(solver.linear)),
     pml_subdomain(solver.linear.pml_subdomain_solver == PMLSubdomainSolver::DIRECT),
+    pc_single(solver.linear.mg_smooth_single),
     pml_smoother_threshold(solver.linear.pml_smoother_threshold), print_hdr(true),
     print_prec_hdr(true), dbc_attr(SetUpBoundaryProperties(boundaries.pec, *mesh.back())),
     nd_fecs(fem::ConstructFECollections<mfem::ND_FECollection>(
@@ -2584,6 +2587,21 @@ std::unique_ptr<OperType> SpaceOperator::GetPreconditionerMatrix(ScalarType a0,
   std::vector<std::unique_ptr<Operator>> br_vec(n_levels), bi_vec(n_levels),
       br_aux_vec(n_levels), bi_aux_vec(n_levels);
   std::unique_ptr<ComplexOperator> pml_block;
+  // The level diagonals of frequency sweeps (see pc_term_diags) are combined from those
+  // of the terms from the second complex preconditioner on.
+  bool term_diags = false;
+  if constexpr (std::is_same_v<OperType, ComplexOperator> && std::is_same_v<A3Type, double>)
+  {
+    if (!pc_mat_real && UsePreconditionerTermDiagonals(a3) &&
+        ++num_complex_pc_assemblies >= 2)
+    {
+      if (pc_term_diags.empty())
+      {
+        AssemblePreconditionerTermDiagonals(a3);
+      }
+      term_diags = true;
+    }
+  }
   if (std::is_same_v<OperType, ComplexOperator> && !pc_mat_real)
   {
     AssemblePreconditioner(a0, a1, a2, a3, br_vec, br_aux_vec, bi_vec, bi_aux_vec,
@@ -2601,6 +2619,8 @@ std::unique_ptr<OperType> SpaceOperator::GetPreconditionerMatrix(ScalarType a0,
     Mpi::Print("\nAssembling multigrid hierarchy:\n");
   }
   auto B = std::make_unique<BaseMultigridOperator<OperType>>(n_levels);
+  std::size_t single_bytes = 0;
+  int single_dropped = 0;
   for (bool aux : {false, true})
   {
     for (std::size_t l = 0; l < n_levels; l++)
@@ -2630,9 +2650,78 @@ std::unique_ptr<OperType> SpaceOperator::GetPreconditionerMatrix(ScalarType a0,
           Mpi::Print("\n");
         }
       }
+      // From the second preconditioner of a frequency sweep on, the single-precision
+      // element matrices of the levels above the coarsest are formed from those of the
+      // terms (see AssemblePreconditionerTermDiagonals).
+      ceed::ElementMatrixCombination term_ea;
+      if constexpr (std::is_same_v<OperType, ComplexOperator>)
+      {
+        if (term_diags && l > 0)
+        {
+          term_ea.terms = aux ? pc_term_aux_ea[l] : pc_term_ea[l];
+          term_ea.coeff = {a0, a1, a2};
+        }
+      }
+      if (pc_single && aux && l > 0)
+      {
+        // The auxiliary space operators of the levels above the coarsest are only applied
+        // by the Chebyshev smoothers of the distributive relaxation smoother, from a zero
+        // initial guess, so all their applications are to search directions (see
+        // ChebyshevSmoother) and tolerate single-precision element matrices.
+        for (auto *b_l : {br_l.get(), bi_l.get()})
+        {
+          if (auto *ceed_b_l = dynamic_cast<ceed::Operator *>(b_l))
+          {
+            ceed_b_l->SetElementAssemblySinglePrecision(true);
+            if (term_ea.terms)
+            {
+              ceed_b_l->SetElementAssemblyTerms(term_ea, b_l == bi_l.get());
+            }
+          }
+        }
+      }
       auto B_l =
           BuildLevelParOperator<OperType>(std::move(br_l), std::move(bi_l), fespace_l);
       B_l->SetEssentialTrueDofs(dbc_tdof_lists_l, Operator::DiagonalPolicy::DIAG_ONE);
+      if constexpr (std::is_same_v<OperType, ComplexOperator>)
+      {
+        if (term_diags && l > 0)
+        {
+          // The diagonal a0 D0 + a1 D1 + a2 D2 of the terms, with the essential dofs
+          // eliminated as by DiagonalPolicy::DIAG_ONE.
+          const auto &D = aux ? pc_term_aux_diags[l] : pc_term_diags[l];
+          const std::complex<double> a[3] = {a0, a1, a2};
+          ComplexVector d(B_l->Height());
+          d.UseDevice(true);
+          d = 0.0;
+          for (int k = 0; k < 3; k++)
+          {
+            if (D[k].Size() > 0)
+            {
+              d.AXPY(a[k], D[k]);
+            }
+          }
+          linalg::SetSubVector(d.Real(), dbc_tdof_lists_l, 1.0);
+          linalg::SetSubVector(d.Imag(), dbc_tdof_lists_l, 0.0);
+          B_l->SetAssembledDiagonal(std::move(d));
+        }
+      }
+      if (pc_single && !aux && l > 0)
+      {
+        // The Chebyshev smoothers apply the level operators to their search directions
+        // through these approximations.
+        if constexpr (std::is_same_v<OperType, ComplexOperator>)
+        {
+          int dropped;
+          single_bytes +=
+              B_l->UseSinglePrecision(&dropped, term_ea.terms ? &term_ea : nullptr);
+          single_dropped += dropped;
+        }
+        else
+        {
+          single_bytes += B_l->UseSinglePrecision();
+        }
+      }
       if (aux)
       {
         B->AddAuxiliaryOperator(std::move(B_l));
@@ -2663,8 +2752,118 @@ std::unique_ptr<OperType> SpaceOperator::GetPreconditionerMatrix(ScalarType a0,
     }
   }
 
+  if (pc_single)
+  {
+    const double single_mb = static_cast<double>(single_bytes) / (1024.0 * 1024.0);
+    perf::SetMax(perf::RegisterCounter("Memory/SinglePrecisionElementMatrices/Megabytes",
+                                       perf::Reduce::STATS, perf::Accumulate::MAX),
+                 single_mb);
+    if (print_prec_hdr)
+    {
+      double max_mb = single_mb;
+      Mpi::GlobalMax(1, &max_mb, GetComm());
+      Mpi::GlobalSum(1, &single_dropped, GetComm());
+      if (max_mb > 0.0)
+      {
+        Mpi::Print(" Single-precision smoother element matrices: {:.1f} MB per process "
+                   "(max){}\n",
+                   max_mb,
+                   (single_dropped > 0) ? ", negligible imaginary terms left out" : "");
+      }
+    }
+  }
   print_prec_hdr = false;
   return B;
+}
+
+bool SpaceOperator::UsePreconditionerTermDiagonals(double a3)
+{
+  // The diagonals are linear in (a0, a1, a2) unless the preconditioner has
+  // frequency-dependent boundary or material terms, PML terms or Floquet periodicity terms.
+  MaterialPropertyCoefficient dfbr(mat_op.MaxCeedBdrAttribute()),
+      dfbi(mat_op.MaxCeedBdrAttribute()), fbr(mat_op.MaxCeedBdrAttribute()),
+      fbi(mat_op.MaxCeedBdrAttribute()), frbr(mat_op.MaxCeedBdrAttribute()),
+      frbi(mat_op.MaxCeedBdrAttribute()), fr(mat_op.MaxCeedAttribute()),
+      fi(mat_op.MaxCeedAttribute());
+  AddExtraSystemBdrCoefficients(a3, dfbr, dfbi, fbr, fbi, frbr, frbi, nullptr, nullptr);
+  AddFrequencyDependentPermittivityA2Coefficients(a3, fr, fi);
+  int linear = dfbr.empty() && dfbi.empty() && fbr.empty() && fbi.empty() &&
+               frbr.empty() && frbi.empty() && fr.empty() && fi.empty() &&
+               !mat_op.HasPML() && !mat_op.HasWaveVector() && !pc_mat_shifted &&
+               GetNDSpaces().GetNumLevels() > 1;
+  Mpi::GlobalMin(1, &linear, GetComm());
+  return linear;
+}
+
+void SpaceOperator::AssemblePreconditionerTermDiagonals(double a3)
+{
+  // The diagonals of the levels above the coarsest of the preconditioners of the three
+  // terms, with zero rows for the essential dofs, and with single-precision smoothing the
+  // element matrices of the terms which the smoothers of these levels element-assemble in
+  // single precision: those of the approximations of the Nédélec level operators (see
+  // ComplexParOperator::UseSinglePrecision) and of the auxiliary level operators
+  // themselves, whose complex operators element-assemble their parts for two right hand
+  // sides (see ceed::CreateComplexOperator).
+  const auto n_levels = GetNDSpaces().GetNumLevels();
+  pc_term_diags.assign(n_levels, {});
+  pc_term_aux_diags.assign(n_levels, {});
+  std::vector<std::shared_ptr<ceed::ElementMatrixTerms>> term_ea(n_levels),
+      term_aux_ea(n_levels);
+  if (pc_single)
+  {
+    for (std::size_t l = 1; l < n_levels; l++)
+    {
+      term_ea[l] = std::make_shared<ceed::ElementMatrixTerms>(true, 2);
+      term_aux_ea[l] = std::make_shared<ceed::ElementMatrixTerms>(false, 2);
+    }
+  }
+  for (int k = 0; k < 3; k++)
+  {
+    std::complex<double> a[3] = {0.0, 0.0, 0.0};
+    a[k] = 1.0;
+    std::vector<std::unique_ptr<Operator>> br_vec(n_levels), bi_vec(n_levels),
+        br_aux_vec(n_levels), bi_aux_vec(n_levels);
+    AssemblePreconditioner(a[0], a[1], a[2], a3, br_vec, br_aux_vec, bi_vec, bi_aux_vec);
+    for (bool aux : {false, true})
+    {
+      for (std::size_t l = 1; l < n_levels; l++)
+      {
+        auto &br_l = aux ? br_aux_vec[l] : br_vec[l];
+        auto &bi_l = aux ? bi_aux_vec[l] : bi_vec[l];
+        if (auto &terms = aux ? term_aux_ea[l] : term_ea[l])
+        {
+          terms->AddTerm(br_l.get(), bi_l.get());
+        }
+        if (!br_l && !bi_l)
+        {
+          continue;  // The term is absent (the same on all processes)
+        }
+        const auto &fespace_l =
+            aux ? GetH1Spaces().GetFESpaceAtLevel(l) : GetNDSpaces().GetFESpaceAtLevel(l);
+        const auto &dbc_tdof_lists_l = aux ? h1_dbc_tdof_lists[l] : nd_dbc_tdof_lists[l];
+        ComplexParOperator B_l(std::move(br_l), std::move(bi_l), fespace_l);
+        B_l.SetEssentialTrueDofs(dbc_tdof_lists_l, Operator::DiagonalPolicy::DIAG_ZERO);
+        auto &D = aux ? pc_term_aux_diags[l][k] : pc_term_diags[l][k];
+        D.SetSize(B_l.Height());
+        D.UseDevice(true);
+        B_l.AssembleDiagonal(D);
+      }
+    }
+  }
+  pc_term_ea.assign(term_ea.begin(), term_ea.end());
+  pc_term_aux_ea.assign(term_aux_ea.begin(), term_aux_ea.end());
+  if (pc_single)
+  {
+    std::size_t bytes = 0;
+    for (std::size_t l = 1; l < n_levels; l++)
+    {
+      bytes += term_ea[l]->Bytes() + term_aux_ea[l]->Bytes();
+    }
+    perf::SetMax(
+        perf::RegisterCounter("Memory/SinglePrecisionTermElementMatrices/Megabytes",
+                              perf::Reduce::STATS, perf::Accumulate::MAX),
+        static_cast<double>(bytes) / (1024.0 * 1024.0));
+  }
 }
 
 std::unique_ptr<ComplexOperator> SpaceOperator::GetSystemOperator(double omega,

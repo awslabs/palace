@@ -7,7 +7,6 @@
 
 # Force build order
 set(METIS_DEPENDENCIES)
-set(PARMETIS_DEPENDENCIES metis)
 
 # METIS does not add OpenMP flags
 set(METIS_CFLAGS "${CMAKE_C_FLAGS}")

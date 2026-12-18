@@ -7,9 +7,9 @@
 
 # Force build order
 if(PALACE_WITH_PARMETIS)
-  set(STRUMPACK_DEPENDENCIES scalapack parmetis)
+  set(STRUMPACK_DEPENDENCIES scalapack parmetis scotch)
 else()
-  set(STRUMPACK_DEPENDENCIES scalapack metis)
+  set(STRUMPACK_DEPENDENCIES scalapack metis scotch)
 endif()
 # if(PALACE_WITH_CUDA OR PALACE_WITH_HIP)
 #   list(APPEND STRUMPACK_DEPENDENCIES slate)
@@ -166,8 +166,10 @@ list(APPEND STRUMPACK_OPTIONS
   "-DTPL_ENABLE_PARMETIS=${PALACE_WITH_PARMETIS}"
   "-DTPL_METIS_LIBRARIES=${METIS_LIBRARIES}"
   "-DTPL_METIS_INCLUDE_DIRS=${CMAKE_INSTALL_PREFIX}/include"
-  "-DTPL_ENABLE_SCOTCH=OFF"
-  "-DTPL_ENABLE_PTSCOTCH=OFF"
+  "-DTPL_ENABLE_SCOTCH=ON"
+  "-DTPL_ENABLE_PTSCOTCH=ON"
+  "-DTPL_SCOTCH_PREFIX=${CMAKE_INSTALL_PREFIX}"
+  "-DTPL_PTSCOTCH_PREFIX=${CMAKE_INSTALL_PREFIX}"
   "-DTPL_ENABLE_COMBBLAS=OFF"
   "-DTPL_ENABLE_PAPI=OFF"
   "-DTPL_SCALAPACK_LIBRARIES=${SCALAPACK_LIBRARIES}"
@@ -392,6 +394,28 @@ download_patch(STRUMPACK_PATCH_FILES "${CMAKE_BINARY_DIR}/extern/STRUMPACK-patch
   strumpack_pr178.diff
   "https://raw.githubusercontent.com/awslabs/palace/cd74a14c07a0d30b15b6d1006fe60f557d4e9da6/extern/patch/STRUMPACK/strumpack_pr178.diff"
   1e521490c2875e6c64752da5705cc8452c2ec37456b1ee5e37f853b9dfa4a21c
+)
+# Streaming kernels for the triangular solves of the local fronts
+list(APPEND STRUMPACK_PATCH_FILES
+  "${CMAKE_SOURCE_DIR}/extern/patch/STRUMPACK/patch_solve_kernels.diff"
+)
+
+# Parallel column ordering: PT-Scotch computes the distributed separators on a subset of
+# the processes and METIS orders the subgraph of each process, instead of METIS on a single
+# process for the whole matrix
+list(APPEND STRUMPACK_PATCH_FILES
+  "${CMAKE_SOURCE_DIR}/extern/patch/STRUMPACK/patch_ptscotch_ordering.diff"
+)
+
+# The permutation of the PT-Scotch ordering also stored once per node with the shared
+# permutation option of https://github.com/pghysels/STRUMPACK/pull/174
+list(APPEND STRUMPACK_PATCH_FILES "${CMAKE_SOURCE_DIR}/extern/patch/STRUMPACK/patch_memory.diff")
+
+# Balance of the solve phase: the factor memory mapping of the elimination tree also counts
+# a cost per front, the processes of a subtree are split to minimize the largest work per
+# process (instead of rounding the proportional share), and no subtree traversals per solve
+list(APPEND STRUMPACK_PATCH_FILES
+  "${CMAKE_SOURCE_DIR}/extern/patch/STRUMPACK/patch_solve_balance.diff"
 )
 
 include(ExternalProject)

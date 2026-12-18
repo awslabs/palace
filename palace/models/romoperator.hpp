@@ -151,6 +151,11 @@ public:
   // search is split over its processes (same result).
   double FindMaxError(MPI_Comm comm = MPI_COMM_NULL) const;
 
+  // As above, without the points in the sorted, disjoint intervals of exclude. The points
+  // in candidates are also searched, whether excluded or not.
+  double FindMaxError(MPI_Comm comm, const std::vector<std::pair<double, double>> &exclude,
+                      const std::vector<double> &candidates) const;
+
   const auto &GetSamplePoints() const { return z; }
 };
 
@@ -170,6 +175,31 @@ bool SolveReducedSystem(MPI_Comm comm, const Eigen::MatrixXcd &A, Eigen::MatrixX
 std::vector<Eigen::MatrixXd> ProjectSymmetricOperators(MPI_Comm comm,
                                                        const std::vector<Vector> &V,
                                                        std::span<const Operator *const> A);
+
+// Eigenvalues ω of the quadratic pencil K + iω C - ω² M (no C if C is nullptr), from the
+// companion linearization in s = iω.
+std::vector<std::complex<double>> QuadraticEigenvalues(const Eigen::MatrixXcd &K,
+                                                       const Eigen::MatrixXcd *C,
+                                                       const Eigen::MatrixXcd &M);
+
+// Intervals of relative half-width w around the real parts of the poles in [ω_min, ω_max]
+// which are narrower than the intervals (half linewidth |Im p| < w |p|) and converged: a
+// pole of prev_poles is within tol w |p|. Sorted, with overlapping intervals merged.
+std::vector<std::pair<double, double>>
+NarrowPoleIntervals(const std::vector<std::complex<double>> &poles,
+                    const std::vector<std::complex<double>> &prev_poles, double omega_min,
+                    double omega_max, double w, double tol);
+
+// Eigenvalues ω of the quadratic pencil K + iωC − ω²M, as QuadraticEigenvalues, and the
+// corresponding right eigenvectors (columns).
+std::pair<std::vector<std::complex<double>>, Eigen::MatrixXcd>
+QuadraticEigenpairs(const Eigen::MatrixXcd &K, const Eigen::MatrixXcd *C,
+                    const Eigen::MatrixXcd &M);
+
+// Indices of the poles in [ω_min, ω_max] with quality factor Q = |p| / (2 |Im p|) below
+// max_Q.
+std::vector<std::size_t> ResonanceIndices(const std::vector<std::complex<double>> &poles,
+                                          double omega_min, double omega_max, double max_Q);
 
 //
 // A class handling projection-based reduced order model (PROM) construction and use for
@@ -289,6 +319,9 @@ protected:
 
   // HDM linear system solver and preconditioner.
   std::unique_ptr<ComplexKspSolver> ksp;
+
+  // Reuse of the coarse factorization of the preconditioner across HDM solves.
+  CoarseReuse coarse_reuse;
 
   // HDM operators and right-hand side of the most recent SolveHDM, kept so that a second
   // solve at the same frequency (a sample solved again from zero after its certification
@@ -799,8 +832,24 @@ public:
   void ExpandPROMSolution(int excitation_idx, ComplexVector &u) const;
 
   // Compute the location of the maximum error in the range of the previously sampled
-  // parameter points.
+  // parameter points, optionally without the points in the sorted, disjoint intervals of
+  // exclude, but with the points of candidates (see MinimalRationalInterpolation).
   double FindMaxError(int excitation_idx) const;
+  double FindMaxError(int excitation_idx,
+                      const std::vector<std::pair<double, double>> &exclude,
+                      const std::vector<double> &candidates) const;
+
+  // Return the poles ω of the PROM, the eigenvalues of Kᵣ + iω Cᵣ - ω² Mᵣ, or nothing when
+  // the PROM has frequency-dependent terms (boundary terms, PML, wave or Floquet ports),
+  // or no basis.
+  std::vector<std::complex<double>> ComputePoles() const;
+
+  // The poles of the PROM in [ω_min, ω_max] with a quality factor below max_Q, sorted, with
+  // the residual of their eigenvectors u = V y in the HDM equations relative to the size of
+  // their terms: ‖(K + iωC − ω²M) u‖ / (‖K u‖ + |ω| ‖C u‖ + |ω|² ‖M u‖). Nothing (nullopt)
+  // when ComputePoles cannot compute the poles.
+  std::optional<std::vector<std::pair<std::complex<double>, double>>>
+  ComputePoleResiduals(double omega_min, double omega_max, double max_Q) const;
 
   // Print PROM matrices to file include in input (SI) units, with the interface
   // capacitance matrices rom-interface-<index>-C.csv of the given interface dielectric

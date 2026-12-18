@@ -8,10 +8,13 @@
 #include <cstddef>
 #include <iostream>
 #include <numbers>
+#include <numeric>
+#include <optional>
 #include <Eigen/Dense>
 #include <fmt/core.h>
 #include <fmt/ranges.h>
 #include <mfem.hpp>
+#include <nlohmann/json.hpp>
 #include "drivers/fluxerrorestimator.hpp"
 #include "fem/errorindicator.hpp"
 #include "fem/fespace.hpp"
@@ -33,11 +36,30 @@
 #include "models/waveportoperator.hpp"
 #include "utils/communication.hpp"
 #include "utils/iodata.hpp"
+#include "utils/perfstats.hpp"
 #include "utils/prettyprint.hpp"
 #include "utils/timer.hpp"
 
 namespace palace
 {
+
+namespace
+{
+
+// The fluxes of nearby frequencies are close, so each flux recovery of the error estimator
+// starts from the closest combination of the last ones (which, like the PROM basis, span
+// the solutions of a sweep well).
+constexpr int estimator_num_prev = 20;
+
+// Residual of the eigenvector of a pole of the PROM in the HDM equations, relative to the
+// size of their terms, below which the pole is a resonance of the HDM for the error
+// indicator of "AdaptiveIndicatorMaxQ": the eigenvectors of the spurious poles of the
+// projection leave residuals of order one (above 1e-2 in every case measured), those of the
+// resonances which the sampling resolves 1e-6 to 3e-3. A fixed value: the classification
+// does not depend on "AdaptiveTol".
+constexpr double resonance_residual_tol = 1.0e-2;
+
+}  // namespace
 
 using namespace std::complex_literals;
 
@@ -118,6 +140,7 @@ ErrorIndicator DrivenSolver::SweepUniform(SpaceOperator &space_op) const
   // The operators are constructed for each frequency step and used to initialize the ksp.
   auto ksp = std::make_unique<ComplexKspSolver>(iodata, space_op.GetNDSpaces(),
                                                 &space_op.GetH1Spaces());
+  CoarseReuse coarse_reuse(iodata.solver.driven.coarse_reuse_tol);
 
   // Set up RHS vector for the incident field at port boundaries, and the vector for the
   // first frequency step.
@@ -129,7 +152,11 @@ ErrorIndicator DrivenSolver::SweepUniform(SpaceOperator &space_op) const
   B = 0.0;
 
   // Initialize structures for storing and reducing the results of error estimation.
-  const FluxErrorEstimator<ComplexVector> estimator(space_op, iodata);
+  std::optional<FluxErrorEstimator<ComplexVector>> estimator;
+  if (ComputeErrorEstimation())
+  {
+    estimator.emplace(space_op, iodata, estimator_num_prev);
+  }
   ErrorIndicator indicator;
 
   // If using Floquet BCs, a correction term (kp x E) needs to be added to the B field.
@@ -175,7 +202,10 @@ ErrorIndicator DrivenSolver::SweepUniform(SpaceOperator &space_op) const
     }
   }
 
-  // Main excitation and frequency loop.
+  // Main excitation and frequency loop. Per-frequency assembly is reported as a tally of
+  // the Operator Construction row.
+  const int assembly_tally =
+      perf::RegisterTally("Driven/FrequencyAssembly", Timer::CONSTRUCT);
   auto t0 = Timer::Now();
   std::size_t excitation_counter = 0;
   const std::size_t excitation_restart_counter =
@@ -224,23 +254,25 @@ ErrorIndicator DrivenSolver::SweepUniform(SpaceOperator &space_op) const
       auto omega = omega_sample[omega_i];
       // Assemble frequency dependent matrices and initialize operators in linear
       // solver. A refers to P and A2, so both must outlive it.
-      auto P = space_op.GetPreconditionerMatrix<ComplexOperator>(
-          1.0 + 0.0i, 1i * omega, -omega * omega + 0.0i, omega);
-      std::unique_ptr<ComplexOperator> A2;
-      auto A = space_op.GetSystemOperator(omega, *P);
-      if (!A)
+      std::unique_ptr<ComplexOperator> P, A2, A;
       {
-        if (!K)
+        perf::ScopedTally st(assembly_tally);
+        P = space_op.GetPreconditionerMatrix<ComplexOperator>(1.0 + 0.0i, 1i * omega,
+                                                              -omega * omega + 0.0i, omega);
+        A = space_op.GetSystemOperator(omega, *P);
+        if (!A)
         {
-          K = space_op.GetStiffnessMatrix<ComplexOperator>(Operator::DIAG_ONE);
-          C = space_op.GetDampingMatrix<ComplexOperator>(Operator::DIAG_ZERO);
-          M = space_op.GetMassMatrix<ComplexOperator>(Operator::DIAG_ZERO);
+          if (!K)
+          {
+            K = space_op.GetStiffnessMatrix<ComplexOperator>(Operator::DIAG_ONE);
+            C = space_op.GetDampingMatrix<ComplexOperator>(Operator::DIAG_ZERO);
+            M = space_op.GetMassMatrix<ComplexOperator>(Operator::DIAG_ZERO);
+          }
+          A2 = space_op.GetExtraSystemOperator(omega, Operator::DIAG_ZERO);
+          A = space_op.GetSystemMatrix(1.0 + 0.0i, 1i * omega, -omega * omega + 0.0i,
+                                       K.get(), C.get(), M.get(), A2.get());
         }
-        A2 = space_op.GetExtraSystemOperator(omega, Operator::DIAG_ZERO);
-        A = space_op.GetSystemMatrix(1.0 + 0.0i, 1i * omega, -omega * omega + 0.0i, K.get(),
-                                     C.get(), M.get(), A2.get());
       }
-      ksp->SetOperators(*A, *P);
 
       Mpi::Print(
           "\nIt {:d}/{:d}: ω/2π = {:.3e} GHz (total elapsed time = {:.2e} s{})\n",
@@ -264,16 +296,15 @@ ErrorIndicator DrivenSolver::SweepUniform(SpaceOperator &space_op) const
       }
 
       Mpi::Print("\n");
-      ksp->Mult(RHS, E);
+      coarse_reuse.Solve(*ksp, *A, *P, omega, RHS, E, iodata.solver.linear.initial_guess);
       E_prev.Push(E);
 
       if (omega_i + 1 == omega_sample.size() &&
           excitation_counter == port_excitations.Size())
       {
-        // That was the last solve: save the solver totals and release the linear solver
-        // and system operators, so they do not add to the memory peak of the field output
-        // and error estimation which follow.
-        SaveMetadata(*ksp);
+        // That was the last solve: release the linear solver and system operators, so they
+        // do not add to the memory peak of the field output and error estimation which
+        // follow.
         ksp.reset();
         E_prev.Release();
         A.reset();
@@ -302,10 +333,13 @@ ErrorIndicator DrivenSolver::SweepUniform(SpaceOperator &space_op) const
         CurlE(E_s, B_s, omega);
         post_op.MeasureAndPrintAll(excitation_idx, int(omega_i), E_t, B_t, omega, &E_s,
                                    &B_s);
-        Mpi::Print(" Updating solution error estimates\n");
-        estimator.AddErrorIndicator(E_t, B_t, E_s, B_s,
-                                    plane_wave_op.GetSource(excitation_idx).attr_marker,
-                                    omega, indicator);
+        if (estimator)
+        {
+          Mpi::Print(" Updating solution error estimates\n");
+          estimator->AddErrorIndicator(E_t, B_t, E_s, B_s,
+                                       plane_wave_op.GetSource(excitation_idx).attr_marker,
+                                       omega, indicator);
+        }
         continue;
       }
       CurlE(E, B, omega);
@@ -313,16 +347,11 @@ ErrorIndicator DrivenSolver::SweepUniform(SpaceOperator &space_op) const
           post_op.MeasureAndPrintAll(excitation_idx, int(omega_i), E, B, omega);
 
       // Calculate and record the error indicators.
-      Mpi::Print(" Updating solution error estimates\n");
-      estimator.AddErrorIndicator(E, B, total_domain_energy, omega, indicator);
-    }
-
-    // Final postprocessing & printing. After the last excitation, the solver totals were
-    // already saved when the solver was released.
-    BlockTimer bt0(Timer::POSTPRO);
-    if (ksp)
-    {
-      SaveMetadata(*ksp);
+      if (estimator)
+      {
+        Mpi::Print(" Updating solution error estimates\n");
+        estimator->AddErrorIndicator(E, B, total_domain_energy, omega, indicator);
+      }
     }
   }
   post_op.MeasureFinalize(indicator);
@@ -342,6 +371,7 @@ ErrorIndicator DrivenSolver::SweepAdaptive(SpaceOperator &space_op) const
   std::size_t convergence_memory = iodata.solver.driven.adaptive_memory;
   std::size_t max_size_per_excitation = iodata.solver.driven.adaptive_max_size;
   std::size_t nprom_indices = iodata.solver.driven.prom_indices.size();
+  const double pole_width = iodata.solver.driven.adaptive_pole_exclusion;
   MFEM_VERIFY(max_size_per_excitation <= 0 || max_size_per_excitation >= nprom_indices,
               "Adaptive frequency sweep must sample at least " << nprom_indices
                                                                << " frequency points!");
@@ -356,7 +386,11 @@ ErrorIndicator DrivenSolver::SweepAdaptive(SpaceOperator &space_op) const
   B = 0.0;
 
   // Initialize structures for storing and reducing the results of error estimation.
-  const FluxErrorEstimator<ComplexVector> estimator(space_op, iodata);
+  std::optional<FluxErrorEstimator<ComplexVector>> estimator;
+  if (ComputeErrorEstimation())
+  {
+    estimator.emplace(space_op, iodata, estimator_num_prev);
+  }
   ErrorIndicator indicator;
 
   // If using Floquet BCs, a correction term (kp x E) needs to be added to the B field.
@@ -459,6 +493,42 @@ ErrorIndicator DrivenSolver::SweepAdaptive(SpaceOperator &space_op) const
   // removes it from P \ P_S. Timing for the HDM construction and solve is handled inside
   // of the RomOperator. Returns the relative error of the PROM solution at the sample
   // before the update, from the coefficients of the HDM solution in the updated basis.
+  // The error indicator for adaptive mesh refinement accumulates over the HDM samples, or,
+  // with "AdaptiveIndicatorSamples", over the PROM solutions at fixed frequencies of the
+  // sweep after the sampling (within AdaptiveTol of the HDM): the marking then does not
+  // depend on the sample set chosen by the greedy search, which follows round-off.
+  const auto &indicator_indices = iodata.solver.driven.indicator_indices;
+  auto AddErrorIndicator = [&](int excitation_idx, double omega, double weight)
+  {
+    // Compute B = -1/(iω) ∇ x E on the true dofs, and set the internal GridFunctions in
+    // PostOperator for energy postprocessing and error estimation. With a plane wave, the
+    // error indicator is that of the total and scattered fields (see SweepUniform).
+    BlockTimer bt0(Timer::POSTPRO);
+    ErrorIndicator field_indicator;
+    auto &target = (weight == 1.0) ? indicator : field_indicator;
+    if (plane_wave_op.GetTotalAndScatteredField(excitation_idx, omega,
+                                                space_op.GetNDSpace(), E, E_t, E_s))
+    {
+      CurlE(E_t, B_t, omega);
+      CurlE(E_s, B_s, omega);
+      estimator->AddErrorIndicator(E_t, B_t, E_s, B_s,
+                                   plane_wave_op.GetSource(excitation_idx).attr_marker,
+                                   omega, target);
+    }
+    else
+    {
+      CurlE(E, B, omega);
+
+      // Measure domain energies for the error indicator only. Don't exchange
+      // face_nbr_data, unless printing paraview fields.
+      auto total_domain_energy = post_op.MeasureDomainFieldEnergyOnly(E, B, omega);
+      estimator->AddErrorIndicator(E, B, total_domain_energy, omega, target);
+    }
+    if (weight != 1.0)
+    {
+      indicator.AddIndicator(field_indicator.Local(), weight);
+    }
+  };
   std::size_t num_refined_samples = 0, num_unreproduced = 0;
   auto UpdatePROM = [&](int excitation_idx, double omega, std::size_t sample_idx)
   {
@@ -479,27 +549,10 @@ ErrorIndicator DrivenSolver::SweepAdaptive(SpaceOperator &space_op) const
     }
     num_unreproduced += !update.reproduced;
     prom_op.UpdateMRI(excitation_idx, omega, update.c);
-
-    // Compute B = -1/(iω) ∇ x E on the true dofs, and set the internal GridFunctions in
-    // PostOperator for energy postprocessing and error estimation. With a plane wave, the
-    // error indicator is that of the total and scattered fields (see SweepUniform).
-    BlockTimer bt0(Timer::POSTPRO);
-    if (plane_wave_op.GetTotalAndScatteredField(excitation_idx, omega,
-                                                space_op.GetNDSpace(), E, E_t, E_s))
+    if (estimator && indicator_indices.empty())
     {
-      CurlE(E_t, B_t, omega);
-      CurlE(E_s, B_s, omega);
-      estimator.AddErrorIndicator(E_t, B_t, E_s, B_s,
-                                  plane_wave_op.GetSource(excitation_idx).attr_marker,
-                                  omega, indicator);
-      return update.error;
+      AddErrorIndicator(excitation_idx, omega, 1.0);
     }
-    CurlE(E, B, omega);
-
-    // Measure domain energies for the error indicator only. Don't exchange face_nbr_data,
-    // unless printing paraview fields.
-    auto total_domain_energy = post_op.MeasureDomainFieldEnergyOnly(E, B, omega);
-    estimator.AddErrorIndicator(E, B, total_domain_energy, omega, indicator);
     return update.error;
   };
 
@@ -516,6 +569,18 @@ ErrorIndicator DrivenSolver::SweepAdaptive(SpaceOperator &space_op) const
       std::min(prom_op.GetLinearSolver().GetRelTol(), offline_tol);
   ComplexVector Eh(initial_guess ? E.Size() : 0);
   Eh.UseDevice(true);
+
+  // Iterations of the HDM solves of the current excitation, for the performance report.
+  std::vector<int> hdm_its;
+  auto SolveHDM = [&](int excitation_idx, double omega)
+  {
+    const int its0 = prom_op.GetLinearSolver().NumTotalMultIterations();
+    prom_op.SolveHDM(excitation_idx, omega, E);
+    hdm_its.push_back(prom_op.GetLinearSolver().NumTotalMultIterations() - its0);
+    perf::SetMax(perf::RegisterCounter("PROM/HDMMaxIts", perf::Reduce::MAX,
+                                       perf::Accumulate::MAX),
+                 hdm_its.back());
+  };
   auto CertifyPROM = [&](int excitation_idx, double omega)
   {
     prom_op.SolvePROM(omega, excitation_idx);
@@ -528,6 +593,7 @@ ErrorIndicator DrivenSolver::SweepAdaptive(SpaceOperator &space_op) const
     const int num_it = prom_op.GetLinearSolver().NumTotalMultIterations();
     const bool converged = prom_op.SolveHDM(excitation_idx, omega, E, true, offline_tol);
     const int cert_it = prom_op.GetLinearSolver().NumTotalMultIterations() - num_it;
+    hdm_its.push_back(cert_it);
     linalg::AXPY(-1.0, E, Eh);
     const double correction =
         linalg::Norml2(space_op.GetComm(), Eh) / linalg::Norml2(space_op.GetComm(), E);
@@ -553,15 +619,50 @@ ErrorIndicator DrivenSolver::SweepAdaptive(SpaceOperator &space_op) const
       Mpi::Print("\nAdding excitation index {:d} ({:d}/{:d}):\n", excitation_idx,
                  ++excitation_counter, port_excitations.Size());
     }
+
+    // The error of the PROM within a resonance much narrower than the sampling of the sweep
+    // cannot be reduced below the tolerance (the HDM samples do not determine the PROM
+    // pole to a small fraction of the linewidth), and the search for the maximum error
+    // returns to such resonances, which dominate the indicator |Q(z)|⁻¹ even after the PROM
+    // has resolved them. Exclude the poles narrower than the relative width
+    // "AdaptivePoleExclusion" from the search, except for the sweep frequencies, once
+    // converged to the accuracy which this width and the tolerance require.
+    std::vector<std::complex<double>> poles;
+    std::vector<std::pair<double, double>> excluded;
+    std::vector<double> excluded_sweep;
+    auto UpdateExcluded = [&]()
+    {
+      if (pole_width <= 0.0)
+      {
+        return;
+      }
+      auto new_poles = prom_op.ComputePoles();
+      excluded = NarrowPoleIntervals(new_poles, poles, omega_sample.front(),
+                                     omega_sample.back(), pole_width, offline_tol);
+      poles = std::move(new_poles);
+      excluded_sweep.clear();
+      for (auto omega : omega_sample)
+      {
+        if (std::ranges::any_of(
+                excluded, [=](const auto &interval)
+                { return interval.first <= omega && omega <= interval.second; }))
+        {
+          excluded_sweep.push_back(omega);
+        }
+      }
+    };
+
     // Initialize PROM with explicit HDM samples, record the estimate but do not act on it.
     std::vector<double> max_errors;
     std::size_t counter_rom_sample = 0;
     num_refined_samples = num_unreproduced = 0;
+    hdm_its.clear();
     for (auto i : iodata.solver.driven.prom_indices)
     {
       auto omega = omega_sample[i];
-      prom_op.SolveHDM(excitation_idx, omega, E);
+      SolveHDM(excitation_idx, omega);
       max_errors.push_back(UpdatePROM(excitation_idx, omega, counter_rom_sample++));
+      UpdateExcluded();
     }
     MFEM_VERIFY(prom_op.GetReducedDimension() > num_port_modes,
                 "No HDM solution at the initial samples of the adaptive frequency sweep "
@@ -584,7 +685,9 @@ ErrorIndicator DrivenSolver::SweepAdaptive(SpaceOperator &space_op) const
     {
       // Compute the location of the maximum error in parameter domain (bounded by the
       // previous samples).
-      double omega_star = prom_op.FindMaxError(excitation_idx);
+      double omega_star =
+          excluded.empty() ? prom_op.FindMaxError(excitation_idx)
+                           : prom_op.FindMaxError(excitation_idx, excluded, excluded_sweep);
 
       // Sample HDM and add solution to basis. Basis vectors are solved from zero: a
       // solution started from the PROM solution keeps the error of the PROM in the
@@ -608,7 +711,7 @@ ErrorIndicator DrivenSolver::SweepAdaptive(SpaceOperator &space_op) const
       const bool certified = (error >= 0.0);
       if (!certified)
       {
-        prom_op.SolveHDM(excitation_idx, omega_star, E);
+        SolveHDM(excitation_idx, omega_star);
       }
       const auto n = prom_op.GetReducedDimension();
       const double update_error =
@@ -621,6 +724,7 @@ ErrorIndicator DrivenSolver::SweepAdaptive(SpaceOperator &space_op) const
                  it - it0 + 1, n, omega_star * unit_GHz, omega_star, max_errors.back(),
                  memory, convergence_memory, certified ? " (certified)" : "");
       certified_last = certified;
+      UpdateExcluded();
     }
     Mpi::Print("\nAdaptive sampling{} {:d} frequency samples:\n"
                " n = {:d}, error = {:.3e}, tol = {:.3e}, memory = {:d}/{:d}\n",
@@ -659,9 +763,108 @@ ErrorIndicator DrivenSolver::SweepAdaptive(SpaceOperator &space_op) const
                  "needed)\n",
                  certification_tol);
     }
+    if (!excluded.empty())
+    {
+      std::vector<double> centers;
+      for (const auto &[lo, hi] : excluded)
+      {
+        centers.push_back(0.5 * (lo + hi));
+      }
+      utils::PrettyPrint(
+          centers, unit_GHz,
+          fmt::format(" Excluded resonances (GHz, relative width {:.1e}):", pole_width));
+    }
+
+    perf::Add("PROM/Excitations", 1);
+    perf::Add("PROM/Samples", it);
+    perf::Add("PROM/GreedyIts", it - iodata.solver.driven.prom_indices.size());
+    perf::Add((it == max_size_per_excitation) ? "PROM/MaxSamplesReached" : "PROM/Converged",
+              1);
+    perf::Add("PROM/HDMSolves", hdm_its.size());
+    perf::Add("PROM/HDMIts", std::accumulate(hdm_its.begin(), hdm_its.end(), 0));
+    perf::Add("PROM/ExcludedResonances", excluded.size());
+    if (std::isfinite(max_errors.back()))
+    {
+      perf::SetMax(perf::RegisterCounter("PROM/FinalMaxError", perf::Reduce::MAX,
+                                         perf::Accumulate::MAX),
+                   max_errors.back());
+    }
+    // Error estimates of the samples after the two end points, in sampling order.
+    const auto prefix = fmt::format("PROM/Excitation{:d}/", excitation_idx);
+    perf::SetInfo(prefix + "SampleMaxError",
+                  std::vector<double>(max_errors.begin() + 2, max_errors.end()));
+    perf::SetInfo(prefix + "HDMIts", hdm_its);
   }
+  perf::Set("PROM/ReducedDimension", prom_op.GetReducedDimension(), perf::Reduce::MAX,
+            perf::Accumulate::MAX);
 
   prom_op.ReleaseHDMOperators();
+
+  if (estimator && !indicator_indices.empty())
+  {
+    // Error indicator from the final PROM at the fixed frequencies, and at its resonances
+    // in the band with a quality factor below "AdaptiveIndicatorMaxQ": the fixed
+    // frequencies only weigh a resonance narrower than their spacing when one of them is
+    // within a few linewidths. The resonances are the poles whose eigenvectors satisfy the
+    // HDM equations to resonance_residual_tol: the spurious poles of the projection change
+    // with the samples.
+    std::vector<double> omega_ind;
+    for (auto i : indicator_indices)
+    {
+      omega_ind.push_back(omega_sample[i]);
+    }
+    utils::PrettyPrint(omega_ind, unit_GHz,
+                       " Error indicator from the PROM at the frequencies (GHz):");
+    const double max_q = iodata.solver.driven.adaptive_indicator_max_q;
+    std::optional<std::vector<std::pair<std::complex<double>, double>>> poles;
+    std::vector<double> omega_res;
+    if (max_q > 0.0)
+    {
+      poles =
+          prom_op.ComputePoleResiduals(omega_sample.front(), omega_sample.back(), max_q);
+      if (!poles)
+      {
+        Mpi::Warning(
+            "\"AdaptiveIndicatorMaxQ\" adds no resonances: the poles of the PROM are "
+            "not computed with frequency-dependent terms (wave or Floquet ports, PML, "
+            "frequency-dependent materials, second-order farfield, surface conductivity "
+            "or rational surface impedance boundaries)!\n");
+      }
+    }
+    if (poles)
+    {
+      Mpi::Print(" and at the resonances with Q < {:.3e}:\n", max_q);
+      for (const auto &[p, r] : *poles)
+      {
+        Mpi::Print("   f = {:.6e} GHz, Q = {:.3e}, relative residual = {:.3e}{}\n",
+                   p.real() * unit_GHz, std::abs(p) / (2.0 * std::abs(p.imag())), r,
+                   (r < resonance_residual_tol) ? "" : " (spurious: not used)");
+        if (r < resonance_residual_tol)
+        {
+          omega_res.push_back(p.real());
+        }
+      }
+      perf::Add("PROM/IndicatorResonances", omega_res.size());
+    }
+    // Each resonance weighs as much as the fixed frequencies together: one field among
+    // theirs would not drive the refinement (it would weigh 1 / (N + 1) of the indicator).
+    const double res_weight = static_cast<double>(omega_ind.size());
+    for (auto [omegas, weight] :
+         {std::pair{&omega_ind, 1.0}, std::pair{&omega_res, res_weight}})
+    {
+      for (auto omega : *omegas)
+      {
+        prom_op.SolvePROM(omega);
+        for (const auto &[excitation_idx, excitation_spec] : port_excitations)
+        {
+          prom_op.ExpandPROMSolution(excitation_idx, E);
+          AddErrorIndicator(excitation_idx, omega, weight);
+        }
+      }
+    }
+    perf::Add("PROM/IndicatorSamples",
+              (omega_ind.size() + omega_res.size()) * port_excitations.Size());
+  }
   Mpi::Print(" Total offline phase elapsed time: {:.2e} s\n",
              Timer::Duration(Timer::Now() - t0).count());  // Timing on root
 
@@ -786,13 +989,10 @@ ErrorIndicator DrivenSolver::SweepAdaptive(SpaceOperator &space_op) const
   }
 
   // Final postprocessing & printing: no change to indicator since these are in PROM.
+  if (save_basis)
   {
     BlockTimer bt0(Timer::POSTPRO);
-    SaveMetadata(prom_op.GetLinearSolver());
-    if (save_basis)
-    {
-      post_op.WriteBasisCoefficients(omega_sample);
-    }
+    post_op.WriteBasisCoefficients(omega_sample);
   }
   space_op.GetWavePortOp().PrintReducedModelStats();
   post_op.MeasureFinalize(indicator);

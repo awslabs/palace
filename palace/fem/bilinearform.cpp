@@ -8,8 +8,11 @@
 #include "fem/fespace.hpp"
 #include "fem/libceed/basis.hpp"
 #include "fem/libceed/ceed.hpp"
+#include "fem/libceed/integrator.hpp"
 #include "fem/mesh.hpp"
 #include "utils/omp.hpp"
+#include "utils/perfprobes.hpp"
+#include "utils/perfstats.hpp"
 
 namespace palace
 {
@@ -29,11 +32,30 @@ void BilinearForm::AssembleQuadratureData()
 std::unique_ptr<ceed::Operator>
 BilinearForm::PartialAssemble(const FiniteElementSpace &trial_fespace,
                               const FiniteElementSpace &test_fespace,
-                              bool skip_zero_coeff_elems, bool assemble_transpose) const
+                              bool skip_zero_coeff_elems, bool assemble_transpose,
+                              bool use_reduced_bases) const
 {
+  perf::ScopedTally t(perf::AssemblyTally(perf::AssemblyKind::PARTIAL));
   MFEM_VERIFY(&trial_fespace.GetMesh() == &test_fespace.GetMesh(),
               "Trial and test finite element spaces must correspond to the same mesh!");
   const auto &mesh = trial_fespace.GetMesh();
+
+  const bool assemble_q_data_cpu = ceed::AssembleAllQuadratureData();
+  if (assemble_q_data_cpu)
+  {
+    // On CPUs, operators read their quadrature data (stored once per element on affine
+    // elements, see ceed::UsePerElementQuadratureData) instead of the geometry factors at
+    // every point, which the CPU backends would copy per operator. The integrators of the
+    // transposed forms below inherit this.
+    for (const auto &integ : domain_integs)
+    {
+      integ->AssembleQuadratureData();
+    }
+    for (const auto &integ : boundary_integs)
+    {
+      integ->AssembleQuadratureData();
+    }
+  }
 
   // Initialize the operator. A square operator whose integrators all have symmetric forms
   // applies its transpose as itself. Otherwise, as with the antisymmetric Floquet terms of
@@ -124,6 +146,11 @@ BilinearForm::PartialAssemble(const FiniteElementSpace &trial_fespace,
     }
     return subsets;
   };
+  // On meshes with both affine and curved elements of a type, the two parts of the element
+  // list are assembled as separate sub-operators, so that the affine part stores its
+  // quadrature data once per element.
+  const bool split_parts = assemble_q_data_cpu && ceed::UsePerElementQuadratureData() &&
+                           !trial_fespace.IsBroken() && !test_fespace.IsBroken();
   const auto domain_subsets = GetIntegratorSubsets(domain_integs, false);
   const auto boundary_subsets = GetIntegratorSubsets(boundary_integs, true);
 
@@ -167,35 +194,89 @@ BilinearForm::PartialAssemble(const FiniteElementSpace &trial_fespace,
         {
           const auto &integ = integs[i];
           const auto subset = subsets[i];
-          if (!subset ||
-              (*subset == ceed::CeedElementSubset::Active && data.active_indices.empty()))
+          if (!subset)
           {
             continue;
           }
-          CeedElemRestriction trial_restr =
-              trial_fespace.GetCeedElemRestriction(ceed, geom, data, *subset);
-          CeedElemRestriction test_restr =
-              test_fespace.GetCeedElemRestriction(ceed, geom, data, *subset);
+          // Assemble the integrator over the elements of the given geometry data (the full
+          // list or a part of it), with the given bases and geometry factors.
+          auto AddSubOperator = [&](const ceed::CeedGeomFactorData &elem_data,
+                                    CeedBasis integ_trial_basis, CeedBasis integ_test_basis,
+                                    const ceed::CeedGeomFactorData &integ_data)
+          {
+            if (*subset == ceed::CeedElementSubset::Active &&
+                elem_data.active_indices.empty())
+            {
+              return;
+            }
+            CeedElemRestriction trial_restr =
+                trial_fespace.GetCeedElemRestriction(ceed, geom, elem_data, *subset);
+            CeedElemRestriction test_restr =
+                test_fespace.GetCeedElemRestriction(ceed, geom, elem_data, *subset);
+            CeedOperator sub_op, sub_op_t = nullptr;
+            integ->SetMapTypes(trial_map_type, test_map_type);
+            integ->Assemble(ceed, trial_restr, test_restr, integ_trial_basis,
+                            integ_test_basis, integ_data.geom_data,
+                            integ_data.GetGeomDataRestriction(*subset), &sub_op);
+            if (!integs_t.empty() && integs_t[i])
+            {
+              // The transposed form maps the test space to the trial space.
+              integs_t[i]->SetMapTypes(test_map_type, trial_map_type);
+              integs_t[i]->Assemble(ceed, test_restr, trial_restr, integ_test_basis,
+                                    integ_trial_basis, integ_data.geom_data,
+                                    integ_data.GetGeomDataRestriction(*subset), &sub_op_t);
+            }
+            else if (!integs_t.empty())
+            {
+              // A symmetric integrator is its own transpose.
+              PalaceCeedCall(ceed, CeedOperatorReferenceCopy(sub_op, &sub_op_t));
+            }
+            // Sub-operators owned by ceed::Operator.
+            op->AddSubOperator(sub_op, sub_op_t);
+          };
 
-          CeedOperator sub_op, sub_op_t = nullptr;
-          integ->SetMapTypes(trial_map_type, test_map_type);
-          integ->Assemble(ceed, trial_restr, test_restr, trial_basis, test_basis,
-                          data.geom_data, data.GetGeomDataRestriction(*subset), &sub_op);
-          if (!integs_t.empty() && integs_t[i])
+          // Integrals over affine simplices can use a reduced basis with fewer points and
+          // the corresponding geometry factors (on curved meshes, separately from the other
+          // elements). This is limited to the domain integrators of vector finite element
+          // spaces: H1 and boundary operators on CPUs are mostly applied through their
+          // element matrices, which do not depend on the points.
+          if (use_reduced_bases && &trial_fespace == &test_fespace && !use_bdr &&
+              (trial_map_type == mfem::FiniteElement::H_CURL ||
+               trial_map_type == mfem::FiniteElement::H_DIV) &&
+              (data.affine_geom_data || !data.parts.empty()))
           {
-            // The transposed form maps the test space to the trial space.
-            integs_t[i]->SetMapTypes(test_map_type, trial_map_type);
-            integs_t[i]->Assemble(ceed, test_restr, trial_restr, test_basis, trial_basis,
-                                  data.geom_data, data.GetGeomDataRestriction(*subset),
-                                  &sub_op_t);
+            CeedBasis reduced_basis =
+                trial_fespace.GetCeedReducedBasis(ceed, geom, integ->UsesValues());
+            CeedInt num_qpts, num_reduced_qpts = 0;
+            PalaceCeedCall(ceed, CeedBasisGetNumQuadraturePoints(trial_basis, &num_qpts));
+            if (reduced_basis)
+            {
+              PalaceCeedCall(
+                  ceed, CeedBasisGetNumQuadraturePoints(reduced_basis, &num_reduced_qpts));
+            }
+            if (reduced_basis && num_reduced_qpts < num_qpts)
+            {
+              const auto &affine = data.parts.empty() ? data : data.parts[0];
+              const auto *reduced_data =
+                  mesh.GetCeedAffineGeomFactorData(ceed, geom, affine, num_reduced_qpts);
+              if (reduced_data)
+              {
+                AddSubOperator(affine, reduced_basis, reduced_basis, *reduced_data);
+                if (!data.parts.empty())
+                {
+                  AddSubOperator(data.parts[1], trial_basis, test_basis, data.parts[1]);
+                }
+                continue;
+              }
+            }
           }
-          else if (!integs_t.empty())
+          if (split_parts && !data.parts.empty())
           {
-            // A symmetric integrator is its own transpose.
-            PalaceCeedCall(ceed, CeedOperatorReferenceCopy(sub_op, &sub_op_t));
+            AddSubOperator(data.parts[0], trial_basis, test_basis, data.parts[0]);
+            AddSubOperator(data.parts[1], trial_basis, test_basis, data.parts[1]);
+            continue;
           }
-          // Sub-operators owned by ceed::Operator.
-          op->AddSubOperator(sub_op, sub_op_t);
+          AddSubOperator(data, trial_basis, test_basis, data);
         }
       }
     }
@@ -258,6 +339,7 @@ BilinearForm::PartialAssemble(const FiniteElementSpace &trial_fespace,
 std::unique_ptr<hypre::HypreCSRMatrix> BilinearForm::FullAssemble(const ceed::Operator &op,
                                                                   bool skip_zeros, bool set)
 {
+  perf::ScopedTally t(perf::AssemblyTally(perf::AssemblyKind::FULL));
   return ceed::CeedOperatorFullAssemble(op, skip_zeros, set);
 }
 
@@ -283,6 +365,22 @@ bool UseFullAssembly(const FiniteElementSpace &trial_fespace,
 bool UseFullAssembly(const FiniteElementSpace &fespace, int pa_order_threshold)
 {
   return UseFullAssembly(fespace, fespace, pa_order_threshold);
+}
+
+bool HasAffineGeometryData(const Mesh &mesh)
+{
+  // Whether operators on the mesh may use reduced bases for some elements.
+  for (Ceed ceed : ceed::internal::GetCeedObjects())
+  {
+    for (const auto &[geom, data] : mesh.GetCeedGeomFactorData(ceed))
+    {
+      if (data.affine_geom_data || !data.parts.empty())
+      {
+        return true;
+      }
+    }
+  }
+  return false;
 }
 
 }  // namespace
@@ -321,12 +419,16 @@ BilinearForm::Assemble(const FiniteElementSpaceHierarchy &fespaces, bool skip_ze
     skip_zero_coeff_elems =
         !UseFullAssembly(fespaces.GetFESpaceAtLevel(l), pa_order_threshold);
   }
+  // Levels on the same mesh share the quadrature data of the first of them, unless the
+  // operators use reduced bases, whose points depend on the level.
   std::vector<std::unique_ptr<ceed::Operator>> pa_ops;
   pa_ops.reserve(fespaces.GetNumLevels() - l0);
   for (std::size_t l = l0; l < fespaces.GetNumLevels(); l++)
   {
-    if (l > l0 && &fespaces.GetFESpaceAtLevel(l).GetMesh() ==
-                      &fespaces.GetFESpaceAtLevel(l - 1).GetMesh())
+    if (l > l0 &&
+        &fespaces.GetFESpaceAtLevel(l).GetMesh() ==
+            &fespaces.GetFESpaceAtLevel(l - 1).GetMesh() &&
+        !HasAffineGeometryData(fespaces.GetFESpaceAtLevel(l).GetMesh()))
     {
       pa_ops.push_back(
           ceed::CeedOperatorCoarsen(*pa_ops.back(), fespaces.GetFESpaceAtLevel(l)));
@@ -361,6 +463,7 @@ BilinearForm::Assemble(const FiniteElementSpaceHierarchy &fespaces, bool skip_ze
 
 std::unique_ptr<ceed::Operator> DiscreteLinearOperator::PartialAssemble() const
 {
+  perf::ScopedTally t(perf::AssemblyTally(perf::AssemblyKind::PARTIAL));
   MFEM_VERIFY(&trial_fespace.GetMesh() == &test_fespace.GetMesh(),
               "Trial and test finite element spaces must correspond to the same mesh!");
   const auto &mesh = trial_fespace.GetMesh();

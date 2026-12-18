@@ -24,6 +24,8 @@
 #   PALACE_TEST_OMP_THREADS    OpenMP threads per process  (default 1)
 #   PALACE_TEST_LINEAR_SOLVER  Solver.Linear.Type override (default: case JSON)
 #   PALACE_TEST_DEVICE         MFEM device, e.g. cuda      (default: cpu)
+#   PALACE_TEST_LAUNCHER       command prefix per case     (default: installed
+#                              share/palace/test/mpi_test_launcher.sh)
 #
 # Each case reserves its number of processes (PALACE_TEST_NUMPROC for the regression
 # and long cases) times PALACE_TEST_OMP_THREADS CTest slots (PROCESSORS) and runs with
@@ -37,6 +39,22 @@ endif()
 find_program(_palace_mpiexec NAMES mpirun mpiexec)
 if(NOT _palace_mpiexec)
   set(_palace_mpiexec mpirun)
+endif()
+
+# Launcher that gives each case its own Open MPI shared-memory backing directory
+# (see mpi_test_launcher.sh): PALACE_TEST_LAUNCHER if set, else the one installed
+# in <prefix>/share/palace/test of the palace-unit-tests binary (also when this
+# file is copied elsewhere). Without it, cases run as before.
+set(_palace_launcher "$ENV{PALACE_TEST_LAUNCHER}")
+if(NOT _palace_launcher)
+  get_filename_component(_palace_bin_real "${_palace_bin}" REALPATH)
+  foreach(_bin IN ITEMS "${_palace_bin}" "${_palace_bin_real}")
+    get_filename_component(_dir "${_bin}" DIRECTORY)
+    set(_cand "${_dir}/../share/palace/test/mpi_test_launcher.sh")
+    if(NOT _palace_launcher AND EXISTS "${_cand}")
+      set(_palace_launcher "${_cand}")
+    endif()
+  endforeach()
 endif()
 
 set(_palace_np "$ENV{PALACE_TEST_NUMPROC}")

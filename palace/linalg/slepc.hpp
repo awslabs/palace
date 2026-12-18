@@ -93,9 +93,10 @@ protected:
   // Variables for scaling, from Higham et al., IJNME 2008.
   PetscReal gamma, delta;
 
-  // Parameters defining the spectral transformation.
-  PetscScalar sigma;
-  bool sinvert, region;
+  // Parameters defining the spectral transformation: the shift σ, and the target τ of the
+  // eigenvalue search (sorting criterion and search region), which is σ unless set apart.
+  PetscScalar sigma, tau;
+  bool sinvert, region, has_tau, st_shift_set;
 
   // Storage for computed residual norms and eigenvector normalizations.
   std::unique_ptr<PetscReal[]> res, xscale;
@@ -125,9 +126,10 @@ protected:
   double q_min;
   bool q_region;
 
-  // Whether the next solve is warm-started, and whether the convergence test of the
-  // warm-started solves with the quality factor region is installed.
-  bool warm_start, first_restart_test;
+  // Whether the next solve is warm-started, and whether a convergence test function (the
+  // margin at the first restart of the warm-started solves with the quality factor region,
+  // or the error estimate for a target apart from the shift) is installed.
+  bool warm_start, conv_test_set;
 
   // Customize object with command line options set.
   virtual void Customize();
@@ -172,6 +174,16 @@ public:
 
   // Set shift-and-invert spectral transformation.
   void SetShiftInvert(std::complex<double> s, bool precond = false) override;
+
+  // Set the target of the eigenvalue search apart from the shift (after SetShiftInvert).
+  void SetTarget(std::complex<double> t) override;
+
+  // Factor converting the relative error estimate of a Ritz value θ of the transformed
+  // problem, a relative error of λ - σ = 1 / θ, into one for the eigenvalue λ, with a
+  // target apart from the shift: max(1, |λ - σ| / |λ|). An accepted eigenvalue then has a
+  // relative error estimate below the tolerance, as with σ = τ (|λ - τ| < |λ| for all λ in
+  // the search region).
+  PetscReal GetTargetErrorScale(PetscScalar theta) const;
 
   // Set problem type.
   virtual void SetProblemType(ProblemType type) = 0;
@@ -225,6 +237,36 @@ protected:
   double first_cycle_tol, lin_tol;
   bool first_cycle_monitor, first_cycle;
 
+  // Constant for the relaxation of the linear solver tolerance (see
+  // SetLinearSolverRelaxation), the largest transformed eigenvalue estimate of the solve,
+  // whether the monitor updating the tolerance is installed, the largest linear solver
+  // tolerance of the last solve, and whether the relaxation is suspended (strict
+  // tolerance, for a repeated solve).
+  double relax_c, relax_theta_max, relax_max_used;
+  bool relax_monitor, relax_suspend;
+
+  // Krylov-Schur steps between convergence checks (see SetConvergenceCheckInterval).
+  int check_interval;
+
+  // Copy of the initial space vector, for a repeated solve.
+  Vec v_init;
+  bool has_init;
+
+  // Relative tolerance of the divergence-free projection of the shift-and-invert solve
+  // results (see CheckDivFreeTol), the ratio |λ - σ| / |σ| of the wanted Ritz values which
+  // stops the current solve to repeat it with a smaller tolerance (0 while it continues),
+  // the largest such ratio of the current solve and that of its last restart, the number
+  // of solves repeated for it, whether the current solve is the last one allowed (it is
+  // not stopped), whether the monitor checking it is installed, and the eigenvalue
+  // estimates for the next solve (see SetEigenvalueEstimates).
+  double divfree_tol, divfree_stop, divfree_ratio, divfree_ratio_last;
+  int divfree_repeats;
+  bool divfree_final, divfree_monitor;
+  std::vector<std::complex<double>> divfree_estimates;
+
+  // Keep a copy of the initial space vector, for a repeated solve.
+  void SaveInitialSpace(Vec v);
+
   void Customize() override;
 
 public:
@@ -245,17 +287,45 @@ public:
 
   void SetWhichEigenpairs(WhichType type) override;
 
+  bool SupportsTarget() const override { return true; }
+
   void SetProblemType(ProblemType type) override;
 
   void SetType(Type type) override;
 
   void SetInitialSpace(const ComplexVector &v) override;
 
+  void ResetInitialSpace() override;
+
+  void SetLinearSolverRelaxation(double c) override { relax_c = c; }
+
   void SetFirstCycleLinearSolverTol(double tol) override { first_cycle_tol = tol; }
+
+  void SetConvergenceCheckInterval(int k) override { check_interval = k; }
+
+  void SetEigenvalueEstimates(const std::vector<std::complex<double>> &lambda) override
+  {
+    divfree_estimates = lambda;
+  }
 
   // Restore the linear solver tolerance after the first Krylov cycle (called by the
   // eigensolver monitor after each restart).
   void EndFirstCycle();
+
+  // Update the linear solver tolerance from the nest current Ritz values of the transformed
+  // problem and their error estimates, of which the first nconv have converged and the
+  // first nev are wanted (called by the eigensolver monitor after each restart).
+  void UpdateLinearSolverTol(int nconv, int nev, const PetscScalar *eigr,
+                             const PetscScalar *eigi, const PetscReal *errest, int nest);
+
+  // Check the tolerance of the divergence-free projection of the solve results against the
+  // nest current Ritz values of the transformed problem, of which the first nev are wanted
+  // (called by the eigensolver monitor after each restart).
+  void CheckDivFreeTol(int nev, const PetscScalar *eigr, const PetscScalar *eigi, int nest);
+
+  // Whether the solve stops at the end of the current Krylov cycle, to be repeated with a
+  // smaller tolerance of the divergence-free projection (see CheckDivFreeTol).
+  bool StopForDivFreeTol() const { return divfree_stop > 0.0; }
 
   int Solve() override;
 
@@ -290,6 +360,8 @@ public:
   using SlepcEigenvalueSolver::opProj;
   using SlepcEigenvalueSolver::sigma;
   using SlepcEigenvalueSolver::sinvert;
+  using SlepcEPSSolverBase::divfree_stop;
+  using SlepcEPSSolverBase::divfree_tol;
 
 private:
   // Operator norms for scaling.
@@ -326,6 +398,8 @@ public:
   using SlepcEigenvalueSolver::opProj;
   using SlepcEigenvalueSolver::sigma;
   using SlepcEigenvalueSolver::sinvert;
+  using SlepcEPSSolverBase::divfree_stop;
+  using SlepcEPSSolverBase::divfree_tol;
 
   // Workspace vectors for operator applications.
   mutable ComplexVector x2, y2;

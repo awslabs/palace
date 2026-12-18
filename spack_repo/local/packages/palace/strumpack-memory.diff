@@ -1,0 +1,207 @@
+diff --git a/src/SparseSolverBase.cpp b/src/SparseSolverBase.cpp
+index 55a66b9e..391a89e7 100644
+--- a/src/SparseSolverBase.cpp
++++ b/src/SparseSolverBase.cpp
+@@ -337,6 +337,11 @@ namespace strumpack {
+     if (!is_symmetric(opts_)){
+       equil_ = matrix()->equilibration();
+       matrix()->equilibrate(equil_);
++      // The column scaling (global length for distributed matrices) is only used
++      // for COLUMN/BOTH equilibration
++      if (equil_.type == EquilibrationType::NONE ||
++          equil_.type == EquilibrationType::ROW)
++        std::vector<typename RealType<scalar_t>::value_type>().swap(equil_.C);
+     }
+     if (opts_.verbose() && is_root_)
+       std::cout << "# matrix equilibration, r_cond = "
+diff --git a/src/sparse/EliminationTreeMPIDist.cpp b/src/sparse/EliminationTreeMPIDist.cpp
+index 2d4e9d74..61929daa 100644
+--- a/src/sparse/EliminationTreeMPIDist.cpp
++++ b/src/sparse/EliminationTreeMPIDist.cpp
+@@ -39,6 +39,9 @@
+ #include "fronts/Front.hpp"
+ #include "fronts/FrontMPI.hpp"
+ 
++#include <cstdlib>
++#include <iostream>
++
+ namespace strumpack {
+ 
+   template<typename scalar_t,typename integer_t> MPI_Datatype
+diff --git a/src/sparse/ordering/MatrixReorderingMPI.cpp b/src/sparse/ordering/MatrixReorderingMPI.cpp
+index c427afd1..01fbea7d 100644
+--- a/src/sparse/ordering/MatrixReorderingMPI.cpp
++++ b/src/sparse/ordering/MatrixReorderingMPI.cpp
+@@ -57,6 +57,9 @@
+ // #include "spectral/SpectralReordering.hpp"
+ 
+ 
++#include <cstdlib>
++#include <algorithm>
++
+ namespace strumpack {
+ 
+   template<typename scalar_t,typename integer_t>
+@@ -300,7 +303,12 @@ namespace strumpack {
+           iperm_[perm_[i]] = i;
+       get_local_graphs(A);
+     } else {
+-      alloc_perm();
++      // PT-Scotch: the permutation is gathered on the root and then
++      // stored once per node, as for the sequential orderings
++      bool shared = opts.use_shared_permutation() &&
++        opts.compression() == CompressionType::NONE &&
++        opts.reordering_method() == ReorderingStrategy::PTSCOTCH;
++      if (!shared || !comm_->rank()) alloc_perm();
+       switch (opts.reordering_method()) {
+       case ReorderingStrategy::GEOMETRIC: {
+         if (nx*ny*nz*components != A.size()) {
+@@ -339,7 +347,7 @@ namespace strumpack {
+         // No MPI_THREAD_MULTIPLE needed: Scotch only uses threads with MPI
+         // when the MPI library provides it.
+         tree_ = ptscotch_nested_dissection
+-          (A, comm_->comm(), true, perm_, opts);
++          (A, comm_->comm(), true, perm_, opts, shared);
+ #else
+         std::cerr << "ERROR: STRUMPACK was not configured with Scotch support"
+                   << std::endl;
+@@ -354,6 +362,12 @@ namespace strumpack {
+       default: assert(true);
+       }
+       tree_.check();
++      if (shared && !share_perm()) {
++        // no shared memory window: a copy of the permutation per process
++        if (comm_->rank()) alloc_perm();
++        comm_->broadcast(perm_);
++        for (integer_t i=0; i<n_; i++) iperm_[perm_[i]] = i;
++      }
+       // ParMETIS and PT-Scotch: the local trees are built from the
+       // subgraphs assigned by get_local_graphs, which may spread them
+       const bool local_trees =
+@@ -523,13 +537,30 @@ namespace strumpack {
+     // position k of the subgraph of process p moves to post_p[k-lo_p]. The
+     // local orderings are gathered in chunks, which bounds the receive buffer
+     // instead of holding another permutation of size n.
+-    for (integer_t i=0; i<n; i++) iperm_[perm_[i]] = i;
++    // With node-shared storage (share_perm) only the node leaders write
++    // it, and its inverse is already consistent.
++    const bool shared = shm_perm_ != nullptr;
++    int lrank = 0;
++    if (shared) MPI_Comm_rank(shm_comm_, &lrank);
++    const bool writer = !shared || lrank == 0;
++    integer_t* gperm = shared ? shm_perm_ : perm_.data();
++    integer_t* giperm = shared ? shm_iperm_ : iperm_.data();
++    if (!shared)
++      for (integer_t i=0; i<n; i++) giperm[gperm[i]] = i;
+     std::vector<int> rcnts(P), displs(P);
+     std::size_t maxcnt = 0;
+     for (int p=0; p<P; p++)
+       maxcnt = std::max(maxcnt, std::size_t(sub_graph_ranges[p].second -
+                                             sub_graph_ranges[p].first));
+-    const std::size_t chunk = std::max(maxcnt, std::size_t(1) << 23);
++    const std::size_t chunk =
++      std::max(maxcnt, std::size_t(1) << (shared ? 21 : 23));
++    if (shared) {
++      // the other processes of the node may still read it (get_local_graphs),
++      // and the gathers below need not wait for those that send nothing
++      MPI_Win_sync(shm_win_);
++      MPI_Barrier(shm_comm_);
++      MPI_Win_sync(shm_win_);
++    }
+     std::vector<integer_t> buf;
+     for (int p0=0; p0<P; ) {
+       int p1 = p0;
+@@ -549,14 +580,44 @@ namespace strumpack {
+       MPI_Allgatherv
+         (post.data(), rcnts[rank], mpi_type<integer_t>(), buf.data(),
+          rcnts.data(), displs.data(), mpi_type<integer_t>(), comm_->comm());
+-      for (int p=p0; p<p1; p++) {
+-        auto plo = sub_graph_ranges[p].first;
+-        for (int t=0; t<rcnts[p]; t++)
+-          perm_[iperm_[plo+t]] = buf[displs[p]+t];
+-      }
++      if (writer)
++        for (int p=p0; p<p1; p++) {
++          auto plo = sub_graph_ranges[p].first;
++          for (int t=0; t<rcnts[p]; t++)
++            gperm[giperm[plo+t]] = buf[displs[p]+t];
++        }
+       p0 = p1;
+     }
+-    for (integer_t i=0; i<n; i++) iperm_[perm_[i]] = i;
++    std::vector<integer_t>().swap(buf);
++    if (writer)
++      for (integer_t i=0; i<n; i++) giperm[gperm[i]] = i;
++    if (shared) {
++      MPI_Win_sync(shm_win_);
++      MPI_Barrier(shm_comm_);
++      MPI_Win_sync(shm_win_);
++      const char* ve = std::getenv("STRUMPACK_MEMORY_VERIFY");
++      if (ve && std::atoi(ve)) {
++        // the node copies must be the same permutation everywhere
++        long long bad = 0;
++        unsigned long long cs[2] = {~0ULL, 0ULL};
++        if (writer) {
++          unsigned long long h = 0;
++          for (integer_t i=0; i<n; i++) {
++            if (gperm[i] < 0 || gperm[i] >= n || giperm[gperm[i]] != i) bad++;
++            h = h * 1000003ULL + (unsigned long long)gperm[i];
++          }
++          cs[0] = cs[1] = h;
++        }
++        bad = comm_->all_reduce(bad, MPI_SUM);
++        unsigned long long mn, mx;
++        MPI_Allreduce(&cs[0], &mn, 1, MPI_UNSIGNED_LONG_LONG, MPI_MIN, comm_->comm());
++        MPI_Allreduce(&cs[1], &mx, 1, MPI_UNSIGNED_LONG_LONG, MPI_MAX, comm_->comm());
++        if (comm_->is_root())
++          std::cout << "# node-shared PT-Scotch permutation: " << bad
++                    << " bad inverse entries, node copies "
++                    << (mn == mx ? "identical" : "DIFFER") << std::endl;
++      }
++    }
+   }
+ 
+   template<typename scalar_t,typename integer_t> void
+diff --git a/src/sparse/ordering/PTScotchReordering.hpp b/src/sparse/ordering/PTScotchReordering.hpp
+index 21b48319..49153c5b 100644
+--- a/src/sparse/ordering/PTScotchReordering.hpp
++++ b/src/sparse/ordering/PTScotchReordering.hpp
+@@ -172,7 +172,8 @@ namespace strumpack {
+   ptscotch_nested_dissection(const CSRMatrixMPI<scalar_t,integer_t>& A,
+                              MPI_Comm comm, bool build_tree,
+                              std::vector<integer_t>& perm,
+-                             const SPOptions<scalar_t>& opts) {
++                             const SPOptions<scalar_t>& opts,
++                             bool root_only=false) {
+     // Same random sequence for every ordering, independent of earlier calls
+     // to Scotch in the application.
+     SCOTCH_randomReset();
+@@ -285,17 +286,23 @@ namespace strumpack {
+     std::vector<SCOTCH_Num>().swap(gptr);
+     std::vector<SCOTCH_Num>().swap(gind);
+     {
+-      // every process gets the whole permutation
++      // every process gets the whole permutation (or only rank 0, root_only)
+       std::vector<int> rcnts(P), displs(P);
+       for (int p=0; p<P; p++) {
+         int g0 = (p / k) * k, g1 = std::min(P, g0 + k);
+         rcnts[p] = (p == g0) ? int(A.dist(g1) - A.dist(g0)) : 0;
+         displs[p] = int(A.dist(g0));
+       }
+-      MPI_Allgatherv
+-        (local_order.data(), rcnts[rank], mpi_type<integer_t>(),
+-         perm.data(), rcnts.data(), displs.data(), mpi_type<integer_t>(),
+-         comm);
++      if (root_only)
++        MPI_Gatherv
++          (local_order.data(), rcnts[rank], mpi_type<integer_t>(),
++           perm.data(), rcnts.data(), displs.data(), mpi_type<integer_t>(),
++           0, comm);
++      else
++        MPI_Allgatherv
++          (local_order.data(), rcnts[rank], mpi_type<integer_t>(),
++           perm.data(), rcnts.data(), displs.data(), mpi_type<integer_t>(),
++           comm);
+     }
+     if (k > 1) {
+       if (build_tree) {

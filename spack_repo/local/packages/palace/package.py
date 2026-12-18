@@ -192,6 +192,7 @@ class Palace(CMakePackage, CudaPackage, ROCmPackage):
         depends_on("strumpack+parmetis", when="@:0.19")
         depends_on("strumpack+parmetis", when="+parmetis")
         depends_on("strumpack~parmetis", when="~parmetis")
+        depends_on("strumpack+scotch", when="@0.20:")
         depends_on("strumpack+shared", when="+shared")
         depends_on("strumpack~shared", when="~shared")
         depends_on("strumpack+openmp", when="+openmp")
@@ -220,8 +221,10 @@ class Palace(CMakePackage, CudaPackage, ROCmPackage):
     # https://github.com/pghysels/STRUMPACK/pull/178 for the selective inversion, which keep
     # the triangular factors of the fronts stored compressed, decide the inversion of the
     # two triangular factors of a front separately, and do not invert a factor U that a
-    # lower bound of its condition number rejects. Kept off the `with` blocks so the Palace
-    # variants are not folded into the patch condition.
+    # lower bound of its condition number rejects, and the local patches of the superbuild
+    # after them (streaming solve kernels, PT-Scotch ordering, its node-shared permutation,
+    # solve-phase balance). Kept off the `with` blocks so the Palace variants are not folded
+    # into the patch condition.
     depends_on(
         "strumpack@8.1.0",
         when="@0.20:+strumpack",
@@ -307,7 +310,23 @@ class Palace(CMakePackage, CudaPackage, ROCmPackage):
                 sha256="1e521490c2875e6c64752da5705cc8452c2ec37456b1ee5e37f853b9dfa4a21c",
                 when="@8.1.0",
             ),
+            patch("strumpack-solve-kernels.diff", when="@8.1.0"),
+            patch("strumpack-ptscotch-ordering.diff", when="@8.1.0+scotch"),
+            patch("strumpack-memory.diff", when="@8.1.0+scotch"),
+            patch(
+                "strumpack-solve-balance.diff",
+                when="@8.1.0",
+            ),
         ],
+    )
+
+    # SLEPc with extern/patch/slepc/patch_krylovschur_check_interval.diff: convergence checks
+    # within Krylov-Schur cycles (EPSKrylovSchurSetCheckInterval). Kept off the `with` blocks
+    # so the Palace variants are not folded into the patch condition.
+    depends_on(
+        "slepc@3.26.1",
+        when="@0.20:+slepc",
+        patches=[patch("slepc-krylovschur-check-interval.diff", when="@3.26.1")],
     )
 
     # The SuperLU_DIST version of the superbuild, with the copies in
@@ -443,6 +462,11 @@ class Palace(CMakePackage, CudaPackage, ROCmPackage):
         ],
     )
 
+    # The hypre patches above are made against hypre 3.2.0 (the version of the superbuild)
+    # and 3.2.1, and the AMS agglomeration prototype is not upstream: palace@develop requires
+    # these versions, so that a later hypre does not build without them.
+    depends_on("hypre@3.2.0:3.2.1", when="@develop")
+
     conflicts("~arpack~slepc", msg="At least one eigenvalue solver is required")
 
     with when("+slepc"):
@@ -477,6 +501,13 @@ class Palace(CMakePackage, CudaPackage, ROCmPackage):
     depends_on("metis+petsc_patches+gkrand")
     depends_on("parmetis+petsc_patches", when="@:0.19")
     depends_on("parmetis+petsc_patches", when="+parmetis")
+
+    with when("@0.20:"):
+        depends_on("scotch@7.0.7:+mpi~metis build_system=cmake")
+        depends_on("scotch+shared", when="+shared")
+        depends_on("scotch~shared", when="~shared")
+        depends_on("scotch+int64", when="+int64")
+        depends_on("scotch~int64", when="~int64")
 
     conflicts("^hypre+int64", msg="Palace uses HYPRE's mixedint option for 64 bit integers")
     depends_on("hypre@:2", when="@:0.15.0")
@@ -793,8 +824,26 @@ class Palace(CMakePackage, CudaPackage, ROCmPackage):
                 sha256="45e0b4c05d5dee5b6246c207073249dfcd7e8b40a31c9abc843cccbef05ca1e3",
                 when="@4.10:",
             ),
+            # As extern/patch/mfem/patch_mesh_tables.diff: hash-indexed DSTable and STable3D
+            # for the edge and face tables of large meshes
+            patch("mfem-mesh-tables.diff", when="@4.10.0"),
+            # As extern/patch/mfem/mfem_ncmesh_ghost_entities.diff: ghost indices only for the
+            # edges and faces of the ghost elements of nonconforming meshes
+            patch("mfem-ncmesh-ghost-entities.diff", when="@4.10.0"),
+            # As extern/patch/mfem/pfespace_ghost_rows.diff: rows of the parallel conforming
+            # interpolation only for the referenced ghost DOFs of nonconforming meshes
+            patch("mfem-pfespace-ghost-rows.diff", when="@4.10.0"),
+            # As extern/patch/mfem/pfespace_nc_face_orientation.diff: rows of the conforming
+            # interpolation received for the DOFs of a shared face of a nonconforming mesh
+            # use the inverse of the relative face orientation
+            patch("mfem-nc-face-orientation.diff", when="@4.10.0"),
         ],
     )
+
+    # The MFEM patches of the superbuild which are not upstream are made against MFEM
+    # 4.10.0, the version of the superbuild: palace@develop requires it, so that a later
+    # MFEM does not build without them.
+    depends_on("mfem@4.10.0", when="@develop")
 
     with when("@0.16:"):
         depends_on("mfem+shared", when="+shared")
@@ -847,6 +896,24 @@ class Palace(CMakePackage, CudaPackage, ROCmPackage):
         depends_on("libceed~openmp", when="~openmp")
         depends_on("libceed+shared", when="+shared")
         depends_on("libceed~shared", when="~shared")
+
+    # The libCEED version of the superbuild (added by the local libceed package), with its
+    # patches for the CPU backends: element blocks of 32 for operators with at least 512
+    # elements in the blocked backends, LIBXSMM kernels kept by each tensor contraction, one
+    # contraction for all quadrature components of single-component non-tensor bases, and
+    # curl-oriented restrictions without the terms of their transforms that are zero on
+    # every element (as extern/patch/libceed/*.diff). Kept off the `with` blocks so the
+    # Palace variants are not folded into the patch conditions.
+    depends_on(
+        "libceed@1.0.1",
+        when="@develop",
+        patches=[
+            patch("libceed-cpu-block-size.diff", when="@1.0.1"),
+            patch("libceed-xsmm-kernel-cache.diff", when="@1.0.1"),
+            patch("libceed-nontensor-contraction.diff", when="@1.0.1"),
+            patch("libceed-curl-oriented-restriction.diff", when="@1.0.1"),
+        ],
+    )
 
     with when("+sundials @0.14:"):
         depends_on("sundials+mpi+lapack~examples~examples-install")
@@ -1003,6 +1070,8 @@ class Palace(CMakePackage, CudaPackage, ROCmPackage):
             if self.spec.satisfies("+superlu-dist"):
                 args.append(self.define("SUPERLU_DIST_DIR", self.spec["superlu-dist"].prefix))
             args.append(self.define("METIS_DIR", self.spec["metis"].prefix))
+            if self.spec.satisfies("@0.20:"):
+                args.append(self.define("SCOTCH_DIR", self.spec["scotch"].prefix))
             if self.spec.satisfies("@:0.19") or self.spec.satisfies("+parmetis"):
                 args.append(self.define("PARMETIS_DIR", self.spec["parmetis"].prefix))
             args.append(self.define("HYPRE_DIR", self.spec["hypre"].prefix))

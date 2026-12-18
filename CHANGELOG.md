@@ -107,6 +107,52 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     ones, which only pre-smooth, at twice the smoothing order of each level.
     `config["Solver"]["Linear"]["MGCycleType"]` (`"Symmetric"`, `"OneSided"` or `"Auto"`)
     sets them. SchemaVer 6-9-0 [PR 1233](https://github.com/awslabs/palace/pull/1233).
+  - Added `config["Model"]["LocalReorder"]`, on by default: once the mesh is partitioned,
+    the elements of each process are numbered along a Hilbert curve through their
+    centroids, for the cache efficiency of the operators. Results change by round-off.
+    SchemaVer 7-0-0.
+  - The flux-recovery error estimator runs only with adaptive mesh refinement, and not
+    after the last refinement allowed by `config["Model"]["Refinement"]["MaxIts"]`.
+    `config["Solver"]["Linear"]["AlwaysComputeErrorEstimation"]` computes it after every
+    solve. `config["Solver"]["Linear"]["EstimatorTol"]` defaults to the smaller of `1e-4`
+    and 0.01 times `config["Model"]["Refinement"]["Tol"]`, but not less than `1e-10`.
+    SchemaVer 7-0-0.
+  - GMRES and FGMRES stop when the residual norm stagnates, as set by
+    `config["Solver"]["Linear"]["StagnationIts"]` and `["StagnationTol"]`. SchemaVer 7-0-0.
+  - Added options of the geometric multigrid preconditioner:
+    `config["Solver"]["Linear"]["MGSmoothSinglePrecision"]` (on by default, single-precision
+    element matrices in the Chebyshev smoothers on CPUs), `["MGAuxiliaryResidual"]` (lagged
+    residuals between the smoothers of the distributive relaxation smoother),
+    `["MGAuxiliarySmoothOrder"]`, and `["MGSliverAngle"]` and `["MGSliverLayers"]` (exact
+    solves on the patches of degenerate tetrahedra, which the mesh information reports).
+    Without `["MGSmoothOrder"]`, eigenmode simulations of order 2 choose the Chebyshev order
+    of each level at setup, and without `["ComplexCoarseSolve"]`, eigenmode simulations
+    with a STRUMPACK coarse solver choose the complex-valued coarse matrix at setup when it
+    saves iterations. SchemaVer 7-0-0.
+  - Added options of eigenmode simulations:
+    `config["Solver"]["Eigenmode"]["AdaptiveShift"]` (on by default: with adaptive mesh
+    refinement, the shift of each adaptation iteration moves into the band of the
+    eigenvalues of the previous one), `["LinearSolverRelaxation"]` and
+    `["LinearSolverDeflation"]` (relaxed and deflated shift-and-invert linear solves), and
+    `["IntermediateTol"]` and `["IntermediateLinearSolverTol"]` (tolerances of the
+    adaptation iterations before the last one). With SLEPc, `N` ≥ 6 and `["MinQ"]` above
+    0.5, `["MaxSize"]` defaults to `max(3 × N, N + 28)`. SchemaVer 7-0-0.
+  - Added options of frequency sweeps: `config["Solver"]["Driven"]["CoarseReuseTol"]`
+    (reuse of the coarse-level factorization at nearby frequencies, by default for uniform
+    sweeps), `["AdaptivePoleExclusion"]`, `["AdaptiveIndicatorSamples"]` and
+    `["AdaptiveIndicatorMaxQ"]`. SchemaVer 7-0-0.
+  - With STRUMPACK built with PT-Scotch, the default
+    `config["Solver"]["Linear"]["ColumnOrdering"]` orders coarse problems of at least 50000
+    rows in parallel. SchemaVer 7-0-0.
+  - The global phase of the eigenvectors of eigenmode simulations is fixed by the
+    projection of the electric field on a smooth reference field, which does not depend on
+    the numbering of the mesh or on the number of processes. This can change the phases of
+    port voltages and currents and the signs of `κ_ext` and of signed energy participation
+    ratios.
+  - The performance report in `palace.json` (`SchemaVersion` 2) describes each adaptation
+    iteration alone, with a `Cumulative` block for the totals, names its times by timer and
+    reports their average, minimum and maximum over the processes. The timer rows
+    `Coarse Setup` and `Adapted Mesh Output` are new.
 
 #### Performance Improvements
 
@@ -137,6 +183,31 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     parts in place, so each row sorts half as many entries. For a matrix with 749k unknowns
     on one process, this step takes 1.6 s instead of 3.6 s.
     [PR 1334](https://github.com/awslabs/palace/pull/1334).
+  - Faster serial mesh preprocessing on the processes which hold the serial mesh: a
+    memory-mapped reader for Gmsh 2.2 meshes, hash-indexed MFEM mesh tables (MFEM patch),
+    and one thread per process of the node for the interior boundary cracking, the
+    refinement marking and the mesh distribution. The preprocessed mesh is unchanged.
+  - Nonconforming adaptive mesh refinement does not build the whole serial mesh on every
+    process, and with glibc, the memory freed after the mesh distribution and before each
+    adaptive solve is returned to the system. Adapted nonconforming meshes are rebalanced
+    with a PT-Scotch partition of the element graph, and with the partition aligned with
+    the refinement tree roots when it fails or leaves a process without elements.
+  - Faster operators on CPUs: libCEED operators of complex operators share their real and
+    imaginary leaves, small operators on simplices are element-assembled, H(curl) and
+    H(div) operators on affine simplices use exact reduced quadrature, quadrature data is
+    stored once per affine element, prolongations and restrictions copy their identity
+    rows, and libCEED patches add blocked CPU kernels.
+  - Faster multigrid smoothing: exact diagonals of partially assembled operators on
+    nonconforming meshes, and diagonals and single-precision element matrices of frequency
+    sweeps combined from per-term pieces.
+  - Faster eigenmode solves: the divergence-free projection of each shift-and-invert result
+    is solved to a relative tolerance, the Krylov-Schur solver tests convergence within
+    each cycle (SLEPc patch), and the eigenvalue solver is released before postprocessing.
+  - Faster error estimation: an entity-block Jacobi preconditioner for the flux recovery,
+    started from the closest combination of the previous recovered fluxes.
+  - Added STRUMPACK patches for a lower memory per process of the distributed solver and a
+    better balanced solve phase, and an MFEM patch which stores parallel interpolation rows
+    only for referenced ghost degrees of freedom.
 
 #### Bug Fixes
 
@@ -285,6 +356,14 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     the quasi-Newton refinement which failed in Debug builds. A quasi-Newton attempt now
     ends when its residual is not finite.
     [PR 1375](https://github.com/awslabs/palace/pull/1375).
+  - Fixed wrong results on nonconforming meshes of high order when a face shared by two
+    processes has a rotated relative orientation (MFEM patch).
+  - Fixed spurious eigenpairs of eigenmode simulations with a target far below the
+    eigenfrequencies: the divergence-free projections are tightened with the ratio of the
+    eigenvalues to the target.
+  - Left-preconditioned GMRES checks the true residual at convergence, and recovers or
+    aborts on a false convergence; adaptive frequency sweeps solve such samples again from
+    zero.
 
 #### Documentation
 
