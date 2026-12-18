@@ -1065,6 +1065,13 @@ EigenSolver::Solve(const std::vector<std::unique_ptr<Mesh>> &mesh) const
       }
     }
   }
+  // The linear solver, its operator and its preconditioner are no longer needed: the
+  // eigenvalue solvers compute the eigenvectors in Solve (see RescaleEigenvectors). Release
+  // them, so that the sensitivities and the postprocessing do not add to their memory.
+  ksp.reset();
+  P.reset();
+  A.reset();
+
   // The sensitivities at the frequencies of the modes, as reported: their imaginary parts
   // are those of the energy balance, which keeps the quality factor of a weakly damped mode
   // accurate.
@@ -1142,9 +1149,6 @@ EigenSolver::Solve(const std::vector<std::unique_ptr<Mesh>> &mesh) const
   {
     eigen.reset();
     KM.reset();
-    ksp.reset();
-    P.reset();
-    A.reset();
     divfree.reset();
     Kp.reset();
     Cp.reset();
