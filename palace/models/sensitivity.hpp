@@ -73,9 +73,10 @@ mfem::DenseMatrix GramMatrix(const mfem::Operator &op, const std::vector<Vector>
 // A dense matrix as a JSON array of its rows, times a scale.
 nlohmann::json ToJson(const mfem::DenseMatrix &A, double scale);
 
-// The name of the derivatives with respect to a relative change of a property of material
-// m (0-based).
+// The names of the derivatives with respect to a relative change of a property of material
+// m (0-based) or of an element (R, L or C) of lumped port idx.
 std::string MaterialDerivativeName(int m, const std::string &property);
+std::string LumpedPortDerivativeName(int idx, const std::string &element);
 
 // Write the sensitivities to sensitivity.json in the given directory, from the root.
 // Collective.

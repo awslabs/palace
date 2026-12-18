@@ -861,6 +861,106 @@ TEST_CASE("Magnetostatic material derivatives", "[sensitivity][Serial][Parallel]
   }
 }
 
+TEST_CASE_METHOD(palace::test::SharedTempDir, "Eigenmode sensitivities of a lossy cavity",
+                 "[sensitivity][Serial][Parallel]")
+{
+  // f and Q of a cavity with two dielectrics of different loss tangents and a lumped port
+  // given by R, L and C, against finite differences of Palace on morphed meshes. The
+  // velocity stretches the port and moves the interface of the dielectrics, which changes Q
+  // through the irrotational part of the eigenvectors.
+  auto smesh =
+      mfem::Mesh::MakeCartesian3D(4, 3, 4, mfem::Element::HEXAHEDRON, 1.0, 0.8, 0.6);
+  for (int e = 0; e < smesh.GetNE(); e++)
+  {
+    mfem::Vector center;
+    smesh.GetElementCenter(e, center);
+    smesh.SetAttribute(e, (center(2) < 0.3) ? 1 : 2);
+  }
+  smesh.SetAttributes();
+  smesh.EnsureNodes();
+  // The port is the face x = 1 along y, which stays planar.
+  const auto v = NodalVelocity(
+      smesh,
+      [](const std::array<double, 3> &x) -> std::array<double, 3>
+      {
+        return {0.3 * x[0] * (1.0 - x[0]) * std::sin(2.0 * x[1] + x[2]),
+                0.2 * x[1] * (1.0 + x[2]),
+                0.15 * x[2] * (1.0 - x[2] / 0.6) * std::cos(x[0] + x[1]) + 0.1 * x[2]};
+      });
+  WriteVelocityTable(smesh, "p", v, temp_dir / "velocities.csv");
+
+  int count = 0;
+  auto Config = [&](double t, bool sensitivity)
+  {
+    const auto path = temp_dir / fmt::format("cavity-{:d}.mesh", count);
+    WriteMesh(smesh, v, t, path);
+    nlohmann::json config = {
+        {"Problem",
+         {{"Type", "Eigenmode"},
+          {"Output", (temp_dir / fmt::format("out-{:d}", count++)).string()}}},
+        {"Model", {{"Mesh", path.string()}, {"L0", 1.0e-2}, {"Lc", 1.0}}},
+        {"Domains",
+         {{"Materials",
+           {{{"Attributes", {1}}, {"Permittivity", 2.0}, {"LossTan", 0.01}},
+            {{"Attributes", {2}}, {"Permittivity", 4.0}, {"LossTan", 0.002}}}}}},
+        {"Boundaries",
+         {{"PEC", {{"Attributes", {1, 2, 4, 5, 6}}}},
+          {"LumpedPort",
+           {{{"Index", 1},
+             {"R", 2000.0},
+             {"L", 1.0e-9},
+             {"C", 1.0e-13},
+             {"Attributes", {3}},
+             {"Direction", "+Y"}}}}}},
+        {"Solver",
+         {{"Order", 2},
+          {"Eigenmode", {{"N", 2}, {"Target", 10.0}, {"Tol", 1.0e-11}}},
+          {"Linear", {{"Tol", 1.0e-12}, {"MaxIts", 1000}}}}}};
+    if (sensitivity)
+    {
+      config["Sensitivity"] = {{"Velocities", (temp_dir / "velocities.csv").string()}};
+    }
+    return config;
+  };
+  const auto output = RunPalace(Config(0.0, true));
+  const std::array<const char *, 2> quantities = {"Frequency", "QualityFactor"},
+                                    columns = {"Re{f} (GHz)", "Q"};
+  const auto sensitivities = ReadSensitivities(output);
+
+  // The derivatives of f and Q of each mode, by Richardson extrapolation of central
+  // differences.
+  auto CentralDifference = [&](double h)
+  {
+    const auto output_p = RunPalace(Config(h, false)),
+               output_m = RunPalace(Config(-h, false));
+    std::array<std::vector<double>, 2> d;
+    for (int k = 0; k < 2; k++)
+    {
+      const auto Jp = ReadColumn(output_p / "eig.csv", columns[k]),
+                 Jm = ReadColumn(output_m / "eig.csv", columns[k]);
+      for (int m = 0; m < 2; m++)
+      {
+        d[k].push_back((Jp[m] - Jm[m]) / (2.0 * h));
+      }
+    }
+    return d;
+  };
+  const double h = 1.0e-3;
+  const auto d1 = CentralDifference(h), d2 = CentralDifference(0.5 * h);
+  for (int k = 0; k < 2; k++)
+  {
+    const auto J = ReadColumn(output / "eig.csv", columns[k]);
+    for (int m = 0; m < 2; m++)
+    {
+      const double fd = (4.0 * d2[k][m] - d1[k][m]) / 3.0;
+      const double d = sensitivities.at(quantities[k]).at("Derivatives").at("p")[m];
+      INFO(quantities[k] << " of mode " << m + 1 << ": " << J[m] << ", derivative " << d
+                         << ", finite difference " << fd);
+      CHECK(std::abs(d - fd) <= 1.0e-6 * std::abs(J[m]));
+    }
+  }
+}
+
 TEST_CASE_METHOD(palace::test::SharedTempDir,
                  "Magnetostatic sensitivities at fixed currents",
                  "[sensitivity][Serial][Parallel]")
