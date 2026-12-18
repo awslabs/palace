@@ -51,7 +51,7 @@ public:
 //
 // Integrators of the derivative of a form with respect to the positions of the mesh nodes,
 // one for each integrator of the form (see fem/integrator.hpp). The form must be on a
-// scalar H1 space of a mesh with continuous nodes.
+// scalar H1 or H(curl) space of a mesh with continuous nodes.
 //
 class ShapeDerivativeForm
 {
