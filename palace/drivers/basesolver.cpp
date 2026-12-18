@@ -23,6 +23,7 @@
 #include "utils/geodata.hpp"
 #include "utils/iodata.hpp"
 #include "utils/memoryreporting.hpp"
+#include "utils/nodalfields.hpp"
 #include "utils/outputdir.hpp"
 #include "utils/timer.hpp"
 
@@ -237,6 +238,11 @@ BaseSolver::BaseSolver(const IoData &iodata, bool root, int size, int num_thread
                        const char *git_tag)
   : iodata(iodata), post_dir(iodata.problem.output), root(root)
 {
+  if (!iodata.sensitivity.velocities.empty())
+  {
+    design_velocities = std::make_unique<mesh::NodalFields>();
+  }
+
   // Initialize simulation metadata for this simulation.
   if (root)
   {
@@ -256,6 +262,8 @@ BaseSolver::BaseSolver(const IoData &iodata, bool root, int size, int num_thread
     WriteMetadata(post_dir, meta);
   }
 }
+
+BaseSolver::~BaseSolver() = default;
 
 void BaseSolver::Preprocess(IoData &iodata, std::unique_ptr<mfem::Mesh> &smesh,
                             MPI_Comm comm) const
