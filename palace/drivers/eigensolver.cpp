@@ -907,16 +907,22 @@ EigenSolver::Solve(const std::vector<std::unique_ptr<Mesh>> &mesh) const
   Mpi::Print("\nComputing solution error estimates and performing postprocessing\n");
   const int num_requested = iodata.solver.eigenmode.n;
   const int num_report = num_conv;
-  MFEM_VERIFY(num_report > 0, "Eigenmode solve only found 0 converged modes when "
-                                  << num_requested << " were requested!");
   if (num_report < num_requested)
   {
+    nlohmann::json failure = {{"Check", "EigenmodeCount"},
+                              {"Converged", num_report},
+                              {"Requested", num_requested},
+                              {"RelativeTolerance", iodata.solver.eigenmode.tol}};
+    if (num_report == 0)
+    {
+      SaveAbortedSolve(failure);
+      Mpi::Barrier(space_op.GetComm());
+      MFEM_ABORT("Eigenmode solve only found 0 converged modes when "
+                 << num_requested << " were requested!");
+    }
     if (root)
     {
-      convergence_failures.push_back({{"Check", "EigenmodeCount"},
-                                      {"Converged", num_report},
-                                      {"Requested", num_requested},
-                                      {"RelativeTolerance", iodata.solver.eigenmode.tol}});
+      convergence_failures.push_back(std::move(failure));
     }
     // Postprocess the converged modes rather than abort, for example when clusters of modes
     // (such as the modes of a PML) keep the eigenvalue solver from converging all of the

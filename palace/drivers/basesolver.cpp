@@ -515,6 +515,25 @@ void BaseSolver::SolveEstimateMarkRefine(std::vector<std::unique_ptr<Mesh>> &mes
                   : ""));
 }
 
+json BaseSolver::LinearFailure(const char *check, json output,
+                               const std::array<double, 4> &norms)
+{
+  const auto &[res, ref, rel, abs] = norms;
+  return {{"Check", check},           {"Output", std::move(output)},
+          {"ResidualNorm", res},      {"ReferenceNorm", ref},
+          {"RelativeTolerance", rel}, {"AbsoluteTolerance", abs}};
+}
+
+void BaseSolver::SaveAbortedSolve(const json &failure) const
+{
+  if (root)
+  {
+    auto meta = LoadMetadata(post_dir);
+    meta["AbortedSolve"] = failure;
+    WriteMetadata(post_dir, meta);
+  }
+}
+
 void BaseSolver::SaveMetadata(const FiniteElementSpaceHierarchy &fespaces) const
 {
   const auto &fespace = fespaces.GetFinestFESpace();

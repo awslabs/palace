@@ -395,6 +395,21 @@ the check and the output it affects:
   the adaptive tolerance. The last estimate alone does not determine convergence.
   A `ReducedModelSample` record identifies a sampled frequency the reduced model still
   fails to reproduce after refinement and gives its final relative error.
+- A `WavePortLinearSolve` record identifies the port, mode and frequency in the driven
+  sweep. It gives the number of failed inner solves and the norms and tolerances from
+  the last failure. The relative tolerance comes from the port's active `KSPTol`.
+- A `TransientLinearSolve` record identifies the output time step, time in ns and
+  linear system (mass or implicit) for GeneralizedAlpha and RungeKutta. Multiple failed
+  stages of the same system at one time step share a count and the last failed stage's
+  stopping test.
+
+If an eigenmode run returns zero modes, Palace saves its `EigenmodeCount` in
+`AbortedSolve`. If a driven wave port returns fewer modes than requested, Palace writes a
+`WavePortEigenmodeCount` record to `AbortedSolve` before stopping. It includes the
+number of converged modes and the port's active `EigenTol`. For a terminal ARKODE
+or CVODE integration failure with SUNDIALS 7, `AbortedSolve` gives the requested
+output time, integrator return code and message, and the configured time-integration
+`RelTol` and `AbsTol`. A recovered internal step leaves no failure record.
 
 Coverage currently includes the checks listed above. Internal certification attempts in the
 adaptive sweep can stop early by design and do not produce their own failure records.

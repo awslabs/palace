@@ -97,8 +97,49 @@ bool DrivenSolver::AddMarkedElements(Mesh &mesh, mfem::Array<int> &marked_elemen
   return plane_wave_op.AddLayerToMarkedElements(mesh, marked_elements);
 }
 
+void DrivenSolver::ReportWavePortFailures(SpaceOperator &space_op, bool output_sweep) const
+{
+  space_op.GetWavePortOp().SetFailureReporter(
+      [this, output_sweep](int port, double omega, const WavePortData::SolveFailure &f)
+      {
+        if (!root)
+        {
+          return;
+        }
+        nlohmann::json output = {
+            {"WavePort", port},
+            {"Mode", f.requested_mode},
+            {"FrequencyGHz",
+             iodata.units.Dimensionalize<Units::ValueType::FREQUENCY>(omega) /
+                 (2 * std::numbers::pi)}};
+        nlohmann::json linear;
+        if (f.failed_linear_solves)
+        {
+          linear = LinearFailure("WavePortLinearSolve", output, f.last_linear_failure);
+          linear["FailedSolves"] = f.failed_linear_solves;
+        }
+        if (f.converged_modes < f.requested_mode)
+        {
+          nlohmann::json failure = {{"Check", "WavePortEigenmodeCount"},
+                                    {"Output", output},
+                                    {"Converged", f.converged_modes},
+                                    {"EigenTolerance", f.eigen_tol}};
+          if (!linear.is_null())
+          {
+            failure["InnerLinearFailure"] = std::move(linear);
+          }
+          SaveAbortedSolve(failure);
+        }
+        else if (output_sweep && !linear.is_null())
+        {
+          convergence_failures.push_back(std::move(linear));
+        }
+      });
+}
+
 ErrorIndicator DrivenSolver::SweepUniform(SpaceOperator &space_op) const
 {
+  ReportWavePortFailures(space_op, true);
   const auto &port_excitations = space_op.GetPortExcitations();
   const auto &omega_sample = iodata.solver.driven.sample_f;
 
@@ -339,6 +380,7 @@ ErrorIndicator DrivenSolver::SweepUniform(SpaceOperator &space_op) const
 
 ErrorIndicator DrivenSolver::SweepAdaptive(SpaceOperator &space_op) const
 {
+  ReportWavePortFailures(space_op, false);
   const auto &port_excitations = space_op.GetPortExcitations();
   const auto &omega_sample = iodata.solver.driven.sample_f;
   // Initialize postprocessing for measurement and printers.
@@ -709,6 +751,7 @@ ErrorIndicator DrivenSolver::SweepAdaptive(SpaceOperator &space_op) const
   // for the online output sweep; failed residual checks transparently fall back to the
   // exact port eigensolver and enrich the basis.
   space_op.GetWavePortOp().EnableReducedModel(iodata.solver.driven.adaptive_tol);
+  ReportWavePortFailures(space_op, true);
   prom_op.PrepareOnlinePhase();
   post_op.ConfigureReducedPostprocessing(prom_op, iodata.solver.driven.adaptive_tol);
 

@@ -1193,7 +1193,35 @@ void WavePortData::Initialize(double omega)
   {
     BlockTimer bt(Timer::WAVE_PORT_SOLVE);
     const bool has_solver = (port_comm != MPI_COMM_NULL);
+    const auto *ksp = mode_solver->GetLinearSolver();
+    const int before = ksp ? ksp->NumReportableFailures() : 0;
     auto result = mode_solver->Solve(omega, sigma);
+    if (report_failure)
+    {
+      const auto comm = port_mesh->GetComm();
+      int counts[] = {result.num_converged,
+                      ksp ? ksp->NumReportableFailures() - before : 0};
+      Mpi::Broadcast(2, counts, port_root, comm);
+      if (counts[0] < mode_idx || counts[1] > 0)
+      {
+        SolveFailure failure{
+            counts[0], mode_idx, counts[1], mode_solver->GetEigenTolerance(), {}};
+        if (counts[1] > 0)
+        {
+          if (has_solver)
+          {
+            failure.last_linear_failure = ksp->GetLastFailure();
+          }
+          Mpi::Broadcast(4, failure.last_linear_failure.data(), port_root, comm);
+        }
+        report_failure(omega, failure);
+        if (counts[0] < mode_idx)
+        {
+          // Let the metadata writer finish before any solver rank aborts.
+          Mpi::Barrier(comm);
+        }
+      }
+    }
     if (has_solver)
     {
       MFEM_VERIFY(result.num_converged >= mode_idx,
