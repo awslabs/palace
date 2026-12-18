@@ -67,6 +67,7 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     file for each data collection, with all saved steps as time steps and the data of each
     MPI process as one part. The format needs *Palace* built with HDF5, with the new
     CMake option `PALACE_WITH_HDF5` or the Spack variant `+hdf5`. SchemaVer 6-10-0
+    [PR 1391](https://github.com/awslabs/palace/pull/1391).
   - Extended the Method of Manufactured Solutions (MMS) verification to the magnetostatic
     and driven operators, following the five tests of Garcia-Doñoro et al. (2016): optimal
     convergence and polynomial exactness on hexahedra and tetrahedra with anisotropic
