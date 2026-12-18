@@ -315,6 +315,11 @@ public:
   // The share of the excitation vector of element elem of current source idx.
   void GetCurrentExcitationVector(int idx, int elem, Vector &RHS);
 
+  // The stiffness operator of the elements with the given domain attributes, without
+  // boundary conditions, on L-vectors of the finest ND space, and its London mass term.
+  std::unique_ptr<Operator> GetStiffness(const std::vector<int> &attributes) const;
+  std::unique_ptr<Operator> GetLondonMass(const std::vector<int> &attributes) const;
+
   // Construct the derivatives with respect to the positions of the mesh nodes of the
   // stiffness form, and of the excitation of current source idx at a fixed current
   // density. Not available with superconductor sheets.
