@@ -1109,9 +1109,18 @@ void IoData::CheckConfiguration()
                       solver.linear.krylov_solver == KrylovSolver::FGMRES);
   if (solver.linear.mg_cycle == MultigridCycle::DEFAULT)
   {
-    solver.linear.mg_cycle = (gmres && problem.type == ProblemType::EIGENMODE)
-                                 ? MultigridCycle::AUTO
-                                 : MultigridCycle::SYMMETRIC;
+    if (gmres && problem.type == ProblemType::EIGENMODE)
+    {
+      solver.linear.mg_cycle = MultigridCycle::AUTO;
+    }
+    else if (gmres && problem.type == ProblemType::DRIVEN)
+    {
+      solver.linear.mg_cycle = MultigridCycle::ONE_SIDED;
+    }
+    else
+    {
+      solver.linear.mg_cycle = MultigridCycle::SYMMETRIC;
+    }
   }
   MFEM_VERIFY(solver.linear.mg_cycle == MultigridCycle::SYMMETRIC || gmres,
               "One-sided multigrid V-cycles (\"MGCycleType\") require the GMRES or FGMRES "
