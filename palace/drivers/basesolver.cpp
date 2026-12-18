@@ -272,12 +272,15 @@ void BaseSolver::Preprocess(IoData &iodata, std::unique_ptr<mfem::Mesh> &smesh,
   {
     iodata.model.Lc = mesh::ComputeReferenceLength(smesh, comm);
     if (!iodata.sensitivity.empty() && smesh && smesh->Dimension() == 2 &&
-        iodata.problem.type == ProblemType::ELECTROSTATIC)
+        (iodata.problem.type == ProblemType::ELECTROSTATIC ||
+         iodata.problem.type == ProblemType::MAGNETOSTATIC))
     {
       Mpi::Warning(
-          comm, "In 2D, the capacitances depend on config[\"Model\"][\"Lc\"], by default "
-                "the largest extent of the mesh, which their sensitivities hold fixed: "
-                "set it for them to be those of simulations on morphed meshes!\n");
+          comm,
+          "In 2D, the capacitances and inductances depend on config[\"Model\"][\"Lc\"], "
+          "by default the largest extent of the mesh, which their sensitivities "
+          "hold fixed: set it for them to be those of simulations on morphed "
+          "meshes!\n");
     }
   }
   iodata.NondimensionalizeInputs(smesh);
