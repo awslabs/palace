@@ -15,8 +15,9 @@ namespace palace::mesh
 //
 // Vector fields on the nodal space of a mesh, which the mesh pipeline changes exactly as it
 // changes the nodes: the velocities of the design parameters of the sensitivities, in mesh
-// length units per unit of each parameter. On the serial mesh, they are on a space of
-// their own.
+// length units per unit of each parameter. Until the mesh is distributed, they are on the
+// processes which hold the serial mesh, on a space of their own, then on each process for
+// its part of the mesh, on the nodal space of the parallel mesh itself.
 //
 class NodalFields
 {
@@ -36,8 +37,18 @@ private:
   std::unique_ptr<mfem::FiniteElementSpace> fespace;
   std::unique_ptr<mfem::GridFunction> values;
 
+  // The positions of the DOFs, point by point, while the fields are distributed.
+  std::vector<double> positions;
+  std::vector<char> in_part;
+
+  // On a parallel mesh, the field of each parameter on the nodal space of the mesh itself,
+  // which the mesh updates with its nodes when it is refined or rebalanced.
+  std::vector<std::unique_ptr<mfem::ParGridFunction>> nodal;
+
   int VDim() const { return sdim * static_cast<int>(names.size()); }
   void Reset(mfem::Mesh &mesh);
+  void ResetNodal(mfem::ParMesh &pmesh);
+  void EnsurePositions();
 
 public:
   NodalFields();
@@ -45,6 +56,9 @@ public:
 
   const auto &GetNames() const { return names; }
   const mfem::GridFunction &GetValues() const { return *values; }
+
+  // On a parallel mesh, the field of parameter p, on the nodal space of the mesh.
+  const mfem::ParGridFunction &GetNodalValues(std::size_t p) const { return *nodal[p]; }
 
   // Read the fields from a table of their values at the nodes of the mesh file, on the mesh
   // as read from the file, before any change.
@@ -69,8 +83,17 @@ public:
   Record TakeRecord();
   void Reassign(mfem::Mesh &mesh, const Record &record);
 
+  // On a process with the serial mesh, the positions and values of the DOFs of the fields
+  // on a part of the mesh, given by its elements, which SetPart reassigns on the parallel
+  // mesh of the part, whose DOFs may be numbered otherwise.
+  std::vector<double> ExtractPart(const std::vector<int> &elements);
+  void SetPart(mfem::ParMesh &pmesh, const std::vector<double> &part);
+
   // Release the fields before their mesh is destroyed.
   void Release();
+
+  // Broadcast the names and the space of the fields from the root. Collective.
+  void Broadcast(MPI_Comm comm);
 };
 
 // The nodes of the file of a mesh read from it, point by point (ordered byVDIM): those of

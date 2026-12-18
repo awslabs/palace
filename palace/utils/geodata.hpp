@@ -61,14 +61,16 @@ std::vector<int> GetDefaultConductivitySheetAttributes(
     const mfem::Mesh &mesh, const std::vector<config::ConductivityData> &conductivity);
 
 // Partition and distribute a serial mesh prepared by Load, producing a parallel mesh.
-// `smesh` is non-null only on loading ranks (see Load's contract).
+// `smesh` is non-null only on loading ranks (see Load's contract). The fields of Load, if
+// any, are distributed with the mesh.
 // Opt in to direct construction for eligible single-rank meshes.
 std::unique_ptr<mfem::ParMesh> Partition(IoData &iodata, std::unique_ptr<mfem::Mesh> smesh,
-                                         MPI_Comm comm,
-                                         bool try_single_rank_direct = false);
+                                         MPI_Comm comm, bool try_single_rank_direct = false,
+                                         NodalFields *fields = nullptr);
 
 // Convenience wrapper: Load followed by Partition with no Preprocess hook.
-std::unique_ptr<mfem::ParMesh> ReadMesh(IoData &iodata, MPI_Comm comm);
+std::unique_ptr<mfem::ParMesh> ReadMesh(IoData &iodata, MPI_Comm comm,
+                                        NodalFields *fields = nullptr);
 
 // Extrude the PML regions of the entries of config["Boundaries"]["PML"] (the extruded
 // blocks of domains.pml, see config::PMLData::Extrusion) from boundaries of a serial 3D

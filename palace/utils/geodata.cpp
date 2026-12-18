@@ -106,7 +106,13 @@ std::unique_ptr<int[]> GetMeshPartitioning(const mfem::Mesh &, int,
 // Given a serial mesh on the root processor and element partitioning, create a parallel
 // mesh over the given communicator. The serial mesh is destroyed when no longer needed.
 std::unique_ptr<mfem::ParMesh> DistributeMesh(MPI_Comm, std::unique_ptr<mfem::Mesh> &,
-                                              const int *, const std::string & = "");
+                                              const int *, const std::string & = "",
+                                              mesh::NodalFields * = nullptr);
+
+// The design velocities of the part of each process of a node, sent from the root of the
+// node, which holds the serial mesh and its partitioning. Collective on the node.
+std::vector<double> ScatterNodeParts(MPI_Comm, MPI_Comm, const mfem::Mesh *, const int *,
+                                     mesh::NodalFields &);
 
 // Rebalance a conformal mesh across processor ranks, using the MeshPartitioner. Gathers the
 // mesh onto the root rank before scattering the partitioned mesh.
@@ -477,7 +483,8 @@ std::vector<int> GetDefaultConductivitySheetAttributes(
 }
 
 std::unique_ptr<mfem::ParMesh> Partition(IoData &iodata, std::unique_ptr<mfem::Mesh> smesh,
-                                         MPI_Comm comm, bool try_single_rank_direct)
+                                         MPI_Comm comm, bool try_single_rank_direct,
+                                         NodalFields *fields)
 {
   BlockTimer bt0(Timer::MESH_PREPROCESS);
   const auto &refinement = iodata.model.refinement;
@@ -497,6 +504,8 @@ std::unique_ptr<mfem::ParMesh> Partition(IoData &iodata, std::unique_ptr<mfem::M
   // resulting ParMesh inherits the NC structure with Nodes intact.
   if (use_amr && refinement.nonconformal && smesh)
   {
+    // The design velocities are kept: the mesh keeps its numbering, which
+    // NCMesh::OnMeshUpdated takes from it.
     smesh->EnsureNCMesh(true);
   }
 
@@ -556,6 +565,13 @@ std::unique_ptr<mfem::ParMesh> Partition(IoData &iodata, std::unique_ptr<mfem::M
     }
   }
 
+  // The design velocities are distributed with the mesh, read whole for them (see Load).
+  if (fields)
+  {
+    MFEM_VERIFY(!pmesh, "Design velocities need the mesh to be read whole!");
+    fields->Broadcast(comm);
+  }
+
   // Generate partitioning from the serial mesh on loading ranks. An invalid partitioning
   // file fails on all processes, since the others wait for their part of the mesh.
   const int size = Mpi::Size(comm);
@@ -579,11 +595,18 @@ std::unique_ptr<mfem::ParMesh> Partition(IoData &iodata, std::unique_ptr<mfem::M
       !read_parallel_nc && !use_amr && iodata.model.partitioning.empty() && smesh &&
       smesh->Conforming() && !smesh->NURBSext)
   {
+    // The design velocities are taken off the serial mesh, and reassigned at their
+    // positions on the nodal space of the parallel mesh.
+    const auto record = fields ? fields->TakeRecord() : NodalFields::Record{};
     pmesh = std::make_unique<mfem::ParMesh>(comm, *smesh, partitioning.get());
     smesh.reset();
     // Match the stream constructor's refinement marking and attribute lists.
     pmesh->Finalize(/*refine=*/true, /*fix_orientation=*/false);
     pmesh->SetAttributes();
+    if (fields)
+    {
+      fields->Reassign(*pmesh, record);
+    }
     if (iodata.problem.verbose > 1)
     {
       Mpi::Print(comm, "Constructed parallel mesh directly on one rank\n");
@@ -591,7 +614,7 @@ std::unique_ptr<mfem::ParMesh> Partition(IoData &iodata, std::unique_ptr<mfem::M
   }
   else if (!pmesh && use_mesh_partitioner)
   {
-    pmesh = DistributeMesh(comm, smesh, partitioning.get(), iodata.problem.output);
+    pmesh = DistributeMesh(comm, smesh, partitioning.get(), iodata.problem.output, fields);
   }
   else if (!pmesh)
   {
@@ -602,6 +625,12 @@ std::unique_ptr<mfem::ParMesh> Partition(IoData &iodata, std::unique_ptr<mfem::M
     MPI_Comm_split_type(comm, MPI_COMM_TYPE_SHARED, Mpi::Rank(comm), MPI_INFO_NULL,
                         &node_comm);
     constexpr bool generate_edges = false, refine = true, fix_orientation = false;
+    std::vector<double> part_fields;
+    if (fields)
+    {
+      part_fields =
+          ScatterNodeParts(comm, node_comm, smesh.get(), partitioning.get(), *fields);
+    }
     std::string so;
     std::int64_t slen = 0;
     if (smesh)
@@ -640,15 +669,19 @@ std::unique_ptr<mfem::ParMesh> Partition(IoData &iodata, std::unique_ptr<mfem::M
     Mpi::Broadcast(smesh->GetNE(), partitioning.get(), 0, node_comm);
     MPI_Comm_free(&node_comm);
     pmesh = std::make_unique<mfem::ParMesh>(comm, *smesh, partitioning.get());
+    if (fields)
+    {
+      fields->SetPart(*pmesh, part_fields);
+    }
     smesh.reset();
   }
 
   return pmesh;
 }
 
-std::unique_ptr<mfem::ParMesh> ReadMesh(IoData &iodata, MPI_Comm comm)
+std::unique_ptr<mfem::ParMesh> ReadMesh(IoData &iodata, MPI_Comm comm, NodalFields *fields)
 {
-  return Partition(iodata, Load(iodata, comm), comm);
+  return Partition(iodata, Load(iodata, comm, true, fields), comm, false, fields);
 }
 
 double ComputeReferenceLength(const std::unique_ptr<mfem::Mesh> &mesh, MPI_Comm comm)
@@ -6185,10 +6218,9 @@ std::unique_ptr<int[]> GetMeshPartitioning(const mfem::Mesh &mesh, int size,
   return partitioning;
 }
 
-std::unique_ptr<mfem::ParMesh> DistributeMesh(MPI_Comm comm,
-                                              std::unique_ptr<mfem::Mesh> &smesh,
-                                              const int *partitioning,
-                                              const std::string &output_dir)
+std::unique_ptr<mfem::ParMesh>
+DistributeMesh(MPI_Comm comm, std::unique_ptr<mfem::Mesh> &smesh, const int *partitioning,
+               const std::string &output_dir, mesh::NodalFields *fields)
 {
   // Take a serial mesh and partitioning on the root process and construct the global
   // parallel mesh. For now, prefer the MPI-based version to the file IO one. When
@@ -6201,8 +6233,19 @@ std::unique_ptr<mfem::ParMesh> DistributeMesh(MPI_Comm comm,
   {
     mfem::MeshPartitioner partitioner(*smesh, Mpi::Size(comm),
                                       const_cast<int *>(partitioning));
+    // The design velocities of each part follow its mesh, with the same tag. Each process
+    // receives them before it builds its mesh, so that they are sent one part at a time.
     std::vector<MPI_Request> send_requests(Mpi::Size(comm) - 1, MPI_REQUEST_NULL);
     std::vector<std::string> so;
+    std::vector<double> root_fields;
+    std::vector<std::vector<int>> part_elements(fields ? Mpi::Size(comm) : 0);
+    if (fields)
+    {
+      for (int e = 0; e < smesh->GetNE(); e++)
+      {
+        part_elements[partitioning ? partitioning[e] : 0].push_back(e);
+      }
+    }
     so.reserve(Mpi::Size(comm));
     for (int i = 0; i < Mpi::Size(comm); i++)
     {
@@ -6221,11 +6264,35 @@ std::unique_ptr<mfem::ParMesh> DistributeMesh(MPI_Comm comm,
                     "Overflow error distributing parallel mesh!");
         MPI_Isend(so[i].data(), slen, MPI_CHAR, i, i, comm, &send_requests[i - 1]);
       }
+      if (fields)
+      {
+        auto part_fields = fields->ExtractPart(part_elements[i]);
+        std::vector<int>().swap(part_elements[i]);
+        if (i == 0)
+        {
+          root_fields = std::move(part_fields);
+        }
+        else
+        {
+          int flen = static_cast<int>(part_fields.size());
+          MFEM_VERIFY(part_fields.size() == static_cast<std::size_t>(flen),
+                      "Overflow error distributing the design velocities!");
+          MPI_Send(part_fields.data(), flen, MPI_DOUBLE, i, i, comm);
+        }
+      }
+    }
+    if (fields)
+    {
+      fields->Release();
     }
     smesh.reset();
     std::istringstream fi(so[0]);
     pmesh =
         std::make_unique<mfem::ParMesh>(comm, fi, refine, generate_edges, fix_orientation);
+    if (fields)
+    {
+      fields->SetPart(*pmesh, root_fields);
+    }
     MPI_Waitall(static_cast<int>(send_requests.size()), send_requests.data(),
                 MPI_STATUSES_IGNORE);
   }
@@ -6238,11 +6305,76 @@ std::unique_ptr<mfem::ParMesh> DistributeMesh(MPI_Comm comm,
     MPI_Get_count(&status, MPI_CHAR, &rlen);
     si.resize(rlen);
     MPI_Recv(si.data(), rlen, MPI_CHAR, 0, Mpi::Rank(comm), comm, MPI_STATUS_IGNORE);
+    std::vector<double> part_fields;
+    if (fields)
+    {
+      MPI_Probe(0, Mpi::Rank(comm), comm, &status);
+      MPI_Get_count(&status, MPI_DOUBLE, &rlen);
+      part_fields.resize(rlen);
+      MPI_Recv(part_fields.data(), rlen, MPI_DOUBLE, 0, Mpi::Rank(comm), comm,
+               MPI_STATUS_IGNORE);
+    }
     std::istringstream fi(si);
     pmesh =
         std::make_unique<mfem::ParMesh>(comm, fi, refine, generate_edges, fix_orientation);
+    if (fields)
+    {
+      fields->SetPart(*pmesh, part_fields);
+    }
   }
   return pmesh;
+}
+
+std::vector<double> ScatterNodeParts(MPI_Comm comm, MPI_Comm node_comm,
+                                     const mfem::Mesh *smesh, const int *partitioning,
+                                     mesh::NodalFields &fields)
+{
+  const int rank = Mpi::Rank(comm), node_rank = Mpi::Rank(node_comm);
+  std::vector<int> ranks(Mpi::Root(node_comm) ? Mpi::Size(node_comm) : 0);
+  MPI_Gather(&rank, 1, MPI_INT, ranks.data(), 1, MPI_INT, 0, node_comm);
+  std::vector<double> part;
+  if (Mpi::Root(node_comm))
+  {
+    // The elements of the part of each process of the node, sent one part at a time.
+    std::vector<int> node_ranks(Mpi::Size(comm), -1);
+    for (int r = 0; r < Mpi::Size(node_comm); r++)
+    {
+      node_ranks[ranks[r]] = r;
+    }
+    std::vector<std::vector<int>> elements(Mpi::Size(node_comm));
+    for (int e = 0; e < smesh->GetNE(); e++)
+    {
+      if (const int r = node_ranks[partitioning ? partitioning[e] : 0]; r >= 0)
+      {
+        elements[r].push_back(e);
+      }
+    }
+    for (int r = 0; r < Mpi::Size(node_comm); r++)
+    {
+      auto data = fields.ExtractPart(elements[r]);
+      std::vector<int>().swap(elements[r]);
+      if (r == 0)
+      {
+        part = std::move(data);
+        continue;
+      }
+      const int len = static_cast<int>(data.size());
+      MFEM_VERIFY(data.size() == static_cast<std::size_t>(len),
+                  "Overflow error distributing the design velocities!");
+      MPI_Send(data.data(), len, MPI_DOUBLE, r, r, node_comm);
+    }
+    fields.Release();
+  }
+  else
+  {
+    MPI_Status status;
+    int len;
+    MPI_Probe(0, node_rank, node_comm, &status);
+    MPI_Get_count(&status, MPI_DOUBLE, &len);
+    part.resize(len);
+    MPI_Recv(part.data(), len, MPI_DOUBLE, 0, node_rank, node_comm, MPI_STATUS_IGNORE);
+  }
+  return part;
 }
 
 void RebalanceConformalMesh(std::unique_ptr<mfem::ParMesh> &pmesh)
