@@ -17,6 +17,7 @@
 #include "fem/substructure.hpp"
 #include "fem/substructuremesh.hpp"
 #include "linalg/blockcyclic.hpp"
+#include "linalg/denseldlt.hpp"
 #include "linalg/nesteddissection.hpp"
 #include "linalg/operator.hpp"
 #include "linalg/schursolver.hpp"
@@ -295,12 +296,12 @@ public:
   // DOFs) at ω: the vectors are taken one at a time, of which only the entries on their
   // supports are kept. The analysis of the first frequency is reused at the next ones, so
   // the vectors keep their supports: their nonzeros at the first frequency, and the DOFs of
-  // the environment's wave ports they touch. Without expand, an environment whose operator
-  // and vectors are real at the first frequency but on a few unknowns (those of lumped
-  // ports, say), lossless elsewhere, is condensed in real arithmetic onto those unknowns, Γ
-  // and the bordering unknowns, a quarter of the flops and half the memory, and those
-  // unknowns are then eliminated densely in complex arithmetic: it is to stay so. Offline
-  // only. Collective.
+  // the environment's wave ports they touch. An environment whose operator and vectors are
+  // real at the first frequency but on a few unknowns (those of lumped ports, say),
+  // lossless elsewhere, is condensed in real arithmetic onto those unknowns, Γ and the
+  // bordering unknowns, a quarter of the flops and half the memory, and those unknowns are
+  // then eliminated densely in complex arithmetic (with expand, keeping their factors for
+  // the solves, see SolveRealEnvironment): it is to stay so. Offline only. Collective.
   using VectorFunction = std::function<void(int, ComplexVector &)>;
   void Condense(double omega, int ny, const VectorFunction &vector);
 
@@ -450,8 +451,11 @@ private:
   std::vector<std::complex<double>> S, red_y, pair_y;
   std::unique_ptr<BlockCyclicGrid> schur_grid;
   // The grid of the real Schur complement of an environment with complex terms, onto their
-  // unknowns, Γ and the bordering unknowns, before those unknowns' elimination.
+  // unknowns, Γ and the bordering unknowns, before those unknowns' elimination; with
+  // expand, that elimination's factors (see EliminateLeadingComplex).
   std::unique_ptr<BlockCyclicGrid> env_grid;
+  std::vector<std::complex<double>> env_front;
+  LdltFactors<std::complex<double>> env_kept;
 
   // The local true DOFs of the wave ports (each in the wave_ports of its side).
   std::map<int, std::vector<char>> wave_port_dofs;
@@ -492,6 +496,17 @@ private:
             const std::vector<std::pair<int, WavePortOperator::ModalCorrectionTerm>> &terms,
             int ny, const VectorFunction &vector, std::vector<T> &val,
             std::vector<GridEntry<std::complex<double>>> *border_imag = nullptr) const;
+
+  // The solution x (true DOFs) of a real environment's system (see Condense) on its
+  // interior and Γ, for the right-hand side b on its interior (its entries elsewhere
+  // ignored) and the values u_gamma on Γ (on rank 0, in interface order; 0 if empty), by
+  // the factors of the last condensation, kept with expand: the real and imaginary parts
+  // are reduced onto the Schur variables in real arithmetic, the unknowns of the complex
+  // terms solved there by their kept elimination, and the parts expanded. x may alias b.
+  // Collective.
+  void SolveRealEnvironment(const ComplexVector &b,
+                            const std::vector<std::complex<double>> &u_gamma,
+                            ComplexVector &x);
 
   // The row among the Schur variables of a real side (see Side) of a local true DOF on Γ or
   // of its complex terms, -1 for another.

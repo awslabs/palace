@@ -6579,19 +6579,19 @@ TEST_CASE("DrivenSubstructure condenses the environment exactly",
     }
 
     // Without its factors, the twin condenses alike (not lossy, in real arithmetic, to
-    // rounding), and expands nothing; in another order, and over the tree of the nested
-    // dissection, the same to rounding.
+    // rounding, as do those that keep their factors), and expands nothing; in another
+    // order, and over the tree of the nested dissection, the same to rounding.
     check_same(*twin, omega, share, red, pairings, lossy ? 1.0e-14 : exact_tol);
     CHECK(twin->RealEnvironment() == !lossy);
     CHECK((twin->ComplexTermUnknowns() > 0) == (env_kind == EnvironmentKind::PORT));
-    CHECK(!ds.RealEnvironment());
+    CHECK(ds.RealEnvironment() == twin->RealEnvironment());
     if (ordered)
     {
       check_same(*ordered, omega, share, red, pairings, exact_tol);
       check_same(*hierarchical, omega, share, red, pairings, exact_tol);
       check_same(*expanding, omega, share, red, pairings, exact_tol);
-      CHECK(!ordered->RealEnvironment());
-      CHECK(!expanding->RealEnvironment());
+      CHECK(ordered->RealEnvironment() == twin->RealEnvironment());
+      CHECK(expanding->RealEnvironment() == twin->RealEnvironment());
       CHECK(hierarchical->RealEnvironment() == !lossy);
       CHECK(hierarchical->ComplexTermUnknowns() == twin->ComplexTermUnknowns());
     }
