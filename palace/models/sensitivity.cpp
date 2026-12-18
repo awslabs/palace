@@ -6,11 +6,14 @@
 #include <algorithm>
 #include <cmath>
 #include <limits>
+#include <fmt/format.h>
+#include <nlohmann/json.hpp>
 #include "fem/mesh.hpp"
 #include "linalg/vector.hpp"
 #include "utils/communication.hpp"
 #include "utils/iodata.hpp"
 #include "utils/nodalfields.hpp"
+#include "utils/outputdir.hpp"
 
 namespace palace
 {
@@ -144,6 +147,59 @@ std::vector<std::vector<double>> DesignVelocities::Differentiate(
   nodes = X;
   moved_mesh->NodesUpdated();
   return d;
+}
+
+mfem::DenseMatrix GramMatrix(const mfem::Operator &op, const std::vector<Vector> &u,
+                             MPI_Comm comm)
+{
+  const int n = static_cast<int>(u.size());
+  mfem::DenseMatrix G(n);
+  G = 0.0;
+  Vector y(op.Height());
+  y.UseDevice(true);
+  for (int i = 0; i < n; i++)
+  {
+    op.Mult(u[i], y);
+    for (int j = i; j < n; j++)
+    {
+      G(i, j) = linalg::LocalDot(u[j], y);
+    }
+  }
+  Mpi::GlobalSum(n * n, G.Data(), comm);
+  for (int i = 0; i < n; i++)
+  {
+    for (int j = 0; j < i; j++)
+    {
+      G(i, j) = G(j, i);
+    }
+  }
+  return G;
+}
+
+nlohmann::json ToJson(const mfem::DenseMatrix &A, double scale)
+{
+  auto rows = nlohmann::json::array();
+  for (int i = 0; i < A.Height(); i++)
+  {
+    auto &row = rows.emplace_back(nlohmann::json::array());
+    for (int j = 0; j < A.Width(); j++)
+    {
+      row.push_back(A(i, j) * scale);
+    }
+  }
+  return rows;
+}
+
+std::string MaterialDerivativeName(int m, const std::string &property)
+{
+  return fmt::format("Materials[{:d}].{}", m + 1, property);
+}
+
+void WriteSensitivities(const nlohmann::json &sensitivities,
+                        const std::filesystem::path &post_dir, MPI_Comm comm)
+{
+  WriteRootOutputFile(post_dir / "sensitivity.json", comm,
+                      [&](std::ostream &os) { os << sensitivities.dump(2) << '\n'; });
 }
 
 }  // namespace palace

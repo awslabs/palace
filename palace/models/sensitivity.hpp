@@ -4,11 +4,13 @@
 #ifndef PALACE_MODELS_SENSITIVITY_HPP
 #define PALACE_MODELS_SENSITIVITY_HPP
 
+#include <filesystem>
 #include <functional>
 #include <memory>
 #include <string>
 #include <vector>
 #include <mfem.hpp>
+#include <nlohmann/json_fwd.hpp>
 #include "linalg/vector.hpp"
 
 namespace palace
@@ -63,6 +65,22 @@ public:
   std::vector<std::vector<double>>
   Differentiate(const std::function<std::vector<double>(const mfem::ParMesh &)> &f) const;
 };
+
+// The products u_jᵀ op u_i of L-vectors, for a symmetric operator.
+mfem::DenseMatrix GramMatrix(const mfem::Operator &op, const std::vector<Vector> &u,
+                             MPI_Comm comm);
+
+// A dense matrix as a JSON array of its rows, times a scale.
+nlohmann::json ToJson(const mfem::DenseMatrix &A, double scale);
+
+// The name of the derivatives with respect to a relative change of a property of material
+// m (0-based).
+std::string MaterialDerivativeName(int m, const std::string &property);
+
+// Write the sensitivities to sensitivity.json in the given directory, from the root.
+// Collective.
+void WriteSensitivities(const nlohmann::json &sensitivities,
+                        const std::filesystem::path &post_dir, MPI_Comm comm);
 
 }  // namespace palace
 
