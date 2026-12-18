@@ -1057,6 +1057,16 @@ std::array<double, 3> TranslationX(const std::array<double, 3> &)
   return {1.0, 0.0, 0.0};
 }
 
+std::array<double, 3> TranslationY(const std::array<double, 3> &)
+{
+  return {0.0, 1.0, 0.0};
+}
+
+std::array<double, 3> TranslationZ(const std::array<double, 3> &)
+{
+  return {0.0, 0.0, 1.0};
+}
+
 // The sensitivities written next to an output CSV file.
 nlohmann::json ReadSensitivities(const std::filesystem::path &path)
 {
@@ -1118,6 +1128,70 @@ TestSpheresSensitivity(const palace::test::RegressionOptions &opts)
       CHECK_THAT(derivatives.at("Materials[1].Permittivity")[i][j].get<double>(),
                  Catch::Matchers::WithinRel(Cij, 1.0e-12));
       CHECK_THAT(radial, Catch::Matchers::WithinRel(dC_da, rtol[k]));
+    }
+  };
+}
+
+// The design velocities of the rings case, in μm: a dilation, translations, and the radius
+// of the inner ring, of radius r_a = 10 μm and width w = 1 μm in z = 0: a unit radial
+// displacement within 1.5 μm of its center line, 0 beyond 6 μm, which keeps its width.
+std::function<void(const palace::IoData &)> RingsVelocities()
+{
+  using Point = std::array<double, 3>;
+  return WriteVelocities(
+      {{"dilation", Dilation},
+       {"tx", TranslationX},
+       {"ty", TranslationY},
+       {"tz", TranslationZ},
+       {"radius_a", [](const Point &x)
+        {
+          const double r = std::hypot(x[0], x[1]),
+                       psi = std::clamp((6.0 - std::hypot(r - 10.0, x[2])) / 4.5, 0.0, 1.0);
+          return (r > 0.0) ? Point{psi * x[0] / r, psi * x[1] / r, 0.0}
+                           : Point{0.0, 0.0, 0.0};
+        }}});
+}
+
+// Check the sensitivities of the rings case, next to terminal-M.csv: zero for translations,
+// M for a dilation (at fixed currents, an inductance scales with length) and for a relative
+// change of the permeability, and the derivatives of M_aa and M_ab with respect to the
+// radius of the inner ring against the analytic ones, to the discretization error.
+palace::test::CustomCheck TestRingsSensitivity(const palace::test::RegressionOptions &opts)
+{
+  return [opts](palace::Table &actual, palace::Table &reference,
+                const std::filesystem::path &path)
+  {
+    palace::test::CompareCSVFiles(actual, reference, opts);
+    const auto inductance = ReadSensitivities(path).at("Inductance");
+    CHECK(inductance.at("Unit") == "H");
+    REQUIRE(inductance.at("Terminals") == nlohmann::json({1, 2}));
+    const auto &M = inductance.at("Value");
+    const auto &derivatives = inductance.at("Derivatives");
+    const double mu0 = palace::electromagnetics::mu0_, ra = 10.0e-6, rb = 100.0e-6,
+                 w = 1.0e-6;
+    const std::array<double, 2> dM_dra = {mu0 * (std::log(16.0 * ra / w) - 0.75),
+                                          mu0 * std::numbers::pi * ra / rb};  // H/m
+    const std::array<double, 2> rtol = {0.05, 0.03};
+    const std::array<std::pair<int, int>, 3> entries = {{{0, 0}, {0, 1}, {1, 1}}};
+    for (std::size_t k = 0; k < 3; k++)
+    {
+      const int i = entries[k].first, j = entries[k].second;
+      const double Mij = M[i][j];
+      const auto D = [&](const char *name)
+      { return derivatives.at(name)[i][j].get<double>(); };
+      INFO("M[" << i + 1 << "][" << j + 1 << "] = " << Mij
+                << " H, dM/dr_a = " << D("radius_a") * 1.0e6 << " H/m");
+      for (const auto *name : {"tx", "ty", "tz"})
+      {
+        CHECK(std::abs(D(name)) <= 1.0e-8 * std::abs(Mij));
+      }
+      // The shares of the sources b_ieᵀ A_j sum to M_ij to the tolerance of the solves.
+      CHECK_THAT(D("dilation"), Catch::Matchers::WithinRel(Mij, 1.0e-6));
+      CHECK_THAT(D("Materials[1].Permeability"), Catch::Matchers::WithinRel(Mij, 1.0e-10));
+      if (k < 2)
+      {
+        CHECK_THAT(D("radius_a") * 1.0e6, Catch::Matchers::WithinRel(dM_dra[k], rtol[k]));
+      }
     }
   };
 }
@@ -2564,6 +2638,25 @@ TEST_CASE("rings", "[Serial][Parallel][GPU][Regression]")
   palace::test::RunRegressionCase("rings", "rings.json", "", opts);
 }
 
+// The rings with the sensitivities of their inductances (see TestRingsSensitivity).
+TEST_CASE("rings_sensitivity", "[Serial][Parallel][GPU][Regression]")
+{
+  palace::test::RegressionOptions opts;
+  opts.rtol = 1.0e-4;
+  opts.atol = 1.0e-16;
+  opts.excluded_columns = {"Maximum", "Minimum"};
+  opts.linear_solver_policy = force_default_solver;
+  opts.paraview_fields = false;
+  opts.sensitivity = true;
+  opts.custom_checks["terminal-M.csv"] = TestRingsSensitivity(opts);
+  opts.prepare = RingsVelocities();
+  palace::test::RunRegressionCase("rings_sensitivity", "rings_sensitivity.json",
+                                  "rings_sensitivity", opts);
+}
+
+// The rings with a natural far field (PEC only on the planar rings): the constant field
+// along z satisfies the boundary conditions, so AMS's auxiliary space operator is singular.
+// Checks that the singular AMS solve converges.
 TEST_CASE("rings_natural_farfield", "[Serial][Parallel][Regression]")
 {
   palace::test::RegressionOptions opts;
