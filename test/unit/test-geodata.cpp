@@ -117,10 +117,11 @@ void CheckCurvedPartitions(mfem::ParMesh &actual, mfem::ParMesh &reference)
   CHECK(nodes->FESpace()->GetMaxElementOrder() == 2);
   CHECK(nodes->FESpace()->GetMesh() == &actual);
   REQUIRE(nodes->Size() == reference_nodes->Size());
+  const auto *x = nodes->HostRead(), *reference_x = reference_nodes->HostRead();
   for (int i = 0; i < nodes->Size(); i++)
   {
     CAPTURE(i);
-    CHECK_THAT((*nodes)(i), WithinAbs((*reference_nodes)(i), 1.0e-12));
+    CHECK_THAT(x[i], WithinAbs(reference_x[i], 1.0e-12));
   }
 
   for (int e = 0; e < actual.GetNE(); e++)
