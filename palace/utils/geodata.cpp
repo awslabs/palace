@@ -712,6 +712,11 @@ void PrintMeshInfo(mfem::ParMesh &mesh, const IoData &iodata, bool full,
                  bbmin[0] * Lc, bbmin[1] * Lc, bbmax[0] * Lc, bbmax[1] * Lc);
     }
   }
+  if (iodata.problem.verbose <= 0)
+  {
+    Mpi::Print(mesh.GetComm(), "\n{}Mesh elements: {}\n", prefix, mesh.GetGlobalNE());
+    return;
+  }
   Mpi::Print(mesh.GetComm(), "\n{}", prefix);
   mesh.PrintInfo();
 }
