@@ -137,6 +137,9 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     parts in place, so each row sorts half as many entries. For a matrix with 749k unknowns
     on one process, this step takes 1.6 s instead of 3.6 s.
     [PR 1334](https://github.com/awslabs/palace/pull/1334).
+  - Adaptive driven sweeps precompute the probe, surface flux, and interface dielectric
+    energy forms on the reduced basis once per sweep, instead of expanding the field and
+    running the full postprocessing at each output frequency.
 
 #### Bug Fixes
 

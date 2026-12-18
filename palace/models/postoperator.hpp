@@ -373,6 +373,19 @@ protected:
   ReducedFrequencyDependentForms reduced_energy_E_fd;
   std::map<int, ReducedFrequencyDependentForms> reduced_domain_energy_E_fd;
 
+  // Precomputed forms for the remaining reduced outputs: surface fluxes (linear in the
+  // basis for ELECTRIC and MAGNETIC, a bilinear form of E and curl(E) over the basis for
+  // POWER), interface dielectric energies, and probes of E and curl(E).
+  struct ReducedSurfaceFluxForm
+  {
+    SurfaceFlux type;
+    std::vector<std::complex<double>> linear;
+    Eigen::MatrixXd quadratic;
+  };
+  std::map<int, ReducedSurfaceFluxForm> reduced_surface_flux_forms;
+  std::map<int, Eigen::MatrixXd> reduced_interface_energy;
+  Eigen::MatrixXd reduced_probe_E, reduced_probe_B_curl;
+
   // Reduced solution coefficients of the adaptive sweep by excitation and output frequency,
   // kept on the root for WriteBasisCoefficients.
   std::map<int, std::vector<Eigen::VectorXcd>> basis_coefficients;
