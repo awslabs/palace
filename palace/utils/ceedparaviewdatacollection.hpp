@@ -75,6 +75,19 @@ private:
   bool cached_mesh_vtu_bdr_output = false;
   bool cached_point_headers_vtu_bdr_output = false;
 
+  // VTKHDF output: the file, the number of saved steps, and the number of points of the
+  // mesh written at the first step on this process. The point and cell data arrays keep
+  // the offset of their data at the last step, the size of their dataset, and the number of
+  // steps with an offset.
+  bool write_vtu = true;
+  std::string vtkhdf_file;
+  std::int64_t vtkhdf_steps = 0, vtkhdf_local_points = -1;
+  struct VTKHDFArray
+  {
+    std::int64_t offset = 0, size = 0, steps = 0;
+  };
+  std::map<std::string, VTKHDFArray> vtkhdf_point_data, vtkhdf_cell_data;
+
   std::map<std::string, PointField> &PointFields(MeshEntityType location);
   const std::map<std::string, PointField> &PointFields(MeshEntityType location) const;
   int NumPointFieldEntities(MeshEntityType location) const;
@@ -110,11 +123,19 @@ private:
   int MaxPointFieldBufferSize(const std::map<std::string, PointField> &fields) const;
   std::uint64_t PointFieldPayloadSize(MeshEntityType location,
                                       const PointField &field) const;
+  // The values of a point field as written to the VTU file: one tuple for each point, in
+  // the order of the points of the output cells.
+  template <typename T>
+  std::vector<T> PackPointFieldValues(MeshEntityType location, int ref,
+                                      const std::string &name, const PointField &field,
+                                      const Vector &values) const;
   void WritePointFieldValues(MeshEntityType location, std::ostream &os, int ref,
                              const std::string &name, const PointField &field,
                              const Vector &values) const;
 
   void SaveDataVTU(std::ostream &os, int ref);
+  template <typename T>
+  void SaveVTKHDF();
   void SavePointFieldVTU(MeshEntityType location, std::ostream &os, int ref,
                          const std::string &name, const PointField &field, Vector *scratch);
   void SavePointFieldVTUAppendedHeader(MeshEntityType location, std::ostream &os, int ref,
@@ -133,6 +154,14 @@ public:
   // two-sided output (see FaceSamplingPlan). Boundary point fields then have one point
   // base per cell.
   void SetBoundaryOutputCells(std::vector<int> bdr_elems, std::vector<int> domain_attrs);
+
+  // Formats written by Save: the VTU files of ParaViewDataCollection, the default, and, if
+  // the file path is not empty, one time step of a VTKHDF file. The VTKHDF file holds all
+  // saves of the collection, with the data of each process as one part. It has the same
+  // mesh, which can not change between saves, and data arrays as the VTU files. A data
+  // array not written at a save, such as the domain cell fields of the final save, shows
+  // its data of the closest save which has it.
+  void SetOutputFormats(bool vtu, const std::string &vtkhdf_path);
 
   void RegisterBoundaryPointField(const std::string &field_name, const Vector &values,
                                   const std::vector<int> &bases, int num_comp);

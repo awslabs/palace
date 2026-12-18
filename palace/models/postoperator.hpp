@@ -159,6 +159,7 @@ protected:
   // Field output format control flags.
   bool enable_paraview_output = false;
   bool enable_gridfunction_output = false;
+  bool enable_vtkhdf_output = false;
   bool field_coefficients_initialized = false;
 
   // Whether the ParaView boundary output has one copy of each interior boundary element for
@@ -173,7 +174,7 @@ protected:
   // Whether any output formats were specified.
   bool AnyOutputFormats() const
   {
-    return enable_paraview_output || enable_gridfunction_output;
+    return enable_paraview_output || enable_gridfunction_output || enable_vtkhdf_output;
   }
   bool AnythingToSave() const
   {
@@ -194,13 +195,14 @@ protected:
   }
 
   // Whether fields should be written for a particular output format (at a given step).
+  // The ParaView data collections write both the ParaView (VTU) and VTKHDF formats.
   bool ShouldWriteParaviewFields() const
   {
-    return enable_paraview_output && AnythingToSave();
+    return (enable_paraview_output || enable_vtkhdf_output) && AnythingToSave();
   }
   bool ShouldWriteParaviewFields(int step) const
   {
-    return enable_paraview_output && ShouldWriteFields(step);
+    return (enable_paraview_output || enable_vtkhdf_output) && ShouldWriteFields(step);
   }
   bool ShouldWriteGridFunctionFields() const
   {

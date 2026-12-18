@@ -8,11 +8,11 @@
 #include <memory>
 #include <set>
 #include <sstream>
-#include <type_traits>
 #include <utility>
 #include <vector>
 #include <mfem/mesh/vtk.hpp>
 #include "utils/communication.hpp"
+#include "utils/hdf5file.hpp"
 #include "utils/outputdir.hpp"
 
 namespace palace
@@ -606,11 +606,12 @@ CeedParaViewDataCollection::PointFieldPayloadSize(MeshEntityType location,
   return static_cast<std::uint64_t>(field.buffer_size) * scalar_size;
 }
 
-void CeedParaViewDataCollection::WritePointFieldValues(MeshEntityType location,
-                                                       std::ostream &os, int ref,
-                                                       const std::string &name,
-                                                       const PointField &field,
-                                                       const Vector &values) const
+template <typename T>
+std::vector<T> CeedParaViewDataCollection::PackPointFieldValues(MeshEntityType location,
+                                                                int ref,
+                                                                const std::string &name,
+                                                                const PointField &field,
+                                                                const Vector &values) const
 {
   MFEM_VERIFY(values.Size() % field.num_comp == 0,
               PointFieldLocationName(location)
@@ -619,11 +620,12 @@ void CeedParaViewDataCollection::WritePointFieldValues(MeshEntityType location,
   const double *data = values.HostRead();
 
   const std::uint64_t payload_size = PointFieldPayloadSize(location, field);
-  const bool binary32 = pv_data_format == mfem::VTKFormat::BINARY32;
-  const std::size_t scalar_size = binary32 ? sizeof(float) : sizeof(double);
+  const std::size_t scalar_size =
+      pv_data_format == mfem::VTKFormat::BINARY32 ? sizeof(float) : sizeof(double);
   MFEM_VERIFY(payload_size % scalar_size == 0,
               "Point field payload size is not divisible by scalar size!");
   const std::size_t payload_count = static_cast<std::size_t>(payload_size / scalar_size);
+  std::vector<T> payload(payload_count);
 
   if (field.point_major)
   {
@@ -640,58 +642,47 @@ void CeedParaViewDataCollection::WritePointFieldValues(MeshEntityType location,
     MFEM_VERIFY(static_cast<std::size_t>(values.Size()) == payload_count,
                 PointFieldLocationName(location)
                     << " point-major field buffer has an invalid size!");
-    if (binary32)
-    {
-      auto payload = std::make_unique<float[]>(payload_count);
-      for (std::size_t i = 0; i < payload_count; i++)
-      {
-        payload[i] = static_cast<float>(data[i]);
-      }
-      WriteAll(os, payload.get(), payload_count * sizeof(float));
-    }
-    else
-    {
-      WriteAll(os, data, payload_count * sizeof(double));
-    }
-    return;
+    std::copy(data, data + payload_count, payload.begin());
+    return payload;
   }
 
-  auto PackPayload = [&](auto *payload_data)
+  std::size_t out = 0;
+  for (int i = 0; i < NumPointFieldEntities(location); i++)
   {
-    using scalar_t = std::remove_pointer_t<decltype(payload_data)>;
-    std::size_t out = 0;
-    for (int i = 0; i < NumPointFieldEntities(location); i++)
+    const auto *RefG =
+        mfem::GlobGeometryRefiner.Refine(PointFieldBaseGeometry(location, i), ref, 1);
+    const int base = (*field.bases)[i];
+    const int npts = RefG->RefPts.GetNPoints();
+    MFEM_VERIFY(base >= 0 && base + npts <= component_stride,
+                PointFieldLocationName(location)
+                    << " point field '" << name << "' buffer is missing data for "
+                    << PointFieldEntityName(location) << " " << i << "!");
+    for (int j = 0; j < npts; j++)
     {
-      const auto *RefG =
-          mfem::GlobGeometryRefiner.Refine(PointFieldBaseGeometry(location, i), ref, 1);
-      const int base = (*field.bases)[i];
-      const int npts = RefG->RefPts.GetNPoints();
-      MFEM_VERIFY(base >= 0 && base + npts <= component_stride,
-                  PointFieldLocationName(location)
-                      << " point field '" << name << "' buffer is missing data for "
-                      << PointFieldEntityName(location) << " " << i << "!");
-      for (int j = 0; j < npts; j++)
+      for (int c = 0; c < field.num_comp; c++)
       {
-        for (int c = 0; c < field.num_comp; c++)
-        {
-          payload_data[out++] =
-              static_cast<scalar_t>(data[base + j + c * component_stride]);
-        }
+        payload[out++] = static_cast<T>(data[base + j + c * component_stride]);
       }
     }
-    MFEM_VERIFY(out == payload_count, "Packed point field payload has an invalid size!");
-  };
+  }
+  MFEM_VERIFY(out == payload_count, "Packed point field payload has an invalid size!");
+  return payload;
+}
 
-  if (binary32)
+void CeedParaViewDataCollection::WritePointFieldValues(MeshEntityType location,
+                                                       std::ostream &os, int ref,
+                                                       const std::string &name,
+                                                       const PointField &field,
+                                                       const Vector &values) const
+{
+  if (pv_data_format == mfem::VTKFormat::BINARY32)
   {
-    std::vector<float> payload(payload_count);
-    PackPayload(payload.data());
+    const auto payload = PackPointFieldValues<float>(location, ref, name, field, values);
     WriteAll(os, payload.data(), payload.size() * sizeof(float));
   }
   else
   {
-    std::vector<double> payload(payload_count);
-    PackPayload(payload.data());
+    const auto payload = PackPointFieldValues<double>(location, ref, name, field, values);
     WriteAll(os, payload.data(), payload.size() * sizeof(double));
   }
 }
@@ -1035,17 +1026,40 @@ long long CeedParaViewDataCollection::AvoidedSliceCopyBytes()
   return avoided_slice_copy_bytes.load();
 }
 
+void CeedParaViewDataCollection::SetOutputFormats(bool vtu, const std::string &vtkhdf_path)
+{
+  MFEM_VERIFY(vtkhdf_steps == 0, "Output formats can not change after the first save!");
+  write_vtu = vtu;
+  vtkhdf_file = vtkhdf_path;
+}
+
 void CeedParaViewDataCollection::Save()
 {
+  MFEM_VERIFY(!restart_mode, "ParaView restart mode is not supported!");
+  MFEM_VERIFY(q_field_map.NumFields() == 0,
+              "ParaView output of quadrature functions is not supported!");
+  if (!vtkhdf_file.empty())
+  {
+    if (pv_data_format == mfem::VTKFormat::BINARY32)
+    {
+      SaveVTKHDF<float>();
+    }
+    else
+    {
+      SaveVTKHDF<double>();
+    }
+  }
+  if (!write_vtu)
+  {
+    return;
+  }
+
   const std::string col_path = GenerateCollectionPath();
   {
     // Collective: every process gets the same error code.
     const std::string path = col_path + "/" + GenerateVTUPath();
     MFEM_VERIFY(!create_directory(path, mesh, myid), "Error creating directory: " << path);
   }
-  MFEM_VERIFY(!restart_mode, "ParaView restart mode is not supported!");
-  MFEM_VERIFY(q_field_map.NumFields() == 0,
-              "ParaView output of quadrature functions is not supported!");
 
   const std::string vtu_prefix = col_path + "/" + GenerateVTUPath() + "/";
   std::string write_error;
@@ -1143,6 +1157,231 @@ void CeedParaViewDataCollection::Save()
                         os << "<Collection>\n" << pvd_datasets << "</Collection>\n";
                         os << "</VTKFile>\n";
                       });
+}
+
+template <typename T>
+void CeedParaViewDataCollection::SaveVTKHDF()
+{
+  // The layout follows the VTKHDF file format specification for a temporal unstructured
+  // grid (https://docs.vtk.org/en/latest/vtk_file_formats/vtkhdf_file_format), with the
+  // mesh written at the first step and used by all steps, as mfem::VTKHDF does.
+  MFEM_VERIFY(high_order_output, "VTKHDF output requires high-order output cells!");
+  MFEM_VERIFY(field_map.NumFields() == 0,
+              "VTKHDF output of grid functions is not supported!");
+  MFEM_VERIFY(!bdr_output || domain_cell_fields.empty(),
+              "Domain cell fields require domain ParaView output!");
+  ResetPointFieldProviders();
+  const int ref = levels_of_detail;
+  const auto location = bdr_output ? MeshEntityType::Boundary : MeshEntityType::Domain;
+
+  // The output cells: the elements, the boundary elements, or the boundary output cells.
+  const int num_cells = NumPointFieldEntities(location);
+  auto Element = [&](int k)
+  { return UseBoundaryOutputCells() ? bdr_output_cells[static_cast<std::size_t>(k)] : k; };
+  auto Geometry = [&](int k)
+  {
+    return bdr_output ? mesh->GetBdrElementGeometry(Element(k))
+                      : mesh->GetElementBaseGeometry(k);
+  };
+  auto Transformation = [&](int k)
+  {
+    return bdr_output ? mesh->GetBdrElementTransformation(Element(k))
+                      : mesh->GetElementTransformation(k);
+  };
+  auto RefPoints = [&](int k) -> const mfem::IntegrationRule &
+  { return mfem::GlobGeometryRefiner.Refine(Geometry(k), ref, 1)->RefPts; };
+  std::int64_t num_points = 0;
+  for (int k = 0; k < num_cells; k++)
+  {
+    num_points += RefPoints(k).GetNPoints();
+  }
+
+  const bool create = (vtkhdf_steps == 0);
+  const std::int64_t num_parts = Mpi::Size(m_comm);
+  std::int64_t num_global[2] = {num_points, num_cells};
+  Mpi::GlobalSum(2, num_global, m_comm);
+  if (create)
+  {
+    EnsureDirectory(fs::path(vtkhdf_file).parent_path(), m_comm);
+  }
+  HDF5File file(vtkhdf_file, create, m_comm);
+  const std::string root = "/VTKHDF";
+  auto AppendData = [&](std::map<std::string, VTKHDFArray> &arrays,
+                        const std::string &group, const std::string &name,
+                        const auto &values, int num_comp, std::int64_t rows)
+  {
+    file.Append(root + "/" + group + "/" + name, values, num_comp);
+    auto &array = arrays[name];
+    array.offset = array.size;
+    array.size += rows;
+  };
+  auto AppendPointData = [&](const std::string &name, const auto &values, int num_comp)
+  { AppendData(vtkhdf_point_data, "PointData", name, values, num_comp, num_global[0]); };
+  auto AppendCellData = [&](const std::string &name, const auto &values, int num_comp)
+  { AppendData(vtkhdf_cell_data, "CellData", name, values, num_comp, num_global[1]); };
+
+  // The mesh of the first step, or, at the later steps, unused entries of the parts.
+  if (create)
+  {
+    file.SetAttribute(root, "Version", std::vector<std::int64_t>{2, 2});
+    file.SetAttribute(root, "Type", "UnstructuredGrid");
+    std::vector<T> points;
+    points.reserve(3 * static_cast<std::size_t>(num_points));
+    std::vector<std::int64_t> connectivity, offsets = {0};
+    std::vector<std::uint8_t> types;
+    std::vector<std::int32_t> attributes, domain_attributes;
+    mfem::DenseMatrix pmat;
+    mfem::Array<int> cell_connectivity;
+    for (int k = 0; k < num_cells; k++)
+    {
+      Transformation(k)->Transform(RefPoints(k), pmat);
+      for (int j = 0; j < pmat.Width(); j++)
+      {
+        for (int d = 0; d < 3; d++)
+        {
+          points.push_back(static_cast<T>((d < pmat.Height()) ? pmat(d, j) : 0.0));
+        }
+      }
+      const std::int64_t first = offsets.back();
+      mfem::CreateVTKElementConnectivity(cell_connectivity, Geometry(k), ref);
+      for (const int i : cell_connectivity)
+      {
+        connectivity.push_back(first + i);
+      }
+      offsets.push_back(first + cell_connectivity.Size());
+      types.push_back(
+          static_cast<std::uint8_t>(mfem::VTKGeometry::HighOrderMap[Geometry(k)]));
+      attributes.push_back(bdr_output ? mesh->GetBdrAttribute(Element(k))
+                                      : mesh->GetAttribute(k));
+      if (UseBoundaryOutputCells())
+      {
+        domain_attributes.push_back(bdr_output_domain_attrs[static_cast<std::size_t>(k)]);
+      }
+    }
+    vtkhdf_local_points = num_points;
+    file.Append(root + "/NumberOfPoints", std::vector<std::int64_t>{num_points});
+    file.Append(root + "/NumberOfCells", std::vector<std::int64_t>{num_cells});
+    file.Append(root + "/NumberOfConnectivityIds",
+                std::vector<std::int64_t>{offsets.back()});
+    file.Append(root + "/Points", points, 3);
+    file.Append(root + "/Connectivity", connectivity);
+    file.Append(root + "/Offsets", offsets);
+    file.Append(root + "/Types", types);
+    AppendCellData("attribute", attributes, 1);
+    if (UseBoundaryOutputCells())
+    {
+      AppendCellData("DomainAttribute", domain_attributes, 1);
+    }
+  }
+  else
+  {
+    MFEM_VERIFY(num_points == vtkhdf_local_points,
+                "The mesh of the VTKHDF output can not change between saves!");
+    // Each step has one entry for each part in the NumberOf datasets, and one more entry
+    // for each part in Offsets, as each part has one more offset than cells.
+    for (const char *name :
+         {"NumberOfPoints", "NumberOfCells", "NumberOfConnectivityIds", "Offsets"})
+    {
+      file.Append(root + "/" + name, std::vector<std::int64_t>{0});
+    }
+  }
+
+  // Point fields, evaluated at the points of the output cells, and cell fields.
+  for (const auto location_i : {MeshEntityType::Boundary, MeshEntityType::Domain})
+  {
+    const auto &fields = PointFields(location_i);
+    if (fields.empty())
+    {
+      continue;
+    }
+    MFEM_VERIFY(LocationMatchesOutput(location_i),
+                PointFieldLocationName(location_i)
+                    << " point fields require matching ParaView output!");
+    Vector scratch(MaxPointFieldBufferSize(fields)), view;
+    scratch.UseDevice(true);
+    for (const auto &[name, field] : fields)
+    {
+      const Vector &values = GetPointFieldValues(location_i, field, view, &scratch);
+      MFEM_VERIFY(values.Size() == field.buffer_size,
+                  PointFieldLocationName(location_i)
+                      << " point field buffer has an invalid size!");
+      AppendPointData(name, PackPointFieldValues<T>(location_i, ref, name, field, values),
+                      field.num_comp);
+    }
+  }
+  auto AppendCoeffField = [&](const std::string &name, int num_comp, auto &&Eval)
+  {
+    std::vector<T> values;
+    values.reserve(static_cast<std::size_t>(num_points) * num_comp);
+    mfem::Vector value;
+    for (int k = 0; k < num_cells; k++)
+    {
+      mfem::ElementTransformation *Tr = Transformation(k);
+      const mfem::IntegrationRule &ir = RefPoints(k);
+      for (int j = 0; j < ir.GetNPoints(); j++)
+      {
+        const mfem::IntegrationPoint &ip = ir.IntPoint(j);
+        Tr->SetIntPoint(&ip);
+        Eval(*Tr, ip, value);
+        for (int c = 0; c < num_comp; c++)
+        {
+          values.push_back(static_cast<T>(value(c)));
+        }
+      }
+    }
+    AppendPointData(name, values, num_comp);
+  };
+  for (const auto &[name, coeff] : GetCoeffFieldMap())
+  {
+    AppendCoeffField(name, 1,
+                     [coeff](mfem::ElementTransformation &Tr,
+                             const mfem::IntegrationPoint &ip, mfem::Vector &value)
+                     {
+                       value.SetSize(1);
+                       value(0) = coeff->Eval(Tr, ip);
+                     });
+  }
+  for (const auto &[name, vcoeff] : GetVCoeffFieldMap())
+  {
+    AppendCoeffField(name, vcoeff->GetVDim(),
+                     [vcoeff](mfem::ElementTransformation &Tr,
+                              const mfem::IntegrationPoint &ip, mfem::Vector &value)
+                     { vcoeff->Eval(value, Tr, ip); });
+  }
+  for (const auto &[name, field] : domain_cell_fields)
+  {
+    MFEM_VERIFY(field.values && field.values->Size() == num_cells * field.num_comp,
+                "Domain cell field size does not match the mesh cell count!");
+    const double *data = field.values->HostRead();
+    AppendCellData(name, std::vector<T>(data, data + field.values->Size()), field.num_comp);
+  }
+
+  // The time step, with the offsets of the mesh, of the first step, and of the data of
+  // each array. Arrays not written at this step keep their last offset, and arrays first
+  // written at this step have the same offset at the previous steps.
+  const std::string steps = root + "/Steps";
+  file.AppendValue(steps + "/Values", static_cast<double>(GetTime()));
+  file.AppendValue(steps + "/NumberOfParts", num_parts);
+  for (const char *name :
+       {"PartOffsets", "PointOffsets", "CellOffsets", "ConnectivityIdOffsets"})
+  {
+    file.AppendValue(steps + "/" + name, std::int64_t{0});
+  }
+  vtkhdf_steps++;
+  file.SetAttribute(steps, "NSteps", std::vector<std::int64_t>{vtkhdf_steps});
+  auto AppendOffsets =
+      [&](std::map<std::string, VTKHDFArray> &arrays, const std::string &group)
+  {
+    for (auto &[name, array] : arrays)
+    {
+      for (; array.steps < vtkhdf_steps; array.steps++)
+      {
+        file.AppendValue(steps + "/" + group + "/" + name, array.offset);
+      }
+    }
+  };
+  AppendOffsets(vtkhdf_point_data, "PointDataOffsets");
+  AppendOffsets(vtkhdf_cell_data, "CellDataOffsets");
 }
 
 }  // namespace palace

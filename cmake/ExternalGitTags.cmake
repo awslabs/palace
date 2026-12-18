@@ -38,6 +38,12 @@ set(EXTERN_BUTTERFLYPACK_GIT_TAG
   "Git tag for external ButterflyPACK build"
 )
 
+# HDF5
+set(EXTERN_HDF5_URL
+  "https://github.com/HDFGroup/hdf5/releases/download/hdf5_1.14.6/hdf5-1.14.6.tar.gz" CACHE STRING
+  "URL for external HDF5 build"
+)
+
 # GSLIB
 set(EXTERN_GSLIB_URL
   "https://github.com/Nek5000/gslib.git" CACHE STRING

@@ -105,6 +105,12 @@ if(PALACE_WITH_GSLIB)
   include(ExternalGSLIB)
 endif()
 
+# Add HDF5
+if(PALACE_WITH_HDF5)
+  message(STATUS "===================== Configuring HDF5 dependency ======================")
+  include(ExternalHDF5)
+endif()
+
 # Add libCEED
 message(STATUS "==================== Configuring libCEED dependency ====================")
 include(ExternalLibCEED)

@@ -1,6 +1,6 @@
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
-  "$id": "urn:palace:schema:6-9-0",
+  "$id": "urn:palace:schema:6-10-0",
   "title": "Configuration File Schema",
   "description": "Palace configuration file schema for 3D electromagnetic simulations.",
   "type": "object",
@@ -486,6 +486,11 @@
         "GridFunction": {
           "type": "boolean",
           "description": "Set to `true` to output fields in MFEM grid function format for visualization with [GLVis](https://glvis.org/).",
+          "default": false
+        },
+        "VTKHDF": {
+          "type": "boolean",
+          "description": "Set to `true` to output fields in the [VTKHDF](https://docs.vtk.org/en/latest/vtk_file_formats/vtkhdf_file_format/index.html) format, for visualization with [ParaView](https://www.paraview.org/) 5.12 or later. Each data collection of the ParaView output is one HDF5 file, which holds all saved fields, under `vtkhdf` in place of `paraview`. Requires *Palace* built with HDF5 (`PALACE_WITH_HDF5`).",
           "default": false
         },
         "InteriorBoundaries": {

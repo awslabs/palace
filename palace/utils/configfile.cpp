@@ -254,14 +254,20 @@ ProblemData::ProblemData(const json &problem)
     output_formats.paraview = output_formats_it->value("Paraview", output_formats.paraview);
     output_formats.gridfunction =
         output_formats_it->value("GridFunction", output_formats.gridfunction);
+    output_formats.vtkhdf = output_formats_it->value("VTKHDF", output_formats.vtkhdf);
+#if !defined(PALACE_WITH_HDF5)
+    MFEM_VERIFY(!output_formats.vtkhdf,
+                "config[\"Problem\"][\"OutputFormats\"][\"VTKHDF\"] requires Palace "
+                "built with HDF5 (PALACE_WITH_HDF5)!");
+#endif
     output_formats.interior_boundaries =
         output_formats_it->value("InteriorBoundaries", output_formats.interior_boundaries);
     if (output_formats.interior_boundaries == InteriorBoundaryOutput::TWO_SIDED &&
-        !output_formats.paraview)
+        !output_formats.paraview && !output_formats.vtkhdf)
     {
       Mpi::Warning("config[\"Problem\"][\"OutputFormats\"][\"InteriorBoundaries\"] has no "
-                   "effect without ParaView output, as it only applies to the ParaView "
-                   "boundary data collection!\n");
+                   "effect without ParaView or VTKHDF output, as it only applies to the "
+                   "ParaView boundary data collection!\n");
     }
   }
 }

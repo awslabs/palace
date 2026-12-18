@@ -240,6 +240,7 @@ PostOperator<solver_t>::PostOperator(const config::ProblemData &problem,
   // Prepare for saving fields
   enable_paraview_output = problem.output_formats.paraview;
   enable_gridfunction_output = problem.output_formats.gridfunction;
+  enable_vtkhdf_output = problem.output_formats.vtkhdf;
   two_sided_bdr_output =
       (problem.output_formats.interior_boundaries == InteriorBoundaryOutput::TWO_SIDED);
   if (solver_t == ProblemType::DRIVEN)
@@ -373,9 +374,13 @@ PostOperator<solver_t>::PostOperator(const config::ProblemData &problem,
   // Clear previous ParaView output once per solve. Switching driven excitations only
   // changes subdirectories and must preserve output from earlier excitations. Field
   // evaluators and collections remain lazy so setup is paid only after a solution exists.
-  if (ShouldWriteParaviewFields())
+  if (ShouldWriteParaviewFields() && enable_paraview_output)
   {
     RemovePreviousOutput(post_dir / "paraview", fem_op->GetComm());
+  }
+  if (ShouldWriteParaviewFields() && enable_vtkhdf_output)
+  {
+    RemovePreviousOutput(post_dir / "vtkhdf", fem_op->GetComm());
   }
 
   // The electric energies a frequency-dependent material without a stored electric energy
@@ -906,9 +911,21 @@ void PostOperator<solver_t>::InitializeParaviewDataCollection(
     paraview_dir_v /= sub_folder_name;
     paraview_dir_b /= sub_folder_name;
   }
-  // Set up postprocessing for output to disk.
+  // Set up postprocessing for output to disk. The VTKHDF files are at the paths of the
+  // ParaView directories, under "vtkhdf", with the extension ".vtkhdf".
   paraview = {paraview_dir_v, &fem_op->GetNDSpace().GetParMesh()};
   paraview_bdr = {paraview_dir_b, &fem_op->GetNDSpace().GetParMesh()};
+  auto VTKHDFPath = [&](const fs::path &paraview_dir)
+  {
+    if (!enable_vtkhdf_output)
+    {
+      return std::string();
+    }
+    auto path = post_dir / "vtkhdf" / paraview_dir.lexically_relative(paraview_root);
+    return path.replace_extension(".vtkhdf").string();
+  };
+  paraview->SetOutputFormats(enable_paraview_output, VTKHDFPath(paraview_dir_v));
+  paraview_bdr->SetOutputFormats(enable_paraview_output, VTKHDFPath(paraview_dir_b));
 
   const mfem::VTKFormat format = mfem::VTKFormat::BINARY32;
   const bool use_ho = true;

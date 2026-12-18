@@ -183,6 +183,20 @@ subfolder, see [Lumped and wave port excitation](boundaries.md#Lumped-and-wave-p
 read these files. Older versions may work with a compatible VTK/Expat combination,
 but are not supported because some distribution builds fail to parse raw-appended data.
 
+As an alternative to the ParaView VTK XML files, set
+[`config["Problem"]["OutputFormats"]["VTKHDF"]`](../config/reference.md#config-problem-outputformats)
+to `true` to write the same fields in the
+[VTKHDF](https://docs.vtk.org/en/latest/vtk_file_formats/vtkhdf_file_format/index.html)
+format, an HDF5 file which ParaView 5.12 or newer reads. This format needs *Palace* built
+with HDF5 (`PALACE_WITH_HDF5=ON`). Each ParaView directory is then one `.vtkhdf` file at
+the same path under `vtkhdf/`, for example `vtkhdf/driven.vtkhdf` and
+`vtkhdf/driven_boundary.vtkhdf`. The file holds the mesh once and the fields of all saved
+steps as time steps, with the data of each MPI process as one part. This gives far fewer
+files than the VTK XML output, which writes one file for each process at each step. The
+final step of the domain output adds the `Rank` and `Indicator` cell fields. In the VTKHDF
+file, these fields also show at the earlier steps, and the final step shows the point
+fields of the step before it. Set `"Paraview": false` to write the VTKHDF format only.
+
 ParaView is recommended to visualize large simulations in parallel. The grid function (GLVis)
 format can be useful to embed visualizations in webpages with its
 [Javascript version](https://github.com/GLVis/glvis-js/).

@@ -20,6 +20,9 @@
 #if defined(PALACE_WITH_PARMETIS)
 #include <parmetis.h>
 #endif
+#if defined(PALACE_WITH_HDF5)
+#include <hdf5.h>
+#endif
 #if defined(PALACE_WITH_SUPERLU)
 #include <superlu_defs.h>
 #endif
@@ -227,6 +230,10 @@ std::vector<std::pair<std::string, std::string>> GetDependencyVersions()
   cudssGetProperty(MINOR_VERSION, &minor);
   cudssGetProperty(PATCH_LEVEL, &patch);
   versions.emplace_back("cuDSS", fmt::format("{}.{}.{}", major, minor, patch));
+#endif
+#if defined(PALACE_WITH_HDF5)
+  versions.emplace_back(
+      "HDF5", fmt::format("{}.{}.{}", H5_VERS_MAJOR, H5_VERS_MINOR, H5_VERS_RELEASE));
 #endif
 #if defined(PALACE_WITH_GSLIB)
   versions.emplace_back("GSLIB", DecodeVersion(GetGslibReleaseVersion(), 10000, 100));

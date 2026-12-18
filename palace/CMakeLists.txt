@@ -42,6 +42,7 @@ set(PALACE_WITH_SLEPC ON CACHE BOOL "Build with SLEPc eigenvalue solver")
 set(PALACE_WITH_ARPACK OFF CACHE BOOL "Build with ARPACK eigenvalue solver")
 set(PALACE_WITH_SUNDIALS ON CACHE BOOL "Build with SUNDIALS time integrators")
 set(PALACE_WITH_GSLIB ON CACHE BOOL "Build with GSLIB for high-order field interpolation")
+set(PALACE_WITH_HDF5 OFF CACHE BOOL "Build with HDF5 for VTKHDF field output")
 
 set(ANALYZE_SOURCES_CLANG_TIDY OFF CACHE BOOL "Run static analysis checks using clang-tidy")
 set(ANALYZE_SOURCES_CPPCHECK OFF CACHE BOOL "Run static analysis checks using cppcheck")
@@ -758,6 +759,14 @@ if(PALACE_WITH_GSLIB)
     SOURCE ${CMAKE_SOURCE_DIR}/utils/gslibversion.cpp
     APPEND PROPERTY INCLUDE_DIRECTORIES ${GSLIB_INCLUDE_DIR}
   )
+endif()
+
+# Link HDF5 (C library), set the search prefix with HDF5_ROOT
+if(PALACE_WITH_HDF5)
+  find_package(HDF5 REQUIRED COMPONENTS C)
+  message(STATUS "Found HDF5: ${HDF5_VERSION}")
+  target_link_libraries(${LIB_TARGET_NAME} PUBLIC HDF5::HDF5)
+  target_compile_definitions(${LIB_TARGET_NAME} PUBLIC PALACE_WITH_HDF5)
 endif()
 
 target_link_libraries(

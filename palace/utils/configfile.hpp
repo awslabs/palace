@@ -55,6 +55,9 @@ public:
   // Enable MFEM GLVis grid function output format.
   bool gridfunction = false;
 
+  // Enable VTKHDF output format (one HDF5 file for all saved fields, read by ParaView).
+  bool vtkhdf = false;
+
   // Representation of interior boundary faces in the ParaView boundary output: the average
   // of the traces of the two sides, or one copy of the face for each side.
   InteriorBoundaryOutput interior_boundaries = InteriorBoundaryOutput::AVERAGE;

@@ -79,6 +79,12 @@ class Palace(CMakePackage, CudaPackage, ROCmPackage):
         description="Build with GSLIB library for high-order field interpolation",
     )
     variant(
+        "hdf5",
+        default=False,
+        description="Build with HDF5 library for VTKHDF field output",
+        when="@0.21:",
+    )
+    variant(
         "asan",
         default=False,
         description="Build with address-sanitizer enabled (leads to severe loss of performance)",
@@ -460,6 +466,10 @@ class Palace(CMakePackage, CudaPackage, ROCmPackage):
         depends_on("arpack-ng+mpi+icb")
         depends_on("arpack-ng+shared", when="+shared")
         depends_on("arpack-ng~shared", when="~shared")
+
+    depends_on("hdf5", when="+hdf5")
+    depends_on("hdf5+shared", when="+hdf5+shared")
+    depends_on("hdf5~shared", when="+hdf5~shared")
 
     with when("+gslib @0.14:"):
         depends_on("gslib+mpi")
@@ -942,6 +952,7 @@ class Palace(CMakePackage, CudaPackage, ROCmPackage):
             self.define_from_variant("PALACE_WITH_ARPACK", "arpack"),
             self.define_from_variant("PALACE_WITH_CUDA", "cuda"),
             self.define_from_variant("PALACE_WITH_GSLIB", "gslib"),
+            self.define_from_variant("PALACE_WITH_HDF5", "hdf5"),
             self.define_from_variant("PALACE_WITH_HIP", "rocm"),
             self.define_from_variant("PALACE_WITH_LIBXSMM", "libxsmm"),
             self.define_from_variant("PALACE_WITH_MUMPS", "mumps"),

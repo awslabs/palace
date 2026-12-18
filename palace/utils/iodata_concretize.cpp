@@ -59,6 +59,7 @@ void ConcretizeProblem(const config::ProblemData &problem, json &j_problem)
       j_problem["OutputFormats"],
       {{"Paraview", problem.output_formats.paraview},
        {"GridFunction", problem.output_formats.gridfunction},
+       {"VTKHDF", problem.output_formats.vtkhdf},
        {"InteriorBoundaries", ToString(problem.output_formats.interior_boundaries)}});
 }
 
