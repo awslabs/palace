@@ -890,15 +890,26 @@ void DrivenSubstructuredSweep::SampleEnvironment()
   Mpi::Broadcast(num_limited, model.limited.data(), 0, comm);
   if (num_limited > 0)
   {
-    Mpi::Warning(
-        "The samples of the rational environment model are not accurate to "
-        "\"AdaptiveTol\" {:.3e} in {:d} regions of the band, where its sampling took "
-        "them again and again without its error falling: {} GHz (the least error of "
-        "their samples). The results there are as accurate as those samples: "
-        "condensing the environment exactly "
-        "(config[\"Solver\"][\"Substructuring\"][\"CompressionTol\"] 0) makes them "
-        "more so!\n",
-        tol, num_limited / 3, LimitedRegions(model.limited, unit_GHz));
+    // What limits the samples there: a compressed condensation's error, which the poles
+    // amplify; else the terms of the modes held apart, of nearly equal ones off by the
+    // mixing of their eigenvectors within the eigensolve's tolerance; else rounding.
+    const char *why =
+        (sub.compression_tol > 0.0)
+            ? "condensing the environment exactly "
+              "(config[\"Solver\"][\"Substructuring\"][\"CompressionTol\"] 0) makes them "
+              "more so"
+        : (model.modal.Size() > 0)
+            ? "the environment's modes held apart there limit them, nearly equal ones "
+              "leaving their terms off by the mixing of their eigenvectors within "
+              "the tolerance of their eigensolve"
+            : "the rounding of the condensation, which the poles there amplify, "
+              "limits them";
+    Mpi::Warning("The samples of the rational environment model are not accurate to "
+                 "\"AdaptiveTol\" {:.3e} in {:d} regions of the band, where its sampling "
+                 "took them again and again without its error falling: {} GHz (the least "
+                 "error of their samples). The results there are as accurate as those "
+                 "samples: {}!\n",
+                 tol, num_limited / 3, LimitedRegions(model.limited, unit_GHz), why);
   }
   utils::PrettyPrint(model.omega, unit_GHz, " Sampled frequencies (GHz):");
   utils::PrettyPrint(errors, 1.0, " Sample errors:");
