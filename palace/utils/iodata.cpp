@@ -911,6 +911,23 @@ void IoData::CheckConfiguration()
                    "offline adaptive driven sweep only: "
                    "\"Solver.Substructuring.EnvironmentModes\" is not used!\n");
     }
+    {
+      // The modes found and saved by one run, and read by another (see
+      // SubstructuringData::environment_modes_only).
+      const auto &sub = *solver.substructuring;
+      MFEM_VERIFY((!sub.environment_modes_only && sub.environment_modes_file.empty()) ||
+                      sub.environment_modes,
+                  "\"Solver.Substructuring.EnvironmentModesOnly\" and "
+                  "\"Solver.Substructuring.EnvironmentModesFile\" are of the environment's "
+                  "modes: set \"Solver.Substructuring.EnvironmentModes\"!");
+      MFEM_VERIFY(!sub.environment_modes_only || sub.environment_modes_file.empty(),
+                  "\"Solver.Substructuring.EnvironmentModesOnly\" saves the environment's "
+                  "modes, which \"Solver.Substructuring.EnvironmentModesFile\" reads: not "
+                  "both!");
+      MFEM_VERIFY(!sub.environment_modes_only || sub.save_model,
+                  "\"Solver.Substructuring.EnvironmentModesOnly\" saves the environment's "
+                  "modes in the model: set \"Solver.Substructuring.SaveModel\"!");
+    }
 
     // A driven sweep solves the region as a driven problem with the dense S_E of the
     // environment on Γ (see the SpaceOperator of an environment), by FGMRES preconditioned

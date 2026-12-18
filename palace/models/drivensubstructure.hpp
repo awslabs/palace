@@ -193,6 +193,8 @@ struct DrivenSubstructureModel
   {
     std::vector<std::complex<double>> lambda, norm, src, port;
     std::vector<std::vector<std::complex<double>>> uK, uC, uM;
+    // The window of the modes' search (nondimensional ω): those in it held apart.
+    double lo = 0.0, hi = 0.0;
 
     std::size_t Size() const { return lambda.size(); }
     // Mode m's coupling u_m(ω) on Γ.
@@ -234,11 +236,16 @@ struct DrivenSubstructureModel
   // (superseding the previous ones), and the records of the frequencies, which rank 0
   // writes, S from the shares of the processes in chunks.
   void WriteHeader(const std::string &path, bool create = true) const;
-  // The record of the modal part, appended once it is known (the header's version then
-  // marks the records as remainders).
+  // The records of the modal part and of its window, appended once they are known (the
+  // header's version then marks the records as remainders).
   void WriteModes(const std::string &path) const;
   void AppendRecord(const std::string &path, const Record &r, MPI_Comm comm) const;
   void ReadHeader(const std::string &path, MPI_Comm comm);
+  // The modal part of a model and its window, with the fingerprints of its environment,
+  // excitations and ports and its interface records, of a model saved by a run with
+  // config["Solver"]["Substructuring"]["EnvironmentModesOnly"], which has no records of
+  // frequencies (see DrivenSubstructuredSweep). Collective.
+  void ReadModes(const std::string &path, MPI_Comm comm);
   // Number of complete records of frequencies in the file.
   int NumRecords(const std::string &path) const;
 
@@ -278,6 +285,10 @@ struct DrivenSubstructureModel
 
 private:
   std::size_t RecordBytes() const;
+
+  // The modal part from the entries of its record (see WriteModes), false for entries
+  // which are not those of one.
+  bool SetModalPart(const std::vector<std::complex<double>> &x);
 };
 
 //
