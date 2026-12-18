@@ -519,6 +519,134 @@ void NodalFields::Read(const std::string &path, const std::string &mesh_file,
       names.size(), (names.size() > 1) ? "s" : "", rows, n);
 }
 
+void NodalFields::RemoveCurvature(mfem::Mesh &mesh)
+{
+  // The mesh without its curvature moves with its vertices.
+  auto old_fec = std::move(fec);
+  auto old_fespace = std::move(fespace);
+  auto old_values = std::move(values);
+  fec = std::make_unique<mfem::H1_FECollection>(1, mesh.Dimension());
+  Reset(mesh);
+  const auto *h_old = old_values->HostRead();
+  auto *h_values = values->HostReadWrite();
+  mfem::Array<int> old_dofs, dofs;
+  for (int vtx = 0; vtx < mesh.GetNV(); vtx++)
+  {
+    old_fespace->GetVertexDofs(vtx, old_dofs);
+    fespace->GetVertexDofs(vtx, dofs);
+    for (int c = 0; c < VDim(); c++)
+    {
+      h_values[fespace->DofToVDof(dofs[0], c)] =
+          h_old[old_fespace->DofToVDof(old_dofs[0], c)];
+    }
+  }
+}
+
+void NodalFields::TransferElements(mfem::Mesh &new_mesh, const std::vector<int> *map)
+{
+  auto old_fespace = std::move(fespace);
+  auto old_values = std::move(values);
+  Reset(new_mesh);
+  const auto &old_mesh = *old_fespace->GetMesh();
+  mfem::Array<int> vdofs;
+  mfem::Vector v;
+  for (int e = 0; e < old_mesh.GetNE(); e++)
+  {
+    const int k = map ? (*map)[e] : e;
+    if (k < 0)
+    {
+      continue;
+    }
+    old_fespace->GetElementVDofs(e, vdofs);
+    old_values->GetSubVector(vdofs, v);
+    fespace->GetElementVDofs(k, vdofs);
+    values->SetSubVector(vdofs, v);
+  }
+}
+
+void NodalFields::TransferToChildren(mfem::Mesh &new_mesh, const mfem::Array<int> &parents)
+{
+  // Evaluate the fields of each parent element at the nodes of its children.
+  auto old_fespace = std::move(fespace);
+  auto old_values = std::move(values);
+  Reset(new_mesh);
+  const auto &old_mesh = *old_fespace->GetMesh();
+  const int vdim = VDim();
+  mfem::IsoparametricTransformation T, T_parent;
+  mfem::InverseElementTransformation inverse;
+  mfem::IntegrationPoint ip;
+  mfem::Array<int> vdofs;
+  mfem::Vector p(sdim), v(vdim);
+  auto *h_values = values->HostReadWrite();
+  for (int k = 0; k < new_mesh.GetNE(); k++)
+  {
+    new_mesh.GetElementTransformation(k, &T);
+    old_mesh.GetElementTransformation(parents[k], &T_parent);
+    inverse.SetTransformation(T_parent);
+    const auto &fe = *fespace->GetFE(k);
+    const int nd = fe.GetDof();
+    fespace->GetElementVDofs(k, vdofs);
+    for (int j = 0; j < nd; j++)
+    {
+      T.Transform(fe.GetNodes().IntPoint(j), p);
+      MFEM_VERIFY(inverse.Transform(p, ip) != mfem::InverseElementTransformation::Unknown,
+                  "A node of a split element is not in its parent element!");
+      old_values->GetVectorValue(parents[k], ip, v);
+      for (int c = 0; c < vdim; c++)
+      {
+        h_values[vdofs[c * nd + j]] = v(c);
+      }
+    }
+  }
+}
+
+void NodalFields::Update()
+{
+  fespace->Update();
+  values->Update();
+  fespace->UpdatesFinished();
+}
+
+NodalFields::Record NodalFields::TakeRecord()
+{
+  // The space orders the values by component (byNODES).
+  Record record;
+  record.x = DofPositions(*fespace);
+  record.v.Swap(*values);
+  Release();
+  return record;
+}
+
+void NodalFields::Reassign(mfem::Mesh &mesh, const Record &record)
+{
+  // The positions are computed from the same nodes, up to rounding.
+  const std::size_t n = record.x.size() / sdim;
+  const PointIndex index(record.x.data(), n, sdim,
+                         Tolerance(record.x.data(), n, sdim, 1.0e-12));
+  const int vdim = VDim();
+  const auto *h_v = record.v.HostRead();
+  Reset(mesh);
+  const auto x = DofPositions(*fespace);
+  auto *h_values = values->HostReadWrite();
+  std::vector<int> found;
+  for (int i = 0; i < fespace->GetNDofs(); i++)
+  {
+    index.Find(&x[static_cast<std::size_t>(sdim) * i], found);
+    MFEM_VERIFY(!found.empty(),
+                "A node of the mesh is not at a node of the mesh before its change!");
+    for (int c = 0; c < vdim; c++)
+    {
+      h_values[fespace->DofToVDof(i, c)] = h_v[c * n + found[0]];
+    }
+  }
+}
+
+void NodalFields::Release()
+{
+  values.reset();
+  fespace.reset();
+}
+
 bool MovedFileNodes(const mfem::Mesh &mesh, const std::string &mesh_file)
 {
   const auto *nodes = mesh.GetNodes();

@@ -32,6 +32,8 @@ struct DomainData;
 namespace mesh
 {
 
+class NodalFields;
+
 //
 // Functions for mesh related functionality.
 //
@@ -43,8 +45,11 @@ namespace mesh
 // before Preprocess hooks on the solver mutate the serial mesh (e.g. BoundaryMode
 // submesh extraction). With `parallel_nc`, a nonconforming mesh which Palace saved is read
 // in parallel instead (see ReadNCMeshCoarse): every process gets its coarse mesh, which
-// Partition refines, and iodata keeps the rest of the file for Partition.
-std::unique_ptr<mfem::Mesh> Load(IoData &iodata, MPI_Comm comm, bool parallel_nc = true);
+// Partition refines, and iodata keeps the rest of the file for Partition. With `fields`,
+// the design velocities are read onto the mesh as read from the file, and follow its
+// preparation; the mesh is then read whole.
+std::unique_ptr<mfem::Mesh> Load(IoData &iodata, MPI_Comm comm, bool parallel_nc = true,
+                                 NodalFields *fields = nullptr);
 
 // The path of the mesh which Load exports to the output directory before cracking it, with
 // config["Model"]["ExportPrerefinedMesh"].
