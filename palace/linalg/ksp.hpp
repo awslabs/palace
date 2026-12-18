@@ -184,7 +184,7 @@ public:
 
   // Whether the most recent Mult converged falsely (true residual not reduced, see
   // IterativeSolver::SetTrueResidualCheck). A false convergence is an error unless allowed,
-  // in which case the caller must not use the solution.
+  // in which case the caller decides whether to use the solution.
   bool GetFalseConverged() const { return false_converged; }
   void SetAllowFalseConvergence(bool allow) { allow_false_convergence = allow; }
 

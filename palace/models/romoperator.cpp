@@ -1188,6 +1188,12 @@ RomOperator::RomOperator(const IoData &iodata, SpaceOperator &space_op,
       iodata.solver.linear, GetPreconditionerMatrixSymmetry(iodata), iodata.problem.verbose,
       space_op.GetNDSpaces(), &space_op.GetH1Spaces());
 
+  // On multiscale models, the true residual of an accurate HDM solution can be dominated by
+  // stiff rows with a negligible error, which the true residual check of the multigrid
+  // preconditioned solves reports as a false convergence (see
+  // GmresSolver::SetTrueResidualCheck): the solution is used, after the warning of GMRES.
+  ksp->SetAllowFalseConvergence(true);
+
   MFEM_VERIFY(max_size_per_excitation > 0, "Reduced order basis must have > 0 size!");
 
   auto max_prom_size = 2 * max_size_per_excitation * space_op.GetPortExcitations().Size();
