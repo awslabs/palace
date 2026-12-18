@@ -213,7 +213,7 @@ EnvironmentModes::Solve(SpaceOperator &space_op, const SubstructureInterface &if
   }
   config::LinearSolverData linear;
   linear.krylov_solver = KrylovSolver::FGMRES;
-  linear.tol = std::min(1.0e-10, 0.1 * opts.tol);
+  linear.tol = std::min(1.0e-10, 1.0e-2 * opts.tol);
   linear.max_it = 20;
   linear.max_size = 20;
   auto pc = std::make_unique<HeldSolve>(solve, held);

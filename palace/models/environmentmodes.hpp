@@ -27,7 +27,7 @@ struct SubstructureInterface;
 // The modes are found above a frequency ω by SLEPc's quadratic eigensolver, with
 // shift-and-invert at iω by the environment's factorization there: the solves of FGMRES
 // with its solve on the interior as its inverse, the essential DOFs passed through,
-// converge to a tenth of the eigensolver's tolerance in one iteration (a few with
+// converge to a hundredth of the eigensolver's tolerance in one iteration (a few with
 // compressed factors). The eigenvectors of a repeated eigenvalue (within kClusterTol, as by
 // a symmetry), any basis of its eigenspace, are made orthogonal in the bilinear form
 // φᵀ (2λM + C) ψ, so that the terms of the modes add up to that of the eigenvalue, which
