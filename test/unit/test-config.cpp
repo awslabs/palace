@@ -1639,6 +1639,41 @@ TEST_CASE("Config Eigenmode iteration limits", "[config][Serial]")
   CHECK(nonlinear.nonlinear_max_it == 500);
 }
 
+TEST_CASE("Config Sensitivity", "[config][Serial]")
+{
+  auto Config = [](const json &sensitivity)
+  {
+    return json{
+        {"Problem", {{"Type", "Electrostatic"}, {"Output", "test_output"}}},
+        {"Model", {{"Mesh", "test.msh"}}},
+        {"Domains", {{"Materials", {{{"Attributes", {1}}}}}}},
+        {"Boundaries",
+         {{"Ground", {{"Attributes", {1}}}},
+          {"Terminal",
+           {{{"Index", 1}, {"Attributes", {2}}}, {{"Index", 2}, {"Attributes", {3}}}}}}},
+        {"Solver", json::object()},
+        {"Sensitivity", sensitivity}};
+  };
+
+  SECTION("Velocities and defaults")
+  {
+    const auto config = Config({{"Velocities", "velocities.csv"}});
+    IoData iodata(config, false);
+    const auto &sensitivity = iodata.sensitivity;
+    CHECK(sensitivity.velocities == "velocities.csv");
+    CHECK(!sensitivity.empty());
+    const IoData material_only(Config(json::object()), false);
+    CHECK(!material_only.sensitivity.empty());
+    CHECK(material_only.sensitivity.velocities.empty());
+    auto none = Config(json::object());
+    none.erase("Sensitivity");
+    CHECK(IoData(none, false).sensitivity.empty());
+
+    const auto resolved = IoData::ConcretizeDefaults(iodata, config);
+    CHECK(resolved["Sensitivity"] == json{{"Velocities", "velocities.csv"}});
+  }
+}
+
 TEST_CASE("Config output formats", "[config][Serial]")
 {
   // The standard output of a configuration parse, for its warnings.
