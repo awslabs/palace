@@ -4,7 +4,7 @@
 #ifndef PALACE_FEM_LINEARFORM_HPP
 #define PALACE_FEM_LINEARFORM_HPP
 
-#include <memory>
+#include <optional>
 #include <vector>
 #include <mfem.hpp>
 #include "linalg/vector.hpp"
@@ -15,11 +15,11 @@ namespace palace
 class FiniteElementSpace;
 
 // Assemble scalar (Q, v) and H(curl) (Q, v) loads using libCEED's transpose basis
-// and element restrictions. General MFEM coefficients are evaluated on the host at
-// assembly time; no element load vectors or host contractions with the test basis
-// are formed. Boundary loads require a full-dimensional mesh.
-// Coefficients and the finite element space must outlive this form. Markers are copied.
-// Point/delta loads require their specialized integrators and are not supported here.
+// and element restrictions. General MFEM coefficients and geometry Jacobians are evaluated
+// on the host at assembly time; no element load vectors or host contractions with the test
+// basis are formed. Embedded boundary loads use MFEM assembly. Coefficients and the finite
+// element space must outlive this form. Global attribute lists are copied. Point/delta
+// loads require their specialized integrators and are not supported here.
 class LinearForm
 {
 private:
@@ -28,42 +28,51 @@ private:
     mfem::Coefficient *scalar;
     mfem::VectorCoefficient *vector;
     bool boundary;
-    bool restricted;
-    mfem::Array<int> marker;
+    std::optional<std::vector<int>> attributes;
   };
-
-  struct AssemblyData;
-  mutable std::vector<std::unique_ptr<AssemblyData>> assembly_data;
-
-  const FiniteElementSpace &fespace;
+  FiniteElementSpace &fespace;
   std::vector<Integrator> integrators;
-
   void AddIntegrator(mfem::Coefficient *scalar, mfem::VectorCoefficient *vector,
-                     bool boundary, const mfem::Array<int> *marker);
+                     bool boundary, std::optional<std::vector<int>> attributes);
+  void AssembleEmbedded(Vector &rhs) const;
 
 public:
-  explicit LinearForm(const FiniteElementSpace &fespace);
-  ~LinearForm();
-  LinearForm(const LinearForm &) = delete;
-  LinearForm &operator=(const LinearForm &) = delete;
-
-  void AddDomainIntegrator(mfem::Coefficient &Q, const mfem::Array<int> *marker = nullptr)
+  explicit LinearForm(FiniteElementSpace &fespace) : fespace(fespace) {}
+  void AddDomainIntegrator(mfem::Coefficient &Q)
   {
-    AddIntegrator(&Q, nullptr, false, marker);
+    AddIntegrator(&Q, nullptr, false, std::nullopt);
   }
-  void AddDomainIntegrator(mfem::VectorCoefficient &Q,
-                           const mfem::Array<int> *marker = nullptr)
+  void AddDomainIntegratorOnAttributes(mfem::Coefficient &Q,
+                                       const std::vector<int> &attributes)
   {
-    AddIntegrator(nullptr, &Q, false, marker);
+    AddIntegrator(&Q, nullptr, false, attributes);
   }
-  void AddBoundaryIntegrator(mfem::Coefficient &Q, const mfem::Array<int> *marker = nullptr)
+  void AddDomainIntegrator(mfem::VectorCoefficient &Q)
   {
-    AddIntegrator(&Q, nullptr, true, marker);
+    AddIntegrator(nullptr, &Q, false, std::nullopt);
   }
-  void AddBoundaryIntegrator(mfem::VectorCoefficient &Q,
-                             const mfem::Array<int> *marker = nullptr)
+  void AddDomainIntegratorOnAttributes(mfem::VectorCoefficient &Q,
+                                       const std::vector<int> &attributes)
   {
-    AddIntegrator(nullptr, &Q, true, marker);
+    AddIntegrator(nullptr, &Q, false, attributes);
+  }
+  void AddBoundaryIntegrator(mfem::Coefficient &Q)
+  {
+    AddIntegrator(&Q, nullptr, true, std::nullopt);
+  }
+  void AddBoundaryIntegratorOnAttributes(mfem::Coefficient &Q,
+                                         const std::vector<int> &attributes)
+  {
+    AddIntegrator(&Q, nullptr, true, attributes);
+  }
+  void AddBoundaryIntegrator(mfem::VectorCoefficient &Q)
+  {
+    AddIntegrator(nullptr, &Q, true, std::nullopt);
+  }
+  void AddBoundaryIntegratorOnAttributes(mfem::VectorCoefficient &Q,
+                                         const std::vector<int> &attributes)
+  {
+    AddIntegrator(nullptr, &Q, true, attributes);
   }
 
   // Overwrite the local (L-)vector. Each call re-evaluates the coefficients, including

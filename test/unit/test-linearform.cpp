@@ -9,23 +9,27 @@
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/benchmark/catch_benchmark_all.hpp>
 #include <catch2/generators/catch_generators_all.hpp>
-#include "fem/coefficient.hpp"
 #include "fem/fespace.hpp"
 #include "fem/integrator.hpp"
 #include "fem/linearform.hpp"
 #include "fem/mesh.hpp"
-#include "models/spaceoperator.hpp"
-#include "models/surfacecurrentoperator.hpp"
 #include "test-helpers.hpp"
 #include "utils/communication.hpp"
 #include "utils/configfile.hpp"
-#include "utils/units.hpp"
 
 namespace palace
 {
 
 namespace
 {
+
+void AssembleReference(mfem::LinearForm &form)
+{
+  form.UseFastAssembly(false);
+  form.UseDevice(false);
+  form.Assemble();
+  form.UseDevice(true);
+}
 
 class TimeLoad : public mfem::Coefficient
 {
@@ -57,6 +61,21 @@ TEST_CASE("libCEED linear forms agree with element assembly",
   fem::DefaultIntegrationOrder::q_order_extra_pk = 0;
   fem::DefaultIntegrationOrder::q_order_extra_qk = 0;
   mfem::Mesh serial(TestMeshPath(file), 1, 1);
+  for (int i = 0; i < serial.GetNE(); ++i)
+  {
+    serial.SetAttribute(i, 1 + i % 3);
+  }
+  // On the mixed mesh the selected attributes exclude a whole boundary geometry.
+  const bool mixed_boundary = serial.GetNumGeometries(serial.Dimension() - 1) > 1;
+  for (int i = 0; i < serial.GetNBE(); ++i)
+  {
+    const int attr =
+        mixed_boundary
+            ? (serial.GetBdrElementGeometry(i) == mfem::Geometry::TRIANGLE ? 2 : 1)
+            : 1 + i % 3;
+    serial.SetBdrAttribute(i, attr);
+  }
+  serial.SetAttributes();
   serial.EnsureNodes();
   const int dim = serial.Dimension();
   Mesh mesh(Mpi::World(), serial);
@@ -88,52 +107,54 @@ TEST_CASE("libCEED linear forms agree with element assembly",
   }
   LinearForm form(space);
   mfem::LinearForm reference(&space.Get());
-  auto *ref_integ =
-      vector ? static_cast<mfem::LinearFormIntegrator *>(
-                   new VectorFEBoundaryLFIntegrator(field))
-             : static_cast<mfem::LinearFormIntegrator *>(new BoundaryLFIntegrator(scalar));
-  if (boundary)
+  std::vector<int> selected;
+  for (int a : attrs)
   {
-    if (vector)
+    if (marker[a - 1])
     {
-      form.AddBoundaryIntegrator(field, restricted ? &marker : nullptr);
-    }
-    else
-    {
-      form.AddBoundaryIntegrator(scalar, restricted ? &marker : nullptr);
-    }
-    if (restricted)
-    {
-      reference.AddBoundaryIntegrator(ref_integ, marker);
-    }
-    else
-    {
-      reference.AddBoundaryIntegrator(ref_integ);
+      selected.push_back(a);
     }
   }
-  else
+  auto add = [&](auto &coefficient, auto *ref_integ)
   {
-    if (vector)
+    if (boundary && restricted)
     {
-      form.AddDomainIntegrator(field, restricted ? &marker : nullptr);
+      form.AddBoundaryIntegratorOnAttributes(coefficient, selected);
+      reference.AddBoundaryIntegrator(ref_integ, marker);
     }
-    else
+    else if (boundary)
     {
-      form.AddDomainIntegrator(scalar, restricted ? &marker : nullptr);
+      form.AddBoundaryIntegrator(coefficient);
+      reference.AddBoundaryIntegrator(ref_integ);
     }
-    if (restricted)
+    else if (restricted)
     {
+      form.AddDomainIntegratorOnAttributes(coefficient, selected);
       reference.AddDomainIntegrator(ref_integ, marker);
     }
     else
     {
+      form.AddDomainIntegrator(coefficient);
       reference.AddDomainIntegrator(ref_integ);
     }
+  };
+  if (vector && boundary)
+  {
+    add(field, new VectorFEBoundaryLFIntegrator(field));
   }
-  reference.UseFastAssembly(false);
-  reference.UseDevice(false);
-  reference.Assemble();
-  reference.UseDevice(true);
+  else if (vector)
+  {
+    add(field, new VectorFEDomainLFIntegrator(field));
+  }
+  else if (boundary)
+  {
+    add(scalar, new BoundaryLFIntegrator(scalar));
+  }
+  else
+  {
+    add(scalar, new DomainLFIntegrator(scalar));
+  }
+  AssembleReference(reference);
   Vector actual, expected(reference), error;
   form.Assemble(actual);
   error = actual;
@@ -191,6 +212,8 @@ TEST_CASE("libCEED linear forms refresh coefficients and combine loads on an NC 
   mfem::LinearForm reference(&space.Get());
   if (vector)
   {
+    form.AddDomainIntegrator(surface_field);
+    reference.AddDomainIntegrator(new VectorFEDomainLFIntegrator(surface_field));
     form.AddDomainIntegrator(field);
     form.AddBoundaryIntegrator(surface_field);
     reference.AddDomainIntegrator(new VectorFEDomainLFIntegrator(field));
@@ -198,17 +221,17 @@ TEST_CASE("libCEED linear forms refresh coefficients and combine loads on an NC 
   }
   else
   {
+    form.AddDomainIntegrator(surface);
+    reference.AddDomainIntegrator(new DomainLFIntegrator(surface));
     form.AddDomainIntegrator(source);
     form.AddBoundaryIntegrator(surface);
     reference.AddDomainIntegrator(new DomainLFIntegrator(source));
     reference.AddBoundaryIntegrator(new BoundaryLFIntegrator(surface));
   }
-  reference.UseFastAssembly(false);
-  reference.UseDevice(false);
   for (double time : {0.0, 2.0})
   {
     source.SetTime(time);
-    reference.Assemble();
+    AssembleReference(reference);
     Vector actual;
     form.Assemble(actual);
     Vector actual_t(space.GetTrueVSize()), expected_t(space.GetTrueVSize());
@@ -219,19 +242,17 @@ TEST_CASE("libCEED linear forms refresh coefficients and combine loads on an NC 
             2.0e-12 * linalg::Norml2(Mpi::World(), expected_t));
   }
 
-  // An explicitly empty marker differs from an unrestricted integrator.
-  mfem::Array<int> marker(mesh.Get().bdr_attributes.Max());
-  marker = 0;
+  std::vector<int> attributes;
   LinearForm empty(space);
   if (vector)
   {
-    empty.AddBoundaryIntegrator(surface_field, &marker);
+    empty.AddBoundaryIntegratorOnAttributes(surface_field, attributes);
   }
   else
   {
-    empty.AddBoundaryIntegrator(surface, &marker);
+    empty.AddBoundaryIntegratorOnAttributes(surface, attributes);
   }
-  marker = 1;  // The form owns its copy of the marker.
+  attributes.push_back(1);
   Vector actual(space.GetVSize());
   actual = 12.0;
   empty.Assemble(actual);
@@ -265,9 +286,7 @@ TEST_CASE("libCEED linear forms allow ranks without elements",
     form.AddDomainIntegrator(source);
     reference.AddDomainIntegrator(new VectorFEDomainLFIntegrator(source));
   }
-  reference.UseFastAssembly(false);
-  reference.UseDevice(false);
-  reference.Assemble();
+  AssembleReference(reference);
   Vector actual;
   form.Assemble(actual);
   Vector actual_t(space.GetTrueVSize()), expected_t(space.GetTrueVSize());
@@ -283,55 +302,82 @@ TEST_CASE("libCEED linear forms allow ranks without elements",
   }
 }
 
-TEST_CASE("Embedded boundary excitations retain the MFEM assembly path",
+TEST_CASE("Embedded meshes assemble restricted and unrestricted mixed loads with MFEM",
           "[LinearForm][Serial][Parallel][GPU]")
 {
+  const bool vector = GENERATE(false, true);
+  const bool restricted = GENERATE(false, true);
+  CAPTURE(vector, restricted);
   config::SolverData solver;
   solver.order = 2;
   test::IntegrationSettingsGuard settings(solver);
   mfem::Mesh serial =
       mfem::Mesh::MakeCartesian2D(2, 2, mfem::Element::QUADRILATERAL, false);
+  serial.SetAttribute(0, 2);
+  serial.SetAttributes();
   serial.SetCurvature(1, false, 3, mfem::Ordering::byNODES);
-  std::vector<std::unique_ptr<Mesh>> meshes;
-  meshes.push_back(std::make_unique<Mesh>(Mpi::World(), serial));
-  config::MaterialData material;
-  material.attributes = {1};
-  config::DomainData domains;
-  domains.attributes = {1};
-  domains.materials = {material};
-  config::BoundaryData boundaries;
-  auto &source = boundaries.current[1].elements.emplace_back();
-  source.attributes = {1};
-  source.direction = {1.0, 0.0, 0.0};
-  Units units(1.0, 1.0);
-  SpaceOperator op(solver, domains, boundaries, ProblemType::DRIVEN, units, meshes);
-  auto &space = op.GetNDSpace();
-  REQUIRE(space.Dimension() == 2);
-  REQUIRE(space.SpaceDimension() == 3);
-
-  SumVectorCoefficient coefficient(3);
-  op.GetSurfaceCurrentOp().AddExcitationBdrCoefficients(coefficient);
+  Mesh mesh(Mpi::World(), serial);
+  mfem::ND_FECollection nd(2, 2);
+  mfem::H1_FECollection h1(2, 2);
+  mfem::FiniteElementCollection *fec = &h1;
+  if (vector)
+  {
+    fec = &nd;
+  }
+  FiniteElementSpace space(mesh, fec);
+  mfem::Vector tangent(3);
+  tangent = 1.0;
+  mfem::VectorConstantCoefficient field(tangent);
+  mfem::ConstantCoefficient scalar(0.37);
+  LinearForm form(space);
   mfem::LinearForm reference(&space.Get());
-  reference.AddBoundaryIntegrator(new VectorFEBoundaryLFIntegrator(coefficient));
-  reference.UseFastAssembly(false);
-  reference.UseDevice(false);
-  reference.Assemble();
-  reference.UseDevice(true);
+  mfem::Array<int> domain(mesh.Get().attributes.Max());
+  mfem::Array<int> boundary(mesh.Get().bdr_attributes.Max());
+  domain = 0;
+  boundary = 0;
+  domain[0] = boundary[0] = 1;
+  auto add = [&](auto &q, auto *domain_integ, auto *boundary_integ)
+  {
+    form.AddBoundaryIntegratorOnAttributes(q, {});
+    if (restricted)
+    {
+      form.AddDomainIntegratorOnAttributes(q, {1});
+      form.AddBoundaryIntegratorOnAttributes(q, {1});
+      reference.AddDomainIntegrator(domain_integ, domain);
+      reference.AddBoundaryIntegrator(boundary_integ, boundary);
+    }
+    else
+    {
+      form.AddDomainIntegrator(q);
+      form.AddBoundaryIntegrator(q);
+      reference.AddDomainIntegrator(domain_integ);
+      reference.AddBoundaryIntegrator(boundary_integ);
+    }
+  };
+  if (vector)
+  {
+    add(field, new VectorFEDomainLFIntegrator(field),
+        new VectorFEBoundaryLFIntegrator(field));
+  }
+  else
+  {
+    add(scalar, new DomainLFIntegrator(scalar), new BoundaryLFIntegrator(scalar));
+  }
+  AssembleReference(reference);
   Vector expected(space.GetTrueVSize());
   space.GetProlongationMatrix()->MultTranspose(reference, expected);
   const double norm = linalg::Norml2(Mpi::World(), expected);
   REQUIRE(norm > 0.0);
 
-  ComplexVector actual;
-  REQUIRE(op.GetExcitationVector1(1, actual));
-  Vector error(actual.Real());
+  Vector local, error(space.GetTrueVSize());
+  form.Assemble(local);
+  space.GetProlongationMatrix()->MultTranspose(local, error);
   error -= expected;
   CHECK(linalg::Norml2(Mpi::World(), error) <= 2.0e-12 * norm);
-  CHECK(linalg::Norml2(Mpi::World(), actual.Imag()) == 0.0);
 }
 
 TEST_CASE("Benchmark libCEED linear form assembly",
-          "[!benchmark][LinearFormBenchmark][Serial][Parallel][GPU]")
+          "[!benchmark][Benchmark][LinearFormBenchmark][Serial][Parallel][GPU]")
 {
   const int order = GENERATE(1, 3, 5);
   const bool boundary = GENERATE(false, true);
@@ -379,15 +425,32 @@ TEST_CASE("Benchmark libCEED linear form assembly",
   // A global norm makes completion explicit also for asynchronous device backends.
   BENCHMARK("MFEM host linear form: " + label)
   {
-    reference.UseDevice(false);
-    reference.Assemble();
-    reference.UseDevice(true);
-    return linalg::Norml2(Mpi::World(), reference);
+    mfem::LinearForm baseline(&space.Get());
+    if (boundary)
+    {
+      baseline.AddBoundaryIntegrator(new VectorFEBoundaryLFIntegrator(source));
+    }
+    else
+    {
+      baseline.AddDomainIntegrator(new VectorFEDomainLFIntegrator(source));
+    }
+    AssembleReference(baseline);
+    return linalg::Norml2(Mpi::World(), baseline);
   };
-  BENCHMARK("libCEED linear form: " + label)
+  BENCHMARK("libCEED fresh linear form: " + label)
   {
-    form.Assemble(rhs);
-    return linalg::Norml2(Mpi::World(), rhs);
+    LinearForm fresh(space);
+    if (boundary)
+    {
+      fresh.AddBoundaryIntegrator(source);
+    }
+    else
+    {
+      fresh.AddDomainIntegrator(source);
+    }
+    Vector result;
+    fresh.Assemble(result);
+    return linalg::Norml2(Mpi::World(), result);
   };
 }
 

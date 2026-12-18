@@ -215,6 +215,9 @@ ErrorIndicator DrivenSolver::SweepUniform(SpaceOperator &space_op) const
     E = 0.0;
     E_prev.Clear();
 
+    ComplexVector RHS1;
+    const bool has_rhs1 = space_op.GetExcitationVector1(excitation_idx, RHS1);
+
     // Frequency loop. Delay the potentially large visualization operators until the
     // first solution is ready, so they do not increase the solve/preconditioner peak.
     const std::size_t omega_start =
@@ -255,7 +258,11 @@ ErrorIndicator DrivenSolver::SweepUniform(SpaceOperator &space_op) const
               : "");
 
       // Solve linear system.
-      space_op.GetExcitationVector(excitation_idx, omega, RHS);
+      space_op.GetExcitationVector2(excitation_idx, omega, RHS);
+      if (has_rhs1)
+      {
+        RHS.Add(1i * omega, RHS1);
+      }
       space_op.AddPlaneWaveExcitationVector(excitation_idx, omega, *A, RHS);
       if (E_prev.Size() > 1)
       {

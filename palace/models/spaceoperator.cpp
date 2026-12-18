@@ -2085,31 +2085,20 @@ auto BuildLevelParOperator<ComplexOperator>(std::unique_ptr<Operator> &&br,
   return std::make_unique<ComplexParOperator>(std::move(br), std::move(bi), fespace);
 }
 
-namespace
+void AssembleBoundaryLoad(FiniteElementSpace &space, mfem::VectorCoefficient &coefficient,
+                          mfem::Array<int> &attributes, Vector &rhs)
 {
-
-void AssembleBoundaryLoad(FiniteElementSpace &fespace, mfem::VectorCoefficient &Q,
-                          Vector &rhs)
-{
-  if (fespace.Dimension() != fespace.SpaceDimension())
+  attributes.Sort();
+  attributes.Unique();
+  std::vector<int> selected;
+  for (int attr : attributes)
   {
-    // Retain MFEM assembly for embedded boundary meshes.
-    mfem::LinearForm form(&fespace.Get());
-    form.AddBoundaryIntegrator(new VectorFEBoundaryLFIntegrator(Q));
-    form.UseFastAssembly(false);
-    form.UseDevice(false);
-    form.Assemble();
-    rhs.UseDevice(false);
-    rhs = form;
-    rhs.UseDevice(true);
-    return;
+    selected.push_back(attr);
   }
-  LinearForm form(fespace);
-  form.AddBoundaryIntegrator(Q);
+  LinearForm form(space);
+  form.AddBoundaryIntegratorOnAttributes(coefficient, selected);
   form.Assemble(rhs);
 }
-
-}  // namespace
 
 // L2-project a boundary VectorCoefficient onto the Nedelec tangent-trace space on the
 // port surface: assemble the boundary mass M_bdr on port elements and CG-solve
@@ -2126,7 +2115,12 @@ void ProjectBdrCoefficientViaMassSolve(SumVectorCoefficient &fb, const LumpedPor
 {
   // Assemble the boundary linear form f = ∫ φ_i · coeff dS (parallel-correct via P^T).
   Vector rhs;
-  AssembleBoundaryLoad(nd_fespace, fb, rhs);
+  mfem::Array<int> attributes;
+  for (const auto &elem : data.elems)
+  {
+    attributes.Append(elem->GetAttrList());
+  }
+  AssembleBoundaryLoad(nd_fespace, fb, attributes, rhs);
   nd_fespace.GetProlongationMatrix()->MultTranspose(rhs, result);
 
   // Assemble boundary mass matrix M_bdr = ∫ φ_i · φ_j dS on port surface.
@@ -3193,7 +3187,10 @@ bool SpaceOperator::AddExcitationVector1Internal(int excitation_idx, Vector &RHS
 
   // Boundary sources
   SumVectorCoefficient fb(GetMesh().SpaceDimension()), fbi(GetMesh().SpaceDimension());
-  lumped_port_op.AddExcitationBdrCoefficients(excitation_idx, fb, fbi, time_harmonic);
+  auto real_attributes = surf_j_op.GetAttrList();
+  mfem::Array<int> imag_attributes;
+  lumped_port_op.AddExcitationBdrCoefficients(excitation_idx, fb, fbi, time_harmonic,
+                                              real_attributes, imag_attributes);
   surf_j_op.AddExcitationBdrCoefficients(fb);  // No excitation_idx — currently in all
 
   // Domain sources (current dipoles) - use integrator-based approach
@@ -3217,7 +3214,7 @@ bool SpaceOperator::AddExcitationVector1Internal(int excitation_idx, Vector &RHS
   if (!empty[0])
   {
     Vector rhs1;
-    AssembleBoundaryLoad(GetNDSpace(), fb, rhs1);
+    AssembleBoundaryLoad(GetNDSpace(), fb, real_attributes, rhs1);
     GetNDSpace().GetProlongationMatrix()->AddMultTranspose(rhs1, RHS1r);
   }
   if (!empty[1])
@@ -3236,7 +3233,7 @@ bool SpaceOperator::AddExcitationVector1Internal(int excitation_idx, Vector &RHS
   if (!empty[2])
   {
     Vector rhs1i;
-    AssembleBoundaryLoad(GetNDSpace(), fbi, rhs1i);
+    AssembleBoundaryLoad(GetNDSpace(), fbi, imag_attributes, rhs1i);
     GetNDSpace().GetProlongationMatrix()->AddMultTranspose(rhs1i, *RHS1i);
   }
   return true;

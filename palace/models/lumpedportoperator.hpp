@@ -276,7 +276,9 @@ public:
   // weight, time-harmonic excitations carry unit time-averaged incident power and time
   // domain ones unit instantaneous power (see LumpedPortData::GetExcitationPower).
   void AddExcitationBdrCoefficients(int excitation_idx, SumVectorCoefficient &fbr,
-                                    SumVectorCoefficient &fbi, bool time_harmonic);
+                                    SumVectorCoefficient &fbi, bool time_harmonic,
+                                    mfem::Array<int> &real_attributes,
+                                    mfem::Array<int> &imag_attributes);
 };
 
 }  // namespace palace
