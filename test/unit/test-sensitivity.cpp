@@ -24,6 +24,7 @@
 #include "linalg/operator.hpp"
 #include "linalg/rap.hpp"
 #include "linalg/vector.hpp"
+#include "models/curlcurloperator.hpp"
 #include "models/laplaceoperator.hpp"
 #include "models/sensitivity.hpp"
 #include "utils/communication.hpp"
@@ -140,6 +141,40 @@ struct Problem
   }
 };
 
+// The cube as a magnetostatic problem with an anisotropic magnetic material above, with a
+// London depth if given. The faces x = 0, z = 0 and x = 1 are a connected PEC, and the
+// faces z = 1 and y = 0 are surface current sources 1 and 2 along x, which close current
+// loops through it.
+struct MagnetostaticProblem
+{
+  IoData iodata;
+  std::vector<std::unique_ptr<Mesh>> mesh;
+
+  MagnetostaticProblem(mfem::Element::Type type, int order, bool amr, double lambda_L = 0.0)
+    : iodata(Units(1.0, 1.0))
+  {
+    iodata.model.Lc = 1.0;
+    iodata.problem.type = ProblemType::MAGNETOSTATIC;
+    auto &lower = iodata.domains.materials.emplace_back();
+    lower.attributes = {1};
+    auto &upper = iodata.domains.materials.emplace_back();
+    upper.attributes = {2};
+    upper.mu_r.s = {1.5, 2.0, 2.5};
+    upper.lambda_L = lambda_L;
+    iodata.boundaries.pec.attributes = {1, 3, 5};
+    for (const auto &[idx, attr] : {std::pair{1, 6}, std::pair{2, 2}})
+    {
+      auto &element = iodata.boundaries.current[idx].elements.emplace_back();
+      element.direction = {1.0, 0.0, 0.0};
+      element.attributes = {attr};
+    }
+    iodata.solver.order = order;
+    iodata.solver.linear.tol = 1.0e-13;
+    iodata.solver.linear.max_it = 1000;
+    mesh = CubeMesh(iodata, type, amr);
+  }
+};
+
 // The terminal potentials, as in ElectrostaticSolver::Solve.
 std::vector<Vector> SolveTerminals(const IoData &iodata, LaplaceOperator &laplace_op)
 {
@@ -155,6 +190,39 @@ std::vector<Vector> SolveTerminals(const IoData &iodata, LaplaceOperator &laplac
     ksp.Mult(RHS, v);
   }
   return V;
+}
+
+// The vector potentials of the surface current sources for unit currents, and the
+// inductances M_ij = A_jᵀ K A_i for (i, j) = (0, 0), (0, 1) and (1, 1), as in
+// MagnetostaticSolver.
+std::pair<std::vector<Vector>, std::vector<double>>
+SolveInductances(const IoData &iodata, CurlCurlOperator &curlcurl_op)
+{
+  auto K = curlcurl_op.GetStiffnessMatrix();
+  auto P = curlcurl_op.GetPreconditionerMatrix();
+  KspSolver ksp(iodata, curlcurl_op.GetNDSpaces(), &curlcurl_op.GetH1Spaces());
+  ksp.SetOperators(*K, P ? *P : *K);
+  std::vector<Vector> A;
+  Vector RHS;
+  for (const auto &[idx, data] : curlcurl_op.GetSurfaceCurrentOp())
+  {
+    REQUIRE(data.GetExcitationCurrent() == 1.0);
+    curlcurl_op.GetCurrentExcitationVector(idx, RHS);
+    auto &a = A.emplace_back(RHS.Size());
+    a.UseDevice(true);
+    a = 0.0;
+    ksp.Mult(RHS, a);
+  }
+  REQUIRE(A.size() == 2);
+  std::vector<double> M;
+  Vector y(RHS.Size());
+  y.UseDevice(true);
+  for (const auto &[i, j] : {std::pair{0, 0}, std::pair{0, 1}, std::pair{1, 1}})
+  {
+    K->Mult(A[i], y);
+    M.push_back(linalg::Dot<Vector>(Mpi::World(), A[j], y));
+  }
+  return {A, M};
 }
 
 // The capacitance C_ij = V_jᵀ K V_i, as in ElectrostaticSolver::PostprocessTerminals.
@@ -313,6 +381,95 @@ TEST_CASE("Electrostatic capacitance sensitivities", "[sensitivity][Serial][Para
     const double fd = (4.0 * d2[k] - d1[k]) / 3.0;
     INFO("Entry (" << entries[k].first << ", " << entries[k].second
                    << "): g ⋅ W = " << adjoint[k] << ", finite difference = " << fd);
+    CHECK(std::abs(adjoint[k] - fd) <= 1.0e-7 * std::abs(fd));
+  }
+}
+
+TEST_CASE("Magnetostatic inductance sensitivities", "[sensitivity][Serial][Parallel]")
+{
+  // The derivatives of the inductances need no adjoint solve. Check them against finite
+  // differences of the solved inductances on moved meshes, with the current densities of
+  // the sources fixed.
+  // Each element type, order, refinement and London depth, in two of four combinations.
+  const auto params = GENERATE(table<mfem::Element::Type, int, bool, double>(
+      {{mfem::Element::HEXAHEDRON, 1, false, 0.0},
+       {mfem::Element::TETRAHEDRON, 2, false, 0.3},
+       {mfem::Element::HEXAHEDRON, 2, true, 0.3},
+       {mfem::Element::TETRAHEDRON, 1, true, 0.0}}));
+  const auto type = std::get<0>(params);
+  const int order = std::get<1>(params);
+  const bool amr = std::get<2>(params);
+  const double lambda_L = std::get<3>(params);
+  INFO("Element type: " << type << ", order: " << order << ", AMR: " << amr
+                        << ", London depth: " << lambda_L);
+  MagnetostaticProblem problem(type, order, amr, lambda_L);
+  auto &mesh = *problem.mesh[0];
+  CurlCurlOperator curlcurl_op(problem.iodata, problem.mesh);
+
+  auto Solve = [&]() { return SolveInductances(problem.iodata, curlcurl_op); };
+  const auto [A, M] = Solve();
+
+  const auto dK = curlcurl_op.GetStiffnessShapeDerivative();
+  std::vector<std::unique_ptr<ShapeDerivativeOperator>> db;
+  db.push_back(curlcurl_op.GetCurrentExcitationShapeDerivative(1));
+  db.push_back(curlcurl_op.GetCurrentExcitationShapeDerivative(2));
+  // A smooth displacement which keeps the source faces planar and their edges off the PEC
+  // along x, as the sources must be for their excitations to be compatible.
+  const auto &nodal_fespace = dK->GetNodalSpace();
+  const auto *nodes = mesh.Get().GetNodes()->HostRead();
+  mfem::Vector W_l(nodal_fespace.GetVSize());
+  for (int i = 0; i < nodal_fespace.GetNDofs(); i++)
+  {
+    double x[3];
+    for (int d = 0; d < 3; d++)
+    {
+      x[d] = nodes[nodal_fespace.DofToVDof(i, d)];
+    }
+    const double w[3] = {std::sin(2.0 * x[1] + x[2]),
+                         x[1] * (1.0 - x[1]) * std::cos(x[0] + 2.0 * x[2]),
+                         (1.0 - x[2]) * std::sin(x[0] - x[1])};
+    for (int d = 0; d < 3; d++)
+    {
+      W_l(nodal_fespace.DofToVDof(i, d)) = w[d];
+    }
+  }
+  Vector W(nodal_fespace.GetTrueVSize());
+  nodal_fespace.GetRestrictionMatrix()->Mult(W_l, W);
+  std::vector<double> adjoint;
+  Vector g, t;
+  for (const auto &[i, j] : {std::pair{0, 0}, std::pair{0, 1}, std::pair{1, 1}})
+  {
+    // dM_ij = b_i'(A_j) + b_j'(A_i) - K'(A_i, A_j).
+    dK->Mult(A[i], A[j], g);
+    g *= -1.0;
+    db[i]->Mult(A[j], A[j], t);
+    g += t;
+    db[j]->Mult(A[i], A[i], t);
+    g += t;
+    adjoint.push_back(linalg::Dot<Vector>(Mpi::World(), g, W));
+  }
+
+  auto CentralDifference = [&](double h)
+  {
+    MoveNodes(mesh, nodal_fespace, W, h);
+    const auto Mp = Solve().second;
+    MoveNodes(mesh, nodal_fespace, W, -2.0 * h);
+    const auto Mm = Solve().second;
+    MoveNodes(mesh, nodal_fespace, W, h);
+    std::vector<double> d;
+    for (std::size_t k = 0; k < Mp.size(); k++)
+    {
+      d.push_back((Mp[k] - Mm[k]) / (2.0 * h));
+    }
+    return d;
+  };
+  const double h = 2.0e-4;
+  const auto d1 = CentralDifference(h), d2 = CentralDifference(0.5 * h);
+  for (std::size_t k = 0; k < adjoint.size(); k++)
+  {
+    const double fd = (4.0 * d2[k] - d1[k]) / 3.0;
+    INFO("Entry " << k << ": M = " << M[k] << ", g ⋅ W = " << adjoint[k]
+                  << ", finite difference = " << fd);
     CHECK(std::abs(adjoint[k] - fd) <= 1.0e-7 * std::abs(fd));
   }
 }
