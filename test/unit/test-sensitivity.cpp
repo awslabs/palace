@@ -3,11 +3,14 @@
 
 #include <array>
 #include <cmath>
+#include <cstdint>
 #include <filesystem>
 #include <fstream>
 #include <functional>
 #include <memory>
 #include <random>
+#include <set>
+#include <sstream>
 #include <string>
 #include <tuple>
 #include <vector>
@@ -16,6 +19,7 @@
 #include <catch2/catch_test_macros.hpp>
 #include <nlohmann/json.hpp>
 #include <catch2/generators/catch_generators_all.hpp>
+#include "driver.hpp"
 #include "fem/fespace.hpp"
 #include "fem/mesh.hpp"
 #include "fem/shapederivativeform.hpp"
@@ -31,6 +35,9 @@
 #include "utils/geodata.hpp"
 #include "utils/iodata.hpp"
 #include "utils/nodalfields.hpp"
+#include "utils/outputdir.hpp"
+#include "utils/tablecsv.hpp"
+#include "utils/timer.hpp"
 #include "utils/units.hpp"
 
 namespace palace
@@ -316,6 +323,44 @@ void WriteVelocityTable(const mfem::Mesh &mesh, const std::string &name,
   Mpi::Barrier(Mpi::World());
 }
 
+// Run Palace, returning its output folder.
+std::filesystem::path RunPalace(const nlohmann::json &config)
+{
+  IoData iodata(config, false);
+  MPI_Comm comm = Mpi::World();
+  MakeOutputFolder(iodata, comm);
+  BlockTimer::Reset();
+  palace::Run(iodata, comm, 1);
+  return iodata.problem.output;
+}
+
+// A column of an output CSV file.
+std::vector<double> ReadColumn(const std::filesystem::path &file, const std::string &column)
+{
+  std::ifstream fi(file);
+  REQUIRE(fi.is_open());
+  std::stringstream buffer;
+  buffer << fi.rdbuf();
+  Table table(buffer.str());
+  for (std::size_t j = 0; j < table.n_cols(); j++)
+  {
+    if (table[j].header_text == column)
+    {
+      return table[j].data;
+    }
+  }
+  FAIL("No column \"" << column << "\" in " << file);
+  return {};
+}
+
+// The sensitivities of a Palace run.
+nlohmann::json ReadSensitivities(const std::filesystem::path &output)
+{
+  std::ifstream fi(output / "sensitivity.json");
+  REQUIRE(fi.is_open());
+  return nlohmann::json::parse(fi);
+}
+
 }  // namespace
 
 TEST_CASE("Electrostatic capacitance sensitivities", "[sensitivity][Serial][Parallel]")
@@ -471,6 +516,95 @@ TEST_CASE("Magnetostatic inductance sensitivities", "[sensitivity][Serial][Paral
     INFO("Entry " << k << ": M = " << M[k] << ", g ⋅ W = " << adjoint[k]
                   << ", finite difference = " << fd);
     CHECK(std::abs(adjoint[k] - fd) <= 1.0e-7 * std::abs(fd));
+  }
+}
+
+TEST_CASE_METHOD(palace::test::SharedTempDir,
+                 "Magnetostatic sensitivities at fixed currents",
+                 "[sensitivity][Serial][Parallel]")
+{
+  // The inductances at fixed currents against finite differences of Palace on morphed
+  // meshes, for a velocity which widens both sources, the faces z = 1 and y = 0 along x
+  // between the PEC faces x = 0 and x = 1, and keeps them planar.
+  auto smesh =
+      mfem::Mesh::MakeCartesian3D(4, 4, 4, mfem::Element::HEXAHEDRON, 1.0, 1.0, 1.0);
+  for (int e = 0; e < smesh.GetNE(); e++)
+  {
+    mfem::Vector center;
+    smesh.GetElementCenter(e, center);
+    smesh.SetAttribute(e, (center(2) < 0.5) ? 1 : 2);
+  }
+  smesh.SetAttributes();
+  smesh.EnsureNodes();
+  const auto v =
+      NodalVelocity(smesh,
+                    [](const std::array<double, 3> &x) -> std::array<double, 3>
+                    {
+                      const double bubble =
+                          x[0] * (1.0 - x[0]) * x[1] * (1.0 - x[1]) * x[2] * (1.0 - x[2]);
+                      return {0.3 * x[0] * (1.0 - x[0]) * std::sin(2.0 * x[1] + x[2]),
+                              0.3 * x[1] + 0.5 * bubble,
+                              0.2 * x[2] + 0.5 * bubble * std::cos(x[0] + x[1])};
+                    });
+  WriteVelocityTable(smesh, "p", v, temp_dir / "velocities.csv");
+
+  int count = 0;
+  auto Config = [&](double t, bool sensitivity)
+  {
+    const auto path = temp_dir / fmt::format("cube-{:d}.mesh", count);
+    WriteMesh(smesh, v, t, path);
+    nlohmann::json config = {
+        {"Problem",
+         {{"Type", "Magnetostatic"},
+          {"Output", (temp_dir / fmt::format("out-{:d}", count++)).string()}}},
+        {"Model", {{"Mesh", path.string()}, {"L0", 1.0e-3}, {"Lc", 1.0}}},
+        {"Domains",
+         {{"Materials",
+           {{{"Attributes", {1}}}, {{"Attributes", {2}}, {"Permeability", 2.0}}}}}},
+        {"Boundaries",
+         {{"PEC", {{"Attributes", {1, 3, 5}}}},
+          {"SurfaceCurrent",
+           {{{"Index", 1}, {"Attributes", {6}}, {"Direction", "+X"}},
+            {{"Index", 2}, {"Attributes", {2}}, {"Direction", "+X"}}}}}},
+        {"Solver", {{"Order", 2}, {"Linear", {{"Tol", 1.0e-12}, {"MaxIts", 1000}}}}}};
+    if (sensitivity)
+    {
+      config["Sensitivity"] = {{"Velocities", (temp_dir / "velocities.csv").string()}};
+    }
+    return config;
+  };
+  const auto output = RunPalace(Config(0.0, true));
+  const auto dM = ReadSensitivities(output).at("Inductance").at("Derivatives").at("p");
+
+  // The derivatives of the columns M[i][j], by Richardson extrapolation of central
+  // differences.
+  auto Column = [](int j) { return fmt::format("M[i][{:d}] (H)", j + 1); };
+  auto CentralDifference = [&](double h)
+  {
+    const auto output_p = RunPalace(Config(h, false)),
+               output_m = RunPalace(Config(-h, false));
+    std::array<std::vector<double>, 2> d;
+    for (int j = 0; j < 2; j++)
+    {
+      const auto Mp = ReadColumn(output_p / "terminal-M.csv", Column(j)),
+                 Mm = ReadColumn(output_m / "terminal-M.csv", Column(j));
+      d[j] = {(Mp[0] - Mm[0]) / (2.0 * h), (Mp[1] - Mm[1]) / (2.0 * h)};
+    }
+    return d;
+  };
+  const double h = 1.0e-3;
+  const auto d1 = CentralDifference(h), d2 = CentralDifference(0.5 * h);
+  for (int j = 0; j < 2; j++)
+  {
+    const auto M = ReadColumn(output / "terminal-M.csv", Column(j));
+    for (int i = 0; i < 2; i++)
+    {
+      const double fd = (4.0 * d2[j][i] - d1[j][i]) / 3.0;
+      const double d = dM[i][j];
+      INFO("M[" << i + 1 << "][" << j + 1 << "] = " << M[i] << " H, derivative " << d
+                << " H, finite difference " << fd << " H");
+      CHECK(std::abs(d - fd) <= 1.0e-6 * std::abs(M[i]));
+    }
   }
 }
 
