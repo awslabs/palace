@@ -14,6 +14,7 @@
 #include <complex>
 #include <cstdio>
 #include <filesystem>
+#include <fstream>
 #include <functional>
 #include <limits>
 #include <map>
@@ -23,10 +24,12 @@
 #include <span>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 #include <unistd.h>
 
 #include <Eigen/Dense>
+#include <mfem.hpp>
 #include <catch2/catch_test_macros.hpp>
 #include <nlohmann/json.hpp>
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
@@ -38,6 +41,7 @@
 #include "utils/communication.hpp"
 #include "utils/constants.hpp"
 #include "utils/iodata.hpp"
+#include "utils/nodalfields.hpp"
 #include "utils/omp.hpp"
 #include "utils/outputdir.hpp"
 #include "utils/tablecsv.hpp"
@@ -978,6 +982,146 @@ palace::test::CustomCheck TestErrorIndicatorBounds(double upper, bool nonzero)
 //       reactance/impedance): a wrong-phase result that still conserves power is caught
 //       here. The magnitude column is skipped — |S|=1 is ~0 dB, where a relative diff is
 //       meaningless.
+// Maxwell capacitance matrix entries (aa, ab, bb) of two spheres of radii a and b with
+// centers a distance c apart, from the series of the spheres example documentation.
+std::array<double, 3> SpheresCapacitance(double a, double b, double c)
+{
+  const double u = std::acosh((c * c - a * a - b * b) / (2.0 * a * b));
+  double s_aa = 0.0, s_bb = 0.0, s_ab = 0.0;
+  for (int n = 0; n < 60; n++)
+  {
+    s_aa += 1.0 / (a * std::sinh(n * u) + b * std::sinh((n + 1) * u));
+    s_bb += 1.0 / (b * std::sinh(n * u) + a * std::sinh((n + 1) * u));
+    s_ab += (n > 0) ? 1.0 / std::sinh(n * u) : 0.0;
+  }
+  const double k =
+      4.0 * std::numbers::pi * palace::electromagnetics::epsilon0_ * a * b * std::sinh(u);
+  return {k * s_aa, -k / c * s_ab, k * s_bb};
+}
+
+// A velocity field, at a point in mesh length units.
+using VelocityField = std::function<std::array<double, 3>(const std::array<double, 3> &)>;
+
+// Write the table of the design velocities of a sensitivity case, at the nodes of its
+// input mesh.
+std::function<void(const palace::IoData &)>
+WriteVelocities(std::vector<std::pair<std::string, VelocityField>> fields)
+{
+  return [fields](const palace::IoData &iodata)
+  {
+    MPI_Comm comm = palace::Mpi::World();
+    if (palace::Mpi::Root(comm))
+    {
+      mfem::Mesh mesh(iodata.model.mesh);
+      mesh.EnsureNodes();
+      const auto file_nodes = palace::mesh::FileNodes(mesh, iodata.model.mesh);
+      const auto &fespace = *file_nodes->FESpace();
+      const auto *nodes = file_nodes->HostRead();
+      std::ofstream fo(iodata.sensitivity.velocities);
+      REQUIRE(fo.is_open());
+      fo.precision(17);
+      fo << "x, y, z";
+      for (const auto &[name, V] : fields)
+      {
+        fo << ", " << name << ".x, " << name << ".y, " << name << ".z";
+      }
+      fo << '\n';
+      for (int i = 0; i < fespace.GetNDofs(); i++)
+      {
+        std::array<double, 3> x = {0.0, 0.0, 0.0};
+        for (int c = 0; c < mesh.SpaceDimension(); c++)
+        {
+          x[c] = nodes[fespace.DofToVDof(i, c)];
+        }
+        fo << x[0] << ", " << x[1] << ", " << x[2];
+        for (const auto &[name, V] : fields)
+        {
+          const auto v = V(x);
+          fo << ", " << v[0] << ", " << v[1] << ", " << v[2];
+        }
+        fo << '\n';
+      }
+    }
+    palace::Mpi::Barrier(comm);
+  };
+}
+
+// Affine velocity fields.
+std::array<double, 3> Dilation(const std::array<double, 3> &x)
+{
+  return x;
+}
+
+std::array<double, 3> TranslationX(const std::array<double, 3> &)
+{
+  return {1.0, 0.0, 0.0};
+}
+
+// The sensitivities written next to an output CSV file.
+nlohmann::json ReadSensitivities(const std::filesystem::path &path)
+{
+  std::ifstream fj(path.parent_path() / "sensitivity.json");
+  REQUIRE(fj.is_open());
+  return nlohmann::json::parse(fj);
+}
+
+// The design velocities of the spheres case, in cm: a dilation, a translation, and the
+// radius of sphere A, of radius 1 cm and center (-2.5, 0, 0) cm, whose radial velocity is
+// 1 on it and 0 beyond 1 cm from it.
+std::function<void(const palace::IoData &)> SpheresVelocities()
+{
+  return WriteVelocities(
+      {{"dilation", Dilation},
+       {"tx", TranslationX},
+       {"radius_a", [](const std::array<double, 3> &x)
+        {
+          const std::array<double, 3> d = {x[0] + 2.5, x[1], x[2]};
+          const double r = std::sqrt(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]),
+                       psi = std::clamp(2.0 - r, 0.0, 1.0);
+          return (r > 0.0) ? std::array{psi * d[0] / r, psi * d[1] / r, psi * d[2] / r}
+                           : std::array{0.0, 0.0, 0.0};
+        }}});
+}
+
+// Check the sensitivities of the spheres case, next to terminal-C.csv: the exact discrete
+// identities of the capacitances (C for a dilation and for a relative change of the
+// permittivity, and 0 for a translation), and their derivatives with respect to the radius
+// of sphere A against the analytic series, to the discretization error.
+palace::test::CustomCheck
+TestSpheresSensitivity(const palace::test::RegressionOptions &opts)
+{
+  return [opts](palace::Table &actual, palace::Table &reference,
+                const std::filesystem::path &path)
+  {
+    palace::test::CompareCSVFiles(actual, reference, opts);
+    const auto capacitance = ReadSensitivities(path).at("Capacitance");
+    CHECK(capacitance.at("Unit") == "F");
+    REQUIRE(capacitance.at("Terminals") == nlohmann::json({1, 2}));
+    const auto &C = capacitance.at("Value");
+    const auto &derivatives = capacitance.at("Derivatives");
+    const double h = 1.0e-6;  // m
+    const auto Cp = SpheresCapacitance(0.01 + h, 0.02, 0.05),
+               Cm = SpheresCapacitance(0.01 - h, 0.02, 0.05);
+    const std::array<double, 3> rtol = {0.01, 0.06, 0.1};
+    const std::array<std::pair<int, int>, 3> entries = {{{0, 0}, {0, 1}, {1, 1}}};
+    for (std::size_t k = 0; k < 3; k++)
+    {
+      const int i = entries[k].first, j = entries[k].second;
+      const double Cij = C[i][j];
+      const double dC_da = (Cp[k] - Cm[k]) / (2.0 * h) / 100.0;  // F/cm
+      const double radial = derivatives.at("radius_a")[i][j];
+      INFO("C[" << i + 1 << "][" << j + 1 << "] = " << Cij << " F, dC/da = " << radial
+                << " F/cm, analytic " << dC_da << " F/cm");
+      CHECK_THAT(derivatives.at("dilation")[i][j].get<double>(),
+                 Catch::Matchers::WithinRel(Cij, 1.0e-8));
+      CHECK(std::abs(derivatives.at("tx")[i][j].get<double>()) <= 1.0e-8 * std::abs(Cij));
+      CHECK_THAT(derivatives.at("Materials[1].Permittivity")[i][j].get<double>(),
+                 Catch::Matchers::WithinRel(Cij, 1.0e-12));
+      CHECK_THAT(radial, Catch::Matchers::WithinRel(dC_da, rtol[k]));
+    }
+  };
+}
+
 palace::test::CustomCheck TestWavePortLossless(double rtol, double atol = 1.0e-16)
 {
   return [rtol, atol](palace::Table &actual, palace::Table &reference,
@@ -2394,6 +2538,22 @@ TEST_CASE("spheres", "[Serial][Parallel][GPU][Regression]")
   palace::test::RunRegressionCase("spheres", "spheres.json", "", opts);
 }
 
+// The spheres at second order, with the sensitivities of the capacitances (see
+// TestSpheresSensitivity).
+TEST_CASE("spheres_sensitivity", "[Serial][Parallel][GPU][Regression]")
+{
+  palace::test::RegressionOptions opts;
+  opts.rtol = 1.0e-4;
+  opts.atol = 1.0e-16;
+  opts.excluded_columns = {"Maximum", "Minimum"};
+  opts.paraview_fields = false;
+  opts.sensitivity = true;
+  opts.custom_checks["terminal-C.csv"] = TestSpheresSensitivity(opts);
+  opts.prepare = SpheresVelocities();
+  palace::test::RunRegressionCase("spheres_sensitivity", "spheres_sensitivity.json",
+                                  "spheres_sensitivity", opts);
+}
+
 TEST_CASE("rings", "[Serial][Parallel][GPU][Regression]")
 {
   palace::test::RegressionOptions opts;
@@ -2404,9 +2564,6 @@ TEST_CASE("rings", "[Serial][Parallel][GPU][Regression]")
   palace::test::RunRegressionCase("rings", "rings.json", "", opts);
 }
 
-// The rings with a natural far field (PEC only on the planar rings): the constant field
-// along z satisfies the boundary conditions, so AMS's auxiliary space operator is singular.
-// Checks that the singular AMS solve converges.
 TEST_CASE("rings_natural_farfield", "[Serial][Parallel][Regression]")
 {
   palace::test::RegressionOptions opts;
@@ -3046,6 +3203,7 @@ TEST_CASE("cylinder_cavity_impedance_conductivity_slp",
   palace::test::RunRegressionCase("cylinder", "cavity_impedance_conductivity_slp.json",
                                   "cavity_impedance_conductivity_slp", opts);
 }
+
 TEST_CASE("cylinder_waveguide", "[Serial][Parallel][GPU][Regression]")
 {
   palace::test::RegressionOptions opts;
