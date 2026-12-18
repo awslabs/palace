@@ -594,18 +594,16 @@ void SpaceOperator::CheckBoundaryProperties()
   }
 
   // A final check that no boundary attribute is assigned multiple boundary conditions.
-  const auto surf_z_marker = mesh::AttrToMarker(bdr_attr_max, surf_z_op.GetAttrList());
-  const auto lumped_port_marker =
-      mesh::AttrToMarker(bdr_attr_max, lumped_port_op.GetAttrList());
-  const auto surf_j_marker = mesh::AttrToMarker(bdr_attr_max, surf_j_op.GetAttrList());
-  for (int i = 0; i < dbc_marker.Size(); i++)
-  {
-    MFEM_VERIFY(dbc_marker[i] + farfield_marker[i] + surf_sigma_marker[i] +
-                        surf_z_marker[i] + surf_rz_marker[i] + lumped_port_marker[i] +
-                        wave_port_marker[i] + floquet_port_marker[i] + surf_j_marker[i] <=
-                    1,
-                "Boundary attributes should not be specified with multiple BC!");
-  }
+  mesh::CheckUniqueBoundaryConditions(
+      {{"PEC", dbc_marker},
+       {"Absorbing", farfield_marker},
+       {"Conductivity", surf_sigma_marker},
+       {"Impedance", mesh::AttrToMarker(bdr_attr_max, surf_z_op.GetAttrList())},
+       {"RationalImpedance", surf_rz_marker},
+       {"LumpedPort", mesh::AttrToMarker(bdr_attr_max, lumped_port_op.GetAttrList())},
+       {"WavePort", wave_port_marker},
+       {"FloquetPort", floquet_port_marker},
+       {"SurfaceCurrent", mesh::AttrToMarker(bdr_attr_max, surf_j_op.GetAttrList())}});
 }
 
 namespace

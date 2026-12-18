@@ -3227,9 +3227,6 @@ TEST_CASE("BoundaryModeOperator rejects multiple boundary conditions on an attri
     data.num = {1.0e-12, 50.0};
     data.den = {1.0};
   };
-  const auto multiple_bc = Catch::Matchers::ContainsSubstring(
-      "Boundary attribute 2 should not be specified with multiple BC!");
-
   // One boundary condition on each attribute, the same PEC attribute given as "PEC" and
   // "WavePortPEC", and "WavePortPEC" overriding another boundary condition, as in the mode
   // solve of a wave port.
@@ -3254,31 +3251,46 @@ TEST_CASE("BoundaryModeOperator rejects multiple boundary conditions on an attri
         RationalImpedance(iodata, {4});
       }));
 
-  // The same attribute in two boundary conditions.
-  const std::vector<std::function<void(IoData &)>> configurations = {
-      [&](IoData &iodata)
-      {
-        Impedance(iodata, {2});
-        iodata.boundaries.farfield.attributes = {2};
-      },
-      [&](IoData &iodata)
-      {
-        iodata.boundaries.pec.attributes = {2};
-        Conductivity(iodata, {2, 4});
-      },
-      [&](IoData &iodata)
-      {
-        Conductivity(iodata, {2});
-        RationalImpedance(iodata, {2});
-      },
-      [&](IoData &iodata)
-      {
-        RationalImpedance(iodata, {2});
-        iodata.boundaries.farfield.attributes = {2, 4};
-      }};
-  for (const auto &configure_bcs : configurations)
+  // The same attribute in two boundary conditions, named by the error with the attribute.
+  const std::vector<std::pair<std::function<void(IoData &)>, std::string>> configurations =
+      {{[&](IoData &iodata)
+        {
+          Impedance(iodata, {2});
+          iodata.boundaries.farfield.attributes = {2};
+        },
+        "attribute 2 (Absorbing, Impedance)!"},
+       {[&](IoData &iodata)
+        {
+          iodata.boundaries.pec.attributes = {2};
+          Conductivity(iodata, {2, 4});
+        },
+        "attribute 2 (PEC, Conductivity)!"},
+       {[&](IoData &iodata)
+        {
+          Conductivity(iodata, {2});
+          RationalImpedance(iodata, {2});
+        },
+        "attribute 2 (Conductivity, RationalImpedance)!"},
+       {[&](IoData &iodata)
+        {
+          RationalImpedance(iodata, {2});
+          iodata.boundaries.farfield.attributes = {2, 4};
+        },
+        "attribute 2 (Absorbing, RationalImpedance)!"},
+       {[&](IoData &iodata)
+        {
+          Impedance(iodata, {2, 4});
+          iodata.boundaries.pec.attributes = {2};
+          iodata.boundaries.farfield.attributes = {4};
+        },
+        "attribute 2 (PEC, Impedance), attribute 4 (Absorbing, Impedance)!"}};
+  for (const auto &[configure_bcs, error] : configurations)
   {
-    CHECK_THROWS_WITH(Construct(configure_bcs), multiple_bc);
+    CHECK_THROWS_WITH(Construct(configure_bcs),
+                      Catch::Matchers::ContainsSubstring(
+                          "Boundary attributes should not be specified with multiple "
+                          "boundary conditions: " +
+                          error));
   }
 }
 
