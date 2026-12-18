@@ -743,15 +743,6 @@ void BaseKspSolver<OperType>::SetDeflation(int k)
 }
 
 template <OperatorType OperType>
-void BaseKspSolver<OperType>::SetInitialGuessCheck(double tol)
-{
-  if (auto *gmres = dynamic_cast<GmresSolver<OperType> *>(ksp.get()))
-  {
-    gmres->SetInitialGuessCheck(tol);
-  }
-}
-
-template <OperatorType OperType>
 int BaseKspSolver<OperType>::GetDeflationSize() const
 {
   return defl ? defl->Size() : 0;

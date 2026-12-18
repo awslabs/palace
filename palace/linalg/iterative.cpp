@@ -891,26 +891,6 @@ void GmresSolver<OperType>::Mult(const VecType &b, VecType &x) const
   r.UseDevice(true);
   Initialize();
 
-  // Start from zero instead of an initial guess whose true residual is too large (see
-  // SetInitialGuessCheck). The residual of a zero initial guess is b.
-  if (this->initial_guess && guess_tol > 0.0)
-  {
-    A->Mult(x, r);
-    linalg::AXPBY(1.0, b, -1.0, r);
-    const RealType res0 = linalg::Norml2(comm, r), norm_b0 = linalg::Norml2(comm, b);
-    if (norm_b0 > 0.0 && res0 != norm_b0 && res0 >= guess_tol * norm_b0)
-    {
-      x = 0.0;
-      if (print_opts.summary || print_opts.warnings)
-      {
-        Mpi::Print(comm,
-                   "{}GMRES initial guess discarded: its true residual is {:.3e} "
-                   "norm(b), solving from zero\n",
-                   std::string(tab_width, ' '), res0 / norm_b0);
-      }
-    }
-  }
-
   // Monitor the correction to a nonzero initial guess, if requested: x - x₀ = V y with
   // orthonormal V for left or no preconditioning (first cycle only). With a correction
   // limit, the guess is not scaled, so that the correction is to x₀ as given.

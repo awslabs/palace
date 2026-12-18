@@ -1188,13 +1188,6 @@ RomOperator::RomOperator(const IoData &iodata, SpaceOperator &space_op,
       iodata.solver.linear, GetPreconditionerMatrixSymmetry(iodata), iodata.problem.verbose,
       space_op.GetNDSpaces(), &space_op.GetH1Spaces());
 
-  // A PROM solution whose true residual is at least half that of zero (the bound of the
-  // true residual check) is no initial guess for a certification solve: on multiscale
-  // models its residual is dominated by stiff rows, which the preconditioned residual of
-  // GMRES does not see, so that the solve would fail the true residual check. The solve
-  // then starts from zero (see GmresSolver::SetInitialGuessCheck).
-  ksp->SetInitialGuessCheck(0.5);
-
   MFEM_VERIFY(max_size_per_excitation > 0, "Reduced order basis must have > 0 size!");
 
   auto max_prom_size = 2 * max_size_per_excitation * space_op.GetPortExcitations().Size();

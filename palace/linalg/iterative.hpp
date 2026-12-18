@@ -263,9 +263,6 @@ protected:
   // SetTrueResidualCheck.
   double true_res_tol;
 
-  // Bound for the true residual of the initial guess, see SetInitialGuessCheck.
-  double guess_tol = 0.0;
-
   // Record the residual norm of the current iteration and return whether the solve has
   // stagnated.
   bool Stagnated(RealType res) const
@@ -335,14 +332,6 @@ public:
   // iterate is kept; otherwise (an unstable preconditioner moves it by about its norm) the
   // solve is falsely converged and returns the iterate.
   void SetTrueResidualCheck(double tol) { true_res_tol = tol; }
-
-  // With an initial guess x, start from zero instead if norm(b - A x) >= tol norm(b): a
-  // guess whose true residual is no smaller than that of zero can still have a small
-  // preconditioned residual, while its residual components which the preconditioner does
-  // not see (for example the stiff rows of multiscale meshes) remain in the solution of a
-  // left-preconditioned solve and fail the true residual check. Costs one operator
-  // application and two inner products. tol <= 0 (the default) disables it.
-  void SetInitialGuessCheck(double tol) { guess_tol = tol; }
 
   // Set the orthogonalization method. DEFAULT means CGS2 on GPUs, applied with one global
   // reduction and one host-device synchronization per iteration (see Arnoldi), and MGS

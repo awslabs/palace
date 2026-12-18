@@ -194,9 +194,6 @@ public:
   // Whether the iterative solver uses the given solution vector as initial guess.
   void SetInitialGuess(bool guess) { ksp->SetInitialGuess(guess); }
 
-  // Start a solve from zero when its initial guess has a true residual no smaller than tol
-  // times that of zero (GMRES, see GmresSolver::SetInitialGuessCheck).
-  void SetInitialGuessCheck(double tol);
 
   // With reuse_coarse, a multigrid preconditioner keeps the coarse-level solver
   // (factorization) of the previous operators.
