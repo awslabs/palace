@@ -5,6 +5,7 @@
 #define PALACE_MODELS_PLANE_WAVE_OPERATOR_HPP
 
 #include <map>
+#include <optional>
 #include <set>
 #include <vector>
 #include <mfem.hpp>
@@ -53,6 +54,7 @@ class PlaneWaveOperator
 public:
   struct PlaneWaveSource
   {
+    int excitation = 0;                            // Excitation index
     mfem::Vector direction, polarization, origin;  // Nondimensional
     double amplitude;                              // Nondimensional
     double c = 1.0;  // Speed of light of the background (nondimensional), vacuum by default
@@ -120,8 +122,8 @@ private:
                                 mfem::Array<int> &lmark) const;
 
 public:
-  // Interpolate the incident field of the plane wave with the given excitation index at the
-  // angular frequency omega into the true dofs of the given space, as the periodic envelope
+  // Interpolate the incident field of the plane wave with the given index at the angular
+  // frequency omega into the true dofs of the given space, as the periodic envelope
   // E exp(+i k_F . x) when the solution has a Floquet wave vector k_F. Aborts if the
   // interpolated field is not continuous across the periodic boundaries, which happens
   // when it is not quasi-periodic with k_F. Returns false if there is no such plane wave.
@@ -168,19 +170,22 @@ public:
   auto Size() const { return sources.size(); }
   bool Empty() const { return sources.empty(); }
 
+  // The index of the plane wave of the given excitation index, if any. The other methods
+  // take the index of a plane wave, except AddExcitationVector.
+  std::optional<int> GetExcitationPlaneWave(int excitation_idx) const;
+
   // Add the TF/SF right-hand side of the plane wave with the given excitation index, if
   // any, for the system operator A at the angular frequency omega (nondimensional). Returns
   // true if a plane wave contributed.
-  bool AddExcitationVector(int idx, double omega, const ComplexOperator &A,
+  bool AddExcitationVector(int excitation_idx, double omega, const ComplexOperator &A,
                            const FiniteElementSpace &nd_fespace, ComplexVector &RHS) const;
 
   // The total field E_t = x + (1 - M) g and the scattered field E_s = x - M g everywhere,
-  // from the solution x of the plane wave with the given excitation index at the angular
-  // frequency omega (total field on the dofs of the closure of the total-field region,
-  // M = 1, and scattered field elsewhere), with the incident field g as for the
-  // right-hand side. Returns false, and leaves E_t and E_s unchanged, if there is no such
-  // plane wave.
-  bool GetTotalAndScatteredField(int idx, double omega,
+  // from the solution x of the excitation of the plane wave with the given index at the
+  // angular frequency omega (total field on the dofs of the closure of the total-field
+  // region, M = 1, and scattered field elsewhere), with the incident field g as for the
+  // right-hand side.
+  void GetTotalAndScatteredField(int idx, double omega,
                                  const FiniteElementSpace &nd_fespace,
                                  const ComplexVector &x, ComplexVector &E_t,
                                  ComplexVector &E_s) const;

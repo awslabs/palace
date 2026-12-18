@@ -4,6 +4,7 @@
 #include "nleps.hpp"
 
 #include <algorithm>
+#include <cmath>
 #include <Eigen/Dense>
 #include <mfem.hpp>
 #include "linalg/divfree.hpp"
@@ -270,12 +271,13 @@ void QuasiNewtonSolver::SetInitialGuess()
     return linear_squared ? std::complex<double>(0.0, 1.0) * std::sqrt(l) : l;
   };
   eigenvalues.resize(nev_linear);
-  eigenvectors.resize(nev_linear);
+  eigenvectors.clear();
+  eigenvectors.reserve(nev_linear);
   for (int i = 0; i < nev_linear; i++)
   {
     eigenvalues[i] = GetLinearEigenvalue(i);
     linear_eigensolver_->GetEigenvector(i, x1);
-    eigenvectors[i] = x1;
+    eigenvectors.push_back(x1);
   }
 
   // Compute errors.
@@ -650,6 +652,19 @@ int QuasiNewtonSolver::Solve()
     int it = 0, diverged_it = 0, stalled_windows = 0;
     while (true)
     {
+      // A NaN residual fails every test below, so a residual which is not finite ends the
+      // attempt.
+      if (!std::isfinite(res))
+      {
+        if (print > 0)
+        {
+          Mpi::Print(GetComm(),
+                     "Eigenvalue {:d}, Quasi-Newton residual norm not finite after {:d} "
+                     "iterations, {}.\n",
+                     k, it, next_attempt);
+        }
+        return Outcome::FAILED;
+      }
       // End if residual below tolerance, for the extended eigenpair and for the eigenpair
       // (λ, x) of T itself, T(λ) x = u: with deflation, x is not normalized, and ‖x‖ < 1
       // when x lies near the span of the deflated eigenvectors.
@@ -758,8 +773,7 @@ int QuasiNewtonSolver::Solve()
         {
           // Update the invariant pair with normalization.
           v *= 1.0 / scale;
-          X.resize(k + 1);
-          X[k] = v;
+          X.push_back(v);
           H.conservativeResizeLike(Eigen::MatrixXd::Zero(k + 1, k + 1));
           H.col(k).head(k) = v2 / scale;
           H(k, k) = eig;

@@ -1,6 +1,6 @@
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
-  "$id": "urn:palace:schema:6-9-0",
+  "$id": "urn:palace:schema:7-0-0",
   "title": "Configuration File Schema",
   "description": "Palace configuration file schema for 3D electromagnetic simulations.",
   "type": "object",
@@ -155,6 +155,7 @@
         "Materials": {
           "type": "array",
           "description": "Array of material property objects.",
+          "minItems": 1,
           "additionalItems": false,
           "items": {
             "$ref": "#/$defs/Material"
@@ -347,6 +348,7 @@
         "Terminal": {
           "type": "array",
           "description": "Array of terminal boundaries for electrostatic simulations. Capacitance matrix entries are extracted for each terminal.",
+          "minItems": 1,
           "additionalItems": false,
           "items": {
             "$ref": "#/$defs/Terminal"
@@ -1191,6 +1193,7 @@
       "additionalProperties": false,
       "required": [
         "Index",
+        "Excitation",
         "Attributes",
         "Direction",
         "Polarization"
@@ -1199,7 +1202,17 @@
         "Index": {
           "type": "integer",
           "exclusiveMinimum": 0,
-          "description": "Excitation index of this plane wave."
+          "description": "Index of this plane wave."
+        },
+        "Excitation": {
+          "description": "Excitation index of this plane wave. Plane waves are always excited, together with the ports of the same excitation index. An excitation can have only one plane wave.",
+          "type": "integer",
+          "exclusiveMinimum": 0,
+          "allOf": [
+            {
+              "$ref": "#/$defs/ExcitationIndex"
+            }
+          ]
         },
         "Attributes": {
           "$ref": "#/$defs/Attributes",
@@ -1747,9 +1760,8 @@
       ],
       "properties": {
         "Index": {
-          "type": "integer",
-          "description": "Index of this lumped port, used in postprocessing output files. Must be unique across all port and source types.",
-          "exclusiveMinimum": 0
+          "$ref": "#/$defs/SourceIndex",
+          "description": "Index of this lumped port, used in postprocessing output files. Must be unique across all `LumpedPort`, `WavePort`, `FloquetPort`, `SurfaceCurrent`, `FluxLoop`, and `Terminal` entries."
         },
         "Attributes": {
           "$ref": "#/$defs/Attributes",
@@ -1847,13 +1859,13 @@
       ],
       "properties": {
         "Index": {
-          "type": "integer",
-          "description": "Index of this lumped port, used in postprocessing output files. Must be unique across all port and source types.",
-          "exclusiveMinimum": 0
+          "$ref": "#/$defs/SourceIndex",
+          "description": "Index of this lumped port, used in postprocessing output files. Must be unique across all `LumpedPort`, `WavePort`, `FloquetPort`, `SurfaceCurrent`, `FluxLoop`, and `Terminal` entries."
         },
         "Elements": {
           "type": "array",
           "description": "Sub-elements for a multielement lumped port. Use this instead of the top-level `\"Attributes\"`/`\"Direction\"`/`\"CoordinateSystem\"` when the port spans multiple disjoint boundary surfaces. Elements add in parallel.",
+          "minItems": 1,
           "additionalItems": false,
           "items": {
             "$ref": "#/$defs/Element"
@@ -2040,9 +2052,8 @@
       ],
       "properties": {
         "Index": {
-          "type": "integer",
-          "description": "Index of this wave port, used in postprocessing output files. Must be unique across all port and source types.",
-          "exclusiveMinimum": 0
+          "$ref": "#/$defs/SourceIndex",
+          "description": "Index of this wave port, used in postprocessing output files. Must be unique across all `LumpedPort`, `WavePort`, `FloquetPort`, `SurfaceCurrent`, `FluxLoop`, and `Terminal` entries."
         },
         "Attributes": {
           "$ref": "#/$defs/Attributes",
@@ -2148,6 +2159,7 @@
         "VoltagePath": {
           "type": "array",
           "description": "Open path of coordinate points across the port face, specified in mesh length units. Each entry is a floating point array of length equal to the spatial dimension. The path is **directed from the signal (high-potential) terminal to the ground (low-potential) terminal**, matching the lumped-port `\"Direction\"` convention. When specified, this: 1. Pins the wave-port mode polarity so that ``\\int E_{\\text{mode}} \\cdot dl`` along the path is real-positive (required for consistent S-parameter signs when mixing wave and lumped ports in a driven simulation; without it, cross-type S-parameters may be ``180^\\circ`` out of phase). 2. Enables voltage and characteristic impedance ``Z_{PV}`` postprocessing for the wave port. For example, in a coaxial wave port the first point is on the inner conductor (signal) and the last point is on the outer conductor (ground); for a CPW port, the first point is on the center trace and the last point in the gap. The path is projected onto the port plane and split at the port mesh element boundaries, and each piece is integrated with a Gauss-Legendre rule exact for the finite element field on affine elements (triangles, parallelograms), so the voltage is the exact line integral of the discrete field however finely the mesh is refined along the path.",
+          "minItems": 2,
           "items": {
             "type": "array",
             "minItems": 2,
@@ -2179,9 +2191,8 @@
       ],
       "properties": {
         "Index": {
-          "type": "integer",
-          "description": "Index of this Floquet port, used in postprocessing output files. Must be unique across all port and source types.",
-          "exclusiveMinimum": 0
+          "$ref": "#/$defs/SourceIndex",
+          "description": "Index of this Floquet port, used in postprocessing output files. Must be unique across all `LumpedPort`, `WavePort`, `FloquetPort`, `SurfaceCurrent`, `FluxLoop`, and `Terminal` entries."
         },
         "Attributes": {
           "$ref": "#/$defs/Attributes",
@@ -2239,9 +2250,8 @@
       ],
       "properties": {
         "Index": {
-          "type": "integer",
-          "description": "Index of this surface current source, used in postprocessing output files. Must be unique across all port and source types.",
-          "exclusiveMinimum": 0
+          "$ref": "#/$defs/SourceIndex",
+          "description": "Index of this surface current source, used in postprocessing output files. Must be unique across all `LumpedPort`, `WavePort`, `FloquetPort`, `SurfaceCurrent`, `FluxLoop`, and `Terminal` entries."
         },
         "Attributes": {
           "$ref": "#/$defs/Attributes",
@@ -2282,9 +2292,8 @@
       ],
       "properties": {
         "Index": {
-          "type": "integer",
-          "description": "Index of this surface current source, used in postprocessing output files. Must be unique across all port and source types.",
-          "exclusiveMinimum": 0
+          "$ref": "#/$defs/SourceIndex",
+          "description": "Index of this surface current source, used in postprocessing output files. Must be unique across all `LumpedPort`, `WavePort`, `FloquetPort`, `SurfaceCurrent`, `FluxLoop`, and `Terminal` entries."
         },
         "Elements": {
           "type": "array",
@@ -2313,9 +2322,8 @@
       ],
       "properties": {
         "Index": {
-          "type": "integer",
-          "description": "Index of this flux loop, used in postprocessing output files.",
-          "exclusiveMinimum": 0
+          "$ref": "#/$defs/SourceIndex",
+          "description": "Index of this flux loop, used in postprocessing output files. Must be unique across all `LumpedPort`, `WavePort`, `FloquetPort`, `SurfaceCurrent`, `FluxLoop`, and `Terminal` entries."
         },
         "FilmAttributes": {
           "$ref": "#/$defs/Attributes",
@@ -2328,6 +2336,7 @@
         "FluxAmounts": {
           "type": "array",
           "description": "Prescribed nondimensional flux-loop excitation amplitude through each hole. Must have the same length as HoleAttributes.",
+          "minItems": 1,
           "additionalItems": false,
           "items": {
             "type": "number"
@@ -2372,9 +2381,8 @@
       ],
       "properties": {
         "Index": {
-          "type": "integer",
-          "description": "Index of this terminal, used in postprocessing output files and to index the computed capacitance matrix.",
-          "exclusiveMinimum": 0
+          "$ref": "#/$defs/SourceIndex",
+          "description": "Index of this terminal, used in postprocessing output files and to index the computed capacitance matrix. Must be unique across all `LumpedPort`, `WavePort`, `FloquetPort`, `SurfaceCurrent`, `FluxLoop`, and `Terminal` entries."
         },
         "Attributes": {
           "$ref": "#/$defs/Attributes",
@@ -2494,7 +2502,8 @@
       "properties": {
         "Index": {
           "type": "integer",
-          "description": "Index of this impedance postprocessing boundary, used in postprocessing output files."
+          "description": "Index of this impedance postprocessing boundary, used in postprocessing output files.",
+          "exclusiveMinimum": 0
         },
         "VoltageAttributes": {
           "$ref": "#/$defs/Attributes",
@@ -2509,8 +2518,8 @@
           "description": "Array of coordinate points defining an open path for computing the voltage line integral ``V = \\int \\mathbf{E} \\cdot d\\mathbf{l}``. Each element is a floating point array of length equal to the spatial dimension. At least two points are required. Specified in mesh length units. The path is split at element boundaries and each piece is integrated exactly for affine elements (triangles, parallelograms), so this is as accurate as the attribute-based method without requiring integration boundaries in the mesh."
         },
         "CurrentPath": {
-          "$ref": "#/$defs/CoordinatePath",
-          "description": "Array of coordinate points defining a closed loop for computing the current line integral ``I = \\oint \\mathbf{H}_t \\cdot d\\mathbf{l}``. Each element is a floating point array of length equal to the spatial dimension. The last point connects back to the first. Specified in mesh length units."
+          "$ref": "#/$defs/CoordinateLoop",
+          "description": "Array of coordinate points defining a closed loop for computing the current line integral ``I = \\oint \\mathbf{H}_t \\cdot d\\mathbf{l}``. Each element is a floating point array of length equal to the spatial dimension. The last point connects back to the first. At least three points are required. Specified in mesh length units."
         }
       }
     },
@@ -2523,7 +2532,8 @@
       "properties": {
         "Index": {
           "type": "integer",
-          "description": "Index of this voltage postprocessing boundary, used in postprocessing output files."
+          "description": "Index of this voltage postprocessing boundary, used in postprocessing output files.",
+          "exclusiveMinimum": 0
         },
         "VoltageAttributes": {
           "$ref": "#/$defs/Attributes",
@@ -2638,6 +2648,11 @@
     "ExcitationIndex": {
       "type": "integer",
       "minimum": 0
+    },
+    "SourceIndex": {
+      "type": "integer",
+      "exclusiveMinimum": 0,
+      "x-palace-index-pool": "sources"
     },
     "ExcitationAmplitude": {
       "type": "number",
@@ -2755,6 +2770,19 @@
     },
     "CoordinatePath": {
       "type": "array",
+      "minItems": 2,
+      "items": {
+        "type": "array",
+        "minItems": 2,
+        "maxItems": 3,
+        "items": {
+          "type": "number"
+        }
+      }
+    },
+    "CoordinateLoop": {
+      "type": "array",
+      "minItems": 3,
       "items": {
         "type": "array",
         "minItems": 2,

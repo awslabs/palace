@@ -713,6 +713,8 @@ CurrentDipoleData::CurrentDipoleData(const json &source)
 
 PlaneWaveData::PlaneWaveData(const json &source)
 {
+  excitation = source.at("Excitation");  // Required
+  MFEM_VERIFY(excitation > 0, "\"Excitation\" of a plane wave must be positive!");
   attributes = source.at("Attributes").get<std::vector<int>>();  // Required
   std::ranges::sort(attributes);
   auto ParseDirection = [](const json &dir)
@@ -741,6 +743,15 @@ DomainData::DomainData(const json &domains)
                                                        "\"CurrentDipole\" source");
   plane_wave =
       ParseOptionalMap<PlaneWaveData>(domains, "PlaneWave", "\"PlaneWave\" source");
+  std::map<int, int> plane_wave_excitations;
+  for (const auto &[idx, data] : plane_wave)
+  {
+    auto [it, inserted] = plane_wave_excitations.try_emplace(data.excitation, idx);
+    MFEM_VERIFY(inserted, "Plane waves "
+                              << it->second << " and " << idx
+                              << " have the same \"Excitation\" " << data.excitation
+                              << ": an excitation can have only one plane wave!");
+  }
   postpro = ParseOptional<DomainPostData>(domains, "Postprocessing");
   if (auto it = domains.find("PML"); it != domains.end())
   {
@@ -1529,7 +1540,8 @@ BoundaryPostData::BoundaryPostData(const json &postpro)
   attributes.shrink_to_fit();
 }
 
-BoundaryData::BoundaryData(const json &boundaries)
+BoundaryData::BoundaryData(const json &boundaries,
+                           const std::map<int, PlaneWaveData> &plane_wave)
 {
   // PEC can be specified as "PEC" or "Ground".
   auto pec_it = boundaries.find("PEC");
@@ -1574,11 +1586,12 @@ BoundaryData::BoundaryData(const json &boundaries)
   postpro = ParseOptional<BoundaryPostData>(boundaries, "Postprocessing");
 
   // Normalize excitation indices: upgrade excitation=1 to excitation=port_idx when
-  // calculating S-parameters (each port has a single excitation) and indices are valid.
-  // Flux loops (magnetostatic) form their own excitation space, normalized the same way for
-  // the inductance matrix.
+  // calculating S-parameters (each port has a single excitation, and there are no plane
+  // waves) and indices are valid. Flux loops (magnetostatic) form their own excitation
+  // space, normalized the same way for the inductance matrix.
   if (auto groups = GroupByExcitation(lumpedport, waveport, floquetport);
-      SingleSourceExcitations(groups) && SingleSourceExcitationsMatchIndices(groups))
+      plane_wave.empty() && SingleSourceExcitations(groups) &&
+      SingleSourceExcitationsMatchIndices(groups))
   {
     UpgradeUnitExcitation(lumpedport, waveport, floquetport);
   }
@@ -2263,70 +2276,39 @@ std::pair<std::array<double, 3>, CoordinateSystem> ParseStringAsDirection(std::s
   }
 }
 
-std::optional<std::string> Validate(const BoundaryData &boundaries)
+std::optional<std::string> Validate(const BoundaryData &boundaries,
+                                    const std::map<int, PlaneWaveData> &plane_wave)
 {
   std::ostringstream errors;
 
   // Check for duplicate indices across LumpedPort, WavePort, FloquetPort,
-  // SurfaceCurrent, FluxLoop, Terminal.
+  // SurfaceCurrent, FluxLoop, Terminal: the "x-palace-index-pool" of $defs/SourceIndex.
   std::map<int, std::string> index_map;
-  for (const auto &[idx, data] : boundaries.lumpedport)
+  auto CheckIndices = [&](const auto &sources, const std::string &name)
   {
-    auto [it, inserted] = index_map.try_emplace(idx, "LumpedPort");
-    if (!inserted)
+    for (const auto &[idx, data] : sources)
     {
-      errors << "Duplicate \"Index\": " << idx << " in " << it->second
-             << " and LumpedPort\n";
+      auto [it, inserted] = index_map.try_emplace(idx, name);
+      if (!inserted)
+      {
+        errors << "Duplicate \"Index\": " << idx << " in " << it->second << " and " << name
+               << "\n";
+      }
     }
-  }
-  for (const auto &[idx, data] : boundaries.waveport)
-  {
-    auto [it, inserted] = index_map.try_emplace(idx, "WavePort");
-    if (!inserted)
-    {
-      errors << "Duplicate \"Index\": " << idx << " in " << it->second << " and WavePort\n";
-    }
-  }
-  for (const auto &[idx, data] : boundaries.current)
-  {
-    auto [it, inserted] = index_map.try_emplace(idx, "SurfaceCurrent");
-    if (!inserted)
-    {
-      errors << "Duplicate \"Index\": " << idx << " in " << it->second
-             << " and SurfaceCurrent\n";
-    }
-  }
-  for (const auto &[idx, data] : boundaries.fluxloop)
-  {
-    auto [it, inserted] = index_map.try_emplace(idx, "FluxLoop");
-    if (!inserted)
-    {
-      errors << "Duplicate \"Index\": " << idx << " in " << it->second << " and FluxLoop\n";
-    }
-  }
-  for (const auto &[idx, data] : boundaries.floquetport)
-  {
-    auto [it, inserted] = index_map.try_emplace(idx, "FloquetPort");
-    if (!inserted)
-    {
-      errors << "Duplicate \"Index\": " << idx << " in " << it->second
-             << " and FloquetPort\n";
-    }
-  }
-  for (const auto &[idx, data] : boundaries.terminal)
-  {
-    auto [it, inserted] = index_map.try_emplace(idx, "Terminal");
-    if (!inserted)
-    {
-      errors << "Duplicate \"Index\": " << idx << " in " << it->second << " and Terminal\n";
-    }
-  }
+  };
+  CheckIndices(boundaries.lumpedport, "LumpedPort");
+  CheckIndices(boundaries.waveport, "WavePort");
+  CheckIndices(boundaries.current, "SurfaceCurrent");
+  CheckIndices(boundaries.fluxloop, "FluxLoop");
+  CheckIndices(boundaries.floquetport, "FloquetPort");
+  CheckIndices(boundaries.terminal, "Terminal");
 
-  // Check excitation indices match port indices for S-parameter calculation, and flux loop
-  // indices for the inductance matrix.
+  // Check excitation indices match port indices for S-parameter calculation, without plane
+  // waves, and flux loop indices for the inductance matrix.
   if (auto groups = GroupByExcitation(boundaries.lumpedport, boundaries.waveport,
                                       boundaries.floquetport);
-      SingleSourceExcitations(groups) && !SingleSourceExcitationsMatchIndices(groups))
+      plane_wave.empty() && SingleSourceExcitations(groups) &&
+      !SingleSourceExcitationsMatchIndices(groups))
   {
     errors << "\"Excitation\" must match \"Index\" for single ports to avoid ambiguity\n";
   }
