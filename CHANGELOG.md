@@ -149,7 +149,6 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     assigned to. Such a point is now accepted when the element maps its projection to within
     the on-edge tolerance of the point, as for the assignment of the sub-interval.
     [PR 1386](https://github.com/awslabs/palace/pull/1386).
-
   - Fixed wrong results of the x86 containers, for example of adaptive driven sweeps with a
     frequency-dependent PML: the containers are built with GCC 16, which Spack builds,
     instead of GCC 15.2, which miscompiles complex arithmetic for x86 targets with FMA
