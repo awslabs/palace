@@ -7,6 +7,7 @@
 #include <fstream>
 #include <functional>
 #include <memory>
+#include <random>
 #include <string>
 #include <tuple>
 #include <vector>
@@ -17,19 +18,167 @@
 #include <catch2/generators/catch_generators_all.hpp>
 #include "fem/fespace.hpp"
 #include "fem/mesh.hpp"
+#include "fem/shapederivativeform.hpp"
 #include "fixtures.hpp"
+#include "linalg/ksp.hpp"
+#include "linalg/operator.hpp"
+#include "linalg/rap.hpp"
 #include "linalg/vector.hpp"
+#include "models/laplaceoperator.hpp"
 #include "models/sensitivity.hpp"
 #include "utils/communication.hpp"
 #include "utils/geodata.hpp"
 #include "utils/iodata.hpp"
 #include "utils/nodalfields.hpp"
+#include "utils/units.hpp"
 
 namespace palace
 {
 
 namespace
 {
+
+// Refine about half of the elements, chosen by their centers rather than at random, so
+// that the refinement depends neither on the partition nor on earlier tests.
+void RefineHalf(mfem::ParMesh &pmesh)
+{
+  constexpr double w[3] = {12.9898, 78.233, 37.719};
+  mfem::Array<int> marked;
+  mfem::Vector center;
+  for (int e = 0; e < pmesh.GetNE(); e++)
+  {
+    pmesh.GetElementCenter(e, center);
+    double s = 0.0;
+    for (int d = 0; d < center.Size(); d++)
+    {
+      s += w[d] * center(d);
+    }
+    const double r = std::sin(s) * 43758.5453;
+    if (r - std::floor(r) < 0.5)
+    {
+      marked.Append(e);
+    }
+  }
+  pmesh.GeneralRefinement(marked);
+}
+
+// A unit cube of two halves, with attribute 1 below z = 0.5 and 2 above, and the boundary
+// attributes of mfem::Mesh::MakeCartesian3D. The nodes are moved by a smooth map which
+// keeps the faces planar, so the elements are curved. With amr, the mesh is refined
+// nonconformally, with hanging nodes.
+std::vector<std::unique_ptr<Mesh>> CubeMesh(IoData &iodata, mfem::Element::Type type,
+                                            bool amr)
+{
+  auto smesh = std::make_unique<mfem::Mesh>(
+      mfem::Mesh::MakeCartesian3D(4, 4, 4, type, 1.0, 1.0, 1.0));
+  for (int e = 0; e < smesh->GetNE(); e++)
+  {
+    mfem::Vector center;
+    smesh->GetElementCenter(e, center);
+    smesh->SetAttribute(e, (center(2) < 0.5) ? 1 : 2);
+  }
+  smesh->SetAttributes();
+  smesh->SetCurvature(2);
+  const auto &nodal_fespace = *smesh->GetNodes()->FESpace();
+  auto *nodes = smesh->GetNodes()->HostReadWrite();
+  for (int i = 0; i < nodal_fespace.GetNDofs(); i++)
+  {
+    double x[3];
+    for (int d = 0; d < 3; d++)
+    {
+      x[d] = nodes[nodal_fespace.DofToVDof(i, d)];
+    }
+    for (int d = 0; d < 3; d++)
+    {
+      nodes[nodal_fespace.DofToVDof(i, d)] +=
+          0.12 * x[d] * (1.0 - x[d]) * std::sin(2.0 * x[(d + 1) % 3] + x[(d + 2) % 3] + d);
+    }
+  }
+  iodata.NondimensionalizeInputs(smesh);
+  iodata.CheckConfiguration();
+  if (amr)
+  {
+    smesh->EnsureNCMesh(true);
+  }
+  if (Mpi::Size(Mpi::World()) > smesh->GetNE())
+  {
+    SKIP("Mesh has fewer elements than processes");
+  }
+  auto pmesh = std::make_unique<mfem::ParMesh>(Mpi::World(), *smesh);
+  if (amr)
+  {
+    RefineHalf(*pmesh);
+  }
+  std::vector<std::unique_ptr<Mesh>> mesh;
+  mesh.push_back(std::make_unique<Mesh>(std::move(pmesh)));
+  return mesh;
+}
+
+// The cube with two dielectrics, the upper one anisotropic. Terminals 1 and 2 are the faces
+// z = 0 and z = 1, the faces y = 0 and y = 1 are grounded, and the others have zero charge.
+struct Problem
+{
+  IoData iodata;
+  std::vector<std::unique_ptr<Mesh>> mesh;
+
+  Problem(mfem::Element::Type type, int order, bool amr) : iodata(Units(1.0, 1.0))
+  {
+    iodata.model.Lc = 1.0;
+    iodata.problem.type = ProblemType::ELECTROSTATIC;
+    auto &lower = iodata.domains.materials.emplace_back();
+    lower.attributes = {1};
+    auto &upper = iodata.domains.materials.emplace_back();
+    upper.attributes = {2};
+    upper.epsilon_r.s = {2.0, 3.0, 4.0};
+    iodata.boundaries.pec.attributes = {2, 4};
+    iodata.boundaries.terminal[1].attributes = {1};
+    iodata.boundaries.terminal[2].attributes = {6};
+    iodata.solver.order = order;
+    iodata.solver.linear.tol = 1.0e-13;
+    iodata.solver.linear.max_it = 1000;
+    mesh = CubeMesh(iodata, type, amr);
+  }
+};
+
+// The terminal potentials, as in ElectrostaticSolver::Solve.
+std::vector<Vector> SolveTerminals(const IoData &iodata, LaplaceOperator &laplace_op)
+{
+  auto K = laplace_op.GetStiffnessMatrix();
+  KspSolver ksp(iodata, laplace_op.GetH1Spaces());
+  ksp.SetOperators(*K, *K);
+  std::vector<Vector> V;
+  Vector RHS;
+  for (const auto &[idx, data] : laplace_op.GetSources())
+  {
+    auto &v = V.emplace_back();
+    laplace_op.GetExcitationVector(idx, *K, v, RHS);
+    ksp.Mult(RHS, v);
+  }
+  return V;
+}
+
+// The capacitance C_ij = V_jᵀ K V_i, as in ElectrostaticSolver::PostprocessTerminals.
+double Capacitance(const LaplaceOperator &laplace_op, const std::vector<int> &attributes,
+                   const Vector &Vi, const Vector &Vj)
+{
+  const auto &h1_fespace = laplace_op.GetH1Space();
+  Vector u(h1_fespace.GetVSize()), w(h1_fespace.GetVSize()), y(h1_fespace.GetVSize());
+  h1_fespace.GetProlongationMatrix()->Mult(Vi, u);
+  h1_fespace.GetProlongationMatrix()->Mult(Vj, w);
+  laplace_op.GetStiffness(attributes)->Mult(u, y);
+  return linalg::Dot<Vector>(laplace_op.GetComm(), w, y);
+}
+
+// Move the mesh nodes by h W, for W on the true DOFs of the mesh nodal space.
+void MoveNodes(Mesh &mesh, const mfem::ParFiniteElementSpace &nodal_fespace,
+               const Vector &W, double h)
+{
+  mfem::Vector W_l(nodal_fespace.GetVSize());
+  nodal_fespace.GetProlongationMatrix()->Mult(W, W_l);
+  mesh.Get().GetNodes()->Add(h, W_l);
+  mesh.Get().NodesUpdated();
+  mesh.ResetCeedObjects();
+}
 
 // A velocity field, at a point in mesh length units.
 using VelocityField = std::function<std::array<double, 3>(const std::array<double, 3> &)>;
@@ -100,6 +249,73 @@ void WriteVelocityTable(const mfem::Mesh &mesh, const std::string &name,
 }
 
 }  // namespace
+
+TEST_CASE("Electrostatic capacitance sensitivities", "[sensitivity][Serial][Parallel]")
+{
+  // The derivatives of the capacitances need no adjoint solve. Check them against finite
+  // differences of the solved capacitances on moved meshes.
+  auto type = GENERATE(mfem::Element::HEXAHEDRON, mfem::Element::TETRAHEDRON);
+  auto order = GENERATE(1, 2);
+  auto amr = GENERATE(false, true);
+  INFO("Element type: " << type << ", order: " << order << ", AMR: " << amr);
+  Problem problem(type, order, amr);
+  auto &mesh = *problem.mesh[0];
+
+  LaplaceOperator laplace_op(problem.iodata, problem.mesh);
+  const auto V = SolveTerminals(problem.iodata, laplace_op);
+  REQUIRE(V.size() == 2);
+  const auto dK = laplace_op.GetStiffnessShapeDerivative();
+  const auto &nodal_fespace = dK->GetNodalSpace();
+  std::mt19937 gen(1234 + Mpi::Rank(Mpi::World()));
+  std::uniform_real_distribution<double> dist(-1.0, 1.0);
+  Vector W(nodal_fespace.GetTrueVSize());
+  for (int i = 0; i < W.Size(); i++)
+  {
+    W(i) = dist(gen);
+  }
+
+  const std::vector<std::pair<int, int>> entries = {{0, 0}, {0, 1}, {1, 1}};
+  std::vector<double> adjoint;
+  Vector g;
+  for (const auto &[i, j] : entries)
+  {
+    dK->Mult(V[i], V[j], g);
+    adjoint.push_back(linalg::Dot<Vector>(Mpi::World(), g, W));
+  }
+
+  auto CapacitancesAt = [&](double h)
+  {
+    MoveNodes(mesh, nodal_fespace, W, h);
+    LaplaceOperator moved_op(problem.iodata, problem.mesh);
+    const auto Vh = SolveTerminals(problem.iodata, moved_op);
+    std::vector<double> C;
+    for (const auto &[i, j] : entries)
+    {
+      C.push_back(Capacitance(moved_op, {1, 2}, Vh[i], Vh[j]));
+    }
+    MoveNodes(mesh, nodal_fespace, W, -h);
+    return C;
+  };
+  auto CentralDifference = [&](double h)
+  {
+    const auto Cp = CapacitancesAt(h), Cm = CapacitancesAt(-h);
+    std::vector<double> d;
+    for (std::size_t k = 0; k < Cp.size(); k++)
+    {
+      d.push_back((Cp[k] - Cm[k]) / (2.0 * h));
+    }
+    return d;
+  };
+  const double h = 2.0e-4;
+  const auto d1 = CentralDifference(h), d2 = CentralDifference(0.5 * h);
+  for (std::size_t k = 0; k < entries.size(); k++)
+  {
+    const double fd = (4.0 * d2[k] - d1[k]) / 3.0;
+    INFO("Entry (" << entries[k].first << ", " << entries[k].second
+                   << "): g ⋅ W = " << adjoint[k] << ", finite difference = " << fd);
+    CHECK(std::abs(adjoint[k] - fd) <= 1.0e-7 * std::abs(fd));
+  }
+}
 
 TEST_CASE_METHOD(palace::test::SharedTempDir, "Design velocities of a Gmsh file",
                  "[sensitivity][Serial]")
