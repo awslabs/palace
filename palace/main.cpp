@@ -109,6 +109,14 @@ static void ConfigureCeedBackend(const std::string &ceed_backend)
   else
   {
     default_ceed_backend = "/cpu/self";
+#if defined(__x86_64__) && (defined(__GNUC__) || defined(__clang__))
+    // The xsmm backend, chosen by /cpu/self when libXSMM is available, is slower for
+    // Palace's operators than the AVX blocked one on AVX2 CPUs.
+    if (__builtin_cpu_supports("avx2"))
+    {
+      default_ceed_backend = "/cpu/self/avx/blocked";
+    }
+#endif
   }
   const std::string &backend =
       !ceed_backend.empty() ? ceed_backend.c_str() : default_ceed_backend.c_str();
