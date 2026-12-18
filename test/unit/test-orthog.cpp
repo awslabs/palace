@@ -254,7 +254,7 @@ TEST_CASE("OrthogonalizeColumn Parameterized - Real 1", "[orthog][Serial][Parall
 
   // Pick random vector
   auto &w = V.at(mpi_size);
-  w.Randomize();
+  Randomize(w, 314159);
 
   linalg::OrthogonalizeColumn(orthog_type, Mpi::World(), std::span(V), H.data());
 
@@ -376,8 +376,7 @@ TEST_CASE("OrthogonalizeColumn Parameterized - Complex 1",
   auto &w = V[m];
   w.UseDevice(true);
   w.SetSize(n);
-  w.Real().Randomize();
-  w.Imag().Randomize();
+  Randomize(w, 314159);
   const ComplexVector w0(w);
 
   const double norm =

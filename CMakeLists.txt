@@ -14,6 +14,10 @@ set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 if(CMAKE_SOURCE_DIR STREQUAL CMAKE_BINARY_DIR)
   message(FATAL_ERROR "In-source builds are prohibited")
 endif()
+if(DEFINED PALACE_BUILD_EXTERNAL_DEPS AND NOT PALACE_BUILD_EXTERNAL_DEPS)
+  message(FATAL_ERROR "PALACE_BUILD_EXTERNAL_DEPS=OFF is not supported: to build Palace with "
+    "existing dependencies, configure ${CMAKE_SOURCE_DIR}/palace")
+endif()
 
 # Initialize the project
 project(palace-superbuild LANGUAGES CXX C VERSION 0.20.0)
@@ -25,7 +29,6 @@ set(PALACE_WITH_OPENMP OFF CACHE BOOL "Use OpenMP for shared-memory parallelism"
 set(PALACE_WITH_CUDA OFF CACHE BOOL "Use CUDA for NVIDIA GPU support")
 set(PALACE_WITH_HIP OFF CACHE BOOL "Use HIP for AMD or NVIDIA GPU support")
 
-set(PALACE_BUILD_EXTERNAL_DEPS ON CACHE BOOL "Build external third-party dependency libraries")
 set(PALACE_WITH_SUPERLU ON CACHE BOOL "Build with SuperLU_DIST sparse direct solver")
 set(PALACE_WITH_STRUMPACK OFF CACHE BOOL "Build with STRUMPACK sparse direct solver")
 set(PALACE_WITH_MUMPS OFF CACHE BOOL "Build with MUMPS sparse direct solver")
@@ -55,12 +58,19 @@ set(PALACE_GIT_COMMIT_ID "" CACHE STRING "Version string to embed instead of git
 set(PALACE_BUILD_ID "" CACHE STRING "Build identifier to embed (e.g. Spack DAG hash)")
 set(LLVM_DIR "" CACHE PATH "Path to the LLVM CMake package used to build Enzyme")
 set(ENZYME_DIR "" CACHE PATH
-  "Path to an existing Enzyme installation (build Enzyme when empty)"
+  "Path to the CMake package of an existing Enzyme installation (build Enzyme when empty)"
 )
 
 # Enable Fortran if required
 if(PALACE_WITH_STRUMPACK OR PALACE_WITH_MUMPS OR PALACE_WITH_ARPACK)
   enable_language(Fortran)
+  # Clang and GCC can differ in whether they link position-independent executables by
+  # default, and the objects of one then do not link into the executables of the other
+  if(CMAKE_Fortran_COMPILER_ID STREQUAL "GNU" AND CMAKE_CXX_COMPILER_ID MATCHES "Clang")
+    foreach(_lang IN ITEMS C CXX Fortran)
+      string(APPEND CMAKE_${_lang}_FLAGS " -fPIC")
+    endforeach()
+  endif()
 endif()
 
 # Enable CUDA/HIP if required
@@ -68,9 +78,8 @@ if(PALACE_WITH_CUDA AND PALACE_WITH_HIP)
   message(FATAL_ERROR "PALACE_WITH_CUDA is not compatible with PALACE_WITH_HIP")
 endif()
 if(PALACE_WITH_CUDA)
-  # Note: The new behavior of CMake policy CMP0104 will initialize CMAKE_CUDA_ARCHITECTURES
-  # to an (old) compatible value even when not set by the user.
-  if(NOT DEFINED CMAKE_CUDA_ARCHITECTURES OR CMAKE_CUDA_ARCHITECTURES STREQUAL "52")
+  # enable_language(CUDA) initializes CMAKE_CUDA_ARCHITECTURES from CUDAARCHS
+  if(NOT DEFINED CMAKE_CUDA_ARCHITECTURES AND "$ENV{CUDAARCHS}" STREQUAL "")
     find_program(NVIDIA_SMI_CMD nvidia-smi)
     if(NVIDIA_SMI_CMD)
       execute_process(COMMAND ${NVIDIA_SMI_CMD} --query-gpu=compute_cap --format=csv,noheader
@@ -102,17 +111,16 @@ if(PALACE_WITH_CUDA)
   endif()
 elseif(PALACE_WITH_HIP)
   enable_language(HIP)
-  get_filename_component(HIPCC_DIR ${CMAKE_HIP_COMPILER} DIRECTORY)
-  get_filename_component(BIN_HIPCC_DIR ${HIPCC_DIR} DIRECTORY)
-  set(ROCM_DIR "${BIN_HIPCC_DIR}" CACHE STRING
-    "CUDA installation directory, typically /opt/rocm"
+  # The ROCm installation of the HIP compiler (clang++ in <ROCm>/llvm/bin), found by CMake
+  file(REAL_PATH "${CMAKE_HIP_COMPILER_ROCM_ROOT}" HIP_COMPILER_ROCM_DIR)
+  set(ROCM_DIR "${HIP_COMPILER_ROCM_DIR}" CACHE STRING
+    "ROCm installation directory, typically /opt/rocm"
   )
   message(STATUS "Found HIP: ${ROCM_DIR}")
-  if(NOT DEFINED CMAKE_HIP_ARCHITECTURES)
-    message(STATUS "Setting CMAKE_HIP_ARCHITECTURES to 'gfx900' as none were specified")
-    set(CMAKE_HIP_ARCHITECTURES "gfx900" CACHE STRING
-      "Specifies the list of AMD GPU architectures to generate device code for"
-    )
+  # enable_language(HIP) sets a default CMAKE_HIP_ARCHITECTURES only on the first configure
+  if("${CMAKE_HIP_ARCHITECTURES}" STREQUAL "")
+    message(FATAL_ERROR "Set CMAKE_HIP_ARCHITECTURES to the GPU architectures to build for "
+      "(for example gfx90a)")
   endif()
 endif()
 
@@ -168,8 +176,7 @@ foreach(LANG C CXX Fortran)
   endif()
 endforeach()
 
-# Intel classic compilers no longer supported (prior to CMake 3.20, the new compilers are
-# detected as Clang instead of IntelLLVM)
+# Intel classic compilers are not supported
 if(CMAKE_C_COMPILER_ID STREQUAL "Intel" OR CMAKE_CXX_COMPILER_ID STREQUAL "Intel")
   message(WARNING "The Intel classic compilers (icc/icpc) are no longer supported and \
 have been replaced by the newer Clang-based icx/icpx from Intel oneAPI")
@@ -203,6 +210,35 @@ find_package(MPI REQUIRED)
 message(STATUS "================= Configuring BLAS/LAPACK dependencies =================")
 include(ExternalBLASLAPACK)
 
+# CMake leaves the implicit link directories out of the RPATHs. They include the directories
+# of LIBRARY_PATH (set by the environment scripts of Intel oneAPI), which the dynamic linker
+# does not search, and the CUDA library directory. Add those of the BLAS/LAPACK, MPI, and
+# CUDA libraries with linker flags, since some dependencies override CMAKE_INSTALL_RPATH.
+if(CMAKE_INSTALL_RPATH_USE_LINK_PATH)
+  set(_library_path)
+  string(REPLACE ":" ";" _dirs "$ENV{LIBRARY_PATH}")
+  foreach(_dir IN LISTS _dirs)
+    get_filename_component(_dir "${_dir}" REALPATH)
+    list(APPEND _library_path "${_dir}")
+  endforeach()
+  set(_rpath_dirs ${CUDAToolkit_LIBRARY_DIR})
+  string(REPLACE "$<SEMICOLON>" ";" _libraries "${BLAS_LAPACK_LIBRARIES}")
+  foreach(_lib IN LISTS _libraries MPI_C_LIBRARIES MPI_CXX_LIBRARIES)
+    get_filename_component(_dir "${_lib}" DIRECTORY)
+    get_filename_component(_real_dir "${_dir}" REALPATH)
+    if(IS_ABSOLUTE "${_lib}" AND _real_dir IN_LIST _library_path)
+      list(APPEND _rpath_dirs "${_dir}")
+    endif()
+  endforeach()
+  list(REMOVE_DUPLICATES _rpath_dirs)
+  foreach(_dir IN LISTS _rpath_dirs)
+    if(NOT _dir IN_LIST CMAKE_PLATFORM_IMPLICIT_LINK_DIRECTORIES)
+      string(APPEND CMAKE_EXE_LINKER_FLAGS " -Wl,-rpath,${_dir}")
+      string(APPEND CMAKE_SHARED_LINKER_FLAGS " -Wl,-rpath,${_dir}")
+    endif()
+  endforeach()
+endif()
+
 # Default arguments for all external CMake builds (needs to happen after BLAS/LAPACK
 # detection in case CMAKE_PREFIX_PATH is modified). Compilers and flags are added on a
 # package by package basis.
@@ -216,10 +252,11 @@ set(PALACE_SUPERBUILD_DEFAULT_ARGS
   "-DCMAKE_SHARED_LINKER_FLAGS=${CMAKE_SHARED_LINKER_FLAGS}"
   "-DCMAKE_STATIC_LINKER_FLAGS=${CMAKE_STATIC_LINKER_FLAGS}"
 )
+# Search the dependencies built here before other installations of them
 if(NOT "${CMAKE_PREFIX_PATH}" STREQUAL "")
   string(REPLACE ";" "$<SEMICOLON>" PALACE_CMAKE_PREFIX_PATH "${CMAKE_PREFIX_PATH}")
   list(APPEND PALACE_SUPERBUILD_DEFAULT_ARGS
-    "-DCMAKE_PREFIX_PATH=${PALACE_CMAKE_PREFIX_PATH}$<SEMICOLON>${CMAKE_INSTALL_PREFIX}"
+    "-DCMAKE_PREFIX_PATH=${CMAKE_INSTALL_PREFIX}$<SEMICOLON>${PALACE_CMAKE_PREFIX_PATH}"
   )
 else()
   list(APPEND PALACE_SUPERBUILD_DEFAULT_ARGS
@@ -244,9 +281,7 @@ set(PALACE_MAKE_COMMAND "$(MAKE)")
 
 # Add other third-party dependency builds
 include(ExternalGitTags)
-if(PALACE_BUILD_EXTERNAL_DEPS)
-  add_subdirectory("extern")
-endif()
+add_subdirectory("extern")
 
 # Add the main Palace project
 message(STATUS "========================== Configuring Palace ==========================")

@@ -13,6 +13,7 @@ set(SLEPC_DEPENDENCIES petsc)
 set(PETSC_OPTIONS
   "COPTFLAGS=${CMAKE_C_FLAGS} ${CMAKE_C_FLAGS_${BUILD_TYPE_UPPER}}"
   "CXXOPTFLAGS=${CMAKE_CXX_FLAGS} ${CMAKE_CXX_FLAGS_${BUILD_TYPE_UPPER}}"
+  "LDFLAGS=${CMAKE_SHARED_LINKER_FLAGS}"
   "--prefix=${CMAKE_INSTALL_PREFIX}"
   "--with-cc=${CMAKE_C_COMPILER}"
   "--with-cxx=${CMAKE_CXX_COMPILER}"
@@ -21,7 +22,6 @@ set(PETSC_OPTIONS
   "--with-precision=double"
   "--with-clanguage=c"
   "--with-x=0"
-  # "--with-petsc4py=1"
 )
 if(CMAKE_BUILD_TYPE MATCHES "Debug|debug|DEBUG")
   list(APPEND PETSC_OPTIONS "--with-debugging=1")
@@ -48,9 +48,6 @@ endif()
 
 # User might specify the MPI compiler wrappers directly, otherwise we need to supply MPI
 # as found from the CMake module
-if(NOT MPI_FOUND)
-  message(FATAL_ERROR "MPI is not found when trying to build PETSc")
-endif()
 if(NOT CMAKE_CXX_COMPILER STREQUAL MPI_CXX_COMPILER)
   # For OpenMPI at least, when given a C++ compiler, PETSc needs the C++ MPI libraries for
   # its CxxMPICheck
@@ -63,15 +60,13 @@ if(NOT CMAKE_CXX_COMPILER STREQUAL MPI_CXX_COMPILER)
 endif()
 
 # Configure BLAS/LAPACK
-if(NOT "${BLAS_LAPACK_LIBRARIES}" STREQUAL "")
-  string(REPLACE "$<SEMICOLON>" "," PETSC_BLAS_LAPACK_LIBRARIES "${BLAS_LAPACK_LIBRARIES}")
-  list(APPEND PETSC_OPTIONS
-    "--with-blaslapack-lib=[${PETSC_BLAS_LAPACK_LIBRARIES}]"
-  )
-  # PETSc detects the optional MKL extensions from the headers
-  if(BLA_VENDOR MATCHES "^Intel" AND NOT MKL_DIR STREQUAL "")
-    list(APPEND PETSC_OPTIONS "--with-blaslapack-include=[${MKL_DIR}/include]")
-  endif()
+string(REPLACE "$<SEMICOLON>" "," PETSC_BLAS_LAPACK_LIBRARIES "${BLAS_LAPACK_LIBRARIES}")
+list(APPEND PETSC_OPTIONS
+  "--with-blaslapack-lib=[${PETSC_BLAS_LAPACK_LIBRARIES}]"
+)
+# PETSc detects the optional MKL extensions from the headers
+if(BLA_VENDOR MATCHES "^Intel" AND NOT MKL_DIR STREQUAL "")
+  list(APPEND PETSC_OPTIONS "--with-blaslapack-include=[${MKL_DIR}/include]")
 endif()
 
 # Configure GPU support
@@ -81,14 +76,13 @@ if(PALACE_WITH_CUDA)
     palace_cuda_gencode_flags(
       PETSC_CUDA_GENCODE_FLAGS "${CMAKE_CUDA_ARCHITECTURES}"
     )
-    list(GET CMAKE_CUDA_ARCHITECTURES 0 PETSC_CUDA_ARCH_RAW)
-    palace_parse_cuda_architecture(
-      "${PETSC_CUDA_ARCH_RAW}" PETSC_CUDA_ARCH PETSC_CUDA_ARCH_KIND
-    )
+    # Without --with-cuda-arch PETSc probes the GPU of the build host. It takes plain
+    # numbers (80,90) and adds their cubins to CUDAFLAGS, which has the exact device code.
+    palace_cuda_sm_targets(PETSC_CUDA_ARCH "${CMAKE_CUDA_ARCHITECTURES}")
+    string(REGEX REPLACE "sm_([0-9]+)[af]?" "\\1" PETSC_CUDA_ARCH "${PETSC_CUDA_ARCH}")
+    string(REPLACE " " "," PETSC_CUDA_ARCH "${PETSC_CUDA_ARCH}")
     list(APPEND PETSC_OPTIONS
       "CUDAFLAGS=${PETSC_CUDA_GENCODE_FLAGS}"
-      # PETSc 3.24 needs one architecture to avoid probing for a local GPU.
-      # CUDAFLAGS above controls the complete set of generated device code.
       "--with-cuda-arch=${PETSC_CUDA_ARCH}"
     )
   endif()
@@ -96,7 +90,8 @@ endif()
 if(PALACE_WITH_HIP)
   list(APPEND PETSC_OPTIONS "--with-hip")
   if(NOT "${CMAKE_HIP_ARCHITECTURES}" STREQUAL "")
-    list(GET CMAKE_HIP_ARCHITECTURES 0 PETSC_HIP_ARCH)
+    # --with-hip-arch goes to --offload-arch, which takes a comma-separated list
+    list(JOIN CMAKE_HIP_ARCHITECTURES "," PETSC_HIP_ARCH)
     list(APPEND PETSC_OPTIONS
       "--with-hip-arch=${PETSC_HIP_ARCH}"
     )
@@ -128,9 +123,7 @@ ExternalProject_Add(petsc
   BUILD_IN_SOURCE     TRUE
   UPDATE_COMMAND      ""
   CONFIGURE_COMMAND   ./configure ${PETSC_OPTIONS}
-  # TEST_COMMAND        ${CMAKE_MAKE_PROGRAM} check  # Use auto-detected PETSC_DIR/PETSC_ARCH
   TEST_COMMAND        ""
-  TEST_BEFORE_INSTALL TRUE
 )
 
 # Configure SLEPc eigenvalue solver (most options come from PETSc)
@@ -138,7 +131,6 @@ set(SLEPC_OPTIONS
   "--prefix=${CMAKE_INSTALL_PREFIX}"
   "--with-feast=0"
   "--with-arpack=0"
-  # "--with-slepc4py=1
 )
 
 string(REPLACE ";" "; " SLEPC_OPTIONS_PRINT "${SLEPC_OPTIONS}")
@@ -158,7 +150,5 @@ ExternalProject_Add(slepc
   CONFIGURE_COMMAND   SLEPC_DIR=<SOURCE_DIR> PETSC_DIR=${CMAKE_INSTALL_PREFIX} PETSC_ARCH= ./configure ${SLEPC_OPTIONS}
   BUILD_COMMAND       SLEPC_DIR=<SOURCE_DIR> PETSC_DIR=${CMAKE_INSTALL_PREFIX} PETSC_ARCH= ${PALACE_MAKE_COMMAND}
   INSTALL_COMMAND     SLEPC_DIR=<SOURCE_DIR> PETSC_DIR=${CMAKE_INSTALL_PREFIX} PETSC_ARCH= ${PALACE_MAKE_COMMAND} install
-  # TEST_COMMAND        SLEPC_DIR=<SOURCE_DIR> PETSC_DIR=${CMAKE_INSTALL_PREFIX} PETSC_ARCH= ${CMAKE_MAKE_PROGRAM} check
   TEST_COMMAND        ""
-  TEST_BEFORE_INSTALL TRUE
 )

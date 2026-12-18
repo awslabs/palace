@@ -5,11 +5,6 @@
 # Helper functions configure static source code analysis with clang-tidy or cppcheck
 #
 
-if(__static_analysis_helpers)
-  return()
-endif()
-set(__static_analysis_helpers YES)
-
 function(configure_clang_tidy)
   find_program(CLANG_TIDY_EXE
     NAMES clang-tidy

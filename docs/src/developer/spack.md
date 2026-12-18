@@ -292,7 +292,8 @@ spack info local.mfem | head -n 4
 
 The Spack CI jobs build the dependency versions of the superbuild, in
 `cmake/ExternalGitTags.cmake`, without requiring them in the recipe: they come
-from the `spack-packages` commit that CI pins, and from the patches in
+from the `spack-packages` commit that CI pins, in
+`spack_repo/spack-packages-commit`, and from the patches in
 `spack_repo/patches`, which add the versions that `spack-packages` lacks. After
 they concretize, the jobs check that every dependency has the version of the
 superbuild (`scripts/check-spack-versions` lists the differences that it

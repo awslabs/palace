@@ -287,6 +287,13 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     the quasi-Newton refinement which failed in Debug builds. A quasi-Newton attempt now
     ends when its residual is not finite.
     [PR 1375](https://github.com/awslabs/palace/pull/1375).
+  - Fixed CUDA builds aborting at startup when no GPU is visible, even with
+    `"Device": "CPU"`.
+    [PR 1113](https://github.com/awslabs/palace/pull/1113).
+  - Fixed GPU simulations crashing when *Palace* is not installed: they stop with an error,
+    since the libCEED GPU backends read the QFunction sources from the install prefix.
+    Fixed two unit tests with MFEM built without zlib or GSLIB.
+    [PR 1113](https://github.com/awslabs/palace/pull/1113).
 
 #### Documentation
 
@@ -346,6 +353,60 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     circuit synthesis), and `qpu17_eigenmode`. Their mesh is gzip-compressed, so they are
     skipped when MFEM is built without zlib.
     [PR 1342](https://github.com/awslabs/palace/pull/1342).
+  - `palace/` requires an MFEM built with CMake, links the libraries MFEM was built with
+    through it, and uses OpenMP, CUDA, or HIP when MFEM does. The matching `PALACE_WITH_*`
+    and `*_DIR` options are gone, as are `MFEM_DIR`, `ARPACK_DIR`, and `ENZYME_DIR`: use
+    `CMAKE_PREFIX_PATH` or `<Package>_ROOT`. Spack builds `palace/` directly, and the
+    superbuild no longer has `PALACE_BUILD_EXTERNAL_DEPS`.
+    [PR 1113](https://github.com/awslabs/palace/pull/1113).
+  - `palace --version` no longer reports the versions of the optional dependencies of
+    STRUMPACK (zfp, ButterflyPACK, SLATE, BLAS++, LAPACK++).
+    [PR 1113](https://github.com/awslabs/palace/pull/1113).
+  - Fixed the build of the unit tests of CUDA builds when a pkg-config file has a library
+    path in `Libs.private`, as the libCEED of the superbuild does.
+    [PR 1113](https://github.com/awslabs/palace/pull/1113).
+  - Fixed the superbuild dropping `CMAKE_C_FLAGS` from METIS with `PALACE_WITH_OPENMP`.
+    [PR 1113](https://github.com/awslabs/palace/pull/1113).
+  - Fixed the superbuild passing only the first architecture of `CMAKE_HIP_ARCHITECTURES`
+    to the dependencies, and of `CMAKE_CUDA_ARCHITECTURES` to PETSc, whose configure failed
+    when that architecture had a suffix, such as `90a`.
+    [PR 1113](https://github.com/awslabs/palace/pull/1113).
+  - Fixed the superbuild ignoring the `CUDAARCHS` environment variable, which sets the
+    default of `CMAKE_CUDA_ARCHITECTURES`.
+    [PR 1113](https://github.com/awslabs/palace/pull/1113).
+  - Fixed the superbuild installing libraries and `palace` without a RUNPATH to some of the
+    BLAS, LAPACK, MPI, and CUDA libraries they need, for example those in a directory of
+    `LIBRARY_PATH`, which the environment scripts of Intel oneAPI set.
+    [PR 1113](https://github.com/awslabs/palace/pull/1113).
+  - Fixed the superbuild building SUNDIALS with the BLAS library that SUNDIALS finds, which
+    can differ from the one of the other dependencies.
+    [PR 1113](https://github.com/awslabs/palace/pull/1113).
+  - Fixed the superbuild linking the static CUDA runtime into Umpire, camp, and SUNDIALS,
+    and the build of *Palace* adding it to the link after the shared one.
+    [PR 1113](https://github.com/awslabs/palace/pull/1113).
+  - Fixed the superbuild building PETSc and SLEPc without the flags of
+    `CMAKE_SHARED_LINKER_FLAGS`, such as an RPATH to the OpenMP library of Clang.
+    [PR 1113](https://github.com/awslabs/palace/pull/1113).
+  - Fixed the superbuild with Clang and a GCC Fortran compiler that differ in whether they
+    build position-independent executables by default, which failed in the Fortran checks
+    of STRUMPACK and ScaLAPACK.
+    [PR 1113](https://github.com/awslabs/palace/pull/1113).
+  - Fixed the Git version in `palace --version` and in `GitTag` of `palace.json`, which was
+    `UNKNOWN` for builds from a Git worktree or submodule.
+    [PR 1113](https://github.com/awslabs/palace/pull/1113).
+  - Fixed the HIP superbuild, which failed to configure MFEM and SUNDIALS, built MAGMA only
+    for `gfx906`, and built libCEED without its HIP and MAGMA backends.
+    [PR 1113](https://github.com/awslabs/palace/pull/1113).
+  - Fixed the detection of ArmPL with OpenMP (`PALACE_WITH_OPENMP=ON` or
+    `BLA_VENDOR=Arm_mp`), whose OpenMP libraries do not link the OpenMP runtime.
+    [PR 1113](https://github.com/awslabs/palace/pull/1113).
+  - Fixed static Spack builds with ifx failing to configure MFEM, which linked the Fortran
+    runtime libraries of STRUMPACK and MUMPS only for gfortran.
+    [PR 1113](https://github.com/awslabs/palace/pull/1113).
+  - The Spack package builds SuperLU_DIST without OpenMP and GPU support, as the superbuild
+    does. With OpenMP, eigenvalue solves could be inaccurate with more than one thread, and
+    with GPU support, runs aborted on hosts without a GPU.
+    [PR 1113](https://github.com/awslabs/palace/pull/1113).
 
 ## [0.20.0] - 2026-11-23
 

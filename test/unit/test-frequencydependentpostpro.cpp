@@ -1236,9 +1236,9 @@ TEST_CASE("Flux error estimator without a total energy normalization",
     for (int i = 0; i < with_omega.Local().Size(); i++)
     {
       // Two evaluations of the same indicators with the same scale, equal up to roundoff:
-      // device reductions (CUDA/MAGMA) are not bitwise repeatable, and differ by 1-2 ULPs.
+      // OpenMP and device (CUDA/MAGMA) reductions are not bitwise repeatable.
       CAPTURE(i, a[i], b[i]);
-      CHECK_THAT(a[i], Catch::Matchers::WithinULP(b[i], 4));
+      CHECK_THAT(a[i], WithinRel(b[i], 1.0e-12));
     }
   }
 }

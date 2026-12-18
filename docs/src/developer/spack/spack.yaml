@@ -14,6 +14,8 @@ spack:
     reuse: false
     unify: true
   packages:
+    all:
+      prefer: ["~examples"]
     # Build the entire library DAG with one C++ ABI and Fortran runtime.
     c:
       require: ["gcc"]

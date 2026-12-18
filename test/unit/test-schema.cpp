@@ -108,11 +108,9 @@ std::string ValidateSchemaDefaults()
 
 TEST_CASE("Schema Validation - Embedded Schema Matches Source", "[schema][Serial]")
 {
-  // Verify embedded schemas match source files (catches stale builds). This
-  // test only makes sense when PALACE_TEST_DATA_DIR is in the folder where
-  // Palace is being developed. E.g., if Palace is being built with Cmake in a
-  // palace_repo/build type of folder.
-  std::string schema_dir = fmt::format("{}/../../scripts/schema", PALACE_TEST_DATA_DIR);
+  // Verify embedded schemas match source files (catches stale builds). The test is skipped
+  // without the source tree, for example for an installed build.
+  std::string schema_dir = PALACE_SCHEMA_SOURCE_DIR;
 
   if (std::filesystem::exists(schema_dir) && std::filesystem::is_directory(schema_dir))
   {

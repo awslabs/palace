@@ -6,7 +6,7 @@
 #
 
 # Add Catch2
-if(PALACE_BUILD_EXTERNAL_DEPS)
+if(PALACE_FETCH_CATCH2)
   Include(FetchContent)
   FetchContent_Declare(Catch2
     GIT_REPOSITORY https://github.com/catchorg/Catch2.git
@@ -150,43 +150,11 @@ if(PALACE_WITH_ARPACK AND NOT APPLE)
   target_link_options(unit-tests PRIVATE "LINKER:--no-as-needed")
 endif()
 
-# The PostOperator boundary-viz regression decodes MFEM's compressed binary VTU output
-# when MFEM is built with zlib support.
-find_package(ZLIB QUIET)
-if(ZLIB_FOUND)
-  target_link_libraries(unit-tests PRIVATE ZLIB::ZLIB)
-endif()
-
 # Handle device source code
-set(TARGET_SOURCES_DEVICE
-  ${CMAKE_SOURCE_DIR}/fem/libceed/operator.cpp
+set_device_sources(
   ${CMAKE_CURRENT_SOURCE_DIR}/test-orthog.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/test-vector.cpp
 )
-if(PALACE_WITH_CUDA OR PALACE_WITH_HIP)
-  if(PALACE_WITH_CUDA)
-    set(LANGUAGE_PROPERTY CUDA)
-  elseif(PALACE_WITH_HIP)
-    set(LANGUAGE_PROPERTY HIP)
-  endif()
-  set(COMPILE_OPTIONS_PROPERTY "-Wno-pedantic")
-  if(PALACE_WITH_OPENMP)
-    set(COMPILE_OPTIONS_PROPERTY "${COMPILE_OPTIONS_PROPERTY} ${OpenMP_CXX_FLAGS}")
-  endif()
-  set_property(
-    SOURCE ${TARGET_SOURCES_DEVICE}
-    PROPERTY LANGUAGE ${LANGUAGE_PROPERTY}
-  )
-  set_property(
-    SOURCE ${TARGET_SOURCES_DEVICE}
-    APPEND PROPERTY COMPILE_OPTIONS "${COMPILE_OPTIONS_PROPERTY}"
-  )
-endif()
-
-# Resolve linker error with CUDA and static linkage
-if(PALACE_WITH_CUDA)
-  set_target_properties(unit-tests PROPERTIES CUDA_RESOLVE_DEVICE_SYMBOLS ON)
-endif()
 
 # Add JIT source file path definition for libCEED
 set_property(
@@ -194,12 +162,27 @@ set_property(
   APPEND PROPERTY COMPILE_DEFINITIONS "PALACE_LIBCEED_JIT_SOURCE_DIR=\"${CMAKE_INSTALL_PREFIX}/include/palace/\""
 )
 
-# Add path for test data files.
+# Add paths for test data files. MFEM installs its data directory, with the meshes the tests
+# use, in its install prefix, usually next to its lib directory.
+set(PALACE_MFEM_DATA_DIR "" CACHE PATH
+  "MFEM data directory for the unit tests (default: data/ next to the MFEM lib directory)"
+)
+set(MFEM_DATA_DIR "${PALACE_MFEM_DATA_DIR}")
+if(NOT MFEM_DATA_DIR)
+  cmake_path(GET MFEM_LIBRARY_DIR PARENT_PATH MFEM_DATA_DIR)
+  cmake_path(APPEND MFEM_DATA_DIR data)
+endif()
+if(NOT EXISTS "${MFEM_DATA_DIR}/star.mesh")
+  message(WARNING
+    "MFEM data directory not found at ${MFEM_DATA_DIR}, set PALACE_MFEM_DATA_DIR"
+  )
+endif()
 target_compile_definitions(
   unit-tests
   PRIVATE "PALACE_TEST_DATA_DIR=\"${CMAKE_INSTALL_PREFIX}/share/palace/test/data\""
-  PRIVATE $<TARGET_PROPERTY:${LIB_TARGET_NAME},COMPILE_DEFINITIONS>
-          $<$<AND:$<BOOL:${PALACE_BUILD_WITH_COVERAGE}>,$<OR:$<CXX_COMPILER_ID:Clang>,$<CXX_COMPILER_ID:AppleClang>,$<CXX_COMPILER_ID:IntelLLVM>>>:PALACE_WITH_COVERAGE="LLVM">
+          "PALACE_MFEM_DATA_DIR=\"${MFEM_DATA_DIR}\""
+          "PALACE_SCHEMA_SOURCE_DIR=\"${CMAKE_CURRENT_SOURCE_DIR}/../../scripts/schema\""
+          $<$<AND:$<BOOL:${PALACE_BUILD_WITH_COVERAGE}>,$<CXX_COMPILER_ID:AppleClang,Clang,IntelLLVM>>:PALACE_WITH_COVERAGE="LLVM">
           $<$<AND:$<BOOL:${PALACE_BUILD_WITH_COVERAGE}>,$<CXX_COMPILER_ID:GNU>>:PALACE_WITH_COVERAGE="GCC">
 )
 
@@ -207,7 +190,7 @@ target_compile_definitions(
 message(STATUS "Configured unit-tests target for unit tests using Catch2")
 
 # Install Catch2 libraries
-if(PALACE_BUILD_EXTERNAL_DEPS)
+if(PALACE_FETCH_CATCH2)
   install(
     TARGETS Catch2
     LIBRARY DESTINATION lib
@@ -219,6 +202,12 @@ endif()
 install(
   TARGETS unit-tests
   RUNTIME DESTINATION bin
+)
+
+# Build the unit tests and install them with their data
+add_custom_target(palace-tests
+  COMMAND ${CMAKE_COMMAND} --install ${CMAKE_CURRENT_BINARY_DIR}
+  DEPENDS unit-tests
 )
 
 # Install test data files to share directory. Some source-tree regression fixtures are
@@ -238,14 +227,11 @@ install(
     PATTERN "*/postpro/*" EXCLUDE     # Skip palace.json files
 )
 
-# Enable CTest for coverage support
-include(CTest)
-
 # Discover and register tests with CTest using Catch2's built-in function
 include(Catch)
 
 # Common coverage environment variable setup
-set(SHOULD_SET_LLVM_PROFILE_FILE "$<AND:$<BOOL:${PALACE_BUILD_WITH_COVERAGE}>,$<OR:$<CXX_COMPILER_ID:Clang>,$<CXX_COMPILER_ID:AppleClang>,$<CXX_COMPILER_ID:IntelLLVM>>>")
+set(SHOULD_SET_LLVM_PROFILE_FILE "$<AND:$<BOOL:${PALACE_BUILD_WITH_COVERAGE}>,$<CXX_COMPILER_ID:AppleClang,Clang,IntelLLVM>>")
 
 # Test parallelism is a build-time contract so CTest accounts for every CPU a
 # test process occupies: <ranks> MPI ranks x PALACE_TESTS_OMP_THREADS OpenMP
@@ -262,9 +248,36 @@ set(PALACE_REGRESSION_NUMPROC 2 CACHE STRING
     "MPI ranks per [Regression]/[Long] case.")
 set(PALACE_TESTS_OMP_THREADS 1 CACHE STRING
     "OpenMP threads per test process.")
-math(EXPR PALACE_TESTS_PROCESSORS "${PALACE_TESTS_NUMPROC} * ${PALACE_TESTS_OMP_THREADS}")
-math(EXPR PALACE_REGRESSION_PROCESSORS "${PALACE_REGRESSION_NUMPROC} * ${PALACE_TESTS_OMP_THREADS}")
 set(PALACE_TESTS_OMP_ENV "OMP_NUM_THREADS=${PALACE_TESTS_OMP_THREADS}")
+
+# Register the cases of unit-tests that match the Catch2 test spec _spec as the tests
+# <_prefix>-<case>, with the extra arguments EXTRA_ARGS and the test properties PROPERTIES.
+# They run on _ranks MPI processes, or without the MPI launcher if _ranks is 0, and coverage
+# builds with LLVM write their profiles to coverage/<_coverage>.
+function(discover_unit_tests _prefix _spec _ranks _coverage)
+  cmake_parse_arguments(PARSE_ARGV 4 arg "" "" "EXTRA_ARGS;PROPERTIES")
+  set(_processors ${PALACE_TESTS_OMP_THREADS})
+  set(_executor)
+  if(_ranks GREATER 0)
+    math(EXPR _processors "${_ranks} * ${PALACE_TESTS_OMP_THREADS}")
+    set(_executor TEST_EXECUTOR
+      ${MPIEXEC_EXECUTABLE} ${MPIEXEC_NUMPROC_FLAG} ${_ranks} ${MPIEXEC_PREFLAGS}
+    )
+    list(PREPEND arg_EXTRA_ARGS ${MPIEXEC_POSTFLAGS})
+  endif()
+  catch_discover_tests(unit-tests
+    TEST_PREFIX "${_prefix}-"
+    TEST_SPEC "${_spec}"
+    ${_executor}
+    EXTRA_ARGS ${arg_EXTRA_ARGS}
+    PROPERTIES
+      ${arg_PROPERTIES}
+      PROCESSORS ${_processors}
+      SKIP_RETURN_CODE 4
+      # Pin OpenMP threads; set LLVM_PROFILE_FILE for parallel coverage runs.
+      ENVIRONMENT "${PALACE_TESTS_OMP_ENV};$<${SHOULD_SET_LLVM_PROFILE_FILE}:LLVM_PROFILE_FILE=${CMAKE_BINARY_DIR}/coverage/${_coverage}/coverage-%p.profraw>"
+  )
+endfunction()
 
 # Install-only test runners (e.g. Spack jobs that install from a buildcache)
 # have no build tree, so the CTestTestfiles `catch_discover_tests` writes below
@@ -280,44 +293,22 @@ install(
   RENAME CTestTestfile.cmake
 )
 
-# Serial tests
-catch_discover_tests(unit-tests
-  TEST_PREFIX "serial-"
-  # Exclude [Regression] (slow, own registration) and [Long] (run only via the
-  # long-* registration), keeping the default sweep fast. [Long] is an
-  # orthogonal modifier: it applies to unit tests too, not just regression.
-  TEST_SPEC "[Serial]~[Regression]~[Long]"
+# Serial tests. Exclude [Regression] (slow, own registration) and [Long] (run only via the
+# long-* registration), keeping the default sweep fast. [Long] is an orthogonal modifier: it
+# applies to unit tests too, not just regression.
+discover_unit_tests(serial "[Serial]~[Regression]~[Long]" 0 serial
   EXTRA_ARGS --skip-benchmarks
-  PROPERTIES
-    PROCESSORS ${PALACE_TESTS_OMP_THREADS}
-    SKIP_RETURN_CODE 4
-    # Pin OpenMP threads; set LLVM_PROFILE_FILE for parallel coverage runs.
-    ENVIRONMENT "${PALACE_TESTS_OMP_ENV};$<${SHOULD_SET_LLVM_PROFILE_FILE}:LLVM_PROFILE_FILE=${CMAKE_BINARY_DIR}/coverage/serial/coverage-%p.profraw>"
 )
 
-# MPI tests  
-catch_discover_tests(unit-tests
-  TEST_PREFIX "mpi-"
-  TEST_SPEC "[Parallel]~[Regression]~[Long]"
-  TEST_EXECUTOR ${MPIEXEC_EXECUTABLE} ${MPIEXEC_NUMPROC_FLAG} ${PALACE_TESTS_NUMPROC} ${MPIEXEC_PREFLAGS}
-  EXTRA_ARGS ${MPIEXEC_POSTFLAGS} --skip-benchmarks
-  PROPERTIES
-    PROCESSORS ${PALACE_TESTS_PROCESSORS}
-    SKIP_RETURN_CODE 4
-    ENVIRONMENT "${PALACE_TESTS_OMP_ENV};$<${SHOULD_SET_LLVM_PROFILE_FILE}:LLVM_PROFILE_FILE=${CMAKE_BINARY_DIR}/coverage/mpi/coverage-%p.profraw>"
+# MPI tests
+discover_unit_tests(mpi "[Parallel]~[Regression]~[Long]" ${PALACE_TESTS_NUMPROC} mpi
+  EXTRA_ARGS --skip-benchmarks
 )
 
 # Device code paths that MFEM's debug device runs on the host, so that CPU builds test them
-if(NOT (PALACE_WITH_CUDA OR PALACE_WITH_HIP))
-  catch_discover_tests(unit-tests
-    TEST_PREFIX "debug-"
-    TEST_SPEC "[lowrank][Parallel]"
-    TEST_EXECUTOR ${MPIEXEC_EXECUTABLE} ${MPIEXEC_NUMPROC_FLAG} ${PALACE_TESTS_NUMPROC} ${MPIEXEC_PREFLAGS}
-    EXTRA_ARGS ${MPIEXEC_POSTFLAGS} --device debug --skip-benchmarks
-    PROPERTIES
-      PROCESSORS ${PALACE_TESTS_PROCESSORS}
-      SKIP_RETURN_CODE 4
-      ENVIRONMENT "${PALACE_TESTS_OMP_ENV};$<${SHOULD_SET_LLVM_PROFILE_FILE}:LLVM_PROFILE_FILE=${CMAKE_BINARY_DIR}/coverage/mpi/coverage-%p.profraw>"
+if(NOT (MFEM_USE_CUDA OR MFEM_USE_HIP))
+  discover_unit_tests(debug "[lowrank][Parallel]" ${PALACE_TESTS_NUMPROC} mpi
+    EXTRA_ARGS --device debug --skip-benchmarks
   )
 endif()
 
@@ -326,16 +317,8 @@ endif()
 # prefix (`ctest -L "^regression$"` to select, `-LE "^(regression|long)$"` to
 # skip both regression flavors). Ranks use PALACE_REGRESSION_NUMPROC (more than
 # the unit count); threads/slots follow the shared PALACE_TESTS_OMP_THREADS.
-catch_discover_tests(unit-tests
-  TEST_PREFIX "regression-"
-  TEST_SPEC "[Regression]~[Long]"
-  TEST_EXECUTOR ${MPIEXEC_EXECUTABLE} ${MPIEXEC_NUMPROC_FLAG} ${PALACE_REGRESSION_NUMPROC} ${MPIEXEC_PREFLAGS}
-  EXTRA_ARGS ${MPIEXEC_POSTFLAGS}
-  PROPERTIES
-    LABELS regression
-    PROCESSORS ${PALACE_REGRESSION_PROCESSORS}
-    SKIP_RETURN_CODE 4
-    ENVIRONMENT "${PALACE_TESTS_OMP_ENV};$<${SHOULD_SET_LLVM_PROFILE_FILE}:LLVM_PROFILE_FILE=${CMAKE_BINARY_DIR}/coverage/regression/coverage-%p.profraw>"
+discover_unit_tests(regression "[Regression]~[Long]" ${PALACE_REGRESSION_NUMPROC} regression
+  PROPERTIES LABELS regression
 )
 
 # Long tests: cases too slow to run on every PR, tagged `[Long]`. These
@@ -350,46 +333,27 @@ catch_discover_tests(unit-tests
 # Default `palace-unit-tests` and `ctest -L "^regression$"` runs skip
 # them; the long-tests CI workflow (triggered by the `trigger-long-tests`
 # PR label) selects them via `ctest -L "^long$"`.
-catch_discover_tests(unit-tests
-  TEST_PREFIX "long-"
-  TEST_SPEC "[Long]"
-  TEST_EXECUTOR ${MPIEXEC_EXECUTABLE} ${MPIEXEC_NUMPROC_FLAG} ${PALACE_REGRESSION_NUMPROC} ${MPIEXEC_PREFLAGS}
-  EXTRA_ARGS ${MPIEXEC_POSTFLAGS}
-  PROPERTIES
-    LABELS long
-    PROCESSORS ${PALACE_REGRESSION_PROCESSORS}
-    SKIP_RETURN_CODE 4
-    ENVIRONMENT "${PALACE_TESTS_OMP_ENV};$<${SHOULD_SET_LLVM_PROFILE_FILE}:LLVM_PROFILE_FILE=${CMAKE_BINARY_DIR}/coverage/regression/coverage-%p.profraw>"
+discover_unit_tests(long "[Long]" ${PALACE_REGRESSION_NUMPROC} regression
+  PROPERTIES LABELS long
 )
 
 # GPU tests (if available)
-if(PALACE_WITH_CUDA)
+if(MFEM_USE_CUDA)
   set(PALACE_GPU_DEVICE cuda)
-elseif(PALACE_WITH_HIP)
+elseif(MFEM_USE_HIP)
   set(PALACE_GPU_DEVICE hip)
 endif()
 
-if(PALACE_WITH_CUDA OR PALACE_WITH_HIP)
-  catch_discover_tests(unit-tests
-    TEST_PREFIX "gpu-"
-    # Exclude [Regression] (own registration) and [Long] (long-* only) so the
-    # GPU sweep stays focused on fast unit tests.
-    TEST_SPEC "[GPU]~[Regression]~[Long]"
+if(MFEM_USE_CUDA OR MFEM_USE_HIP)
+  # Exclude [Regression] (own registration) and [Long] (long-* only) so the GPU sweep stays
+  # focused on fast unit tests.
+  discover_unit_tests(gpu "[GPU]~[Regression]~[Long]" 0 gpu
     EXTRA_ARGS --device ${PALACE_GPU_DEVICE} --skip-benchmarks
-    PROPERTIES
-      # Don't allow more than one GPU test at a time.
-      # In theory, we could allow one per GPU, but that's much harder to implement.
-      RESOURCE_LOCK gpu
-      PROCESSORS ${PALACE_TESTS_OMP_THREADS}
-      SKIP_RETURN_CODE 4
-
-      # Pin OpenMP threads; set LLVM_PROFILE_FILE for parallel coverage runs.
-      ENVIRONMENT "${PALACE_TESTS_OMP_ENV};$<${SHOULD_SET_LLVM_PROFILE_FILE}:LLVM_PROFILE_FILE=${CMAKE_BINARY_DIR}/coverage/gpu/coverage-%p.profraw>"
+    # Don't allow more than one GPU test at a time.
+    # In theory, we could allow one per GPU, but that's much harder to implement.
+    PROPERTIES RESOURCE_LOCK gpu
   )
 
   # TODO: ADD MPI+GPU tests. This requires checking that we have enough GPUs
   # (one per rank).
 endif()
-
-# Enable testing
-enable_testing()

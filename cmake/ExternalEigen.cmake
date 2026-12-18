@@ -15,7 +15,6 @@ list(APPEND EIGEN_OPTIONS
   "-DEIGEN_BUILD_LAPACK=OFF"
   "-DEIGEN_BUILD_DEMOS=OFF"
   "-DEIGEN_PRERELEASE_VERSION=" # Release tarballs otherwise report "-dev"
-  "-DCMAKE_Fortran_COMPILER=" # Unneeded
 )
 
 string(REPLACE ";" "; " EIGEN_OPTIONS_PRINT "${EIGEN_OPTIONS}")
