@@ -31,6 +31,7 @@
 #include "models/curlcurloperator.hpp"
 #include "models/laplaceoperator.hpp"
 #include "models/sensitivity.hpp"
+#include "models/spaceoperator.hpp"
 #include "utils/communication.hpp"
 #include "utils/geodata.hpp"
 #include "utils/iodata.hpp"
@@ -148,6 +149,58 @@ struct Problem
   }
 };
 
+// The cube as an eigenmode problem with every kind of term of T(λ) = K + λ C + λ² M +
+// A2(λ): an anisotropic lossy dielectric below, an anisotropic magnetic conductor with a
+// London depth above, and PEC, impedance, lumped port, second-order farfield and finite
+// conductivity boundaries.
+struct EigenProblem
+{
+  IoData iodata;
+  std::vector<std::unique_ptr<Mesh>> mesh;
+
+  EigenProblem(mfem::Element::Type type, int order, bool amr,
+               const std::function<void(IoData &)> &modify = {})
+    : iodata(Units(1.0, 1.0))
+  {
+    iodata.model.L0 = 1.0;  // m, so that every term is of order one
+    iodata.model.Lc = 1.0;
+    iodata.problem.type = ProblemType::EIGENMODE;
+    auto &lower = iodata.domains.materials.emplace_back();
+    lower.attributes = {1};
+    lower.epsilon_r.s = {2.0, 3.0, 4.0};
+    lower.tandelta.s = {0.01, 0.02, 0.03};
+    auto &upper = iodata.domains.materials.emplace_back();
+    upper.attributes = {2};
+    upper.mu_r.s = {1.5, 2.0, 2.5};
+    upper.sigma.s = {1.0e-3, 2.0e-3, 3.0e-3};
+    upper.lambda_L = 0.3;
+    iodata.boundaries.pec.attributes = {2};
+    auto &impedance = iodata.boundaries.impedance.emplace_back();
+    impedance.attributes = {4};
+    impedance.Rs = 100.0;
+    impedance.Ls = 1.0e-6;
+    impedance.Cs = 1.0e-11;
+    auto &port = iodata.boundaries.lumpedport[1];
+    port.R = 50.0;
+    port.L = 1.0e-6;
+    port.C = 1.0e-11;
+    auto &element = port.elements.emplace_back();
+    element.direction = {0.0, 1.0, 0.0};
+    element.attributes = {3};
+    iodata.boundaries.farfield.order = 2;
+    iodata.boundaries.farfield.attributes = {6};
+    auto &conductivity = iodata.boundaries.conductivity.emplace_back();
+    conductivity.attributes = {5};
+    conductivity.sigma = 1.0e3;
+    iodata.solver.order = order;
+    if (modify)
+    {
+      modify(iodata);
+    }
+    mesh = CubeMesh(iodata, type, amr);
+  }
+};
+
 // The cube as a magnetostatic problem with an anisotropic magnetic material above, with a
 // London depth if given. The faces x = 0, z = 0 and x = 1 are a connected PEC, and the
 // faces z = 1 and y = 0 are surface current sources 1 and 2 along x, which close current
@@ -242,6 +295,38 @@ double Capacitance(const LaplaceOperator &laplace_op, const std::vector<int> &at
   h1_fespace.GetProlongationMatrix()->Mult(Vj, w);
   laplace_op.GetStiffness(attributes)->Mult(u, y);
   return linalg::Dot<Vector>(laplace_op.GetComm(), w, y);
+}
+
+// A random complex vector on the true DOFs of the H(curl) space, zero on its essential true
+// DOFs.
+ComplexVector RandomComplexVector(const SpaceOperator &space_op, std::mt19937 &gen)
+{
+  std::uniform_real_distribution<double> dist(-1.0, 1.0);
+  ComplexVector x(space_op.GetNDSpace().GetTrueVSize());
+  for (int i = 0; i < x.Size(); i++)
+  {
+    x.Real()(i) = dist(gen);
+    x.Imag()(i) = dist(gen);
+  }
+  const auto &dbc_tdof_list = space_op.GetNDDbcTDofLists().back();
+  const auto *dbc = dbc_tdof_list.HostRead();
+  for (int k = 0; k < dbc_tdof_list.Size(); k++)
+  {
+    x.Real()(dbc[k]) = x.Imag()(dbc[k]) = 0.0;
+  }
+  return x;
+}
+
+// The unconjugated product xᵀ A x.
+std::complex<double> TransposeProduct(const ComplexOperator &A, const ComplexVector &x)
+{
+  ComplexVector y(x.Size());
+  A.Mult(x, y);
+  std::complex<double> dot = {
+      linalg::LocalDot(x.Real(), y.Real()) - linalg::LocalDot(x.Imag(), y.Imag()),
+      linalg::LocalDot(x.Real(), y.Imag()) + linalg::LocalDot(x.Imag(), y.Real())};
+  Mpi::GlobalSum(1, &dot, Mpi::World());
+  return dot;
 }
 
 // Move the mesh nodes by h W, for W on the true DOFs of the mesh nodal space.
@@ -428,6 +513,78 @@ TEST_CASE("Electrostatic capacitance sensitivities", "[sensitivity][Serial][Para
                    << "): g ⋅ W = " << adjoint[k] << ", finite difference = " << fd);
     CHECK(std::abs(adjoint[k] - fd) <= 1.0e-7 * std::abs(fd));
   }
+}
+
+TEST_CASE("Eigenmode system shape derivatives", "[sensitivity][Serial][Parallel]")
+{
+  // The gradient of xᵀ T(λ) x for a complex λ and vector x, against finite differences of
+  // the assembled form on moved meshes, also with a frequency-dependent permittivity of the
+  // conductor of the conductivity boundary.
+  auto type = GENERATE(mfem::Element::HEXAHEDRON, mfem::Element::TETRAHEDRON);
+  auto order = GENERATE(1, 2);
+  auto amr = GENERATE(false, true);
+  auto conductor = GENERATE(false, true);
+  INFO("Element type: " << type << ", order: " << order << ", AMR: " << amr
+                        << ", conductor permittivity: " << conductor);
+  EigenProblem problem(type, order, amr,
+                       [conductor](IoData &iodata)
+                       {
+                         if (conductor)
+                         {
+                           iodata.boundaries.conductivity[0].permittivity =
+                               config::PermittivityModelData{11.7,
+                                                             {config::DrudeData{2.0, 0.3}}};
+                         }
+                       });
+  auto &mesh = *problem.mesh[0];
+  SpaceOperator space_op(problem.iodata, problem.mesh);
+  const std::complex<double> lambda(0.05, 1.3),
+      omega = lambda / std::complex<double>(0.0, 1.0);
+
+  std::mt19937 gen(1234 + Mpi::Rank(Mpi::World()));
+  std::uniform_real_distribution<double> dist(-1.0, 1.0);
+  const auto x = RandomComplexVector(space_op, gen);
+  auto Form = [&]()
+  {
+    auto K = space_op.GetStiffnessMatrix<ComplexOperator>(Operator::DIAG_ZERO);
+    auto C = space_op.GetDampingMatrix<ComplexOperator>(Operator::DIAG_ZERO);
+    auto M = space_op.GetMassMatrix<ComplexOperator>(Operator::DIAG_ZERO);
+    auto A2 = space_op.GetExtraSystemMatrix(omega, Operator::DIAG_ZERO);
+    REQUIRE((K && C && M && A2));
+    return TransposeProduct(*space_op.GetSystemMatrix(std::complex<double>(1.0), lambda,
+                                                      lambda * lambda, K.get(), C.get(),
+                                                      M.get(), A2.get()),
+                            x);
+  };
+
+  const auto dT = space_op.GetSystemShapeDerivative(1.0, lambda, lambda * lambda, omega);
+  Vector gr, gi;
+  GetComplexShapeGradient(*dT[0], *dT[1], x, gr, gi);
+  const auto &nodal_fespace = dT[0]->GetNodalSpace();
+  auto Contract = [&](const Vector &W)
+  {
+    return std::complex<double>(linalg::Dot<Vector>(Mpi::World(), gr, W),
+                                linalg::Dot<Vector>(Mpi::World(), gi, W));
+  };
+  Vector W(nodal_fespace.GetTrueVSize());
+  for (int i = 0; i < W.Size(); i++)
+  {
+    W(i) = dist(gen);
+  }
+  auto CentralDifference = [&](double h)
+  {
+    MoveNodes(mesh, nodal_fespace, W, h);
+    const auto Fp = Form();
+    MoveNodes(mesh, nodal_fespace, W, -2.0 * h);
+    const auto Fm = Form();
+    MoveNodes(mesh, nodal_fespace, W, h);
+    return (Fp - Fm) / (2.0 * h);
+  };
+  const double h = 2.0e-4;
+  const auto fd = (4.0 * CentralDifference(0.5 * h) - CentralDifference(h)) / 3.0;
+  const auto adjoint = Contract(W);
+  INFO("xᵀ T x = " << Form() << ", g ⋅ W = " << adjoint << ", finite difference = " << fd);
+  CHECK(std::abs(adjoint - fd) <= 1.0e-7 * std::abs(fd));
 }
 
 TEST_CASE("Magnetostatic inductance sensitivities", "[sensitivity][Serial][Parallel]")
