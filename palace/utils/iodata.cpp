@@ -293,6 +293,10 @@ IoData::IoData(const nlohmann::json &config, bool print) : units(1.0, 1.0), init
   {
     solver = config::SolverData(*solver_it);
   }
+  if (auto sensitivity_it = config.find("Sensitivity"); sensitivity_it != config.end())
+  {
+    sensitivity = config::SensitivityData(*sensitivity_it);
+  }
 
   // Check for unsupported sections. Work on a copy since we don't own the input.
   {
@@ -302,6 +306,7 @@ IoData::IoData(const nlohmann::json &config, bool print) : units(1.0, 1.0), init
     remaining.erase("Domains");
     remaining.erase("Boundaries");
     remaining.erase("Solver");
+    remaining.erase("Sensitivity");
     MFEM_VERIFY(remaining.empty(), "Found an unsupported configuration file section!\n"
                                        << remaining.dump(2));
   }
