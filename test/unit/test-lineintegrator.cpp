@@ -368,12 +368,13 @@ TEST_CASE("LineIntegrator on curved elements", "[lineintegrator][Serial][Paralle
   }
 }
 
-TEST_CASE("LineIntegrator path within rounding of a mesh vertex", "[lineintegrator][Serial]")
+TEST_CASE("LineIntegrator path within rounding of a mesh vertex",
+          "[lineintegrator][Serial]")
 {
-  // The star of one vertex of a 2D wave port mesh (a face of a 3D mesh, as the boundary mode
-  // solver sees it), with coordinates exactly as printed by the port mode solve. The path
-  // segment passes 3.9e-14 from the center vertex, so the crossing parameters that the six
-  // elements compute differ by rounding (~1e-12 of the segment). The resulting sliver
+  // The star of one vertex of a 2D wave port mesh (a face of a 3D mesh, as the boundary
+  // mode solver sees it), with coordinates exactly as printed by the port mode solve. The
+  // path segment passes 3.9e-14 from the center vertex, so the crossing parameters that the
+  // six elements compute differ by rounding (~1e-12 of the segment). The resulting sliver
   // sub-intervals have quadrature points up to ~4e-14 outside the element they are assigned
   // to, where Newton with element projection cannot meet its tolerances.
   MPI_Comm comm = Mpi::World();

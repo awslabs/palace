@@ -532,7 +532,8 @@ LineIntegrator::LineIntegrator(const mfem::ParMesh &mesh_,
           // rounding and leave a sliver sub-interval) can lie just outside the element.
           // Newton with element projection then stalls on the boundary without meeting its
           // machine-precision tolerances. Accept the projected point under the same
-          // on-boundary tolerance InElement uses to assign the sub-interval to this element.
+          // on-boundary tolerance InElement uses to assign the sub-interval to this
+          // element.
           mfem::Vector y(sdim);
           T.Transform(sample.point, y);
           MFEM_VERIFY(y.DistanceTo(x) <= ON_EDGE_TOL * bdrs[e].h,
