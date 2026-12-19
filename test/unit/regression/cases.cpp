@@ -5815,6 +5815,31 @@ TEST_CASE("cpw2d_thick_conductivity", "[Serial][Parallel][GPU][Regression]")
                                   "thick_conductivity", opts);
 }
 
+// cpw2d_thick_conductivity on a magnetic substrate (μ_r = 2). The current loop around the
+// center conductor crosses the substrate/vacuum interface, so Z_VI matches Z_PV only if the
+// current integrates the in-plane H_t = μ⁻¹ B_t, and not B_t: with B_t, Z_VI was 28% lower
+// than Z_PV (issue 893). Z_VI is excluded from the CSV comparison, so the impedance check
+// is what tests this.
+TEST_CASE("cpw2d_thick_permeability", "[Serial][Parallel][GPU][Regression]")
+{
+  palace::test::RegressionOptions opts;
+  opts.rtol = 1.0e-3;
+  opts.atol = 1.0e-10;
+  // The current around the center conductor nearly vanishes for the other mode (mode 1), so
+  // its Z_VI is not reproducible: the Z_VI of mode 2 enters the impedance check instead.
+  opts.excluded_columns = {"Maximum",           "Minimum",       "Mean",
+                           "Error (Bkwd.)",     "Error (Abs.)",  "Re{Z_VI[1]} (Ohm)",
+                           "Im{Z_VI[1]} (Ohm)", "L_VI[1] (H/m)", "C_VI[1] (F/m)"};
+  opts.skip_rowcount = true;
+  opts.linear_solver_policy = force_default_solver;
+  // The energies are below atol, so compare them with the relative tolerance only.
+  opts.custom_checks["domain-E.csv"] = CompareComplexMagnitudes(opts.rtol, 0.0);
+  opts.custom_checks["mode-Z.csv"] = TestBoundaryModeLossyImpedance(2, opts);
+  opts.paraview_fields = false;
+  palace::test::RunRegressionCase("cpw2d", "cpw2d_thick_permeability.json",
+                                  "thick_permeability", opts);
+}
+
 // 2D mode analysis from a 3D mesh: back to reltol=1e-4, atol still 1e-10.
 TEST_CASE("cpw_wave_2dmode", "[Serial][Parallel][GPU][Regression]")
 {
