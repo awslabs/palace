@@ -216,6 +216,7 @@ EnvironmentModes::Solve(SpaceOperator &space_op, const SubstructureInterface &if
   linear.tol = std::min(1.0e-10, 1.0e-2 * opts.tol);
   linear.max_it = 20;
   linear.max_size = 20;
+  linear.initial_guess = 0;  // each solve from zero, as the eigensolver's are unrelated
   auto pc = std::make_unique<HeldSolve>(solve, held);
   const HeldSolve *held_solve = pc.get();
   ComplexKspSolver ksp(linear, 0, comm, std::move(pc));
