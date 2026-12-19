@@ -158,6 +158,13 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
 
 #### Bug Fixes
 
+  - Fixed the precision of the grid function output
+    (`config["Problem"]["OutputFormats"]["GridFunction"]`): the field and error indicator
+    coefficients were written with 6 significant digits (a relative error of up to 5e-6 for
+    each) and the mesh with 16, which does not reproduce every double. These, and the mesh
+    of the `Solver.Driven.AdaptiveSaveBasis` output, are now written with `max_digits10` (17)
+    significant digits, which read back exactly.
+    [PR 1387](https://github.com/awslabs/palace/pull/1387).
   - Fixed wrong results of the x86 containers, for example of adaptive driven sweeps with a
     frequency-dependent PML: the containers are built with GCC 16, which Spack builds,
     instead of GCC 15.2, which miscompiles complex arithmetic for x86 targets with FMA
