@@ -87,9 +87,10 @@ public:
   static bool Quadratic(SpaceOperator &space_op, const SubstructureInterface &iface,
                         double omega);
 
-  // The modes above omega (by the eigensolver's region from iω upward), with solve that of
-  // the environment's system at omega, and their pairings with num_vectors vectors on the
-  // true DOFs, one at a time. Collective.
+  // The modes above omega (by the eigensolver's region from iω upward, with opts.min_q
+  // above 0.5; else those nearest iω), with solve that of the environment's system at
+  // omega, and their pairings with num_vectors vectors on the true DOFs, one at a time.
+  // Collective.
   static std::vector<Mode> Solve(SpaceOperator &space_op,
                                  const SubstructureInterface &iface,
                                  const InteriorSolve &solve, double omega,

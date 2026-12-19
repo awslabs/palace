@@ -3783,7 +3783,7 @@
         },
         "EnvironmentModes": {
           "type": "boolean",
-          "description": "Whether an offline adaptive sweep (a nonzero [`/Solver/Driven/AdaptiveTol`](@ref config-solver-driven-adaptivetol)) holds the environment's resonances with the interface held (in the band and a tenth of its width on either side, of quality factor 5 or more) apart from its rational model, which then fits only the smooth remainder, from fewer samples and more accurately between them. It finds them by an eigenvalue solve with the factors of a condensation kept, about twice the memory of a condensation. For environments with lumped ports, without wave ports or second-order absorbing boundaries.",
+          "description": "Whether an offline adaptive sweep (a nonzero [`/Solver/Driven/AdaptiveTol`](@ref config-solver-driven-adaptivetol)) holds the environment's resonances with the interface held (in the band and a tenth of its width on either side, down to half its lowest frequency, of quality factor 5 or more) apart from its rational model, which then fits only the smooth remainder, from fewer samples and more accurately between them. It finds them by eigenvalue solves with the factors of condensations at shifts from below the band upward kept, about twice the memory of a condensation; the condensations at the shifts count among \"AdaptiveMaxSamples\". For environments with lumped ports, without wave ports or second-order absorbing boundaries.",
           "default": false
         },
         "EnvironmentModesOnly": {
