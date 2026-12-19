@@ -143,8 +143,9 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
   - Fixed the current of the voltage-current impedance `Z_VI` (and so `L_VI` and `C_VI`) of
     boundary mode simulations in magnetic materials: the current is now the line integral of
     the in-plane magnetic field `H_t = μ⁻¹ B_t`, instead of `B_t`, which was only correct
-    for `μ_r = 1`. Where the current path crosses materials of different permeability, the
-    tangential `H_t` is averaged between them.
+    for `μ_r = 1`. For example, for a CPW on a substrate with `μ_r = 2`, `Z_VI` was 28%
+    lower than `Z_PV`. `H_t` is projected with the mean of the values from the elements
+    sharing each edge, so `Z_VI` also changes slightly for `μ_r = 1`.
     [PR 1374](https://github.com/awslabs/palace/pull/1374).
   - Fixed wrong results of the x86 containers, for example of adaptive driven sweeps with a
     frequency-dependent PML: the containers are built with GCC 16, which Spack builds,
