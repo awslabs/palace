@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <charconv>
 #include <cmath>
+#include <filesystem>
 #include <fstream>
 #include <iostream>
 #include <limits>
@@ -24,6 +25,7 @@
 #include <nlohmann/json.hpp>
 #include "fem/bilinearform.hpp"
 #include "fem/integrator.hpp"
+#include "fem/substructuremodel.hpp"
 #include "models/portexcitations.hpp"
 #include "utils/communication.hpp"
 #include "utils/enum_string.hpp"
@@ -932,6 +934,23 @@ void IoData::CheckConfiguration()
       MFEM_VERIFY(!sub.environment_modes_only || sub.save_model,
                   "\"Solver.Substructuring.EnvironmentModesOnly\" saves the environment's "
                   "modes in the model: set \"Solver.Substructuring.SaveModel\"!");
+      MFEM_VERIFY(!sub.environment_modes_only ||
+                      (problem.type == ProblemType::DRIVEN && !sub.Online() &&
+                       solver.driven.adaptive_tol > 0.0),
+                  "\"Solver.Substructuring.EnvironmentModesOnly\" saves the environment's "
+                  "modes for an offline adaptive driven sweep: set "
+                  "\"Solver.Driven.AdaptiveTol\"!");
+      // A run would replace the model it saves before reading the modes from it.
+      const auto saved = substructuring::SaveModelPath(*this);
+      if (!sub.environment_modes_file.empty() && !saved.empty())
+      {
+        std::error_code ec;
+        MFEM_VERIFY(std::filesystem::weakly_canonical(sub.environment_modes_file, ec) !=
+                        std::filesystem::weakly_canonical(saved, ec),
+                    "\"Solver.Substructuring.EnvironmentModesFile\" is the model this run "
+                    "saves, which it would replace before reading the modes: set another "
+                    "\"Problem.Output\", or \"Solver.Substructuring.SaveModel\": false!");
+      }
     }
 
     // A driven sweep solves the region as a driven problem with the dense S_E of the

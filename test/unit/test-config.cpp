@@ -291,6 +291,11 @@ TEST_CASE("Config Substructuring", "[config][Serial]")
     auto &sub = config["Solver"]["Substructuring"];
     sub["EnvironmentModesOnly"] = true;
     CHECK_NOTHROW(IoData(config, false));
+    // For an offline adaptive sweep.
+    config["Solver"]["Driven"].erase("AdaptiveTol");
+    CHECK_THROWS_WITH(IoData(config, false),
+                      ContainsSubstring("for an offline adaptive driven sweep"));
+    config["Solver"]["Driven"]["AdaptiveTol"] = 1.0e-6;
     // Saved in the model.
     sub["SaveModel"] = false;
     CHECK_THROWS_WITH(IoData(config, false),
@@ -301,6 +306,14 @@ TEST_CASE("Config Substructuring", "[config][Serial]")
     CHECK_THROWS_WITH(IoData(config, false), ContainsSubstring("not both"));
     sub.erase("EnvironmentModesOnly");
     CHECK_NOTHROW(IoData(config, false));
+    // Not from the model this run saves, which it would replace before reading the modes.
+    sub["EnvironmentModesFile"] = "test_output/./environment.model";
+    CHECK_THROWS_WITH(IoData(config, false),
+                      ContainsSubstring("is the model this run saves"));
+    sub["SaveModel"] = false;
+    CHECK_NOTHROW(IoData(config, false));
+    sub.erase("SaveModel");
+    sub["EnvironmentModesFile"] = "modes/environment.model";
     // Of the environment's modes.
     sub["EnvironmentModes"] = false;
     CHECK_THROWS_WITH(IoData(config, false),
@@ -3829,6 +3842,10 @@ TEST_CASE("ConcretizeDefaults", "[config][Serial]")
           iodata1.solver.substructuring->compression_tol);
     CHECK(iodata2.solver.substructuring->adaptive_max_samples ==
           iodata1.solver.substructuring->adaptive_max_samples);
+    CHECK(iodata2.solver.substructuring->environment_modes ==
+          iodata1.solver.substructuring->environment_modes);
+    CHECK(iodata2.solver.substructuring->environment_modes_only ==
+          iodata1.solver.substructuring->environment_modes_only);
 
     // A file of the environment's modes is absent by default, as the model's.
     auto sub_gaps =
