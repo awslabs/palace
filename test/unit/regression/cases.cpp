@@ -3536,9 +3536,11 @@ TEST_CASE("substructuring_driven_adaptive_online", "[Serial][Parallel][GPU][Regr
                                   "online_reduced", opts);
 }
 
+#if defined(PALACE_WITH_SLEPC)
+
 // substructuring_driven_adaptive_online with the environment's modes held apart from its
 // rational model offline (saved with it, and the remainder sampled): the online run against
-// the same references.
+// the same references. Without SLEPc, the sweep does not hold the modes apart.
 TEST_CASE("substructuring_driven_adaptive_online_modes", "[Serial][Parallel][Regression]")
 {
   palace::test::RegressionOptions opts;
@@ -3551,6 +3553,8 @@ TEST_CASE("substructuring_driven_adaptive_online_modes", "[Serial][Parallel][Reg
   palace::test::RunRegressionCase("substructuring_driven", "driven_online_reduced.json",
                                   "online_reduced", opts);
 }
+
+#endif
 
 // Driven substructuring with a wave port (a TM mode of a shorted circular waveguide, whose
 // modal terms border the factored side), in the region; and in the environment, with an
@@ -3686,10 +3690,12 @@ TEST_CASE("substructuring_driven_box_region", "[Serial][Parallel][Regression]")
                                   "online_region", opts);
 }
 
+#if defined(PALACE_WITH_SLEPC)
+
 // An offline adaptive sweep of the box through a mode of its environment with the interface
 // held (at 77.2 GHz), with the environment's modes held apart from its rational model:
 // against the exact sweep's port values (and its region's energies, which agree with the
-// exact sweep's).
+// exact sweep's). Without SLEPc, the sweep does not hold the modes apart.
 TEST_CASE("substructuring_driven_box_adaptive_modes", "[Serial][Parallel][Regression]")
 {
   palace::test::RegressionOptions opts;
@@ -3718,6 +3724,8 @@ TEST_CASE("substructuring_driven_box_adaptive_modes_split",
                                   "driven_adaptive_modes_file.json", "adaptive_modes",
                                   opts);
 }
+
+#endif
 
 #if defined(MFEM_USE_MUMPS)
 
