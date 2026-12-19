@@ -899,6 +899,12 @@ void IoData::CheckConfiguration()
                  "environment with MUMPS, which Palace is built without!");
 #endif
     }
+    MFEM_VERIFY(
+        solver.substructuring->compression_tol == 0.0 ||
+            solver.substructuring->condensation == EnvironmentCondensation::HIERARCHICAL,
+        "\"Solver.Substructuring.CompressionTol\" compresses the hierarchical "
+        "condensation of the environment: set \"Solver.Substructuring.Condensation\": "
+        "\"Hierarchical\"!");
 
     // A driven sweep solves the region as a driven problem with the dense S_E of the
     // environment on Γ (see the SpaceOperator of an environment), by FGMRES preconditioned
