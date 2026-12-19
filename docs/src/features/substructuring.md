@@ -265,29 +265,19 @@ the environment at full rank: block low-rank compression at round-off would save
 factors, and would take memory on every process in proportion to the whole environment. With
 `"Condensation": "Hierarchical"`, a sweep condenses the environment over the tree of that nested
 dissection instead (see [Solvers](#Solvers)): MUMPS condenses each leaf of the tree onto its
-boundary, discarding the factors in an adaptive sweep, and the separators above the leaves are
-eliminated densely (by a symmetric factorization, each block of a separator sent once along the rows
-and the columns of the grid of its processes), level by level, each level's on all the processes,
-shared by their work. The leaves are factored by the processes of their rows, then, where their
-first factorizations took uneven times, by processes in proportion to them. No process analyzes the
-whole environment or holds arrays of its size, as MUMPS does for one partial factorization of the
-whole. An exact sweep keeps the factors, the leaves' and the separators' (eliminated densely then,
-also with `"CompressionTol"`), at about twice the memory, and expands the environment's field
-through the tree with them. With `"CompressionTol"` (0 by default, exact), the leaves are factored
-by MUMPS's block low-rank factorization within a hundredth of it, and the separators eliminated in
-block low-rank form within it: their blocks are tiles of 256 rows, and each tile of the factor below
-a block is compressed within that tolerance of the block's largest entry, except those of the rows
-that border the system. The compression's own errors, which the updates of each front carry to its
-later blocks and to the levels above, set the tiles' ranks more than the tolerance does: on a large
-chip at third order, the fronts took 30 to 42% of their dense flops at any tolerance from 1e-10 to
-1e-8. That chip's leaves took 1.6 to 1.7 times less time, and the run 0.4 TB less memory. The
-S-parameters' error grows about in proportion to the tolerance, by a factor that depends on the
-problem (from about 20 to 2,500 on five chips at third order: 2e-8 to 2.5e-6 at 1e-9), so that one
-frequency is best checked against an exact condensation. The region is then solved against the
-condensed environment, factored once per frequency for all excitations. Lumped ports, impedance,
-absorbing and conductivity boundaries, and lossy materials may lie in the region, in the
-environment, or on both sides, and wave ports inside either side, away from the interface (the modal
-terms of the environment's border its factorization).
+boundary, and the separators above the leaves are eliminated densely, level by level on all the
+processes, so that no process analyzes the whole environment or holds arrays of its size. An
+adaptive sweep discards the factors; an exact sweep keeps them, at about twice the memory, to expand
+the environment's field. With `"CompressionTol"` (0 by default, exact), the leaves are factored by
+MUMPS's block low-rank factorization within a hundredth of it, and the separators eliminated in
+block low-rank form within it, in less time and memory. The S-parameters' error grows about in
+proportion to the tolerance, by a factor that depends on the problem (from about 20 to 2,500 on five
+chips at third order: 2e-8 to 2.5e-6 at 1e-9), so that one frequency is best checked against an
+exact condensation. The region is then solved against the condensed environment, factored once per
+frequency for all excitations. Lumped ports, impedance, absorbing and conductivity boundaries, and
+lossy materials may lie in the region, in the environment, or on both sides, and wave ports inside
+either side, away from the interface (the modal terms of the environment's border its
+factorization).
 
 An offline sweep saves these per frequency (unless `"SaveModel": false`). An online sweep at saved
 frequencies (any subset of them, matched by value) then solves only the region, which may be
@@ -342,20 +332,19 @@ excitation's sweep of the region: as many as its resonances in the band, with th
 take, each a condensation of the environment. A model whose sampling stops short of `"AdaptiveTol"`
 gives results which are unreliable between its samples, with a warning: raise its
 `"AdaptiveMaxSamples"`, run on more nodes, or narrow the band. Near a resonance of the environment
-with the interface held, the condensation's errors (the compression's, of `"CompressionTol"`, most)
-grow, so that its samples there can miss `"AdaptiveTol"` however many are taken: three samples
-within a thousandth of the band of each other, all above it, mark such a region, which the sampling
-then leaves, wider if it meets it again. The regions and the least error of their samples are
-reported, offline and by an online sweep with the model, as where the results are only as accurate
-as those samples; condensing the environment exactly (`"CompressionTol"` 0) makes them more
-accurate. The model's passivity is then checked between the samples (the imaginary part of the
-condensed environment operator, the power the environment absorbs, is positive semidefinite), and a
-violation beyond `"AdaptiveTol"` adds a sample there. The adaptive fast frequency sweep then reduces
-the region against the model, as it reduces a whole device, by Galerkin projection onto its fields
-at greedily chosen frequencies, which gives every frequency of the sweep with the outputs of an
-online sweep. Saved, such a model serves online sweeps at any frequency between its lowest and
-highest samples, reduced the same way with a nonzero `"AdaptiveTol"`, or solved frequency by
-frequency. An online sweep warns when the sampling of the model did not converge (it stopped at its
+with the interface held, the condensation's errors (the compression's most) grow, so that its
+samples there can miss `"AdaptiveTol"` however many are taken: three samples within a thousandth of
+the band of each other, all above it, mark such a region, which the sampling then leaves. The
+regions are reported, offline and online, as where the results are only as accurate as their
+samples; condensing the environment exactly (`"CompressionTol"` 0) makes them more so. The model's
+passivity is then checked between the samples (the imaginary part of the condensed environment
+operator, the power the environment absorbs, is positive semidefinite), and a violation beyond
+`"AdaptiveTol"` adds a sample there. The adaptive fast frequency sweep then reduces the region
+against the model, as it reduces a whole device, by Galerkin projection onto its fields at greedily
+chosen frequencies, which gives every frequency of the sweep with the outputs of an online sweep.
+Saved, such a model serves online sweeps at any frequency between its lowest and highest samples,
+reduced the same way with a nonzero `"AdaptiveTol"`, or solved frequency by frequency. An online
+sweep warns when the sampling of the model did not converge (it stopped at its
 `"AdaptiveMaxSamples"`, for the memory of the nodes, or because the offline run stopped before it
 ended), where its samples are not accurate to its tolerance, and when the model is not passive
 between its samples.

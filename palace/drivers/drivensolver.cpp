@@ -685,11 +685,10 @@ ErrorIndicator DrivenSolver::SweepAdaptive(SpaceOperator &space_op) const
     return certified ? correction : -1.0;
   };
 
-  // With several excitations, the HDM solutions of all of them at the initial samples
-  // first, each sample's operators and preconditioner assembled once for them all: each
-  // excitation's loop below then adds its own to the PROM in the order it would have solved
-  // them (a solution it refines has its system assembled again; see
-  // RomOperator::AddSamplePROM).
+  // With several excitations, all of them are solved at the initial samples first, each
+  // sample's operators and preconditioner assembled once; each excitation's loop below then
+  // adds its own to the PROM in its order (a solution it refines has its system assembled
+  // again; see RomOperator::AddSamplePROM).
   const auto &prom_indices = iodata.solver.driven.prom_indices;
   std::map<int, std::vector<ComplexVector>> initial;
   if (port_excitations.Size() > 1)

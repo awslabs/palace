@@ -1607,17 +1607,15 @@ public:
   LinearSolver direct_solver = LinearSolver::DEFAULT;
 
   // Whether config["Solver"]["Linear"]["ColumnOrdering"] asks for a parallel ordering
-  // ("ParMETIS" or "PTScotch") as given (set by IoData before it replaces one that Palace
-  // is built without): MUMPS is then given the environment of a driven run ordered by
-  // Palace in parallel, which takes METIS alone (see NestedDissection).
+  // ("ParMETIS" or "PTScotch") as given, before IoData replaces one Palace is built
+  // without: MUMPS is then given a driven run's environment ordered by Palace in parallel,
+  // with METIS alone (see NestedDissection).
   bool parallel_ordering = false;
 
-  // How an offline driven run condenses the environment: by one partial factorization of
-  // the whole, or hierarchically, over the tree of a nested dissection of its partition
-  // over the processes (see HierarchicalSchurSolver). The tree's groups of processes hold
-  // at most leaf_size unknowns, or are single processes; 0 for its default, which follows
-  // the order and the processes in the hierarchical condensation (see
-  // DrivenSubstructure::Factor) and is kNestedDissectionLeafRows for MUMPS's ordering.
+  // How an offline driven run condenses the environment: by one partial factorization, or
+  // hierarchically over the tree of a nested dissection of its partition (see
+  // HierarchicalSchurSolver), whose leaves of several processes hold at most leaf_size
+  // unknowns (0: the default; see DrivenSubstructure::Factor).
   EnvironmentCondensation condensation = EnvironmentCondensation::DEFAULT;
   long long leaf_size = 0;
 
@@ -1626,11 +1624,10 @@ public:
   // none, the condensation exact but for rounding.
   double compression_tol = 0.0;
 
-  // The most frequencies at which an offline adaptive sweep condenses the environment, for
-  // its rational model (see DrivenSubstructuredSweep). Sampled once for all excitations,
-  // the environment can need more than config["Solver"]["Driven"]["AdaptiveMaxSamples"]
-  // gives each excitation's sweep of the region: as many as its resonances in the band,
-  // with the interface held, take.
+  // The most frequencies at which an offline adaptive sweep condenses the environment for
+  // its rational model (see DrivenSubstructuredSweep): sampled once for all excitations,
+  // the environment can need more than each excitation's sweep of the region, as many as
+  // its resonances in the band take.
   std::size_t adaptive_max_samples = 100;
 
   SubstructuringData() = default;

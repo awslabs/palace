@@ -28,18 +28,14 @@ class SpaceOperator;
 
 //
 // The direct solver of a substructured region with the environment's S_E on Γ. The region's
-// system is factored for its Schur complement S_R onto Γ, on the grid of Γ (by MUMPS) or on
-// rank 0 and then scattered to it, and S_R + S_E by a dense factorization on the grid in
-// the arithmetic TD of S_E: that of the system, or complex for a real one (a lossless
-// region against a lossy environment), which is then factored as indefinite, and whose
-// solves take their vectors' real and imaginary parts apart. A real S_R + S_E, which must
-// be symmetric positive definite, is factored by Cholesky's factorization; a complex one by
-// LDL^T (DenseLdltFactorization) when S_R is MUMPS's, symmetric as S_E is, else by LU
-// (BlockCyclicFactorization): the S_R of an LU factorization is symmetric only to rounding,
-// and near a resonance of the region not at all. A solve condenses onto Γ, solves there and
-// expands, which is exact but for rounding. A system of too few rows for all the processes
-// is factored on a subset of them (see SubsetSchurFactorization), its Schur complement then
-// moved to the grid.
+// system is factored for its Schur complement S_R onto Γ (by MUMPS on the grid of Γ, or on
+// rank 0 and scattered), and S_R + S_E densely on the grid in the arithmetic TD of S_E: the
+// system's, or complex for a lossless region against a lossy environment, whose solves then
+// split their vectors' real and imaginary parts. A real S_R + S_E, positive definite, is
+// factored by Cholesky; a complex one by LDL^T when S_R is MUMPS's (symmetric, as S_E is),
+// else by LU, since an LU's S_R is symmetric only to rounding. A solve condenses onto Γ,
+// solves there and expands. A system of too few rows for all the processes is factored on a
+// subset of them (see SubsetSchurFactorization).
 //
 template <typename T, typename TD = T>
 class RegionSolver

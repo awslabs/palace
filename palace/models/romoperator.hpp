@@ -302,12 +302,11 @@ protected:
   // HDM linear system solver and preconditioner.
   std::unique_ptr<ComplexKspSolver> ksp;
 
-  // HDM operators and right-hand side of the most recent SolveHDM, and its excitation,
-  // kept so that a second solve at the same frequency (a sample solved again from zero
-  // after its certification failed, or another excitation's) reuses the assembled
-  // operators and the preconditioner setup, and for the refinement of the solution until
-  // the sample is added to the PROM (see AddSamplePROM). hdm_A refers to hdm_P and
-  // hdm_A2_full, so it is declared last (destroyed first).
+  // HDM operators and right-hand side of the most recent SolveHDM, and its excitation, kept
+  // so that another solve at the same frequency (a sample solved again after its
+  // certification failed, or another excitation's) reuses the operators and the
+  // preconditioner, and for refining the solution until it is added (see AddSamplePROM).
+  // hdm_A refers to hdm_P and hdm_A2_full, so it is declared last.
   std::unique_ptr<ComplexOperator> hdm_P, hdm_A2_full, hdm_A;
   double hdm_omega = std::numeric_limits<double>::quiet_NaN();
   int hdm_excitation = -1;
@@ -778,15 +777,13 @@ public:
   Eigen::VectorXcd UpdatePROM(const ComplexVector &u, std::string_view node_label,
                               bool abort_if_dependent = true);
 
-  // Add the solution u of an HDM solve of the excitation at the frequency ω (the last
-  // solve, or an earlier one, whose system is then assembled again to refine u) to the
-  // reduced-order basis, as UpdatePROM does, and return the relative error of the PROM
-  // solution of the excitation at ω before the update, ||u - PROM(ω)|| / ||u||, with the
-  // coefficients of u for UpdateMRI. A part of u in the span of the basis adds no basis
-  // vector. With an accurate sample in its basis, the Galerkin PROM reproduces it: if the
-  // PROM with u does not reproduce it to the relative tolerance tol, u is not accurate
-  // enough, and it is removed, refined in place (see RefineHDM) and added again, up to
-  // max_refine times. Releases the HDM operators (see ReleaseHDMOperators).
+  // Add the solution u of an HDM solve of the excitation at ω (the last solve, or an
+  // earlier one, whose system is then assembled again) to the reduced-order basis as
+  // UpdatePROM does, and return the relative error of the PROM at ω before the update, ||u
+  // - PROM(ω)|| / ||u||, with the coefficients of u for UpdateMRI. If the PROM with u does
+  // not reproduce u to tol, u is not accurate enough: it is removed, refined in place (see
+  // RefineHDM) and added again, up to max_refine times. Releases the HDM operators (see
+  // ReleaseHDMOperators).
   struct SampleUpdate
   {
     // Relative PROM error at ω before the update (the same on every process).

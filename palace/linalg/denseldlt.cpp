@@ -239,11 +239,10 @@ int CompressTile(const T *A, int lda, int m, int n, double thr, std::uint64_t se
     return 0;
   }
   // The range, block by block from the residual R = A - Q B (randQB_b), so that each block
-  // is drawn and projected at the residual's own scale, accurate to rounding however small
-  // it is: Q (m x k) orthonormal and B = Q^H A (k x n, by blocks of rows), until R is at
-  // most thr / 2 in the Frobenius norm (above the spectral norm), or a block's rows of B
-  // are in the spectral norm (the largest singular value of the residual that its draws
-  // find): a tile with many singular values below the threshold would not reach the first.
+  // is drawn at the residual's own scale: Q (m x k) orthonormal and B = Q^H A (k x n, by
+  // blocks of rows), until R is within thr / 2 in the Frobenius norm, or a block's rows of
+  // B are in the spectral norm (a tile with many singular values below the threshold might
+  // never reach the first).
   const T one(1.0), zero(0.0), minus(-1.0);
   const char *adj = real ? "T" : "C";
   std::vector<T> R(static_cast<std::size_t>(m) * n), Q, Y, P, tau, work;
@@ -472,10 +471,9 @@ double EliminateFront(const BlockCyclicGrid &grid, std::vector<T> &F, int nv, in
   MPI_Comm column, row;
   MPI_Comm_split(grid.GetComm(), grid.InGrid() ? mycol : MPI_UNDEFINED, myrow, &column);
   MPI_Comm_split(grid.GetComm(), grid.InGrid() ? myrow : MPI_UNDEFINED, mycol, &row);
-  // The processes of this process column on its node, by their process rows, and the first
-  // of each node's, by theirs: the gathers of the panels along the column pass through them
-  // where each node holds consecutive process rows of it (as the grid's processes in rank
-  // order do), so that each part enters each node once (see start_gather).
+  // The processes of this process column on its node and the first of each node's: the
+  // panels' gathers along the column pass through them where each node holds consecutive
+  // process rows (as in rank order), so that each part enters a node once.
   MPI_Comm node = MPI_COMM_NULL, leaders = MPI_COMM_NULL;
   std::vector<int> node_rows, leader_first, leader_rows;
   bool through_nodes = false;
@@ -538,11 +536,10 @@ double EliminateFront(const BlockCyclicGrid &grid, std::vector<T> &F, int nv, in
       s += now - t;
       t = now;
     };
-    // A panel [c0, c1): its L21 on this process's rows from the panel's first row (A, of ma
-    // rows from the local row r0), and D's diagonal and subdiagonal; then L21 D on the rows
-    // of this process column's columns after the panel, from the processes of the column,
-    // as gathered from them (with their counts and displacements, by their process rows)
-    // and by the columns (B, a row of the panel's columns for each).
+    // A panel [c0, c1): its L21 on this process's rows (A, ma rows from local row r0) and
+    // D's diagonal and subdiagonal; then L21 D on the rows of this process column's columns
+    // after the panel, gathered along the column (B, a row for each of the panel's
+    // columns).
     struct Panel
     {
       int c0 = 0, c1 = 0, width = 0, r0 = 0, ma = 0;
@@ -888,8 +885,7 @@ double EliminateFront(const BlockCyclicGrid &grid, std::vector<T> &F, int nv, in
 
     // Each panel updates the next one's columns first, which is then factored and its
     // gather started, so that the gather proceeds while the panel updates the rest of the
-    // front (the lookahead): each entry is updated by the panels in their order, as without
-    // it.
+    // front (the lookahead); each entry is updated by the panels in the same order.
     Panel cur, nxt;
     factor(cur, 0);
     start_gather(cur);

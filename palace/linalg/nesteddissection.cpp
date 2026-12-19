@@ -145,9 +145,8 @@ NestedDissection(MPI_Comm comm, int n_loc, const std::vector<int> &irn,
   std::sort(last_sorted.begin(), last_sorted.end());
   auto is_last = [&last_sorted](long long g)
   { return std::binary_search(last_sorted.begin(), last_sorted.end(), g); };
-  // The rows of no true DOF of all the processes (few), which with the last rows the graphs
-  // leave out: the entries of their rows come from any process (from those of the DOFs they
-  // couple to), and those of the other rows from the rows' processes.
+  // The rows of no true DOF (few), left out of the graphs with the last rows: their entries
+  // may come from any process, those of the other rows from the rows' processes.
   std::vector<long long> aside;
   {
     std::vector<long long> mine;
@@ -262,9 +261,8 @@ NestedDissection(MPI_Comm comm, int n_loc, const std::vector<int> &irn,
   MPI_Bcast(tree.depth.data(), nn, MPI_INT, 0, comm);
   MPI_Bcast(tree.leaf.data(), nranks, MPI_INT, 0, comm);
 
-  // The processes a true DOF belongs to are those with a local DOF of it, the nonzeros of
-  // its row of the transposed prolongation: its node is their leaves' lowest common
-  // ancestor.
+  // A true DOF's processes are those with a local DOF of it, the nonzeros of its row of the
+  // transposed prolongation; its node is their leaves' lowest common ancestor.
   std::vector<long long> ldof_start(nranks + 1, 0);
   {
     hypre_ParCSRMatrix *hp = P;
@@ -308,14 +306,11 @@ NestedDissection(MPI_Comm comm, int n_loc, const std::vector<int> &irn,
   }
   Pt.reset();
 
-  // The rows of a leaf, of the processes of its group, ordered jointly by METIS's nested
-  // dissection of their graph on the group's first process (their couplings are with the
-  // leaf and the separators above it). Its vertices are the groups of rows given (those of
-  // a mesh entity's unknowns, of identical couplings: see TrueDofEntities), weighted by
-  // their sizes, or the rows: each process gives it its leaf rows (ascending, and the
-  // processes in rank order, so that all of them are sorted) with their groups, and the
-  // distinct pairs of groups of their entries off the diagonal (a column's group from its
-  // process), and takes back the rows' positions in the leaf, those of a group consecutive.
+  // Each leaf's rows ordered jointly by METIS's nested dissection on the first process of
+  // its group. The vertices are the given groups of rows (a mesh entity's unknowns; see
+  // TrueDofEntities), weighted by their sizes, or the rows: each process sends its leaf
+  // rows (ascending) with their groups and the distinct pairs of groups of its entries off
+  // the diagonal, and receives the rows' positions in the leaf, a group's consecutive.
   const int leaf = tree.leaf[rank];
   // (Over the processes: one of no rows, which has no groups, takes part in the exchange.)
   int any_groups = !groups.empty();
@@ -417,10 +412,9 @@ NestedDissection(MPI_Comm comm, int n_loc, const std::vector<int> &irn,
   MPI_Comm_split(comm, leaf, rank, &group);
   const int gsize = Mpi::Size(group);
   const bool groot = Mpi::Root(group);
-  // The processes' vectors on the group's first process, in rank order, with their counts
-  // and offsets there: each received at its offset, since those of a leaf's entries can
-  // pass 2^31 (from about 25 M rows at third order), out of MPI_Gatherv's int
-  // displacements.
+  // The processes' vectors on the group's first process, in rank order, each received at
+  // its offset: a leaf's entries can pass 2^31 (from about 25 M rows at third order),
+  // beyond MPI_Gatherv's int displacements.
   auto gather = [&]<typename T>(const std::vector<T> &x, std::vector<long long> &xcnt,
                                 std::vector<long long> &xdsp)
   {
@@ -549,8 +543,7 @@ NestedDissection(MPI_Comm comm, int n_loc, const std::vector<int> &irn,
   }
 
   // The positions: the nodes in postorder (the extra unknowns after them, as a last node),
-  // the rows of a node in rank order (the leaf's in METIS's order), the last rows at the
-  // end.
+  // a node's rows in rank order (a leaf's in METIS's order), and the last rows at the end.
   std::vector<long long> size(nn + 1, 0), before(nn + 1, 0), node_start(nn + 1, 0);
   for (int i = 0; i < n_loc; i++)
   {

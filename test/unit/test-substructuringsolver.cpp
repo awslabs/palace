@@ -7774,15 +7774,13 @@ TEST_CASE_METHOD(palace::test::SharedTempDir,
 TEST_CASE("NestedDissection orders a system by the partition of its unknowns",
           "[substructure][Serial][Parallel]")
 {
-  // The nested dissection of a second-order Nédélec system over the processes, with the
-  // DOFs of a face last (as Schur variables) and an extra unknown bordering the system on
-  // the last process, coupled to the first DOF of each process (whose entries that process
-  // gives): a permutation, with the extra unknown after the rows of the tree and the last
-  // rows at the end in their order, every coupling between rows of nodes of which one is
-  // the other or an ancestor of it (the separation of the tree), and the rows of a node
-  // after those of the nodes below it; with leaves of one process, of groups of them
-  // ordered jointly (at most a third of the rows), and of all of them (one leaf). With the
-  // rows of each mesh entity's unknowns grouped, those of a group are consecutive in their
+  // The nested dissection of a second-order Nédélec system over the processes, with a
+  // face's DOFs last (as Schur variables) and an extra unknown on the last process coupled
+  // to the first DOF of each process: a permutation, with the extra unknown after the
+  // tree's rows and the last rows at the end, that separates the tree (every coupling is
+  // between a node and itself or an ancestor) and puts each node after the nodes below it;
+  // with leaves of one process, of groups of them (at most a third of the rows), and one
+  // leaf. With each mesh entity's unknowns grouped, a group's rows are consecutive in their
   // leaf's order.
   const int leaf_part = GENERATE(0, 3, 1);  // leaves of no rows, a third of them, all
   const bool grouped = GENERATE(false, true);
@@ -8367,15 +8365,13 @@ namespace
 {
 
 // A front of a smooth kernel over the points of a square, its rows in clusters of 8 x 8
-// points (one tile of 64 each), so that the tiles of distant clusters have low rank: an
-// indefinite diagonal of +-3 (pairs of small entries coupled strongly, which take 2 x 2
-// pivots), 0.01 / (1 + 10 |x - y|^2) off it, and its last nborder rows, which border the
-// system, 1e6 times larger. In BLR on grids of blocks of 64 over the processes, against
-// Eigen's on one process: with tol 0, every tile dense, as the dense elimination; with
-// 1e-10 and 1e-6, its tiles compressed (fewer kept at the larger tolerance), S's bulk
-// within 10 tol of its largest entry, and its rows that border the system within 1e5 tol of
-// S's: their trailing entries take the bulk tiles' errors at their own scale, which the
-// solves of the later panels then amplify, by about the conditioning of V (1e4 here).
+// points (a tile of 64 each), so that distant clusters' tiles have low rank: a diagonal of
+// +-3 (pairs coupled strongly, taking 2 x 2 pivots), 0.01 / (1 + 10 |x - y|^2) off it, and
+// its last nborder rows, which border the system, 1e6 times larger. In BLR on grids of
+// blocks of 64, against Eigen's: with tol 0 every tile dense; with 1e-10 and 1e-6, the
+// tiles compressed, S's bulk within 10 tol of its largest entry, and its bordering rows
+// within 1e5 tol of S's, as the later panels' solves amplify their errors by about the
+// conditioning of V (1e4 here).
 template <typename T>
 void CheckEliminateLeadingBlr()
 {
@@ -8503,20 +8499,15 @@ TEST_CASE("EliminateLeadingBlr condenses a front in BLR within its tolerance",
 TEST_CASE("HierarchicalSchurSolver condenses as MUMPS does on the same entries",
           "[substructure][Serial][Parallel]")
 {
-  // The nested dissection over the processes, with leaves of one process: the leaves
-  // condensed by MUMPS and the separators eliminated from the fronts of the tree's nodes,
-  // from the deepest to the root, against MUMPS's partial factorization of the same
-  // entries: K + M scaled, complex symmetric and real symmetric positive definite, and
-  // K - sigma (1 - 0.01i) M, complex symmetric indefinite (sigma between the cube's fourth
-  // and fifth Neumann eigenvalues), whose fronts' elimination pivots by interchanges, and
-  // at the mean ratio sigma_d of K's diagonal to M's, where it takes 2 x 2 pivots too
-  // (K - sigma_d M has diagonal entries near zero), with blocks of 16, whose panels divide
-  // the finer cube's separators, and so again with the fronts in block low-rank form within
-  // 1e-12 (to 1e-9); at the first values and refactored with new ones; its Schur complement
-  // on another grid; and no solves. From 3 processes, the tree has nodes below the root. On
-  // the finer cube, the fronts of the separators and of the face (above 1,024 rows) are on
-  // grids of several processes, which do not follow their subtrees' (see
-  // HierarchicalSchurSolverT::Layout), and their separators span several panels.
+  // The nested dissection over the processes, with leaves of one process, against MUMPS's
+  // partial factorization of the same entries: K + M scaled (complex symmetric, and real
+  // positive definite), K - sigma (1 - 0.01i) M (indefinite, sigma between the cube's
+  // fourth and fifth Neumann eigenvalues), whose elimination pivots by interchanges, and K
+  // - sigma_d M (sigma_d the mean ratio of K's diagonal to M's), which takes 2 x 2 pivots,
+  // with blocks of 16; also with the fronts in BLR within 1e-12; at the first values and
+  // refactored, onto another grid, with no solves. From 3 processes the tree has nodes
+  // below the root, and on the finer cube the larger fronts are on grids of several
+  // processes, their separators over several panels.
   const int nx = GENERATE(4, 12);
   CAPTURE(nx);
   auto pmesh = MakeSplitCube(nx);
@@ -9208,14 +9199,12 @@ TEST_CASE("HierarchicalSchurSolver condenses a system bordered by an extra unkno
           "[substructure][Serial][Parallel]")
 {
   // A complex second-order Nedelec system bordered by an extra unknown on the last process,
-  // coupled to the first DOF of each process (whose entries that process gives, off its
-  // rows), as the environment's system is by its right-hand sides (a Schur variable) or by
-  // a wave port's modal unknown (eliminated, at the root's separator): the Schur complement
-  // of the hierarchical engine against MUMPS's, at the first values and refactored twice.
-  // The tree's leaves are of one process, of about three processes' rows, or one of all of
-  // them. With two leaves or more, of several processes (from 4 processes, and at different
-  // depths from 6), the first refactor moves them to other processes (one each, but the
-  // last, with the rest), with their entries, as rebalanced leaves are.
+  // coupled to the first DOF of each process, as the environment's system is by a
+  // right-hand side (a Schur variable) or a wave port's modal unknown (at the root's
+  // separator): the hierarchical engine's Schur complement against MUMPS's, at the first
+  // values and refactored twice, with leaves of one process, of about three processes'
+  // rows, or one of all of them. With two leaves or more of several processes (from 4
+  // processes), the first refactor moves them to other processes, as rebalancing does.
   const bool extra_schur = GENERATE(true, false);
   const int leaf_procs = GENERATE(1, 3, 0);  // 0: all the processes
   CAPTURE(extra_schur, leaf_procs);

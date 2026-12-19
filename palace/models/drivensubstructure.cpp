@@ -102,9 +102,7 @@ DrivenSubstructure::DrivenSubstructure(
                    (!online && condensation == EnvironmentCondensation::HIERARCHICAL)),
               "The compression of the condensation of the environment needs its "
               "hierarchical condensation (\"Condensation\": \"Hierarchical\"), offline!");
-  // The hierarchical condensation condenses the leaves with MUMPS, discarding the factors
-  // unless it expands the environment's field, with the factors of the leaves and of the
-  // separators kept.
+  // The hierarchical condensation factors its leaves by MUMPS.
   if (!online && condensation == EnvironmentCondensation::HIERARCHICAL)
   {
     MFEM_VERIFY(SchurSolverFor(solver, SchurKind::ENVIRONMENT) == LinearSolver::MUMPS,
@@ -254,21 +252,18 @@ std::array<std::complex<double>, 8> Coefficients(double omega)
 // unknowns of its complex terms alone.
 constexpr std::array<int, 3> kImaginaryParts = {1, 2, 5};
 
-// The most elements of the environment of a leaf of the hierarchical condensation by
-// default, in their unknowns (see Factor): on test chips at third order the fastest leaves
-// held 29-45 M rows (about 18 a tetrahedron), from 2 leaves to 8, and leaves of the same
-// elements were fastest at second order.
+// The default most elements of the environment in a leaf of the hierarchical condensation,
+// in their unknowns (see Factor): the fastest leaves on large chips at second and third
+// order.
 constexpr long long kLeafElements = 3000000;
 
 // The tiles of the hierarchical condensation's fronts in block low-rank form, the block
-// size of their grids (see EliminateFrontBlr): on a test chip at third order, tiles of 256
-// left the update by a panel about as few of its dense flops as tiles of 512 (within 1.3x),
-// with half the solve of each panel's tile column, which no other process column shares.
+// size of their grids (see EliminateFrontBlr): tiles of 256 leave the panels' updates about
+// as few dense flops as tiles of 512, with half the solve of each panel's tile column.
 constexpr int kBlrTile = 256;
 
-// The most processes of a leaf of the hierarchical condensation by default, about (see
-// Factor): on a test chip at third order, MUMPS's partial factorization of a leaf took 1.2x
-// less time on 192 processes than on 96, and more on 288, the leaves then 3-4x apart.
+// The default most processes of a leaf of the hierarchical condensation, about (see
+// Factor): MUMPS's partial factorization of a large leaf gains little beyond them.
 constexpr long long kLeafProcesses = 128;
 
 // The most unknowns of complex terms of a real system, unless Γ has more (their dense
@@ -389,10 +384,9 @@ void DrivenSubstructure::Setup(Side &side, double omega, int ny,
     }
   }
 
-  // The vectors y border the system after the modal terms, with an extra unknown per vector
-  // on the last rank, a Schur variable, against the DOFs of its support: its nonzeros, and
-  // the DOFs of the side's wave ports it touches, whose modes change with the frequency.
-  // Each vector is taken in turn, and its nonzeros kept.
+  // The vectors y border the system after the modal terms, an extra unknown per vector on
+  // the last rank, a Schur variable, against the DOFs of its support: its nonzeros, and the
+  // DOFs of the side's wave ports it touches, whose modes change with the frequency.
   const int nwp = static_cast<int>(side.wave_ports.size());
   std::vector<const char *> port_mark(nwp);
   for (int p = 0; p < nwp; p++)
@@ -456,14 +450,13 @@ void DrivenSubstructure::Setup(Side &side, double omega, int ny,
       sys.rows.push_back(-1);
     }
   }
-  // The system is real at every frequency but for its complex terms, if A2(ω) has no
+  // The system is real at every frequency but for its complex terms if A2(ω) has no
   // imaginary part and no modal terms border it: the rows off Γ of its entries of imaginary
-  // coefficients (Ki, Cr and Mi, whose columns are rows of them, the parts being symmetric)
-  // and of the imaginary entries of its bordering vectors join the Schur variables, if few
-  // (as for a lossless environment but for its lumped ports), so that it is factored in
-  // real arithmetic, a quarter of the flops and half the memory, and they are eliminated
-  // densely in complex arithmetic (see Condense); with expand, their factors kept for the
-  // solves of complex vectors (see SolveRealEnvironment).
+  // coefficients (Ki, Cr and Mi, symmetric) and of the imaginary entries of its bordering
+  // vectors then join the Schur variables, if few (as for an environment lossless but for
+  // its lumped ports), so that it is factored in real arithmetic and they are eliminated
+  // densely in complex arithmetic (see Condense), their factors kept with expand (see
+  // SolveRealEnvironment).
   auto extra = ExtraParts(side, omega);
   side.extra = extra[0] || extra[1];
   const auto gamma = sys.Indices(iface.tdofs);
@@ -767,11 +760,10 @@ void DrivenSubstructure::Factor(Side &side, double omega, int ny,
     {
       schur_vars.push_back(n_sys + k);
     }
-    // MUMPS analyzes a matrix with a Schur complement sequentially, its host gathering the
-    // structure of the whole matrix and ordering it: with nested_dissection, the system is
-    // ordered in parallel instead, by nested dissection of its partition over the
-    // processes, and MUMPS is given the order. A hierarchical condensation condenses the
-    // system over the tree of that nested dissection instead.
+    // MUMPS analyzes a matrix with a Schur complement on its host alone: with
+    // nested_dissection, the system is ordered in parallel by nested dissection of its
+    // partition and MUMPS is given the order; a hierarchical condensation condenses it over
+    // that tree instead.
     const auto type = SchurSolverFor(solver, SchurKind::ENVIRONMENT);
     const bool hierarchical = (condensation == EnvironmentCondensation::HIERARCHICAL);
     std::vector<int> perm;
@@ -782,10 +774,9 @@ void DrivenSubstructure::Factor(Side &side, double omega, int ny,
       const long peak0 = memory_reporting::GetPeakMemory();
       MPI_Barrier(comm);
       const double t0 = MPI_Wtime();
-      // The leaves' size: given, or by default for the hierarchical condensation the
-      // unknowns of kLeafElements elements of the environment, so that it follows the
-      // order, but of at most about kLeafProcesses processes; and for MUMPS's ordering
-      // kNestedDissectionLeafRows.
+      // The leaves' size: given, or by default the unknowns of kLeafElements elements of
+      // the environment on at most about kLeafProcesses processes for the hierarchical
+      // condensation, and kNestedDissectionLeafRows for MUMPS's ordering.
       long long rows = leaf_rows;
       if (rows == 0 && hierarchical)
       {
@@ -870,11 +861,9 @@ void DrivenSubstructure::Factor(Side &side, double omega, int ny,
 #endif
       perm = std::move(nd.perm);
     }
-    // Full rank: BLR at round-off compresses the fronts of an environment little (its
-    // factors by 4% on a test chip at order 2, 30 M rows on 96 processes), and its
+    // Full rank: BLR at round-off compresses an environment's factors little, and its
     // clustering takes about 250 B per row of the whole matrix on every process in the
-    // analysis, which on that chip raised the peak memory of the processes by 40% on
-    // average, with no faster factorization.
+    // analysis.
     if (side.real)
     {
       side.schur_real = MakeSchurFactorization<double>(
