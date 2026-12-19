@@ -23,10 +23,10 @@ namespace palace
 namespace
 {
 
-// Of plain records E grouped by destination process (out[q] for process q, released as
-// they are sent): those this process receives, in the order of the processes, and how many
-// from each. The counts are of records, of an MPI type of their size, so that more than 2
-// GB pass between two processes or to one. Collective.
+// Exchanges plain records E grouped by destination process (out[q], released as they are
+// sent): returns those this process receives, in process order, with their counts. The
+// counts are of records, of an MPI type of their size, so that more than 2 GB can pass.
+// Collective.
 template <typename E>
 std::vector<E> Exchange(MPI_Comm comm, std::vector<std::vector<E>> out,
                         std::vector<int> *count = nullptr)
@@ -85,15 +85,11 @@ std::vector<E> Exchange(MPI_Comm comm, std::vector<std::vector<E>> out,
   return in;
 }
 
-// Of plain records E grouped by destination process (out[q], released as they are sent):
-// those this process receives, as Exchange but in two stages through the processes of
-// each node of the rank on it of their destinations, so that the processes of two nodes
-// exchange one message each rather than one for each pair of them: within each node, to
-// the process of the destination's rank on it (node, by rank on it); then from it, of
-// all its node's processes together, to the destination (peers, the processes of the
-// same rank on every node, by node). rank_at holds the rank of the process of each node at
-// each rank on it, by node. The records arrive by the node of their sender, then by its
-// rank there. Collective.
+// As Exchange, in two stages so that two nodes exchange one message per process rather than
+// one per pair of processes: within each node, to the process of the destination's rank on
+// it (node); then from there to the destination (peers, the processes of the same rank on
+// every node). rank_at holds each node's process at each rank. The records arrive by the
+// node of their sender, then by its rank there. Collective.
 template <typename E>
 std::vector<E> NodeExchange(MPI_Comm node, MPI_Comm peers, int nodes, int per_node,
                             const std::vector<int> &rank_at,
@@ -255,11 +251,8 @@ constexpr int kSchurNode = -2, kRootKept = -3;
 // less (see HierarchicalSchurSolverT::BalancedLeafProcesses).
 constexpr double kBalanceSeconds = 1.0, kBalanceGain = 0.9;
 
-// The leaves are factored by MUMPS's BLR within this share of the compression tolerance: on
-// a test chip at third order, within the tolerance itself the leaves' errors in the
-// S-parameters were 33 times those of the fronts within it, and within a tenth and a
-// hundredth of it 3.6 and 0.6 times, for the same time (1.6-1.7 times less than at full
-// rank).
+// The leaves are factored by MUMPS's BLR within this share of the compression tolerance,
+// which keeps their errors below the fronts' at little cost.
 constexpr double kLeafCompression = 0.01;
 
 // The slot of a leaf in the entries of the solves (see HierarchicalSchurSolverT::Dest).
@@ -780,11 +773,10 @@ HierarchicalSchurSolverT<T>::HierarchicalSchurSolverT(
   ns = static_cast<int>(nodes.back().V.size());
   work_up = boundary_up;
 
-  // Where each front lies: every node's sizes, from the first process of its subtree, and
-  // the first process of each subtree. The nodes at each depth then share all the processes
-  // in proportion to the flops of their fronts, or to their memory where that is the larger
-  // share, in contiguous ranges in the order of their subtrees: each level waits for its
-  // slowest front, and the leaves below are done by then.
+  // Where each front lies: every node's sizes and the first process of each subtree. The
+  // nodes at each depth share the processes in proportion to the flops of their fronts, or
+  // to their memory where that share is larger, in contiguous ranges in subtree order: a
+  // level waits for its slowest front.
   layout.assign(nn + 1, Layout{});
   std::vector<char> is_front(nn + 1, 0);
   {
@@ -842,9 +834,8 @@ HierarchicalSchurSolverT<T>::HierarchicalSchurSolverT(
     }
     std::sort(at.begin(), at.end(),
               [&first](int a, int b) { return first[a + 1] < first[b + 1]; });
-    // Each front's share: the larger of its shares of the level's flops and of its dense
-    // memory, so that a front of a small separator and a wide boundary, of few flops, still
-    // spreads its memory over its share of the processes.
+    // Each front's share: the larger of its shares of the level's flops and dense memory,
+    // so that a front of few flops but a wide boundary still spreads its memory.
     std::vector<long double> flops, entries, work;
     long double total_flops = 0.0L, total_entries = 0.0L;
     for (int v : at)
@@ -1089,11 +1080,10 @@ void HierarchicalSchurSolverT<T>::Factor(bool first)
     t_leaf = t - t_values;
   }
 
-  // The fronts, from the deepest to the root. At each depth, every process sends the
-  // entries it holds of its node there, its leaf's Schur complement to its parent's front,
-  // and the front it took part in at the depth below to its parent's, each to the lower
-  // triangle of its front (the elimination references no other; see EliminateFront); then
-  // each front is added up and eliminated.
+  // The fronts, from the deepest to the root. At each depth, every process sends its held
+  // entries of its node there, its leaf's Schur complement and its front of the depth below
+  // to the lower triangle of their parents' fronts (see EliminateFront), each of which is
+  // then assembled and eliminated.
   std::vector<double> level_seconds, level_flops, level_fastest;
   std::vector<std::array<double, 11>> level_slowest;
   // The tiles of each level's fronts in BLR: compressed, dense, dropped, the sum of the
@@ -1578,10 +1568,10 @@ void HierarchicalSchurSolverT<T>::MakeLeaf()
   const long long n = leaf_rows[work_leaf];
   const int nb = static_cast<int>(work_boundary.size());
 
-  // The leaf's pivot order, on its first process, from the processes of its rows: its
-  // interior in the tree's order of the leaf (see NestedDissection), which MUMPS's analysis
-  // need not compute again, with the rows the tree does not order (the extra unknowns of a
-  // tree of one leaf) after them, then its boundary, the Schur variables, last.
+  // The leaf's pivot order on its first process: its interior in the tree's order (see
+  // NestedDissection), which MUMPS's analysis need not compute again, then the rows the
+  // tree does not order (the extra unknowns of a tree of one leaf), then its boundary, the
+  // Schur variables last.
   std::vector<std::vector<std::array<long long, 2>>> out(nranks);
   for (std::size_t i = 0; i < vpos.size(); i++)
   {
@@ -1777,9 +1767,8 @@ void HierarchicalSchurSolverT<T>::MakeSolvePlans()
   }
 
   // The back substitution's sends, from each front to the boundaries of its children and
-  // of its leaves, from their requests: each row of a child's boundary, on the child's
-  // first process column, and of the boundary of the leaf this process factors, on its
-  // first process, asks for the row of its parent's front that it is.
+  // leaves: each row of those boundaries asks for its row in the parent's front, from the
+  // child's first process column or the leaf's first process.
   for (auto &fr : fronts)
   {
     fr.down.clear();

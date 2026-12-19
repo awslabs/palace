@@ -51,11 +51,10 @@ public:
   // block: the block size of the distribution of the Schur complement, on a grid of
   // grid_rows x grid_cols processes (by default, as square as the number of ranks allows).
   // With discard, MUMPS discards the factors during the factorization (ICNTL(31) = 1),
-  // which then holds only its active fronts: the Schur complement alone is used, and no
-  // solves. perm_in, on rank 0, is a pivot order given to the analysis in place of
-  // computing one (ICNTL(7) = 1): the position of each global row (1-based), the Schur
-  // variables last in their order (see NestedDissection). With print, the first
-  // factorization prints its memory.
+  // keeping only its active fronts: the Schur complement alone is used, with no solves.
+  // perm_in, on rank 0, is the analysis's pivot order (ICNTL(7) = 1): each global row's
+  // position (1-based), the Schur variables last (see NestedDissection). With print, the
+  // first factorization prints its memory.
   MumpsSchurSolverT(MPI_Comm comm, HYPRE_BigInt n_glob, int n_loc, Coo &&A,
                     const std::vector<HYPRE_BigInt> &schur_vars, double blr_tol = 0.0,
                     bool refactor = false, bool spd = true, std::vector<int> rows = {},

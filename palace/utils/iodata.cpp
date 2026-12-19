@@ -880,9 +880,8 @@ void IoData::CheckConfiguration()
         solver.linear.sym_factorization == SymbolicFactorization::PARMETIS ||
         solver.linear.sym_factorization == SymbolicFactorization::PTSCOTCH;
 
-    // The hierarchical condensation of the environment condenses its leaves with MUMPS (see
-    // HierarchicalSchurSolver), discarding the factors in an adaptive sweep, and keeping
-    // them in an exact one to expand the environment's field.
+    // The hierarchical condensation factors its leaves by MUMPS (see
+    // HierarchicalSchurSolver).
     if (solver.substructuring->condensation == EnvironmentCondensation::HIERARCHICAL &&
         !solver.substructuring->Online())
     {

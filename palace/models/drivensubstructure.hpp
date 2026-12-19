@@ -96,15 +96,12 @@ private:
 
 //
 // The regions of a rational model's band where its samples are not accurate to its
-// tolerance. Near a pole of the sampled function which the samples' errors move (as an
-// error τ of the factorization of a condensation near a singularity moves the pole of its
-// Schur complement, by an amount proportional to τ), a sample is off by about that amount
-// over its distance to the pole, and an interpolant of such samples has spurious poles
-// (pole-zero pairs) near them, where its denominator is least: a greedy sampling then
-// samples there again and again, each new sample off by as much as the ones before it.
-// Three samples within a thousandth of the band, all with errors above the tolerance, mark
-// such a region, with the least of their errors as its level: the sampling samples it no
-// more, and a region met again widens twice as far.
+// tolerance. Near a pole that the samples' errors move (an error τ of a condensation's
+// factorization moves the poles of its Schur complement by about τ), a sample is off by
+// about τ over its distance to the pole, and the interpolant has spurious pole-zero pairs
+// there, where a greedy sampling samples again and again. Three samples within a thousandth
+// of the band, all above the tolerance, mark such a region, at the least of their errors:
+// the sampling samples it no more, and a region met again widens twice as far.
 //
 class SampleAccuracy
 {
@@ -307,16 +304,13 @@ public:
   // Offline: the environment is condensed (see Condense), factored with its Schur
   // complement onto Γ by the sparse direct solver given (STRUMPACK, MUMPS or SUPERLU), else
   // by MUMPS, STRUMPACK or SuperLU_DIST (see SchurSolverFor), with the fill-reducing
-  // ordering given. With expand, the factors of the environment are kept for
-  // ExpandEnvironment; without, Condense needs only its Schur complement, so MUMPS discards
-  // them during the factorization. With nested_dissection, MUMPS is given the environment
-  // ordered in parallel, by nested dissection of its partition over the processes (see
-  // NestedDissection), in place of ordering it on its host alone. With a hierarchical
-  // condensation, the environment is condensed over the tree of that nested dissection
-  // instead (see HierarchicalSchurSolver), by MUMPS on its leaves, without expand. The
-  // tree's groups of processes hold at most leaf_rows rows, or are single processes. With
-  // compression_tol, the hierarchical condensation eliminates its fronts in block low-rank
-  // form within it (see EliminateFrontBlr).
+  // ordering given. With expand, the environment's factors are kept for ExpandEnvironment;
+  // without, MUMPS discards them during the factorization, as Condense needs only the Schur
+  // complement. With nested_dissection, MUMPS is given the environment ordered in parallel
+  // by nested dissection of its partition over the processes (see NestedDissection). A
+  // hierarchical condensation condenses it over that tree instead (see
+  // HierarchicalSchurSolver), whose leaves of several processes hold at most leaf_rows
+  // rows, eliminating its fronts in block low-rank form within compression_tol if set.
   DrivenSubstructure(
       SpaceOperator &space_op, const std::vector<int> &region_attributes,
       const std::vector<int> &environment_attributes,
@@ -338,19 +332,17 @@ public:
   ~DrivenSubstructure();
 
   // Condense the environment at the angular frequency ω (nondimensional): S_E(ω) (see
-  // TakeSchur), and with it ny vectors y of the environment's interior and Γ (its sources
-  // and functionals; their entries elsewhere are ignored), which border its system: their
-  // condensations onto Γ, y_Γ - A_ΓE A_EE^-1 y_E, and their pairings y_j^T A_EE^-1 y_k (see
-  // TakeBorder), from the one partial factorization. vector(k, y) sets y to vector k (true
-  // DOFs) at ω: the vectors are taken one at a time, of which only the entries on their
-  // supports are kept. The analysis of the first frequency is reused at the next ones, so
-  // the vectors keep their supports: their nonzeros at the first frequency, and the DOFs of
-  // the environment's wave ports they touch. An environment whose operator and vectors are
-  // real at the first frequency but on a few unknowns (those of lumped ports, say),
-  // lossless elsewhere, is condensed in real arithmetic onto those unknowns, Γ and the
-  // bordering unknowns, a quarter of the flops and half the memory, and those unknowns are
-  // then eliminated densely in complex arithmetic (with expand, keeping their factors for
-  // the solves, see SolveRealEnvironment): it is to stay so. Offline only. Collective.
+  // TakeSchur), and ny vectors y of the environment's interior and Γ (its sources and
+  // functionals) bordering its system: their condensations onto Γ, y_Γ - A_ΓE A_EE^-1 y_E,
+  // and pairings y_j^T A_EE^-1 y_k (see TakeBorder), from the one partial factorization.
+  // vector(k, y) sets y to vector k (true DOFs) at ω, one at a time, and only its entries
+  // on its support are kept: its nonzeros at the first frequency, whose analysis is reused,
+  // with the DOFs of the environment's wave ports it touches. An environment lossless at
+  // the first frequency but for a few complex terms (lumped ports, say) is condensed in
+  // real arithmetic onto their unknowns, Γ and the bordering unknowns, a quarter of the
+  // flops and half the memory, and those unknowns are then eliminated densely in complex
+  // arithmetic (with expand, keeping their factors; see SolveRealEnvironment). Offline
+  // only. Collective.
   using VectorFunction = std::function<void(int, ComplexVector &)>;
   void Condense(double omega, int ny, const VectorFunction &vector);
 
@@ -479,10 +471,10 @@ private:
     std::unique_ptr<SchurFactorization<std::complex<double>>> schur;
     std::unique_ptr<SchurFactorization<double>> schur_real;
     // The complex terms of a real system (see Setup): the Schur unknowns of their rows off
-    // Γ, as system indices, sorted (replicated); its local entries of imaginary
-    // coefficients, by their index in the pattern, with their row and column among the
-    // Schur variables [those unknowns, Γ, the bordering unknowns]; and the imaginary
-    // entries of its bordering vectors there, at the last frequency.
+    // Γ (system indices, sorted, replicated), its local imaginary entries by pattern index
+    // with their row and column among the Schur variables [those unknowns, Γ, the bordering
+    // unknowns], and the imaginary entries of its bordering vectors there at the last
+    // frequency.
     std::vector<HYPRE_BigInt> complex_rows;
     std::vector<std::array<int, 3>> imag_entries;
     std::vector<GridEntry<std::complex<double>>> border_imag;
@@ -494,19 +486,18 @@ private:
     std::vector<int> wave_ports, term_ports;
     std::vector<std::vector<int>> term_dofs;
     double border = 1.0;
-    // The vectors y bordering the system (see Condense): an extra unknown per vector after
-    // those of the modal terms, on the last rank, which is a Schur variable with Γ, with
-    // the entries a y against the DOFs of its support (local true DOFs, in the system) and
-    // none on its diagonal. a scales the largest entry of the vector at the first frequency
-    // to border: MUMPS's BLR tolerance is absolute, after its scaling of the matrix.
+    // The vectors y bordering the system (see Condense): an extra unknown per vector, after
+    // those of the modal terms, on the last rank, a Schur variable with Γ, with the entries
+    // a y against its support (local true DOFs) and none on its diagonal. a scales the
+    // vector's largest entry at the first frequency to border, as MUMPS's BLR tolerance is
+    // absolute after its scaling of the matrix.
     std::vector<std::vector<int>> border_dofs;
     std::vector<double> border_scale;
   };
   Side env;
-  // The share of this process of the lower triangle of S_E of the last condensation, and on
-  // rank 0 the condensations and pairings of the vectors bordering the system (see
-  // TakeBorder), with the grid of the Schur complement (of Γ and the bordering unknowns),
-  // of all the processes, on which the environment is condensed (offline).
+  // This process's share of the lower triangle of the last condensation's S_E and, on rank
+  // 0, the bordering vectors' condensations and pairings (see TakeBorder), with the grid of
+  // the Schur complement (of Γ and the bordering unknowns) on all the processes (offline).
   std::vector<std::complex<double>> S, red_y, pair_y;
   std::unique_ptr<BlockCyclicGrid> schur_grid;
   // The grid of the real Schur complement of an environment with complex terms, onto their
@@ -545,10 +536,9 @@ private:
   // Factor a side (set up at ω), or refactor it at another frequency.
   void Factor(Side &side, double omega, int ny, const VectorFunction &vector);
 
-  // The entries of a side at ω on its pattern, given its A2(ω), modal terms and bordering
-  // vectors: complex, or real (T = double) for a real side, which they are to keep but for
-  // its complex terms, with the imaginary entries of its bordering vectors then taken in
-  // border_imag.
+  // The entries of a side at ω on its pattern, from its A2(ω), modal terms and bordering
+  // vectors: complex, or real (T = double) for a real side but for its complex terms, the
+  // imaginary entries of its bordering vectors then in border_imag.
   template <typename T>
   void Fill(const Side &side, double omega,
             const std::vector<std::unique_ptr<mfem::HypreParMatrix>> &extra,
@@ -557,12 +547,11 @@ private:
             std::vector<GridEntry<std::complex<double>>> *border_imag = nullptr) const;
 
   // The solution x (true DOFs) of a real environment's system (see Condense) on its
-  // interior and Γ, for the right-hand side b on its interior (its entries elsewhere
-  // ignored) and the values u_gamma on Γ (on rank 0, in interface order; 0 if empty), by
-  // the factors of the last condensation, kept with expand: the real and imaginary parts
-  // are reduced onto the Schur variables in real arithmetic, the unknowns of the complex
-  // terms solved there by their kept elimination, and the parts expanded. x may alias b.
-  // Collective.
+  // interior and Γ, for the right-hand side b on its interior (its other entries ignored)
+  // and the values u_gamma on Γ (on rank 0, in interface order; 0 if empty), by the last
+  // condensation's factors, kept with expand: the real and imaginary parts are reduced in
+  // real arithmetic, the complex terms' unknowns solved by their kept elimination, and the
+  // parts expanded. x may alias b. Collective.
   void SolveRealEnvironment(const ComplexVector &b,
                             const std::vector<std::complex<double>> &u_gamma,
                             ComplexVector &x);

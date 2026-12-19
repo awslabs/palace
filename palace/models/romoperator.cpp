@@ -1312,11 +1312,9 @@ bool RomOperator::SolveHDM(int excitation_idx, double omega, ComplexVector &u,
   // Compute HDM solution at the given frequency.
   PrepareHDM(excitation_idx, omega);
 
-  // Solve the linear system. A solve started from u with a correction limit (to certify u)
-  // uses the tighter of the linear solver tolerance and the limit: with a looser solver
-  // tolerance, a guess which already meets it would be returned after no iteration, with a
-  // zero correction, however far from the solution it is within this tolerance (with an
-  // exact preconditioner, the relative preconditioned residual of u is its relative error).
+  // Solve the linear system. A solve from u with a correction limit (to certify u) uses the
+  // tighter of the linear solver's tolerance and the limit: with a looser tolerance, a u
+  // already within it would come back after no iteration, however far from the solution.
   const double rel_tol = ksp->GetRelTol();
   const bool limit_correction = initial_guess && max_rel_correction > 0.0;
   ksp->SetInitialGuess(initial_guess);
