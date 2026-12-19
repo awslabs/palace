@@ -409,12 +409,9 @@ TEST_CASE("Benchmark libCEED linear form assembly",
     form.AddDomainIntegrator(source);
     reference.AddDomainIntegrator(new VectorFEDomainLFIntegrator(source));
   }
-  reference.UseFastAssembly(false);
   Vector rhs;
   form.Assemble(rhs);
-  reference.UseDevice(false);
-  reference.Assemble();
-  reference.UseDevice(true);
+  AssembleReference(reference);
   Vector error(rhs);
   error -= reference;
   REQUIRE(linalg::Norml2(Mpi::World(), error) <=
