@@ -46,9 +46,10 @@ public:
   // in rank order, n_loc here), the global rows of the Schur variables (0-based, in their
   // order in S, replicated) and the nested dissection of the rows; block is the block size
   // of the dense grids. With compression_tol, the leaves are factored by MUMPS's BLR within
-  // a hundredth of it and the fronts in block low-rank form within it, the tiles of the
-  // last border rows dense. With keep, the factors are kept for solves of vectors indexed
-  // by vector_rows (by default the local rows; -1 for a row outside them). Collective.
+  // a hundredth of it, and the fronts in block low-rank form within it, the tiles of the
+  // last border rows dense, unless the factors are kept. With keep, the factors are kept
+  // for solves of vectors indexed by vector_rows (by default the local rows; -1 for a row
+  // outside them), the fronts dense. Collective.
   HierarchicalSchurSolverT(MPI_Comm comm, HYPRE_BigInt n_glob, int n_loc, Coo &&A,
                            const std::vector<HYPRE_BigInt> &schur_vars,
                            const NestedDissectionOrder &tree, int block = 64,
@@ -205,7 +206,8 @@ private:
   // sorted by row with their positions, where each local row's right-hand side goes, the
   // factored leaf's local rows, the first position of this process's rows in its interior
   // and the owner of each interior row, whether these plans hold (until the leaves move),
-  // and the batch of a pending Reduce.
+  // the batch of a pending Reduce, and whether the Schur complement of the factorization is
+  // released.
   bool keep = false;
   std::vector<int> vec_rows;
   std::vector<std::pair<HYPRE_BigInt, int>> schur_sorted;
@@ -217,7 +219,7 @@ private:
   int leaf_nl = 0;
   long long leaf_start = 0;
   std::vector<std::array<int, 2>> leaf_home;
-  bool plans_valid = false;
+  bool plans_valid = false, released = false;
   int reduced = 0;
 
   // The plans of the solves (see dest, leaf_home and Front::down). Collective.

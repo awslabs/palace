@@ -1405,6 +1405,10 @@ void DenseLdltFactorization<T>::Solve(std::vector<T> &b, int nb) const
       }
     }
 #else
+    if (!grid.InGrid())
+    {
+      return;
+    }
     if constexpr (real)
     {
       dtrsm_("L", "L", trans, "U", &n, &nb, &one, factors->data(), &n, B.data(), &n);

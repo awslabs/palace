@@ -146,7 +146,8 @@ void MumpsSchurSolverT<T>::Init(const std::vector<HYPRE_BigInt> &schur_vars)
   }
   if (!perm.empty())
   {
-    icntl(7) = 1;  // the pivot order given on the host
+    icntl(7) = 1;   // the pivot order given on the host, which only the sequential
+    icntl(28) = 1;  // analysis takes
     id.perm_in = perm.data();
   }
   icntl(14) = 50;  // workspace relaxation (%); raised on a workspace failure below
