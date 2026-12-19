@@ -855,7 +855,7 @@ TEST_CASE_METHOD(test::SharedTempDir, "Field export",
     E = 0.0;
     B = 0.0;
     std::function<double(double)> J_coef = [](double x) -> double { return x; };
-    post_op.MeasureAndPrintAll(0, E, B, 0.0, J_coef(0.0));
+    post_op.MeasureAndPrintAll(0, E, B, 0.0, J_coef(0.0), {});
     check_files("transient", 0, post_op.GetPadDigitsDefault(),
                 {"E", "B", "S", "U_e", "U_m"});
   }

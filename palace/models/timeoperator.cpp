@@ -3,12 +3,17 @@
 
 #include "timeoperator.hpp"
 
+#include <algorithm>
+#include <cmath>
 #include <limits>
+#include <map>
 #include <utility>
 #include <vector>
+#include "fem/gridfunction.hpp"
 #include "linalg/iterative.hpp"
 #include "linalg/jacobi.hpp"
 #include "linalg/solver.hpp"
+#include "models/lumpedportoperator.hpp"
 #include "models/portexcitations.hpp"
 #include "models/spaceoperator.hpp"
 #include "utils/communication.hpp"
@@ -19,6 +24,28 @@ namespace palace
 
 namespace
 {
+
+// Indices of the lumped ports with an inductive branch.
+std::vector<int> InductivePorts(const SpaceOperator &space_op)
+{
+  std::vector<int> ports;
+  for (const auto &[idx, data] : space_op.GetLumpedPortOp())
+  {
+    if (std::abs(data.L) > 0.0)
+    {
+      ports.push_back(idx);
+    }
+  }
+  return ports;
+}
+
+// Local size of the flux block of the state: the inductive ports on the root process, none
+// elsewhere, so that each flux is stored and counted once.
+int LocalFluxSize(const SpaceOperator &space_op)
+{
+  return Mpi::Root(space_op.GetComm()) ? static_cast<int>(InductivePorts(space_op).size())
+                                       : 0;
+}
 
 class TimeDependentFirstOrderOperator : public mfem::TimeDependentOperator
 {
@@ -41,6 +68,15 @@ public:
   mutable Vector RHS;
   int size_E, size_B;
 
+  // Flux linkage Φⱼ = ∫ Vⱼ dt of each inductive lumped port, appended to the state on the
+  // root process: dΦⱼ/dt = Vⱼ(E), the port voltage of the field. The rows are lower
+  // triangular, like those of B, so the linear solves do not change.
+  std::vector<int> flux_ports;
+  int size_flux;
+  const LumpedPortOperator &lumped_port_op;
+  mutable GridFunction E_gf;
+  mutable Vector flux_rates;
+
   const Operator &Curl;
 
   // Bindings to SpaceOperator functions to get the system matrix and preconditioner, and
@@ -53,11 +89,14 @@ public:
                                   std::function<double(double)> dJ_coef, double t0,
                                   mfem::TimeDependentOperator::Type type)
     : mfem::TimeDependentOperator(2 * space_op.GetNDSpace().GetTrueVSize() +
-                                      space_op.GetCurlSpace().GetTrueVSize(),
+                                      space_op.GetCurlSpace().GetTrueVSize() +
+                                      LocalFluxSize(space_op),
                                   t0, type),
       comm(space_op.GetComm()), dJ_coef(std::move(dJ_coef)),
       size_E(space_op.GetNDSpace().GetTrueVSize()),
-      size_B(space_op.GetCurlSpace().GetTrueVSize()), Curl(space_op.GetCurlMatrix())
+      size_B(space_op.GetCurlSpace().GetTrueVSize()), size_flux(LocalFluxSize(space_op)),
+      lumped_port_op(space_op.GetLumpedPortOp()), E_gf(space_op.GetNDSpace()),
+      Curl(space_op.GetCurlMatrix())
   {
     // Construct the system matrices defining the linear operator. PEC boundaries are
     // handled simply by setting diagonal entries of the mass matrix for the corresponding
@@ -73,8 +112,14 @@ public:
     // Set up RHS vector for the current source term: -g'(t) J, where g(t) handles the time
     // dependence.
     space_op.GetExcitationVector(excitation_idx, NegJ);
-    RHS.SetSize(2 * size_E + size_B);
+    RHS.SetSize(2 * size_E + size_B + size_flux);
+
     RHS.UseDevice(true);
+
+    // Inductive ports, whose flux linkage is integrated in time.
+    flux_ports = InductivePorts(space_op);
+    flux_rates.SetSize(size_flux);
+    flux_rates.UseDevice(true);
 
     // Set up linear solvers.
     {
@@ -110,6 +155,34 @@ public:
     }
   }
 
+  // outⱼ += a Vⱼ(x) for the true-dof field x. Collective: every process calls it, only the
+  // root holds the flux block.
+  void AddFluxRates(const Vector &x, double a, Vector &out) const
+  {
+    if (flux_ports.empty())
+    {
+      return;
+    }
+    E_gf.Real().SetFromTrueDofs(x);
+    const auto V = lumped_port_op.GetVoltages(E_gf);
+    if (size_flux > 0)
+    {
+      double *rates = flux_rates.HostWrite();
+      for (int j = 0; j < size_flux; j++)
+      {
+        rates[j] = V.at(flux_ports[j]).real();
+      }
+      out.Add(a, flux_rates);  // on the device: out is an alias into a device vector
+    }
+  }
+
+  // Reference to the flux block of a state-sized vector.
+  void FluxBlock(const Vector &u, Vector &u4) const
+  {
+    u4.UseDevice(true);
+    u4.MakeRef(const_cast<Vector &>(u), 2 * size_E + size_B, size_flux);
+  }
+
   // Form the RHS for the first-order ODE system.
   void FormRHS(const Vector &u, Vector &rhs) const
   {
@@ -129,10 +202,11 @@ public:
     rhs2.MakeRef(rhs, size_E, size_E);
     rhs3.MakeRef(rhs, 2 * size_E, size_B);
 
-    // u1 = Edot, u2 = E, u3 = B
+    // u1 = Edot, u2 = E, u3 = B, u4 = Φ
     // rhs1 = -(K * u2 + C * u1) - J(t)
     // rhs2 = u1
     // rhs3 = -curl u2
+    // rhs4 = V(u2)
     K->Mult(u2, rhs1);
     if (C)
     {
@@ -144,12 +218,18 @@ public:
 
     Curl.Mult(u2, rhs3);
     rhs3 *= -1;
+
+    Vector rhs4;
+    FluxBlock(rhs, rhs4);
+    rhs4 = 0.0;
+    AddFluxRates(u2, 1.0, rhs4);
   }
 
   // Solve M du = rhs
-  // |M 0 0| |du1| = |-(K * u2 + C * u1) - J(t) |
-  // |0 I 0| |du2|   | u1                       |
-  // |0 0 I| |du3| = |-curl u2                  |
+  // |M 0 0 0| |du1| = |-(K * u2 + C * u1) - J(t) |
+  // |0 I 0 0| |du2|   | u1                       |
+  // |0 0 I 0| |du3|   |-curl u2                  |
+  // |0 0 0 I| |du4|   | V(u2)                    |
   void Mult(const Vector &u, Vector &du) const override
   {
     if (kspM->NumTotalMult() == 0)
@@ -178,12 +258,17 @@ public:
     kspM->Mult(RHS1, du1);
     du2 = RHS2;
     du3 = RHS3;
+
+    Vector du4, RHS4;
+    FluxBlock(du, du4);
+    FluxBlock(RHS, RHS4);
+    du4 = RHS4;
   }
 
   void ImplicitSolve(double dt, const Vector &u, Vector &k) override
   {
     // Solve: M k = f(u + dt k, t)
-    // Use block elimination to avoid solving a 3n x 3n linear system.
+    // Use block elimination to avoid solving the linear system for the whole state.
     if (!kspA || dt != dt_)
     {
       // Configure the linear solver, including the system matrix and also the matrix
@@ -221,6 +306,13 @@ public:
     // k3 = rhs3 - dt curl k2
     k3 = RHS3;
     Curl.AddMult(k2, k3, -dt);
+
+    // k4 = rhs4 + dt V(k2)
+    Vector k4, RHS4;
+    FluxBlock(k, k4);
+    FluxBlock(RHS, RHS4);
+    k4 = RHS4;
+    AddFluxRates(k2, dt, k4);
   }
 
   void ExplicitMult(const Vector &u, Vector &v) const override { Mult(u, v); }
@@ -278,6 +370,13 @@ public:
     x3 = b3;
     Curl.AddMult(x2, x3, -saved_gamma);
 
+    // x4 = b4 + γ V(x2)
+    Vector b4, x4;
+    FluxBlock(b, b4);
+    FluxBlock(x, x4);
+    x4 = b4;
+    AddFluxRates(x2, saved_gamma, x4);
+
     return 0;
   }
 };
@@ -300,19 +399,19 @@ TimeOperator::TimeOperator(const config::SolverData &solver, int verbose,
   int size_E = space_op.GetNDSpace().GetTrueVSize();
   int size_B = space_op.GetCurlSpace().GetTrueVSize();
 
-  // Allocate space for solution vectors.
-  sol.SetSize(2 * size_E + size_B);
+  // Create ODE solver for 1st-order IVP.
+  mfem::TimeDependentOperator::Type type = mfem::TimeDependentOperator::IMPLICIT;
+  op = std::make_unique<TimeDependentFirstOrderOperator>(solver.linear, verbose, space_op,
+                                                         std::move(dJ_coef), 0.0, type);
+
+  // Allocate space for solution vectors: [Edot, E, B, Φ].
+  sol.SetSize(op->Height());
   sol.UseDevice(true);
   E.UseDevice(true);
   B.UseDevice(true);
   sol.ReadWrite();
   E.MakeRef(sol, size_E, size_E);
   B.MakeRef(sol, 2 * size_E, size_B);
-
-  // Create ODE solver for 1st-order IVP.
-  mfem::TimeDependentOperator::Type type = mfem::TimeDependentOperator::IMPLICIT;
-  op = std::make_unique<TimeDependentFirstOrderOperator>(solver.linear, verbose, space_op,
-                                                         std::move(dJ_coef), 0.0, type);
   switch (solver.transient.type)
   {
     case TimeSteppingScheme::GEN_ALPHA:
@@ -394,6 +493,28 @@ const KspSolver &TimeOperator::GetLinearSolver() const
   MFEM_VERIFY(first_order.kspA,
               "No linear solver for time-dependent operator has been constructed!\n");
   return *first_order.kspA;
+}
+
+std::map<int, double> TimeOperator::GetFluxLinkage() const
+{
+  const auto &first_order = dynamic_cast<const TimeDependentFirstOrderOperator &>(*op);
+  const int n = static_cast<int>(first_order.flux_ports.size());
+  std::vector<double> phi(n, 0.0);
+  if (first_order.size_flux > 0)
+  {
+    Vector flux;
+    flux.MakeRef(const_cast<Vector &>(sol), sol.Size() - first_order.size_flux,
+                 first_order.size_flux);
+    const double *s = flux.HostRead();
+    std::copy(s, s + n, phi.begin());
+  }
+  Mpi::Broadcast(n, phi.data(), 0, first_order.comm);
+  std::map<int, double> flux_linkage;
+  for (int j = 0; j < n; j++)
+  {
+    flux_linkage.emplace(first_order.flux_ports[j], phi[j]);
+  }
+  return flux_linkage;
 }
 
 void TimeOperator::Init()

@@ -4342,6 +4342,39 @@ TEST_CASE("coaxial_matched", "[Serial][Parallel][GPU][Regression]")
   palace::test::RunRegressionCase("coaxial", "coaxial_matched.json", "matched", opts);
 }
 
+// Lossless coaxial line between an excited 1 pF lumped port and a 1 nH load. After the
+// pulse, E_elec + E_mag + E_cap + E_ind must be constant up to the discretization error.
+TEST_CASE("coaxial_lc", "[Serial][Parallel][GPU][Regression]")
+{
+  palace::test::RegressionOptions opts;
+  opts.rtol = 2.0e-2;
+  opts.atol = 1.0e-13;
+  opts.excluded_columns = {"Maximum", "Minimum"};
+  opts.custom_checks["domain-E.csv"] =
+      [opts](palace::Table &actual, palace::Table &reference, const std::filesystem::path &)
+  {
+    palace::test::CompareCSVFiles(actual, reference, opts);
+    double E_min = std::numeric_limits<double>::infinity(), E_max = 0.0;
+    for (std::size_t i = 0; i < actual.n_rows(); i++)
+    {
+      if (actual[0].data[i] < 0.45)  // t (ns): the pulse is still on
+      {
+        continue;
+      }
+      double E = 0.0;  // E_elec + E_mag + E_cap + E_ind
+      for (std::size_t k = 1; k < actual.n_cols(); k++)
+      {
+        E += actual[k].data[i];
+      }
+      E_min = std::min(E_min, E);
+      E_max = std::max(E_max, E);
+    }
+    CHECK(E_max > 0.0);
+    CHECK(E_max - E_min <= 1.0e-3 * E_max);
+  };
+  palace::test::RunRegressionCase("coaxial", "coaxial_lc.json", "lc", opts);
+}
+
 // Mixed lumped + wave port S-parameters (added in PR #743). Same tolerances as the
 // other coaxial cases; port-Z.csv / port-S.csv are diffed like any other CSV.
 TEST_CASE("coaxial_lumped_wave", "[Serial][Parallel][GPU][Regression]")

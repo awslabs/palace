@@ -135,9 +135,12 @@ struct Measurement
     // populated for wave ports with VoltagePath configured; left as 0 otherwise.
     std::complex<double> Z_PV = 0.0;
 
-    // Time-averaged stored energies (currently only for lumped port).
-    double inductor_energy = 0.0;   // E_ind = ∑_j 1/4 L_j |I_mj|².
-    double capacitor_energy = 0.0;  // E_cap = ∑_j 1/4 C_j |V_mj|².
+    // Stored energies (currently only for lumped port): time averages in the frequency
+    // domain, E_ind = ∑_j 1/4 L_j |I_mj|² and E_cap = ∑_j 1/4 C_j |V_mj|², and
+    // instantaneous in transient simulations, E_ind = ∑_j Φ_j² / (2 L_j) with the flux
+    // linkage Φ_j = ∫ V_j dt and E_cap = ∑_j 1/2 C_j V_j².
+    double inductor_energy = 0.0;
+    double capacitor_energy = 0.0;
 
     // Resistive lumped port (only eigenmode), normalized by the total stored energy 2 U, so
     // empty without U (Measurement::ElectricEnergyNormalization).
