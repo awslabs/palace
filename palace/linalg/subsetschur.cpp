@@ -116,6 +116,11 @@ SubsetSchurFactorization<T>::SubsetSchurFactorization(
   const int s = (np + processes - 1) / processes;
   np_sub = (np + s - 1) / s;
   MPI_Comm_split(comm, (rank % s == 0) ? 0 : MPI_UNDEFINED, rank, &sub);
+  int mine = !this->rows.empty(), any = 0;
+  MPI_Allreduce(&mine, &any, 1, MPI_INT, MPI_MAX, comm);
+  parent = (any != 0);
+  MFEM_VERIFY(!parent || static_cast<int>(this->rows.size()) == n_loc,
+              "SubsetSchurFactorization: wrong number of parent rows!");
 
   // The rows of each process, in rank order, and the subset's blocks of them: each
   // process sends the subset's processes the parts of its rows in their blocks.
@@ -322,7 +327,7 @@ SubsetSchurFactorization<T>::ToSubset(const std::vector<const VecType *> &X) con
     const HostEntries<T, VecType> x(*X[k]);
     for (int i = 0; i < n_loc; i++)
     {
-      const int r = rows.empty() ? i : rows[i];
+      const int r = parent ? rows[i] : i;
       send[static_cast<std::size_t>(i) * nb + k] = (r >= 0) ? x[r] : T(0.0);
     }
   }
@@ -364,7 +369,7 @@ void SubsetSchurFactorization<T>::FromSubset(const std::vector<VecType> &Xs,
   for (int k = 0; k < nb; k++)
   {
     VecType &x = *X[k];
-    if (rows.empty())
+    if (!parent)
     {
       x.SetSize(n_loc);
     }
@@ -372,7 +377,7 @@ void SubsetSchurFactorization<T>::FromSubset(const std::vector<VecType> &Xs,
     HostEntriesWrite<T, VecType> w(x);
     for (int i = 0; i < n_loc; i++)
     {
-      const int r = rows.empty() ? i : rows[i];
+      const int r = parent ? rows[i] : i;
       if (r >= 0)
       {
         w.Set(r, recv[static_cast<std::size_t>(i) * nb + k]);

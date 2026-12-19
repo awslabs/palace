@@ -62,9 +62,12 @@ public:
 private:
   MPI_Comm comm, sub = MPI_COMM_NULL;
   int np_sub = 1, n_loc = 0, n_sub = 0;
-  // The rows of this process in the vectors of the solves (or empty, in their order), and
-  // its rows sent to each process and received from each, with their displacements.
+  // The rows of this process in the vectors of the solves (or empty, in their order),
+  // whether any process gives them (the vectors are then the parent ones, also on a process
+  // of no rows), and its rows sent to each process and received from each, with their
+  // displacements.
   std::vector<int> rows, row_scnt, row_sdsp, row_rcnt, row_rdsp;
+  bool parent = false;
   // The entries' values in input order, their order as sent (by process in the subset), and
   // the counts sent to and received from each process, with their displacements.
   std::vector<T> val;

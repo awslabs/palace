@@ -316,9 +316,11 @@ std::vector<T> Entries(const std::vector<V> &X)
 // The factorization of a system on a subset of the processes against that on all of them:
 // its Schur complement on a grid of all the processes (also after a refactor at other
 // values) and on rank 0, its internal solves, condensations, and reductions and
-// expansions, on a system of rows of neither kind, as in the test above.
+// expansions, on a system of rows of neither kind, as in the test above. With empty_last,
+// the rows of the last process are all eliminated, none a Schur variable: it gives none,
+// its vectors the parent ones still.
 template <typename T>
-void CheckSubset(int processes)
+void CheckSubset(int processes, bool empty_last = false)
 {
   using VecType = typename SchurFactorization<T>::VecType;
   constexpr bool real = std::is_same_v<T, double>;
@@ -339,11 +341,17 @@ void CheckSubset(int processes)
   m.Finalize();
   std::unique_ptr<mfem::HypreParMatrix> K(k.ParallelAssemble()), M(m.ParallelAssemble());
   const int n = static_cast<int>(K->GetGlobalNumRows()), n_loc = K->Height();
-  const HYPRE_BigInt row0 = K->GetRowStarts()[0];
+  HYPRE_BigInt row0 = K->GetRowStarts()[0], last0 = n;
+  if (empty_last)
+  {
+    std::vector<HYPRE_BigInt> starts(Mpi::Size(comm));
+    MPI_Allgather(&row0, 1, HYPRE_MPI_BIG_INT, starts.data(), 1, HYPRE_MPI_BIG_INT, comm);
+    last0 = starts.back();
+  }
   std::vector<HYPRE_BigInt> schur_vars;
   for (int g = n - 1; g >= 0; g--)
   {
-    if (g % 5 == 2)
+    if (g % 5 == 2 && g < last0)
     {
       schur_vars.push_back(g);
     }
@@ -352,7 +360,7 @@ void CheckSubset(int processes)
   for (int i = 0; i < n_loc; i++)
   {
     const HYPRE_BigInt g = row0 + i;
-    keep[i] = !(g % 5 != 2 && g % 7 == 3);
+    keep[i] = g < last0 && !(g % 5 != 2 && g % 7 == 3);
   }
   SideSystem side({K.get(), M.get()}, keep);
   const int n_sys = static_cast<int>(side.rows.size()),
@@ -479,6 +487,11 @@ TEST_CASE("A Schur factorization on a subset of the processes is that on all of 
   {
     CheckSubset<double>(processes);
     CheckSubset<std::complex<double>>(processes);
+    if (np > 1)
+    {
+      CheckSubset<double>(processes, true);
+      CheckSubset<std::complex<double>>(processes, true);
+    }
   }
 }
 
