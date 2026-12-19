@@ -1002,7 +1002,9 @@ void LumpedPortOperator::AddMassBdrCoefficients(double coeff,
 void LumpedPortOperator::AddExcitationBdrCoefficients(int excitation_idx,
                                                       SumVectorCoefficient &fbr,
                                                       SumVectorCoefficient &fbi,
-                                                      bool time_harmonic)
+                                                      bool time_harmonic,
+                                                      mfem::Array<int> &real_attributes,
+                                                      mfem::Array<int> &imag_attributes)
 {
   // Construct the RHS source term for lumped port boundaries, which looks like -U_inc =
   // +2 iω/R_ref E_inc for a port boundary with an incident field E_inc, where R_ref is the
@@ -1045,10 +1047,12 @@ void LumpedPortOperator::AddExcitationBdrCoefficients(int excitation_idx,
                                 data.elems.size());
       if (weight.real() != 0.0)
       {
+        real_attributes.Append(elem->GetAttrList());
         fbr.AddCoefficient(elem->GetModeCoefficient(2.0 * Hinc * weight.real()));
       }
       if (weight.imag() != 0.0)
       {
+        imag_attributes.Append(elem->GetAttrList());
         fbi.AddCoefficient(elem->GetModeCoefficient(2.0 * Hinc * weight.imag()));
       }
     }
