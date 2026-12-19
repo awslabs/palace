@@ -239,7 +239,9 @@ void DrivenRegionSolver::SetOperator(const ComplexOperator &op)
   };
   if (region_real)
   {
-    // The new values in the same pattern, the imaginary part to stay zero.
+    // The new values in the same pattern, while the imaginary part stays zero; once it is
+    // not (as of a wave port above its cutoff), the system is factored anew in complex
+    // arithmetic, below.
     auto &val = region_real->Values();
     std::fill(val.begin(), val.end(), 0.0);
     if (Ar)
@@ -257,11 +259,13 @@ void DrivenRegionSolver::SetOperator(const ComplexOperator &op)
       }
     }
     Mpi::GlobalMax(1, &imag, space_op.GetComm());
-    MFEM_VERIFY(imag == 0.0, "The real system of the region has an imaginary part at "
-                             "another frequency!");
-    region_real->Refactor(add);
-    report(*region_real);
-    return;
+    if (imag == 0.0)
+    {
+      region_real->Refactor(add);
+      report(*region_real);
+      return;
+    }
+    region_real.reset();
   }
   if (region)
   {
