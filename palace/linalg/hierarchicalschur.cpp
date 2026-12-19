@@ -891,17 +891,17 @@ HierarchicalSchurSolverT<T>::HierarchicalSchurSolverT(
     {
       continue;
     }
-    std::vector<std::vector<int>> out(nranks);
+    std::vector<std::vector<int>> ups(nranks);
     const Node *nd = node_at(fr.depth);
     if (nd && Mpi::Rank(nd->comm) == 0)
     {
       const auto &L = layout[nd->id + 1];
       for (int q = L.r0; q < L.r0 + L.np; q++)
       {
-        out[q] = nd->up;
+        ups[q] = nd->up;
       }
     }
-    fr.up = Exchange(comm, std::move(out));
+    fr.up = Exchange(comm, std::move(ups));
     MFEM_VERIFY(static_cast<int>(fr.up.size()) == fr.nb,
                 "HierarchicalSchurSolver: a front without the rows of its boundary!");
   }
