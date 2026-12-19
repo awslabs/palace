@@ -201,7 +201,8 @@ struct RegionDesign
 {
   double patch_y = 1.0;
   std::array<double, 3> block = {0.0, 0.0, 0.0};
-  bool sheet = false;  // interior boundary (attribute 4) on the plane y = 0.5, all x
+  bool sheet = false;        // interior boundary (attribute 4) on the plane y = 0.5, all x
+  bool gamma_sheet = false;  // interior boundary (attribute 5) on Γ, the plane x = 0.5
 };
 
 // A hex cube whose region (x<0.5, attr 1) and environment (x>0.5, attr 2) have independent
@@ -223,7 +224,9 @@ mfem::Mesh MakeGradedSplitSerial(int a, int b, int n, const RegionDesign &design
   const int nx = static_cast<int>(xs.size());
   auto vid = [&](int i, int j, int k) { return (i * (n + 1) + j) * (n + 1) + k; };
   mfem::Mesh serial(3, nx * (n + 1) * (n + 1), (nx - 1) * n * n,
-                    2 * n * n + 4 * (nx - 1) * n + (design.sheet ? (nx - 1) * n : 0), 3);
+                    2 * n * n + 4 * (nx - 1) * n + (design.sheet ? (nx - 1) * n : 0) +
+                        (design.gamma_sheet ? n * n : 0),
+                    3);
   for (int i = 0; i < nx; i++)
   {
     for (int j = 0; j <= n; j++)
@@ -296,6 +299,17 @@ mfem::Mesh MakeGradedSplitSerial(int a, int b, int n, const RegionDesign &design
         const int j = n / 2;
         int q[4] = {vid(i, j, k), vid(i + 1, j, k), vid(i + 1, j, k + 1), vid(i, j, k + 1)};
         serial.AddBdrQuad(q, 4);
+      }
+    }
+  }
+  if (design.gamma_sheet)
+  {
+    for (int j = 0; j < n; j++)
+    {
+      for (int k = 0; k < n; k++)
+      {
+        int q[4] = {vid(a, j, k), vid(a, j + 1, k), vid(a, j + 1, k + 1), vid(a, j, k + 1)};
+        serial.AddBdrQuad(q, 5);
       }
     }
   }
@@ -6139,6 +6153,61 @@ TEST_CASE("DrivenSubstructure rejects attribute sets that do not split the mesh"
   CHECK_THROWS_WITH(
       DrivenSubstructure(space_op, {1, 4}, {2}),
       Catch::Matchers::ContainsSubstring("\"Region\" attribute 4 is not a domain"));
+}
+
+TEST_CASE("DrivenSubstructure condenses complex terms on Γ alone in complex arithmetic",
+          "[substructure][Serial][Parallel]")
+{
+  // An environment lossless but for a resistive sheet on Γ, which is of the side of its
+  // lower-numbered element (the environment, attribute 1, here): with no complex terms off
+  // Γ to eliminate them by, a real condensation would leave the sheet's terms out of S_E,
+  // whose imaginary part is theirs alone.
+  json config = {
+      {"Problem", {{"Type", "Driven"}, {"Output", "test_output"}}},
+      {"Model", {{"Mesh", "test.msh"}}},
+      {"Domains", {{"Materials", {{{"Attributes", {1, 2}}, {"Permittivity", 2.0}}}}}},
+      {"Boundaries",
+       {{"PEC", {{"Attributes", {3}}}},
+        {"LumpedPort",
+         {{{"Index", 1},
+           {"R", 50.0},
+           {"Attributes", {2}},
+           {"Direction", "+Y"},
+           {"Excitation", true}}}},
+        {"Impedance", {{{"Attributes", {5}}, {"Rs", 1.0}}}}}},
+      {"Solver",
+       {{"Order", 1},
+        {"Device", "CPU"},
+        {"Driven", {{"MinFreq", 1.0}, {"MaxFreq", 2.0}, {"FreqStep", 1.0}}}}}};
+  IoData iodata(config, false);
+  RegionDesign design;
+  design.gamma_sheet = true;
+  std::vector<std::unique_ptr<Mesh>> mesh;
+  mesh.push_back(std::make_unique<Mesh>(MakeGradedSplit(2, 3, 2, design)));
+  SpaceOperator space_op(iodata, mesh);
+  const auto &fes = space_op.GetNDSpace().Get();
+  MPI_Comm comm = fes.GetComm();
+  const int nt = fes.GetTrueVSize();
+  DrivenSubstructure ds(space_op, {2}, {1});
+  ComplexVector b(nt);
+  b.Real().Randomize(7 + Mpi::Rank(comm));
+  b.Imag() = 0.0;
+  for (int i = 0; i < nt; i++)
+  {
+    if (!ds.GetInterface().env_int[i])
+    {
+      b.Real()(i) = 0.0;
+    }
+  }
+  ds.Condense(iodata.solver.driven.sample_f[0], 1, [&b](int, ComplexVector &y) { y = b; });
+  CHECK_FALSE(ds.RealEnvironment());
+  double imag = 0.0;
+  for (const auto &v : ds.TakeSchur())
+  {
+    imag = std::max(imag, std::abs(v.imag()));
+  }
+  Mpi::GlobalMax(1, &imag, comm);
+  CHECK(imag > 0.0);
 }
 
 TEST_CASE("DrivenSubstructure condenses the environment exactly",

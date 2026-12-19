@@ -3772,7 +3772,7 @@
         "CompressionTol": {
           "type": "number",
           "minimum": 0,
-          "description": "The tolerance of the block low-rank compression of the hierarchical condensation of a driven run's environment (\"Condensation\": \"Hierarchical\"), relative to each panel's largest entry; the leaves are compressed within a hundredth of it. The S-parameters' error grows about in proportion to it, by a factor that depends on the problem (from about 20 to 2,500 on five chips at third order). 0 (the default) for an exact condensation.",
+          "description": "The tolerance of the block low-rank compression of the hierarchical condensation of a driven run's environment (\"Condensation\": \"Hierarchical\"), relative to each panel's largest entry; the leaves are compressed within a hundredth of it, and an exact sweep, which keeps the factors, eliminates the fronts densely. The S-parameters' error grows about in proportion to it, by a factor that depends on the problem (from about 20 to 2,500 on five chips at third order). 0 (the default) for an exact condensation.",
           "default": 0
         },
         "AdaptiveMaxSamples": {

@@ -255,6 +255,14 @@ TEST_CASE("Config Substructuring", "[config][Serial]")
     config["Solver"]["Substructuring"]["ModelFile"] = "environment.model";
     CHECK_NOTHROW(IoData(config, false));
     config["Solver"]["Substructuring"].erase("ModelFile");
+    // The compression is of the hierarchical condensation.
+    config["Solver"]["Substructuring"]["CompressionTol"] = 1.0e-9;
+    CHECK_NOTHROW(IoData(config, false));
+    config["Solver"]["Substructuring"]["Condensation"] = "Monolithic";
+    CHECK_THROWS_WITH(IoData(config, false),
+                      ContainsSubstring("compresses the hierarchical condensation"));
+    config["Solver"]["Substructuring"]["Condensation"] = "Hierarchical";
+    config["Solver"]["Substructuring"].erase("CompressionTol");
     config["Problem"]["Type"] = "Electrostatic";
     config["Solver"].erase("Driven");
     CHECK_THROWS_WITH(IoData(config, false), ContainsSubstring("driven simulations only"));

@@ -899,6 +899,12 @@ void IoData::CheckConfiguration()
                  "environment with MUMPS, which Palace is built without!");
 #endif
     }
+    MFEM_VERIFY(
+        solver.substructuring->compression_tol == 0.0 ||
+            solver.substructuring->condensation == EnvironmentCondensation::HIERARCHICAL,
+        "\"Solver.Substructuring.CompressionTol\" compresses the hierarchical "
+        "condensation of the environment: set \"Solver.Substructuring.Condensation\": "
+        "\"Hierarchical\"!");
 
     // The environment's modes are held apart from the rational model of an offline adaptive
     // driven sweep only (see DrivenSubstructuredSweep).

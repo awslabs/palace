@@ -891,17 +891,17 @@ HierarchicalSchurSolverT<T>::HierarchicalSchurSolverT(
     {
       continue;
     }
-    std::vector<std::vector<int>> out(nranks);
+    std::vector<std::vector<int>> ups(nranks);
     const Node *nd = node_at(fr.depth);
     if (nd && Mpi::Rank(nd->comm) == 0)
     {
       const auto &L = layout[nd->id + 1];
       for (int q = L.r0; q < L.r0 + L.np; q++)
       {
-        out[q] = nd->up;
+        ups[q] = nd->up;
       }
     }
-    fr.up = Exchange(comm, std::move(out));
+    fr.up = Exchange(comm, std::move(ups));
     MFEM_VERIFY(static_cast<int>(fr.up.size()) == fr.nb,
                 "HierarchicalSchurSolver: a front without the rows of its boundary!");
   }
@@ -1004,6 +1004,7 @@ HierarchicalSchurSolverT<T>::~HierarchicalSchurSolverT()
 template <typename T>
 void HierarchicalSchurSolverT<T>::Factor(bool first)
 {
+  released = false;
   const int nranks = Mpi::Size(comm);
   double t = Wall(comm), t_leaf = first ? leaf_seconds : 0.0, t_exchange = 0.0,
          t_own = first ? leaf_own_seconds : 0.0;
@@ -1338,9 +1339,9 @@ void HierarchicalSchurSolverT<T>::Factor(bool first)
     MPI_Allreduce(MPI_IN_PLACE, &mine, 1, MPI_DOUBLE_INT, MPI_MAXLOC, comm);
     MPI_Bcast(f.data(), static_cast<int>(f.size()), MPI_DOUBLE, mine.rank, comm);
     std::string blr;
-    if (compression_tol > 0.0)
+    if (compression_tol > 0.0 && !keep)
     {
-      // The level's tiles, of all its fronts.
+      // The level's tiles, of all its fronts (in BLR unless the factors are kept).
       auto &z = level_blr[l];
       MPI_Allreduce(MPI_IN_PLACE, z.data(), static_cast<int>(z.size()), MPI_DOUBLE, MPI_SUM,
                     comm);
@@ -1412,6 +1413,7 @@ void HierarchicalSchurSolverT<T>::Factor(bool first)
 template <typename T>
 void HierarchicalSchurSolverT<T>::Refactor()
 {
+  MFEM_VERIFY(!reduced, "HierarchicalSchurSolver: a Reduce is pending its Expand!");
   Factor(false);
 }
 
@@ -1662,10 +1664,13 @@ template <typename T>
 std::vector<T> HierarchicalSchurSolverT<T>::ReleaseSchurBlocks(const BlockCyclicGrid &grid)
 {
   MFEM_VERIFY(grid.Size() == nk, "HierarchicalSchurSolver: the grid is not of its size!");
+  MFEM_VERIFY(!released, "HierarchicalSchurSolver: with the factors kept, the Schur "
+                         "complement of a factorization is released once!");
   // The trailing block of the root's front, to the processes of the grid that hold it: its
   // lower triangle (see EliminateFront), with the upper one by symmetry.
   Front &root = fronts.back();
   auto S = ReleaseTrailing(comm, *root.grid, root.front, ns, grid);
+  released = keep;
   if (keep && root.grid->InGrid())
   {
     root.front.resize(static_cast<std::size_t>(root.grid->LeadingDim()) *
