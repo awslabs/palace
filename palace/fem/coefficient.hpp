@@ -1149,6 +1149,40 @@ public:
   }
 };
 
+// In-plane magnetic field intensity of a waveguide mode, Ht = μ⁻¹ Bt, with the inverse
+// permeability of the element being evaluated. On a 2D mesh, GetInvPermeability is the
+// inverse of the in-plane (2 x 2) block of μ, not the in-plane block of μ⁻¹ (they differ
+// only when μ is tilted out of the plane), consistent with the mode solve and the power.
+// Project this with ProjectDiscCoefficient(..., ARITHMETIC), which takes for each edge the
+// mean of the one-sided tangential values of the elements sharing it, independent of the
+// element order and the partitioning.
+class ModeInPlaneHCoefficient : public mfem::VectorCoefficient
+{
+  ModeInPlaneBCoefficient bt;
+  const MaterialOperator &mat_op;
+
+public:
+  ModeInPlaneHCoefficient(const MaterialOperator &mat_op, const mfem::ParGridFunction &et_r,
+                          const mfem::ParGridFunction &et_i,
+                          const mfem::ParGridFunction &ez_r,
+                          const mfem::ParGridFunction &ez_i, double kn_r, double kn_i,
+                          double omega, bool compute_real)
+    : mfem::VectorCoefficient(2),
+      bt(et_r, et_i, ez_r, ez_i, kn_r, kn_i, omega, compute_real), mat_op(mat_op)
+  {
+  }
+
+  void Eval(mfem::Vector &V, mfem::ElementTransformation &T,
+            const mfem::IntegrationPoint &ip) override
+  {
+    double B_data[2];
+    mfem::Vector B(B_data, 2);
+    bt.Eval(B, T, ip);
+    V.SetSize(2);
+    mat_op.GetInvPermeability(T.Attribute).Mult(B, V);
+  }
+};
+
 }  // namespace palace
 
 #endif  // PALACE_FEM_COEFFICIENT_HPP
