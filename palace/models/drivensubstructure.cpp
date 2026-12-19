@@ -2005,37 +2005,37 @@ void DrivenSubstructureModel::WriteModes(const std::string &path) const
   AppendArray(path, kModesWindowTag, std::vector<double>{modal.lo, modal.hi});
 }
 
-void DrivenSubstructureModel::ReadHeader(const std::string &path, MPI_Comm comm)
+namespace
 {
-  const auto file = ModelFile::Read(path, comm);
-  MFEM_VERIFY(file.version > 0, "Cannot read the driven substructuring model \""
-                                    << path
-                                    << "\" (run offline first, without \"ModelFile\")!");
-  auto incomplete = [&](bool ok)
-  {
-    MFEM_VERIFY(ok, "The saved substructuring model \""
-                        << path
-                        << "\" is incomplete: rerun offline (without \"ModelFile\")!");
-  };
-  // The entries of the last record with the tag (a whole number of them).
+
+// The entries of the last record of a tag (a whole number of them), with incomplete(false)
+// for a missing or partial one. Collective.
+template <typename V>
+void ReadTag(const ModelFile &file, const std::string &path, MPI_Comm comm,
+             std::uint32_t tag, V &v, const std::function<void(bool)> &incomplete)
+{
+  using T = typename V::value_type;
+  const auto *r = file.Find(tag);
+  incomplete(r && r->size % static_cast<long long>(sizeof(T)) == 0);
+  const std::vector<char> p = ModelFile::ReadPayload(path, *r, comm);
+  incomplete(p.size() == static_cast<std::size_t>(r->size));
+  v.resize(p.size() / sizeof(T));
+  std::memcpy(v.data(), p.data(), p.size());
+}
+
+}  // namespace
+
+void DrivenSubstructureModel::ReadShared(const ModelFile &file, const std::string &path,
+                                         MPI_Comm comm,
+                                         const std::function<void(bool)> &incomplete,
+                                         const std::function<void(bool)> &version)
+{
   auto read = [&](std::uint32_t tag, auto &v)
-  {
-    using T = typename std::decay_t<decltype(v)>::value_type;
-    const auto *r = file.Find(tag);
-    incomplete(r && r->size % static_cast<long long>(sizeof(T)) == 0);
-    const std::vector<char> p = ModelFile::ReadPayload(path, *r, comm);
-    incomplete(p.size() == static_cast<std::size_t>(r->size));
-    v.resize(p.size() / sizeof(T));
-    std::memcpy(v.data(), p.data(), p.size());
-  };
+  { ReadTag(file, path, comm, tag, v, incomplete); };
   std::vector<int> head;
   read(kHeaderTag, head);
-  MFEM_VERIFY(head.size() == 1 && (head[0] == kVersion || head[0] == kModalVersion),
-              "The saved substructuring model \""
-                  << path
-                  << "\" was written by another version of Palace: rerun offline (without "
-                     "\"ModelFile\")!");
-  std::vector<double> centers, sampling;
+  version(head.size() == 1 && (head[0] == kVersion || head[0] == kModalVersion));
+  std::vector<double> centers;
   read(kCentersTag, centers);
   incomplete(centers.size() == 9);
   for (int k = 0; k < 3; k++)
@@ -2048,6 +2048,45 @@ void DrivenSubstructureModel::ReadHeader(const std::string &path, MPI_Comm comm)
   incomplete(exc_fp.size() == kSourceFp * excitations.size());
   read(kPortsTag, ports);
   read(kPortAttributesTag, port_attributes);
+  InterfaceRecords iface;
+  incomplete(iface.Read(path, file, comm));
+  nG = iface.n;
+  sig_w = iface.width;
+  signatures = std::move(iface.signatures);
+  length_scale = iface.length;
+  // The modal part of a model of the modal version, which its records exclude.
+  modal = {};
+  if (head[0] == kModalVersion)
+  {
+    std::vector<std::complex<double>> x;
+    read(kModesTag, x);
+    incomplete(SetModalPart(x));
+  }
+}
+
+void DrivenSubstructureModel::ReadHeader(const std::string &path, MPI_Comm comm)
+{
+  const auto file = ModelFile::Read(path, comm);
+  MFEM_VERIFY(file.version > 0, "Cannot read the driven substructuring model \""
+                                    << path
+                                    << "\" (run offline first, without \"ModelFile\")!");
+  auto incomplete = [&](bool ok)
+  {
+    MFEM_VERIFY(ok, "The saved substructuring model \""
+                        << path
+                        << "\" is incomplete: rerun offline (without \"ModelFile\")!");
+  };
+  ReadShared(file, path, comm, incomplete,
+             [&](bool ok)
+             {
+               MFEM_VERIFY(ok, "The saved substructuring model \""
+                                   << path
+                                   << "\" was written by another version of Palace: rerun "
+                                      "offline (without \"ModelFile\")!");
+             });
+  auto read = [&](std::uint32_t tag, auto &v)
+  { ReadTag(file, path, comm, tag, v, incomplete); };
+  std::vector<double> sampling;
   read(kFrequenciesTag, omega);
   read(kWeightsTag, weights);
   incomplete(!omega.empty() && (weights.empty() || weights.size() == omega.size()));
@@ -2063,26 +2102,12 @@ void DrivenSubstructureModel::ReadHeader(const std::string &path, MPI_Comm comm)
   {
     read(kLimitedTag, limited);
   }
-  InterfaceRecords iface;
-  incomplete(iface.Read(path, file, comm));
-  nG = iface.n;
-  sig_w = iface.width;
-  signatures = std::move(iface.signatures);
-  length_scale = iface.length;
   const auto *e = file.Find(kEnvRecordTag);
   incomplete(e);
   const auto record =
       EnvironmentRecord::Deserialize(ModelFile::ReadPayload(path, *e, comm));
   incomplete(record.has_value());
   environment = *record;
-  // The modal part of a model of the modal version, which its records exclude.
-  modal = {};
-  if (head[0] == kModalVersion)
-  {
-    std::vector<std::complex<double>> x;
-    read(kModesTag, x);
-    incomplete(SetModalPart(x));
-  }
 }
 
 bool DrivenSubstructureModel::SetModalPart(const std::vector<std::complex<double>> &x)
@@ -2125,52 +2150,19 @@ void DrivenSubstructureModel::ReadModes(const std::string &path, MPI_Comm comm)
                     << "\" are incomplete: save them again, with "
                        "config[\"Solver\"][\"Substructuring\"][\"EnvironmentModesOnly\"]!");
   };
-  auto read = [&](std::uint32_t tag, auto &v)
-  {
-    using T = typename std::decay_t<decltype(v)>::value_type;
-    const auto *r = file.Find(tag);
-    incomplete(r && r->size % static_cast<long long>(sizeof(T)) == 0);
-    const std::vector<char> p = ModelFile::ReadPayload(path, *r, comm);
-    incomplete(p.size() == static_cast<std::size_t>(r->size));
-    v.resize(p.size() / sizeof(T));
-    std::memcpy(v.data(), p.data(), p.size());
-  };
-  std::vector<int> head;
-  read(kHeaderTag, head);
-  MFEM_VERIFY(head.size() == 1 && (head[0] == kVersion || head[0] == kModalVersion),
-              "The saved environment's modes \""
-                  << path
-                  << "\" were written by another version of Palace: save them again, with "
-                     "config[\"Solver\"][\"Substructuring\"][\"EnvironmentModesOnly\"]!");
-  std::vector<double> centers, window;
-  read(kCentersTag, centers);
-  incomplete(centers.size() == 9);
-  for (int k = 0; k < 3; k++)
-  {
-    std::copy_n(centers.begin() + 3 * k, 3, fp_centers[k].begin());
-  }
-  read(kEnvFpTag, env_fp);
-  read(kExcitationsTag, excitations);
-  read(kSourceFpTag, exc_fp);
-  incomplete(exc_fp.size() == kSourceFp * excitations.size());
-  read(kPortsTag, ports);
-  read(kPortAttributesTag, port_attributes);
-  InterfaceRecords iface;
-  incomplete(iface.Read(path, file, comm));
-  nG = iface.n;
-  sig_w = iface.width;
-  signatures = std::move(iface.signatures);
-  length_scale = iface.length;
+  ReadShared(file, path, comm, incomplete,
+             [&](bool ok)
+             {
+               MFEM_VERIFY(ok, "The saved environment's modes \""
+                                   << path
+                                   << "\" were written by another version of Palace: save "
+                                      "them again, with "
+                                      "config[\"Solver\"][\"Substructuring\"]["
+                                      "\"EnvironmentModesOnly\"]!");
+             });
   // A model whose search found no mode has no modal part, but its window.
-  modal = {};
-  if (head[0] == kModalVersion)
-  {
-    std::vector<std::complex<double>> x;
-    read(kModesTag, x);
-    incomplete(SetModalPart(x));
-  }
-  incomplete(file.Find(kModesWindowTag));
-  read(kModesWindowTag, window);
+  std::vector<double> window;
+  ReadTag(file, path, comm, kModesWindowTag, window, incomplete);
   incomplete(window.size() == 2);
   modal.lo = window[0];
   modal.hi = window[1];

@@ -43,6 +43,13 @@ class PortExcitations;
 class SideSystem;
 class SpaceOperator;
 
+namespace substructuring
+{
+
+struct ModelFile;
+
+}  // namespace substructuring
+
 //
 // Barycentric rational interpolation of a vector-valued function of the frequency from its
 // samples x_j = x(ω_j), with one set of weights w for all entries,
@@ -286,6 +293,13 @@ private:
   // The modal part from the entries of its record (see WriteModes), false for entries
   // which are not those of one.
   bool SetModalPart(const std::vector<std::complex<double>> &x);
+
+  // What a saved model and saved modes share (see ReadHeader and ReadModes): the
+  // fingerprints, excitations, ports, interface and modal part, failing by
+  // incomplete(false) and, for a header of another version, by version(false). Collective.
+  void ReadShared(const substructuring::ModelFile &file, const std::string &path,
+                  MPI_Comm comm, const std::function<void(bool)> &incomplete,
+                  const std::function<void(bool)> &version);
 };
 
 //
