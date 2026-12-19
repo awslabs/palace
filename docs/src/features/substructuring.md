@@ -270,14 +270,14 @@ processes, so that no process analyzes the whole environment or holds arrays of 
 adaptive sweep discards the factors; an exact sweep keeps them, at about twice the memory, to expand
 the environment's field. With `"CompressionTol"` (0 by default, exact), the leaves are factored by
 MUMPS's block low-rank factorization within a hundredth of it, and the separators eliminated in
-block low-rank form within it, in less time and memory. The S-parameters' error grows about in
-proportion to the tolerance, by a factor that depends on the problem (from about 20 to 2,500 on five
-chips at third order: 2e-8 to 2.5e-6 at 1e-9), so that one frequency is best checked against an
-exact condensation. The region is then solved against the condensed environment, factored once per
-frequency for all excitations. Lumped ports, impedance, absorbing and conductivity boundaries, and
-lossy materials may lie in the region, in the environment, or on both sides, and wave ports inside
-either side, away from the interface (the modal terms of the environment's border its
-factorization).
+block low-rank form within it, in less time and memory; an exact sweep, which keeps the factors,
+eliminates the separators densely. The S-parameters' error grows about in proportion to the
+tolerance, by a factor that depends on the problem (from about 20 to 2,500 on five chips at third
+order: 2e-8 to 2.5e-6 at 1e-9), so that one frequency is best checked against an exact condensation.
+The region is then solved against the condensed environment, factored once per frequency for all
+excitations. Lumped ports, impedance, absorbing and conductivity boundaries, and lossy materials may
+lie in the region, in the environment, or on both sides, and wave ports inside either side, away
+from the interface (the modal terms of the environment's border its factorization).
 
 An offline sweep saves these per frequency (unless `"SaveModel": false`). An online sweep at saved
 frequencies (any subset of them, matched by value) then solves only the region, which may be
@@ -334,7 +334,7 @@ gives results which are unreliable between its samples, with a warning: raise it
 `"AdaptiveMaxSamples"`, run on more nodes, or narrow the band. Near a resonance of the environment
 with the interface held, the condensation's errors (the compression's most) grow, so that its
 samples there can miss `"AdaptiveTol"` however many are taken: three samples within a thousandth of
-the band of each other, all above it, mark such a region, which the sampling then leaves. The
+the band of the latest, all above it, mark such a region, which the sampling then leaves. The
 regions are reported, offline and online, as where the results are only as accurate as their
 samples; condensing the environment exactly (`"CompressionTol"` 0) makes them more so. The model's
 passivity is then checked between the samples (the imaginary part of the condensed environment
