@@ -1635,10 +1635,10 @@ public:
   // smooth remainder (see DrivenSubstructuredSweep and EnvironmentModes).
   bool environment_modes = false;
 
-  // With environment_modes, whether the run finds the environment's modes, saves them in
-  // its model (with save_model), and stops: the factors kept for their eigensolve take
-  // more memory than the sampling, which a run on fewer processes then does with the
-  // modes read from environment_modes_file, a model saved so.
+  // With environment_modes, whether the run only finds the environment's modes and saves
+  // them in its model (with save_model), for a run on fewer processes to read from
+  // environment_modes_file: the factors kept for their eigensolve take more memory than the
+  // sampling.
   bool environment_modes_only = false;
   std::string environment_modes_file = "";
 

@@ -17,21 +17,17 @@ struct SubstructureInterface;
 
 //
 // The modes of the environment of a driven substructuring held on its interface Γ: the
-// eigenpairs (λ, φ), λ = iω, of the quadratic pencil K + λC + λ²M of the problem with
-// every true DOF but those of the environment's interior essential, whose eigenvalues are
-// the poles of the environment's condensation S_E(ω) onto Γ and of the condensations of
-// its sources. With the couplings u(ω) = A_ΓE(ω) φ of a mode to Γ and its normalization
-// n = φᵀ (2λM + C) φ (the pencil being complex symmetric), its term of S_E(ω) is
-// -u(ω) u(ω)ᵀ / ((iω - λ) n).
+// eigenpairs (λ, φ), λ = iω, of the quadratic pencil K + λC + λ²M with every true DOF but
+// the environment's interior essential, whose eigenvalues are the poles of the condensation
+// S_E(ω) onto Γ and of the condensed sources. With a mode's couplings u(ω) = A_ΓE(ω) φ to Γ
+// and its normalization n = φᵀ (2λM + C) φ (the pencil being complex symmetric), its term
+// of S_E(ω) is -u(ω) u(ω)ᵀ / ((iω - λ) n).
 //
-// The modes are found above a frequency ω by SLEPc's quadratic eigensolver, with
-// shift-and-invert at iω by the environment's factorization there: the solves of FGMRES
-// with its solve on the interior as its inverse, the essential DOFs passed through,
-// converge to a hundredth of the eigensolver's tolerance in one iteration (a few with
-// compressed factors). The eigenvectors of a repeated eigenvalue (within kClusterTol, as by
-// a symmetry), any basis of its eigenspace, are made orthogonal in the bilinear form
-// φᵀ (2λM + C) ψ, so that the terms of the modes add up to that of the eigenvalue, which
-// their sum is then.
+// SLEPc's quadratic eigensolver finds the modes above a frequency ω by shift-and-invert at
+// iω through the environment's factorization there, applied by FGMRES with the essential
+// DOFs passed through. The eigenvectors of a repeated eigenvalue (within kClusterTol, as by
+// a symmetry) are made orthogonal in φᵀ (2λM + C) ψ, so that the modes' terms add up to the
+// eigenvalue's.
 //
 class EnvironmentModes
 {

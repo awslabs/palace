@@ -47,16 +47,15 @@ constexpr double kSamplingMemoryFraction = 0.9;
 
 // The modes of the environment held apart from its rational model ("EnvironmentModes"):
 // those in the band and a tenth of its width on either side, of quality factor 5 or more,
-// found by shifts from the lowest frequency of that window upward, each of kModesPerShift
-// modes within kModeRestarts restarts of the eigensolver, at most kModeShifts of them. The
-// modes nearest a shift converge first, so that a shift stopped by its restarts, where the
-// modes are sparse or far, gives those from it upward, and the next continues from them.
+// found by at most kModeShifts shifts from the window's bottom upward, each of
+// kModesPerShift modes within kModeRestarts restarts. The modes nearest a shift converge
+// first, so that a shift stopped by its restarts gives those from it upward, and the next
+// continues from them.
 constexpr double kModeMargin = 0.1, kModeMinQ = 5.0;
 constexpr int kModesPerShift = 40, kModeRestarts = 20, kModeShifts = 8;
 // The bottom of the region a shift searches, relative to the mode under it, and the least
-// quality factor of the modes the region holds: those of the eigenmode solver, so that the
-// strongly damped modes near a shift (as of lumped ports) converge with the others and are
-// set aside, instead of holding back the others from outside the region.
+// quality factor of the modes the region holds, the eigenmode solver's: the strongly damped
+// modes near a shift (as of lumped ports) converge with the others and are set aside.
 constexpr double kModeBottomGap = 1.0e-6, kModeRegionMinQ = 0.54;
 // The tolerance of the modes' eigensolve, relative to "AdaptiveTol": near a mode of quality
 // factor Q the condensed environment exceeds its smooth part by up to about 2Q, and the
@@ -173,10 +172,10 @@ private:
   // computed when taken, so that they are not all held.
   EnvironmentModes::VectorFunction Vectors(double omega);
   // Adaptive: the environment's modes held on Γ in the band and its margin, which the
-  // records then exclude (see DrivenSubstructureModel::ModalPart), by shifts from below the
-  // band, each condensing the environment with its factors kept by a substructure of its
-  // own (twice the memory of a condensation), released before the sampling; and the
-  // condensations at the shifts, samples of the remainder once all the modes are known.
+  // records then exclude (see DrivenSubstructureModel::ModalPart), found by shifts from
+  // below the band, each condensing the environment with its factors kept (twice the memory
+  // of a condensation) and released before the sampling; and the condensations at the
+  // shifts, samples of the remainder.
   void FindModes(std::vector<std::pair<double, Record>> &shifts);
   // The window of the modes: the band and a margin on either side (nondimensional ω).
   std::pair<double, double> ModesWindow() const;
@@ -579,10 +578,9 @@ void DrivenSubstructuredSweep::FindModes(std::vector<std::pair<double, Record>> 
     EnvironmentModes::Statistics stats;
     const auto found = at.Modes(shift, opts, Vectors(shift), ne + np, &stats);
     // The modes nearest a shift converge first: one that found all the modes asked for may
-    // have cut the eigenvalue of the highest (a repeated one), which the next finds whole;
-    // one that found fewer (stopped by its restarts) found all those from it to the
-    // highest, and the next continues from them. The next starts between the highest and
-    // the next lower mode, or a step above a single one.
+    // have cut a repeated eigenvalue at the top, which the next finds whole; one stopped by
+    // its restarts found all those from it to the highest. The next shift goes between the
+    // highest and the next lower mode, or a step above a single one.
     std::vector<double> f;
     for (const auto &mode : found)
     {

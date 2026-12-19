@@ -188,11 +188,10 @@ struct DrivenSubstructureModel
 
   // The modes of the environment held on Γ that the records exclude (see EnvironmentModes),
   // which makes them remainders: S_E(ω) = R_S(ω) - Σ_m u_m(ω) u_m(ω)ᵀ / ((iω - λ_m) n_m),
-  // and likewise g, h and c, with the pairings of the modes with the parts b¹ of the
-  // sources of the excitations (b(ω) = iω b¹, of lumped ports) and with the port
-  // functionals. On every process: the couplings u = uK + iω uC - ω² uM on all of Γ, in
-  // interface order (see EnvironmentModes::Mode), and src (modes x excitations) and port
-  // (modes x ports), row-major.
+  // and likewise g, h and c, with the modes' pairings with the sources' parts b¹ (b(ω) = iω
+  // b¹, of lumped ports) and with the port functionals. On every process: the couplings u =
+  // uK + iω uC - ω² uM on all of Γ in interface order, and src (modes x excitations) and
+  // port (modes x ports), row-major.
   struct ModalPart
   {
     std::vector<std::complex<double>> lambda, norm, src, port;
@@ -245,10 +244,9 @@ struct DrivenSubstructureModel
   void WriteModes(const std::string &path) const;
   void AppendRecord(const std::string &path, const Record &r, MPI_Comm comm) const;
   void ReadHeader(const std::string &path, MPI_Comm comm);
-  // The modal part of a model and its window, with the fingerprints of its environment,
-  // excitations and ports and its interface records, of a model saved by a run with
+  // The modal part and window of a model saved by a run with
   // config["Solver"]["Substructuring"]["EnvironmentModesOnly"], which has no records of
-  // frequencies (see DrivenSubstructuredSweep). Collective.
+  // frequencies, with its fingerprints and interface records. Collective.
   void ReadModes(const std::string &path, MPI_Comm comm);
   // Number of complete records of frequencies in the file.
   int NumRecords(const std::string &path) const;

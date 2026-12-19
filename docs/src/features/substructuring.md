@@ -352,26 +352,23 @@ between its samples.
 With `"EnvironmentModes": true` (of `"Substructuring"`), an offline adaptive sweep holds the
 environment's resonances with the interface held apart from its rational model, which then fits only
 the smooth remainder, from fewer samples and more accurately between them. They are the modes of the
-environment's interior, the interface, the region and the Dirichlet boundaries held, in the band and
-a tenth of its width on either side, of quality factor 5 or more: an eigenvalue solve finds them, to
-a ten-thousandth of `"AdaptiveTol"`, above the lowest frequency of that window, by shift-and-invert
-with the factors of a condensation of the environment there, kept for it (about twice the memory of
-a condensation) by a substructure of its own and released before the sampling, and another shift
-continues from the highest found while the window is not covered. Each mode's term of the condensed
-environment is ``-\bm{u}(\omega)\bm{u}(\omega)^T / ((i\omega - \lambda)\, n)``, with ``\bm{u}`` its
-coupling to the interface and ``n`` its normalization, and likewise of the condensed sources and
-port values; the condensations at the shifts are samples of the remainder below the band, which the
-sampling then keeps to. A saved model holds the modes, which an online sweep adds back. The modes
-are those of environments with lumped ports, without wave ports or second-order absorbing
-boundaries, which would make them depend on the frequency: with those, the sampling is as without
-it, with a warning. It needs *Palace* built with SLEPc.
+environment's interior, with the interface, the region and the Dirichlet boundaries held, in the
+band and a tenth of its width on either side, of quality factor 5 or more, found by an eigenvalue
+solve to a ten-thousandth of `"AdaptiveTol"`, by shift-and-invert with the factors of a condensation
+of the environment below the band, kept for it (about twice the memory of a condensation). Each
+mode's term of the condensed environment is
+``-\bm{u}(\omega)\bm{u}(\omega)^T / ((i\omega - \lambda)\, n)``, with ``\bm{u}`` its coupling to the
+interface and ``n`` its normalization, and likewise of the condensed sources and port values. A
+saved model holds the modes, which an online sweep adds back. The modes are those of environments
+with lumped ports, without wave ports or second-order absorbing boundaries, which would make them
+depend on the frequency: with those, the sampling is as without it, with a warning. It needs
+*Palace* built with SLEPc.
 
-The samples are then to be exact (`"CompressionTol"` 0): an error of a compressed condensation moves
-each sharp pole of the condensed environment by about as much, so that near a sharp mode a
-compressed sample is off by about the tolerance over the distance to it, which the mode held apart
-cannot cancel, and the sampling returns there without converging (*Palace* warns). The factors kept
-for the eigenvalue solve take more memory than the sampling: with `"EnvironmentModesOnly": true`
-(and `"SaveModel"`), a run finds the modes, saves them in its model and stops, and a run on fewer
+The samples are then to be exact (`"CompressionTol"` 0): near a sharp mode, a compressed sample is
+off by about the tolerance over the distance to the mode, which the mode held apart cannot cancel,
+and the sampling returns there without converging (*Palace* warns). The factors kept for the
+eigenvalue solve take more memory than the sampling: with `"EnvironmentModesOnly": true` (and
+`"SaveModel"`), a run finds the modes, saves them in its model and stops, and a run on fewer
 processes then samples with the modes read from that model by `"EnvironmentModesFile"`, of the same
 mesh, environment, excitations and band.
 

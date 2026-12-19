@@ -3783,12 +3783,12 @@
         },
         "EnvironmentModes": {
           "type": "boolean",
-          "description": "Whether an offline adaptive sweep (a nonzero [`/Solver/Driven/AdaptiveTol`](@ref config-solver-driven-adaptivetol)) holds the environment's resonances with the interface held, in the band and a tenth of its width on either side, of quality factor 5 or more, apart from its rational model: it finds them by an eigenvalue solve with the factors of a condensation of the environment below the band, kept for it (about twice the memory of a condensation), and the rational model then fits only the smooth remainder, from fewer samples and more accurately between them. For environments with lumped ports, and without wave ports or second-order absorbing boundaries.",
+          "description": "Whether an offline adaptive sweep (a nonzero [`/Solver/Driven/AdaptiveTol`](@ref config-solver-driven-adaptivetol)) holds the environment's resonances with the interface held (in the band and a tenth of its width on either side, of quality factor 5 or more) apart from its rational model, which then fits only the smooth remainder, from fewer samples and more accurately between them. It finds them by an eigenvalue solve with the factors of a condensation kept, about twice the memory of a condensation. For environments with lumped ports, without wave ports or second-order absorbing boundaries.",
           "default": false
         },
         "EnvironmentModesOnly": {
           "type": "boolean",
-          "description": "With \"EnvironmentModes\" and \"SaveModel\", whether the run finds the environment's modes, saves them in its model, and stops: the factors kept for their eigensolve take more memory than the sampling, which a run on fewer processes then does with the modes read by \"EnvironmentModesFile\".",
+          "description": "With \"EnvironmentModes\" and \"SaveModel\", whether the run only finds the environment's modes and saves them, for a run on fewer processes to read with \"EnvironmentModesFile\": their eigensolve takes more memory than the sampling.",
           "default": false
         },
         "EnvironmentModesFile": {

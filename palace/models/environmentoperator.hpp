@@ -193,9 +193,8 @@ private:
     std::vector<std::complex<double>> c;
   };
 
-  // The couplings uK, uC and uM of the modes of the modal part on the current interface,
-  // all
-  // of Γ on every process.
+  // The couplings uK, uC and uM of the modal part's modes on the current interface, all of
+  // Γ on every process.
   std::vector<std::array<std::vector<std::complex<double>>, 3>> modal_u;
   // The couplings p and q of the product of a modal term t < 6 (see NumRecords).
   static std::array<int, 2> ModalPair(int t);
