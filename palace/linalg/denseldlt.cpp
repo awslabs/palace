@@ -1367,32 +1367,11 @@ void DenseLdltFactorization<T>::Solve(std::vector<T> &b, int nb) const
   {
     return;
   }
-  MPI_Comm comm = grid.GetComm();
-  const bool root = Mpi::Root(comm);
   // The right-hand sides go to the first column of the grid, which holds the rows of B
   // (one block column), and the solutions back to rank 0.
-  const auto type = mpi::DataType<T>();
-  const std::size_t size = static_cast<std::size_t>(n) * nb;
-  std::vector<T> all(size);
-  if (root)
-  {
-    std::copy(b.begin(), b.begin() + static_cast<std::ptrdiff_t>(size), all.begin());
-  }
-  MPI_Bcast(all.data(), static_cast<int>(size), type, 0, comm);
   const bool first_col = grid.InGrid() && grid.MyCol() == 0;
   const int mloc = grid.LocalRows(), lld = grid.LeadingDim();
-  std::vector<T> B(first_col ? static_cast<std::size_t>(lld) * nb : 1);
-  if (first_col)
-  {
-    for (int k = 0; k < nb; k++)
-    {
-      for (int il = 0; il < mloc; il++)
-      {
-        B[il + static_cast<std::size_t>(lld) * k] =
-            all[grid.GlobalRow(il) + static_cast<std::size_t>(n) * k];
-      }
-    }
-  }
+  std::vector<T> B = grid.ScatterToFirstColumn(b, nb);
   // The interchanges, within a block, and D's blocks, of rows of a block: on its process
   // row. P^T B in their order, and P X in reverse.
   auto interchange = [&](int il)
@@ -1479,24 +1458,7 @@ void DenseLdltFactorization<T>::Solve(std::vector<T> &b, int nb) const
       interchange(il);
     }
   }
-  std::fill(all.begin(), all.end(), T(0.0));
-  if (first_col)
-  {
-    for (int k = 0; k < nb; k++)
-    {
-      for (int il = 0; il < mloc; il++)
-      {
-        all[grid.GlobalRow(il) + static_cast<std::size_t>(n) * k] =
-            B[il + static_cast<std::size_t>(lld) * k];
-      }
-    }
-  }
-  MPI_Reduce(root ? MPI_IN_PLACE : all.data(), all.data(), static_cast<int>(size), type,
-             MPI_SUM, 0, comm);
-  if (root)
-  {
-    std::copy(all.begin(), all.end(), b.begin());
-  }
+  grid.GatherFromFirstColumn(B, nb, b);
 }
 
 namespace
