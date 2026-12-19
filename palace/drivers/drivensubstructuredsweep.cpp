@@ -227,7 +227,6 @@ DrivenSubstructuredSweep::DrivenSubstructuredSweep(const IoData &iodata,
   // with second-order absorbing boundaries there.
   if (adaptive && sub.environment_modes)
   {
-#if defined(PALACE_WITH_SLEPC)
     modes = std::ranges::none_of(env_ports, [](int p) { return p < 0; }) &&
             EnvironmentModes::Quadratic(space_op, ds->GetInterface(), omega_sample[0]);
     if (!modes)
@@ -237,9 +236,14 @@ DrivenSubstructuredSweep::DrivenSubstructuredSweep(const IoData &iodata,
                    "environment: \"Solver.Substructuring.EnvironmentModes\" is not "
                    "used!\n");
     }
-#else
-    Mpi::Warning("The environment's modes need Palace built with SLEPc: "
-                 "\"Solver.Substructuring.EnvironmentModes\" is not used!\n");
+#if !defined(PALACE_WITH_SLEPC)
+    // Saved modes are read without SLEPc, which only their search needs.
+    else if (sub.environment_modes_file.empty())
+    {
+      modes = false;
+      Mpi::Warning("The environment's modes need Palace built with SLEPc: "
+                   "\"Solver.Substructuring.EnvironmentModes\" is not used!\n");
+    }
 #endif
   }
   // A compression's error moves each sharp pole of S_E by about as much: near a mode, a
@@ -706,6 +710,9 @@ void DrivenSubstructuredSweep::SampleEnvironment()
   // SubstructuringData::environment_modes_only).
   if (sub.environment_modes_only)
   {
+    MFEM_VERIFY(modes, "\"Solver.Substructuring.EnvironmentModesOnly\" saves the "
+                       "environment's modes, which this run does not find (see the warning "
+                       "above)!");
     Mpi::Print(" The environment's modes are saved in \"{}\", for an offline adaptive "
                "sweep with \"Solver.Substructuring.EnvironmentModesFile\"\n",
                model_path);
