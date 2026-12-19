@@ -3436,12 +3436,13 @@ std::optional<double> PostOperator<solver_t>::MeasureAndPrintAll(
   std::set<int> filled_voltage_postpro;
 
   // The current I = ∮ H · t dl needs Ht = μ⁻¹ Bt, not Bt (they differ when μ_r ≠ 1). Build
-  // Ht on the ND space only if some impedance entry has a current path. Averaging the
-  // projection gives a single tangential value on edges where μ is discontinuous; for
-  // the exact solution these traces agree since tangential H is continuous there.
+  // Ht on the ND space only if some impedance entry has a current (a current path or
+  // current attributes). The projection takes, for each edge, the mean of the one-sided
+  // tangential values of the elements sharing it, on every edge and not only where μ
+  // jumps: this is independent of the element order and the partitioning, and also
+  // changes Z_VI slightly where μ_r = 1.
   std::unique_ptr<GridFunction> Ht_inplane;
-  if (std::any_of(impedance_postpro.begin(), impedance_postpro.end(),
-                  [](const auto &kv) { return kv.second.has_current; }))
+  if (HasCurrent())
   {
     const auto &mat_op = fem_op->GetMaterialOp();
     Ht_inplane = std::make_unique<GridFunction>(fem_op->GetNDSpace(), true);
@@ -3453,8 +3454,6 @@ std::optional<double> PostOperator<solver_t>::MeasureAndPrintAll(
                                               mfem::GridFunction::ARITHMETIC);
     Ht_inplane->Imag().ProjectDiscCoefficient(ht_imag_coeff,
                                               mfem::GridFunction::ARITHMETIC);
-    Ht_inplane->Real().ExchangeFaceNbrData();
-    Ht_inplane->Imag().ExchangeFaceNbrData();
   }
 
   // Compute impedance for each configured entry. P is the Poynting power of the
