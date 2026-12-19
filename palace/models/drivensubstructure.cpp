@@ -2011,7 +2011,9 @@ void DrivenSubstructureModel::WriteModes(const std::string &path) const
     x.insert(x.end(), modal.port.begin() + m * np, modal.port.begin() + (m + 1) * np);
   }
   AppendArray(path, kModesTag, x);
-  AppendArray(path, kModesWindowTag, std::vector<double>{modal.lo, modal.hi});
+  AppendArray(path, kModesWindowTag,
+              std::vector<double>{modal.lo, modal.hi, modal.band_lo, modal.band_hi,
+                                  modal.reach, modal.tol});
 }
 
 namespace
@@ -2063,13 +2065,26 @@ void DrivenSubstructureModel::ReadShared(const ModelFile &file, const std::strin
   sig_w = iface.width;
   signatures = std::move(iface.signatures);
   length_scale = iface.length;
-  // The modal part of a model of the modal version, which its records exclude.
+  // The modal part of a model of the modal version, which its records exclude, and the
+  // window of the search of a run with "EnvironmentModes", even one that found no mode.
   modal = {};
   if (head[0] == kModalVersion)
   {
     std::vector<std::complex<double>> x;
     read(kModesTag, x);
     incomplete(SetModalPart(x));
+  }
+  if (file.Find(kModesWindowTag))
+  {
+    std::vector<double> w;
+    read(kModesWindowTag, w);
+    incomplete(w.size() == 6);
+    modal.lo = w[0];
+    modal.hi = w[1];
+    modal.band_lo = w[2];
+    modal.band_hi = w[3];
+    modal.reach = w[4];
+    modal.tol = w[5];
   }
 }
 
@@ -2170,11 +2185,7 @@ void DrivenSubstructureModel::ReadModes(const std::string &path, MPI_Comm comm)
                                       "\"EnvironmentModesOnly\"]!");
              });
   // A model whose search found no mode has no modal part, but its window.
-  std::vector<double> window;
-  ReadTag(file, path, comm, kModesWindowTag, window, incomplete);
-  incomplete(window.size() == 2);
-  modal.lo = window[0];
-  modal.hi = window[1];
+  incomplete(file.Find(kModesWindowTag) != nullptr);
 }
 
 int DrivenSubstructureModel::NumRecords(const std::string &path) const

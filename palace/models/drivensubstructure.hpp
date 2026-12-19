@@ -196,8 +196,9 @@ struct DrivenSubstructureModel
   {
     std::vector<std::complex<double>> lambda, norm, src, port;
     std::vector<std::vector<std::complex<double>>> uK, uC, uM;
-    // The window of the modes' search (nondimensional ω): those in it held apart.
-    double lo = 0.0, hi = 0.0;
+    // The window of the modes' search (nondimensional ω), those in it held apart; the band
+    // of its sweep, how far up the search reached, and its tolerance (0 without a search).
+    double lo = 0.0, hi = 0.0, band_lo = 0.0, band_hi = 0.0, reach = 0.0, tol = 0.0;
 
     std::size_t Size() const { return lambda.size(); }
     // Mode m's coupling u_m(ω) on Γ.

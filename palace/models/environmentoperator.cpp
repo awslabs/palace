@@ -187,13 +187,17 @@ EnvironmentOperator::EnvironmentOperator(const IoData &iodata, SpaceOperator &sp
   const auto &omega_sample = iodata.solver.driven.sample_f;
   if (!model.weights.empty())
   {
+    // The band the sampling checked, which the samples at the shifts of the environment's
+    // modes extend beyond.
     const auto [lo, hi] = std::ranges::minmax(model.omega);
+    const double band_lo = (model.modal.band_hi > 0.0) ? model.modal.band_lo : lo,
+                 band_hi = (model.modal.band_hi > 0.0) ? model.modal.band_hi : hi;
     for (double omega : omega_sample)
     {
-      MFEM_VERIFY(omega >= lo * (1.0 - 1.0e-10) && omega <= hi * (1.0 + 1.0e-10),
+      MFEM_VERIFY(omega >= band_lo * (1.0 - 1.0e-10) && omega <= band_hi * (1.0 + 1.0e-10),
                   fmt::format("Frequency {:.6g} GHz is outside the band of the saved "
                               "substructuring model ({:.6g} to {:.6g} GHz)!",
-                              omega * unit_GHz, lo * unit_GHz, hi * unit_GHz));
+                              omega * unit_GHz, band_lo * unit_GHz, band_hi * unit_GHz));
     }
     for (std::size_t j = 0; j < model.omega.size(); j++)
     {

@@ -7237,6 +7237,17 @@ TEST_CASE_METHOD(palace::test::SharedTempDir,
   auto model = SampleEnvironmentModel(iodata, space_op);
   auto exact = ExactEnvironmentModel(exact_io, space_op);
   REQUIRE(model->NumRecords() > EnvironmentOperator::kModalTerms);
+  // The saved model holds the two modes of the band, at least, apart, with the band of the
+  // sweep and a search that reached the top of its window.
+  {
+    DrivenSubstructureModel saved;
+    saved.ReadHeader((temp_dir / "modal" / "environment.model").string(), comm);
+    CHECK(saved.modal.Size() >= 2);
+    CHECK(saved.modal.band_lo == Catch::Approx(iodata.solver.driven.sample_f.front()));
+    CHECK(saved.modal.band_hi == Catch::Approx(iodata.solver.driven.sample_f.back()));
+    CHECK(saved.modal.reach >= saved.modal.hi * (1.0 - 1.0e-10));
+    CHECK(saved.modal.tol > 0.0);
+  }
   ComplexVector x(nt), E(nt);
   linalg::SetRandom(comm, x, 5);
   linalg::SetRandom(comm, E, 9);

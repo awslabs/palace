@@ -476,6 +476,15 @@ void DrivenSubstructuredSweep::LoadModes(const std::string &path)
   const auto [lo, hi] = ModesWindow();
   DrivenSubstructureModel saved;
   saved.ReadModes(path, comm);
+  // The fingerprints are of the first frequency of the band, which is then the same.
+  constexpr double tol = 1.0e-10;
+  const double w0 = omega_sample.front();
+  MFEM_VERIFY(std::abs(saved.modal.band_lo - w0) <= tol * w0,
+              fmt::format("The saved environment's modes \"{}\" are of a sweep from {:.6e} "
+                          "GHz, this one is from {:.6e} GHz: save them again for its band, "
+                          "with config[\"Solver\"][\"Substructuring\"]["
+                          "\"EnvironmentModesOnly\"]!",
+                          path, saved.modal.band_lo * unit_GHz, w0 * unit_GHz));
   auto differs = [&](const char *what)
   {
     return fmt::format("The {} differ from those of the saved environment's modes \"{}\": "
@@ -495,7 +504,6 @@ void DrivenSubstructuredSweep::LoadModes(const std::string &path)
         model.exc_fp.data() + k, saved.exc_fp.data() + k, SourceTol(model.excitations[e]));
   }
   MFEM_VERIFY(same, differs("environment's sources"));
-  constexpr double tol = 1.0e-10;
   MFEM_VERIFY(
       saved.modal.lo <= lo * (1.0 + tol) && saved.modal.hi >= hi * (1.0 - tol),
       fmt::format("The saved environment's modes \"{}\" are of {:.6e}–{:.6e} GHz, "
@@ -531,8 +539,27 @@ void DrivenSubstructuredSweep::LoadModes(const std::string &path)
   }
   model.modal.lo = lo;
   model.modal.hi = hi;
+  model.modal.band_lo = w0;
+  model.modal.band_hi = omega_sample.back();
+  model.modal.reach = std::min(saved.modal.reach, hi);
+  model.modal.tol = saved.modal.tol;
   Mpi::Print(" {:d} modes held apart from the rational model, read from \"{}\"\n",
              model.modal.Size(), path);
+  if (model.modal.reach < hi * (1.0 - tol))
+  {
+    Mpi::Warning("The environment's modes held apart from its rational model, as saved, "
+                 "stop at {:.6e} GHz, below {:.6e} GHz: the rational model holds those "
+                 "above!\n",
+                 model.modal.reach * unit_GHz, hi * unit_GHz);
+  }
+  const double mode_tol = kModeTolFactor * iodata.solver.driven.adaptive_tol;
+  if (saved.modal.tol > mode_tol * (1.0 + tol))
+  {
+    Mpi::Warning("The saved environment's modes were found to {:.1e}, short of this "
+                 "sweep's {:.1e} (a ten-thousandth of \"AdaptiveTol\"): the sampling may "
+                 "take more samples near them!\n",
+                 saved.modal.tol, mode_tol);
+  }
   std::vector<double> f;
   for (const auto &lambda : model.modal.lambda)
   {
@@ -620,6 +647,10 @@ void DrivenSubstructuredSweep::FindModes(std::vector<std::pair<double, Record>> 
     bottom = ((second > shift) ? second : top) * (1.0 - kModeBottomGap);
     shift = std::max(next, shift + 1.0e-3 * (hi - lo));
   }
+  model.modal.band_lo = omega_sample.front();
+  model.modal.band_hi = omega_sample.back();
+  model.modal.reach = covered ? hi : done;
+  model.modal.tol = opts.tol;
   if (!covered)
   {
     Mpi::Warning(
