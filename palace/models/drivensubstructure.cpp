@@ -397,6 +397,7 @@ void DrivenSubstructure::Setup(Side &side, double omega, int ny,
   std::vector<std::vector<int>> nonzeros(ny);
   ComplexVector y;
   std::vector<HYPRE_BigInt> rows;  // the system rows off Γ of the complex terms (see below)
+  long long imag_terms = 0;        // and the entries of all of them, on Γ too
   for (int k = 0; k < ny; k++)
   {
     vector(k, y);
@@ -407,9 +408,13 @@ void DrivenSubstructure::Setup(Side &side, double omega, int ny,
       {
         nonzeros[k].push_back(i);
         big[k] = std::max(big[k], std::abs(std::complex<double>(yr[i], yi[i])));
-        if (yi[i] != 0.0 && iface.index[i] < 0)
+        if (yi[i] != 0.0)
         {
-          rows.push_back(sys.Index(i));
+          imag_terms++;
+          if (iface.index[i] < 0)
+          {
+            rows.push_back(sys.Index(i));
+          }
         }
         for (int p = 0; p < nwp; p++)
         {
@@ -494,11 +499,15 @@ void DrivenSubstructure::Setup(Side &side, double omega, int ny,
   }
   std::ranges::sort(rows);
   rows.erase(std::unique(rows.begin(), rows.end()), rows.end());
-  // Gathered if few on all the processes (a row of them being on few processes).
+  // Gathered if few on all the processes (a row of them being on few processes). Complex
+  // terms on Γ alone (an impedance on Γ, say) have no unknowns off Γ to eliminate them by,
+  // and a real condensation would leave them out: such a system is complex.
   const long long most = std::max<long long>(iface.size, kComplexTermUnknowns);
-  long long count = static_cast<long long>(rows.size());
-  Mpi::GlobalSum(1, &count, comm);
-  side.real = !extra[1] && terms.empty() && count <= 8 * most;
+  long long counts[2] = {static_cast<long long>(rows.size()),
+                         imag_terms + static_cast<long long>(imag_q.size())};
+  Mpi::GlobalSum(2, counts, comm);
+  side.real = !extra[1] && terms.empty() && counts[0] <= 8 * most &&
+              (counts[0] > 0 || counts[1] == 0);
   if (side.real)
   {
     const int nranks = Mpi::Size(comm), m = static_cast<int>(rows.size());
