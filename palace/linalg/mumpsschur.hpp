@@ -84,6 +84,8 @@ public:
 
   // The floating-point operations of the last factorization (MUMPS's RINFOG(3)).
   double Flops() const { return id.rinfog[2]; }
+  // The memory the last factorization used on all the processes (INFOG(22), bytes).
+  double MemoryUsed() const { return 1.0e6 * id.infog[21]; }
 
   void SolveInternal(const std::vector<const VecType *> &X,
                      const std::vector<VecType *> &Y) override;

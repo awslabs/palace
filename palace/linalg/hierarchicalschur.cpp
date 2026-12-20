@@ -943,12 +943,17 @@ HierarchicalSchurSolverT<T>::HierarchicalSchurSolverT(
   // The processes of the leaves from the next factorization on, for the time and memory of
   // their first.
   const int nl = static_cast<int>(leaf_node.size());
-  std::vector<double> seconds(nl, 0.0), memory(nl, 0.0);
+  std::vector<double> seconds(nl, 0.0), memory(nl, 0.0), used(nl, 0.0);
   seconds[work_leaf] = leaf_own_seconds;
   memory[work_leaf] = static_cast<double>(peak1 - peak0);
+  used[work_leaf] = leaf ? leaf->MemoryUsed() : 0.0;
   MPI_Allreduce(MPI_IN_PLACE, seconds.data(), nl, MPI_DOUBLE, MPI_MAX, comm);
   MPI_Allreduce(MPI_IN_PLACE, memory.data(), nl, MPI_DOUBLE, MPI_SUM, comm);
-  const auto balanced = BalancedLeafProcesses(seconds, leaf_np, memory, nranks);
+  MPI_Allreduce(MPI_IN_PLACE, used.data(), nl, MPI_DOUBLE, MPI_MAX, comm);
+  // Not where a node would then pass its share of the memory (see RebalancedLeafProcesses).
+  const auto [balanced, node_share] =
+      RebalancedLeafProcesses(seconds, leaf_np, memory, used, peak1 - peak0,
+                              memory_reporting::kNodeMemoryFraction, nranks, comm);
   if (!balanced.empty())
   {
     double slowest = 0.0, expected = 0.0;
@@ -962,9 +967,20 @@ HierarchicalSchurSolverT<T>::HierarchicalSchurSolverT(
     Mpi::Print(comm,
                " Hierarchical condensation: the leaves rebalanced by their first "
                "factorization, on {:d} to {:d} processes each (from {:d} to {:d}), for the "
-               "slowest in about {:.1f} s (from {:.1f} s)\n",
-               *lo_new, *hi_new, *lo, *hi, expected, slowest);
+               "slowest in about {:.1f} s (from {:.1f} s){}\n",
+               *lo_new, *hi_new, *lo, *hi, expected, slowest,
+               (node_share > 0.0) ? fmt::format(", the fullest node then at about {:.0f}% "
+                                                "of its memory",
+                                                100.0 * node_share)
+                                  : std::string());
     RebalanceLeaves(balanced);
+  }
+  else if (node_share > 0.0)
+  {
+    Mpi::Print(comm,
+               " Hierarchical condensation: the leaves not rebalanced, which would take a "
+               "node to about {:.0f}% of its memory, past {:.0f}%\n",
+               100.0 * node_share, 100.0 * memory_reporting::kNodeMemoryFraction);
   }
 }
 
@@ -1426,6 +1442,59 @@ void HierarchicalSchurSolverT<T>::RebalanceLeaves(const std::vector<int> &proces
           std::accumulate(processes.begin(), processes.end(), 0) == Mpi::Size(comm),
       "HierarchicalSchurSolver: not a share of the processes for each leaf!");
   pending = (processes != leaf_np) ? processes : std::vector<int>{};
+}
+
+template <typename T>
+double HierarchicalSchurSolverT<T>::RebalancedShare(const std::vector<int> &processes,
+                                                    const std::vector<double> &memory,
+                                                    int rank)
+{
+  std::size_t m = 0;
+  for (int r0 = 0; m + 1 < processes.size() && rank >= r0 + processes[m];
+       r0 += processes[m++])
+  {
+  }
+  return memory[m] / std::max(processes[m], 1);
+}
+
+template <typename T>
+double HierarchicalSchurSolverT<T>::RebalancedNodeShare(const std::vector<int> &processes,
+                                                        const std::vector<double> &memory,
+                                                        long own, MPI_Comm comm)
+{
+  const long extra =
+      static_cast<long>(RebalancedShare(processes, memory, Mpi::Rank(comm))) - own;
+  const auto use = memory_reporting::ComputeNodeMemoryStats(
+      "", memory_reporting::GetPeakMemory() + extra, comm);
+  long limit = memory_reporting::GetNodeMemoryLimit();
+  Mpi::GlobalMin(1, &limit, comm);
+  return (limit > 0) ? static_cast<double>(use.max) / static_cast<double>(limit) : 0.0;
+}
+
+template <typename T>
+std::pair<std::vector<int>, double> HierarchicalSchurSolverT<T>::RebalancedLeafProcesses(
+    const std::vector<double> &seconds, const std::vector<int> &processes,
+    const std::vector<double> &memory, const std::vector<double> &used, long own,
+    double fraction, int nranks, MPI_Comm comm)
+{
+  auto balanced = BalancedLeafProcesses(seconds, processes, memory, nranks);
+  if (balanced.empty())
+  {
+    return {balanced, 0.0};
+  }
+  // A leaf's memory: its processes' growth of peak memory, which an earlier peak can hide,
+  // or MUMPS's count of its factorization's, the larger.
+  std::vector<double> leaf_memory(memory.size());
+  for (std::size_t k = 0; k < memory.size(); k++)
+  {
+    leaf_memory[k] = std::max(memory[k], used[k]);
+  }
+  const double share = RebalancedNodeShare(balanced, leaf_memory, own, comm);
+  if (share > fraction)
+  {
+    balanced.clear();
+  }
+  return {balanced, share};
 }
 
 template <typename T>

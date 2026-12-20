@@ -101,6 +101,28 @@ public:
                                                 const std::vector<double> &memory,
                                                 int nranks);
 
+  // The memory of the new leaf of the process of rank, the leaves on the given processes
+  // (see RebalanceLeaves): its leaf's memory (bytes) over the leaf's processes.
+  static double RebalancedShare(const std::vector<int> &processes,
+                                const std::vector<double> &memory, int rank);
+
+  // The share of its memory that the fullest node would hold, the leaves on the given
+  // processes: each process at its peak, less the growth of its own leaf's (own, bytes),
+  // plus its new leaf's share (see RebalancedShare); 0 where the nodes' memory is not
+  // known. Collective.
+  static double RebalancedNodeShare(const std::vector<int> &processes,
+                                    const std::vector<double> &memory, long own,
+                                    MPI_Comm comm);
+
+  // The processes of each leaf from the next factorization on (see BalancedLeafProcesses),
+  // empty where the fullest node would then pass fraction of its memory, each leaf's memory
+  // the larger of its processes' growth of peak memory (memory) and MUMPS's count (used);
+  // with the fullest node's share (0 without a rebalance). Collective.
+  static std::pair<std::vector<int>, double> RebalancedLeafProcesses(
+      const std::vector<double> &seconds, const std::vector<int> &processes,
+      const std::vector<double> &memory, const std::vector<double> &used, long own,
+      double fraction, int nranks, MPI_Comm comm);
+
 private:
   // A row's node (its separator's or leaf's; the root's for a bordering unknown; kSchurNode
   // for a Schur variable) and its position in its leaf's interior (-1 if none).

@@ -47,6 +47,11 @@ long GetNodeMemoryLimit();
 // which is true when it is not known. Collective.
 bool NodeMemoryAllows(long extra, double fraction, MPI_Comm comm);
 
+// The share of each node's memory that a step planned from the memory of an earlier one
+// takes at most (the environment's next sample, its leaves rebalanced; see
+// NodeMemoryAllows).
+inline constexpr double kNodeMemoryFraction = 0.9;
+
 // Format a byte count as a human-readable string (e.g., "1.5G", "228.0M").
 std::string FormatBytes(double bytes);
 

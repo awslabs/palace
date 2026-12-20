@@ -70,6 +70,7 @@
 #include "utils/communication.hpp"
 #include "utils/geodata.hpp"
 #include "utils/iodata.hpp"
+#include "utils/memoryreporting.hpp"
 #include "utils/outputdir.hpp"
 #include "utils/timer.hpp"
 
@@ -9470,6 +9471,64 @@ TEST_CASE("HierarchicalSchurSolver balances its leaves by their work",
   CHECK(Solver::BalancedLeafProcesses({10.0, 5.0, 5.0, 2.0}, {4, 4, 4, 4},
                                       {1.0, 1.0, 1.0, 1.0},
                                       16) == std::vector<int>{6, 4, 3, 3});
+}
+
+TEST_CASE("HierarchicalSchurSolver rebalances its leaves within the nodes' memory",
+          "[substructure][Serial][Parallel]")
+{
+  using Solver = HierarchicalSchurSolver;
+  // A process's new leaf by the ranges of the leaves in order, and its share of the leaf's
+  // memory.
+  const std::vector<int> processes = {1, 3};
+  const std::vector<double> memory = {4.0e9, 9.0e9};
+  CHECK(Solver::RebalancedShare(processes, memory, 0) == 4.0e9);
+  for (int rank = 1; rank < 4; rank++)
+  {
+    CHECK(Solver::RebalancedShare(processes, memory, rank) == 3.0e9);
+  }
+
+  // The fullest node's share of its memory, with the processes all on one node and a leaf
+  // of all of them: their peaks, plus the leaf's memory, less their own leaves' growth.
+  MPI_Comm comm = Mpi::World();
+  const int np = Mpi::Size(comm);
+  MPI_Comm node;
+  MPI_Comm_split_type(comm, MPI_COMM_TYPE_SHARED, 0, MPI_INFO_NULL, &node);
+  int one_node = (Mpi::Size(node) == np);
+  MPI_Comm_free(&node);
+  Mpi::GlobalMin(1, &one_node, comm);
+  long limit = memory_reporting::GetNodeMemoryLimit();
+  Mpi::GlobalMin(1, &limit, comm);
+  if (!one_node || limit <= 0)
+  {
+    SKIP("The processes are on several nodes, or their memory is not known.");
+  }
+  const double base = Solver::RebalancedNodeShare({np}, {0.0}, 0, comm), gb = 1.0e9,
+               lim = static_cast<double>(limit);
+  CHECK(base > 0.0);
+  CHECK(Solver::RebalancedNodeShare({np}, {10.0 * gb}, 0, comm) ==
+        Catch::Approx(base + 10.0 * gb / lim).margin(1.0e-3));
+  CHECK(Solver::RebalancedNodeShare({np}, {10.0 * gb}, static_cast<long>(10.0 * gb / np),
+                                    comm) == Catch::Approx(base).margin(1.0e-3));
+
+  // The rebalance as BalancedLeafProcesses gives it while the fullest node holds within the
+  // fraction, and none past it (a leaf's memory the larger of the growth and MUMPS's
+  // count).
+  const std::vector<double> seconds = {10.0, 5.0, 5.0, 2.0},
+                            growth = {40.0, 20.0, 20.0, 8.0};
+  const std::vector<int> leaves = {4, 4, 4, 4};
+  const auto [fit, fit_share] = Solver::RebalancedLeafProcesses(
+      seconds, leaves, growth, std::vector<double>(4, 0.0), 0, base + 0.01, 16, comm);
+  CHECK(fit == std::vector<int>{7, 4, 4, 1});
+  CHECK(fit_share == Catch::Approx(base).margin(1.0e-3));
+  const auto [none, none_share] = Solver::RebalancedLeafProcesses(
+      seconds, leaves, growth, std::vector<double>(4, 7.0 * lim), 0, 0.9, 16, comm);
+  CHECK(none.empty());
+  CHECK(none_share > 0.9);
+  // No rebalance, and no share, where the leaves gain too little.
+  const auto [even, even_share] = Solver::RebalancedLeafProcesses(
+      {10.0, 10.0}, {8, 8}, {1.0, 1.0}, {0.0, 0.0}, 0, 0.9, 16, comm);
+  CHECK(even.empty());
+  CHECK(even_share == 0.0);
 }
 #endif
 
