@@ -9,9 +9,11 @@
 #include <functional>
 #include <iterator>
 #include <limits>
+#include <map>
 #include <numbers>
 #include <set>
 #include <string>
+#include <utility>
 #include <variant>
 #include <vector>
 #include <unistd.h>
@@ -24,6 +26,7 @@
 #include "embedded_schema.hpp"
 #include "fem/substructuremodel.hpp"
 #include "linalg/ksp.hpp"
+#include "test-helpers.hpp"
 #include "utils/conductivitymodel.hpp"
 #include "utils/configfile.hpp"
 #include "utils/constants.hpp"
@@ -193,6 +196,43 @@ std::vector<std::string> SchemaCoverageGaps(const std::string &pointer,
     }
   }
   return gaps;
+}
+
+// Add the "x-palace-index-pool" of the "Index" of the entries of each array of the given
+// object schema, "" without one, keyed by the path of the array below the object (such as
+// "LumpedPort" or "Postprocessing/SurfaceFlux").
+void CollectIndexPools(const json &root, const json &object, const std::string &prefix,
+                       std::map<std::string, std::string> &pools)
+{
+  auto Resolve = [&root](const json &node) -> const json &
+  {
+    const auto ref = node.value("$ref", "");
+    return ref.empty() ? node : root.at(json::json_pointer(ref.substr(1)));
+  };
+  for (const auto &[name, field] : Resolve(object).at("properties").items())
+  {
+    const json &resolved = Resolve(field);
+    if (resolved.contains("properties"))
+    {
+      CollectIndexPools(root, resolved, prefix + name + "/", pools);
+    }
+    else if (resolved.contains("items"))
+    {
+      // The variants of the entries ("oneOf") must have the same pool.
+      const json &items = Resolve(resolved.at("items"));
+      for (const auto &variant : items.value("oneOf", json::array({items})))
+      {
+        const json &entry = Resolve(variant);
+        if (entry.contains("properties") && entry.at("properties").contains("Index"))
+        {
+          const auto pool =
+              Resolve(entry.at("properties").at("Index")).value("x-palace-index-pool", "");
+          auto [it, inserted] = pools.try_emplace(prefix + name, pool);
+          CHECK(it->second == pool);
+        }
+      }
+    }
+  }
 }
 
 }  // namespace
@@ -503,10 +543,12 @@ TEST_CASE("Config Plane Wave", "[config][Serial]")
   json domains = {{"Materials", {{{"Attributes", {1, 2, 3}}}}},
                   {"PlaneWave",
                    {{{"Index", 2},
+                     {"Excitation", 1},
                      {"Attributes", {3, 1}},
                      {"Direction", "+Z"},
                      {"Polarization", {1.0, 0.0, 0.5}}},
                     {{"Index", 1},
+                     {"Excitation", 3},
                      {"Attributes", {2}},
                      {"Direction", {0.0, -1.0, 0.0}},
                      {"Polarization", "-X"},
@@ -518,6 +560,7 @@ TEST_CASE("Config Plane Wave", "[config][Serial]")
     config::DomainData data(domains);
     REQUIRE(data.plane_wave.size() == 2);
     const auto &pw1 = data.plane_wave.at(1);
+    CHECK(pw1.excitation == 3);
     CHECK(pw1.attributes == std::vector<int>{2});
     CHECK(pw1.direction == std::array<double, 3>{0.0, -1.0, 0.0});
     CHECK(pw1.polarization == std::array<double, 3>{-1.0, 0.0, 0.0});
@@ -527,6 +570,7 @@ TEST_CASE("Config Plane Wave", "[config][Serial]")
     // Attributes are sorted; the amplitude and the origin have defaults. The polarization
     // is made orthogonal to the direction by the operator, not by the parser.
     const auto &pw2 = data.plane_wave.at(2);
+    CHECK(pw2.excitation == 1);
     CHECK(pw2.attributes == std::vector<int>{1, 3});
     CHECK(pw2.direction == std::array<double, 3>{0.0, 0.0, 1.0});
     CHECK(pw2.polarization == std::array<double, 3>{1.0, 0.0, 0.5});
@@ -536,7 +580,8 @@ TEST_CASE("Config Plane Wave", "[config][Serial]")
 
   SECTION("Required fields and unique indices")
   {
-    for (const auto *key : {"Attributes", "Direction", "Polarization", "Index"})
+    for (const auto *key :
+         {"Attributes", "Direction", "Polarization", "Index", "Excitation"})
     {
       json missing = domains;
       missing["PlaneWave"][0].erase(key);
@@ -546,6 +591,18 @@ TEST_CASE("Config Plane Wave", "[config][Serial]")
     repeated["PlaneWave"][1]["Index"] = 2;
     CHECK_THROWS_WITH(config::DomainData(repeated),
                       Catch::Matchers::ContainsSubstring("Repeated \"Index\""));
+  }
+
+  SECTION("Excitation is positive, with one plane wave each")
+  {
+    json bad = domains;
+    bad["PlaneWave"][1]["Excitation"] = 0;
+    CHECK_THROWS_WITH(config::DomainData(bad),
+                      Catch::Matchers::ContainsSubstring("\"Excitation\" of a plane wave"));
+    bad["PlaneWave"][1]["Excitation"] = 1;
+    CHECK_THROWS_WITH(config::DomainData(bad),
+                      Catch::Matchers::ContainsSubstring(
+                          "Plane waves 1 and 2 have the same \"Excitation\" 1"));
   }
 
   SECTION("Amplitude must be positive and finite")
@@ -1194,6 +1251,123 @@ TEST_CASE("Config Boundary Ports", "[config][Serial]")
     REQUIRE(boundary_data.waveport.at(3).complex_coarse_solve.has_value());
     CHECK_FALSE(boundary_data.waveport.at(3).complex_coarse_solve.value());
   }
+}
+
+TEST_CASE("Config Index pools of the schema", "[config][Serial]")
+{
+  // The "Index" values whose schemas carry the same "x-palace-index-pool" must be unique
+  // across those sections, and the others only within their own array. Tools read the
+  // pools from the schema: check that config::Validate agrees on every pair of sections.
+  const auto &schema_map = schema::GetSchemaMap();
+  auto it = schema_map.find("config-schema.json");
+  REQUIRE(it != schema_map.end());
+  const json root = json::parse(it->second);
+  std::map<std::string, std::string> pools, domain_pools;
+  CollectIndexPools(root, root.at(json::json_pointer("/properties/Boundaries")), "", pools);
+  CollectIndexPools(root, root.at(json::json_pointer("/properties/Domains")), "",
+                    domain_pools);
+
+  // config::Validate checks the pools of config["Boundaries"] only.
+  CHECK_FALSE(domain_pools.empty());
+  for (const auto &[section, pool] : domain_pools)
+  {
+    INFO("Domains section: " << section);
+    CHECK(pool.empty());
+  }
+
+  // A minimal entry, without its "Index", of each section of config["Boundaries"] with an
+  // "Index".
+  const std::map<std::string, json> entries = {
+      {"LumpedPort", {{"Attributes", {1}}, {"R", 50.0}, {"Direction", "+X"}}},
+      {"WavePort", {{"Attributes", {2}}}},
+      {"FloquetPort", {{"Attributes", {3}}}},
+      {"SurfaceCurrent", {{"Attributes", {4}}, {"Direction", "+X"}}},
+      {"FluxLoop",
+       {{"FilmAttributes", {5}},
+        {"HoleAttributes", {6}},
+        {"FluxAmounts", {1.0}},
+        {"Direction", "+Z"}}},
+      {"Terminal", {{"Attributes", {7}}}},
+      {"Postprocessing/SurfaceFlux", {{"Attributes", {8}}, {"Type", "Electric"}}},
+      {"Postprocessing/Dielectric",
+       {{"Attributes", {9}}, {"Thickness", 1.0}, {"Permittivity", 1.0}}},
+      {"Postprocessing/Impedance", {{"VoltageAttributes", {10}}}},
+      {"Postprocessing/Voltage", {{"VoltageAttributes", {11}}}}};
+  for (const auto &[section, pool] : pools)
+  {
+    INFO("Boundaries section with an \"Index\" without an entry in this test: " << section);
+    CHECK(entries.contains(section));
+  }
+  REQUIRE(entries.size() == pools.size());
+
+  // With "Index" 1 in both sections, config::Validate reports a duplicate if and only if
+  // they share a pool.
+  for (auto a = entries.begin(); a != entries.end(); ++a)
+  {
+    for (auto b = std::next(a); b != entries.end(); ++b)
+    {
+      json boundaries = json::object();
+      for (auto [section, entry] : {*a, *b})
+      {
+        entry["Index"] = 1;
+        boundaries[json::json_pointer("/" + section)].push_back(entry);
+      }
+      INFO("Sections: " << a->first << " and " << b->first);
+      CHECK(ValidateConfig(boundaries, "Boundaries").empty());
+      const auto err = config::Validate(config::BoundaryData(boundaries));
+      const auto &pool = pools.at(a->first);
+      const bool shared = !pool.empty() && pool == pools.at(b->first);
+      CHECK((err && err->find("Duplicate \"Index\"") != std::string::npos) == shared);
+    }
+  }
+}
+
+TEST_CASE("Config port excitations with plane waves", "[config][Serial]")
+{
+  // A single port with "Excitation" 1 is upgraded to its "Index" for the S-parameters, and
+  // otherwise single ports must give their "Index" as "Excitation". There are none with
+  // plane waves, which share the excitation indices of the ports: these are kept as given.
+  json config = {
+      {"Problem", {{"Type", "Driven"}, {"Output", "test_output"}}},
+      {"Model", {{"Mesh", "test.msh"}}},
+      {"Domains",
+       {{"Materials", {{{"Attributes", {1, 2}}}}},
+        {"PlaneWave",
+         {{{"Index", 2},
+           {"Excitation", 1},
+           {"Attributes", {1}},
+           {"Direction", "+Z"},
+           {"Polarization", "+X"}}}}}},
+      {"Boundaries",
+       {{"LumpedPort",
+         {{{"Index", 3},
+           {"Attributes", {3}},
+           {"R", 50.0},
+           {"Direction", "+X"},
+           {"Excitation", 1}}}}}},
+      {"Solver", {{"Driven", {{"MinFreq", 1.0}, {"MaxFreq", 2.0}, {"FreqStep", 0.5}}}}}};
+  // The excitation index of the port, and whether a warning tells that it is excited with
+  // the plane wave.
+  auto PortExcitation = [&config]()
+  {
+    int excitation = 0;
+    const auto out = test::CaptureStdout(
+        [&] { excitation = IoData(config, false).boundaries.lumpedport.at(3).excitation; });
+    return std::pair(excitation,
+                     out.find("Port 3 is excited with plane wave 2 (excitation 1)") !=
+                         std::string::npos);
+  };
+  CHECK(PortExcitation() == std::pair(1, true));
+  config["Boundaries"]["LumpedPort"][0]["Excitation"] = true;
+  CHECK(PortExcitation() == std::pair(1, true));
+  config["Boundaries"]["LumpedPort"][0]["Excitation"] = 2;
+  CHECK(PortExcitation() == std::pair(2, false));  // Alone in its excitation
+
+  config["Domains"].erase("PlaneWave");
+  CHECK_THROWS_WITH(PortExcitation(), Catch::Matchers::ContainsSubstring(
+                                          "\"Excitation\" must match \"Index\""));
+  config["Boundaries"]["LumpedPort"][0]["Excitation"] = 1;
+  CHECK(PortExcitation() == std::pair(3, false));
 }
 
 TEST_CASE("LumpedPort excitation weight", "[config][Serial]")
