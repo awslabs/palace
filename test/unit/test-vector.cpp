@@ -444,6 +444,32 @@ TEST_CASE("ComplexVector LocalDot", "[vector][Serial][GPU]")
   CHECK(xx.imag() == 0.0);
 }
 
+// Each process holds the entries z and s z: NormalizePhase rotates the mean (1 + s) z / 2
+// onto the positive real axis, and leaves the vector of zero mean (s = -1) unchanged.
+TEST_CASE("ComplexVector NormalizePhase", "[vector][Serial][Parallel][GPU]")
+{
+  const double s = GENERATE(1.0, -1.0);
+  const std::complex<double> z(1.0, 2.0), x0[2] = {z, s * z};
+  ComplexVector x(2);
+  x.UseDevice(true);
+  {
+    auto *XR = x.Real().HostWrite(), *XI = x.Imag().HostWrite();
+    for (int i = 0; i < 2; i++)
+    {
+      XR[i] = x0[i].real();
+      XI[i] = x0[i].imag();
+    }
+  }
+  const double phase = linalg::NormalizePhase(Mpi::World(), x);
+  CHECK_THAT(phase, WithinAbs((s > 0.0) ? std::arg(z) : 0.0, 1.0e-14));
+  const std::complex<double> rot = (s > 0.0) ? std::conj(z) / std::abs(z) : 1.0;
+  const auto *XR = x.Real().HostRead(), *XI = x.Imag().HostRead();
+  for (int i = 0; i < 2; i++)
+  {
+    CHECK(std::abs(std::complex<double>(XR[i], XI[i]) - rot * x0[i]) <= 1.0e-14);
+  }
+}
+
 TEST_CASE("StaticVectorConstruction", "[Vector][Serial]")
 {
   StaticVector<3> vec;
