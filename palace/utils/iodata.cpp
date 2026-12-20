@@ -275,7 +275,7 @@ IoData::IoData(const nlohmann::json &config, bool print) : units(1.0, 1.0), init
   auto boundaries_it = config.find("Boundaries");
   MFEM_VERIFY(boundaries_it != config.end(),
               "\"Boundaries\" must be specified in the configuration file!");
-  boundaries = config::BoundaryData(*boundaries_it);
+  boundaries = config::BoundaryData(*boundaries_it, domains.plane_wave);
   if (auto pml_it = boundaries_it->find("PML"); pml_it != boundaries_it->end())
   {
     // The entries of the PML extruded from boundaries are the last PML blocks.
@@ -287,7 +287,7 @@ IoData::IoData(const nlohmann::json &config, bool print) : units(1.0, 1.0), init
       domains.pml.emplace_back((*pml_it)[i], true).extrusion.entry = static_cast<int>(i);
     }
   }
-  if (auto err = config::Validate(boundaries))
+  if (auto err = config::Validate(boundaries, domains.plane_wave))
   {
     MFEM_ABORT("Configuration file validation failed!\n  " << *err);
   }
@@ -631,6 +631,35 @@ void IoData::CheckConfiguration()
           "Surface current and current dipole sources are added to every "
           "excitation, also to those with a plane wave: their radiation is part of "
           "the scattered field, its far field and the radar cross section!\n");
+    }
+    for (const auto &[idx, data] : domains.plane_wave)
+    {
+      // Not the structured binding: Clang cannot capture one in a lambda with OpenMP.
+      const int excitation = data.excitation;
+      std::vector<int> ports;
+      auto Add = [&](const auto &port_map)
+      {
+        for (const auto &[port_idx, port] : port_map)
+        {
+          if (port.excitation == excitation)
+          {
+            ports.push_back(port_idx);
+          }
+        }
+      };
+      Add(boundaries.lumpedport);
+      Add(boundaries.waveport);
+      Add(boundaries.floquetport);
+      if (!ports.empty())
+      {
+        std::ranges::sort(ports);
+        const bool plural = (ports.size() > 1);
+        Mpi::Warning("Port{} {} {} excited with plane wave {:d} (excitation {:d}): {} "
+                     "radiation is part of the scattered field, its far field and the "
+                     "radar cross section!\n",
+                     plural ? "s" : "", fmt::join(ports, ", "), plural ? "are" : "is", idx,
+                     excitation, plural ? "their" : "its");
+      }
     }
     // Driven (frequency) solver itself has no unsupported domain or boundary objects.
     // Can't synthesize non-LRC circuit (same conditions as eigenmode solver)

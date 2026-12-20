@@ -489,7 +489,7 @@ std::vector<int> GetDefaultConductivitySheetAttributes(
 }
 
 std::unique_ptr<mfem::ParMesh> Partition(IoData &iodata, std::unique_ptr<mfem::Mesh> smesh,
-                                         MPI_Comm comm)
+                                         MPI_Comm comm, bool try_single_rank_direct)
 {
   BlockTimer bt0(Timer::MESH_PREPROCESS);
   const auto &refinement = iodata.model.refinement;
@@ -543,6 +543,7 @@ std::unique_ptr<mfem::ParMesh> Partition(IoData &iodata, std::unique_ptr<mfem::M
   // A mesh read in parallel, from its coarse mesh on every process, with nodes as for a
   // mesh read whole (see LoadMesh); or, if the file does not match, the whole mesh, read as
   // without the parallel read and nondimensionalized as the coarse mesh was.
+  const bool read_parallel_nc = static_cast<bool>(iodata.nc_mesh_file);
   std::unique_ptr<mfem::ParMesh> pmesh;
   if (auto nc_file = std::move(iodata.nc_mesh_file))
   {
@@ -569,12 +570,13 @@ std::unique_ptr<mfem::ParMesh> Partition(IoData &iodata, std::unique_ptr<mfem::M
 
   // Generate partitioning from the serial mesh on loading ranks. An invalid partitioning
   // file fails on all processes, since the others wait for their part of the mesh.
+  const int size = Mpi::Size(comm);
   std::unique_ptr<int[]> partitioning;
   std::string part_error;
   if (smesh)
   {
-    partitioning = GetMeshPartitioning(*smesh, Mpi::Size(comm), iodata.model.partitioning,
-                                       true, &part_error);
+    partitioning =
+        GetMeshPartitioning(*smesh, size, iodata.model.partitioning, true, &part_error);
   }
   if (!iodata.model.partitioning.empty())
   {
@@ -585,7 +587,21 @@ std::unique_ptr<mfem::ParMesh> Partition(IoData &iodata, std::unique_ptr<mfem::M
                            << (part_error.empty() ? "" : " (" + part_error + ")") << "!");
   }
 
-  if (!pmesh && use_mesh_partitioner)
+  if (!pmesh && use_mesh_partitioner && try_single_rank_direct && size == 1 &&
+      !read_parallel_nc && !use_amr && iodata.model.partitioning.empty() && smesh &&
+      smesh->Conforming() && !smesh->NURBSext)
+  {
+    pmesh = std::make_unique<mfem::ParMesh>(comm, *smesh, partitioning.get());
+    smesh.reset();
+    // Match the stream constructor's refinement marking and attribute lists.
+    pmesh->Finalize(/*refine=*/true, /*fix_orientation=*/false);
+    pmesh->SetAttributes();
+    if (iodata.problem.verbose > 1)
+    {
+      Mpi::Print(comm, "Constructed parallel mesh directly on one rank\n");
+    }
+  }
+  else if (!pmesh && use_mesh_partitioner)
   {
     pmesh = DistributeMesh(comm, smesh, partitioning.get(), iodata.problem.output);
   }
@@ -758,6 +774,11 @@ void PrintMeshInfo(mfem::ParMesh &mesh, const IoData &iodata, bool full,
                  " (Xmax, Ymax) = ({:+.3e}, {:+.3e}) m\n",
                  bbmin[0] * Lc, bbmin[1] * Lc, bbmax[0] * Lc, bbmax[1] * Lc);
     }
+  }
+  if (iodata.problem.verbose <= 0)
+  {
+    Mpi::Print(mesh.GetComm(), "\n{}Mesh elements: {}\n", prefix, mesh.GetGlobalNE());
+    return;
   }
   Mpi::Print(mesh.GetComm(), "\n{}", prefix);
   mesh.PrintInfo();

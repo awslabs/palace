@@ -46,11 +46,16 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     [PR 1157](https://github.com/awslabs/palace/pull/1157).
   - Incident plane wave excitations (`Domains.PlaneWave`) for driven simulations, with the
     total-field/scattered-field formulation, in the uniform and adaptive frequency sweeps.
-    The outputs use the total field, the far field the scattered field, and with a
-    far-field surface the bistatic and monostatic radar cross sections are written
-    (`farfield-rcs.csv`, `rcs-monostatic.csv`). See the new example
-    `examples/rcs_coated_sphere`. SchemaVer 6-5-0
-    [PR 1212](https://github.com/awslabs/palace/pull/1212).
+    The outputs use the total field, the far field the scattered field, and with a far-field
+    surface the bistatic and monostatic radar cross sections are written
+    (`farfield-rcs.csv`, `rcs-monostatic.csv`). Each plane wave has an `"Index"` and an
+    `"Excitation"`, which it can share with ports, and an excitation has at most one plane
+    wave. The `"PlaneWave"` lists of the `"Excitations"` in `palace.json` hold the `"Index"`
+    of the plane waves. With plane waves, there are no S-parameters, so the ports keep their
+    excitation indices (`"Excitation": true` is excitation 1), and a warning names the ports
+    excited with a plane wave. See the new example `examples/rcs_coated_sphere`.
+    SchemaVer 6-5-0 [PR 1212](https://github.com/awslabs/palace/pull/1212),
+    [PR 1370](https://github.com/awslabs/palace/pull/1370).
   - Added `MattisBardeen` and `TabulatedConductivity` terms to frequency-dependent
     `Permittivity` objects, for superconductors and other conductors with a complex
     conductivity `σ(ω) = σ₁ - iσ₂`, in driven, boundary mode, and eigenmode simulations,
@@ -67,6 +72,10 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     convergence and polynomial exactness on hexahedra and tetrahedra with anisotropic
     materials, for the mass and curl-curl terms and for PEC, PMC and impedance boundaries.
     [PR 1361](https://github.com/awslabs/palace/pull/1361).
+  - The configuration schema declares that the `"Index"` of `LumpedPort`, `WavePort`,
+    `FloquetPort`, `SurfaceCurrent`, `FluxLoop`, and `Terminal` entries share one pool of
+    indices, with the custom keyword `"x-palace-index-pool"`, for tools which write
+    configuration files. [PR 1370](https://github.com/awslabs/palace/pull/1370).
   - Added substructuring for electrostatic and magnetostatic simulations
     (`config["Solver"]["Substructuring"]`): the environment of a region is condensed onto
     their interface once and saved, and later runs solve only the region, also after a
@@ -75,12 +84,12 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     (`environment_interface.msh`, the same file whatever the number of processes), for
     meshing a redesigned region against it. Online runs on a mesh of the region alone check
     it against the model's interface, face by face, and add the environment elements the
-    model holds. SchemaVer 6-10-0. [PR 995](https://github.com/awslabs/palace/pull/995).
+    model holds. SchemaVer 7-1-0. [PR 995](https://github.com/awslabs/palace/pull/995).
   - Added substructuring for driven simulations: the environment is condensed onto the
     interface at each frequency, exactly or as a rational model sampled by an adaptive
     sweep, and saved, and later sweeps solve only the region, also after a redesign or
     re-meshing of it. An exact offline sweep gives the outputs of the whole device.
-    SchemaVer 6-10-1. [PR 1044](https://github.com/awslabs/palace/pull/1044).
+    SchemaVer 7-1-1. [PR 1044](https://github.com/awslabs/palace/pull/1044).
 
 #### Interface Changes
 
@@ -121,9 +130,18 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     ones, which only pre-smooth, at twice the smoothing order of each level.
     `config["Solver"]["Linear"]["MGCycleType"]` (`"Symmetric"`, `"OneSided"` or `"Auto"`)
     sets them. SchemaVer 6-9-0 [PR 1233](https://github.com/awslabs/palace/pull/1233).
+  - The `"Index"` of `config["Boundaries"]["Postprocessing"]["Impedance"]` and
+    `config["Boundaries"]["Postprocessing"]["Voltage"]` entries must be positive, as every
+    other `"Index"`. `config["Domains"]["Materials"]`, `config["Boundaries"]["Terminal"]`,
+    the `"Elements"` of a lumped port and the `"FluxAmounts"` of a flux loop need at least
+    one entry, so they cannot be empty. A `"VoltagePath"` needs at least two points, and a
+    `"CurrentPath"` at least three. SchemaVer 7-0-0
+    [PR 1370](https://github.com/awslabs/palace/pull/1370).
 
 #### Performance Improvements
 
+  - At `Problem.Verbose: 0`, mesh reports show the global element count and omit the
+    detailed quality statistics. [PR 1316](https://github.com/awslabs/palace/pull/1316).
   - Added STRUMPACK patches for
     [pghysels/STRUMPACK#176](https://github.com/pghysels/STRUMPACK/pull/176),
     [pghysels/STRUMPACK#177](https://github.com/pghysels/STRUMPACK/pull/177) and
@@ -307,6 +325,11 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
   - Fixed two unit tests that failed on some numbers of MPI processes because they checked
     the values of each process: the boundary mode `Sn` test and the libCEED diagonal check.
     [PR 1369](https://github.com/awslabs/palace/pull/1369).
+  - Fixed the phase normalization of eigenmodes, wave port modes, and quasi-Newton initial
+    guesses, which gave `NaN` for a vector with exactly zero mean, and a size assertion of
+    the quasi-Newton refinement which failed in Debug builds. A quasi-Newton attempt now
+    ends when its residual is not finite.
+    [PR 1375](https://github.com/awslabs/palace/pull/1375).
 
 #### Documentation
 
