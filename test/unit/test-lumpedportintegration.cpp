@@ -1465,6 +1465,7 @@ struct ResistorLossResult
   std::map<int, Measurement::PortPostData> vi;
   std::optional<double> energy_electric;  // Measured E_elec, empty if not available
   double damping_ratio;                   // Eᴴ C E / Eᴴ M E of the system matrices
+  double energy_cap, energy_ind;          // Measured E_cap and E_ind
 };
 
 // Measure the eigenmode lumped port outputs for a manufactured field E through the
@@ -1513,6 +1514,8 @@ ResistorLossResult MeasureResistorLoss(ResistorLossCase &c, const fs::path &outp
   }
   result.vi = post_op.GetMeasurement().lumped_port_vi;
   result.energy_electric = post_op.GetMeasurement().domain_E_field_energy_all;
+  result.energy_cap = post_op.GetMeasurement().lumped_port_capacitor_energy;
+  result.energy_ind = post_op.GetMeasurement().lumped_port_inductor_energy;
   auto C = space_op.GetDampingMatrix<Operator>(Operator::DIAG_ZERO);
   auto M = space_op.GetMassMatrix<Operator>(Operator::DIAG_ZERO);
   REQUIRE(C);
@@ -1709,6 +1712,81 @@ TEST_CASE_METHOD(test::SharedTempDir, "LumpedPort eigenmode resistor loss",
     CHECK_THAT(std::abs(result.vi.at(1).mode_port_kappa.value()) +
                    std::abs(result.vi.at(3).mode_port_kappa.value()),
                WithinRel(result.damping_ratio, 1.0e-10));
+  }
+}
+
+TEST_CASE_METHOD(test::SharedTempDir, "Impedance boundary stored energy",
+                 "[lumped_port][Serial][Parallel]")
+{
+  // The Cs and Ls of an impedance boundary store 1/4 ∫ Cs |E_t|² dS in E_cap and
+  // 1/4 ∫ |E_t|² / (ω² Ls) dS in E_ind, here with ω = 1. For a uniform field these are the
+  // energies of a lumped port with the same values, and so is the |κ| of the resistive
+  // port, which is normalized by E_elec + E_cap. The boundary is the face z = 1 of the unit
+  // cube.
+  constexpr double L = 2.0e-6, C = 3.0e-12, eps = 2.0;
+  const Units units(1.0, 1.0);
+  const double Ls = units.Nondimensionalize<Units::ValueType::INDUCTANCE>(L);
+  const double Cs = units.Nondimensionalize<Units::ValueType::CAPACITANCE>(C);
+  auto Measure = [&](bool impedance, bool uniform)
+  {
+    ResistorLossCase c;
+    c.mesh = std::make_unique<mfem::Mesh>(
+        mfem::Mesh::MakeCartesian3D(2, 2, 2, mfem::Element::HEXAHEDRON));
+    for (int i = 0; i < c.mesh->GetNBE(); i++)
+    {
+      mfem::Vector center;
+      auto *T = c.mesh->GetBdrElementTransformation(i);
+      T->Transform(mfem::Geometries.GetCenter(c.mesh->GetBdrElementGeometry(i)), center);
+      c.mesh->SetBdrAttribute(i, (center(2) == 0.0) ? 1 : (center(2) == 1.0) ? 2 : 3);
+    }
+    c.mesh->SetAttributes();
+    c.boundaries = {{"LumpedPort", json::array({{{"Index", 1},
+                                                 {"R", 50.0},
+                                                 {"Attributes", json::array({1})},
+                                                 {"Direction", "+X"}}})}};
+    if (impedance)
+    {
+      c.boundaries["Impedance"] =
+          json::array({{{"Attributes", json::array({2})}, {"Ls", L}, {"Cs", C}}});
+    }
+    else
+    {
+      c.boundaries["LumpedPort"].push_back({{"Index", 2},
+                                            {"L", L},
+                                            {"C", C},
+                                            {"Attributes", json::array({2})},
+                                            {"Direction", "+X"}});
+    }
+    // Without a uniform field, E = (1, i x, 0).
+    c.Er = [](const mfem::Vector &x, mfem::Vector &v)
+    {
+      v = 0.0;
+      v(0) = 1.0;
+    };
+    c.Ei = [uniform](const mfem::Vector &x, mfem::Vector &v)
+    {
+      v = 0.0;
+      v(1) = uniform ? 0.0 : x(0);
+    };
+    return MeasureResistorLoss(c, temp_dir);
+  };
+
+  const bool uniform = GENERATE(true, false);
+  CAPTURE(uniform);
+  const double E2 = uniform ? 1.0 : 4.0 / 3.0;  // ∫ |E_t|² over the unit face
+  const auto sheet = Measure(true, uniform);
+  CHECK_THAT(sheet.energy_cap, WithinRel(0.25 * Cs * E2, 1.0e-10));
+  CHECK_THAT(sheet.energy_ind, WithinRel(0.25 * E2 / Ls, 1.0e-10));
+  const double energy = 0.25 * (eps + Cs) * E2, P = 0.5 * E2 / sheet.R.at(1);
+  CHECK_THAT(std::abs(sheet.vi.at(1).mode_port_kappa.value()),
+             WithinRel(P / (2.0 * energy), 1.0e-10));
+  if (uniform)
+  {
+    const auto port = Measure(false, uniform);
+    CHECK_THAT(sheet.energy_cap, WithinRel(port.energy_cap, 1.0e-10));
+    CHECK_THAT(sheet.energy_ind, WithinRel(port.energy_ind, 1.0e-10));
+    CHECK_THAT(sheet.vi.at(1).mode_port_kappa.value(),
+               WithinRel(port.vi.at(1).mode_port_kappa.value(), 1.0e-10));
   }
 }
 
