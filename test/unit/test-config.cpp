@@ -327,6 +327,7 @@ TEST_CASE("Config Substructuring", "[config][Serial]")
                        {"Environment", {{"Attributes", {2}}}},
                        {"EnvironmentModes", true}}}}}};
     using Catch::Matchers::ContainsSubstring;
+#if defined(MFEM_USE_MUMPS) || defined(MFEM_USE_STRUMPACK)
     auto &sub = config["Solver"]["Substructuring"];
     sub["EnvironmentModesOnly"] = true;
     CHECK_NOTHROW(IoData(config, false));
@@ -361,6 +362,10 @@ TEST_CASE("Config Substructuring", "[config][Serial]")
     sub["EnvironmentModesOnly"] = true;
     CHECK_THROWS_WITH(IoData(config, false),
                       ContainsSubstring("set \"Solver.Substructuring.EnvironmentModes\""));
+#else
+    // Offline, the environment is condensed by MUMPS or STRUMPACK.
+    CHECK_THROWS_WITH(IoData(config, false), ContainsSubstring("with MUMPS or STRUMPACK"));
+#endif
   }
 
   SECTION("Absent block leaves substructuring unset")
