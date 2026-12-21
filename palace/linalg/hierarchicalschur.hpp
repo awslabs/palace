@@ -6,8 +6,6 @@
 
 #include <mfem.hpp>
 
-#if defined(MFEM_USE_MUMPS)
-
 #include <array>
 #include <complex>
 #include <memory>
@@ -22,6 +20,8 @@
 
 namespace palace
 {
+
+#if defined(MFEM_USE_MUMPS)
 
 //
 // The partial factorization of a symmetric matrix for its Schur complement onto given
@@ -300,6 +300,8 @@ private:
 using HierarchicalSchurSolver = HierarchicalSchurSolverT<double>;
 using ComplexHierarchicalSchurSolver = HierarchicalSchurSolverT<std::complex<double>>;
 
+#endif
+
 // The Schur complement onto B of a symmetric [V, B] of nv + nb rows (F, the local part,
 // taken, its lower triangle referenced), V eliminated as a front: the local part on the
 // target grid of B, both triangles. Collective on the grids' communicator.
@@ -325,7 +327,5 @@ EliminateLeadingComplex(const BlockCyclicGrid &grid, std::vector<double> &&real,
                         LdltFactors<std::complex<double>> *kept = nullptr);
 
 }  // namespace palace
-
-#endif
 
 #endif  // PALACE_LINALG_HIERARCHICAL_SCHUR_HPP
