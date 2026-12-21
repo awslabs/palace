@@ -175,10 +175,8 @@ private:
   bool warned_reaction = false;
   void WarnReaction();
 
-  // Communicator for the processes which own true dofs of the port spaces, the unknowns of
-  // the mode solve (null elsewhere, including processes with port elements whose dofs are
-  // all owned by other processes). port_root is the lowest of its ranks in the FE space
-  // communicator.
+  // Communicator for the processes which own true dofs of this port (null elsewhere), and
+  // the lowest of their ranks in the FE space communicator.
   MPI_Comm port_comm = MPI_COMM_NULL;
   int port_root = 0;
 

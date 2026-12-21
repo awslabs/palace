@@ -992,14 +992,8 @@ WavePortData::WavePortData(const config::WavePortData &data,
   n_target_sq =
       has_target ? data.target * data.target : port_mat_op->GetMaxMuEpsilon() * 1.1;
 
-  // Configure a communicator for the processes which own true dofs of the port spaces, the
-  // unknowns of the mode solve (the size of e0 and of the eigenvalue problem). A process
-  // can have port elements, and so local dofs, but own none of them: MFEM gives a dof
-  // shared with other processes to the lowest rank, so when all the edges and vertices of
-  // its port elements are shared with lower ranks, it has none. The eigenvalue solver
-  // requires unknowns on every process of its communicator (PARPACK), so such a process
-  // stays out of it, like one without port elements: it receives the mode through the
-  // collective scatter of the true dofs (Initialize, AssembleModalShape).
+  // Configure a communicator for the processes which own true dofs of this port. A process
+  // with port elements can own none (#1317), and ARPACK needs unknowns on every process.
   MPI_Comm comm = nd_fespace.GetComm();
   int color = (port_nd_fespace->GetTrueVSize() + port_h1_fespace->GetTrueVSize() > 0)
                   ? 0
@@ -2519,33 +2513,24 @@ WavePortData::AssembleModalShape(const ModeSolve &mode, FiniteElementSpace &nd_f
                                  const mfem::Array<int> &nd_dbc_tdof_list)
 {
   // The field of the mode, back-transformed from its eigenvector (Eₙ = ẽₙ/(i·kₙ)) on the
-  // ranks of the port solver; zero size elsewhere. The scatter of its true dofs to the
-  // local dofs of the port grid functions and the reactions, sums over the port elements,
-  // are taken on all ranks, with the FE space communicator: a rank with port elements but
-  // no true port dofs is outside the solver communicator, yet needs the field on its
-  // elements and contributes to the reactions. Ranks without port elements contribute zero.
-  // The raw reactions are paired with the n×H vectors of this same field, so the arbitrary
-  // EVP scale/phase of the mode cancels in W = (−iω/R) s sᵀ.
+  // port_comm ranks; zero size elsewhere, where the scatter and the sums below still take
+  // part. The raw reactions are paired with the n×H vectors of this same field, so the
+  // arbitrary EVP scale/phase of the mode cancels in W = (−iω/R) s sᵀ.
   MFEM_ASSERT(mode.converged, "The modal shape needs a converged mode!");
   ModalShape shape;
   GridFunction Et(*port_nd_fespace, true), En(*port_h1_fespace, true);
   const int nd = port_nd_fespace->GetTrueVSize();
   const int h1 = port_h1_fespace->GetTrueVSize();
   const MPI_Comm comm = port_mesh->GetComm();
-  const auto &submesh = static_cast<const mfem::ParSubMesh &>(port_mesh->Get());
-  ComplexVector e(nd + h1), et_view, en_view;
-  e.UseDevice(true);
-  if (port_comm != MPI_COMM_NULL)
-  {
-    e = mode.e;
-    mode_assembly::ApplyVDBackTransform(e, mode.kn, nd, h1, et_view, en_view);
-  }
+  const auto &port_submesh = static_cast<const mfem::ParSubMesh &>(port_mesh->Get());
+  ComplexVector e(mode.e), et_view, en_view;
+  mode_assembly::ApplyVDBackTransform(e, mode.kn, nd, h1, et_view, en_view);
   DistributeModeField(e, nd, h1, Et, En);
   std::complex<double> R[2];
-  R[0] = AssembleReaction<true>(Et, En, mat_op, submesh, submesh_parent_elems, mode.kn,
+  R[0] = AssembleReaction<true>(Et, En, mat_op, port_submesh, submesh_parent_elems, mode.kn,
                                 mode.omega, port_nd_fespace->Get(), comm);
-  R[1] = AssembleReaction<false>(Et, En, mat_op, submesh, submesh_parent_elems, mode.kn,
-                                 mode.omega, port_nd_fespace->Get(), comm);
+  R[1] = AssembleReaction<false>(Et, En, mat_op, port_submesh, submesh_parent_elems,
+                                 mode.kn, mode.omega, port_nd_fespace->Get(), comm);
   if (second_order_farfield_edges)
   {
     // The term along the edges on second-order absorbing boundaries of the full form.
@@ -2558,16 +2543,12 @@ WavePortData::AssembleModalShape(const ModeSolve &mode, FiniteElementSpace &nd_f
     Mpi::GlobalSum(1, &R_edge, comm);
     R[0] += R_edge;
   }
-  // The reactions are global sums, equal on all ranks up to the order of the summation; the
-  // root's values decide the branch below, which gates collective calls.
-  Mpi::Broadcast(2, R, port_root, comm);
   shape.R_full = R[0];
   shape.R_scalar = R[1];
   if (!(std::abs(R[0]) > 0.0) || !(std::abs(R[1]) > 0.0))
   {
     return shape;
   }
-  const auto &port_submesh = static_cast<const mfem::ParSubMesh &>(port_mesh->Get());
   for (const bool full : {true, false})
   {
     auto cr =
