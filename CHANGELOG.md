@@ -158,6 +158,15 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
 
 #### Bug Fixes
 
+  - Fixed coordinate-path line integrals (wave port `"VoltagePath"`, and the `"VoltagePath"`
+    and `"CurrentPath"` of `config["Boundaries"]["Postprocessing"]["Impedance"]` and
+    `["Voltage"]`) which aborted with "LineIntegrator failed to locate a quadrature point in
+    its element!" when a path passes within round-off of a mesh vertex. The elements around
+    the vertex then compute crossing parameters which differ by round-off, and a quadrature
+    point of the resulting sliver sub-interval can lie just outside the element it is
+    assigned to. Such a point is now accepted when the element maps its projection to within
+    the tolerance with which the sub-interval is assigned to the element, also on meshes
+    refined towards the vertex. [PR 1386](https://github.com/awslabs/palace/pull/1386).
   - Fixed wrong results of the x86 containers, for example of adaptive driven sweeps with a
     frequency-dependent PML: the containers are built with GCC 16, which Spack builds,
     instead of GCC 15.2, which miscompiles complex arithmetic for x86 targets with FMA
