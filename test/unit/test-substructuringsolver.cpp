@@ -2735,6 +2735,8 @@ TEST_CASE("SubstructuringSolver sparse direct solver choice",
   }
 }
 
+// An offline driven substructuring condenses the environment by MUMPS or STRUMPACK.
+#if defined(MFEM_USE_MUMPS) || defined(MFEM_USE_STRUMPACK)
 TEST_CASE("Substructuring keeps the request of a parallel ordering",
           "[substructure][Serial]")
 {
@@ -2774,6 +2776,8 @@ TEST_CASE("Substructuring keeps the request of a parallel ordering",
 #endif
   }
 }
+#endif
+
 TEST_CASE_METHOD(palace::test::SharedTempDir, "SubstructuringSolver London sheet energies",
                  "[substructure][Serial][Parallel][Long]")
 {
