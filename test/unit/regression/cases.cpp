@@ -4295,7 +4295,8 @@ TEST_CASE("rcs_empty", "[Serial][Parallel][GPU][Regression]")
 // in separate directories): the plane wave excitation of the reduced-order model is exact
 // at each frequency, so the outputs agree to AdaptiveTol = 1e-5 (the radar cross section,
 // as the square of the far field, to twice that). The error indicators of the two sweeps
-// differ.
+// differ. The plane wave has "Index" 3 in the uniform sweep and 2 in the adaptive sweep,
+// both for "Excitation" 1: the outputs are keyed by the excitation.
 TEST_CASE("rcs_sweep", "[Serial][Parallel][GPU][Regression]")
 {
   palace::test::RegressionOptions opts;

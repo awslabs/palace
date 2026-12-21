@@ -791,6 +791,10 @@ The `Excitation` settings can either be specified as non-negative integers or bo
     the port index and excitation index must be equal. This avoids ambiguity in the scattering
     matrix.
 
+[Plane waves](../features/planewave.md) share the excitation indices of the ports. There is no
+scattering matrix with plane waves, so the excitation indices of the ports are then kept as
+given: they are not promoted to the port `"Index"`, and need not match it.
+
 For frequency domain driven simulations only, it is possible to specify multiple excitations in the
 same simulation using different positive integers ("multi-excitation"). These excitations are
 simulated consecutively during the Palace run. The results are printed to shared csv files. When
@@ -843,7 +847,8 @@ available for lumped ports.
     Any `"Index"` of [`"LumpedPort"`](../config/reference.md#config-boundaries-lumpedport),
     [`"WavePort"`](../config/reference.md#config-boundaries-waveport),
     [`"FloquetPort"`](../config/reference.md#config-boundaries-floquetport),
-    [`"SurfaceCurrent"`](../config/reference.md#config-boundaries-surfacecurrent), or
+    [`"SurfaceCurrent"`](../config/reference.md#config-boundaries-surfacecurrent),
+    [`"FluxLoop"`](../config/reference.md#config-boundaries-fluxloop), or
     [`"Terminal"`](../config/reference.md#config-boundaries-terminal) must be unique, including between
     different boundary conditions types (e.g. you can not have a lumped port and wave port both with
     `Index: 5`).

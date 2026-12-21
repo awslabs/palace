@@ -166,11 +166,11 @@ PortExcitations::PortExcitations(const LumpedPortOperator &lumped_port_op,
     excitations.at(port.excitation).floquet_port.push_back(idx);
   }
 
-  // Plane waves are excited by their own index (the excitation index).
+  // Plane waves are always excited, by their excitation index.
   for (const auto &[idx, src] : plane_wave_op)
   {
-    excitations.try_emplace(idx, SingleExcitationSpec{});
-    excitations.at(idx).plane_wave.push_back(idx);
+    excitations.try_emplace(src.excitation, SingleExcitationSpec{});
+    excitations.at(src.excitation).plane_wave.push_back(idx);
   }
 
   // Surface currents are always excited. Add them to all single existing excitations.

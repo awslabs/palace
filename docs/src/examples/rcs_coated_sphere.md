@@ -77,6 +77,7 @@ volume attributes of the total-field region (the coating and the vacuum inside `
 [
     {
         "Index": 1,
+        "Excitation": 1,
         "Attributes": [1, 2],
         "Direction": "+Z",
         "Polarization": "+X",
