@@ -19,6 +19,11 @@ namespace
 // this are merged, and sub-intervals shorter than this are ignored.
 constexpr double T_TOL = 1.0e-12;
 
+// Tolerance, relative to the parameter t, within which an element's own parameter interval
+// must cover a sub-interval assigned to it. The quadrature points of the sub-interval can
+// lie this far (times the segment length) outside the element.
+constexpr double ASSIGN_TOL = 10.0 * T_TOL;
+
 // Relative tolerances for geometric predicates, relative to the local element size.
 constexpr double PARALLEL_TOL = 1.0e-10;  // Segment parallel to an element edge
 constexpr double ON_EDGE_TOL = 1.0e-8;    // Segment lying on an element edge
@@ -485,9 +490,9 @@ LineIntegrator::LineIntegrator(const mfem::ParMesh &mesh_,
     std::vector<int> local_elem(nsub, -1), owner(nsub, size);
     for (const auto &[a, b, e] : intervals)
     {
-      auto it = std::lower_bound(t.begin(), t.end(), a - 10.0 * T_TOL);
+      auto it = std::lower_bound(t.begin(), t.end(), a - ASSIGN_TOL);
       for (auto j = static_cast<int>(it - t.begin());
-           j < nsub && t[j + 1] <= b + 10.0 * T_TOL; j++)
+           j < nsub && t[j + 1] <= b + ASSIGN_TOL; j++)
       {
         if (local_elem[j] < 0)
         {
@@ -527,16 +532,16 @@ LineIntegrator::LineIntegrator(const mfem::ParMesh &mesh_,
         const int res = inv.Transform(x, sample.point);
         if (res == mfem::InverseElementTransformation::Unknown)
         {
-          // A quadrature point within rounding of the element boundary (for example where
-          // the path passes through a mesh vertex, so the neighbors' crossings differ by
-          // rounding and leave a sliver sub-interval) can lie just outside the element.
-          // Newton with element projection then stalls on the boundary without meeting its
-          // machine-precision tolerances. Accept the projected point under the same
-          // on-boundary tolerance InElement uses to assign the sub-interval to this
-          // element.
+          // The quadrature points of a sub-interval assigned to this element can lie just
+          // outside it (for example a sliver left where the path passes within rounding
+          // of a mesh vertex, so the neighbors' crossings differ by rounding). Newton with
+          // element projection can then stall on the boundary without meeting its
+          // machine-precision tolerances. Accept the projected point within the
+          // assignment tolerance, or within the on-edge tolerance of InElement.
           mfem::Vector y(sdim);
           T.Transform(sample.point, y);
-          MFEM_VERIFY(y.DistanceTo(x) <= ON_EDGE_TOL * bdrs[e].h,
+          MFEM_VERIFY(y.DistanceTo(x) <=
+                          std::max(ON_EDGE_TOL * bdrs[e].h, ASSIGN_TOL * len),
                       "LineIntegrator failed to locate a quadrature point in its element!");
         }
         for (int k = 0; k < 3; k++)
