@@ -67,11 +67,18 @@ void Set(ComplexVector &x, int i, cplx v)
   x.Imag()(i) = v.imag();
 }
 
+// The scalar types of the system and of its dense term, by names without angle brackets,
+// which the XML list of the tests escapes into entities that their registration in an
+// installed CTest file splits the names at.
+using RealSystemRealTerm = std::pair<double, double>;
+using ComplexSystemComplexTerm = std::pair<cplx, cplx>;
+using RealSystemComplexTerm = std::pair<double, cplx>;
+
 }  // namespace
 
 TEMPLATE_TEST_CASE("RegionSolver solves a system with a dense interface term",
-                   "[substructure][Serial][Parallel]", (std::pair<double, double>),
-                   (std::pair<cplx, cplx>), (std::pair<double, cplx>))
+                   "[substructure][Serial][Parallel]", RealSystemRealTerm,
+                   ComplexSystemComplexTerm, RealSystemComplexTerm)
 {
   // The system K + M (real, positive definite) or K + i M (complex symmetric) of H1 on a
   // square, with the DOFs g % 5 == 2 as Γ (in reverse order) and those g % 7 == 3 off it
