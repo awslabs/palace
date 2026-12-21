@@ -3,8 +3,6 @@
 
 #include "hierarchicalschur.hpp"
 
-#if defined(MFEM_USE_MUMPS)
-
 #include <algorithm>
 #include <limits>
 #include <numeric>
@@ -84,6 +82,8 @@ std::vector<E> Exchange(MPI_Comm comm, std::vector<std::vector<E>> out,
   }
   return in;
 }
+
+#if defined(MFEM_USE_MUMPS)
 
 // As Exchange, in two stages so that two nodes exchange one message per process rather than
 // one per pair of processes: within each node, to the process of the destination's rank on
@@ -335,6 +335,8 @@ int Find(const std::vector<HYPRE_BigInt> &rows, HYPRE_BigInt g)
   return (it != rows.end() && *it == g) ? static_cast<int>(it - rows.begin()) : -1;
 }
 
+#endif
+
 // The trailing block from row and column offset of a matrix on a grid (F, the local part of
 // this process, of which the lower triangle is referenced), to the processes of a grid of
 // its size: its lower triangle, with the upper one by symmetry. Collective on comm.
@@ -375,6 +377,8 @@ std::vector<T> ReleaseTrailing(MPI_Comm comm, const BlockCyclicGrid &from,
 }
 
 }  // namespace
+
+#if defined(MFEM_USE_MUMPS)
 
 template <typename T>
 HierarchicalSchurSolverT<T>::HierarchicalSchurSolverT(
@@ -2197,6 +2201,8 @@ void HierarchicalSchurSolverT<T>::Expand(const std::vector<T> &u,
 template class HierarchicalSchurSolverT<double>;
 template class HierarchicalSchurSolverT<std::complex<double>>;
 
+#endif
+
 template <typename T>
 std::vector<T> EliminateLeading(const BlockCyclicGrid &grid, std::vector<T> &&F, int nv,
                                 const BlockCyclicGrid &target)
@@ -2272,5 +2278,3 @@ EliminateLeadingComplex(const BlockCyclicGrid &grid, std::vector<double> &&real,
 }
 
 }  // namespace palace
-
-#endif
