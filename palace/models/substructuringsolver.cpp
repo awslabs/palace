@@ -810,18 +810,19 @@ void SubstructuringSolver::CondenseEnvironment()
     impl->LoadModel(model_path, sig_w);
     loaded = true;
   }
-  // S_E from the environment's factorization (with S^K materialized, for a magnetostatic
-  // model to save).
+  // S_E from the environment's factorization, or with S^K by the complex step, for a
+  // magnetostatic model to save (the environment's own factorization is then made when its
+  // solves come).
   const bool with_sk = impl->EnergyDiffers() && !model_path.empty();
   if (!loaded)
   {
-    impl->EnsureEnv(true);
     if (with_sk)
     {
       impl->MaterializeWithEnergy();
     }
     else
     {
+      impl->EnsureEnv(true);
       impl->S_grid = impl->env_schur->ReleaseSchurBlocks(*impl->gamma_grid);
     }
     if (!impl->magnetostatic)

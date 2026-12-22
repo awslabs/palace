@@ -159,8 +159,9 @@ struct SubstructuringSolver::Impl
   // which gives S_E and every environment interior solve, and how it is factored.
   std::unique_ptr<SchurFactorization<double>> env_schur;
   std::string env_factorization;
-  // Block size of the batched multi-RHS environment solves.
-  static constexpr int kMaterializeBlock = 32;
+  // The step of the complex step (see MaterializeWithEnergy): the terms in its square are
+  // far below rounding, and the imaginary parts far above the smallest doubles.
+  static constexpr double kComplexStep = 1.0e-20;
   // Relative tolerance of the fingerprint checks of a saved model: the fingerprints are
   // sums over elements, which the partition changes by rounding only.
   static constexpr double kFingerprintTol = 1.0e-9;
@@ -400,8 +401,16 @@ struct SubstructuringSolver::Impl
   // and, with condense, for its Schur complement S_E and condensations onto Gamma: its
   // side, the interior and then Gamma as the Schur variables. Without condense, the
   // interior alone, as an online run needs for environment fields; a later condense factors
-  // the side again with Gamma. Collective.
+  // the side again with Gamma. The hierarchical condensation always condenses, its Schur
+  // variables being Gamma's. Collective.
   void EnsureEnv(bool condense = false);
+
+  // The options of the environment's factorizations (see SchurOptions): with condense, onto
+  // Gamma, ordered in parallel by nested dissection with a parallel "ColumnOrdering", or
+  // condensed over the tree when hierarchical; at full rank, as BLR at round-off would save
+  // little of the environment's factors, and its clustering takes memory on every process
+  // in proportion to the whole environment.
+  SchurOptions EnvOptions(bool condense) const;
 
   // Recover the environment interior of full fields (region + Dirichlet parts set),
   // batched: u_E = A_EE^-1 (f - A_env u)|_E, with the environment sources f (if any).
@@ -563,13 +572,6 @@ struct SubstructuringSolver::Impl
   // absent here are recomputed on demand.
   void LoadSections(const std::string &path, const SignatureMap &map);
 
-  // Selection matrix E (parent true DOFs x marked DOFs): E(i, k) = 1 for the k-th marked
-  // DOF, numbered globally rank by rank in local order (for the interface, as
-  // iface.index). Each rank's marked DOFs are its own contiguous block, so the matrix is
-  // local.
-  std::unique_ptr<mfem::HypreParMatrix>
-  AssembleSelection(const std::vector<char> &mark) const;
-
   // Factor the region on its first solve: its side (its interior and Gamma, the region-free
   // DOFs) for its Schur complement onto Gamma, with S_E (see RegionSolver). Collective.
   void EnsureRegionSolver();
@@ -599,10 +601,10 @@ struct SubstructuringSolver::Impl
   // and checked by the constructor). Collective.
   void LoadModel(const std::string &model_path, int sig_w);
 
-  // Materialize S_E (from the environment's factorization), S^K = S_E - P^T D P and, with
-  // London sheets or domains in the environment, S^Kin = P^T M_kin^E P on gamma_grid, for
-  // a magnetostatic model to save: by batched multi-RHS environment solves for the lifts P
-  // e_c, and the condensations P^T D P e_c and P^T M_kin^E P e_c. Collective.
+  // Materialize S_E, S^K = S_E - P^T D P and, with London sheets or domains in the
+  // environment, S^Kin = P^T M_kin^E P on gamma_grid, for a magnetostatic model to save, by
+  // the complex step: the environment condensed in complex arithmetic, A + ih D, then A +
+  // ih M_kin^E, its factors discarded. Collective.
   void MaterializeWithEnergy();
 
   // Save S_E, the region mesh and the sections to the model file. Collective.

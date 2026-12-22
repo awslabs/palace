@@ -197,10 +197,12 @@ processes, MUMPS is both faster and smaller. The region solve adds ``\bm{S}_E`` 
 complement of the region and factors this dense interface system by Cholesky, on a grid of processes
 (by ScaLAPACK): its cost grows as the cube of the number of interface unknowns, and each solve
 condenses onto the interface, solves there and expands. A saved magnetostatic model also holds the
-energy operator of the environment, which takes an environment solve and a condensation (the forward
-elimination of the partial factorization, half a solve) per interface unknown, and with London
-sheets in the environment their kinetic energy operator, for another condensation per interface
-unknown and as many values again in the model. The factorizations follow the
+energy operator of the environment, which one condensation of the environment in complex arithmetic
+gives with ``\bm{S}_E``, at about four times the cost of a real one (the complex step: the imaginary
+part of the Schur complement of the environment's operator plus a small imaginary multiple of its
+regularization is that of the regularization alone, to rounding), and with London sheets in the
+environment their kinetic energy operator, for a second one, and as many values again in the model.
+The factorizations follow the
 [`"ColumnOrdering"`](../config/reference.md#config-solver-linear-columnordering) of
 `config["Solver"]["Linear"]`, and take no other option of it: they are exact, so the compression of
 STRUMPACK and the 3D algorithm of SuperLU_DIST are not used (*Palace* warns). With `"ParMETIS"` or
@@ -213,12 +215,11 @@ with their sequential counterpart. With `"Condensation": "Hierarchical"` (MUMPS 
 environment is condensed over the tree of that nested dissection instead (see [Driven
 problems](#Driven-problems)), so that no process analyzes the whole environment or holds arrays of
 its size, as an environment of a few hundred million unknowns needs. A static condensation keeps its
-factors, for the lifts of the terminals, of the sources and of the energy operator, and for the
-environment's field, at about twice the memory of one that would discard them, and is exact
-(`"CompressionTol"` is for driven runs). When running MUMPS with MPI, setting
-`OPENBLAS_NUM_THREADS=1` (or the equivalent for the BLAS in use) avoids oversubscribing cores.
-Driven runs follow the same `"ColumnOrdering"`, with the sparse direct solvers of [Driven
-problems](#Driven-problems).
+factors, for the lifts of the terminals and of the sources, and for the environment's field, at
+about twice the memory of one that would discard them, and is exact (`"CompressionTol"` is for
+driven runs). When running MUMPS with MPI, setting `OPENBLAS_NUM_THREADS=1` (or the equivalent for
+the BLAS in use) avoids oversubscribing cores. Driven runs follow the same `"ColumnOrdering"`, with
+the sparse direct solvers of [Driven problems](#Driven-problems).
 
 ## Magnetostatics
 

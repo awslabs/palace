@@ -4,6 +4,7 @@
 #include "substructuringsolverimpl.hpp"
 
 #include <cmath>
+#include <complex>
 #include <span>
 #include "linalg/lowertriangle.hpp"
 #include "utils/timer.hpp"
@@ -212,12 +213,43 @@ bool SubstructuringSolver::Impl::SourceModesMatch(const std::vector<int> &ids,
   return ok;
 }
 
+namespace
+{
+
+std::string FactorizationName(const SchurOptions &options)
+{
+  return options.hierarchical ? std::string("MUMPS hierarchical condensation")
+                              : SchurFactorizationName(options.type);
+}
+
+}  // namespace
+
+SchurOptions SubstructuringSolver::Impl::EnvOptions(bool condense) const
+{
+  const auto &sub = *iodata.solver.substructuring;
+  SchurOptions options;
+  options.type = SchurSolverFor(sub.direct_solver, SchurKind::ENVIRONMENT);
+  options.ordering = iodata.solver.linear.sym_factorization;
+  options.grid = condense ? gamma_grid.get() : nullptr;
+  options.nested_dissection = condense && sub.parallel_ordering;
+  options.hierarchical =
+      condense && sub.condensation == EnvironmentCondensation::HIERARCHICAL;
+  MFEM_VERIFY(!options.hierarchical || options.type == LinearSolver::MUMPS,
+              "The hierarchical condensation of the environment needs MUMPS!");
+  options.space = &parent_fes;
+  options.attributes = env_attributes;
+  options.leaf_rows = sub.leaf_size;
+  return options;
+}
+
 void SubstructuringSolver::Impl::EnsureEnv(bool condense)
 {
   MFEM_VERIFY(!region_only,
               "Substructuring on the mesh of the region cannot solve the environment (an "
               "excitation not in the saved model, or general Dirichlet data): run on the "
               "full mesh!");
+  condense = condense || iodata.solver.substructuring->condensation ==
+                             EnvironmentCondensation::HIERARCHICAL;
   if (env_schur && (env_condenses || !condense))
   {
     return;
@@ -231,33 +263,14 @@ void SubstructuringSolver::Impl::EnsureEnv(bool condense)
     keep[i] = iface.env_int[i] || (condense && iface.gamma[i]);
   }
   SideSystem side({&Aenv()}, keep);
-  const auto &sub = *iodata.solver.substructuring;
-  const LinearSolver type = SchurSolverFor(sub.direct_solver, SchurKind::ENVIRONMENT);
-  const bool hierarchical =
-      condense && sub.condensation == EnvironmentCondensation::HIERARCHICAL;
-  MFEM_VERIFY(!hierarchical || type == LinearSolver::MUMPS,
-              "The hierarchical condensation of the environment needs MUMPS!");
-  env_factorization = hierarchical ? std::string("MUMPS hierarchical condensation")
-                                   : SchurFactorizationName(type);
   const auto gamma = condense ? side.Indices(iface.tdofs) : std::vector<HYPRE_BigInt>{};
   MFEM_VERIFY(gamma_grid, "The environment is factored before the interface is numbered!");
   env_schur.reset();
-  // At full rank: BLR at round-off would save little of the environment's factors, and its
-  // clustering takes memory on every process in proportion to the whole environment. Onto
-  // Gamma, the environment is ordered in parallel by nested dissection with a parallel
-  // "ColumnOrdering", or condensed over the tree when hierarchical, which keeps its factors
-  // for the solves of the static path: the lifts of the terminals, the sources and S^K, and
-  // the recovery of the environment's field.
-  SchurOptions options;
-  options.type = type;
-  options.ordering = iodata.solver.linear.sym_factorization;
+  // The factors are kept for the solves of the static path: the lifts of the terminals and
+  // of the sources, and the recovery of the environment's field.
+  SchurOptions options = EnvOptions(condense);
   options.spd = true;
-  options.grid = condense ? gamma_grid.get() : nullptr;
-  options.nested_dissection = condense && sub.parallel_ordering;
-  options.hierarchical = hierarchical;
-  options.space = &parent_fes;
-  options.attributes = env_attributes;
-  options.leaf_rows = sub.leaf_size;
+  env_factorization = FactorizationName(options);
   env_schur = MakeSchurFactorization<double>(
       parent_fes.GetComm(), side.n_glob, static_cast<int>(side.rows.size()),
       {std::move(side.irn), std::move(side.jcn), std::move(side.parts[0])}, gamma,
@@ -536,100 +549,65 @@ void SubstructuringSolver::Impl::CondenseRows(const std::vector<const mfem::Vect
 
 void SubstructuringSolver::Impl::MaterializeWithEnergy()
 {
-  const int nG = iface.size, nloc = iface.count, off = iface.offset;
-  // Owned interface column -> local true DOF.
-  std::vector<int> col_to_dof(nloc, -1);
+  // The energy operator S^K = S_E - P^T D P, for the lift P of Gamma into the environment
+  // and the regularization D of A_env, and the kinetic one S^Kin = P^T M_kin^E P, by the
+  // complex step: the Schur complement onto Gamma of A + ih X, condensed in complex
+  // arithmetic, is S_E + ih P^T X P to O(h^2), so that its real part is S_E and its
+  // imaginary part over h the condensation of X, both to rounding (no difference is taken).
+  // One condensation gives S_E and S^K, and a refactorization with M_kin^E in place of D
+  // gives S^Kin; the factors are discarded, the solves of the sources and of the field
+  // coming later from the environment's own factorization (see EnsureEnv).
+  MFEM_VERIFY(gamma_grid, "The environment is condensed before the interface is numbered!");
+  BlockTimer bt(Timer::KSP_SETUP);
+  MPI_Comm comm = parent_fes.GetComm();
+  MPI_Barrier(comm);
+  const double t0 = MPI_Wtime();
+  const bool kin = EnvKinetic();
+  std::vector<char> keep(nt);
   for (int i = 0; i < nt; i++)
   {
-    if (iface.gamma[i])
-    {
-      col_to_dof[iface.index[i] - off] = i;
-    }
+    keep[i] = iface.env_int[i] || iface.gamma[i];
   }
-  // S_E from the environment's factorization, on gamma_grid. The energy operator S^K = S_E
-  // - P^T D P, for the lift p = e_c - y with y = A_EE^-1 (A_env e_c)|_E, takes the
-  // condensation P^T D p onto Gamma, and the kinetic one S^Kin = P^T M_kin^E P that of
-  // M_kin^E p, in batches of kMaterializeBlock lifts whose condensations (by rows) are
-  // added to the grid; the thin coupling is G = A_env E_Gamma.
-  S_grid = env_schur->ReleaseSchurBlocks(*gamma_grid);
-  std::unique_ptr<mfem::HypreParMatrix> E = AssembleSelection(iface.gamma);
-  std::unique_ptr<mfem::HypreParMatrix> G(mfem::ParMult(&Aenv(), E.get()));
-  E.reset();
-  const int B = kMaterializeBlock;
-  const bool kin = EnvKinetic();
-  MPI_Barrier(parent_fes.GetComm());
-  const double t_lifts = MPI_Wtime();
-  std::vector<Vector> t(B, Vector(nt)), v(kin ? 2 * B : B, Vector(nt));
-  std::vector<const mfem::Vector *> X(B), V;
-  std::vector<mfem::Vector *> Y(B);
-  Vector ec(nloc);
-  SK_grid = S_grid;
-  have_sk = true;
-  SKin_grid.assign(kin ? gamma_grid->LocalSize() : 0, 0.0);
-  have_skin = kin;
-  const mfem::HypreParMatrix &Dm = Denv();
-  std::vector<double> gr, panel;
-  for (int c0 = 0; c0 < nG; c0 += B)
+  SideSystem side({&Aenv(), &Denv(), has_sheets ? &MsheetEnv() : nullptr, MlondonEnv()},
+                  keep);
+  const std::complex<double> ih(0.0, kComplexStep), one(1.0, 0.0), zero(0.0, 0.0);
+  SchurOptions options = EnvOptions(true);
+  options.keep = false;
+  options.refactor = kin;
+  env_factorization =
+      FactorizationName(options) + " in complex arithmetic (the complex step)";
+  auto schur = MakeSchurFactorization<std::complex<double>>(
+      comm, side.n_glob, static_cast<int>(side.rows.size()),
+      {side.irn, side.jcn, side.Values<std::complex<double>>({one, ih, zero, zero})},
+      side.Indices(iface.tdofs), side.rows, options);
+  auto S = schur->ReleaseSchurBlocks(*gamma_grid);
+  S_grid.resize(S.size());
+  SK_grid.resize(S.size());
+  for (std::size_t i = 0; i < S.size(); i++)
   {
-    const int nb = std::min(B, nG - c0);
-    X.resize(nb);
-    Y.resize(nb);
-    V.resize(kin ? 2 * nb : nb);
-    for (int k = 0; k < nb; k++)
+    S_grid[i] = S[i].real();
+    SK_grid[i] = S[i].real() - S[i].imag() / kComplexStep;
+  }
+  have_sk = true;
+  SKin_grid.clear();
+  have_skin = kin;
+  if (kin)
+  {
+    schur->Values() = side.Values<std::complex<double>>({one, zero, ih, ih});
+    schur->Refactor();
+    S = schur->ReleaseSchurBlocks(*gamma_grid);
+    SKin_grid.resize(S.size());
+    for (std::size_t i = 0; i < S.size(); i++)
     {
-      const int c = c0 + k;
-      ec = 0.0;
-      if (c >= off && c < off + nloc)
-      {
-        ec(c - off) = 1.0;
-      }
-      // A_env e_c, whose env-interior part is the solve RHS.
-      G->Mult(ec, t[k]);
-      X[k] = &t[k];
-      Y[k] = &t[k];  // solve in place
-    }
-    ApplyAeeInvMulti(X, Y);
-    for (int k = 0; k < nb; k++)
-    {
-      const int c = c0 + k;
-      // The lift p = e_c - y (t[k] holds y), its regularization load D p and its kinetic
-      // load M_kin^E p.
-      t[k].Neg();
-      if (c >= off && c < off + nloc)
-      {
-        t[k].HostReadWrite()[col_to_dof[c - off]] += 1.0;
-      }
-      Dm.Mult(t[k], v[k]);
-      V[k] = &v[k];
-      if (kin)
-      {
-        KineticEnvMult(t[k], v[B + k]);
-        V[nb + k] = &v[B + k];
-      }
-    }
-    CondenseRows(V, gr);
-    // The columns of the batch of S^K (less the condensations of D p) and of S^Kin.
-    const std::size_t nv = V.size();
-    panel.resize(static_cast<std::size_t>(nloc) * nb);
-    for (int part = 0; part < (kin ? 2 : 1); part++)
-    {
-      for (int r = 0; r < nloc; r++)
-      {
-        for (int k = 0; k < nb; k++)
-        {
-          const double v = gr[r * nv + part * nb + k];
-          panel[static_cast<std::size_t>(r) * nb + k] = (part == 0) ? -v : v;
-        }
-      }
-      gamma_grid->AddFromRows(panel, off, nloc, c0, nb, (part == 0) ? SK_grid : SKin_grid);
+      SKin_grid[i] = S[i].imag() / kComplexStep;
     }
   }
-  MPI_Barrier(parent_fes.GetComm());
+  MPI_Barrier(comm);
   Mpi::Print(
-      parent_fes.GetComm(),
-      " Energy operator{} of the model from the lifts of the {:d} interface DOFs, in "
-      "batches of {:d}, in {:.1f} s\n",
-      kin ? "s S^K and S^Kin" : " S^K", nG, B, MPI_Wtime() - t_lifts);
+      comm,
+      " Energy operator{} of the model by the complex step, from {:d} condensation{} "
+      "in complex arithmetic, in {:.1f} s\n",
+      kin ? "s S^K and S^Kin" : " S^K", kin ? 2 : 1, kin ? "s" : "", MPI_Wtime() - t0);
 }
 
 }  // namespace palace
