@@ -210,7 +210,7 @@ MakeSchurFactorization(MPI_Comm comm, HYPRE_BigInt n_glob, int n_loc,
             comm, n_glob, n_loc, std::move(coo), schur_vars, tree,
             (options.compression_tol > 0.0) ? kBlrTile : 64, options.compression_tol,
             options.border, options.keep,
-            options.keep ? std::move(rows) : std::vector<int>{});
+            options.keep ? std::move(rows) : std::vector<int>{}, options.spd);
       }
       perm = std::move(tree.perm);
     }

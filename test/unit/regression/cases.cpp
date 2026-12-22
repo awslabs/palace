@@ -2852,6 +2852,21 @@ TEST_CASE("substructuring_electrostatic", "[Serial][Parallel][GPU][Regression]")
                                   "base", opts);
 }
 
+#if defined(MFEM_USE_MUMPS)
+// The same with the hierarchical condensation of the environment, which keeps its factors
+// for the lifts of the terminals and the field of the environment. The references are those
+// of substructuring_electrostatic.
+TEST_CASE("substructuring_electrostatic_hierarchical", "[Serial][Parallel][Regression]")
+{
+  palace::test::RegressionOptions opts;
+  opts.rtol = 1.0e-6;
+  opts.atol = 1.0e-19;
+  opts.paraview_fields = true;  // Solver.Electrostatic.Save = 1
+  palace::test::RunRegressionCase("substructuring_electrostatic",
+                                  "electrostatic_hierarchical.json", "hierarchical", opts);
+}
+#endif
+
 // The postprocessing of the region: the energy of its domain, and the surface flux and the
 // interface dielectric on its terminal, not those outside it. The references are a regular
 // simulation of these, solved to a tight tolerance (the substructured solves are direct).
@@ -2911,6 +2926,21 @@ TEST_CASE("substructuring_magnetostatic", "[Serial][Parallel][GPU][Regression]")
                                   "base", opts);
 }
 
+#if defined(MFEM_USE_MUMPS)
+// The same with the hierarchical condensation of the environment, which keeps its factors
+// for the lifts of the flux loops. The references are those of
+// substructuring_magnetostatic.
+TEST_CASE("substructuring_magnetostatic_hierarchical", "[Serial][Parallel][Regression]")
+{
+  palace::test::RegressionOptions opts;
+  opts.rtol = 1.0e-5;
+  opts.atol = 1.0e-19;
+  opts.paraview_fields = false;  // Solver.Magnetostatic.Save = 0
+  palace::test::RunRegressionCase("substructuring_magnetostatic",
+                                  "magnetostatic_hierarchical.json", "hierarchical", opts);
+}
+#endif
+
 // The flux loops of substructuring_magnetostatic in one excitation: the stored energy and
 // the fluxoids of the loops, without an inductance matrix. The references are regular
 // simulations.
@@ -2948,6 +2978,23 @@ TEST_CASE("substructuring_magnetostatic_london", "[Serial][Parallel][GPU][Regres
   palace::test::RunRegressionCase("substructuring_magnetostatic",
                                   "magnetostatic_london.json", "london", opts);
 }
+
+#if defined(MFEM_USE_MUMPS)
+// The same with the hierarchical condensation of the environment, whose factors kept give
+// the saved model's energy operators S^K and S^Kin by the lifts of the interface. The
+// references are those of substructuring_magnetostatic_london.
+TEST_CASE("substructuring_magnetostatic_london_hierarchical",
+          "[Serial][Parallel][Regression]")
+{
+  palace::test::RegressionOptions opts;
+  opts.rtol = 1.0e-5;
+  opts.atol = 1.0e-19;
+  opts.paraview_fields = false;  // Solver.Magnetostatic.Save = 0
+  palace::test::RunRegressionCase("substructuring_magnetostatic",
+                                  "magnetostatic_london_hierarchical.json",
+                                  "london_hierarchical", opts);
+}
+#endif
 
 // Magnetostatic substructuring with surface currents across two square holes of a film
 // that crosses the interface, one hole in the region and one in the environment. The

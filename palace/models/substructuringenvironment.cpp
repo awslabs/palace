@@ -231,19 +231,33 @@ void SubstructuringSolver::Impl::EnsureEnv(bool condense)
     keep[i] = iface.env_int[i] || (condense && iface.gamma[i]);
   }
   SideSystem side({&Aenv()}, keep);
-  const LinearSolver type =
-      SchurSolverFor(iodata.solver.substructuring->direct_solver, SchurKind::ENVIRONMENT);
-  env_factorization = SchurFactorizationName(type);
+  const auto &sub = *iodata.solver.substructuring;
+  const LinearSolver type = SchurSolverFor(sub.direct_solver, SchurKind::ENVIRONMENT);
+  const bool hierarchical =
+      condense && sub.condensation == EnvironmentCondensation::HIERARCHICAL;
+  MFEM_VERIFY(!hierarchical || type == LinearSolver::MUMPS,
+              "The hierarchical condensation of the environment needs MUMPS!");
+  env_factorization = hierarchical ? std::string("MUMPS hierarchical condensation")
+                                   : SchurFactorizationName(type);
   const auto gamma = condense ? side.Indices(iface.tdofs) : std::vector<HYPRE_BigInt>{};
   MFEM_VERIFY(gamma_grid, "The environment is factored before the interface is numbered!");
   env_schur.reset();
   // At full rank: BLR at round-off would save little of the environment's factors, and its
-  // clustering takes memory on every process in proportion to the whole environment.
+  // clustering takes memory on every process in proportion to the whole environment. Onto
+  // Gamma, the environment is ordered in parallel by nested dissection with a parallel
+  // "ColumnOrdering", or condensed over the tree when hierarchical, which keeps its factors
+  // for the solves of the static path: the lifts of the terminals, the sources and S^K, and
+  // the recovery of the environment's field.
   SchurOptions options;
   options.type = type;
   options.ordering = iodata.solver.linear.sym_factorization;
   options.spd = true;
   options.grid = condense ? gamma_grid.get() : nullptr;
+  options.nested_dissection = condense && sub.parallel_ordering;
+  options.hierarchical = hierarchical;
+  options.space = &parent_fes;
+  options.attributes = env_attributes;
+  options.leaf_rows = sub.leaf_size;
   env_schur = MakeSchurFactorization<double>(
       parent_fes.GetComm(), side.n_glob, static_cast<int>(side.rows.size()),
       {std::move(side.irn), std::move(side.jcn), std::move(side.parts[0])}, gamma,
@@ -543,6 +557,8 @@ void SubstructuringSolver::Impl::MaterializeWithEnergy()
   E.reset();
   const int B = kMaterializeBlock;
   const bool kin = EnvKinetic();
+  MPI_Barrier(parent_fes.GetComm());
+  const double t_lifts = MPI_Wtime();
   std::vector<Vector> t(B, Vector(nt)), v(kin ? 2 * B : B, Vector(nt));
   std::vector<const mfem::Vector *> X(B), V;
   std::vector<mfem::Vector *> Y(B);
@@ -608,6 +624,12 @@ void SubstructuringSolver::Impl::MaterializeWithEnergy()
       gamma_grid->AddFromRows(panel, off, nloc, c0, nb, (part == 0) ? SK_grid : SKin_grid);
     }
   }
+  MPI_Barrier(parent_fes.GetComm());
+  Mpi::Print(
+      parent_fes.GetComm(),
+      " Energy operator{} of the model from the lifts of the {:d} interface DOFs, in "
+      "batches of {:d}, in {:.1f} s\n",
+      kin ? "s S^K and S^Kin" : " S^K", nG, B, MPI_Wtime() - t_lifts);
 }
 
 }  // namespace palace

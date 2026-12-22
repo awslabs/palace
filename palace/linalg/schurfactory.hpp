@@ -66,7 +66,8 @@ struct SchurOptions
   LinearSolver type = LinearSolver::DEFAULT;
   SymbolicFactorization ordering = SymbolicFactorization::DEFAULT;
 
-  // A real positive definite matrix, and one factored again with new values.
+  // A real positive definite matrix (so factored by MUMPS, the leaves of the hierarchical
+  // condensation too), and one factored again with new values.
   bool spd = false, refactor = false;
 
   // The factors kept for the solves (SolveInternal, Condense, Reduce and Expand). Without,

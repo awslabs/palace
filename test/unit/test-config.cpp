@@ -287,9 +287,14 @@ TEST_CASE("Config Substructuring", "[config][Serial]")
                       ContainsSubstring("compresses the hierarchical condensation"));
     config["Solver"]["Substructuring"]["Condensation"] = "Hierarchical";
     config["Solver"]["Substructuring"].erase("CompressionTol");
+    // A static environment too, exactly.
     config["Problem"]["Type"] = "Electrostatic";
     config["Solver"].erase("Driven");
-    CHECK_THROWS_WITH(IoData(config, false), ContainsSubstring("driven simulations only"));
+    config["Boundaries"] = {{"Terminal", {{{"Index", 1}, {"Attributes", {2}}}}}};
+    CHECK_NOTHROW(IoData(config, false));
+    config["Solver"]["Substructuring"]["CompressionTol"] = 1.0e-9;
+    CHECK_THROWS_WITH(IoData(config, false),
+                      ContainsSubstring("a static one is condensed exactly"));
 #else
     CHECK_THROWS_WITH(IoData(config, false), ContainsSubstring("built without"));
 #endif

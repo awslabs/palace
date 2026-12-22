@@ -385,11 +385,11 @@ HierarchicalSchurSolverT<T>::HierarchicalSchurSolverT(
     MPI_Comm comm, HYPRE_BigInt n_glob, int n_loc, Coo &&A,
     const std::vector<HYPRE_BigInt> &schur_vars, const NestedDissectionOrder &tree,
     int block, double compression_tol, int border, bool keep_factors,
-    std::vector<int> vector_rows)
+    std::vector<int> vector_rows, bool spd_matrix)
   : comm(comm), mb(block), nk(static_cast<int>(schur_vars.size())),
-    compression_tol(compression_tol), border0(n_glob - border), keep(keep_factors),
-    vec_rows(std::move(vector_rows)), irn(std::move(A.irn)), jcn(std::move(A.jcn)),
-    val(std::move(A.val))
+    compression_tol(compression_tol), border0(n_glob - border), spd(spd_matrix),
+    keep(keep_factors), vec_rows(std::move(vector_rows)), irn(std::move(A.irn)),
+    jcn(std::move(A.jcn)), val(std::move(A.val))
 {
   const double t_setup = Wall(comm);
   const int rank = Mpi::Rank(comm), nranks = Mpi::Size(comm);
@@ -399,6 +399,8 @@ HierarchicalSchurSolverT<T>::HierarchicalSchurSolverT(
   MFEM_VERIFY(irn.size() == val.size() && jcn.size() == val.size(),
               "HierarchicalSchurSolver: wrong entries!");
   MFEM_VERIFY(nk > 0, "HierarchicalSchurSolver: no Schur variables!");
+  MFEM_VERIFY(!spd || (std::is_same_v<T, double>),
+              "HierarchicalSchurSolver: a positive definite matrix is real!");
   if (vec_rows.empty())
   {
     vec_rows.resize(n_loc);
@@ -1657,7 +1659,7 @@ void HierarchicalSchurSolverT<T>::MakeLeaf()
   leaf_grid = std::make_unique<BlockCyclicGrid>(leaf_comm, nb, 0, mb);
   leaf = std::make_unique<MumpsSchurSolverT<T>>(
       leaf_comm, n + nb, nl, std::move(coo), leaf_schur, kLeafCompression * compression_tol,
-      true, false, std::vector<int>{}, SymbolicFactorization::DEFAULT, mb,
+      true, spd, std::vector<int>{}, SymbolicFactorization::DEFAULT, mb,
       leaf_grid->NumProcessRows(), leaf_grid->NumProcessCols(), !keep, std::move(perm),
       false);
   leaf_nl = nl;

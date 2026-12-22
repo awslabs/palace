@@ -1835,6 +1835,113 @@ TEST_CASE_METHOD(palace::test::SharedTempDir,
                         "does not hold the face of the model's interface"));
 }
 
+#if defined(MFEM_USE_MUMPS)
+TEST_CASE_METHOD(palace::test::SharedTempDir,
+                 "SubstructuringSolver condenses a static environment hierarchically",
+                 "[substructure][Serial][Parallel]")
+{
+  // The hierarchical condensation, over leaves of a hundred unknowns or a few, keeps its
+  // factors for the solves of the static path: the lifts of the terminals give the
+  // capacitance, and those of a current in the environment and of the interface (S^K, for a
+  // saved magnetostatic model) the energy of the current, offline and online, all as
+  // MUMPS's single factorization gives them.
+  auto set = [](json &config, bool hierarchical, int leaf_size)
+  {
+    if (hierarchical)
+    {
+      config["Solver"]["Substructuring"]["Condensation"] = "Hierarchical";
+      config["Solver"]["Substructuring"]["LeafSize"] = leaf_size;
+    }
+  };
+  SECTION("Electrostatics")
+  {
+    auto capacitance = [&](bool hierarchical)
+    {
+      json config = {
+          {"Problem", {{"Type", "Electrostatic"}, {"Output", "test_output"}}},
+          {"Model", {{"Mesh", "test.msh"}}},
+          {"Domains",
+           {{"Materials",
+             {{{"Attributes", {1}}, {"Permittivity", 1.0}},
+              {{"Attributes", {2}}, {"Permittivity", 4.0}}}}}},
+          {"Boundaries",
+           {{"Terminal",
+             {{{"Index", 1}, {"Attributes", {1}}}, {{"Index", 2}, {"Attributes", {2}}}}}}},
+          {"Solver",
+           {{"Order", 2},
+            {"Substructuring",
+             {{"Region", {{"Attributes", {1}}}},
+              {"Environment", {{"Attributes", {2}}}},
+              {"SaveModel", false}}}}}};
+      set(config, hierarchical, 300);
+      IoData iodata(config, false);
+      std::vector<std::unique_ptr<Mesh>> mesh;
+      mesh.push_back(std::make_unique<Mesh>(MakeSplitCube(8)));
+      SubstructuringSolver ss(iodata, mesh);
+      ss.CondenseEnvironment();
+      return ss.CapacitanceMatrix({1, 2});
+    };
+    const mfem::DenseMatrix C0 = capacitance(false), C1 = capacitance(true);
+    for (int i = 0; i < 2; i++)
+    {
+      for (int j = 0; j < 2; j++)
+      {
+        CAPTURE(i, j, C0(i, j), C1(i, j));
+        CHECK(std::abs(C1(i, j) - C0(i, j)) <= 1.0e-10 * std::abs(C0(i, i)));
+      }
+    }
+  }
+  SECTION("Magnetostatics, offline and online")
+  {
+    auto energies = [&](bool hierarchical)
+    {
+      const std::string model_path =
+          (temp_dir / (hierarchical ? "static_hierarchical" : "static_monolithic") /
+           "environment.model")
+              .string();
+      std::array<double, 2> E;
+      for (const std::string mode : {"Offline", "Online"})
+      {
+        json config = {{"Problem", {{"Type", "Magnetostatic"}, {"Output", "test_output"}}},
+                       {"Model", {{"Mesh", "test.msh"}}},
+                       {"Domains",
+                        {{"Materials",
+                          {{{"Attributes", {1}}, {"Permeability", 1.0}},
+                           {{"Attributes", {2}}, {"Permeability", 4.0}}}}}},
+                       {"Boundaries", {}},
+                       {"Solver",
+                        {{"Order", 1},
+                         {"Substructuring",
+                          {{"Region", {{"Attributes", {1}}}},
+                           {"Environment", {{"Attributes", {2}}}}}}}}};
+        test::SetModelRun(config, mode, model_path);
+        if (mode == "Offline")
+        {
+          set(config, hierarchical, 100);
+        }
+        IoData iodata(config, false);
+        std::vector<std::unique_ptr<Mesh>> mesh;
+        mesh.push_back(std::make_unique<Mesh>(MakeSplitCube(6)));
+        // A current in the region alone online, as the model holds no source of the
+        // environment's.
+        const Vector J = ClosedCurrent(*mesh.back(), 1, (mode == "Offline") ? 1.0 : 0.5);
+        SubstructuringSolver ss(iodata, mesh);
+        ss.CondenseEnvironment();
+        E[mode == "Online"] = CurrentEnergies(ss, {1}, {J})(0, 0);
+      }
+      return E;
+    };
+    const auto E0 = energies(false), E1 = energies(true);
+    for (int k = 0; k < 2; k++)
+    {
+      CAPTURE(k, E0[k], E1[k]);
+      CHECK(E0[k] > 0.0);
+      CHECK(std::abs(E1[k] - E0[k]) <= 1.0e-10 * E0[k]);
+    }
+  }
+}
+#endif
+
 TEST_CASE("SubstructuringSolver magnetostatics ignores terminals",
           "[substructure][Serial][Parallel]")
 {
