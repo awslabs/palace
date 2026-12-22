@@ -2617,14 +2617,24 @@ void PostOperator<solver_t>::ConfigureReducedPostprocessing(const RomOperator &r
   // A tenth of the PROM tolerance, but not below the round-off of the reduced outputs.
   reduced_postprocessing_tol =
       std::max(0.1 * tol, 1.0e7 * std::numeric_limits<double>::epsilon());
+  reduced_surface_flux_forms.clear();
+  reduced_interface_energy.clear();
+  reduced_probe_E.resize(0, 0);
+  reduced_probe_B_curl.resize(0, 0);
   // The reduced magnetic form contains curl(E) only, while a Floquet wave vector adds a
-  // frequency-dependent k × E correction to the full magnetic flux density. The outputs of
+  // frequency-dependent k x E correction to the full magnetic flux density. The outputs of
   // plane waves are those of the total field, which is not in the span of the basis.
   if (fem_op->GetMaterialOp().HasWaveVector() || !fem_op->GetFloquetPortOp().Empty() ||
       !fem_op->GetPlaneWaveOp().Empty() || fem_op->GetSurfaceCurrentOp().Size() > 0 ||
-      !surf_post_op.flux_surfs.empty() || !surf_post_op.eps_surfs.empty() ||
-      surf_post_op.farfield.size() > 0 || !interp_op.GetProbes().empty() ||
+      surf_post_op.farfield.size() > 0 ||
       !fem_op->GetPortExcitations().HasSParameters())
+  {
+    return;
+  }
+  // The surface flux and interface energy forms below assume frequency-independent
+  // permittivity; a frequency-dependent material would need a weight at each frequency.
+  if ((!surf_post_op.flux_surfs.empty() || !surf_post_op.eps_surfs.empty()) &&
+      fem_op->GetMaterialOp().HasFrequencyDependentPermittivity())
   {
     return;
   }
@@ -2758,6 +2768,114 @@ void PostOperator<solver_t>::ConfigureReducedPostprocessing(const RomOperator &r
   {
     reduced_domain_energy_E_fd.emplace(idx, unpack_fd(forms));
   }
+
+  // Precompute the linear and quadratic boundary and probe forms in the real basis. The
+  // magnetic field is -1/(i omega) curl(E) of the electric field, so its basis dependence is
+  // the curl of the electric basis with a factor 1/(i omega) applied at each frequency.
+  const bool has_probes = !interp_op.GetProbes().empty();
+  const bool has_flux = !surf_post_op.flux_surfs.empty();
+  const bool has_interface = !surf_post_op.eps_surfs.empty();
+  if (has_probes || has_flux || has_interface)
+  {
+    E->Imag() = 0.0;
+    E->Imag().ExchangeFaceNbrData();
+    B->Imag() = 0.0;
+    B->Imag().ExchangeFaceNbrData();
+    if (has_interface)
+    {
+      reduced_interface_energy = GetInterfaceElectricFieldEnergyMatrices(basis);
+    }
+    std::vector<Vector> curl_basis;
+    if (has_probes || has_flux)
+    {
+      curl_basis.resize(n);
+      for (std::size_t j = 0; j < n; j++)
+      {
+        curl_basis[j].SetSize(curl.Height());
+        curl_basis[j].UseDevice(true);
+        curl.Mult(basis[j], curl_basis[j]);
+      }
+    }
+    if (has_probes)
+    {
+      // The first call sizes the probe outputs; the basis vectors are real, so only the
+      // real part of the complex-valued probe values is filled.
+      E->Real().SetFromTrueDofs(basis[0]);
+      E->Real().ExchangeFaceNbrData();
+      const auto sample_E = interp_op.ProbeField(*E);
+      B->Real().SetFromTrueDofs(curl_basis[0]);
+      B->Real().ExchangeFaceNbrData();
+      const auto sample_B = interp_op.ProbeField(*B);
+      reduced_probe_E.resize(sample_E.size(), n);
+      reduced_probe_B_curl.resize(sample_B.size(), n);
+      for (std::size_t j = 0; j < n; j++)
+      {
+        if (j > 0)
+        {
+          E->Real().SetFromTrueDofs(basis[j]);
+          E->Real().ExchangeFaceNbrData();
+          B->Real().SetFromTrueDofs(curl_basis[j]);
+          B->Real().ExchangeFaceNbrData();
+        }
+        const auto probe_E = interp_op.ProbeField(*E);
+        const auto probe_B = interp_op.ProbeField(*B);
+        for (std::size_t k = 0; k < probe_E.size(); k++)
+        {
+          reduced_probe_E(k, j) = probe_E[k].real();
+        }
+        for (std::size_t k = 0; k < probe_B.size(); k++)
+        {
+          reduced_probe_B_curl(k, j) = probe_B[k].real();
+        }
+      }
+    }
+    if (has_flux)
+    {
+      for (const auto &[idx, data] : surf_post_op.flux_surfs)
+      {
+        ReducedSurfaceFluxForm form;
+        form.type = data.type;
+        if (data.type == SurfaceFlux::POWER)
+        {
+          form.quadratic.setZero(n, n);
+          for (std::size_t j = 0; j < n; j++)
+          {
+            E->Real().SetFromTrueDofs(basis[j]);
+            E->Real().ExchangeFaceNbrData();
+            for (std::size_t k = 0; k < n; k++)
+            {
+              B->Real().SetFromTrueDofs(curl_basis[k]);
+              B->Real().ExchangeFaceNbrData();
+              form.quadratic(j, k) =
+                  surf_post_op.GetSurfaceFlux(idx, E.get(), B.get(), 1.0).real();
+            }
+          }
+        }
+        else
+        {
+          form.linear.resize(n);
+          for (std::size_t j = 0; j < n; j++)
+          {
+            if (data.type == SurfaceFlux::ELECTRIC)
+            {
+              E->Real().SetFromTrueDofs(basis[j]);
+              E->Real().ExchangeFaceNbrData();
+              form.linear[j] =
+                  surf_post_op.GetSurfaceFlux(idx, E.get(), nullptr, 1.0);
+            }
+            else
+            {
+              B->Real().SetFromTrueDofs(curl_basis[j]);
+              B->Real().ExchangeFaceNbrData();
+              form.linear[j] =
+                  surf_post_op.GetSurfaceFlux(idx, nullptr, B.get(), 1.0);
+            }
+          }
+        }
+        reduced_surface_flux_forms.emplace(idx, std::move(form));
+      }
+    }
+  }
   reduced_postprocessing_ready = true;
 }
 
@@ -2885,6 +3003,82 @@ void PostOperator<solver_t>::MeasureAndPrintReduced(int ex_idx, int step,
   }
   MeasureSParameter();
 
+  // Surface fluxes, interface energies, and probes from the precomputed basis forms.
+  measurement_cache.surface_flux_i.clear();
+  measurement_cache.surface_flux_i.reserve(surf_post_op.flux_surfs.size());
+  for (const auto &[idx, data] : surf_post_op.flux_surfs)
+  {
+    const auto it = reduced_surface_flux_forms.find(idx);
+    MFEM_VERIFY(it != reduced_surface_flux_forms.end(),
+                "Missing reduced surface flux form for surface " << idx << "!");
+    const auto &form = it->second;
+    std::complex<double> phi = 0.0;
+    if (form.type == SurfaceFlux::POWER)
+    {
+      const Eigen::VectorXd Ayr = form.quadratic * Y.col(0);
+      const Eigen::VectorXd Ayi = form.quadratic * Y.col(1);
+      phi = (Y.col(1).dot(Ayr) - Y.col(0).dot(Ayi)) / omega.real();
+    }
+    else
+    {
+      for (Eigen::Index j = 0; j < y.size(); j++)
+      {
+        phi += y(j) * form.linear[j];
+      }
+      if (form.type == SurfaceFlux::MAGNETIC)
+      {
+        phi *= 1i / omega;
+      }
+    }
+    measurement_cache.surface_flux_i.emplace_back(
+        Measurement::FluxData{idx, phi, data.type});
+  }
+  measurement_cache.interface_eps_i.clear();
+  if (const auto energy_electric_all = measurement_cache.ElectricEnergyNormalization())
+  {
+    for (const auto &entry : surf_post_op.eps_surfs)
+    {
+      const int idx = entry.first;
+      const auto it = reduced_interface_energy.find(idx);
+      MFEM_VERIFY(it != reduced_interface_energy.end(),
+                  "Missing reduced interface energy form for interface " << idx << "!");
+      const auto &A = it->second;
+      const double q =
+          Y.col(0).dot(A * Y.col(0)) + Y.col(1).dot(A * Y.col(1));
+      const double energy = electromagnetics::TimeAverageWeight(true) * q;
+      const double energy_participation = energy / *energy_electric_all;
+      const double loss_tangent_delta = surf_post_op.GetInterfaceLossTangent(idx);
+      const double quality_factor =
+          (energy_participation == 0.0 || loss_tangent_delta == 0.0)
+              ? mfem::infinity()
+              : 1.0 / (loss_tangent_delta * energy_participation);
+      measurement_cache.interface_eps_i.emplace_back(Measurement::InterfaceData{
+          idx, energy, loss_tangent_delta, energy_participation, quality_factor});
+    }
+  }
+  measurement_cache.probe_E_field.clear();
+  measurement_cache.probe_En_field.clear();
+  measurement_cache.probe_Bt_field.clear();
+  measurement_cache.probe_B_field.clear();
+#if defined(MFEM_USE_GSLIB)
+  if (!interp_op.GetProbes().empty())
+  {
+    const Eigen::MatrixX2d probe_E = reduced_probe_E * Y;
+    const Eigen::MatrixX2d probe_B = reduced_probe_B_curl * Y;
+    measurement_cache.probe_E_field.resize(probe_E.rows());
+    measurement_cache.probe_B_field.resize(probe_B.rows());
+    for (Eigen::Index k = 0; k < probe_E.rows(); k++)
+    {
+      measurement_cache.probe_E_field[k] = {probe_E(k, 0), probe_E(k, 1)};
+    }
+    for (Eigen::Index k = 0; k < probe_B.rows(); k++)
+    {
+      measurement_cache.probe_B_field[k] = {-probe_B(k, 1) / omega.real(),
+                                            probe_B(k, 0) / omega.real()};
+    }
+  }
+#endif
+
   const std::complex<double> freq =
       units.Dimensionalize<Units::ValueType::FREQUENCY>(omega) / (2 * std::numbers::pi);
   if (reduced_postprocessing_checked.contains(ex_idx))
@@ -2952,6 +3146,52 @@ void PostOperator<solver_t>::MeasureAndPrintReduced(int ex_idx, int step,
                 [](const auto &vi) { return vi.V; });
   compare_ports(reduced.wave_port_vi, full.wave_port_vi,
                 [](const auto &vi) { return vi.S; });
+  MFEM_VERIFY(reduced.surface_flux_i.size() == full.surface_flux_i.size(),
+              "Reduced and full postprocessing report different surface fluxes!");
+  double flux_scale = 0.0;
+  for (const auto &data : full.surface_flux_i)
+  {
+    flux_scale = worst(flux_scale, std::abs(data.Phi));
+  }
+  for (std::size_t i = 0; i < full.surface_flux_i.size(); i++)
+  {
+    MFEM_VERIFY(reduced.surface_flux_i[i].idx == full.surface_flux_i[i].idx &&
+                    reduced.surface_flux_i[i].type == full.surface_flux_i[i].type,
+                "Reduced and full surface fluxes are in different order!");
+    rel_error = worst(rel_error,
+                      std::abs(reduced.surface_flux_i[i].Phi - full.surface_flux_i[i].Phi) /
+                          std::max(flux_scale, 1.0e-300));
+  }
+  MFEM_VERIFY(reduced.interface_eps_i.size() == full.interface_eps_i.size(),
+              "Reduced and full postprocessing report different interface energies!");
+  double interface_scale = 0.0;
+  for (const auto &data : full.interface_eps_i)
+  {
+    interface_scale = worst(interface_scale, std::abs(data.energy));
+  }
+  for (std::size_t i = 0; i < full.interface_eps_i.size(); i++)
+  {
+    MFEM_VERIFY(reduced.interface_eps_i[i].idx == full.interface_eps_i[i].idx,
+                "Reduced and full interface energies are in different order!");
+    rel_error =
+        worst(rel_error, std::abs(reduced.interface_eps_i[i].energy -
+                                  full.interface_eps_i[i].energy) /
+                             std::max(interface_scale, 1.0e-300));
+  }
+  auto compare_probe = [&](const auto &values, const auto &exact)
+  {
+    MFEM_VERIFY(values.size() == exact.size(),
+                "Reduced and full postprocessing report different probe values!");
+    double error = 0.0, scale = 0.0;
+    for (std::size_t i = 0; i < exact.size(); i++)
+    {
+      error = worst(error, std::abs(values[i] - exact[i]));
+      scale = worst(scale, std::abs(exact[i]));
+    }
+    rel_error = worst(rel_error, error / std::max(scale, 1.0e-300));
+  };
+  compare_probe(reduced.probe_E_field, full.probe_E_field);
+  compare_probe(reduced.probe_B_field, full.probe_B_field);
   // Take the same decision on every process, since only the full path communicates.
   rel_error = std::isnan(rel_error) ? mfem::infinity() : rel_error;
   Mpi::GlobalMax(1, &rel_error, fem_op->GetComm());
