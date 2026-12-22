@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <cmath>
 #include <complex>
+#include <filesystem>
 #include <limits>
 #include <vector>
 #include <catch2/catch_test_macros.hpp>
@@ -12,6 +13,7 @@
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
 #include <catch2/matchers/catch_matchers_string.hpp>
 
+#include "driver.hpp"
 #include "fem/bilinearform.hpp"
 #include "fem/integrator.hpp"
 #include "fem/libceed/operator.hpp"
@@ -31,6 +33,10 @@
 #include "utils/geodata.hpp"
 #include "utils/iodata.hpp"
 #include "utils/labels.hpp"
+#include "utils/omp.hpp"
+#include "utils/outputdir.hpp"
+#include "utils/tablecsv.hpp"
+#include "utils/timer.hpp"
 #include "utils/units.hpp"
 
 namespace palace
@@ -2153,6 +2159,43 @@ TEST_CASE("Second-order absorbing boundary term of the coarse preconditioner",
       }
     }
   }
+}
+
+TEST_CASE_METHOD(test::SharedTempDir,
+                 "Uniform sweep reuses the dipole load across frequencies",
+                 "[spaceoperator][Serial][Parallel]")
+{
+  const auto dir =
+      std::filesystem::path(PALACE_TEST_DATA_DIR) / "regression/input/farfield_interior";
+  auto config = nlohmann::json::parse(
+      PreprocessFile((dir / "farfield_interior.json").string().c_str()));
+  config["Model"]["Mesh"] = (dir / config["Model"]["Mesh"].get<std::string>()).string();
+  config["Solver"]["Order"] = 1;
+  config["Problem"]["Verbose"] = 0;
+  config["Boundaries"].erase("Postprocessing");
+
+  MPI_Comm comm = Mpi::World();
+  auto solve = [&](const char *name, const std::vector<double> &frequencies)
+  {
+    const auto output = temp_dir / name;
+    config["Problem"]["Output"] = output.string();
+    config["Solver"]["Driven"]["Samples"][0]["Freq"] = frequencies;
+    IoData iodata(config, false);
+    MakeOutputFolder(iodata, comm);
+    BlockTimer::Reset();
+    Run(iodata, comm, utils::ConfigureOmp());
+    Mpi::Barrier(comm);
+    TableWithCSVFile energy((output / "domain-E.csv").string(), true);
+    REQUIRE(energy.table.n_cols() >= 2);
+    return energy.table[1].data;
+  };
+
+  const auto sweep = solve("sweep", {2.5, 3.0});
+  const auto single = solve("single", {3.0});
+  REQUIRE(sweep.size() == 2);
+  REQUIRE(single.size() == 1);
+  REQUIRE(single[0] > 0.0);
+  CHECK_THAT(sweep[1], Catch::Matchers::WithinRel(single[0], 1.0e-7));
 }
 
 }  // namespace palace

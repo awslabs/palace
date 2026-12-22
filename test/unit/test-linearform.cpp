@@ -7,12 +7,12 @@
 #include <vector>
 #include <mfem.hpp>
 #include <catch2/catch_test_macros.hpp>
-#include <catch2/benchmark/catch_benchmark_all.hpp>
 #include <catch2/generators/catch_generators_all.hpp>
 #include "fem/fespace.hpp"
 #include "fem/integrator.hpp"
 #include "fem/linearform.hpp"
 #include "fem/mesh.hpp"
+#include "linearform-benchmark.hpp"
 #include "test-helpers.hpp"
 #include "utils/communication.hpp"
 #include "utils/configfile.hpp"
@@ -397,58 +397,40 @@ TEST_CASE("Benchmark libCEED linear form assembly",
                                              v[d] = 1.0 + x[d] * x[d];
                                            }
                                          });
-  LinearForm form(space);
-  mfem::LinearForm reference(&space.Get());
-  if (boundary)
+  auto assemble_mfem = [&]()
   {
-    form.AddBoundaryIntegrator(source);
-    reference.AddBoundaryIntegrator(new VectorFEBoundaryLFIntegrator(source));
-  }
-  else
-  {
-    form.AddDomainIntegrator(source);
-    reference.AddDomainIntegrator(new VectorFEDomainLFIntegrator(source));
-  }
-  Vector rhs;
-  form.Assemble(rhs);
-  AssembleReference(reference);
-  Vector error(rhs);
-  error -= reference;
-  REQUIRE(linalg::Norml2(Mpi::World(), error) <=
-          2.0e-12 * linalg::Norml2(Mpi::World(), reference));
-  const std::string label =
-      std::string(boundary ? "boundary, p=" : "domain, p=") + std::to_string(order);
-  // Include coefficient tabulation, transfers and synchronization in both timings.
-  // A global norm makes completion explicit also for asynchronous device backends.
-  BENCHMARK("MFEM host linear form: " + label)
-  {
-    mfem::LinearForm baseline(&space.Get());
+    mfem::LinearForm form(&space.Get());
     if (boundary)
     {
-      baseline.AddBoundaryIntegrator(new VectorFEBoundaryLFIntegrator(source));
+      form.AddBoundaryIntegrator(new VectorFEBoundaryLFIntegrator(source));
     }
     else
     {
-      baseline.AddDomainIntegrator(new VectorFEDomainLFIntegrator(source));
+      form.AddDomainIntegrator(new VectorFEDomainLFIntegrator(source));
     }
-    AssembleReference(baseline);
-    return linalg::Norml2(Mpi::World(), baseline);
+    AssembleReference(form);
+    return Vector(form);
   };
-  BENCHMARK("libCEED fresh linear form: " + label)
+  auto assemble_ceed = [&]()
   {
-    LinearForm fresh(space);
+    LinearForm form(space);
     if (boundary)
     {
-      fresh.AddBoundaryIntegrator(source);
+      form.AddBoundaryIntegrator(source);
     }
     else
     {
-      fresh.AddDomainIntegrator(source);
+      form.AddDomainIntegrator(source);
     }
     Vector result;
-    fresh.Assemble(result);
-    return linalg::Norml2(Mpi::World(), result);
+    form.Assemble(result);
+    return result;
   };
+  const std::string label =
+      std::string(boundary ? "boundary, p=" : "domain, p=") + std::to_string(order);
+  test::CheckAndBenchmarkLinearForms(assemble_mfem, assemble_ceed,
+                                     "MFEM host linear form: " + label,
+                                     "libCEED fresh linear form: " + label);
 }
 
 }  // namespace palace

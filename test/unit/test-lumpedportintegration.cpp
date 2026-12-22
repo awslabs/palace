@@ -14,7 +14,6 @@
 #include <Eigen/Dense>
 #include <catch2/catch_test_macros.hpp>
 #include <nlohmann/json.hpp>
-#include <catch2/benchmark/catch_benchmark.hpp>
 #include <catch2/generators/catch_generators.hpp>
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
 #include <catch2/matchers/catch_matchers_string.hpp>
@@ -28,6 +27,7 @@
 #include "fem/mesh.hpp"
 #include "fixtures.hpp"
 #include "linalg/vector.hpp"
+#include "linearform-benchmark.hpp"
 #include "models/materialoperator.hpp"
 #include "models/portexcitations.hpp"
 #include "models/postoperator.hpp"
@@ -1842,18 +1842,7 @@ TEST_CASE_METHOD(palace::test::SharedTempDir, "Fresh lumped-port load on the CPW
     form.Assemble(rhs);
     return rhs;
   };
-  auto expected = assemble_mfem();
-  auto error = assemble_ceed();
-  error -= expected;
-  const double norm = linalg::Norml2(Mpi::World(), expected);
-  REQUIRE(norm > 0.0);
-  REQUIRE(linalg::Norml2(Mpi::World(), error) <= 2.0e-12 * norm);
-  BENCHMARK("CPW port 1: fresh MFEM form over all boundaries")
-  {
-    return linalg::Norml2(Mpi::World(), assemble_mfem());
-  };
-  BENCHMARK("CPW port 1: fresh libCEED form on port attributes")
-  {
-    return linalg::Norml2(Mpi::World(), assemble_ceed());
-  };
+  palace::test::CheckAndBenchmarkLinearForms(
+      assemble_mfem, assemble_ceed, "CPW port 1: fresh MFEM form over all boundaries",
+      "CPW port 1: fresh libCEED form on port attributes");
 }
