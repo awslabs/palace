@@ -262,6 +262,9 @@ public:
   mfem::Array<int> GetLsAttrList() const;
   mfem::Array<int> GetCsAttrList() const;
 
+  // Include inactive ports if they contribute to this excitation.
+  mfem::Array<int> GetExcitationAttrList(int excitation_idx) const;
+
   // Add contributions to system matrices from lumped elements with nonzero inductance,
   // resistance, and/or capacitance.
   void AddStiffnessBdrCoefficients(double coeff, MaterialPropertyCoefficient &fb);
@@ -276,9 +279,7 @@ public:
   // weight, time-harmonic excitations carry unit time-averaged incident power and time
   // domain ones unit instantaneous power (see LumpedPortData::GetExcitationPower).
   void AddExcitationBdrCoefficients(int excitation_idx, SumVectorCoefficient &fbr,
-                                    SumVectorCoefficient &fbi, bool time_harmonic,
-                                    mfem::Array<int> &real_attributes,
-                                    mfem::Array<int> &imag_attributes);
+                                    SumVectorCoefficient &fbi, bool time_harmonic);
 };
 
 }  // namespace palace

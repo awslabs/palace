@@ -19,9 +19,6 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
 
 #### New Features
 
-  - Added libCEED linear-form assembly for scalar and vector loads and reused the
-    frequency-independent excitation in uniform driven sweeps.
-    [PR 1373](https://github.com/awslabs/palace/pull/1373).
   - Added perfectly matched layer (PML) absorbing regions for 3D frequency domain driven and
     eigenmode simulations, meshed with the model (`config["Domains"]["PML"]`) or extruded by
     *Palace* from farfield boundaries of the mesh (`config["Boundaries"]["PML"]`), with a
@@ -158,6 +155,9 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     parts in place, so each row sorts half as many entries. For a matrix with 749k unknowns
     on one process, this step takes 1.6 s instead of 3.6 s.
     [PR 1334](https://github.com/awslabs/palace/pull/1334).
+  - Uniform driven frequency sweeps assemble the frequency-independent lumped port and
+    surface current excitation once per excitation, on the excited boundary attributes
+    only. [PR 1373](https://github.com/awslabs/palace/pull/1373).
 
 #### Bug Fixes
 

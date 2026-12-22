@@ -15,6 +15,7 @@
 
 #include "driver.hpp"
 #include "fem/bilinearform.hpp"
+#include "fem/coefficient.hpp"
 #include "fem/integrator.hpp"
 #include "fem/libceed/operator.hpp"
 #include "fem/mesh.hpp"
@@ -2161,25 +2162,80 @@ TEST_CASE("Second-order absorbing boundary term of the coarse preconditioner",
   }
 }
 
-TEST_CASE_METHOD(test::SharedTempDir,
-                 "Uniform sweep reuses the dipole load across frequencies",
-                 "[spaceoperator][Serial][Parallel]")
+TEST_CASE("Lumped port and surface current match unrestricted assembly",
+          "[spaceoperator][Serial][Parallel]")
+{
+  using nlohmann::json;
+  const auto comm = Mpi::World();
+  IoData iodata{Units(1.0e-6, 7.0)};
+  iodata.model.mesh = std::filesystem::path(PALACE_TEST_DATA_DIR) /
+                      "lumpedport_mesh/cube_mesh_3_2_1_hex.msh";
+  iodata.model.L0 = 1.0e-6;
+  iodata.model.Lc = 7.0;
+  iodata.model.crack_bdr_elements = false;
+  iodata.solver.order = 1;
+  json domains = {{"Materials", json::array({{{"Attributes", {1, 2, 3, 4, 5, 6}},
+                                              {"Permeability", 1.0},
+                                              {"Permittivity", 1.0}}})}};
+  iodata.domains = config::DomainData(domains);
+  json boundaries = {
+      {"LumpedPort", json::array({{{"Index", 1},
+                                   {"R", 50.0},
+                                   {"Attributes", {1}},
+                                   {"Direction", "+Y"},
+                                   {"Excitation", true},
+                                   {"ExcitationPhase", 60.0}}})},
+      {"SurfaceCurrent",
+       json::array({{{"Index", 2}, {"Attributes", {9, 11}}, {"Direction", "+Y"}}})}};
+  iodata.boundaries = config::BoundaryData(boundaries);
+  iodata.CheckConfiguration();
+  auto meshes = LoadMesh(iodata, comm);
+  SpaceOperator op(iodata, meshes);
+  ComplexVector rhs;
+  REQUIRE(op.GetExcitationVector1(1, rhs));
+
+  auto &space = op.GetNDSpace();
+  SumVectorCoefficient real(3), imag(3);
+  op.GetLumpedPortOp().AddExcitationBdrCoefficients(1, real, imag, true);
+  op.GetSurfaceCurrentOp().AddExcitationBdrCoefficients(real);
+  auto check = [&](SumVectorCoefficient &coeff, const Vector &actual)
+  {
+    mfem::ParLinearForm form(&space.Get());
+    form.AddBoundaryIntegrator(new VectorFEBoundaryLFIntegrator(coeff));
+    form.UseFastAssembly(false);
+    form.UseDevice(false);
+    form.Assemble();
+    form.UseDevice(true);
+    Vector expected(space.GetTrueVSize());
+    space.GetProlongationMatrix()->MultTranspose(form, expected);
+    linalg::SetSubVector(expected, op.GetNDDbcTDofLists().back(), 0.0);
+    const double norm = linalg::Norml2(comm, expected);
+    REQUIRE(norm > 0.0);
+    expected -= actual;
+    CHECK(linalg::Norml2(comm, expected) <= 1.0e-12 * norm);
+  };
+  check(real, rhs.Real());
+  check(imag, rhs.Imag());
+}
+
+TEST_CASE_METHOD(test::SharedTempDir, "Uniform sweep reuses a complex lumped port load",
+                 "[driven][Serial][Parallel]")
 {
   const auto dir =
-      std::filesystem::path(PALACE_TEST_DATA_DIR) / "regression/input/farfield_interior";
+      std::filesystem::path(PALACE_TEST_DATA_DIR) / "regression/input/cavity2d";
   auto config = nlohmann::json::parse(
-      PreprocessFile((dir / "farfield_interior.json").string().c_str()));
+      PreprocessFile((dir / "cavity2d_driven.json").string().c_str()));
   config["Model"]["Mesh"] = (dir / config["Model"]["Mesh"].get<std::string>()).string();
-  config["Solver"]["Order"] = 1;
   config["Problem"]["Verbose"] = 0;
-  config["Boundaries"].erase("Postprocessing");
 
   MPI_Comm comm = Mpi::World();
-  auto solve = [&](const char *name, const std::vector<double> &frequencies)
+  auto solve = [&](const char *name, double phase, const std::vector<double> &frequencies)
   {
     const auto output = temp_dir / name;
     config["Problem"]["Output"] = output.string();
-    config["Solver"]["Driven"]["Samples"][0]["Freq"] = frequencies;
+    config["Boundaries"]["LumpedPort"][0]["ExcitationPhase"] = phase;
+    config["Solver"]["Driven"] = {
+        {"Samples", {{{"Type", "Point"}, {"Freq", frequencies}, {"SaveStep", 0}}}}};
     IoData iodata(config, false);
     MakeOutputFolder(iodata, comm);
     BlockTimer::Reset();
@@ -2190,8 +2246,10 @@ TEST_CASE_METHOD(test::SharedTempDir,
     return energy.table[1].data;
   };
 
-  const auto sweep = solve("sweep", {2.5, 3.0});
-  const auto single = solve("single", {3.0});
+  // A phase rotation of a single source preserves energy. Dropping the imaginary
+  // part of the drive would leave only one quarter of the energy at 60 degrees.
+  const auto sweep = solve("sweep", 60.0, {0.1, 0.15});
+  const auto single = solve("single", 0.0, {0.15});
   REQUIRE(sweep.size() == 2);
   REQUIRE(single.size() == 1);
   REQUIRE(single[0] > 0.0);

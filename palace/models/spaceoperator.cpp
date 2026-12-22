@@ -15,7 +15,6 @@
 #include "fem/coefficient.hpp"
 #include "fem/integrator.hpp"
 #include "fem/libceed/ceed.hpp"
-#include "fem/linearform.hpp"
 #include "fem/mesh.hpp"
 #include "fem/multigrid.hpp"
 #include "fem/qfunctions/coeff/coeff_qf.h"
@@ -2085,21 +2084,6 @@ auto BuildLevelParOperator<ComplexOperator>(std::unique_ptr<Operator> &&br,
   return std::make_unique<ComplexParOperator>(std::move(br), std::move(bi), fespace);
 }
 
-void AssembleBoundaryLoad(FiniteElementSpace &space, mfem::VectorCoefficient &coefficient,
-                          mfem::Array<int> &attributes, Vector &rhs)
-{
-  attributes.Sort();
-  attributes.Unique();
-  std::vector<int> selected;
-  for (int attr : attributes)
-  {
-    selected.push_back(attr);
-  }
-  LinearForm form(space);
-  form.AddBoundaryIntegratorOnAttributes(coefficient, selected);
-  form.Assemble(rhs);
-}
-
 // L2-project a boundary VectorCoefficient onto the Nedelec tangent-trace space on the
 // port surface: assemble the boundary mass M_bdr on port elements and CG-solve
 // M_bdr * e = f. MFEM's ProjectBdrCoefficientTangent is a DOF-functional interpolant,
@@ -2113,14 +2097,25 @@ void ProjectBdrCoefficientViaMassSolve(SumVectorCoefficient &fb, const LumpedPor
                                        FiniteElementSpace &nd_fespace, MPI_Comm comm,
                                        Vector &result)
 {
-  // Assemble the boundary linear form f = ∫ φ_i · coeff dS (parallel-correct via P^T).
-  Vector rhs;
-  mfem::Array<int> attributes;
+  mfem::Array<int> attr_list;
   for (const auto &elem : data.elems)
   {
-    attributes.Append(elem->GetAttrList());
+    attr_list.Append(elem->GetAttrList());
   }
-  AssembleBoundaryLoad(nd_fespace, fb, attributes, rhs);
+  attr_list.Sort();
+  attr_list.Unique();
+  const auto &mesh = nd_fespace.GetParMesh();
+  int bdr_attr_max = mesh.bdr_attributes.Size() ? mesh.bdr_attributes.Max() : 0;
+  mfem::Array<int> attr_marker;
+  mesh::AttrToMarker(bdr_attr_max, attr_list, attr_marker);
+
+  // Assemble the boundary linear form f = ∫ φ_i · coeff dS (parallel-correct via P^T).
+  mfem::LinearForm rhs(&nd_fespace.Get());
+  rhs.AddBoundaryIntegrator(new VectorFEBoundaryLFIntegrator(fb), attr_marker);
+  rhs.UseFastAssembly(false);
+  rhs.UseDevice(false);
+  rhs.Assemble();
+  rhs.UseDevice(true);
   nd_fespace.GetProlongationMatrix()->MultTranspose(rhs, result);
 
   // Assemble boundary mass matrix M_bdr = ∫ φ_i · φ_j dS on port surface.
@@ -2138,16 +2133,6 @@ void ProjectBdrCoefficientViaMassSolve(SumVectorCoefficient &fb, const LumpedPor
 
   // M_bdr is zero off the port, so set non-port DOFs essential with DIAG_ONE to get a
   // full-rank SPD system on the full T-space. non_port_tdof_list must outlive M_bdr.
-  mfem::Array<int> attr_list;
-  for (const auto &elem : data.elems)
-  {
-    attr_list.Append(elem->GetAttrList());
-  }
-  const auto &mesh = nd_fespace.GetParMesh();
-  int bdr_attr_max = mesh.bdr_attributes.Size() ? mesh.bdr_attributes.Max() : 0;
-  mfem::Array<int> attr_marker;
-  mesh::AttrToMarker(bdr_attr_max, attr_list, attr_marker);
-
   mfem::Array<int> port_tdof_list;
   nd_fespace.Get().GetEssentialTrueDofs(attr_marker, port_tdof_list);
 
@@ -3187,10 +3172,7 @@ bool SpaceOperator::AddExcitationVector1Internal(int excitation_idx, Vector &RHS
 
   // Boundary sources
   SumVectorCoefficient fb(GetMesh().SpaceDimension()), fbi(GetMesh().SpaceDimension());
-  auto real_attributes = surf_j_op.GetAttrList();
-  mfem::Array<int> imag_attributes;
-  lumped_port_op.AddExcitationBdrCoefficients(excitation_idx, fb, fbi, time_harmonic,
-                                              real_attributes, imag_attributes);
+  lumped_port_op.AddExcitationBdrCoefficients(excitation_idx, fb, fbi, time_harmonic);
   surf_j_op.AddExcitationBdrCoefficients(fb);  // No excitation_idx — currently in all
 
   // Domain sources (current dipoles) - use integrator-based approach
@@ -3211,17 +3193,29 @@ bool SpaceOperator::AddExcitationVector1Internal(int excitation_idx, Vector &RHS
               "A complex excitation weight (ExcitationPhase not a multiple of 180 "
               "degrees) is not supported for real (time domain) excitations!");
 
-  if (!empty[0])
+  auto attributes = lumped_port_op.GetExcitationAttrList(excitation_idx);
+  attributes.Append(surf_j_op.GetAttrList());
+  attributes.Sort();
+  attributes.Unique();
+  const auto &bdr = GetNDSpace().GetParMesh().bdr_attributes;
+  auto marker = mesh::AttrToMarker(bdr.Size() ? bdr.Max() : 0, attributes);
+
+  if (!empty[0] || !empty[1])
   {
-    Vector rhs1;
-    AssembleBoundaryLoad(GetNDSpace(), fb, real_attributes, rhs1);
-    GetNDSpace().GetProlongationMatrix()->AddMultTranspose(rhs1, RHS1r);
-  }
-  if (!empty[1])
-  {
-    // Point dipoles are distributions, not quadrature-evaluated coefficients.
     mfem::ParLinearForm rhs1(&GetNDSpace().Get());
-    current_dipole_op.AddExcitationDomainIntegrators(rhs1);
+
+    // Add boundary integrators
+    if (!empty[0])
+    {
+      rhs1.AddBoundaryIntegrator(new VectorFEBoundaryLFIntegrator(fb), marker);
+    }
+
+    // Add domain integrators for current dipoles
+    if (!empty[1])
+    {
+      current_dipole_op.AddExcitationDomainIntegrators(rhs1);
+    }
+
     rhs1.UseFastAssembly(false);
     rhs1.UseDevice(false);
     rhs1.Assemble();
@@ -3232,8 +3226,12 @@ bool SpaceOperator::AddExcitationVector1Internal(int excitation_idx, Vector &RHS
   // Imaginary part of the lumped port boundary sources.
   if (!empty[2])
   {
-    Vector rhs1i;
-    AssembleBoundaryLoad(GetNDSpace(), fbi, imag_attributes, rhs1i);
+    mfem::ParLinearForm rhs1i(&GetNDSpace().Get());
+    rhs1i.AddBoundaryIntegrator(new VectorFEBoundaryLFIntegrator(fbi), marker);
+    rhs1i.UseFastAssembly(false);
+    rhs1i.UseDevice(false);
+    rhs1i.Assemble();
+    rhs1i.UseDevice(true);
     GetNDSpace().GetProlongationMatrix()->AddMultTranspose(rhs1i, *RHS1i);
   }
   return true;

@@ -122,7 +122,7 @@ private:
   // with the physical coordinates of the quadrature points for 3D elements. Built on demand
   // for each Ceed context.
   mutable std::map<
-      std::pair<bool, std::vector<int>>,
+      std::vector<int>,
       std::unordered_map<Ceed,
                          std::optional<ceed::GeometryObjectMap<ceed::CeedGeomFactorData>>>>
       geom_data_attr;
@@ -249,15 +249,14 @@ public:
   const ceed::GeometryObjectMap<ceed::CeedGeomFactorData> &
   GetCeedGeomFactorData(Ceed ceed) const;
 
-  // Geometry factor data of the domain or boundary elements with the given (global, sorted)
+  // Geometry factor data of the domain elements with the given (global, sorted) domain
   // attributes only, for integrators restricted to these elements (see
   // BilinearForm::AddDomainIntegratorOnAttributes). For 3D elements, it also stores the
   // physical coordinates of the quadrature points, for QFunctions with spatially varying
   // coefficients (such as the PML material tensors). The shared element subsets do not
   // apply to this data (its active subset is empty).
   const ceed::GeometryObjectMap<ceed::CeedGeomFactorData> &
-  GetCeedGeomFactorData(Ceed ceed, const std::vector<int> &attr_list,
-                        bool boundary = false) const;
+  GetCeedGeomFactorData(Ceed ceed, const std::vector<int> &attr_list) const;
 
   // Configure the process-local libCEED attributes in the shared active-domain and
   // active-boundary element sets. The sets must be configured before geometry data is

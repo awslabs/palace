@@ -21,19 +21,15 @@
 #include "fem/bilinearform.hpp"
 #include "fem/fespace.hpp"
 #include "fem/gridfunction.hpp"
-#include "fem/integrator.hpp"
-#include "fem/linearform.hpp"
 #include "fem/lumpedelement.hpp"
 #include "fem/mesh.hpp"
 #include "fixtures.hpp"
 #include "linalg/vector.hpp"
-#include "linearform-benchmark.hpp"
 #include "models/materialoperator.hpp"
 #include "models/portexcitations.hpp"
 #include "models/postoperator.hpp"
 #include "models/postoperatorcsv.hpp"
 #include "models/spaceoperator.hpp"
-#include "test-helpers.hpp"
 #include "utils/communication.hpp"
 #include "utils/configfile.hpp"
 #include "utils/filesystem.hpp"
@@ -375,8 +371,7 @@ TEST_CASE("LumpedPort batched voltages", "[lumped_port][Serial][Parallel][GPU]")
   CheckBatched();
 }
 
-TEST_CASE("LumpedPort_BasicTests_1ElementPort_Cube321",
-          "[lumped_port][Serial][Parallel][GPU]")
+TEST_CASE("LumpedPort_BasicTests_1ElementPort_Cube321", "[lumped_port][Serial][Parallel]")
 {
   // This is a test of a square lumped port with R=50 Ohm. It tests the geometry,
   // integrators, and port vectors associated with lumped port properties.
@@ -1251,7 +1246,7 @@ TEST_CASE("LumpedPort excitation weight from amplitude and phase", "[lumped_port
   }
 }
 
-TEST_CASE("LumpedPort weighted excitation vector", "[lumped_port][Serial][Parallel][GPU]")
+TEST_CASE("LumpedPort weighted excitation vector", "[lumped_port][Serial][Parallel]")
 {
   MPI_Comm comm = Mpi::World();
   auto [mesh_is_hex, mesh_path] =
@@ -1800,49 +1795,4 @@ TEST_CASE_METHOD(test::SharedTempDir,
     CHECK(header.find("E_cap") != std::string::npos);
     CHECK(row.find("nan") == std::string::npos);
   }
-}
-
-TEST_CASE_METHOD(palace::test::SharedTempDir, "Fresh lumped-port load on the CPW mesh",
-                 "[!benchmark][Benchmark][LinearFormBenchmark][Serial][GPU]")
-{
-  const auto dir = std::filesystem::path(PALACE_TEST_DATA_DIR) / "regression/input/cpw";
-  auto input = PreprocessFile((dir / "cpw_lumped_uniform.json").string().c_str());
-  auto config = nlohmann::json::parse(input);
-  config["Model"]["Mesh"] = (dir / config["Model"]["Mesh"].get<std::string>()).string();
-  config["Problem"]["Output"] = temp_dir.string();
-  IoData iodata(config, false);
-  palace::test::IntegrationSettingsGuard settings(iodata.solver);
-  auto meshes = LoadScaleParMesh(iodata, Mpi::World());
-  SpaceOperator op(iodata, meshes);
-  auto &space = op.GetNDSpace();
-  SumVectorCoefficient real(3), imag(3);
-  mfem::Array<int> real_attributes, imag_attributes;
-  op.GetLumpedPortOp().AddExcitationBdrCoefficients(1, real, imag, true, real_attributes,
-                                                    imag_attributes);
-  real_attributes.Sort();
-  real_attributes.Unique();
-  const std::vector<int> attributes(real_attributes.begin(), real_attributes.end());
-  REQUIRE_FALSE(attributes.empty());
-
-  auto assemble_mfem = [&]()
-  {
-    mfem::LinearForm form(&space.Get());
-    form.AddBoundaryIntegrator(new VectorFEBoundaryLFIntegrator(real));
-    form.UseFastAssembly(false);
-    form.UseDevice(false);
-    form.Assemble();
-    form.UseDevice(true);
-    return Vector(form);
-  };
-  auto assemble_ceed = [&]()
-  {
-    LinearForm form(space);
-    form.AddBoundaryIntegratorOnAttributes(real, attributes);
-    Vector rhs;
-    form.Assemble(rhs);
-    return rhs;
-  };
-  palace::test::CheckAndBenchmarkLinearForms(
-      assemble_mfem, assemble_ceed, "CPW port 1: fresh MFEM form over all boundaries",
-      "CPW port 1: fresh libCEED form on port attributes");
 }
