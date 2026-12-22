@@ -4659,6 +4659,39 @@ json PROMModelSetup(const fs::path &temp_dir, const std::string &model,
   return setup_json;
 }
 
+TEST_CASE_METHOD(palace::test::SharedTempDir,
+                 "RomOperator restores wave port tolerances after synthesis",
+                 "[romoperator][waveportoperator][Serial][Parallel]")
+{
+  auto setup = PROMModelSetup(temp_dir, "wave port synthesis", "AMS");
+  auto &ports = setup["Boundaries"]["WavePort"];
+  ports[0]["EigenTol"] = 2.0e-7;
+  ports[0]["KSPTol"] = 3.0e-9;
+  ports[1]["EigenTol"] = 4.0e-7;
+  ports[1]["KSPTol"] = 5.0e-9;
+  IoData iodata(setup, false);
+  auto mesh = LoadScaleParMesh2(iodata, Mpi::World());
+  SpaceOperator space_op(iodata, mesh);
+  RomOperatorTest op(iodata, space_op, 4);
+  op.AddLumpedPortModesForSynthesis();
+  op.AddWavePortModesForSynthesis(iodata.solver.driven.sample_f.front());
+
+  const auto matrices = op.CalculateNormalizedPROMMatrices(iodata.units);
+  REQUIRE(matrices.wave_port_fits.size() == 2);
+  for (const auto &[idx, port] : space_op.GetWavePortOp())
+  {
+    CAPTURE(idx);
+    const auto &configured = iodata.boundaries.waveport.at(idx);
+    const auto &solver = port.GetModeSolver();
+    CHECK(solver.GetEigTol() == configured.eig_tol);
+    if (const auto *ksp = solver.GetLinearSolver())
+    {
+      CHECK(ksp->GetRelTol() == configured.ksp_tol);
+    }
+    CHECK(port.omega0 < 0.0);
+  }
+}
+
 // ‖Vᵀ W (u - V c)‖ / ‖u‖_W for the basis V of rom_op, which is orthonormal in the inner
 // product with the weight W (that of circuit synthesis, or the identity): zero if V c is
 // the orthogonal projection of u onto the basis.

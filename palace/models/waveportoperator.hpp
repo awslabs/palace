@@ -222,6 +222,7 @@ public:
   [[nodiscard]] constexpr bool HasExcitation() const { return excitation != 0; }
   [[nodiscard]] bool HasVoltageCoords() const { return has_voltage_coords; }
 
+  const ModeEigenSolver &GetModeSolver() const { return *mode_solver; }
   const auto &GetAttrList() const { return attr_list; }
   const auto &GetAttrMarker() const { return attr_marker; }
 
