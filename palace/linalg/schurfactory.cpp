@@ -3,11 +3,16 @@
 
 #include "schurfactory.hpp"
 
+#include <algorithm>
 #include <array>
 #include <complex>
 #include "linalg/blockcyclic.hpp"
 #include "linalg/directschur.hpp"
+#include "linalg/hierarchicalschur.hpp"
 #include "linalg/mumpsschur.hpp"
+#include "linalg/nesteddissection.hpp"
+#include "utils/communication.hpp"
+#include "utils/memoryreporting.hpp"
 
 namespace palace
 {
@@ -35,6 +40,94 @@ bool Built(LinearSolver type)
       return false;
   }
 }
+
+#if defined(MFEM_USE_MUMPS)
+
+// The tiles of the hierarchical condensation's fronts in block low-rank form, the block
+// size of their grids (see EliminateFrontBlr): tiles of 256 leave the panels' updates about
+// as few dense flops as tiles of 512, with half the solve of each panel's tile column.
+constexpr int kBlrTile = 256;
+
+// The nested dissection of the rows of a system of the true DOFs of the options' space,
+// into leaves of at most their leaf_rows rows (see SchurOptions), with its time and the
+// growth of the peak memory of the processes, and the orderings of the leaves of several
+// processes on their first processes. Collective.
+NestedDissectionOrder Dissect(MPI_Comm comm, int n_loc, const std::vector<int> &irn,
+                              const std::vector<int> &jcn, const std::vector<int> &rows,
+                              const std::vector<HYPRE_BigInt> &schur_vars,
+                              const SchurOptions &options)
+{
+  MFEM_VERIFY(options.space,
+              "A nested dissection of a system needs the space of its true DOFs!");
+  const auto &space = *options.space;
+  const long peak0 = memory_reporting::GetPeakMemory();
+  MPI_Barrier(comm);
+  const double t0 = MPI_Wtime();
+  // The leaves' size: given, or by default the unknowns of kLeafElements elements of the
+  // attributes on at most about kLeafProcesses processes for the hierarchical condensation,
+  // and kNestedDissectionLeafRows for MUMPS's ordering.
+  long long leaf_rows = options.leaf_rows;
+  if (leaf_rows == 0 && options.hierarchical)
+  {
+    // The system's rows of true DOFs, and the elements of its attributes.
+    double count[2] = {0.0, 0.0};
+    for (int r : rows)
+    {
+      count[0] += (r >= 0);
+    }
+    const auto &mesh = *space.GetParMesh();
+    for (int e = 0; e < mesh.GetNE(); e++)
+    {
+      count[1] += (std::ranges::find(options.attributes, mesh.GetAttribute(e)) !=
+                   options.attributes.end());
+    }
+    Mpi::GlobalSum(2, count, comm);
+    leaf_rows = static_cast<long long>(static_cast<double>(kLeafElements) * count[0] /
+                                       std::max(count[1], 1.0)) +
+                1;
+    leaf_rows = std::min(
+        leaf_rows, static_cast<long long>(count[0] * kLeafProcesses / Mpi::Size(comm)) + 1);
+  }
+  else if (leaf_rows == 0)
+  {
+    leaf_rows = kNestedDissectionLeafRows;
+  }
+  // The rows of a mesh entity's unknowns ordered together in the leaves, a row of no true
+  // DOF (a bordering unknown) alone.
+  const auto entity = TrueDofEntities(space);
+  std::vector<long long> groups(n_loc);
+  for (int r = 0; r < n_loc; r++)
+  {
+    groups[r] = (rows[r] >= 0) ? entity[rows[r]] : -1 - static_cast<long long>(r);
+  }
+  auto tree = NestedDissection(comm, n_loc, irn, jcn, rows, *space.Dof_TrueDof_Matrix(),
+                               schur_vars, leaf_rows, groups);
+  MPI_Barrier(comm);
+  const double seconds = MPI_Wtime() - t0;
+  double grow[2];
+  grow[0] = grow[1] = static_cast<double>(memory_reporting::GetPeakMemory() - peak0);
+  Mpi::GlobalMax(1, &grow[0], comm);
+  Mpi::GlobalSum(1, &grow[1], comm);
+  long long leaves = 0, separators = 0, largest = 0;
+  for (std::size_t k = 0; k < tree.size.size(); k++)
+  {
+    const bool leaf =
+        std::ranges::find(tree.parent, static_cast<int>(k)) == tree.parent.end();
+    (leaf ? leaves : separators) += tree.size[k];
+    largest = leaf ? largest : std::max(largest, tree.size[k]);
+  }
+  Mpi::Print(comm,
+             " Nested dissection of the environment over {:d} processes, into leaves of "
+             "at most {:d} unknowns, in {:.1f} s (peak memory per rank +{} max, +{} "
+             "avg): {:d} unknowns in the leaves, {:d} in the separators (largest {:d}, at "
+             "the root {:d})\n",
+             Mpi::Size(comm), leaf_rows, seconds, memory_reporting::FormatBytes(grow[0]),
+             memory_reporting::FormatBytes(grow[1] / Mpi::Size(comm)), leaves, separators,
+             largest, tree.size.empty() ? 0 : tree.size[0]);
+  return tree;
+}
+
+#endif
 
 }  // namespace
 
@@ -95,50 +188,57 @@ std::string SchurFactorizationName(LinearSolver type)
 
 template <typename T>
 std::unique_ptr<SchurFactorization<T>>
-MakeSchurFactorization(LinearSolver type, SymbolicFactorization ordering, MPI_Comm comm,
-                       HYPRE_BigInt n_glob, int n_loc,
+MakeSchurFactorization(MPI_Comm comm, HYPRE_BigInt n_glob, int n_loc,
                        typename SchurFactorization<T>::Coo &&coo,
                        const std::vector<HYPRE_BigInt> &schur_vars, std::vector<int> rows,
-                       bool spd, bool refactor, const BlockCyclicGrid *grid, bool discard,
-                       std::vector<int> perm_in, double blr_tol)
+                       const SchurOptions &options)
 {
-  // Without internal variables, the Schur complement is the matrix itself, which a partial
-  // factorization does not take (MUMPS's analysis fails on it): DirectSchurSolverT gives
-  // it without a factorization.
-  const bool internal = n_glob > static_cast<HYPRE_BigInt>(schur_vars.size());
 #if defined(MFEM_USE_MUMPS)
-  if (type == LinearSolver::MUMPS && internal)
+  if (options.type == LinearSolver::MUMPS)
   {
-    return grid
-               ? std::make_unique<MumpsSchurSolverT<T>>(
-                     comm, n_glob, n_loc, std::move(coo), schur_vars, blr_tol, refactor,
-                     spd, std::move(rows), ordering, grid->BlockSize(),
-                     grid->NumProcessRows(), grid->NumProcessCols(), discard,
-                     std::move(perm_in))
-               : std::make_unique<MumpsSchurSolverT<T>>(
-                     comm, n_glob, n_loc, std::move(coo), schur_vars, blr_tol, refactor,
-                     spd, std::move(rows), ordering, 64, 0, 0, discard, std::move(perm_in));
+    // MUMPS analyzes a matrix with a Schur complement on its host alone: with a nested
+    // dissection, the matrix is ordered in parallel and MUMPS is given the order, or the
+    // hierarchical condensation condenses it over the tree instead, with keep for the
+    // solves of vectors of the rows.
+    std::vector<int> perm;
+    if (options.nested_dissection || options.hierarchical)
+    {
+      auto tree = Dissect(comm, n_loc, coo.irn, coo.jcn, rows, schur_vars, options);
+      if (options.hierarchical)
+      {
+        return std::make_unique<HierarchicalSchurSolverT<T>>(
+            comm, n_glob, n_loc, std::move(coo), schur_vars, tree,
+            (options.compression_tol > 0.0) ? kBlrTile : 64, options.compression_tol,
+            options.border, options.keep,
+            options.keep ? std::move(rows) : std::vector<int>{});
+      }
+      perm = std::move(tree.perm);
+    }
+    // Without internal variables, the Schur complement is the matrix itself, which a
+    // partial factorization does not take (MUMPS's analysis fails on it):
+    // DirectSchurSolverT gives it without a factorization.
+    if (n_glob > static_cast<HYPRE_BigInt>(schur_vars.size()))
+    {
+      const auto *grid = options.grid;
+      return std::make_unique<MumpsSchurSolverT<T>>(
+          comm, n_glob, n_loc, std::move(coo), schur_vars, options.compression_tol,
+          options.refactor, options.spd, std::move(rows), options.ordering,
+          grid ? grid->BlockSize() : 64, grid ? grid->NumProcessRows() : 0,
+          grid ? grid->NumProcessCols() : 0, !options.keep, std::move(perm));
+    }
   }
-#else
-  MFEM_CONTRACT_VAR(spd);
-  MFEM_CONTRACT_VAR(refactor);
-  MFEM_CONTRACT_VAR(grid);
-  MFEM_CONTRACT_VAR(discard);
-  MFEM_CONTRACT_VAR(perm_in);
-  MFEM_CONTRACT_VAR(blr_tol);
 #endif
-  return std::make_unique<DirectSchurSolverT<T>>(
-      comm, n_glob, n_loc, std::move(coo), schur_vars, std::move(rows), type, ordering);
+  return std::make_unique<DirectSchurSolverT<T>>(comm, n_glob, n_loc, std::move(coo),
+                                                 schur_vars, std::move(rows), options.type,
+                                                 options.ordering);
 }
 
 template std::unique_ptr<SchurFactorization<double>> MakeSchurFactorization<double>(
-    LinearSolver, SymbolicFactorization, MPI_Comm, HYPRE_BigInt, int,
-    SchurFactorization<double>::Coo &&, const std::vector<HYPRE_BigInt> &, std::vector<int>,
-    bool, bool, const BlockCyclicGrid *, bool, std::vector<int>, double);
+    MPI_Comm, HYPRE_BigInt, int, SchurFactorization<double>::Coo &&,
+    const std::vector<HYPRE_BigInt> &, std::vector<int>, const SchurOptions &);
 template std::unique_ptr<SchurFactorization<std::complex<double>>>
 MakeSchurFactorization<std::complex<double>>(
-    LinearSolver, SymbolicFactorization, MPI_Comm, HYPRE_BigInt, int,
-    SchurFactorization<std::complex<double>>::Coo &&, const std::vector<HYPRE_BigInt> &,
-    std::vector<int>, bool, bool, const BlockCyclicGrid *, bool, std::vector<int>, double);
+    MPI_Comm, HYPRE_BigInt, int, SchurFactorization<std::complex<double>>::Coo &&,
+    const std::vector<HYPRE_BigInt> &, std::vector<int>, const SchurOptions &);
 
 }  // namespace palace

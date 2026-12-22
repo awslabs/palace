@@ -376,15 +376,19 @@ void CheckSubset(int processes, bool empty_last = false)
   auto make = [&](bool subset) -> std::unique_ptr<SchurFactorization<T>>
   {
     typename SchurFactorization<T>::Coo coo{side.irn, side.jcn, val};
+    SchurOptions options;
+    options.type = LinearSolver::MUMPS;
+    options.spd = real;
+    options.refactor = true;
+    options.compression_tol = kBlrTol;
+    options.grid = &grid;
     if (subset)
     {
       return std::make_unique<SubsetSchurFactorization<T>>(
-          LinearSolver::MUMPS, SymbolicFactorization::DEFAULT, comm, processes, side.n_glob,
-          n_sys, std::move(coo), vars, side.rows, real, &grid);
+          comm, processes, side.n_glob, n_sys, std::move(coo), vars, side.rows, options);
     }
-    return MakeSchurFactorization<T>(LinearSolver::MUMPS, SymbolicFactorization::DEFAULT,
-                                     comm, side.n_glob, n_sys, std::move(coo), vars,
-                                     side.rows, real, true, &grid);
+    return MakeSchurFactorization<T>(comm, side.n_glob, n_sys, std::move(coo), vars,
+                                     side.rows, options);
   };
   const auto all = make(false), part = make(true);
   CAPTURE(processes, real, ns);

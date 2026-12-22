@@ -8,8 +8,8 @@
 #include <vector>
 #include <mpi.h>
 #include "linalg/blockcyclic.hpp"
+#include "linalg/schurfactory.hpp"
 #include "linalg/schursolver.hpp"
-#include "utils/labels.hpp"
 
 namespace palace
 {
@@ -28,13 +28,13 @@ public:
   using VecType = typename SchurFactorization<T>::VecType;
   using Coo = typename SchurFactorization<T>::Coo;
 
-  // As MakeSchurFactorization (with refactor, keeping the factors), on the subset's
-  // processes (at least one), with the grid of comm onto which ReleaseSchurBlocks hands the
-  // Schur complement, whose block size the subset's grid takes. Collective.
-  SubsetSchurFactorization(LinearSolver type, SymbolicFactorization ordering, MPI_Comm comm,
-                           int processes, HYPRE_BigInt n_glob, int n_loc, Coo &&coo,
-                           const std::vector<HYPRE_BigInt> &schur_vars,
-                           std::vector<int> rows, bool spd, const BlockCyclicGrid *grid);
+  // As MakeSchurFactorization (with refactor, keeping the factors, and without a nested
+  // dissection), on the subset's processes (at least one), with the options' grid of comm
+  // onto which ReleaseSchurBlocks hands the Schur complement, whose block size the subset's
+  // grid takes. Collective.
+  SubsetSchurFactorization(MPI_Comm comm, int processes, HYPRE_BigInt n_glob, int n_loc,
+                           Coo &&coo, const std::vector<HYPRE_BigInt> &schur_vars,
+                           std::vector<int> rows, const SchurOptions &options);
 
   ~SubsetSchurFactorization() override;
 

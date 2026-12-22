@@ -2703,11 +2703,14 @@ TEST_CASE("SubstructuringSolver sparse direct solver choice",
                              kRegionStrumpackProcs))) == schur_ref);
     {
       SideSystem side({A.get()}, std::vector<char>(A->Height(), 1));
+      SchurOptions options;
+      options.type = schur_type;
+      options.spd = true;
+      options.compression_tol = kBlrTol;
       const auto schur = MakeSchurFactorization<double>(
-          schur_type, SymbolicFactorization::DEFAULT, Mpi::World(), side.n_glob,
-          static_cast<int>(side.rows.size()),
+          Mpi::World(), side.n_glob, static_cast<int>(side.rows.size()),
           {std::move(side.irn), std::move(side.jcn), std::move(side.parts[0])},
-          side.Indices(schur_vars), side.rows, true, false);
+          side.Indices(schur_vars), side.rows, options);
       CHECK(schur->ReleaseSchur().size() ==
             (Mpi::Root(Mpi::World()) ? schur_vars.size() * schur_vars.size() : 0));
     }

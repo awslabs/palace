@@ -105,14 +105,17 @@ struct HostEntriesWrite
 
 template <typename T>
 SubsetSchurFactorization<T>::SubsetSchurFactorization(
-    LinearSolver type, SymbolicFactorization ordering, MPI_Comm comm, int processes,
-    HYPRE_BigInt n_glob, int n_loc, Coo &&coo, const std::vector<HYPRE_BigInt> &schur_vars,
-    std::vector<int> rows, bool spd, const BlockCyclicGrid *grid)
+    MPI_Comm comm, int processes, HYPRE_BigInt n_glob, int n_loc, Coo &&coo,
+    const std::vector<HYPRE_BigInt> &schur_vars, std::vector<int> rows,
+    const SchurOptions &options)
   : comm(comm), n_loc(n_loc), rows(std::move(rows)), val(std::move(coo.val))
 {
   const int np = Mpi::Size(comm), rank = Mpi::Rank(comm);
   MFEM_VERIFY(processes >= 1 && processes <= np,
               "SubsetSchurFactorization: not a subset of the processes!");
+  MFEM_VERIFY(!options.nested_dissection && !options.hierarchical,
+              "SubsetSchurFactorization: no nested dissection on a subset!");
+  const BlockCyclicGrid *grid = options.grid;
   const int s = (np + processes - 1) / processes;
   np_sub = (np + s - 1) / s;
   MPI_Comm_split(comm, (rank % s == 0) ? 0 : MPI_UNDEFINED, rank, &sub);
@@ -216,9 +219,12 @@ SubsetSchurFactorization<T>::SubsetSchurFactorization(
     // Its rows in their order in its vectors (which some solvers need given).
     std::vector<int> own(n_sub);
     std::iota(own.begin(), own.end(), 0);
-    inner =
-        MakeSchurFactorization<T>(type, ordering, sub, n_glob, n_sub, std::move(in),
-                                  schur_vars, std::move(own), spd, true, sub_grid.get());
+    SchurOptions sub_options = options;
+    sub_options.refactor = true;
+    sub_options.keep = true;
+    sub_options.grid = sub_grid.get();
+    inner = MakeSchurFactorization<T>(sub, n_glob, n_sub, std::move(in), schur_vars,
+                                      std::move(own), sub_options);
   }
 }
 
