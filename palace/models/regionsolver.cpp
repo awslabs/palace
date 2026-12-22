@@ -57,19 +57,24 @@ RegionSolver<T, TD>::RegionSolver(
   // A real system with a real interface term is positive definite (static), and with a
   // complex one indefinite (driven).
   const double t0 = Wall(comm);
+  SchurOptions options;
+  options.type = type;
+  options.ordering = ordering;
+  options.spd = std::is_same_v<TD, double>;
+  options.refactor = refactor;
+  options.compression_tol = kBlrTol;
+  options.grid = has_gamma ? &grid : nullptr;
   if (processes < np)
   {
     auto subset = std::make_unique<SubsetSchurFactorization<T>>(
-        type, ordering, comm, processes, n_glob, n_loc, std::move(A), gamma,
-        std::move(rows), std::is_same_v<TD, double>, has_gamma ? &grid : nullptr);
+        comm, processes, n_glob, n_loc, std::move(A), gamma, std::move(rows), options);
     processes = subset->Processes();
     factorization = std::move(subset);
   }
   else
   {
-    factorization = MakeSchurFactorization<T>(
-        type, ordering, comm, n_glob, n_loc, std::move(A), gamma, std::move(rows),
-        std::is_same_v<TD, double>, refactor, has_gamma ? &grid : nullptr);
+    factorization = MakeSchurFactorization<T>(comm, n_glob, n_loc, std::move(A), gamma,
+                                              std::move(rows), options);
   }
   const double t1 = Wall(comm);
   if (has_gamma)
