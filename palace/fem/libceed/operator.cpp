@@ -3,6 +3,8 @@
 
 #include "operator.hpp"
 
+#include <algorithm>
+#include <cmath>
 #include <cstring>
 #include <limits>
 #include <numeric>
@@ -287,8 +289,57 @@ struct PackedLeaf
   PackedField active, qdata;
   CeedInt elements = 0, nodes = 0, qpts = 0;
   CeedEvalMode mode = CEED_EVAL_INTERP;
-  bool curl = false;
+  bool curl = false, sym = false;
 };
+
+// Check whether every material tensor in a leaf's QData is symmetric. The packed
+// symmetric kernels then read only the six independent entries of each tensor.
+bool HasSymmetricQData(Ceed ceed, const PackedLeaf &leaf)
+{
+  const auto restriction = leaf.qdata.restriction.value;
+  bool strided;
+  PalaceCeedCall(ceed, CeedElemRestrictionIsStrided(restriction, &strided));
+  if (!strided)
+  {
+    return false;
+  }
+  CeedInt num_elem, num_qpts, num_comp, layout[3];
+  PalaceCeedCall(ceed, CeedElemRestrictionGetNumElements(restriction, &num_elem));
+  PalaceCeedCall(ceed, CeedElemRestrictionGetElementSize(restriction, &num_qpts));
+  PalaceCeedCall(ceed, CeedElemRestrictionGetNumComponents(restriction, &num_comp));
+  PalaceCeedCall(ceed, CeedElemRestrictionGetLLayout(restriction, layout));
+  if (num_elem != leaf.elements || num_qpts != leaf.qpts ||
+      num_comp != (leaf.curl ? 18 : 9))
+  {
+    return false;
+  }
+  const CeedScalar *data;
+  PalaceCeedCall(ceed, CeedVectorGetArrayRead(leaf.qdata.vector.value, CEED_MEM_HOST, &data));
+  const CeedInt num_tensors = leaf.curl ? 2 : 1;
+  bool sym = true;
+  for (CeedInt e = 0; e < num_elem && sym; e++)
+  {
+    for (CeedInt q = 0; q < num_qpts && sym; q++)
+    {
+      const CeedInt offset = e * layout[2] + q * layout[0];
+      for (CeedInt t = 0; t < num_tensors && sym; t++)
+      {
+        const CeedInt base = offset + t * 9 * layout[1];
+        const auto at = [&](CeedInt c) { return data[base + c * layout[1]]; };
+        // A rotated symmetric material tensor can differ between mirror entries at
+        // round-off, so compare with a relative tolerance.
+        const auto close = [](CeedScalar a, CeedScalar b)
+        { return std::abs(a - b) <= 1e-12 * std::max({1.0, std::abs(a), std::abs(b)}); };
+        if (!close(at(1), at(3)) || !close(at(2), at(6)) || !close(at(5), at(7)))
+        {
+          sym = false;
+        }
+      }
+    }
+  }
+  PalaceCeedCall(ceed, CeedVectorRestoreArrayRead(leaf.qdata.vector.value, &data));
+  return sym;
+}
 
 bool FieldMatches(Ceed ceed, CeedQFunctionField field, CeedInt size, CeedEvalMode mode)
 {
@@ -434,6 +485,7 @@ std::unique_ptr<PackedLeaf> InspectPackedLeaf(Ceed ceed, CeedOperator op, int si
   // Finalization of the original operator is a caller precondition and validates
   // basis/restriction dimensions and passive QData storage. Reuse the QData vector
   // and its restriction, so in-place value updates remain visible to both operators.
+  leaf->sym = HasSymmetricQData(ceed, *leaf);
   return leaf;
 }
 
@@ -622,11 +674,27 @@ void AddPackedPair(Ceed ceed, const PackedLeaf &real, const PackedLeaf &imag, in
   // the gradient of an H1 field (diffusion). Only f_apply_complex_33 adds curl-curl, with a
   // real tensor acting independently on Re(x) and Im(x). The pairing loop must therefore
   // leave imaginary curl leaves in the remainder.
-  PalaceCeedCall(ceed, CeedQFunctionCreateInterior(
-                           ceed, 1, real.curl ? f_apply_complex_33 : f_apply_complex_3,
-                           real.curl ? PalaceQFunctionRelativePath(f_apply_complex_33_loc)
-                                     : PalaceQFunctionRelativePath(f_apply_complex_3_loc),
-                           &qf.value));
+  const bool sym = real.sym && imag.sym;
+  if (real.curl)
+  {
+    PalaceCeedCall(
+        ceed,
+        CeedQFunctionCreateInterior(
+            ceed, 1, sym ? f_apply_complex_sym_33 : f_apply_complex_33,
+            sym ? PalaceQFunctionRelativePath(f_apply_complex_sym_33_loc)
+                : PalaceQFunctionRelativePath(f_apply_complex_33_loc),
+            &qf.value));
+  }
+  else
+  {
+    PalaceCeedCall(
+        ceed,
+        CeedQFunctionCreateInterior(
+            ceed, 1, sym ? f_apply_complex_sym_3 : f_apply_complex_3,
+            sym ? PalaceQFunctionRelativePath(f_apply_complex_sym_3_loc)
+                : PalaceQFunctionRelativePath(f_apply_complex_3_loc),
+            &qf.value));
+  }
   PalaceCeedCall(ceed,
                  CeedQFunctionAddInput(qf.value, "qr", real.curl ? 18 : 9, CEED_EVAL_NONE));
   PalaceCeedCall(ceed, CeedQFunctionAddInput(qf.value, "qi", 9, CEED_EVAL_NONE));
@@ -673,11 +741,26 @@ void AddPackedReal(Ceed ceed, const PackedLeaf &leaf, int size,
       subset_restriction ? subset_elements : leaf.elements, leaf.nodes, size,
       &restriction.value);
   ClonePackedBasis(ceed, leaf, &basis.value);
-  PalaceCeedCall(ceed, CeedQFunctionCreateInterior(
-                           ceed, 1, leaf.curl ? f_apply_real_33 : f_apply_real_3,
-                           leaf.curl ? PalaceQFunctionRelativePath(f_apply_real_33_loc)
-                                     : PalaceQFunctionRelativePath(f_apply_real_3_loc),
-                           &qf.value));
+  if (leaf.curl)
+  {
+    PalaceCeedCall(
+        ceed,
+        CeedQFunctionCreateInterior(
+            ceed, 1, leaf.sym ? f_apply_real_sym_33 : f_apply_real_33,
+            leaf.sym ? PalaceQFunctionRelativePath(f_apply_real_sym_33_loc)
+                     : PalaceQFunctionRelativePath(f_apply_real_33_loc),
+            &qf.value));
+  }
+  else
+  {
+    PalaceCeedCall(
+        ceed,
+        CeedQFunctionCreateInterior(
+            ceed, 1, leaf.sym ? f_apply_real_sym_3 : f_apply_real_3,
+            leaf.sym ? PalaceQFunctionRelativePath(f_apply_real_sym_3_loc)
+                     : PalaceQFunctionRelativePath(f_apply_real_3_loc),
+            &qf.value));
+  }
   PalaceCeedCall(ceed,
                  CeedQFunctionAddInput(qf.value, "q", leaf.curl ? 18 : 9, CEED_EVAL_NONE));
   PalaceCeedCall(ceed, CeedQFunctionAddInput(qf.value, "u", 6, leaf.mode));
