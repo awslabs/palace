@@ -100,8 +100,12 @@ void MumpsSchurSolverT<T>::Init(const std::vector<HYPRE_BigInt> &schur_vars)
   }
 
   auto icntl = [&](int i) -> MUMPS_INT & { return id.icntl[i - 1]; };
-  id.sym = (spd && !kComplex) ? 1 : 2;  // positive definite (no pivoting), or symmetric
-  id.par = 1;                           // the host takes part in the factorization
+  // Positive definite (no pivoting), or symmetric: a complex matrix of positive definite
+  // real part and small imaginary part (the complex step) is factored as symmetric without
+  // numerical pivoting (CNTL(1), below), MUMPS's positive definite mode being for real
+  // ones.
+  id.sym = (spd && !kComplex) ? 1 : 2;
+  id.par = 1;  // the host takes part in the factorization
   id.comm_fortran = static_cast<MUMPS_INT>(MPI_Comm_c2f(comm));
   id.job = -1;
   Call();
@@ -151,6 +155,10 @@ void MumpsSchurSolverT<T>::Init(const std::vector<HYPRE_BigInt> &schur_vars)
     id.perm_in = perm.data();
   }
   icntl(14) = 50;  // workspace relaxation (%); raised on a workspace failure below
+  if (spd && kComplex)
+  {
+    id.cntl[0] = 0.0;  // CNTL(1): no numerical pivoting, so no delayed pivots
+  }
   icntl(31) = discard ? 1 : 0;  // the factors discarded during the factorization
   if (blr_tol > 0.0)
   {

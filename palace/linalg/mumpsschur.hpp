@@ -42,10 +42,12 @@ public:
   // rows and columns in S (replicated; empty for a plain factorization). blr_tol > 0
   // enables a block low-rank (BLR) factorization with that relative accuracy (0: exact).
   // With refactor, the entries are kept so that Refactor can factor new values with the
-  // same pattern, reusing the analysis. spd: A is positive definite, so it is factored
-  // without numerical pivoting. With rows, the vectors of the solves are of a larger
-  // (parent) space: rows[i] is the local index of local row i in them, or -1 for a row of
-  // none (the other entries of a solution are 0). ordering is the fill-reducing ordering
+  // same pattern, reusing the analysis. spd: A is positive definite, or complex with a
+  // positive definite real part and a small imaginary part (as of the complex step), so it
+  // is factored without numerical pivoting. With rows, the vectors of the solves are of a
+  // larger (parent) space: rows[i] is the local index of local row i in them, or -1 for a
+  // row of none (the other entries of a solution are 0). ordering is the fill-reducing
+  // ordering
   // ("Default": METIS); MUMPS computes a Schur complement only after a sequential analysis,
   // so with Schur variables a parallel ordering is replaced by its sequential counterpart.
   // block: the block size of the distribution of the Schur complement, on a grid of

@@ -399,8 +399,6 @@ HierarchicalSchurSolverT<T>::HierarchicalSchurSolverT(
   MFEM_VERIFY(irn.size() == val.size() && jcn.size() == val.size(),
               "HierarchicalSchurSolver: wrong entries!");
   MFEM_VERIFY(nk > 0, "HierarchicalSchurSolver: no Schur variables!");
-  MFEM_VERIFY(!spd || (std::is_same_v<T, double>),
-              "HierarchicalSchurSolver: a positive definite matrix is real!");
   if (vec_rows.empty())
   {
     vec_rows.resize(n_loc);

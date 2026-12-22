@@ -571,7 +571,11 @@ void SubstructuringSolver::Impl::MaterializeWithEnergy()
   SideSystem side({&Aenv(), &Denv(), has_sheets ? &MsheetEnv() : nullptr, MlondonEnv()},
                   keep);
   const std::complex<double> ih(0.0, kComplexStep), one(1.0, 0.0), zero(0.0, 0.0);
+  // A + ih X, positive definite but for its small imaginary part, is factored without
+  // numerical pivoting, as A is: pivoting would delay the small pivots of the
+  // regularization's directions, past MUMPS's workspace.
   SchurOptions options = EnvOptions(true);
+  options.spd = true;
   options.keep = false;
   options.refactor = kin;
   env_factorization =
