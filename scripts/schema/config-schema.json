@@ -1,6 +1,6 @@
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
-  "$id": "urn:palace:schema:7-1-2",
+  "$id": "urn:palace:schema:7-1-4",
   "title": "Configuration File Schema",
   "description": "Palace configuration file schema for 3D electromagnetic simulations.",
   "type": "object",
@@ -2687,7 +2687,7 @@
     },
     "EnvironmentCondensation": {
       "type": "string",
-      "description": "How an offline driven substructuring condenses its environment onto the interface.",
+      "description": "How an offline substructuring condenses its environment onto the interface.",
       "oneOf": [
         {
           "const": "Monolithic",
@@ -2695,7 +2695,7 @@
         },
         {
           "const": "Hierarchical",
-          "description": "Over the tree of a nested dissection of the environment's partition over the processes: MUMPS condenses each leaf of at most \"LeafSize\" unknowns onto its boundary, and the separators above are eliminated densely, so that no process analyzes the whole environment. Needs MUMPS. An exact sweep keeps the factors to expand the environment's field, at about twice the memory of an adaptive sweep ([`/Solver/Driven/AdaptiveTol`](@ref config-solver-driven-adaptivetol)), which discards them."
+          "description": "Over the tree of a nested dissection of the environment's partition over the processes: MUMPS condenses each leaf of at most \"LeafSize\" unknowns onto its boundary, and the separators above are eliminated densely, so that no process analyzes the whole environment. Needs MUMPS. A static run keeps the factors for its solves, and an exact driven sweep to expand the environment's field, at about twice the memory of an adaptive sweep ([`/Solver/Driven/AdaptiveTol`](@ref config-solver-driven-adaptivetol)), which discards them."
         }
       ]
     },
@@ -3788,19 +3788,19 @@
         },
         "Condensation": {
           "$ref": "#/$defs/EnvironmentCondensation",
-          "description": "How an offline driven run condenses the environment.",
+          "description": "How an offline run condenses the environment.",
           "default": "Monolithic"
         },
         "LeafSize": {
           "type": "integer",
           "minimum": 0,
-          "description": "The most unknowns of a group of processes in the nested dissection of a driven run's environment, with \"Condensation\": \"Hierarchical\" or, for MUMPS, a parallel [`/Solver/Linear/ColumnOrdering`](@ref config-solver-linear-columnordering); a single process may hold more. 0 (the default) gives the hierarchical condensation leaves of about 3 million elements of the environment on at most about 128 processes, and MUMPS's ordering leaves of 5 million unknowns.",
+          "description": "The most unknowns of a group of processes in the nested dissection of the environment, with \"Condensation\": \"Hierarchical\" or, for MUMPS, a parallel [`/Solver/Linear/ColumnOrdering`](@ref config-solver-linear-columnordering); a single process may hold more. 0 (the default) gives the hierarchical condensation leaves of about 3 million elements of the environment on at most about 128 processes, and MUMPS's ordering leaves of 5 million unknowns.",
           "default": 0
         },
         "CompressionTol": {
           "type": "number",
           "minimum": 0,
-          "description": "The tolerance of the block low-rank compression of the hierarchical condensation of a driven run's environment (\"Condensation\": \"Hierarchical\"), relative to each panel's largest entry; the leaves are compressed within a hundredth of it, and an exact sweep, which keeps the factors, eliminates the fronts densely. The S-parameters' error grows about in proportion to it, by a factor that depends on the problem (from about 20 to 2,500 on five chips at third order). 0 (the default) for an exact condensation.",
+          "description": "The tolerance of the block low-rank compression of the hierarchical condensation of a driven run's environment (\"Condensation\": \"Hierarchical\"; a static one is condensed exactly), relative to each panel's largest entry; the leaves are compressed within a hundredth of it, and an exact sweep, which keeps the factors, eliminates the fronts densely. The S-parameters' error grows about in proportion to it, by a factor that depends on the problem (from about 20 to 2,500 on five chips at third order). 0 (the default) for an exact condensation.",
           "default": 0
         },
         "AdaptiveMaxSamples": {

@@ -202,17 +202,23 @@ elimination of the partial factorization, half a solve) per interface unknown, a
 sheets in the environment their kinetic energy operator, for another condensation per interface
 unknown and as many values again in the model. The factorizations follow the
 [`"ColumnOrdering"`](../config/reference.md#config-solver-linear-columnordering) of
-`config["Solver"]["Linear"]` (the partial factorizations are analyzed with the sequential
-counterpart of `"ParMETIS"` or `"PTScotch"`), and take no other option of it: they are exact, so the
-compression of STRUMPACK and the 3D algorithm of SuperLU_DIST are not used (*Palace* warns). When
-running MUMPS with MPI, setting `OPENBLAS_NUM_THREADS=1` (or the equivalent for the BLAS in use)
-avoids oversubscribing cores. Driven runs follow the same `"ColumnOrdering"`, with the sparse direct
-solvers of [Driven problems](#Driven-problems), except that with `"ParMETIS"` or `"PTScotch"` MUMPS
-is given the environment ordered by *Palace*, in parallel (also when *Palace* is built without
-them): by nested dissection of the partition of the environment over the processes, groups of
-processes (of at most `"LeafSize"` unknowns, 5 million by default) ordering jointly with METIS the
-unknowns they alone hold, so that MUMPS's host does not order the whole environment (its analysis is
-sequential, with a Schur complement).
+`config["Solver"]["Linear"]`, and take no other option of it: they are exact, so the compression of
+STRUMPACK and the 3D algorithm of SuperLU_DIST are not used (*Palace* warns). With `"ParMETIS"` or
+`"PTScotch"`, MUMPS is given the environment ordered by *Palace*, in parallel (also when *Palace* is
+built without them): by nested dissection of the partition of the environment over the processes,
+groups of processes (of at most `"LeafSize"` unknowns, 5 million by default) ordering jointly with
+METIS the unknowns they alone hold, so that MUMPS's host does not order the whole environment (its
+analysis is sequential, with a Schur complement); the region's partial factorization is analyzed
+with their sequential counterpart. With `"Condensation": "Hierarchical"` (MUMPS only), the
+environment is condensed over the tree of that nested dissection instead (see [Driven
+problems](#Driven-problems)), so that no process analyzes the whole environment or holds arrays of
+its size, as an environment of a few hundred million unknowns needs. A static condensation keeps its
+factors, for the lifts of the terminals, of the sources and of the energy operator, and for the
+environment's field, at about twice the memory of one that would discard them, and is exact
+(`"CompressionTol"` is for driven runs). When running MUMPS with MPI, setting
+`OPENBLAS_NUM_THREADS=1` (or the equivalent for the BLAS in use) avoids oversubscribing cores.
+Driven runs follow the same `"ColumnOrdering"`, with the sparse direct solvers of [Driven
+problems](#Driven-problems).
 
 ## Magnetostatics
 
