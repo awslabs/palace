@@ -159,6 +159,8 @@ struct SubstructuringSolver::Impl
   // which gives S_E and every environment interior solve, and how it is factored.
   std::unique_ptr<SchurFactorization<double>> env_schur;
   std::string env_factorization;
+  // The Schur variables of env_schur before Gamma's (the vectors bordering it).
+  int env_border = 0;
   // The step of the complex step (see MaterializeWithEnergy): the terms in its square are
   // far below rounding, and the imaginary parts far above the smallest doubles.
   static constexpr double kComplexStep = 1.0e-20;
@@ -411,6 +413,14 @@ struct SubstructuringSolver::Impl
   // little of the environment's factors, and its clustering takes memory on every process
   // in proportion to the whole environment.
   SchurOptions EnvOptions(bool condense) const;
+
+  // As EnsureEnv(true), the release of S_E to gamma_grid and ComputeModes, from one
+  // factorization: the terminals' loads t_k = A_env x_k border the environment's system, so
+  // that its Schur complement onto [the bordering unknowns, Gamma] is [-T_E^T A_EE^-1 T_E,
+  // G^T; G, S_E], with the condensed loads G = T_Gamma - A_Gamma,E A_EE^-1 T_E. The factors
+  // are kept with keep_factors, for the environment's fields. Collective.
+  void CondenseWithModes(const std::vector<int> &ids, const std::vector<mfem::Vector> &x,
+                         bool keep_factors);
 
   // Recover the environment interior of full fields (region + Dirichlet parts set),
   // batched: u_E = A_EE^-1 (f - A_env u)|_E, with the environment sources f (if any).

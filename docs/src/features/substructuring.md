@@ -214,12 +214,14 @@ analysis is sequential, with a Schur complement); the region's partial factoriza
 with their sequential counterpart. With `"Condensation": "Hierarchical"` (MUMPS only), the
 environment is condensed over the tree of that nested dissection instead (see [Driven
 problems](#Driven-problems)), so that no process analyzes the whole environment or holds arrays of
-its size, as an environment of a few hundred million unknowns needs. A static condensation keeps its
-factors, for the lifts of the terminals and of the sources, and for the environment's field, at
-about twice the memory of one that would discard them, and is exact (`"CompressionTol"` is for
-driven runs). When running MUMPS with MPI, setting `OPENBLAS_NUM_THREADS=1` (or the equivalent for
-the BLAS in use) avoids oversubscribing cores. Driven runs follow the same `"ColumnOrdering"`, with
-the sparse direct solvers of [Driven problems](#Driven-problems).
+its size, as an environment of a few hundred million unknowns needs. An electrostatic condensation
+gives the lifts of the terminals from its Schur complement, their loads bordering the environment's
+system, and keeps its factors only for the fields to save (`"Save"`); a magnetostatic one keeps them
+for the lifts of the sources and the environment's field, at about twice the memory of a
+condensation that discards them. Both are exact (`"CompressionTol"` is for driven runs). When
+running MUMPS with MPI, setting `OPENBLAS_NUM_THREADS=1` (or the equivalent for the BLAS in use)
+avoids oversubscribing cores. Driven runs follow the same `"ColumnOrdering"`, with the sparse direct
+solvers of [Driven problems](#Driven-problems).
 
 ## Magnetostatics
 

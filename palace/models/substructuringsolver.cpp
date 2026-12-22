@@ -820,14 +820,10 @@ void SubstructuringSolver::CondenseEnvironment()
     {
       impl->MaterializeWithEnergy();
     }
-    else
+    else if (!impl->magnetostatic)
     {
-      impl->EnsureEnv(true);
-      impl->S_grid = impl->env_schur->ReleaseSchurBlocks(*impl->gamma_grid);
-    }
-    if (!impl->magnetostatic)
-    {
-      // Terminal modes (the flux-loop source modes are computed by SourceEnergyMatrix).
+      // The terminal modes from the condensation, its factors kept for the fields to save
+      // only (the flux-loop source modes are computed by SourceEnergyMatrix).
       std::vector<int> ids;
       std::vector<Vector> lifts;
       for (const auto &[idx, dofs] : impl->terminal_tdofs)
@@ -835,7 +831,12 @@ void SubstructuringSolver::CondenseEnvironment()
         ids.push_back(idx);
         lifts.push_back(impl->TerminalMode(idx));
       }
-      impl->ComputeModes(ids, lifts);
+      impl->CondenseWithModes(ids, lifts, impl->iodata.solver.electrostatic.n_post > 0);
+    }
+    else
+    {
+      impl->EnsureEnv(true);
+      impl->S_grid = impl->env_schur->ReleaseSchurBlocks(*impl->gamma_grid);
     }
     if (!model_path.empty())
     {

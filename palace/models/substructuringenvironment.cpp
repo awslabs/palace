@@ -6,6 +6,7 @@
 #include <cmath>
 #include <complex>
 #include <span>
+#include "linalg/hierarchicalschur.hpp"
 #include "linalg/lowertriangle.hpp"
 #include "utils/timer.hpp"
 
@@ -271,11 +272,117 @@ void SubstructuringSolver::Impl::EnsureEnv(bool condense)
   SchurOptions options = EnvOptions(condense);
   options.spd = true;
   env_factorization = FactorizationName(options);
+  env_border = 0;
   env_schur = MakeSchurFactorization<double>(
       parent_fes.GetComm(), side.n_glob, static_cast<int>(side.rows.size()),
       {std::move(side.irn), std::move(side.jcn), std::move(side.parts[0])}, gamma,
       side.rows, options);
   env_condenses = condense;
+}
+
+void SubstructuringSolver::Impl::CondenseWithModes(const std::vector<int> &ids,
+                                                   const std::vector<mfem::Vector> &x,
+                                                   bool keep_factors)
+{
+  MFEM_VERIFY(!region_only && gamma_grid,
+              "The environment is condensed on the full mesh, after the interface is "
+              "numbered!");
+  BlockTimer bt(Timer::KSP_SETUP);
+  MPI_Comm comm = parent_fes.GetComm();
+  const int K = static_cast<int>(ids.size()), nG = iface.size;
+  mode_ids = ids;
+  mode_fp.assign(2 * K, 0.0);
+  std::vector<const mfem::Vector *> X(K);
+  for (int k = 0; k < K; k++)
+  {
+    X[k] = &x[k];
+  }
+  const std::vector<mfem::Vector> t = EnvApply(X);
+  std::vector<const mfem::Vector *> T(K);
+  for (int k = 0; k < K; k++)
+  {
+    const auto fp = LiftFingerprint(x[k], t[k]);
+    mode_fp[2 * k] = fp[0];
+    mode_fp[2 * k + 1] = fp[1];
+    T[k] = &t[k];
+  }
+  std::vector<char> keep(nt);
+  for (int i = 0; i < nt; i++)
+  {
+    keep[i] = iface.env_int[i] || iface.gamma[i];
+  }
+  SideSystem side({&Aenv()}, keep);
+  const std::vector<double> scale = side.Border(T);
+  std::vector<HYPRE_BigInt> schur_vars(K);
+  for (int k = 0; k < K; k++)
+  {
+    schur_vars[k] = side.n_glob + k;
+  }
+  const auto gamma = side.Indices(iface.tdofs);
+  schur_vars.insert(schur_vars.end(), gamma.begin(), gamma.end());
+  const BlockCyclicGrid grid(comm, K + nG);
+  SchurOptions options = EnvOptions(true);
+  options.spd = true;
+  options.keep = keep_factors;
+  options.grid = &grid;
+  options.border = K;
+  env_factorization = FactorizationName(options);
+  env_schur.reset();
+  auto schur = MakeSchurFactorization<double>(
+      comm, side.n_glob + K, static_cast<int>(side.rows.size()),
+      {std::move(side.irn), std::move(side.jcn), std::move(side.parts[0])}, schur_vars,
+      side.rows, options);
+  const std::vector<double> S = schur->ReleaseSchurBlocks(grid);
+  S_grid = ReleaseTrailing(comm, grid, S, K, *gamma_grid);
+
+  // The bordering columns, on root: the condensed loads by rows (G_rows) and the pairings
+  // -t_k . A_EE^-1 t_l, from the lower triangle, scaled back.
+  const std::vector<double> cols = grid.GatherColumnsToRoot(S, 0, K);
+  const std::size_t m = static_cast<std::size_t>(K) + nG;
+  std::vector<double> full, pairs(static_cast<std::size_t>(K) * K, 0.0);
+  if (Mpi::Root(comm))
+  {
+    full.resize(static_cast<std::size_t>(nG) * K);
+    for (int k = 0; k < K; k++)
+    {
+      for (int r = 0; r < nG; r++)
+      {
+        full[static_cast<std::size_t>(r) * K + k] = cols[k * m + K + r] / scale[k];
+      }
+      for (int l = k; l < K; l++)
+      {
+        const double p = cols[k * m + l] / (scale[k] * scale[l]);
+        pairs[static_cast<std::size_t>(k) * K + l] = p;
+        pairs[static_cast<std::size_t>(l) * K + k] = p;
+      }
+    }
+  }
+  G_rows = iface.ScatterRows(comm, full, K);
+  Mpi::Broadcast(K * K, pairs.data(), 0, comm);
+  // C_kl = x_k . t_l - t_k . w_l, the second term the pairing.
+  Cmode.assign(static_cast<std::size_t>(K) * K, 0.0);
+  for (int k = 0; k < K; k++)
+  {
+    for (int l = 0; l < K; l++)
+    {
+      Cmode[static_cast<std::size_t>(k) * K + l] = x[k] * t[l];
+    }
+  }
+  if (K > 0)
+  {
+    MPI_Allreduce(MPI_IN_PLACE, Cmode.data(), K * K, MPI_DOUBLE, MPI_SUM, comm);
+  }
+  for (std::size_t q = 0; q < Cmode.size(); q++)
+  {
+    Cmode[q] += pairs[q];
+  }
+  modes_ready = true;
+  if (keep_factors)
+  {
+    env_schur = std::move(schur);
+    env_condenses = true;
+    env_border = K;
+  }
 }
 
 void SubstructuringSolver::Impl::RecoverEnvInterior(std::vector<mfem::Vector> &u,
@@ -534,13 +641,14 @@ void SubstructuringSolver::Impl::CondenseRows(const std::vector<const mfem::Vect
   env_schur->Condense(V, g);
   if (Mpi::Root(parent_fes.GetComm()))
   {
+    // Gamma's rows, after those of the bordering vectors.
+    const std::size_t ns = static_cast<std::size_t>(env_border) + nG;
     full.resize(static_cast<std::size_t>(nG) * nv);
     for (int k = 0; k < nv; k++)
     {
       for (int q = 0; q < nG; q++)
       {
-        full[static_cast<std::size_t>(q) * nv + k] =
-            g[q + static_cast<std::size_t>(nG) * k];
+        full[static_cast<std::size_t>(q) * nv + k] = g[env_border + q + ns * k];
       }
     }
   }

@@ -306,6 +306,14 @@ using ComplexHierarchicalSchurSolver = HierarchicalSchurSolverT<std::complex<dou
 
 #endif
 
+// The trailing block from row and column offset of a symmetric matrix on a grid (F, the
+// local part of this process, of which the lower triangle is referenced), to the processes
+// of a grid of its size: the local part there, both triangles. Collective on comm.
+template <typename T>
+std::vector<T> ReleaseTrailing(MPI_Comm comm, const BlockCyclicGrid &from,
+                               const std::vector<T> &F, int offset,
+                               const BlockCyclicGrid &to);
+
 // The Schur complement onto B of a symmetric [V, B] of nv + nb rows (F, the local part,
 // taken, its lower triangle referenced), V eliminated as a front: the local part on the
 // target grid of B, both triangles. Collective on the grids' communicator.

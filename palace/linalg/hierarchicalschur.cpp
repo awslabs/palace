@@ -337,9 +337,8 @@ int Find(const std::vector<HYPRE_BigInt> &rows, HYPRE_BigInt g)
 
 #endif
 
-// The trailing block from row and column offset of a matrix on a grid (F, the local part of
-// this process, of which the lower triangle is referenced), to the processes of a grid of
-// its size: its lower triangle, with the upper one by symmetry. Collective on comm.
+}  // namespace
+
 template <typename T>
 std::vector<T> ReleaseTrailing(MPI_Comm comm, const BlockCyclicGrid &from,
                                const std::vector<T> &F, int offset,
@@ -376,7 +375,12 @@ std::vector<T> ReleaseTrailing(MPI_Comm comm, const BlockCyclicGrid &from,
   return local;
 }
 
-}  // namespace
+template std::vector<double> ReleaseTrailing(MPI_Comm, const BlockCyclicGrid &,
+                                             const std::vector<double> &, int,
+                                             const BlockCyclicGrid &);
+template std::vector<std::complex<double>>
+ReleaseTrailing(MPI_Comm, const BlockCyclicGrid &,
+                const std::vector<std::complex<double>> &, int, const BlockCyclicGrid &);
 
 #if defined(MFEM_USE_MUMPS)
 
