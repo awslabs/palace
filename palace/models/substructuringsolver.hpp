@@ -195,24 +195,30 @@ private:
     mfem::DenseMatrix values;
   };
 
-  // The condensation of CondenseEnvironment, with the sources (mode_ids, mode_src) whose
-  // modes border it (none for an empty list).
-  void Condense(const std::vector<int> &mode_ids, const std::vector<Source> &mode_src);
+  // The condensation of CondenseEnvironment, the sources (mode_ids, mode_src) bordering it
+  // for a magnetostatic model to save (see Impl::CondenseWithEnergy).
+  void CondenseWith(const std::vector<int> &mode_ids, const std::vector<Source> &mode_src);
 
-  // The sources (ids, src) of MagnetostaticEnergyMatrix, the surface currents then the flux
-  // loops, with the aperture functionals of the currents (fun, the ids of their ports
+  // The sources of MagnetostaticEnergyMatrix: the surface currents then the flux loops
+  // (ids, src), and the aperture functionals of the currents (fun, the ids of their ports
   // negated), checked: a current that does not close has no solution. Collective.
-  void MagnetostaticSources(const std::vector<int> &current_ids,
-                            const std::vector<Vector> &J, const std::vector<int> &flux_ids,
-                            const std::vector<Vector> &a,
-                            const std::vector<Vector> &apertures, std::vector<int> &ids,
-                            std::vector<Source> &src, Functionals &fun);
+  struct Excitations
+  {
+    std::vector<int> ids;
+    std::vector<Source> src;
+    Functionals fun;
+  };
+  Excitations MagnetostaticSources(const std::vector<int> &current_ids,
+                                   const std::vector<Vector> &J,
+                                   const std::vector<int> &flux_ids,
+                                   const std::vector<Vector> &a,
+                                   const std::vector<Vector> &apertures);
 
-  // The sources whose modes SourceEnergyMatrix takes: src, then the functionals as sources
-  // of their vectors.
-  static void ModeSources(const std::vector<int> &ids, const std::vector<Source> &src,
-                          const Functionals *fun, std::vector<int> &mode_ids,
-                          std::vector<Source> &mode_src);
+  // The sources whose modes SourceEnergyMatrix takes (ids and sources): src, then the
+  // functionals as sources of their vectors.
+  static std::pair<std::vector<int>, std::vector<Source>>
+  ModeSources(const std::vector<int> &ids, const std::vector<Source> &src,
+              const Functionals *fun);
 
   // Energy G of magnetostatic sources (see MagnetostaticEnergyMatrix). If work is non-null,
   // it receives the source works b_k^T u_k; fun->values receives l_k^T u_j; kinetic

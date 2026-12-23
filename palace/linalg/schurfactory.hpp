@@ -22,13 +22,6 @@ class BlockCyclicGrid;
 // in proportion to the whole matrix.
 inline constexpr double kBlrTol = 1.0e-14;
 
-// The default leaves of the hierarchical condensation (see SchurOptions): the unknowns of
-// at most kLeafElements elements of the system's attributes, the fastest leaves on large
-// chips at second and third order, on at most about kLeafProcesses processes, beyond which
-// MUMPS's partial factorization of a leaf gains little.
-inline constexpr long long kLeafElements = 3000000;
-inline constexpr long long kLeafProcesses = 128;
-
 // The factorizations for a Schur complement: the condensation of an environment onto its
 // interface, and the Schur complement of a region, which RegionSolver adds S_E to.
 enum class SchurKind
@@ -102,6 +95,10 @@ struct SchurOptions
   // separator of the hierarchical condensation.
   int border = 0;
 };
+
+// The name of the factorization of the options (that of their solver, or the hierarchical
+// condensation's).
+std::string SchurFactorizationName(const SchurOptions &options);
 
 // The factorization for its Schur complement of a symmetric matrix (real, or complex
 // symmetric) from its lower-triangle COO entries (n_loc local rows of n_glob, in rank

@@ -8,6 +8,7 @@
 
 #include <algorithm>
 #include <array>
+#include <complex>
 #include <functional>
 #include <map>
 #include <memory>
@@ -37,6 +38,8 @@
 
 namespace palace
 {
+
+class SideSystem;
 
 namespace substructuring
 {
@@ -156,12 +159,12 @@ struct SubstructuringSolver::Impl
   // operators act), and interface.
   mfem::Array<int> rf_idx, rc_idx, gamma_idx;
   // The environment's side (its interior and Gamma) with Gamma as the Schur variables,
-  // which gives S_E and every environment interior solve, and how it is factored.
+  // which gives S_E and every environment interior solve (kept by CondenseWithModes, the
+  // terminals' loads bordering it, for its interior solves only), and how the environment
+  // was condensed.
   std::unique_ptr<SchurFactorization<double>> env_schur;
   std::string env_factorization;
-  // The Schur variables of env_schur before Gamma's (the vectors bordering it).
-  int env_border = 0;
-  // The step of the complex step (see MaterializeWithEnergy): the terms in its square are
+  // The step of the complex step (see CondenseWithEnergy): the terms in its square are
   // far below rounding, and the imaginary parts far above the smallest doubles.
   static constexpr double kComplexStep = 1.0e-20;
   // Relative tolerance of the fingerprint checks of a saved model: the fingerprints are
@@ -414,6 +417,49 @@ struct SubstructuringSolver::Impl
   // in proportion to the whole environment.
   SchurOptions EnvOptions(bool condense) const;
 
+  // The local true DOFs of the environment's side system: its interior and, with gamma,
+  // Gamma.
+  std::vector<char> EnvSide(bool gamma) const;
+
+  // The entries of v on the environment's interior, or off it, zero elsewhere (and without
+  // v).
+  mfem::Vector EnvInteriorPart(const mfem::Vector *v, bool interior = true) const;
+
+  // The environment's side system bordered by the loads Y (see SideSystem::Border), their
+  // unknowns ahead of Gamma's among the Schur variables, factored for its Schur complement
+  // with the values of its parts by coef (see SideSystem::Values). Collective.
+  template <typename T>
+  struct Bordered
+  {
+    Bordered(Impl &impl, SideSystem &side, const std::vector<const mfem::Vector *> &Y,
+             const std::vector<T> &coef, SchurOptions options);
+
+    // The Schur complement onto Gamma, on gamma_grid; cols receives the loads' columns, on
+    // root. Collective.
+    std::vector<T> Release(std::vector<T> &cols);
+
+    // From the loads' columns, scaled back: the pairing -y_p^T A_EE^-1 y_q, and the
+    // condensed load y_q on Gamma's row r.
+    T Pair(const std::vector<T> &cols, int p, int q) const;
+    T Onto(const std::vector<T> &cols, int r, int q) const;
+
+    Impl &impl;
+    int nb;
+    std::vector<double> scale;
+    std::unique_ptr<BlockCyclicGrid> grid;  // of the loads' unknowns and Gamma, with loads
+    std::unique_ptr<SchurFactorization<T>> schur;
+  };
+
+  // The loads t_k = A_env x_k of the lifts x_k, with their ids and fingerprints (mode_ids,
+  // mode_fp). Collective.
+  std::vector<mfem::Vector> LiftLoads(const std::vector<int> &ids,
+                                      const std::vector<mfem::Vector> &x);
+
+  // The modes' C_kl = x_k . t_l + pairs_kl (pairs replicated). Collective.
+  void SetModeEnergies(const std::vector<mfem::Vector> &x,
+                       const std::vector<mfem::Vector> &t,
+                       const std::vector<double> &pairs);
+
   // As EnsureEnv(true), the release of S_E to gamma_grid and ComputeModes, from one
   // factorization: the terminals' loads t_k = A_env x_k border the environment's system, so
   // that its Schur complement onto [the bordering unknowns, Gamma] is [-T_E^T A_EE^-1 T_E,
@@ -611,13 +657,32 @@ struct SubstructuringSolver::Impl
   // and checked by the constructor). Collective.
   void LoadModel(const std::string &model_path, int sig_w);
 
-  // Materialize S_E, S^K = S_E - P^T D P and, with London sheets or domains in the
-  // environment, S^Kin = P^T M_kin^E P on gamma_grid, for a magnetostatic model to save, by
-  // the complex step: the environment condensed in complex arithmetic, A + ih D, then A +
-  // ih M_kin^E, its factors discarded. The sources (ids, src) with an environment part
-  // border both condensations, which give their modes (see ComputeSourceModes) with no
-  // factorization of the environment. Collective.
-  void MaterializeWithEnergy(const std::vector<int> &ids, const std::vector<Source> &src);
+  // S_E, S^K = S_E - P^T D P and, with London sheets or domains in the environment, S^Kin
+  // = P^T M_kin^E P on gamma_grid, for a magnetostatic model to save, by the complex step,
+  // the sources (ids, src) with an environment part bordering it for their modes (see
+  // ComputeSourceModes). Collective.
+  void CondenseWithEnergy(const std::vector<int> &ids, const std::vector<Source> &src);
+
+  // The loads of sources bordering the complex step (see CondenseWithEnergy) from their
+  // loads b: per source, b at ib and, with a generator a, rho at ir (b without one), J^E at
+  // ij with a current too (b without a generator, -1 without a current) and M_kin^E a_O at
+  // im when a_O is not zero (else -1); u = M_sheet^E a and a_O for the products off the
+  // interior. Collective.
+  struct SourceLoads
+  {
+    std::vector<mfem::Vector> y, u, aO, mu;
+    std::vector<int> ib, ir, ij, im;
+  };
+  SourceLoads BorderSources(const std::vector<const Source *> &src,
+                            std::vector<mfem::Vector> &&b, bool kin);
+
+  // The source modes (see ComputeSourceModes) of the sources (ids, src) from the loads'
+  // columns of the complex step's condensations with D_env (cols1) and, with kin, M_kin^E
+  // (cols2). Collective.
+  void SetSourceModes(const std::vector<int> &ids, const std::vector<const Source *> &src,
+                      const SourceLoads &L, const Bordered<std::complex<double>> &B,
+                      const std::vector<std::complex<double>> &cols1,
+                      const std::vector<std::complex<double>> &cols2, bool kin);
 
   // Save S_E, the region mesh and the sections to the model file. Collective.
   void SaveModel(const std::string &model_path, int sig_w);

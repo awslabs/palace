@@ -30,7 +30,6 @@
 #include "models/spaceoperator.hpp"
 #include "utils/communication.hpp"
 #include "utils/iodata.hpp"
-#include "utils/memoryreporting.hpp"
 
 namespace palace
 {

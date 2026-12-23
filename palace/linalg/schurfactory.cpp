@@ -43,6 +43,13 @@ bool Built(LinearSolver type)
 
 #if defined(MFEM_USE_MUMPS)
 
+// The default leaves of the hierarchical condensation (see SchurOptions): the unknowns of
+// at most kLeafElements elements of the system's attributes, on at most about
+// kLeafProcesses processes, beyond which MUMPS's partial factorization of a leaf gains
+// little.
+constexpr long long kLeafElements = 3000000;
+constexpr long long kLeafProcesses = 128;
+
 // The tiles of the hierarchical condensation's fronts in block low-rank form, the block
 // size of their grids (see EliminateFrontBlr): tiles of 256 leave the panels' updates about
 // as few dense flops as tiles of 512, with half the solve of each panel's tile column.
@@ -186,6 +193,12 @@ std::string SchurFactorizationName(LinearSolver type)
          (partial ? " partial factorization" : " factorization");
 }
 
+std::string SchurFactorizationName(const SchurOptions &options)
+{
+  return options.hierarchical ? std::string("MUMPS hierarchical condensation")
+                              : SchurFactorizationName(options.type);
+}
+
 template <typename T>
 std::unique_ptr<SchurFactorization<T>>
 MakeSchurFactorization(MPI_Comm comm, HYPRE_BigInt n_glob, int n_loc,
@@ -193,6 +206,14 @@ MakeSchurFactorization(MPI_Comm comm, HYPRE_BigInt n_glob, int n_loc,
                        const std::vector<HYPRE_BigInt> &schur_vars, std::vector<int> rows,
                        const SchurOptions &options)
 {
+  MFEM_VERIFY(!options.hierarchical || options.type == LinearSolver::MUMPS,
+              "The hierarchical condensation of the environment needs MUMPS!");
+  // The compression keeps the tiles of the last rows dense (see HierarchicalSchurSolverT).
+  MFEM_VERIFY(options.compression_tol == 0.0 ||
+                  std::all_of(schur_vars.end() - options.border, schur_vars.end(),
+                              [&](HYPRE_BigInt g) { return g >= n_glob - options.border; }),
+              "A compressed condensation needs the bordering rows last among the Schur "
+              "variables!");
 #if defined(MFEM_USE_MUMPS)
   if (options.type == LinearSolver::MUMPS)
   {
