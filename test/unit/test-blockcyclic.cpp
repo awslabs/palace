@@ -99,6 +99,36 @@ TEST_CASE("Block cyclic grids hold each entry once", "[blockcyclic][Serial][Para
   CHECK(same);
 }
 
+TEST_CASE("Block cyclic grids give the diagonal of a matrix",
+          "[blockcyclic][Serial][Parallel]")
+{
+  // On grids of one process to all, of small blocks or of the default.
+  MPI_Comm comm = Mpi::World();
+  const int nranks = Mpi::Size(comm);
+  const int n = GENERATE(1, 17, 100);
+  const int nproc = GENERATE_COPY(Catch::Generators::range(1, nranks + 1));
+  const int mb = GENERATE(4, 64);
+  BlockCyclicGrid grid(comm, n, nproc, mb);
+  auto f = [](int i, int j) { return 1000.0 * i + j + 0.5; };
+  std::vector<double> local(grid.LocalSize(), 0.0);
+  for (int c = 0; c < grid.LocalCols(); c++)
+  {
+    for (int r = 0; r < grid.LocalRows(); r++)
+    {
+      local[r + static_cast<std::size_t>(grid.LeadingDim()) * c] =
+          f(grid.GlobalRow(r), grid.GlobalCol(c));
+    }
+  }
+  const std::vector<double> d = grid.Diagonal(local);
+  REQUIRE(static_cast<int>(d.size()) == n);
+  int wrong = 0;
+  for (int i = 0; i < n; i++)
+  {
+    wrong += (d[i] != f(i, i));
+  }
+  CHECK(wrong == 0);
+}
+
 TEMPLATE_TEST_CASE("Block cyclic factorizations solve dense systems",
                    "[blockcyclic][Serial][Parallel]", double, cplx)
 {

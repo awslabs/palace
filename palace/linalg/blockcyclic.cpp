@@ -513,6 +513,21 @@ double LeastEigenvalue(const BlockCyclicGrid &grid, std::vector<double> &A)
   return (n > 0) ? w[0] : 0.0;
 }
 
+std::vector<double> BlockCyclicGrid::Diagonal(const std::vector<double> &local) const
+{
+  std::vector<double> d(n, 0.0);
+  for (int c = 0; InGrid() && c < nloc; c++)
+  {
+    const int g = GlobalCol(c);
+    if ((g / mb) % nprow == myrow)
+    {
+      d[g] = local[LocalIndex(g, g)];
+    }
+  }
+  MPI_Allreduce(MPI_IN_PLACE, d.data(), n, MPI_DOUBLE, MPI_SUM, comm);
+  return d;
+}
+
 template <typename T>
 std::vector<T> BlockCyclicGrid::ScatterToFirstColumn(const std::vector<T> &b, int nb) const
 {

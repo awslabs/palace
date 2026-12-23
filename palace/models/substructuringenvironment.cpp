@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <cmath>
 #include <complex>
+#include <limits>
 #include <numeric>
 #include <span>
 #include "linalg/hierarchicalschur.hpp"
@@ -928,6 +929,25 @@ void SubstructuringSolver::Impl::CondenseWithEnergy(const std::vector<int> &ids,
     SK_grid[i] = S[i].real() - S[i].imag() / kComplexStep;
   }
   have_sk = true;
+  // The regularization's condensation P^T D P = S_E - S^K is positive and small next to S_E
+  // on its diagonal, unless the environment's system does not resolve its regularization,
+  // nor S^K with it; S^Kin = P^T M_kin^E P lies between 0 and S_E.
+  const std::vector<double> dE = gamma_grid->Diagonal(S_grid);
+  double reg = 0.0;
+  {
+    const std::vector<double> dK = gamma_grid->Diagonal(SK_grid);
+    for (std::size_t i = 0; i < dE.size(); i++)
+    {
+      reg = std::max(reg, (dE[i] > 0.0) ? std::abs(dE[i] - dK[i]) / dE[i]
+                                        : std::numeric_limits<double>::infinity());
+    }
+  }
+  MFEM_VERIFY(reg <= kMaxRegularizationFraction,
+              "The energy operator S^K of the substructuring model is not resolved: the "
+              "condensation of the regularization reaches "
+                  << reg << " of S_E on its diagonal (at most "
+                  << kMaxRegularizationFraction
+                  << "). Run without saving a model (\"SaveModel\": false)!");
   SKin_grid.clear();
   have_skin = kin;
   if (kin)
@@ -940,6 +960,16 @@ void SubstructuringSolver::Impl::CondenseWithEnergy(const std::vector<int> &ids,
     {
       SKin_grid[i] = S[i].imag() / kComplexStep;
     }
+    const std::vector<double> dKin = gamma_grid->Diagonal(SKin_grid);
+    double out = 0.0;
+    for (std::size_t i = 0; i < dE.size(); i++)
+    {
+      out = std::max(out, std::max(-dKin[i], dKin[i] - dE[i]) / dE[i]);
+    }
+    MFEM_VERIFY(out <= kMaxRegularizationFraction,
+                "The kinetic energy operator S^Kin of the substructuring model is not "
+                "resolved: its diagonal leaves that of S_E by "
+                    << out << " of it. Run without saving a model (\"SaveModel\": false)!");
   }
   B.schur.reset();
   if (!req.empty())
@@ -951,12 +981,13 @@ void SubstructuringSolver::Impl::CondenseWithEnergy(const std::vector<int> &ids,
   Mpi::Print(
       comm,
       " Energy operator{} of the model by the complex step, from {:d} condensation{} "
-      "in complex arithmetic{}, in {:.1f} s\n",
+      "in complex arithmetic{}, in {:.1f} s; the condensation of the regularization at "
+      "most {:.1e} of S_E on its diagonal\n",
       kin ? "s S^K and S^Kin" : " S^K", kin ? 2 : 1, kin ? "s" : "",
       (K > 0) ? fmt::format(", with the modes of {:d} source{} bordering {}", K,
                             (K > 1) ? "s" : "", kin ? "them" : "it")
               : "",
-      MPI_Wtime() - t0);
+      MPI_Wtime() - t0, reg);
 }
 
 }  // namespace palace

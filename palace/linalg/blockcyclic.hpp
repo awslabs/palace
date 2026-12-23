@@ -94,6 +94,10 @@ public:
   std::vector<T> GatherColumnsToRoot(const std::vector<T> &local, int col0,
                                      int ncols) const;
 
+  // The diagonal of the n x n matrix from the local parts of the processes of the grid, on
+  // every process of comm. Collective.
+  std::vector<double> Diagonal(const std::vector<double> &local) const;
+
   // Right-hand sides on rank 0 (n x nb, column-major) to the grid's first process column,
   // its local rows by the leading dimension (a buffer of one entry elsewhere), and back to
   // rank 0. Collective.
