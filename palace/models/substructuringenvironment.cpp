@@ -248,6 +248,12 @@ mfem::Vector SubstructuringSolver::Impl::EnvInteriorPart(const mfem::Vector *v,
   return p;
 }
 
+bool SubstructuringSolver::Impl::HierarchicalEnv() const
+{
+  const auto &sub = *iodata.solver.substructuring;
+  return !sub.Online() && sub.condensation == EnvironmentCondensation::HIERARCHICAL;
+}
+
 SchurOptions SubstructuringSolver::Impl::EnvOptions(bool condense) const
 {
   const auto &sub = *iodata.solver.substructuring;
@@ -257,8 +263,7 @@ SchurOptions SubstructuringSolver::Impl::EnvOptions(bool condense) const
   options.spd = true;
   options.grid = condense ? gamma_grid.get() : nullptr;
   options.nested_dissection = condense && sub.parallel_ordering;
-  options.hierarchical =
-      condense && sub.condensation == EnvironmentCondensation::HIERARCHICAL;
+  options.hierarchical = condense && HierarchicalEnv();
   options.space = &parent_fes;
   options.attributes = env_attributes;
   options.leaf_rows = sub.leaf_size;
@@ -271,8 +276,7 @@ void SubstructuringSolver::Impl::EnsureEnv(bool condense)
               "Substructuring on the mesh of the region cannot solve the environment (an "
               "excitation not in the saved model, or general Dirichlet data): run on the "
               "full mesh!");
-  condense = condense || iodata.solver.substructuring->condensation ==
-                             EnvironmentCondensation::HIERARCHICAL;
+  condense = condense || HierarchicalEnv();
   if (env_schur && (env_condenses || !condense))
   {
     return;

@@ -417,6 +417,10 @@ struct SubstructuringSolver::Impl
   // in proportion to the whole environment.
   SchurOptions EnvOptions(bool condense) const;
 
+  // Whether the environment is condensed hierarchically: offline, as configured (online,
+  // its factorization is for the solves of the fields).
+  bool HierarchicalEnv() const;
+
   // The local true DOFs of the environment's side system: its interior and, with gamma,
   // Gamma.
   std::vector<char> EnvSide(bool gamma) const;

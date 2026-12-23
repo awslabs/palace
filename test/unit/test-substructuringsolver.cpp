@@ -1891,6 +1891,57 @@ TEST_CASE_METHOD(palace::test::SharedTempDir,
       }
     }
   }
+#if defined(MFEM_USE_SUPERLU)
+  SECTION("Online, offline only")
+  {
+    // An online run takes "Condensation" as offline only: the environment's solves for the
+    // fields are factored as configured, here by SuperLU_DIST.
+    const std::string model_path =
+        (temp_dir / "static_offline_only" / "environment.model").string();
+    auto capacitance = [&](const std::string &mode, std::vector<Vector> *fields)
+    {
+      json config = {
+          {"Problem", {{"Type", "Electrostatic"}, {"Output", "test_output"}}},
+          {"Model", {{"Mesh", "test.msh"}}},
+          {"Domains",
+           {{"Materials",
+             {{{"Attributes", {1}}, {"Permittivity", 1.0}},
+              {{"Attributes", {2}}, {"Permittivity", 4.0}}}}}},
+          {"Boundaries",
+           {{"Terminal",
+             {{{"Index", 1}, {"Attributes", {1}}}, {{"Index", 2}, {"Attributes", {2}}}}}}},
+          {"Solver",
+           {{"Order", 2},
+            {"Substructuring",
+             {{"Region", {{"Attributes", {1}}}},
+              {"Environment", {{"Attributes", {2}}}}}}}}};
+      test::SetModelRun(config, mode, model_path);
+      if (mode == "Online")
+      {
+        set(config, true, 300);
+        config["Solver"]["Linear"]["Type"] = "SuperLU";
+      }
+      IoData iodata(config, false);
+      std::vector<std::unique_ptr<Mesh>> mesh;
+      mesh.push_back(std::make_unique<Mesh>(MakeSplitCube(8)));
+      SubstructuringSolver ss(iodata, mesh);
+      ss.CondenseEnvironment();
+      return ss.CapacitanceMatrix({1, 2}, fields, fields ? 2 : 0);
+    };
+    const mfem::DenseMatrix C0 = capacitance("Offline", nullptr);
+    std::vector<Vector> fields;
+    const mfem::DenseMatrix C1 = capacitance("Online", &fields);
+    CHECK(fields.size() == 2);
+    for (int i = 0; i < 2; i++)
+    {
+      for (int j = 0; j < 2; j++)
+      {
+        CAPTURE(i, j, C0(i, j), C1(i, j));
+        CHECK(std::abs(C1(i, j) - C0(i, j)) <= 1.0e-10 * std::abs(C0(i, i)));
+      }
+    }
+  }
+#endif
   SECTION("Magnetostatics, offline and online")
   {
     // With the current given to the condensation (bordered), the same energies, with no
