@@ -406,15 +406,13 @@ struct SubstructuringSolver::Impl
   // and, with condense, for its Schur complement S_E and condensations onto Gamma: its
   // side, the interior and then Gamma as the Schur variables. Without condense, the
   // interior alone, as an online run needs for environment fields; a later condense factors
-  // the side again with Gamma. The hierarchical condensation always condenses, its Schur
-  // variables being Gamma's. Collective.
+  // the side again with Gamma. The hierarchical condensation (see HierarchicalEnv) always
+  // condenses. Collective.
   void EnsureEnv(bool condense = false);
 
-  // The options of the environment's factorizations (see SchurOptions): with condense, onto
-  // Gamma, ordered in parallel by nested dissection with a parallel "ColumnOrdering", or
-  // condensed over the tree when hierarchical; at full rank, as BLR at round-off would save
-  // little of the environment's factors, and its clustering takes memory on every process
-  // in proportion to the whole environment.
+  // The options of the environment's factorizations (see SchurOptions): with condense onto
+  // Gamma, ordered by nested dissection with a parallel "ColumnOrdering", or condensed
+  // hierarchically (see HierarchicalEnv); at full rank (see kBlrTol).
   SchurOptions EnvOptions(bool condense) const;
 
   // Whether the environment is condensed hierarchically: offline, as configured (online,

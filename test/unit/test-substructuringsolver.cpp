@@ -1840,11 +1840,9 @@ TEST_CASE_METHOD(palace::test::SharedTempDir,
                  "SubstructuringSolver condenses a static environment hierarchically",
                  "[substructure][Serial][Parallel]")
 {
-  // The hierarchical condensation, over leaves of a hundred unknowns or a few, keeps its
-  // factors for the solves of the static path: the lifts of the terminals give the
-  // capacitance, and those of a current in the environment and of the interface (S^K, for a
-  // saved magnetostatic model) the energy of the current, offline and online, all as
-  // MUMPS's single factorization gives them.
+  // The hierarchical condensation, over leaves of a few hundred unknowns, gives MUMPS's
+  // capacitance (the terminals' loads bordering it) and current energies, offline (the
+  // current solved against the kept factors, or bordering the complex step) and online.
   auto set = [](json &config, bool hierarchical, int leaf_size)
   {
     if (hierarchical)

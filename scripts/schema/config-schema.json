@@ -2695,7 +2695,7 @@
         },
         {
           "const": "Hierarchical",
-          "description": "Over the tree of a nested dissection of the environment's partition over the processes: MUMPS condenses each leaf of at most \"LeafSize\" unknowns onto its boundary, and the separators above are eliminated densely, so that no process analyzes the whole environment. Needs MUMPS. A static run keeps the factors for its solves, and an exact driven sweep to expand the environment's field, at about twice the memory of an adaptive sweep ([`/Solver/Driven/AdaptiveTol`](@ref config-solver-driven-adaptivetol)), which discards them."
+          "description": "Over the tree of a nested dissection of the environment's partition over the processes: MUMPS condenses each leaf of at most \"LeafSize\" unknowns onto its boundary, and the separators above are eliminated densely, so that no process analyzes the whole environment. Needs MUMPS. The factors are kept, at about twice the memory, only for the solves that follow: an exact driven sweep's expansion of the environment's field (an adaptive sweep, [`/Solver/Driven/AdaptiveTol`](@ref config-solver-driven-adaptivetol), discards them), and a static run's fields to save or, without a saved magnetostatic model, its sources."
         }
       ]
     },

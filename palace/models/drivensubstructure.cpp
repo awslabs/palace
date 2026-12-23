@@ -754,12 +754,10 @@ void DrivenSubstructure::Factor(Side &side, double omega, int ny,
     {
       schur_vars.push_back(n_sys + k);
     }
-    // The environment ordered in parallel by nested dissection with nested_dissection, or
-    // condensed over the tree when hierarchical (see SchurOptions), and else at full rank:
-    // BLR at round-off compresses an environment's factors little, and its clustering takes
-    // about 250 B per row of the whole matrix on every process in MUMPS's analysis. With
-    // expand, the factors are kept for the solves of ExpandEnvironment and Modes, on the
-    // system's rows.
+    // The environment at full rank (see kBlrTol), ordered by nested dissection with
+    // nested_dissection, or condensed hierarchically, compressed within compression_tol
+    // (see SchurOptions). With expand, the factors are kept for the solves of
+    // ExpandEnvironment and Modes, on the system's rows.
     SchurOptions options;
     options.type = SchurSolverFor(solver, SchurKind::ENVIRONMENT);
     options.ordering = ordering;

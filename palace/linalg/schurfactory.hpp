@@ -59,10 +59,8 @@ struct SchurOptions
   LinearSolver type = LinearSolver::DEFAULT;
   SymbolicFactorization ordering = SymbolicFactorization::DEFAULT;
 
-  // A positive definite matrix, or a complex one with a positive definite real part and a
-  // small imaginary part (as of the complex step), which MUMPS factors without numerical
-  // pivoting (the leaves of the hierarchical condensation too); and a matrix factored again
-  // with new values.
+  // spd: positive definite, factored without numerical pivoting (see MumpsSchurSolverT);
+  // refactor: factored again with new values.
   bool spd = false, refactor = false;
 
   // The factors kept for the solves (SolveInternal, Condense, Reduce and Expand). Without,
@@ -70,34 +68,31 @@ struct SchurOptions
   // factors during the factorization (the other solvers keep theirs).
   bool keep = true;
 
-  // The tolerance of the compression, 0 for full rank: MUMPS's block low-rank tolerance
-  // (kBlrTol for a region), or with hierarchical, the condensation's (see
-  // HierarchicalSchurSolverT).
+  // The compression's tolerance (0: full rank): MUMPS's block low-rank tolerance (kBlrTol
+  // for a region), or the hierarchical condensation's (see HierarchicalSchurSolverT).
   double compression_tol = 0.0;
 
   // The grid on which MUMPS distributes the Schur complement (see ReleaseSchurBlocks).
   const BlockCyclicGrid *grid = nullptr;
 
-  // With MUMPS: the rows ordered in parallel by nested dissection of their partition over
-  // the processes (see NestedDissection), the order given to MUMPS, or with hierarchical,
-  // the matrix condensed over the tree (see HierarchicalSchurSolverT). The rows are of the
-  // true DOFs of space (whose prolongation's pattern gives the processes of each, and whose
-  // mesh entities' unknowns are ordered together), the leaves of at most leaf_rows rows: by
-  // default (0), for the hierarchical condensation those of kLeafElements elements of the
-  // attributes on at most about kLeafProcesses processes, and kNestedDissectionLeafRows
-  // otherwise.
+  // With MUMPS, the rows ordered by a parallel nested dissection of their partition over
+  // the processes (see NestedDissection), or with hierarchical condensed over its tree (see
+  // HierarchicalSchurSolverT): rows of the true DOFs of space, in leaves of at most
+  // leaf_rows rows (0: for the hierarchical condensation, about 3 million elements of the
+  // attributes on at most about 128 processes, see Dissect; otherwise
+  // kNestedDissectionLeafRows).
   bool nested_dissection = false, hierarchical = false;
   const mfem::ParFiniteElementSpace *space = nullptr;
   std::vector<int> attributes;
   long long leaf_rows = 0;
 
-  // The true DOF of space of each local row (-1 for none) where it is not the row's in
-  // the vectors of the solves (rows), as of a space broken from it: its versions of a DOF
-  // take the DOF's place in the nested dissection.
+  // The true DOF of space of each local row (-1 for none), if not the row's in the vectors
+  // of the solves, as for a space broken from space: the versions of a DOF take its place
+  // in the nested dissection.
   std::vector<int> space_rows;
 
-  // The number of last rows which border the system, Schur variables which join the root's
-  // separator of the hierarchical condensation.
+  // The last rows, which border the system: Schur variables in the root's separator of the
+  // hierarchical condensation, last among them with compression (their tiles kept dense).
   int border = 0;
 };
 

@@ -49,9 +49,8 @@ public:
   // a hundredth of it, and the fronts in block low-rank form within it, the tiles of the
   // last border rows dense, unless the factors are kept. With keep, the factors are kept
   // for solves of vectors indexed by vector_rows (by default the local rows; -1 for a row
-  // outside them), the fronts dense. With spd, A is positive definite, or complex with a
-  // positive definite real part and a small imaginary part (as of the complex step), and
-  // its leaves are factored by MUMPS without numerical pivoting. Collective.
+  // outside them), the fronts dense. With spd, A is positive definite (see
+  // MumpsSchurSolverT), and its leaves are factored without numerical pivoting. Collective.
   HierarchicalSchurSolverT(MPI_Comm comm, HYPRE_BigInt n_glob, int n_loc, Coo &&A,
                            const std::vector<HYPRE_BigInt> &schur_vars,
                            const NestedDissectionOrder &tree, int block = 64,

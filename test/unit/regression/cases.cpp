@@ -2853,9 +2853,9 @@ TEST_CASE("substructuring_electrostatic", "[Serial][Parallel][GPU][Regression]")
 }
 
 #if defined(MFEM_USE_MUMPS)
-// The same with the hierarchical condensation of the environment, which keeps its factors
-// for the lifts of the terminals and the field of the environment. The references are those
-// of substructuring_electrostatic.
+// The same with the hierarchical condensation of the environment, the terminals' loads
+// bordering it, its factors kept for the field to save. The references are those of
+// substructuring_electrostatic.
 TEST_CASE("substructuring_electrostatic_hierarchical", "[Serial][Parallel][Regression]")
 {
   palace::test::RegressionOptions opts;
@@ -2927,8 +2927,8 @@ TEST_CASE("substructuring_magnetostatic", "[Serial][Parallel][GPU][Regression]")
 }
 
 #if defined(MFEM_USE_MUMPS)
-// The same with the hierarchical condensation of the environment, which keeps its factors
-// for the lifts of the flux loops. The references are those of
+// The same with the hierarchical condensation of the environment, which, saving no model,
+// keeps its factors for the solves of the flux loops. The references are those of
 // substructuring_magnetostatic.
 TEST_CASE("substructuring_magnetostatic_hierarchical", "[Serial][Parallel][Regression]")
 {
@@ -2980,9 +2980,9 @@ TEST_CASE("substructuring_magnetostatic_london", "[Serial][Parallel][GPU][Regres
 }
 
 #if defined(MFEM_USE_MUMPS)
-// The same with the hierarchical condensation of the environment, whose factors kept give
-// the saved model's energy operators S^K and S^Kin by the lifts of the interface. The
-// references are those of substructuring_magnetostatic_london.
+// The same with the hierarchical condensation of the environment: the saved model's S^K and
+// S^Kin by the complex step, the flux loops bordering both condensations. The references
+// are those of substructuring_magnetostatic_london.
 TEST_CASE("substructuring_magnetostatic_london_hierarchical",
           "[Serial][Parallel][Regression]")
 {

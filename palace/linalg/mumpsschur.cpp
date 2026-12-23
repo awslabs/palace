@@ -100,10 +100,8 @@ void MumpsSchurSolverT<T>::Init(const std::vector<HYPRE_BigInt> &schur_vars)
   }
 
   auto icntl = [&](int i) -> MUMPS_INT & { return id.icntl[i - 1]; };
-  // Positive definite (no pivoting), or symmetric: a complex matrix of positive definite
-  // real part and small imaginary part (the complex step) is factored as symmetric without
-  // numerical pivoting (CNTL(1), below), MUMPS's positive definite mode being for real
-  // ones.
+  // Positive definite (no pivoting) or symmetric: a complex spd matrix is factored as
+  // symmetric, without numerical pivoting (CNTL(1) below).
   id.sym = (spd && !kComplex) ? 1 : 2;
   id.par = 1;  // the host takes part in the factorization
   id.comm_fortran = static_cast<MUMPS_INT>(MPI_Comm_c2f(comm));

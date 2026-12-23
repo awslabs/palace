@@ -827,16 +827,15 @@ void SubstructuringSolver::CondenseWith(const std::vector<int> &mode_ids,
     impl->LoadModel(model_path, sig_w);
     loaded = true;
   }
-  // S_E from the environment's factorization, or with S^K by the complex step, for a
-  // magnetostatic model to save, with the modes of the sources given (the environment's own
-  // factorization is then made when its solves come).
+  // S_E: with the terminal modes for electrostatics, with S^K by the complex step for a
+  // magnetostatic model to save (the sources given bordering it), and else from the
+  // environment's factorization.
   const bool with_sk = impl->EnergyDiffers() && !model_path.empty();
   if (!loaded)
   {
     if (!impl->magnetostatic)
     {
-      // The terminal modes from the condensation, its factors kept for the fields to save
-      // only (the flux-loop source modes are computed by SourceEnergyMatrix).
+      // The terminal modes from the condensation, its factors kept only for fields to save.
       std::vector<int> ids;
       std::vector<Vector> lifts;
       for (const auto &[idx, dofs] : impl->terminal_tdofs)

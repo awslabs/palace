@@ -55,10 +55,9 @@ constexpr long long kLeafProcesses = 128;
 // as few dense flops as tiles of 512, with half the solve of each panel's tile column.
 constexpr int kBlrTile = 256;
 
-// The nested dissection of the rows of a system of the true DOFs of the options' space,
-// into leaves of at most their leaf_rows rows (see SchurOptions), with its time and the
-// growth of the peak memory of the processes, and the orderings of the leaves of several
-// processes on their first processes. Collective.
+// The nested dissection of a system's rows (the true DOFs of options.space, or
+// options.space_rows) into leaves of at most options.leaf_rows rows (see SchurOptions),
+// printed with its time and memory. Collective.
 NestedDissectionOrder Dissect(MPI_Comm comm, int n_loc, const std::vector<int> &irn,
                               const std::vector<int> &jcn, const std::vector<int> &rows,
                               const std::vector<HYPRE_BigInt> &schur_vars,

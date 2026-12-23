@@ -63,12 +63,11 @@ public:
   template <typename T>
   std::vector<T> Values(const std::vector<T> &coef) const;
 
-  // Borders the system with vectors of the local true DOFs: an extra unknown per vector,
+  // Borders the system with vectors of the local true DOFs: an extra unknown per vector
   // after the system's rows (global row n_glob + k, a row of no true DOF on the last
-  // process), coupled to the kept DOFs of the vector's support by its entries, in the first
-  // part (0 in the others), each scaled so that its largest entry is the largest diagonal
-  // entry of the first part. Returns the scales; the bordered system has n_glob + Y.size()
-  // rows. Collective.
+  // process; n_glob is unchanged), coupled to the kept DOFs of the vector's support by its
+  // entries in the first part given (0 in the others), each scaled so that its largest
+  // entry is the largest diagonal entry of that part. Returns the scales. Collective.
   std::vector<double> Border(const std::vector<const mfem::Vector *> &Y);
 
   // val += a X on the entries of the system, for a matrix X of the rows of the parts with
