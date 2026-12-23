@@ -262,7 +262,7 @@ public:
   mfem::Array<int> GetLsAttrList() const;
   mfem::Array<int> GetCsAttrList() const;
 
-  // Include inactive ports if they contribute to this excitation.
+  // Returns array of attributes of the ports for the given excitation, active or not.
   mfem::Array<int> GetExcitationAttrList(int excitation_idx) const;
 
   // Add contributions to system matrices from lumped elements with nonzero inductance,

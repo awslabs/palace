@@ -3193,12 +3193,15 @@ bool SpaceOperator::AddExcitationVector1Internal(int excitation_idx, Vector &RHS
               "A complex excitation weight (ExcitationPhase not a multiple of 180 "
               "degrees) is not supported for real (time domain) excitations!");
 
-  auto attributes = lumped_port_op.GetExcitationAttrList(excitation_idx);
-  attributes.Append(surf_j_op.GetAttrList());
-  attributes.Sort();
-  attributes.Unique();
-  const auto &bdr = GetNDSpace().GetParMesh().bdr_attributes;
-  auto marker = mesh::AttrToMarker(bdr.Size() ? bdr.Max() : 0, attributes);
+  // Restrict the boundary assembly to the excited boundaries (the coefficients vanish
+  // elsewhere).
+  const mfem::ParMesh &mesh = GetMesh();
+  int bdr_attr_max = mesh.bdr_attributes.Size() ? mesh.bdr_attributes.Max() : 0;
+  auto attr_list = lumped_port_op.GetExcitationAttrList(excitation_idx);
+  attr_list.Append(surf_j_op.GetAttrList());
+  attr_list.Sort();
+  attr_list.Unique();
+  auto marker = mesh::AttrToMarker(bdr_attr_max, attr_list);
 
   if (!empty[0] || !empty[1])
   {
