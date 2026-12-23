@@ -325,6 +325,10 @@ ErrorIndicator DrivenSolver::SweepUniform(SpaceOperator &space_op) const
 
   // The operators of the current frequency. A refers to P and A2, so both must outlive it.
   std::unique_ptr<ComplexOperator> P, A2, A;
+  // The frequency-independent part of the excitation, assembled when the excitation
+  // changes: once per excitation, or for each solve when the solves go by frequency.
+  ComplexVector RHS1;
+  bool has_RHS1 = false;
   for (std::size_t s = first; s < n_solves; s++)
   {
     const std::size_t k = excitation_of(s), omega_i = frequency_of(s);
@@ -341,6 +345,10 @@ ErrorIndicator DrivenSolver::SweepUniform(SpaceOperator &space_op) const
       // Start each excitation from zero rather than the previous excitation's solution.
       E = 0.0;
       E_prev.Clear();
+    }
+    if (excitation_starts)
+    {
+      has_RHS1 = space_op.GetExcitationVector1(excitation_idx, RHS1);
     }
 
     // Assemble frequency dependent matrices and initialize operators in linear solver.
@@ -375,7 +383,11 @@ ErrorIndicator DrivenSolver::SweepUniform(SpaceOperator &space_op) const
                (n_ex > 1) ? fmt::format(", solve {:d}/{:d}", s + 1, n_solves) : "");
 
     // Solve linear system.
-    space_op.GetExcitationVector(excitation_idx, omega, RHS);
+    space_op.GetExcitationVector2(excitation_idx, omega, RHS);
+    if (has_RHS1)
+    {
+      RHS.Add(1i * omega, RHS1);
+    }
     space_op.AddPlaneWaveExcitationVector(excitation_idx, omega, *A, RHS);
     if (by_frequency)
     {

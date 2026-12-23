@@ -2169,9 +2169,21 @@ void ProjectBdrCoefficientViaMassSolve(SumVectorCoefficient &fb, const LumpedPor
                                        FiniteElementSpace &nd_fespace, MPI_Comm comm,
                                        Vector &result)
 {
+  mfem::Array<int> attr_list;
+  for (const auto &elem : data.elems)
+  {
+    attr_list.Append(elem->GetAttrList());
+  }
+  attr_list.Sort();
+  attr_list.Unique();
+  const auto &mesh = nd_fespace.GetParMesh();
+  int bdr_attr_max = mesh.bdr_attributes.Size() ? mesh.bdr_attributes.Max() : 0;
+  mfem::Array<int> attr_marker;
+  mesh::AttrToMarker(bdr_attr_max, attr_list, attr_marker);
+
   // Assemble the boundary linear form f = ∫ φ_i · coeff dS (parallel-correct via P^T).
   mfem::LinearForm rhs(&nd_fespace.Get());
-  rhs.AddBoundaryIntegrator(new VectorFEBoundaryLFIntegrator(fb));
+  rhs.AddBoundaryIntegrator(new VectorFEBoundaryLFIntegrator(fb), attr_marker);
   rhs.UseFastAssembly(false);
   rhs.UseDevice(false);
   rhs.Assemble();
@@ -2193,16 +2205,6 @@ void ProjectBdrCoefficientViaMassSolve(SumVectorCoefficient &fb, const LumpedPor
 
   // M_bdr is zero off the port, so set non-port DOFs essential with DIAG_ONE to get a
   // full-rank SPD system on the full T-space. non_port_tdof_list must outlive M_bdr.
-  mfem::Array<int> attr_list;
-  for (const auto &elem : data.elems)
-  {
-    attr_list.Append(elem->GetAttrList());
-  }
-  const auto &mesh = nd_fespace.GetParMesh();
-  int bdr_attr_max = mesh.bdr_attributes.Size() ? mesh.bdr_attributes.Max() : 0;
-  mfem::Array<int> attr_marker;
-  mesh::AttrToMarker(bdr_attr_max, attr_list, attr_marker);
-
   mfem::Array<int> port_tdof_list;
   nd_fespace.Get().GetEssentialTrueDofs(attr_marker, port_tdof_list);
 
@@ -3324,6 +3326,16 @@ bool SpaceOperator::AddExcitationVector1Internal(int excitation_idx, Vector &RHS
               "A complex excitation weight (ExcitationPhase not a multiple of 180 "
               "degrees) is not supported for real (time domain) excitations!");
 
+  // Restrict the boundary assembly to the excited boundaries (the coefficients vanish
+  // elsewhere).
+  const mfem::ParMesh &mesh = GetMesh();
+  int bdr_attr_max = mesh.bdr_attributes.Size() ? mesh.bdr_attributes.Max() : 0;
+  auto attr_list = lumped_port_op.GetExcitationAttrList(excitation_idx);
+  attr_list.Append(surf_j_op.GetAttrList());
+  attr_list.Sort();
+  attr_list.Unique();
+  auto marker = mesh::AttrToMarker(bdr_attr_max, attr_list);
+
   if (!empty[0] || !empty[1])
   {
     mfem::ParLinearForm rhs1(&GetNDSpace().Get());
@@ -3331,7 +3343,7 @@ bool SpaceOperator::AddExcitationVector1Internal(int excitation_idx, Vector &RHS
     // Add boundary integrators
     if (!empty[0])
     {
-      rhs1.AddBoundaryIntegrator(new VectorFEBoundaryLFIntegrator(fb));
+      rhs1.AddBoundaryIntegrator(new VectorFEBoundaryLFIntegrator(fb), marker);
     }
 
     // Add domain integrators for current dipoles
@@ -3351,7 +3363,7 @@ bool SpaceOperator::AddExcitationVector1Internal(int excitation_idx, Vector &RHS
   if (!empty[2])
   {
     mfem::ParLinearForm rhs1i(&GetNDSpace().Get());
-    rhs1i.AddBoundaryIntegrator(new VectorFEBoundaryLFIntegrator(fbi));
+    rhs1i.AddBoundaryIntegrator(new VectorFEBoundaryLFIntegrator(fbi), marker);
     rhs1i.UseFastAssembly(false);
     rhs1i.UseDevice(false);
     rhs1i.Assemble();
