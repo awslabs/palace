@@ -2013,6 +2013,101 @@ TEST_CASE_METHOD(palace::test::SharedTempDir,
 }
 #endif
 
+TEST_CASE_METHOD(palace::test::SharedTempDir,
+                 "SubstructuringSolver resolves the regularization of fine elements",
+                 "[substructure][Serial][Parallel]")
+{
+  // An environment refined at a point to elements 2^-levels of the mesh's, at third order:
+  // a regularization of the extent of the mesh alone would be below the rounding of the
+  // curl-curl operator there, and the complex step's S^K would not be resolved. Its floor
+  // gives the energy of a closed current with a saved model as without (by the solves).
+  const int levels = GENERATE(18, 19);
+  CAPTURE(levels);
+  auto make_mesh = [&]()
+  {
+    mfem::Mesh serial = mfem::Mesh::MakeCartesian3D(4, 4, 4, mfem::Element::HEXAHEDRON);
+    for (int e = 0; e < serial.GetNE(); e++)
+    {
+      mfem::Vector c;
+      serial.GetElementCenter(e, c);
+      serial.SetAttribute(e, (c(0) < 0.5) ? 1 : 2);
+    }
+    for (int b = 0; b < serial.GetNBE(); b++)
+    {
+      mfem::Array<int> vtx;
+      serial.GetBdrElementVertices(b, vtx);
+      double xc = 0.0;
+      for (int j = 0; j < vtx.Size(); j++)
+      {
+        xc += serial.GetVertex(vtx[j])[0];
+      }
+      xc /= vtx.Size();
+      serial.SetBdrAttribute(b, xc < 1e-9 ? 1 : (xc > 1.0 - 1e-9 ? 2 : 3));
+    }
+    serial.SetAttributes();
+    serial.EnsureNCMesh();
+    const double p0[3] = {0.8, 0.7, 0.6};
+    for (int l = 0; l < levels; l++)
+    {
+      mfem::Array<int> refs;
+      for (int e = 0; e < serial.GetNE(); e++)
+      {
+        mfem::Array<int> v;
+        serial.GetElementVertices(e, v);
+        bool in = true;
+        for (int d = 0; d < 3; d++)
+        {
+          double lo = 1.0e9, hi = -1.0e9;
+          for (int j = 0; j < v.Size(); j++)
+          {
+            lo = std::min(lo, serial.GetVertex(v[j])[d]);
+            hi = std::max(hi, serial.GetVertex(v[j])[d]);
+          }
+          in = in && p0[d] >= lo - 1.0e-12 && p0[d] <= hi + 1.0e-12;
+        }
+        if (in)
+        {
+          refs.Append(e);
+        }
+      }
+      serial.GeneralRefinement(refs, 1);
+    }
+    std::vector<std::unique_ptr<Mesh>> mesh;
+    mesh.push_back(
+        std::make_unique<Mesh>(std::make_unique<mfem::ParMesh>(Mpi::World(), serial)));
+    return mesh;
+  };
+  auto energy = [&](bool save)
+  {
+    json config = {{"Problem", {{"Type", "Magnetostatic"}, {"Output", "test_output"}}},
+                   {"Model", {{"Mesh", "test.msh"}}},
+                   {"Domains",
+                    {{"Materials",
+                      {{{"Attributes", {1}}, {"Permeability", 1.0}},
+                       {{"Attributes", {2}}, {"Permeability", 1.0}}}}}},
+                   {"Boundaries", {{"PEC", {{"Attributes", {3}}}}}},
+                   {"Solver",
+                    {{"Order", 3},
+                     {"Substructuring",
+                      {{"Region", {{"Attributes", {1}}}},
+                       {"Environment", {{"Attributes", {2}}}},
+                       {"SaveModel", save}}}}}};
+    test::SetModelRun(config, "Offline",
+                      (temp_dir / "fine_regularization" / "environment.model").string());
+    config["Solver"]["Substructuring"]["SaveModel"] = save;
+    IoData iodata(config, false);
+    auto mesh = make_mesh();
+    const Vector J = ClosedCurrent(mesh.back()->Get(), 3);
+    SubstructuringSolver ss(iodata, mesh);
+    ss.CondenseEnvironment();
+    return CurrentEnergies(ss, {1}, {J})(0, 0);
+  };
+  const double E0 = energy(false), E1 = energy(true);
+  CAPTURE(E0, E1);
+  CHECK(E0 > 0.0);
+  CHECK(std::abs(E1 - E0) <= 1.0e-10 * E0);
+}
+
 TEST_CASE("SubstructuringSolver magnetostatics ignores terminals",
           "[substructure][Serial][Parallel]")
 {

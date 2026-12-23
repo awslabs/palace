@@ -4,6 +4,7 @@
 #include "substructuringsolverimpl.hpp"
 
 #include <cmath>
+#include <limits>
 #include <optional>
 #include <set>
 #include <utility>
@@ -116,6 +117,87 @@ SubstructuringSolver::Impl::GetTerm(const std::vector<int> *attrs, Term term,
                                                       term == Term::SHEETS, assemble);
 }
 
+namespace
+{
+
+// A coefficient constant on each element, of the weights by element.
+class ElementCoefficient : public mfem::Coefficient
+{
+  const mfem::Vector &w;
+
+public:
+  ElementCoefficient(const mfem::Vector &w) : w(w) {}
+  double Eval(mfem::ElementTransformation &T, const mfem::IntegrationPoint &) override
+  {
+    return w(T.ElementNo);
+  }
+};
+
+}  // namespace
+
+std::unique_ptr<mfem::HypreParMatrix>
+SubstructuringSolver::Impl::AssembleFloor(const std::vector<int> &attrs) const
+{
+  auto &mesh = *parent_fes.GetParMesh();
+  const auto &mat_op = curlcurl_op->GetMaterialOp();
+  const auto &attr_mat = mat_op.GetAttributeToMaterial();
+  const double p1 = parent_fes.GetMaxElementOrder() + 1.0;
+  const double c =
+      kRegularizationFloor * std::numeric_limits<double>::epsilon() * p1 * p1 * p1 * p1;
+  mfem::Vector w(mesh.GetNE());
+  w = 0.0;
+  double wmax = 0.0;
+  for (int e = 0; e < mesh.GetNE(); e++)
+  {
+    const int attr = mesh.GetAttribute(e), m = attr_mat[attr - 1];
+    if (m < 0 || std::ranges::find(attrs, attr) == attrs.end() ||
+        mat_op.GetInvLondonDepth()(m).MaxMaxNorm() > 0.0)
+    {
+      continue;  // no regularization on the London domains (see GetTerm)
+    }
+    const double h = mesh.GetElementSize(e, 1);
+    const mfem::DenseMatrix &muinv = mat_op.GetInvPermeability()(m);
+    double mu = 0.0;
+    for (int d = 0; d < muinv.Height(); d++)
+    {
+      mu = std::max(mu, muinv(d, d));
+    }
+    w(e) = mu * std::max(0.0, c / (h * h) - mag_eps);
+    wmax = std::max(wmax, w(e));
+  }
+  Mpi::GlobalMax(1, &wmax, parent_fes.GetComm());
+  if (!(wmax > 0.0))
+  {
+    return nullptr;
+  }
+  ElementCoefficient coef(w);
+  mfem::ParBilinearForm f(&parent_fes);
+  f.AddDomainIntegrator(new mfem::VectorFEMassIntegrator(coef));
+  f.Assemble();
+  f.Finalize();
+  std::unique_ptr<mfem::HypreParMatrix> F(f.ParallelAssemble());
+  if (!broken)
+  {
+    return F;
+  }
+  // On a broken space, through the parent DOF of each version: B^T F B.
+  std::vector<int> I(nt + 1);
+  std::vector<HYPRE_BigInt> J(nt);
+  std::vector<double> V(nt, 1.0);
+  const HYPRE_BigInt off = parent_fes.GetMyTDofOffset();
+  for (int t = 0; t < nt; t++)
+  {
+    I[t] = t;
+    J[t] = off + ParentTrueDof(t);
+  }
+  I[nt] = nt;
+  mfem::HypreParMatrix B(parent_fes.GetComm(), nt, SolutionSpace().GlobalTrueVSize(),
+                         parent_fes.GlobalTrueVSize(), I.data(), J.data(), V.data(),
+                         SolutionSpace().GetTrueDofOffsets(),
+                         parent_fes.GetTrueDofOffsets());
+  return std::unique_ptr<mfem::HypreParMatrix>(mfem::RAP(F.get(), &B));
+}
+
 std::unique_ptr<mfem::HypreParMatrix>
 SubstructuringSolver::Impl::AssembleTerm(const std::vector<int> *attrs, Term term) const
 {
@@ -132,6 +214,10 @@ SubstructuringSolver::Impl::AssembleTerm(const std::vector<int> *attrs, Term ter
     // orders the graph of the pattern as it is): symmetrize.
     std::unique_ptr<mfem::HypreParMatrix> At(A->Transpose());
     A.reset(mfem::Add(0.5, *A, 0.5, *At));
+  }
+  if (auto F = (term == Term::MASS) ? AssembleFloor(*attrs) : nullptr)
+  {
+    A.reset(mfem::Add(1.0, *A, 1.0, *F));
   }
   return A;
 }
@@ -275,6 +361,10 @@ SubstructuringSolver::Impl::EnvApply(const std::vector<const mfem::Vector *> &X,
       if (auto t = GetTerm(env, term, false))
       {
         sum->AddOperator(std::move(t));
+        if (auto F = (term == Term::MASS) ? AssembleFloor(env_attributes) : nullptr)
+        {
+          sum->AddOperator(std::move(F));
+        }
       }
     }
     op = std::move(sum);
