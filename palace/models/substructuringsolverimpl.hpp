@@ -235,7 +235,14 @@ struct SubstructuringSolver::Impl
   std::unique_ptr<ParOperator> GetTerm(const std::vector<int> *attrs, Term term,
                                        bool assemble) const;
 
-  // The assembled term (null if there is none), symmetric on a broken space. Collective.
+  // The term which raises the regularization on the elements of attrs to its floor (see
+  // kRegularizationFloor): the mass weighted by the inverse permeability and by the excess
+  // of the floor over mag_eps on each element, or null when no floor exceeds mag_eps.
+  // Collective.
+  std::unique_ptr<mfem::HypreParMatrix> AssembleFloor(const std::vector<int> &attrs) const;
+
+  // The assembled term (null if there is none), symmetric on a broken space, the
+  // regularization raised to its floor. Collective.
   std::unique_ptr<mfem::HypreParMatrix> AssembleTerm(const std::vector<int> *attrs,
                                                      Term term) const;
 
@@ -302,6 +309,12 @@ struct SubstructuringSolver::Impl
   // (about eps / lambda_1 for one that closes exactly, lambda_1 the smallest nonzero
   // eigenvalue), which bounds the error of its energy.
   static constexpr double kMaxRegularizationFraction = 1.0e-2;
+  // The regularization's floor in an element of size h (the smallest of its Jacobian) and
+  // order p: kRegularizationFloor eps (p + 1)^4 / h^2, eps the machine's, so many times the
+  // rounding of the curl-curl operator on the element's gradients relative to its mass.
+  // Below it the elimination meets pivots of gradients that rounding dominates: they cost
+  // the solves digits, and the complex step's derivative (CondenseWithEnergy) all of them.
+  static constexpr double kRegularizationFloor = 10.0;
   double mag_eps = kMagRegularization;
 
   // Whether the surface current J (on the true DOFs of SolutionSpace()) closes: r = G^T J,
