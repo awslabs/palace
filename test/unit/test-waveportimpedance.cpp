@@ -723,14 +723,18 @@ TEST_CASE("WavePort modes with a process which owns no port unknowns",
         [&](ExposedWavePortOperator &wave_port_op, FiniteElementSpace &nd_fespace,
             double omega)
         {
-          if (no_port_unknowns && Mpi::Rank(comm) == 1)
+          if (no_port_unknowns)
           {
-            // Process 1 has local port dofs but owns none.
+            // Process 1 has local port dofs but owns none. Only process 0 prints.
             const auto &port = wave_port_op.GetPort(1);
-            CHECK(port.GetNDSpace().GetVSize() > 0);
-            CHECK(port.GetNDSpace().GetTrueVSize() == 0);
-            CHECK(port.GetH1Space().GetVSize() > 0);
-            CHECK(port.GetH1Space().GetTrueVSize() == 0);
+            int nd[2] = {port.GetNDSpace().GetVSize(), port.GetNDSpace().GetTrueVSize()};
+            int h1[2] = {port.GetH1Space().GetVSize(), port.GetH1Space().GetTrueVSize()};
+            Mpi::Broadcast(2, nd, 1, comm);
+            Mpi::Broadcast(2, h1, 1, comm);
+            CHECK(nd[0] > 0);
+            CHECK(nd[1] == 0);
+            CHECK(h1[0] > 0);
+            CHECK(h1[1] == 0);
           }
 
           // The modal correction W = Σ g s sᵀ of port 1 does not depend on the scale and

@@ -1233,7 +1233,7 @@ void WavePortData::Initialize(double omega)
     else
     {
       MFEM_ASSERT(e0.Size() == 0,
-                  "Unexpected non-empty port FE space in wave port boundary mode solve!");
+                  "Unexpected wave port eigenvector off the port communicator!");
     }
     e0.Real().Read();  // Ensure memory is allocated on device before aliasing
     e0.Imag().Read();
