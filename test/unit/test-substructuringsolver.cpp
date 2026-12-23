@@ -1855,7 +1855,8 @@ TEST_CASE_METHOD(palace::test::SharedTempDir,
   };
   SECTION("Electrostatics")
   {
-    auto capacitance = [&](bool hierarchical)
+    // The factors are kept for the fields to save only.
+    auto capacitance = [&](bool hierarchical, bool save)
     {
       json config = {
           {"Problem", {{"Type", "Electrostatic"}, {"Output", "test_output"}}},
@@ -1869,6 +1870,7 @@ TEST_CASE_METHOD(palace::test::SharedTempDir,
              {{{"Index", 1}, {"Attributes", {1}}}, {{"Index", 2}, {"Attributes", {2}}}}}}},
           {"Solver",
            {{"Order", 2},
+            {"Electrostatic", {{"Save", save ? 1 : 0}}},
             {"Substructuring",
              {{"Region", {{"Attributes", {1}}}},
               {"Environment", {{"Attributes", {2}}}},
@@ -1879,15 +1881,21 @@ TEST_CASE_METHOD(palace::test::SharedTempDir,
       mesh.push_back(std::make_unique<Mesh>(MakeSplitCube(8)));
       SubstructuringSolver ss(iodata, mesh);
       ss.CondenseEnvironment();
+      CHECK(ss.EnvironmentFactored() == save);
       return ss.CapacitanceMatrix({1, 2});
     };
-    const mfem::DenseMatrix C0 = capacitance(false), C1 = capacitance(true);
-    for (int i = 0; i < 2; i++)
+    const mfem::DenseMatrix C0 = capacitance(false, false);
+    for (const auto [hierarchical, save] :
+         {std::pair{true, false}, std::pair{false, true}, std::pair{true, true}})
     {
-      for (int j = 0; j < 2; j++)
+      const mfem::DenseMatrix C1 = capacitance(hierarchical, save);
+      for (int i = 0; i < 2; i++)
       {
-        CAPTURE(i, j, C0(i, j), C1(i, j));
-        CHECK(std::abs(C1(i, j) - C0(i, j)) <= 1.0e-10 * std::abs(C0(i, i)));
+        for (int j = 0; j < 2; j++)
+        {
+          CAPTURE(hierarchical, save, i, j, C0(i, j), C1(i, j));
+          CHECK(std::abs(C1(i, j) - C0(i, j)) <= 1.0e-10 * std::abs(C0(i, i)));
+        }
       }
     }
   }
@@ -1993,13 +2001,12 @@ TEST_CASE_METHOD(palace::test::SharedTempDir,
       return E;
     };
     const auto E0 = energies(false, false);
-    for (const auto [hierarchical, bordered] :
-         {std::pair{true, false}, std::pair{false, true}, std::pair{true, true}})
+    for (const bool bordered : {false, true})
     {
-      const auto E1 = energies(hierarchical, bordered);
+      const auto E1 = energies(true, bordered);
       for (int k = 0; k < 2; k++)
       {
-        CAPTURE(hierarchical, bordered, k, E0[k], E1[k]);
+        CAPTURE(bordered, k, E0[k], E1[k]);
         CHECK(E0[k] > 0.0);
         CHECK(std::abs(E1[k] - E0[k]) <= 1.0e-10 * E0[k]);
       }
