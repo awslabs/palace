@@ -3224,6 +3224,23 @@ TEST_CASE("substructuring_magnetostatic_two_sided", "[Serial][Parallel][Regressi
                                   "magnetostatic_two_sided.json", "two_sided", opts);
 }
 
+#if defined(MFEM_USE_MUMPS)
+// The same with the hierarchical condensation of the environment, whose rows of the
+// solution space broken across the film are dissected as the DOFs they are versions of.
+// The references are those of substructuring_magnetostatic_two_sided.
+TEST_CASE("substructuring_magnetostatic_two_sided_hierarchical",
+          "[Serial][Parallel][Regression]")
+{
+  palace::test::RegressionOptions opts;
+  opts.rtol = 1.0e-5;
+  opts.atol = 1.0e-19;
+  opts.paraview_fields = false;  // Solver.Magnetostatic.Save = 0
+  palace::test::RunRegressionCase("substructuring_magnetostatic",
+                                  "magnetostatic_two_sided_hierarchical.json",
+                                  "two_sided_hierarchical", opts);
+}
+#endif
+
 // An online run on the mesh of the region alone written by the offline run of the
 // two-sided case (whose collar holds the flux-loop film), against its references.
 TEST_CASE("substructuring_magnetostatic_two_sided_region",

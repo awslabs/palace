@@ -67,6 +67,9 @@ NestedDissectionOrder Dissect(MPI_Comm comm, int n_loc, const std::vector<int> &
   MFEM_VERIFY(options.space,
               "A nested dissection of a system needs the space of its true DOFs!");
   const auto &space = *options.space;
+  const std::vector<int> &dofs = options.space_rows.empty() ? rows : options.space_rows;
+  MFEM_VERIFY(static_cast<int>(dofs.size()) == n_loc,
+              "A nested dissection of a system needs the true DOF of each local row!");
   const long peak0 = memory_reporting::GetPeakMemory();
   MPI_Barrier(comm);
   const double t0 = MPI_Wtime();
@@ -78,7 +81,7 @@ NestedDissectionOrder Dissect(MPI_Comm comm, int n_loc, const std::vector<int> &
   {
     // The system's rows of true DOFs, and the elements of its attributes.
     double count[2] = {0.0, 0.0};
-    for (int r : rows)
+    for (int r : dofs)
     {
       count[0] += (r >= 0);
     }
@@ -105,9 +108,9 @@ NestedDissectionOrder Dissect(MPI_Comm comm, int n_loc, const std::vector<int> &
   std::vector<long long> groups(n_loc);
   for (int r = 0; r < n_loc; r++)
   {
-    groups[r] = (rows[r] >= 0) ? entity[rows[r]] : -1 - static_cast<long long>(r);
+    groups[r] = (dofs[r] >= 0) ? entity[dofs[r]] : -1 - static_cast<long long>(r);
   }
-  auto tree = NestedDissection(comm, n_loc, irn, jcn, rows, *space.Dof_TrueDof_Matrix(),
+  auto tree = NestedDissection(comm, n_loc, irn, jcn, dofs, *space.Dof_TrueDof_Matrix(),
                                schur_vars, leaf_rows, groups);
   MPI_Barrier(comm);
   const double seconds = MPI_Wtime() - t0;

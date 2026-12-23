@@ -217,6 +217,20 @@ std::vector<char> SubstructuringSolver::Impl::EnvSide(bool gamma) const
   return keep;
 }
 
+std::vector<int> SubstructuringSolver::Impl::ParentRows(const std::vector<int> &rows) const
+{
+  std::vector<int> parent;
+  if (broken)
+  {
+    parent.resize(rows.size());
+    for (std::size_t r = 0; r < rows.size(); r++)
+    {
+      parent[r] = (rows[r] >= 0) ? ParentTrueDof(rows[r]) : -1;
+    }
+  }
+  return parent;
+}
+
 mfem::Vector SubstructuringSolver::Impl::EnvInteriorPart(const mfem::Vector *v,
                                                          bool interior) const
 {
@@ -270,7 +284,8 @@ void SubstructuringSolver::Impl::EnsureEnv(bool condense)
   const auto gamma = condense ? side.Indices(iface.tdofs) : std::vector<HYPRE_BigInt>{};
   MFEM_VERIFY(gamma_grid, "The environment is factored before the interface is numbered!");
   env_schur.reset();
-  const SchurOptions options = EnvOptions(condense);
+  SchurOptions options = EnvOptions(condense);
+  options.space_rows = ParentRows(side.rows);
   env_factorization = SchurFactorizationName(options);
   env_schur = MakeSchurFactorization<double>(
       parent_fes.GetComm(), side.n_glob, static_cast<int>(side.rows.size()),
@@ -291,6 +306,7 @@ SubstructuringSolver::Impl::Bordered<T>::Bordered(
   const auto gamma = side.Indices(impl.iface.tdofs);
   vars.insert(vars.end(), gamma.begin(), gamma.end());
   scale = side.Border(Y);
+  options.space_rows = impl.ParentRows(side.rows);
   if (nb > 0)
   {
     grid = std::make_unique<BlockCyclicGrid>(comm, nb + impl.iface.size);

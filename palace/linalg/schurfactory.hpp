@@ -91,6 +91,11 @@ struct SchurOptions
   std::vector<int> attributes;
   long long leaf_rows = 0;
 
+  // The true DOF of space of each local row (-1 for none) where it is not the row's in
+  // the vectors of the solves (rows), as of a space broken from it: its versions of a DOF
+  // take the DOF's place in the nested dissection.
+  std::vector<int> space_rows;
+
   // The number of last rows which border the system, Schur variables which join the root's
   // separator of the hierarchical condensation.
   int border = 0;

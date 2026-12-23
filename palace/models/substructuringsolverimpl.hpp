@@ -421,6 +421,10 @@ struct SubstructuringSolver::Impl
   // Gamma.
   std::vector<char> EnvSide(bool gamma) const;
 
+  // The parent true DOF of each local true DOF rows[r] of SolutionSpace() (-1 for none),
+  // with two-sided films (see SchurOptions::space_rows; none without).
+  std::vector<int> ParentRows(const std::vector<int> &rows) const;
+
   // The entries of v on the environment's interior, or off it, zero elsewhere (and without
   // v).
   mfem::Vector EnvInteriorPart(const mfem::Vector *v, bool interior = true) const;
