@@ -614,8 +614,10 @@ struct SubstructuringSolver::Impl
   // Materialize S_E, S^K = S_E - P^T D P and, with London sheets or domains in the
   // environment, S^Kin = P^T M_kin^E P on gamma_grid, for a magnetostatic model to save, by
   // the complex step: the environment condensed in complex arithmetic, A + ih D, then A +
-  // ih M_kin^E, its factors discarded. Collective.
-  void MaterializeWithEnergy();
+  // ih M_kin^E, its factors discarded. The sources (ids, src) with an environment part
+  // border both condensations, which give their modes (see ComputeSourceModes) with no
+  // factorization of the environment. Collective.
+  void MaterializeWithEnergy(const std::vector<int> &ids, const std::vector<Source> &src);
 
   // Save S_E, the region mesh and the sections to the model file. Collective.
   void SaveModel(const std::string &model_path, int sig_w);

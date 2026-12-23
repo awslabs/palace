@@ -1893,7 +1893,9 @@ TEST_CASE_METHOD(palace::test::SharedTempDir,
   }
   SECTION("Magnetostatics, offline and online")
   {
-    auto energies = [&](bool hierarchical)
+    // With the current given to the condensation (bordered), the same energies, with no
+    // factorization of the environment.
+    auto energies = [&](bool hierarchical, bool bordered)
     {
       const std::string model_path =
           (temp_dir / (hierarchical ? "static_hierarchical" : "static_monolithic") /
@@ -1926,17 +1928,30 @@ TEST_CASE_METHOD(palace::test::SharedTempDir,
         // environment's.
         const Vector J = ClosedCurrent(*mesh.back(), 1, (mode == "Offline") ? 1.0 : 0.5);
         SubstructuringSolver ss(iodata, mesh);
-        ss.CondenseEnvironment();
+        if (bordered && mode == "Offline")
+        {
+          ss.CondenseEnvironment({1}, {J}, {}, {}, {});
+        }
+        else
+        {
+          ss.CondenseEnvironment();
+        }
         E[mode == "Online"] = CurrentEnergies(ss, {1}, {J})(0, 0);
+        CHECK(ss.EnvironmentFactored() == (mode == "Offline" && !bordered));
       }
       return E;
     };
-    const auto E0 = energies(false), E1 = energies(true);
-    for (int k = 0; k < 2; k++)
+    const auto E0 = energies(false, false);
+    for (const auto [hierarchical, bordered] :
+         {std::pair{true, false}, std::pair{false, true}, std::pair{true, true}})
     {
-      CAPTURE(k, E0[k], E1[k]);
-      CHECK(E0[k] > 0.0);
-      CHECK(std::abs(E1[k] - E0[k]) <= 1.0e-10 * E0[k]);
+      const auto E1 = energies(hierarchical, bordered);
+      for (int k = 0; k < 2; k++)
+      {
+        CAPTURE(hierarchical, bordered, k, E0[k], E1[k]);
+        CHECK(E0[k] > 0.0);
+        CHECK(std::abs(E1[k] - E0[k]) <= 1.0e-10 * E0[k]);
+      }
     }
   }
 }
@@ -2982,6 +2997,30 @@ TEST_CASE_METHOD(palace::test::SharedTempDir, "SubstructuringSolver London sheet
   // The full-field path (fields requested) gives the same energies.
   std::vector<Vector> fields;
   const mfem::DenseMatrix E_full = SheetEnergies(ss, {1, 2}, a, &fields, 2);
+  // With the flux states given to the condensation, their modes border it (the generators
+  // reach Gamma): the same energies and volume energies, with no factorization of the
+  // environment.
+  {
+    IoData iodata_b = make_config("Offline");
+    std::vector<std::unique_ptr<Mesh>> mesh_b;
+    mesh_b.push_back(std::make_unique<Mesh>(MakeGradedSplit(4, 5, 6, design)));
+    SubstructuringSolver sb(iodata_b, mesh_b);
+    sb.CondenseEnvironment({}, {}, {1, 2}, a, {});
+    std::vector<double> V_b;
+    const mfem::DenseMatrix E_b = SheetEnergies(sb, {1, 2}, a, nullptr, 0, &V_b);
+    CHECK_FALSE(sb.EnvironmentFactored());
+    const double scale = E.MaxMaxNorm();
+    for (int i = 0; i < 2; i++)
+    {
+      CAPTURE(i, V_b[i], V[i]);
+      CHECK(std::abs(V_b[i] - V[i]) <= 1.0e-11 * scale);
+      for (int j = 0; j < 2; j++)
+      {
+        CAPTURE(j, E_b(i, j), E(i, j));
+        CHECK(std::abs(E_b(i, j) - E(i, j)) <= 1.0e-11 * scale);
+      }
+    }
+  }
 
   // Monolith: A = K_cc + M_sheet + eps M, u = A^-1 M_sheet a (PEC pinned) with one
   // refinement step for the regularization, and the energy formula above.
@@ -3378,6 +3417,21 @@ void CheckSurfaceCurrentEnergies(const std::filesystem::path &temp_dir, int orde
   CHECK(max_diff(E, E_mono12) <= tol * m);
   CHECK(max_diff(E_full, E_mono12) <= tol * m);
 
+  // With the currents given to the condensation, their modes border it: the same energies
+  // with no factorization of the environment, and the modes saved with the model (read
+  // online below).
+  {
+    IoData iodata_b = make_config("Offline");
+    std::vector<std::unique_ptr<Mesh>> mesh_b;
+    mesh_b.push_back(std::make_unique<Mesh>(MakeGradedSplit(4, 5, 6, design)));
+    SubstructuringSolver sb(iodata_b, mesh_b);
+    sb.CondenseEnvironment({1, 2}, J12, {}, {}, {});
+    const mfem::DenseMatrix E_b = CurrentEnergies(sb, {1, 2}, J12);
+    CAPTURE(max_diff(E_b, E) / m);
+    CHECK_FALSE(sb.EnvironmentFactored());
+    CHECK(max_diff(E_b, E) <= 1.0e-11 * m);
+  }
+
   // Online reuse of the saved model, without the environment, also with an added port in
   // the region (no environment part, so no modes).
   IoData iodata_on = make_config("Online");
@@ -3507,18 +3561,28 @@ void CheckSurfaceCurrentEnergies(const std::filesystem::path &temp_dir, int orde
                         2.0 * mfem::InnerProduct(pmesh.GetComm(), Ma, ua) +
                         mfem::InnerProduct(pmesh.GetComm(), Ma, a);
     const std::vector<Vector> Jm = {J[1], J[2]};
-    for (const bool online : {false, true})
+    // Offline, then with the excitations bordering the condensation, whose model the online
+    // run reads.
+    for (const auto [online, bordered] :
+         {std::pair{false, false}, std::pair{false, true}, std::pair{true, false}})
     {
       IoData io = make_config(online ? "Online" : "Offline");
       std::vector<std::unique_ptr<Mesh>> m_mix;
       m_mix.push_back(std::make_unique<Mesh>(MakeGradedSplit(4, 5, 6, design)));
       SubstructuringSolver mix(io, m_mix);
-      mix.CondenseEnvironment();
+      if (bordered)
+      {
+        mix.CondenseEnvironment({2, 3}, Jm, {5}, {a}, Jm);
+      }
+      else
+      {
+        mix.CondenseEnvironment();
+      }
       mfem::DenseMatrix linked;
       const mfem::DenseMatrix E_mix =
           mix.MagnetostaticEnergyMatrix({2, 3}, Jm, {5}, {a}, Jm, &linked);
-      CAPTURE(online, E_mix(2, 2), E_ff, linked(0, 0), linked(1, 0));
-      CHECK(mix.EnvironmentFactored() == !online);
+      CAPTURE(online, bordered, E_mix(2, 2), E_ff, linked(0, 0), linked(1, 0));
+      CHECK(mix.EnvironmentFactored() == (!online && !bordered));
       CHECK(std::abs(E_mix(0, 0) - E_mono(1, 1)) <= tol * m);
       CHECK(std::abs(E_mix(1, 1) - E_mono(2, 2)) <= tol * m);
       CHECK(std::abs(E_mix(0, 1) - E_mono(1, 2)) <= tol * m);
