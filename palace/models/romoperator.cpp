@@ -3194,9 +3194,6 @@ RomOperator::CalculateNormalizedPROMMatrices(const Units &units) const
                      port_idx, rel_err, waveport_synthesis_tol);
       }
     }
-
-    // Restore each port after both dispersion and modal correction sampling.
-    space_op.GetWavePortOp().RestoreEigTol();
   }
 
   // Other frequency-dependent BCs, folded into the same aug-pencil form (each contributes
@@ -4145,6 +4142,9 @@ void RomOperator::PrintPROMMatrices(
       }
     }
   }
+
+  // All synthesis port solves are done. Restore EigenTol and KSPTol on every rank.
+  space_op.GetWavePortOp().RestoreEigTol();
 
   if (!Mpi::Root(space_op.GetComm()))
   {

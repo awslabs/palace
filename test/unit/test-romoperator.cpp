@@ -4659,6 +4659,8 @@ json PROMModelSetup(const fs::path &temp_dir, const std::string &model,
   return setup_json;
 }
 
+// Circuit synthesis hands the wave ports back to the online sweep at their configured
+// EigenTol and KSPTol, with no mode cached from its tightened solves.
 TEST_CASE_METHOD(palace::test::SharedTempDir,
                  "RomOperator restores wave port tolerances after synthesis",
                  "[romoperator][waveportoperator][Serial][Parallel]")
@@ -4676,8 +4678,8 @@ TEST_CASE_METHOD(palace::test::SharedTempDir,
   op.AddLumpedPortModesForSynthesis();
   op.AddWavePortModesForSynthesis(iodata.solver.driven.sample_f.front());
 
-  const auto matrices = op.CalculateNormalizedPROMMatrices(iodata.units);
-  REQUIRE(matrices.wave_port_fits.size() == 2);
+  REQUIRE(op.CalculateNormalizedPROMMatrices(iodata.units).wave_port_fits.size() == 2);
+  test::CaptureStdout([&] { op.PrintPROMMatrices(iodata.units, temp_dir); });
   for (const auto &[idx, port] : space_op.GetWavePortOp())
   {
     CAPTURE(idx);

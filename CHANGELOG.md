@@ -161,6 +161,12 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
 
 #### Bug Fixes
 
+  - Fixed the exact wave port mode solves in the online sweep of adaptive driven
+    simulations with circuit synthesis (`"AdaptiveCircuitSynthesis"`), which used the
+    tolerances of the synthesis, 1e-11 for the eigenvalue solve and 1e-12 for its linear
+    solves, instead of the configured `"EigenTol"` and `"KSPTol"` of the ports.
+    [PR 1384](https://github.com/awslabs/palace/pull/1384).
+
   - Fixed coordinate-path line integrals (wave port `"VoltagePath"`, and the `"VoltagePath"`
     and `"CurrentPath"` of `config["Boundaries"]["Postprocessing"]["Impedance"]` and
     `["Voltage"]`) which aborted with "LineIntegrator failed to locate a quadrature point in
