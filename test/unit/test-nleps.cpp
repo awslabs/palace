@@ -14,7 +14,6 @@
 #include <mfem.hpp>
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
-#include <catch2/matchers/catch_matchers_string.hpp>
 #include "fem/fespace.hpp"
 #include "fem/mesh.hpp"
 #include "linalg/eps.hpp"
@@ -136,9 +135,8 @@ public:
 
 // Append decoupled dofs with the diagonal entry pad to the global vector v of a problem of
 // v.size() dofs, so that it has more dofs than processes: MFEM's partitioning then leaves
-// no process without a dof, which ARPACK requires (it raises an error on every process
-// otherwise). With min_local > 1 it has twice min_local dofs per process, for a
-// partitioning which is not even: PARPACK without the superbuild's patch_pzneupd.diff
+// no process without a dof. With min_local > 1 it has twice min_local dofs per process, for
+// a partitioning which is not even: PARPACK without the superbuild's patch_pzneupd.diff
 // requires its number of basis vectors ≤ the local size on every process. The tests keep
 // these dofs out of their solves: zero in a start vector, and far from the target.
 void AddDecoupledDofs(std::vector<double> &v, double pad, int min_local = 1)
@@ -157,16 +155,16 @@ struct DiagonalLorentzProblem
   std::vector<long long> gid;  // Global index of each local dof
   std::unique_ptr<ComplexParOperator> K, M;
 
-  // With on_root, all the elements are on the first process.
-  explicit DiagonalLorentzProblem(std::vector<double> k_, bool on_root = false)
+  // With owner ≥ 0, all the elements are on that process.
+  explicit DiagonalLorentzProblem(std::vector<double> k_, int owner = -1)
     : k(std::move(k_)), fec(0, 2)
   {
     auto smesh = mfem::Mesh::MakeCartesian2D(static_cast<int>(k.size()), 1,
                                              mfem::Element::QUADRILATERAL, false,
                                              static_cast<double>(k.size()), 1.0);
-    std::vector<int> partitioning(k.size(), 0);
+    std::vector<int> partitioning(k.size(), owner);
     mesh = std::make_unique<Mesh>(std::make_unique<mfem::ParMesh>(
-        Mpi::World(), smesh, on_root ? partitioning.data() : nullptr));
+        Mpi::World(), smesh, (owner >= 0) ? partitioning.data() : nullptr));
     fespace = std::make_unique<FiniteElementSpace>(*mesh, &fec);
     const int n = mesh->Get().GetNE();
     REQUIRE(fespace->GetVSize() == n);
@@ -702,16 +700,17 @@ TEST_CASE("Quasi-Newton on processes without unknowns", "[nleps][Serial][Paralle
   CHECK(qn.GetError(0, EigenvalueSolver::ErrorType::BACKWARD) <= tol);
 }
 
-// PARPACK requires unknowns on every process, and checks it on each process alone. With all
-// the dofs on the first process, the others have none: the solver raises the error on
-// every process.
-TEST_CASE("ARPACK requires unknowns on every process", "[nleps][Serial][Parallel]")
+// PARPACK requires unknowns on every process. With all the dofs on one process, the others
+// have none: they take part in the solve all the same, and get the same eigenvalues.
+TEST_CASE("ARPACK on processes without unknowns", "[nleps][Serial][Parallel]")
 {
 #if !defined(PALACE_WITH_ARPACK)
   SKIP("Requires the ARPACK eigensolver");
 #else
-  const std::vector<double> k = {1.0, 2.0, 3.0, 4.0};
-  const DiagonalLorentzProblem p(k, true);
+  const std::vector<double> k = {1.0, 2.0, 3.0, 4.0, 5.0, 6.0};
+  const int owner = GENERATE(0, Mpi::Size(Mpi::World()) - 1);
+  const DiagonalLorentzProblem p(k, owner);
+  REQUIRE(p.LocalSize() == ((Mpi::Rank(Mpi::World()) == owner) ? 6 : 0));
   const double sigma = 2.2;
   std::vector<std::complex<double>> d(p.LocalSize());
   for (int i = 0; i < p.LocalSize(); i++)
@@ -725,22 +724,32 @@ TEST_CASE("ARPACK requires unknowns on every process", "[nleps][Serial][Parallel
   ComplexKspSolver ksp(std::move(gmres), std::make_unique<ScaledDiagonalInverse>(1.0));
   ksp.SetOperators(A, A);
   arpack::ArpackEPSSolver eigen(Mpi::World(), 0);
-  eigen.SetOperators(*p.K, *p.M, EigenvalueSolver::ScaleType::NONE);
+  eigen.SetOperators(*p.K, *p.M, EigenvalueSolver::ScaleType::NORM_2);
   eigen.SetLinearSolver(ksp);
   eigen.SetShiftInvert(sigma);
-  eigen.SetWhichEigenpairs(EigenvalueSolver::WhichType::LARGEST_MAGNITUDE);
-  eigen.SetNumModes(1, 3);
+  eigen.SetWhichEigenpairs(EigenvalueSolver::WhichType::TARGET_MAGNITUDE);
+  eigen.SetNumModes(2, 5);
   eigen.SetTol(1.0e-10);
   eigen.SetMaxIter(100);
-  if (Mpi::Size(Mpi::World()) == 1)
+  // The second solve starts from the same state as the first.
+  for (int solve = 0; solve < 2; solve++)
   {
-    REQUIRE(eigen.Solve() >= 1);
-    CHECK(std::abs(eigen.GetEigenvalue(0) - 2.0) <= 1.0e-8);
-  }
-  else
-  {
-    CHECK_THROWS_WITH(eigen.Solve(), Catch::Matchers::ContainsSubstring(
-                                         "with processes without unknowns"));
+    REQUIRE(eigen.Solve() >= 2);
+    std::vector<double> found;
+    ComplexVector x(p.LocalSize());
+    for (int i = 0; i < 2; i++)
+    {
+      const auto l = eigen.GetEigenvalue(i);
+      CAPTURE(owner, solve, i, l);
+      CHECK(std::abs(l.imag()) <= 1.0e-8);
+      found.push_back(l.real());
+      eigen.GetEigenvector(i, x);
+      CHECK(std::abs(linalg::Norml2(Mpi::World(), x) - 1.0) <= 1.0e-12);
+      CHECK(eigen.GetError(i, EigenvalueSolver::ErrorType::BACKWARD) <= 1.0e-8);
+    }
+    std::ranges::sort(found);
+    CHECK(std::abs(found[0] - 2.0) <= 1.0e-8);
+    CHECK(std::abs(found[1] - 3.0) <= 1.0e-8);
   }
 #endif
 }
