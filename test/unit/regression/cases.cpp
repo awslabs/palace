@@ -2861,6 +2861,7 @@ TEST_CASE("substructuring_electrostatic_hierarchical", "[Serial][Parallel][Regre
   palace::test::RegressionOptions opts;
   opts.rtol = 1.0e-6;
   opts.atol = 1.0e-19;
+  opts.linear_solver_policy = force_default_solver;
   opts.paraview_fields = true;  // Solver.Electrostatic.Save = 1
   palace::test::RunRegressionCase("substructuring_electrostatic",
                                   "electrostatic_hierarchical.json", "hierarchical", opts);
@@ -2935,6 +2936,7 @@ TEST_CASE("substructuring_magnetostatic_hierarchical", "[Serial][Parallel][Regre
   palace::test::RegressionOptions opts;
   opts.rtol = 1.0e-5;
   opts.atol = 1.0e-19;
+  opts.linear_solver_policy = force_default_solver;
   opts.paraview_fields = false;  // Solver.Magnetostatic.Save = 0
   palace::test::RunRegressionCase("substructuring_magnetostatic",
                                   "magnetostatic_hierarchical.json", "hierarchical", opts);
@@ -2989,6 +2991,7 @@ TEST_CASE("substructuring_magnetostatic_london_hierarchical",
   palace::test::RegressionOptions opts;
   opts.rtol = 1.0e-5;
   opts.atol = 1.0e-19;
+  opts.linear_solver_policy = force_default_solver;
   opts.paraview_fields = false;  // Solver.Magnetostatic.Save = 0
   palace::test::RunRegressionCase("substructuring_magnetostatic",
                                   "magnetostatic_london_hierarchical.json",
@@ -3234,6 +3237,7 @@ TEST_CASE("substructuring_magnetostatic_two_sided_hierarchical",
   palace::test::RegressionOptions opts;
   opts.rtol = 1.0e-5;
   opts.atol = 1.0e-19;
+  opts.linear_solver_policy = force_default_solver;
   opts.paraview_fields = false;  // Solver.Magnetostatic.Save = 0
   palace::test::RunRegressionCase("substructuring_magnetostatic",
                                   "magnetostatic_two_sided_hierarchical.json",
