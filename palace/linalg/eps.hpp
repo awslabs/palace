@@ -316,8 +316,17 @@ public:
   // (eigenvalues λ = iω of a quadratic problem), so that strongly damped or growing Ritz
   // values cannot stall the convergence of the others. A warm-started solve then accepts an
   // eigenpair at its first restart only if its error estimate is below a tenth of the
-  // tolerance. A q_min <= 0.5 disables the restriction. Not all solvers support it.
-  virtual void SetMinQualityFactor(double q_min) {}
+  // tolerance. A q_min <= 0.5 disables the restriction. The region starts at Im{λ} = bottom
+  // instead of the target's, if positive and below it, so that the eigenvalues just below
+  // the target, inside it, cannot stall the convergence of those above. Not all solvers
+  // support it.
+  virtual void SetMinQualityFactor(double q_min, double bottom = 0.0) {}
+
+  // Accept the Ritz values of quality factor |Q| below q_loose (eigenvalues λ = iω of a
+  // quadratic problem) at the tolerance times ratio, so that strongly damped modes the
+  // caller sets aside do not hold back the count of the others. A q_loose <= 0 disables it.
+  // Not all solvers support it.
+  virtual void SetLooseQualityFactor(double q_loose, double ratio) {}
 
   // Solve the eigenvalue problem. Returns the number of converged eigenvalues.
   virtual int Solve() = 0;

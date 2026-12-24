@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <charconv>
 #include <cmath>
+#include <filesystem>
 #include <fstream>
 #include <iostream>
 #include <limits>
@@ -24,6 +25,7 @@
 #include <nlohmann/json.hpp>
 #include "fem/bilinearform.hpp"
 #include "fem/integrator.hpp"
+#include "fem/substructuremodel.hpp"
 #include "models/portexcitations.hpp"
 #include "utils/communication.hpp"
 #include "utils/enum_string.hpp"
@@ -934,6 +936,51 @@ void IoData::CheckConfiguration()
         "\"Solver.Substructuring.CompressionTol\" compresses the hierarchical "
         "condensation of the environment: set \"Solver.Substructuring.Condensation\": "
         "\"Hierarchical\"!");
+
+    // The environment's modes are held apart from the rational model of an offline adaptive
+    // driven sweep only (see DrivenSubstructuredSweep).
+    if (solver.substructuring->environment_modes &&
+        (problem.type != ProblemType::DRIVEN || solver.substructuring->Online() ||
+         solver.driven.adaptive_tol <= 0.0))
+    {
+      Mpi::Warning("The environment's modes are held apart from the rational model of an "
+                   "offline adaptive driven sweep only: "
+                   "\"Solver.Substructuring.EnvironmentModes\" is not used!\n");
+    }
+    {
+      // The modes found and saved by one run, and read by another (see
+      // SubstructuringData::environment_modes_only).
+      const auto &sub = *solver.substructuring;
+      MFEM_VERIFY((!sub.environment_modes_only && sub.environment_modes_file.empty()) ||
+                      sub.environment_modes,
+                  "\"Solver.Substructuring.EnvironmentModesOnly\" and "
+                  "\"Solver.Substructuring.EnvironmentModesFile\" are of the environment's "
+                  "modes: set \"Solver.Substructuring.EnvironmentModes\"!");
+      MFEM_VERIFY(!sub.environment_modes_only || sub.environment_modes_file.empty(),
+                  "\"Solver.Substructuring.EnvironmentModesOnly\" saves the environment's "
+                  "modes, which \"Solver.Substructuring.EnvironmentModesFile\" reads: not "
+                  "both!");
+      MFEM_VERIFY(!sub.environment_modes_only || sub.save_model,
+                  "\"Solver.Substructuring.EnvironmentModesOnly\" saves the environment's "
+                  "modes in the model: set \"Solver.Substructuring.SaveModel\"!");
+      MFEM_VERIFY(!sub.environment_modes_only ||
+                      (problem.type == ProblemType::DRIVEN && !sub.Online() &&
+                       solver.driven.adaptive_tol > 0.0),
+                  "\"Solver.Substructuring.EnvironmentModesOnly\" saves the environment's "
+                  "modes for an offline adaptive driven sweep: set "
+                  "\"Solver.Driven.AdaptiveTol\"!");
+      // A run would replace the model it saves before reading the modes from it.
+      const auto saved = substructuring::SaveModelPath(*this);
+      if (!sub.environment_modes_file.empty() && !saved.empty())
+      {
+        std::error_code ec;
+        MFEM_VERIFY(std::filesystem::weakly_canonical(sub.environment_modes_file, ec) !=
+                        std::filesystem::weakly_canonical(saved, ec),
+                    "\"Solver.Substructuring.EnvironmentModesFile\" is the model this run "
+                    "saves, which it would replace before reading the modes: set another "
+                    "\"Problem.Output\", or \"Solver.Substructuring.SaveModel\": false!");
+      }
+    }
 
     // A driven sweep solves the region as a driven problem with the dense S_E of the
     // environment on Γ (see the SpaceOperator of an environment), by FGMRES preconditioned

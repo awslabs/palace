@@ -3536,6 +3536,26 @@ TEST_CASE("substructuring_driven_adaptive_online", "[Serial][Parallel][GPU][Regr
                                   "online_reduced", opts);
 }
 
+#if defined(PALACE_WITH_SLEPC)
+
+// substructuring_driven_adaptive_online with the environment's modes held apart from its
+// rational model offline (saved with it, and the remainder sampled): the online run against
+// the same references. Without SLEPc, the sweep does not hold the modes apart.
+TEST_CASE("substructuring_driven_adaptive_online_modes", "[Serial][Parallel][Regression]")
+{
+  palace::test::RegressionOptions opts;
+  opts.rtol = 1.0e-6;
+  opts.atol = 1.0e-22;
+  opts.linear_solver_policy = force_default_solver;
+  opts.paraview_fields = false;
+  opts.stage = "online_reduced_modes";
+  opts.setup_config = "driven_offline_adaptive_modes.json";
+  palace::test::RunRegressionCase("substructuring_driven", "driven_online_reduced.json",
+                                  "online_reduced", opts);
+}
+
+#endif
+
 // Driven substructuring with a wave port (a TM mode of a shorted circular waveguide, whose
 // modal terms border the factored side), in the region; and in the environment, with an
 // online sweep of a redesigned region (permittivity 2.08 -> 2.3) against a saved model.
@@ -3669,6 +3689,43 @@ TEST_CASE("substructuring_driven_box_region", "[Serial][Parallel][Regression]")
   palace::test::RunRegressionCase("substructuring_driven_box", "driven_online_region.json",
                                   "online_region", opts);
 }
+
+#if defined(PALACE_WITH_SLEPC)
+
+// An offline adaptive sweep of the box through a mode of its environment with the interface
+// held (at 77.2 GHz), with the environment's modes held apart from its rational model:
+// against the exact sweep's port values (and its region's energies, which agree with the
+// exact sweep's). Without SLEPc, the sweep does not hold the modes apart.
+TEST_CASE("substructuring_driven_box_adaptive_modes", "[Serial][Parallel][Regression]")
+{
+  palace::test::RegressionOptions opts;
+  opts.rtol = 1.0e-6;
+  opts.atol = 1.0e-22;
+  opts.linear_solver_policy = force_default_solver;
+  opts.paraview_fields = false;
+  palace::test::RunRegressionCase("substructuring_driven_box", "driven_adaptive_modes.json",
+                                  "adaptive_modes", opts);
+}
+
+// The same, the environment's modes found and saved by one run (EnvironmentModesOnly), and
+// read by the sweep of another (EnvironmentModesFile), as on fewer processes than the
+// shift's kept factors take: against the same references.
+TEST_CASE("substructuring_driven_box_adaptive_modes_split",
+          "[Serial][Parallel][Regression]")
+{
+  palace::test::RegressionOptions opts;
+  opts.rtol = 1.0e-6;
+  opts.atol = 1.0e-22;
+  opts.linear_solver_policy = force_default_solver;
+  opts.paraview_fields = false;
+  opts.stage = "adaptive_modes_split";
+  opts.setup_config = "driven_adaptive_modes_only.json";
+  palace::test::RunRegressionCase("substructuring_driven_box",
+                                  "driven_adaptive_modes_file.json", "adaptive_modes",
+                                  opts);
+}
+
+#endif
 
 #if defined(MFEM_USE_MUMPS)
 

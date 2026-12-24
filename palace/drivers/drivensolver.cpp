@@ -174,6 +174,12 @@ DrivenSolver::Solve(const std::vector<std::unique_ptr<Mesh>> &mesh) const
     {
       env = adaptive ? SampleEnvironmentModel(iodata, space_op)
                      : ExactEnvironmentModel(iodata, space_op);
+      // The environment's modes alone, saved for a run on fewer processes (see
+      // config::SubstructuringData::environment_modes_only).
+      if (!env)
+      {
+        return {ErrorIndicator(), space_op.GlobalTrueVSize()};
+      }
     }
     if (sub->Online() || adaptive)
     {

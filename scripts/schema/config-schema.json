@@ -1,6 +1,6 @@
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
-  "$id": "urn:palace:schema:7-1-2",
+  "$id": "urn:palace:schema:7-1-3",
   "title": "Configuration File Schema",
   "description": "Palace configuration file schema for 3D electromagnetic simulations.",
   "type": "object",
@@ -3808,6 +3808,20 @@
           "exclusiveMinimum": 0,
           "description": "Maximum number of frequencies at which an offline adaptive sweep (a nonzero [`/Solver/Driven/AdaptiveTol`](@ref config-solver-driven-adaptivetol)) condenses the environment for its rational model, if its tolerance is not met first. The environment is sampled once for all excitations and can need more samples than each excitation's sweep of the region ([`/Solver/Driven/AdaptiveMaxSamples`](@ref config-solver-driven-adaptivemaxsamples)): about as many as its resonances in the band. The sampling also stops before a sample would take a node's memory past 90%, with a warning if it has not converged.",
           "default": 100
+        },
+        "EnvironmentModes": {
+          "type": "boolean",
+          "description": "Whether an offline adaptive sweep (a nonzero [`/Solver/Driven/AdaptiveTol`](@ref config-solver-driven-adaptivetol)) holds the environment's resonances with the interface held (in the band and a tenth of its width on either side, down to half its lowest frequency, of quality factor 5 or more) apart from its rational model, which then fits only the smooth remainder, from fewer samples and more accurately between them. It finds them by eigenvalue solves with the factors of condensations at shifts from below the band upward kept, about twice the memory of a condensation; the condensations at the shifts count among \"AdaptiveMaxSamples\". For environments with lumped ports, without wave ports or second-order absorbing boundaries.",
+          "default": false
+        },
+        "EnvironmentModesOnly": {
+          "type": "boolean",
+          "description": "With \"EnvironmentModes\" and \"SaveModel\", whether the run only finds the environment's modes and saves them, for a run on fewer processes to read with \"EnvironmentModesFile\": their eigensolve takes more memory than the sampling.",
+          "default": false
+        },
+        "EnvironmentModesFile": {
+          "type": "string",
+          "description": "With \"EnvironmentModes\", a model saved by a run with \"EnvironmentModesOnly\", whose modes the offline adaptive sweep holds apart instead of finding them: the same mesh, environment, excitations and band."
         }
       }
     },

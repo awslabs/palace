@@ -12,6 +12,7 @@
 #include <memory>
 #include <numbers>
 #include <string>
+#include <utility>
 #include <vector>
 #include <fmt/core.h>
 #include <mfem.hpp>
@@ -20,6 +21,7 @@
 #include "linalg/blockcyclic.hpp"
 #include "linalg/vector.hpp"
 #include "models/drivensubstructure.hpp"
+#include "models/environmentmodes.hpp"
 #include "models/environmentoperator.hpp"
 #include "models/lumpedportoperator.hpp"
 #include "models/portexcitations.hpp"
@@ -42,6 +44,27 @@ namespace
 // takes at most: it stops before a sample whose condensation, which peaks as the last one
 // did, and record would take more.
 constexpr double kSamplingMemoryFraction = 0.9;
+
+// The modes of the environment held apart from its rational model ("EnvironmentModes"):
+// those in the band and a tenth of its width on either side, of quality factor 5 or more,
+// found by at most kModeShifts shifts from the window's bottom upward, each of
+// kModesPerShift modes within kModeRestarts restarts. The modes nearest a shift converge
+// first, so that a shift stopped by its restarts gives those from it upward, and the next
+// continues from them.
+constexpr double kModeMargin = 0.1, kModeMinQ = 5.0;
+constexpr int kModesPerShift = 40, kModeRestarts = 20, kModeShifts = 8;
+// The bottom of the region a shift searches, relative to the mode under it, and the least
+// quality factor of the modes the region holds, the eigenmode solver's: the strongly damped
+// modes near a shift (as of lumped ports) converge with the others and are set aside.
+constexpr double kModeBottomGap = 1.0e-6, kModeRegionMinQ = 0.54;
+// The tolerance of the modes' eigensolve, relative to "AdaptiveTol": near a mode of quality
+// factor Q the condensed environment exceeds its smooth part by up to about 2Q, and the
+// error of a mode held apart enters the remainder's samples near it as much amplified.
+constexpr double kModeTolFactor = 1.0e-4;
+// The tolerance of the modes set aside (strongly damped, as of lumped ports): to the
+// modes', or to "AdaptiveTol", they take many restarts, the more as they come in pairs,
+// holding back the count of the others.
+constexpr double kModeLooseTol = 1.0e-3;
 
 // The functional of a wave port's S-parameter at ω as a true-DOF vector l (S = l^T E), as
 // in WavePortData::GetSParameter: s / (sqrt(2) R), the unconjugated reaction of the field
@@ -126,6 +149,9 @@ private:
   // TriangleShare), and root also the parts after it.
   BarycentricInterpolant fit;
   std::vector<double> part_scale;
+  // Adaptive: whether the environment's modes are held apart from the rational model (see
+  // FindModes).
+  bool modes = false;
 
   // The model of the sweep.
   void SetUpModel();
@@ -140,7 +166,23 @@ private:
   // TriangleShare), and on rank 0 the condensed functionals h_j of the environment's
   // ports, the condensed sources g_k of the excitations with environment sources, and their
   // pairings c_jk (see DrivenSubstructure::Condense).
-  Record CondensedEnvironment(double omega);
+  Record CondensedEnvironment(double omega, DrivenSubstructure &substructure);
+  // The vectors bordering the environment's system at ω: the sources of the excitations
+  // with environment sources, then the functionals of the environment's ports, each
+  // computed when taken, so that they are not all held.
+  EnvironmentModes::VectorFunction Vectors(double omega);
+  // Adaptive: the environment's modes held on Γ in the band and its margin, which the
+  // records then exclude (see DrivenSubstructureModel::ModalPart), found by shifts from
+  // below the band, each condensing the environment with its factors kept (twice the memory
+  // of a condensation) and released before the sampling; and the condensations at the
+  // shifts, samples of the remainder.
+  void FindModes(std::vector<std::pair<double, Record>> &shifts);
+  // The window of the modes: the band and a margin on either side (nondimensional ω).
+  std::pair<double, double> ModesWindow() const;
+  // The modes of a model saved by a run with EnvironmentModesOnly, of this environment,
+  // its excitations and ports, and a window covering this sweep's, with their couplings on
+  // this interface (whose order follows the processes).
+  void LoadModes(const std::string &path);
   void ScaleRecord(std::vector<std::complex<double>> &x, bool inverse);
   // Adaptive: sample the environment for the rational model, and check its passivity.
   void SampleEnvironment();
@@ -180,6 +222,44 @@ DrivenSubstructuredSweep::DrivenSubstructuredSweep(const IoData &iodata,
   SetUpModel();
   np = static_cast<int>(env_ports.size());
   ne = static_cast<int>(model.excitations.size());
+  // The modes are those of a quadratic eigenvalue problem, with lumped ports: not with wave
+  // ports in the environment, whose modal terms and overlaps depend on the frequency, or
+  // with second-order absorbing boundaries there.
+  if (adaptive && sub.environment_modes)
+  {
+    modes = std::ranges::none_of(env_ports, [](int p) { return p < 0; }) &&
+            EnvironmentModes::Quadratic(space_op, ds->GetInterface(), omega_sample[0]);
+    if (!modes)
+    {
+      Mpi::Warning("The environment's modes are those of a quadratic eigenvalue problem, "
+                   "without wave ports or second-order absorbing boundaries in the "
+                   "environment: \"Solver.Substructuring.EnvironmentModes\" is not "
+                   "used!\n");
+    }
+#if !defined(PALACE_WITH_SLEPC)
+    // Saved modes are read without SLEPc, which only their search needs.
+    else if (sub.environment_modes_file.empty())
+    {
+      modes = false;
+      Mpi::Warning("The environment's modes need Palace built with SLEPc: "
+                   "\"Solver.Substructuring.EnvironmentModes\" is not used!\n");
+    }
+#endif
+  }
+  // A compression's error moves each sharp pole of S_E by about as much: near a mode, a
+  // compressed sample is off by about the tolerance over the distance to it, which the mode
+  // held apart (the exact operator's) does not cancel.
+  if (modes && sub.compression_tol > 0.0)
+  {
+    Mpi::Warning(
+        "The environment's modes are held apart from samples of its condensation "
+        "compressed within \"Solver.Substructuring.CompressionTol\" {:.1e}: near a "
+        "sharp mode a compressed sample is off by about the tolerance over the "
+        "distance to it, which the mode does not cancel, and the sampling can "
+        "return there without converging (condense the environment exactly, "
+        "\"CompressionTol\" 0, for sharp modes)!\n",
+        sub.compression_tol);
+  }
 }
 
 void DrivenSubstructuredSweep::SetUpModel()
@@ -312,10 +392,9 @@ void DrivenSubstructuredSweep::CheckSource(int k, const ComplexVector &b) const
 // ports border its system, so that its partial factorization gives S_E with the condensed
 // sources g_k and functionals h_j, and the pairings c_jk = l_j^T A_EE^-1 b_E,k (Γ held at
 // 0), since l_j^T u_k = c_jk + h_j^T u_Γ,k.
-DrivenSubstructureModel::Record DrivenSubstructuredSweep::CondensedEnvironment(double omega)
+EnvironmentModes::VectorFunction DrivenSubstructuredSweep::Vectors(double omega)
 {
-  // Each vector is computed when the environment takes it, so that they are not all held.
-  auto vector = [&](int k, ComplexVector &y)
+  return [this, omega](int k, ComplexVector &y)
   {
     if (k < ne)
     {
@@ -326,10 +405,16 @@ DrivenSubstructureModel::Record DrivenSubstructuredSweep::CondensedEnvironment(d
     y = (p > 0) ? VoltageFunctional(space_op, p)
                 : WaveOverlapFunctional(space_op, -p, omega);
   };
-  ds->Condense(omega, ne + np, vector);
-  auto [red, pairings] = ds->TakeBorder();
+}
+
+DrivenSubstructureModel::Record
+DrivenSubstructuredSweep::CondensedEnvironment(double omega,
+                                               DrivenSubstructure &substructure)
+{
+  substructure.Condense(omega, ne + np, Vectors(omega));
+  auto [red, pairings] = substructure.TakeBorder();
   DrivenSubstructureModel::Record rec;
-  rec.S = ds->TakeSchur();
+  rec.S = substructure.TakeSchur();
   if (root)
   {
     const std::size_t m = static_cast<std::size_t>(ne) + np;
@@ -383,6 +468,213 @@ void DrivenSubstructuredSweep::ScaleRecord(std::vector<std::complex<double>> &x,
   }
 }
 
+std::pair<double, double> DrivenSubstructuredSweep::ModesWindow() const
+{
+  const double w0 = omega_sample.front(), w1 = omega_sample.back(),
+               margin = kModeMargin * (w1 - w0);
+  return {std::max(w0 - margin, 0.5 * w0), w1 + margin};
+}
+
+void DrivenSubstructuredSweep::LoadModes(const std::string &path)
+{
+  const auto [lo, hi] = ModesWindow();
+  DrivenSubstructureModel saved;
+  saved.ReadModes(path, comm);
+  // The fingerprints are of the first frequency of the band, which is then the same.
+  constexpr double tol = 1.0e-10;
+  const double w0 = omega_sample.front();
+  MFEM_VERIFY(std::abs(saved.modal.band_lo - w0) <= tol * w0,
+              fmt::format("The saved environment's modes \"{}\" are of a sweep from {:.6e} "
+                          "GHz, this one is from {:.6e} GHz: save them again for its band, "
+                          "with config[\"Solver\"][\"Substructuring\"]["
+                          "\"EnvironmentModesOnly\"]!",
+                          path, saved.modal.band_lo * unit_GHz, w0 * unit_GHz));
+  auto differs = [&](const char *what)
+  {
+    return fmt::format("The {} differ from those of the saved environment's modes \"{}\": "
+                       "save them again for this run, with "
+                       "config[\"Solver\"][\"Substructuring\"][\"EnvironmentModesOnly\"]!",
+                       what, path);
+  };
+  MFEM_VERIFY(DrivenSubstructureModel::SameEnvironment(model.env_fp, saved.env_fp),
+              differs("environment's materials and boundaries"));
+  MFEM_VERIFY(saved.ports == model.ports && saved.port_attributes == model.port_attributes,
+              differs("environment's ports"));
+  bool same = (saved.excitations == model.excitations);
+  for (std::size_t e = 0; same && e < model.excitations.size(); e++)
+  {
+    const std::size_t k = DrivenSubstructureModel::kSourceFp * e;
+    same = DrivenSubstructureModel::SameSource(
+        model.exc_fp.data() + k, saved.exc_fp.data() + k, SourceTol(model.excitations[e]));
+  }
+  MFEM_VERIFY(same, differs("environment's sources"));
+  MFEM_VERIFY(
+      saved.modal.lo <= lo * (1.0 + tol) && saved.modal.hi >= hi * (1.0 - tol),
+      fmt::format("The saved environment's modes \"{}\" are of {:.6e}–{:.6e} GHz, "
+                  "short of this sweep's {:.6e}–{:.6e} GHz: save them again for its "
+                  "band, with "
+                  "config[\"Solver\"][\"Substructuring\"][\"EnvironmentModesOnly\"]!",
+                  path, saved.modal.lo * unit_GHz, saved.modal.hi * unit_GHz, lo * unit_GHz,
+                  hi * unit_GHz));
+  auto matched = (saved.nG == nG)
+                     ? MatchSignatureBasis(model.signatures, saved.signatures, saved.sig_w)
+                     : std::nullopt;
+  MFEM_VERIFY(matched, InterfaceDiffersMessage(
+                           model.signatures, model.sig_w, saved.signatures, saved.sig_w,
+                           iodata.units.GetMeshLengthRelativeScale(), path));
+  // The modes of the window, their couplings mapped to this interface.
+  const auto &m = saved.modal;
+  for (std::size_t q = 0; q < m.Size(); q++)
+  {
+    const double f = m.lambda[q].imag();
+    if (f < lo || f > hi)
+    {
+      continue;
+    }
+    model.modal.lambda.push_back(m.lambda[q]);
+    model.modal.norm.push_back(m.norm[q]);
+    model.modal.uK.push_back(matched->DualRows(m.uK[q], 1));
+    model.modal.uC.push_back(matched->DualRows(m.uC[q], 1));
+    model.modal.uM.push_back(matched->DualRows(m.uM[q], 1));
+    model.modal.src.insert(model.modal.src.end(), m.src.begin() + q * ne,
+                           m.src.begin() + (q + 1) * ne);
+    model.modal.port.insert(model.modal.port.end(), m.port.begin() + q * np,
+                            m.port.begin() + (q + 1) * np);
+  }
+  model.modal.lo = lo;
+  model.modal.hi = hi;
+  model.modal.band_lo = w0;
+  model.modal.band_hi = omega_sample.back();
+  model.modal.reach = std::min(saved.modal.reach, hi);
+  model.modal.tol = saved.modal.tol;
+  Mpi::Print(" {:d} modes held apart from the rational model, read from \"{}\"\n",
+             model.modal.Size(), path);
+  if (model.modal.reach < hi * (1.0 - tol))
+  {
+    Mpi::Warning("The environment's modes held apart from its rational model, as saved, "
+                 "stop at {:.6e} GHz, below {:.6e} GHz: the rational model holds those "
+                 "above!\n",
+                 model.modal.reach * unit_GHz, hi * unit_GHz);
+  }
+  const double mode_tol = kModeTolFactor * iodata.solver.driven.adaptive_tol;
+  if (saved.modal.tol > mode_tol * (1.0 + tol))
+  {
+    Mpi::Warning("The saved environment's modes were found to {:.1e}, short of this "
+                 "sweep's {:.1e} (a ten-thousandth of \"AdaptiveTol\"): the sampling may "
+                 "take more samples near them!\n",
+                 saved.modal.tol, mode_tol);
+  }
+  std::vector<double> f;
+  for (const auto &lambda : model.modal.lambda)
+  {
+    f.push_back(lambda.imag());
+  }
+  if (!f.empty())
+  {
+    utils::PrettyPrint(f, unit_GHz, " Frequencies of the modes (GHz):");
+  }
+}
+
+void DrivenSubstructuredSweep::FindModes(std::vector<std::pair<double, Record>> &shifts)
+{
+  const auto [lo, hi] = ModesWindow();
+  model.modal.lo = lo;
+  model.modal.hi = hi;
+  EnvironmentModes::Options opts;
+  opts.num_modes = kModesPerShift;
+  opts.max_it = kModeRestarts;
+  opts.tol = kModeTolFactor * iodata.solver.driven.adaptive_tol;
+  opts.loose_q = kModeMinQ;
+  opts.loose_ratio = std::max(1.0, kModeLooseTol / opts.tol);
+  opts.min_q = kModeRegionMinQ;
+  opts.verbose = iodata.problem.verbose;
+  Mpi::Print(" The environment's modes held on Γ in {:.6e}–{:.6e} GHz, of quality factor "
+             "{:g} or more, apart from the rational model:\n",
+             lo * unit_GHz, hi * unit_GHz, kModeMinQ);
+  // The shifts go up through the window, never at a mode found (a sharp mode there would
+  // leave the shifted system nearly singular).
+  const double tol = EnvironmentModes::kClusterTol, step = (hi - lo) / kModeShifts;
+  double shift = lo, done = lo * (1.0 - tol), bottom = 0.0;
+  bool covered = false;
+  for (int k = 0; k < kModeShifts && !covered && shift <= hi; k++)
+  {
+    DrivenSubstructure at(space_op, sub.region_attributes, sub.environment_attributes,
+                          sub.direct_solver, iodata.solver.linear.sym_factorization, true,
+                          sub.parallel_ordering, sub.condensation, sub.leaf_size,
+                          sub.compression_tol);
+    auto rec = CondensedEnvironment(shift, at);
+    // The region searched from just below the mode under the shift: the modes there, found
+    // again, cannot stall the convergence of those above it.
+    opts.bottom = bottom;
+    EnvironmentModes::Statistics stats;
+    const auto found = at.Modes(shift, opts, Vectors(shift), ne + np, &stats);
+    // The modes nearest a shift converge first: one that found all the modes asked for may
+    // have cut a repeated eigenvalue at the top, which the next finds whole; one stopped by
+    // its restarts found all those from it to the highest. The next shift goes between the
+    // highest and the next lower mode, or a step above a single one.
+    std::vector<double> f;
+    for (const auto &mode : found)
+    {
+      f.push_back(mode.lambda.imag());
+    }
+    const double top = f.empty() ? shift : *std::ranges::max_element(f);
+    const bool full = (found.size() >= static_cast<std::size_t>(opts.num_modes));
+    covered = (top >= hi);
+    double below = done, second = -1.0;
+    for (double x : f)
+    {
+      if (x < top * (1.0 - tol))
+      {
+        below = std::max(below, x);
+        second = std::max(second, x);
+      }
+    }
+    const double upto = covered ? hi : (full ? below : top);
+    int kept = 0;
+    for (std::size_t q = 0; q < found.size(); q++)
+    {
+      const double q_mode =
+          std::abs(found[q].lambda) / (2.0 * std::abs(found[q].lambda.real()));
+      if (f[q] > done * (1.0 + tol) && f[q] >= lo && f[q] <= upto && q_mode >= kModeMinQ)
+      {
+        model.modal.Add(found[q], shift, ne, ds->GetInterface(), comm);
+        kept++;
+      }
+    }
+    Mpi::Print("  Shift {:.6e} GHz: {:d} modes found, {:d} kept, in {:.1f} s ({:d} solves, "
+               "{:d} FGMRES iterations)\n",
+               shift * unit_GHz, found.size(), kept, stats.seconds, stats.solves,
+               stats.iterations);
+    shifts.emplace_back(shift, std::move(rec));
+    done = std::max(done, upto);
+    const double next = (second > shift) ? 0.5 * (second + top) : top + step;
+    bottom = ((second > shift) ? second : top) * (1.0 - kModeBottomGap);
+    shift = std::max(next, shift + 1.0e-3 * (hi - lo));
+  }
+  model.modal.band_lo = omega_sample.front();
+  model.modal.band_hi = omega_sample.back();
+  model.modal.reach = covered ? hi : done;
+  model.modal.tol = opts.tol;
+  if (!covered)
+  {
+    Mpi::Warning(
+        "The environment's modes held apart from its rational model stop at {:.6e} "
+        "GHz, below {:.6e} GHz, after {:d} shifts: the rational model holds those "
+        "above!\n",
+        done * unit_GHz, hi * unit_GHz, shifts.size());
+  }
+  Mpi::Print(" {:d} modes held apart from the rational model\n", model.modal.Size());
+  std::vector<double> f;
+  for (const auto &lambda : model.modal.lambda)
+  {
+    f.push_back(lambda.imag());
+  }
+  if (!f.empty())
+  {
+    utils::PrettyPrint(f, unit_GHz, " Frequencies of the modes (GHz):");
+  }
+}
+
 void DrivenSubstructuredSweep::SampleEnvironment()
 {
   BlockTimer bt(Timer::KSP);
@@ -395,10 +687,43 @@ void DrivenSubstructuredSweep::SampleEnvironment()
   model.tol = tol;
   // The bytes of a sample on this process, which the fit holds, as of the first.
   long sample_bytes = 0;
-  // The relative error of the rational model at a new sample, before adding it.
-  auto sample = [&](double omega)
+  // The environment's modes, which the records then exclude, and the condensations at their
+  // shifts, samples of the remainder (below the band, which the sampling then keeps to).
+  std::vector<std::pair<double, Record>> shifts;
+  if (modes)
   {
-    auto rec = CondensedEnvironment(omega);
+    if (sub.environment_modes_file.empty())
+    {
+      FindModes(shifts);
+    }
+    else
+    {
+      LoadModes(sub.environment_modes_file);
+    }
+    if (save && root)
+    {
+      model.WriteModes(model_path);
+      model.WriteHeader(model_path, false);
+    }
+  }
+  // The modes alone, for a sampling on fewer processes (see
+  // SubstructuringData::environment_modes_only).
+  if (sub.environment_modes_only)
+  {
+    MFEM_VERIFY(modes, "\"Solver.Substructuring.EnvironmentModesOnly\" saves the "
+                       "environment's modes, which this run does not find (see the warning "
+                       "above)!");
+    Mpi::Print(" The environment's modes are saved in \"{}\", for an offline adaptive "
+               "sweep with \"Solver.Substructuring.EnvironmentModesFile\"\n",
+               model_path);
+    return;
+  }
+  const double w_lo = omega_sample.front(), w_hi = omega_sample.back();
+  // The relative error of the rational model at a new sample (its record, less the modal
+  // part), before adding it.
+  auto add = [&](double omega, Record rec)
+  {
+    model.AddModalPart(omega, -1.0, rec, comm);
     if (save)
     {
       model.AppendRecord(model_path, rec, comm);
@@ -431,13 +756,19 @@ void DrivenSubstructuredSweep::SampleEnvironment()
     }
     return err;
   };
+  auto sample = [&](double omega) { return add(omega, CondensedEnvironment(omega, *ds)); };
   std::vector<double> errors;
   for (auto i : iodata.solver.driven.prom_indices)
   {
     errors.push_back(sample(omega_sample[i]));
   }
-  // The errors of the end points are not estimates.
+  // The errors of the end points, and of the shifts' samples, are not estimates.
   errors[0] = errors[1] = std::numeric_limits<double>::infinity();
+  for (auto &[omega, rec] : shifts)
+  {
+    add(omega, std::move(rec));
+    errors.push_back(std::numeric_limits<double>::infinity());
+  }
   std::size_t memory = 0;
   for (auto it = errors.rbegin(); it != errors.rend() && *it < tol; ++it)
   {
@@ -461,9 +792,11 @@ void DrivenSubstructuredSweep::SampleEnvironment()
     double omega = 0.0;
     if (root)
     {
-      omega = accuracy.Limits()
-                  ? fit.FindMaxError([&](double x) { return accuracy.Excludes(x); })
-                  : fit.FindMaxError();
+      omega =
+          (accuracy.Limits() || modes)
+              ? fit.FindMaxError([&](double x)
+                                 { return x < w_lo || x > w_hi || accuracy.Excludes(x); })
+              : fit.FindMaxError();
     }
     Mpi::Broadcast(1, &omega, 0, comm);
     if (std::isnan(omega))
@@ -511,12 +844,23 @@ void DrivenSubstructuredSweep::SampleEnvironment()
   const BlockCyclicGrid grid(comm, nG);
   double passivity = 0.0;               // the least violation, relative (0: none)
   std::map<double, double> at_samples;  // the least eigenvalue at a sample, at most 0
+  // S_E at ω, the rational model's remainder with the modal part.
+  auto full = [&](double omega)
+  {
+    auto x = fit.Evaluate(omega);
+    if (modes)
+    {
+      ScaleRecord(x, true);
+      model.AddModalPart(omega, 1.0, x, comm);
+    }
+    return x;
+  };
   auto sample_passivity = [&](double omega)
   {
     auto [it, added] = at_samples.try_emplace(omega, 0.0);
     if (added)
     {
-      const auto x = fit.Evaluate(omega);
+      const auto x = full(omega);
       it->second = std::min(0.0, DrivenSubstructureModel::Passivity(x.data(), nG, grid));
     }
     return it->second;
@@ -530,7 +874,11 @@ void DrivenSubstructuredSweep::SampleEnvironment()
     for (std::size_t j = 0; j + 1 < z.size(); j++)
     {
       const double mid = 0.5 * (z[j] + z[j + 1]);
-      const auto x = fit.Evaluate(mid);
+      if (mid < w_lo || mid > w_hi)
+      {
+        continue;
+      }
+      const auto x = full(mid);
       if (!DrivenSubstructureModel::Passive(x.data(), nG, tol, grid))
       {
         const double p = DrivenSubstructureModel::Passivity(x.data(), nG, grid) -
@@ -578,15 +926,26 @@ void DrivenSubstructuredSweep::SampleEnvironment()
   Mpi::Broadcast(num_limited, model.limited.data(), 0, comm);
   if (num_limited > 0)
   {
-    Mpi::Warning(
-        "The samples of the rational environment model are not accurate to "
-        "\"AdaptiveTol\" {:.3e} in {:d} regions of the band, where its sampling took "
-        "them again and again without its error falling: {} GHz (the least error of "
-        "their samples). The results there are as accurate as those samples: "
-        "condensing the environment exactly "
-        "(config[\"Solver\"][\"Substructuring\"][\"CompressionTol\"] 0) makes them "
-        "more so!\n",
-        tol, num_limited / 3, LimitedRegions(model.limited, unit_GHz));
+    // What limits the samples there: a compressed condensation's error, which the poles
+    // amplify; else the terms of the modes held apart, of nearly equal ones off by the
+    // mixing of their eigenvectors within the eigensolve's tolerance; else rounding.
+    const char *why =
+        (sub.compression_tol > 0.0)
+            ? "condensing the environment exactly "
+              "(config[\"Solver\"][\"Substructuring\"][\"CompressionTol\"] 0) makes them "
+              "more so"
+        : (model.modal.Size() > 0)
+            ? "the environment's modes held apart there limit them, nearly equal ones "
+              "leaving their terms off by the mixing of their eigenvectors within "
+              "the tolerance of their eigensolve"
+            : "the rounding of the condensation, which the poles there amplify, "
+              "limits them";
+    Mpi::Warning("The samples of the rational environment model are not accurate to "
+                 "\"AdaptiveTol\" {:.3e} in {:d} regions of the band, where its sampling "
+                 "took them again and again without its error falling: {} GHz (the least "
+                 "error of their samples). The results there are as accurate as those "
+                 "samples: {}!\n",
+                 tol, num_limited / 3, LimitedRegions(model.limited, unit_GHz), why);
   }
   utils::PrettyPrint(model.omega, unit_GHz, " Sampled frequencies (GHz):");
   utils::PrettyPrint(errors, 1.0, " Sample errors:");
@@ -601,6 +960,10 @@ void DrivenSubstructuredSweep::SampleEnvironment()
 std::unique_ptr<EnvironmentOperator> DrivenSubstructuredSweep::SampleModel()
 {
   SampleEnvironment();
+  if (sub.environment_modes_only)
+  {
+    return nullptr;
+  }
   // The region is factored without the environment's factorization, against the samples
   // as recorded, one at a time, each process with its part, which the model then holds:
   // the fit is no longer needed.
@@ -624,7 +987,7 @@ DrivenSubstructuredSweep::ExactModel(const std::shared_ptr<DrivenSubstructuredSw
       [self](std::size_t j)
       {
         BlockTimer bt(Timer::KSP);
-        auto rec = self->CondensedEnvironment(self->omega_sample[j]);
+        auto rec = self->CondensedEnvironment(self->omega_sample[j], *self->ds);
         if (self->save)
         {
           self->model.AppendRecord(self->model_path, rec, self->comm);
