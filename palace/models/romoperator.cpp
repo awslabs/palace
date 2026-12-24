@@ -4143,6 +4143,9 @@ void RomOperator::PrintPROMMatrices(
     }
   }
 
+  // All synthesis port solves are done. Restore EigenTol and KSPTol on every rank.
+  space_op.GetWavePortOp().RestoreEigTol();
+
   if (!Mpi::Root(space_op.GetComm()))
   {
     return;

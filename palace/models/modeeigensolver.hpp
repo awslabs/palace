@@ -178,6 +178,7 @@ public:
   static constexpr double ROUNDOFF_ERROR_WARNING = 1.0e-5;
   static const char *RoundoffErrorHint();
 
+  double GetEigTol() const { return eig_tol; }
   int GetNDTrueVSize() const { return nd_size; }
   int GetH1TrueVSize() const { return h1_size; }
 
