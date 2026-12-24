@@ -8,6 +8,7 @@
 
 #include <algorithm>
 #include <array>
+#include <complex>
 #include <functional>
 #include <map>
 #include <memory>
@@ -37,6 +38,8 @@
 
 namespace palace
 {
+
+class SideSystem;
 
 namespace substructuring
 {
@@ -156,11 +159,14 @@ struct SubstructuringSolver::Impl
   // operators act), and interface.
   mfem::Array<int> rf_idx, rc_idx, gamma_idx;
   // The environment's side (its interior and Gamma) with Gamma as the Schur variables,
-  // which gives S_E and every environment interior solve, and how it is factored.
+  // which gives S_E and every environment interior solve (kept by CondenseWithModes, the
+  // terminals' loads bordering it, for its interior solves only), and how the environment
+  // was condensed.
   std::unique_ptr<SchurFactorization<double>> env_schur;
   std::string env_factorization;
-  // Block size of the batched multi-RHS environment solves.
-  static constexpr int kMaterializeBlock = 32;
+  // The step of the complex step (see CondenseWithEnergy): the terms in its square are
+  // far below rounding, and the imaginary parts far above the smallest doubles.
+  static constexpr double kComplexStep = 1.0e-20;
   // Relative tolerance of the fingerprint checks of a saved model: the fingerprints are
   // sums over elements, which the partition changes by rounding only.
   static constexpr double kFingerprintTol = 1.0e-9;
@@ -229,7 +235,14 @@ struct SubstructuringSolver::Impl
   std::unique_ptr<ParOperator> GetTerm(const std::vector<int> *attrs, Term term,
                                        bool assemble) const;
 
-  // The assembled term (null if there is none), symmetric on a broken space. Collective.
+  // The term which raises the regularization on the elements of attrs to its floor (see
+  // kRegularizationFloor): the mass weighted by the inverse permeability and by the excess
+  // of the floor over mag_eps on each element, or null when no floor exceeds mag_eps.
+  // Collective.
+  std::unique_ptr<mfem::HypreParMatrix> AssembleFloor(const std::vector<int> &attrs) const;
+
+  // The assembled term (null if there is none), symmetric on a broken space, the
+  // regularization raised to its floor. Collective.
   std::unique_ptr<mfem::HypreParMatrix> AssembleTerm(const std::vector<int> *attrs,
                                                      Term term) const;
 
@@ -296,6 +309,12 @@ struct SubstructuringSolver::Impl
   // (about eps / lambda_1 for one that closes exactly, lambda_1 the smallest nonzero
   // eigenvalue), which bounds the error of its energy.
   static constexpr double kMaxRegularizationFraction = 1.0e-2;
+  // The regularization's floor in an element of size h (the smallest of its Jacobian) and
+  // order p: kRegularizationFloor eps (p + 1)^4 / h^2, eps the machine's, so many times the
+  // rounding of the curl-curl operator on the element's gradients relative to its mass.
+  // Below it the elimination meets pivots of gradients that rounding dominates: they cost
+  // the solves digits, and the complex step's derivative (CondenseWithEnergy) all of them.
+  static constexpr double kRegularizationFloor = 10.0;
   double mag_eps = kMagRegularization;
 
   // Whether the surface current J (on the true DOFs of SolutionSpace()) closes: r = G^T J,
@@ -400,8 +419,73 @@ struct SubstructuringSolver::Impl
   // and, with condense, for its Schur complement S_E and condensations onto Gamma: its
   // side, the interior and then Gamma as the Schur variables. Without condense, the
   // interior alone, as an online run needs for environment fields; a later condense factors
-  // the side again with Gamma. Collective.
+  // the side again with Gamma. The hierarchical condensation (see HierarchicalEnv) always
+  // condenses. Collective.
   void EnsureEnv(bool condense = false);
+
+  // The options of the environment's factorizations (see SchurOptions): with condense onto
+  // Gamma, ordered by nested dissection with a parallel "ColumnOrdering", or condensed
+  // hierarchically (see HierarchicalEnv); at full rank (see kBlrTol).
+  SchurOptions EnvOptions(bool condense) const;
+
+  // Whether the environment is condensed hierarchically: offline, as configured (online,
+  // its factorization is for the solves of the fields).
+  bool HierarchicalEnv() const;
+
+  // The local true DOFs of the environment's side system: its interior and, with gamma,
+  // Gamma.
+  std::vector<char> EnvSide(bool gamma) const;
+
+  // The parent true DOF of each local true DOF rows[r] of SolutionSpace() (-1 for none),
+  // with two-sided films (see SchurOptions::space_rows; none without).
+  std::vector<int> ParentRows(const std::vector<int> &rows) const;
+
+  // The entries of v on the environment's interior, or off it, zero elsewhere (and without
+  // v).
+  mfem::Vector EnvInteriorPart(const mfem::Vector *v, bool interior = true) const;
+
+  // The environment's side system bordered by the loads Y (see SideSystem::Border), their
+  // unknowns ahead of Gamma's among the Schur variables, factored for its Schur complement
+  // with the values of its parts by coef (see SideSystem::Values). Collective.
+  template <typename T>
+  struct Bordered
+  {
+    Bordered(Impl &impl, SideSystem &side, const std::vector<const mfem::Vector *> &Y,
+             const std::vector<T> &coef, SchurOptions options);
+
+    // The Schur complement onto Gamma, on gamma_grid; cols receives the loads' columns, on
+    // root. Collective.
+    std::vector<T> Release(std::vector<T> &cols);
+
+    // From the loads' columns, scaled back: the pairing -y_p^T A_EE^-1 y_q, and the
+    // condensed load y_q on Gamma's row r.
+    T Pair(const std::vector<T> &cols, int p, int q) const;
+    T Onto(const std::vector<T> &cols, int r, int q) const;
+
+    Impl &impl;
+    int nb;
+    std::vector<double> scale;
+    std::unique_ptr<BlockCyclicGrid> grid;  // of the loads' unknowns and Gamma, with loads
+    std::unique_ptr<SchurFactorization<T>> schur;
+  };
+
+  // The loads t_k = A_env x_k of the lifts x_k, with their ids and fingerprints (mode_ids,
+  // mode_fp). Collective.
+  std::vector<mfem::Vector> LiftLoads(const std::vector<int> &ids,
+                                      const std::vector<mfem::Vector> &x);
+
+  // The modes' C_kl = x_k . t_l + pairs_kl (pairs replicated). Collective.
+  void SetModeEnergies(const std::vector<mfem::Vector> &x,
+                       const std::vector<mfem::Vector> &t,
+                       const std::vector<double> &pairs);
+
+  // As EnsureEnv(true), the release of S_E to gamma_grid and ComputeModes, from one
+  // factorization: the terminals' loads t_k = A_env x_k border the environment's system, so
+  // that its Schur complement onto [the bordering unknowns, Gamma] is [-T_E^T A_EE^-1 T_E,
+  // G^T; G, S_E], with the condensed loads G = T_Gamma - A_Gamma,E A_EE^-1 T_E. The factors
+  // are kept with keep_factors, for the environment's fields. Collective.
+  void CondenseWithModes(const std::vector<int> &ids, const std::vector<mfem::Vector> &x,
+                         bool keep_factors);
 
   // Recover the environment interior of full fields (region + Dirichlet parts set),
   // batched: u_E = A_EE^-1 (f - A_env u)|_E, with the environment sources f (if any).
@@ -563,13 +647,6 @@ struct SubstructuringSolver::Impl
   // absent here are recomputed on demand.
   void LoadSections(const std::string &path, const SignatureMap &map);
 
-  // Selection matrix E (parent true DOFs x marked DOFs): E(i, k) = 1 for the k-th marked
-  // DOF, numbered globally rank by rank in local order (for the interface, as
-  // iface.index). Each rank's marked DOFs are its own contiguous block, so the matrix is
-  // local.
-  std::unique_ptr<mfem::HypreParMatrix>
-  AssembleSelection(const std::vector<char> &mark) const;
-
   // Factor the region on its first solve: its side (its interior and Gamma, the region-free
   // DOFs) for its Schur complement onto Gamma, with S_E (see RegionSolver). Collective.
   void EnsureRegionSolver();
@@ -599,11 +676,32 @@ struct SubstructuringSolver::Impl
   // and checked by the constructor). Collective.
   void LoadModel(const std::string &model_path, int sig_w);
 
-  // Materialize S_E (from the environment's factorization), S^K = S_E - P^T D P and, with
-  // London sheets or domains in the environment, S^Kin = P^T M_kin^E P on gamma_grid, for
-  // a magnetostatic model to save: by batched multi-RHS environment solves for the lifts P
-  // e_c, and the condensations P^T D P e_c and P^T M_kin^E P e_c. Collective.
-  void MaterializeWithEnergy();
+  // S_E, S^K = S_E - P^T D P and, with London sheets or domains in the environment, S^Kin
+  // = P^T M_kin^E P on gamma_grid, for a magnetostatic model to save, by the complex step,
+  // the sources (ids, src) with an environment part bordering it for their modes (see
+  // ComputeSourceModes). Collective.
+  void CondenseWithEnergy(const std::vector<int> &ids, const std::vector<Source> &src);
+
+  // The loads of sources bordering the complex step (see CondenseWithEnergy) from their
+  // loads b: per source, b at ib and, with a generator a, rho at ir (b without one), J^E at
+  // ij with a current too (b without a generator, -1 without a current) and M_kin^E a_O at
+  // im when a_O is not zero (else -1); u = M_sheet^E a and a_O for the products off the
+  // interior. Collective.
+  struct SourceLoads
+  {
+    std::vector<mfem::Vector> y, u, aO, mu;
+    std::vector<int> ib, ir, ij, im;
+  };
+  SourceLoads BorderSources(const std::vector<const Source *> &src,
+                            std::vector<mfem::Vector> &&b, bool kin);
+
+  // The source modes (see ComputeSourceModes) of the sources (ids, src) from the loads'
+  // columns of the complex step's condensations with D_env (cols1) and, with kin, M_kin^E
+  // (cols2). Collective.
+  void SetSourceModes(const std::vector<int> &ids, const std::vector<const Source *> &src,
+                      const SourceLoads &L, const Bordered<std::complex<double>> &B,
+                      const std::vector<std::complex<double>> &cols1,
+                      const std::vector<std::complex<double>> &cols2, bool kin);
 
   // Save S_E, the region mesh and the sections to the model file. Collective.
   void SaveModel(const std::string &model_path, int sig_w);

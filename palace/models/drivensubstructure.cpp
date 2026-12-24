@@ -30,7 +30,6 @@
 #include "models/spaceoperator.hpp"
 #include "utils/communication.hpp"
 #include "utils/iodata.hpp"
-#include "utils/memoryreporting.hpp"
 
 namespace palace
 {
@@ -251,20 +250,6 @@ std::array<std::complex<double>, 8> Coefficients(double omega)
 // The parts of imaginary coefficients, Ki, Cr and Mi, which a real system has on the
 // unknowns of its complex terms alone.
 constexpr std::array<int, 3> kImaginaryParts = {1, 2, 5};
-
-// The default most elements of the environment in a leaf of the hierarchical condensation,
-// in their unknowns (see Factor): the fastest leaves on large chips at second and third
-// order.
-constexpr long long kLeafElements = 3000000;
-
-// The tiles of the hierarchical condensation's fronts in block low-rank form, the block
-// size of their grids (see EliminateFrontBlr): tiles of 256 leave the panels' updates about
-// as few dense flops as tiles of 512, with half the solve of each panel's tile column.
-constexpr int kBlrTile = 256;
-
-// The default most processes of a leaf of the hierarchical condensation, about (see
-// Factor): MUMPS's partial factorization of a large leaf gains little beyond them.
-constexpr long long kLeafProcesses = 128;
 
 // The most unknowns of complex terms of a real system, unless Γ has more (their dense
 // elimination costs about as much as the factorization of S_E at that size), and at most
@@ -769,122 +754,35 @@ void DrivenSubstructure::Factor(Side &side, double omega, int ny,
     {
       schur_vars.push_back(n_sys + k);
     }
-    // MUMPS analyzes a matrix with a Schur complement on its host alone: with
-    // nested_dissection, the system is ordered in parallel by nested dissection of its
-    // partition and MUMPS is given the order; a hierarchical condensation condenses it over
-    // that tree instead.
-    const auto type = SchurSolverFor(solver, SchurKind::ENVIRONMENT);
-    const bool hierarchical = (condensation == EnvironmentCondensation::HIERARCHICAL);
-    std::vector<int> perm;
-    if (type == LinearSolver::MUMPS && (nested_dissection || hierarchical))
-    {
-      // Its time and the growth of the peak memory of the processes, with the orderings of
-      // the leaves of several processes on their first processes.
-      const long peak0 = memory_reporting::GetPeakMemory();
-      MPI_Barrier(comm);
-      const double t0 = MPI_Wtime();
-      // The leaves' size: given, or by default the unknowns of kLeafElements elements of
-      // the environment on at most about kLeafProcesses processes for the hierarchical
-      // condensation, and kNestedDissectionLeafRows for MUMPS's ordering.
-      long long rows = leaf_rows;
-      if (rows == 0 && hierarchical)
-      {
-        const auto &mesh = *space_op.GetNDSpace().Get().GetParMesh();
-        double elements = 0.0;
-        for (int e = 0; e < mesh.GetNE(); e++)
-        {
-          elements +=
-              (std::ranges::find(env.attrs, mesh.GetAttribute(e)) != env.attrs.end());
-        }
-        Mpi::GlobalSum(1, &elements, comm);
-        rows = static_cast<long long>(static_cast<double>(kLeafElements) *
-                                      static_cast<double>(sys.n_glob) /
-                                      std::max(elements, 1.0)) +
-               1;
-        rows = std::min(rows, static_cast<long long>(static_cast<double>(sys.n_glob) *
-                                                     kLeafProcesses / Mpi::Size(comm)) +
-                                  1);
-      }
-      else if (rows == 0)
-      {
-        rows = kNestedDissectionLeafRows;
-      }
-      // The rows of a mesh entity's unknowns ordered together in the leaves, a row of no
-      // true DOF (a bordering unknown) alone.
-      const auto entity = TrueDofEntities(space_op.GetNDSpace().Get());
-      std::vector<long long> groups(n_loc);
-      for (int r = 0; r < n_loc; r++)
-      {
-        groups[r] =
-            (sys.rows[r] >= 0) ? entity[sys.rows[r]] : -1 - static_cast<long long>(r);
-      }
-      auto nd = NestedDissection(comm, n_loc, sys.irn, sys.jcn, sys.rows,
-                                 *space_op.GetNDSpace().Get().Dof_TrueDof_Matrix(),
-                                 schur_vars, rows, groups);
-      MPI_Barrier(comm);
-      const double seconds = MPI_Wtime() - t0;
-      double grow[2];
-      grow[0] = grow[1] = static_cast<double>(memory_reporting::GetPeakMemory() - peak0);
-      Mpi::GlobalMax(1, &grow[0], comm);
-      Mpi::GlobalSum(1, &grow[1], comm);
-      long long leaves = 0, separators = 0, largest = 0;
-      for (std::size_t k = 0; k < nd.size.size(); k++)
-      {
-        const bool leaf =
-            std::ranges::find(nd.parent, static_cast<int>(k)) == nd.parent.end();
-        (leaf ? leaves : separators) += nd.size[k];
-        largest = leaf ? largest : std::max(largest, nd.size[k]);
-      }
-      Mpi::Print(
-          comm,
-          " Nested dissection of the environment over {:d} processes, into leaves of "
-          "at most {:d} unknowns, in {:.1f} s (peak memory per rank +{} max, +{} "
-          "avg): {:d} unknowns in the leaves, {:d} in the separators (largest {:d}, at "
-          "the root {:d})\n",
-          Mpi::Size(comm), rows, seconds, memory_reporting::FormatBytes(grow[0]),
-          memory_reporting::FormatBytes(grow[1] / Mpi::Size(comm)), leaves, separators,
-          largest, nd.size.empty() ? 0 : nd.size[0]);
-#if defined(MFEM_USE_MUMPS)
-      // With expand, the factors are kept for the solves of ExpandEnvironment and Modes, on
-      // the system's rows.
-      if (hierarchical && side.real)
-      {
-        side.schur_real = std::make_unique<HierarchicalSchurSolver>(
-            comm, n_sys + ny, n_loc,
-            HierarchicalSchurSolver::Coo{std::move(sys.irn), std::move(sys.jcn),
-                                         std::move(side.val_real)},
-            schur_vars, nd, (compression_tol > 0.0) ? kBlrTile : 64, compression_tol, ny,
-            expand, expand ? sys.rows : std::vector<int>{});
-        return;
-      }
-      if (hierarchical)
-      {
-        side.schur = std::make_unique<ComplexHierarchicalSchurSolver>(
-            comm, n_sys + ny, n_loc,
-            ComplexHierarchicalSchurSolver::Coo{std::move(sys.irn), std::move(sys.jcn),
-                                                std::move(side.val)},
-            schur_vars, nd, (compression_tol > 0.0) ? kBlrTile : 64, compression_tol, ny,
-            expand, expand ? sys.rows : std::vector<int>{});
-        return;
-      }
-#endif
-      perm = std::move(nd.perm);
-    }
-    // Full rank: BLR at round-off compresses an environment's factors little, and its
-    // clustering takes about 250 B per row of the whole matrix on every process in the
-    // analysis.
+    // The environment at full rank (see kBlrTol), ordered by nested dissection with
+    // nested_dissection, or condensed hierarchically, compressed within compression_tol
+    // (see SchurOptions). With expand, the factors are kept for the solves of
+    // ExpandEnvironment and Modes, on the system's rows.
+    SchurOptions options;
+    options.type = SchurSolverFor(solver, SchurKind::ENVIRONMENT);
+    options.ordering = ordering;
+    options.refactor = true;
+    options.keep = expand;
+    options.grid = grid;
+    options.nested_dissection = nested_dissection;
+    options.hierarchical = (condensation == EnvironmentCondensation::HIERARCHICAL);
+    options.compression_tol = options.hierarchical ? compression_tol : 0.0;
+    options.space = &space_op.GetNDSpace().Get();
+    options.attributes = env.attrs;
+    options.leaf_rows = leaf_rows;
+    options.border = ny;
     if (side.real)
     {
       side.schur_real = MakeSchurFactorization<double>(
-          type, ordering, comm, n_sys + ny, n_loc,
+          comm, n_sys + ny, n_loc,
           {std::move(sys.irn), std::move(sys.jcn), std::move(side.val_real)}, schur_vars,
-          sys.rows, false, true, grid, !expand, std::move(perm), 0.0);
+          sys.rows, options);
       return;
     }
     side.schur = MakeSchurFactorization<std::complex<double>>(
-        type, ordering, comm, n_sys + ny, n_loc,
+        comm, n_sys + ny, n_loc,
         {std::move(sys.irn), std::move(sys.jcn), std::move(side.val)}, schur_vars, sys.rows,
-        false, true, grid, !expand, std::move(perm), 0.0);
+        options);
     return;
   }
 

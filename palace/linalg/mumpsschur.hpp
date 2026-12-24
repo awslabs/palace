@@ -42,19 +42,20 @@ public:
   // rows and columns in S (replicated; empty for a plain factorization). blr_tol > 0
   // enables a block low-rank (BLR) factorization with that relative accuracy (0: exact).
   // With refactor, the entries are kept so that Refactor can factor new values with the
-  // same pattern, reusing the analysis. spd: A is positive definite, so it is factored
-  // without numerical pivoting. With rows, the vectors of the solves are of a larger
-  // (parent) space: rows[i] is the local index of local row i in them, or -1 for a row of
-  // none (the other entries of a solution are 0). ordering is the fill-reducing ordering
-  // ("Default": METIS); MUMPS computes a Schur complement only after a sequential analysis,
-  // so with Schur variables a parallel ordering is replaced by its sequential counterpart.
-  // block: the block size of the distribution of the Schur complement, on a grid of
-  // grid_rows x grid_cols processes (by default, as square as the number of ranks allows).
-  // With discard, MUMPS discards the factors during the factorization (ICNTL(31) = 1),
-  // keeping only its active fronts: the Schur complement alone is used, with no solves.
-  // perm_in, on rank 0, is the analysis's pivot order (ICNTL(7) = 1): each global row's
-  // position (1-based), the Schur variables last (see NestedDissection). With print, the
-  // first factorization prints its memory.
+  // same pattern, reusing the analysis. spd: A is positive definite, or complex with a
+  // positive definite real part and a small imaginary part (as of the complex step), so it
+  // is factored without numerical pivoting. With rows, the vectors of the solves are of a
+  // larger (parent) space: rows[i] is the local index of local row i in them, or -1 for a
+  // row of none (the other entries of a solution are 0). ordering is the fill-reducing
+  // ordering ("Default": METIS); MUMPS computes a Schur complement only after a sequential
+  // analysis, so with Schur variables a parallel ordering is replaced by its sequential
+  // counterpart. block: the block size of the distribution of the Schur complement, on a
+  // grid of grid_rows x grid_cols processes (by default, as square as the number of ranks
+  // allows). With discard, MUMPS discards the factors during the factorization
+  // (ICNTL(31) = 1), keeping only its active fronts: the Schur complement alone is used,
+  // with no solves. perm_in, on rank 0, is the analysis's pivot order (ICNTL(7) = 1): each
+  // global row's position (1-based), the Schur variables last (see NestedDissection). With
+  // print, the first factorization prints its memory.
   MumpsSchurSolverT(MPI_Comm comm, HYPRE_BigInt n_glob, int n_loc, Coo &&A,
                     const std::vector<HYPRE_BigInt> &schur_vars, double blr_tol = 0.0,
                     bool refactor = false, bool spd = true, std::vector<int> rows = {},

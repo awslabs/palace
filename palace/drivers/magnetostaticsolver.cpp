@@ -118,7 +118,6 @@ std::pair<ErrorIndicator, long long int> MagnetostaticSolver::SolveSubstructured
                                     surf_flux_op.GetExcitations().size();
   MFEM_VERIFY(n_excitations > 0, "Magnetostatic substructuring requires flux-loop or "
                                  "surface-current excitations!");
-  sub.CondenseEnvironment();
   // Excitations of the surface currents (with their aperture flux functionals, for mixed
   // extraction) and fluxoid generators of the flux loops, from the operator of the
   // substructuring. The mesh of the region leaves out the flux loops of the environment,
@@ -128,7 +127,6 @@ std::pair<ErrorIndicator, long long int> MagnetostaticSolver::SolveSubstructured
   std::vector<Vector> J, apertures, a;
   std::vector<double> I_inc, Phi_inc;
   const bool single_loops = surf_flux_op.HasSingleLoopExcitations();
-  sub.TakeModelExcitations(surf_flux_op.GetExcitations());
   mfem::DenseMatrix loop_fluxoid;
   {
     CurlCurlOperator &curlcurl_op = sub.GetCurlCurlOperator();
@@ -220,6 +218,10 @@ std::pair<ErrorIndicator, long long int> MagnetostaticSolver::SolveSubstructured
       }
     }
   }
+  // The environment, condensed with the modes of these excitations (offline, for a model to
+  // save).
+  sub.CondenseEnvironment(current_idx, J, flux_idx, a, apertures);
+  sub.TakeModelExcitations(surf_flux_op.GetExcitations());
   const int nc = static_cast<int>(J.size()), nf = static_cast<int>(a.size());
   if (!single_loops)
   {

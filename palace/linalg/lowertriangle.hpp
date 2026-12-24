@@ -63,6 +63,13 @@ public:
   template <typename T>
   std::vector<T> Values(const std::vector<T> &coef) const;
 
+  // Borders the system with vectors of the local true DOFs: an extra unknown per vector
+  // after the system's rows (global row n_glob + k, a row of no true DOF on the last
+  // process; n_glob is unchanged), coupled to the kept DOFs of the vector's support by its
+  // entries in the first part given (0 in the others), each scaled so that its largest
+  // entry is the largest diagonal entry of that part. Returns the scales. Collective.
+  std::vector<double> Border(const std::vector<const mfem::Vector *> &Y);
+
   // val += a X on the entries of the system, for a matrix X of the rows of the parts with
   // entries inside the pattern of their union (or zero): a part with new values.
   void AddPart(const mfem::HypreParMatrix &X, double a, std::vector<double> &val) const;
@@ -80,6 +87,7 @@ private:
   MPI_Comm comm;
   HYPRE_BigInt tstart = 0;
   std::vector<HYPRE_BigInt> index;  // the system index of each local true DOF (-1: pinned)
+  std::vector<char> present;        // whether each part was given (not null)
   // The pattern of the union of the parts on the local true DOFs (see LowerTrianglePattern)
   // and the place in it of each entry of the system.
   std::vector<int> row_ptr, tdof_jcn, kept;

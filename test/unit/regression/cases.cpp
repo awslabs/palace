@@ -2852,6 +2852,22 @@ TEST_CASE("substructuring_electrostatic", "[Serial][Parallel][GPU][Regression]")
                                   "base", opts);
 }
 
+#if defined(MFEM_USE_MUMPS)
+// The same with the hierarchical condensation of the environment, the terminals' loads
+// bordering it, its factors kept for the field to save. The references are those of
+// substructuring_electrostatic.
+TEST_CASE("substructuring_electrostatic_hierarchical", "[Serial][Parallel][Regression]")
+{
+  palace::test::RegressionOptions opts;
+  opts.rtol = 1.0e-6;
+  opts.atol = 1.0e-19;
+  opts.linear_solver_policy = force_default_solver;
+  opts.paraview_fields = true;  // Solver.Electrostatic.Save = 1
+  palace::test::RunRegressionCase("substructuring_electrostatic",
+                                  "electrostatic_hierarchical.json", "hierarchical", opts);
+}
+#endif
+
 // The postprocessing of the region: the energy of its domain, and the surface flux and the
 // interface dielectric on its terminal, not those outside it. The references are a regular
 // simulation of these, solved to a tight tolerance (the substructured solves are direct).
@@ -2911,6 +2927,22 @@ TEST_CASE("substructuring_magnetostatic", "[Serial][Parallel][GPU][Regression]")
                                   "base", opts);
 }
 
+#if defined(MFEM_USE_MUMPS)
+// The same with the hierarchical condensation of the environment, which, saving no model,
+// keeps its factors for the solves of the flux loops. The references are those of
+// substructuring_magnetostatic.
+TEST_CASE("substructuring_magnetostatic_hierarchical", "[Serial][Parallel][Regression]")
+{
+  palace::test::RegressionOptions opts;
+  opts.rtol = 1.0e-5;
+  opts.atol = 1.0e-19;
+  opts.linear_solver_policy = force_default_solver;
+  opts.paraview_fields = false;  // Solver.Magnetostatic.Save = 0
+  palace::test::RunRegressionCase("substructuring_magnetostatic",
+                                  "magnetostatic_hierarchical.json", "hierarchical", opts);
+}
+#endif
+
 // The flux loops of substructuring_magnetostatic in one excitation: the stored energy and
 // the fluxoids of the loops, without an inductance matrix. The references are regular
 // simulations.
@@ -2948,6 +2980,24 @@ TEST_CASE("substructuring_magnetostatic_london", "[Serial][Parallel][GPU][Regres
   palace::test::RunRegressionCase("substructuring_magnetostatic",
                                   "magnetostatic_london.json", "london", opts);
 }
+
+#if defined(MFEM_USE_MUMPS)
+// The same with the hierarchical condensation of the environment: the saved model's S^K and
+// S^Kin by the complex step, the flux loops bordering both condensations. The references
+// are those of substructuring_magnetostatic_london.
+TEST_CASE("substructuring_magnetostatic_london_hierarchical",
+          "[Serial][Parallel][Regression]")
+{
+  palace::test::RegressionOptions opts;
+  opts.rtol = 1.0e-5;
+  opts.atol = 1.0e-19;
+  opts.linear_solver_policy = force_default_solver;
+  opts.paraview_fields = false;  // Solver.Magnetostatic.Save = 0
+  palace::test::RunRegressionCase("substructuring_magnetostatic",
+                                  "magnetostatic_london_hierarchical.json",
+                                  "london_hierarchical", opts);
+}
+#endif
 
 // Magnetostatic substructuring with surface currents across two square holes of a film
 // that crosses the interface, one hole in the region and one in the environment. The
@@ -3176,6 +3226,24 @@ TEST_CASE("substructuring_magnetostatic_two_sided", "[Serial][Parallel][Regressi
   palace::test::RunRegressionCase("substructuring_magnetostatic",
                                   "magnetostatic_two_sided.json", "two_sided", opts);
 }
+
+#if defined(MFEM_USE_MUMPS)
+// The same with the hierarchical condensation of the environment, whose rows of the
+// solution space broken across the film are dissected as the DOFs they are versions of.
+// The references are those of substructuring_magnetostatic_two_sided.
+TEST_CASE("substructuring_magnetostatic_two_sided_hierarchical",
+          "[Serial][Parallel][Regression]")
+{
+  palace::test::RegressionOptions opts;
+  opts.rtol = 1.0e-5;
+  opts.atol = 1.0e-19;
+  opts.linear_solver_policy = force_default_solver;
+  opts.paraview_fields = false;  // Solver.Magnetostatic.Save = 0
+  palace::test::RunRegressionCase("substructuring_magnetostatic",
+                                  "magnetostatic_two_sided_hierarchical.json",
+                                  "two_sided_hierarchical", opts);
+}
+#endif
 
 // An online run on the mesh of the region alone written by the offline run of the
 // two-sided case (whose collar holds the flux-loop film), against its references.

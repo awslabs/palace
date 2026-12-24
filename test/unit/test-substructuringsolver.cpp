@@ -1835,6 +1835,279 @@ TEST_CASE_METHOD(palace::test::SharedTempDir,
                         "does not hold the face of the model's interface"));
 }
 
+#if defined(MFEM_USE_MUMPS)
+TEST_CASE_METHOD(palace::test::SharedTempDir,
+                 "SubstructuringSolver condenses a static environment hierarchically",
+                 "[substructure][Serial][Parallel]")
+{
+  // The hierarchical condensation, over leaves of a few hundred unknowns, gives MUMPS's
+  // capacitance (the terminals' loads bordering it) and current energies, offline (the
+  // current solved against the kept factors, or bordering the complex step) and online.
+  auto set = [](json &config, bool hierarchical, int leaf_size)
+  {
+    if (hierarchical)
+    {
+      config["Solver"]["Substructuring"]["Condensation"] = "Hierarchical";
+      config["Solver"]["Substructuring"]["LeafSize"] = leaf_size;
+    }
+  };
+  SECTION("Electrostatics")
+  {
+    // The factors are kept for the fields to save only.
+    auto capacitance = [&](bool hierarchical, bool save)
+    {
+      json config = {
+          {"Problem", {{"Type", "Electrostatic"}, {"Output", "test_output"}}},
+          {"Model", {{"Mesh", "test.msh"}}},
+          {"Domains",
+           {{"Materials",
+             {{{"Attributes", {1}}, {"Permittivity", 1.0}},
+              {{"Attributes", {2}}, {"Permittivity", 4.0}}}}}},
+          {"Boundaries",
+           {{"Terminal",
+             {{{"Index", 1}, {"Attributes", {1}}}, {{"Index", 2}, {"Attributes", {2}}}}}}},
+          {"Solver",
+           {{"Order", 2},
+            {"Electrostatic", {{"Save", save ? 1 : 0}}},
+            {"Substructuring",
+             {{"Region", {{"Attributes", {1}}}},
+              {"Environment", {{"Attributes", {2}}}},
+              {"SaveModel", false}}}}}};
+      set(config, hierarchical, 300);
+      IoData iodata(config, false);
+      std::vector<std::unique_ptr<Mesh>> mesh;
+      mesh.push_back(std::make_unique<Mesh>(MakeSplitCube(8)));
+      SubstructuringSolver ss(iodata, mesh);
+      ss.CondenseEnvironment();
+      CHECK(ss.EnvironmentFactored() == save);
+      return ss.CapacitanceMatrix({1, 2});
+    };
+    const mfem::DenseMatrix C0 = capacitance(false, false);
+    for (const auto [hierarchical, save] :
+         {std::pair{true, false}, std::pair{false, true}, std::pair{true, true}})
+    {
+      const mfem::DenseMatrix C1 = capacitance(hierarchical, save);
+      for (int i = 0; i < 2; i++)
+      {
+        for (int j = 0; j < 2; j++)
+        {
+          CAPTURE(hierarchical, save, i, j, C0(i, j), C1(i, j));
+          CHECK(std::abs(C1(i, j) - C0(i, j)) <= 1.0e-10 * std::abs(C0(i, i)));
+        }
+      }
+    }
+  }
+#if defined(MFEM_USE_SUPERLU)
+  SECTION("Online, offline only")
+  {
+    // An online run takes "Condensation" as offline only: the environment's solves for the
+    // fields are factored as configured, here by SuperLU_DIST.
+    const std::string model_path =
+        (temp_dir / "static_offline_only" / "environment.model").string();
+    auto capacitance = [&](const std::string &mode, std::vector<Vector> *fields)
+    {
+      json config = {
+          {"Problem", {{"Type", "Electrostatic"}, {"Output", "test_output"}}},
+          {"Model", {{"Mesh", "test.msh"}}},
+          {"Domains",
+           {{"Materials",
+             {{{"Attributes", {1}}, {"Permittivity", 1.0}},
+              {{"Attributes", {2}}, {"Permittivity", 4.0}}}}}},
+          {"Boundaries",
+           {{"Terminal",
+             {{{"Index", 1}, {"Attributes", {1}}}, {{"Index", 2}, {"Attributes", {2}}}}}}},
+          {"Solver",
+           {{"Order", 2},
+            {"Substructuring",
+             {{"Region", {{"Attributes", {1}}}},
+              {"Environment", {{"Attributes", {2}}}}}}}}};
+      test::SetModelRun(config, mode, model_path);
+      if (mode == "Online")
+      {
+        set(config, true, 300);
+        config["Solver"]["Linear"]["Type"] = "SuperLU";
+      }
+      IoData iodata(config, false);
+      std::vector<std::unique_ptr<Mesh>> mesh;
+      mesh.push_back(std::make_unique<Mesh>(MakeSplitCube(8)));
+      SubstructuringSolver ss(iodata, mesh);
+      ss.CondenseEnvironment();
+      return ss.CapacitanceMatrix({1, 2}, fields, fields ? 2 : 0);
+    };
+    const mfem::DenseMatrix C0 = capacitance("Offline", nullptr);
+    std::vector<Vector> fields;
+    const mfem::DenseMatrix C1 = capacitance("Online", &fields);
+    CHECK(fields.size() == 2);
+    for (int i = 0; i < 2; i++)
+    {
+      for (int j = 0; j < 2; j++)
+      {
+        CAPTURE(i, j, C0(i, j), C1(i, j));
+        CHECK(std::abs(C1(i, j) - C0(i, j)) <= 1.0e-10 * std::abs(C0(i, i)));
+      }
+    }
+  }
+#endif
+  SECTION("Magnetostatics, offline and online")
+  {
+    // With the current given to the condensation (bordered), the same energies, with no
+    // factorization of the environment.
+    auto energies = [&](bool hierarchical, bool bordered)
+    {
+      const std::string model_path =
+          (temp_dir / (hierarchical ? "static_hierarchical" : "static_monolithic") /
+           "environment.model")
+              .string();
+      std::array<double, 2> E;
+      for (const std::string mode : {"Offline", "Online"})
+      {
+        json config = {{"Problem", {{"Type", "Magnetostatic"}, {"Output", "test_output"}}},
+                       {"Model", {{"Mesh", "test.msh"}}},
+                       {"Domains",
+                        {{"Materials",
+                          {{{"Attributes", {1}}, {"Permeability", 1.0}},
+                           {{"Attributes", {2}}, {"Permeability", 4.0}}}}}},
+                       {"Boundaries", {}},
+                       {"Solver",
+                        {{"Order", 1},
+                         {"Substructuring",
+                          {{"Region", {{"Attributes", {1}}}},
+                           {"Environment", {{"Attributes", {2}}}}}}}}};
+        test::SetModelRun(config, mode, model_path);
+        if (mode == "Offline")
+        {
+          set(config, hierarchical, 100);
+        }
+        IoData iodata(config, false);
+        std::vector<std::unique_ptr<Mesh>> mesh;
+        mesh.push_back(std::make_unique<Mesh>(MakeSplitCube(6)));
+        // A current in the region alone online, as the model holds no source of the
+        // environment's.
+        const Vector J = ClosedCurrent(*mesh.back(), 1, (mode == "Offline") ? 1.0 : 0.5);
+        SubstructuringSolver ss(iodata, mesh);
+        if (bordered && mode == "Offline")
+        {
+          ss.CondenseEnvironment({1}, {J}, {}, {}, {});
+        }
+        else
+        {
+          ss.CondenseEnvironment();
+        }
+        E[mode == "Online"] = CurrentEnergies(ss, {1}, {J})(0, 0);
+        CHECK(ss.EnvironmentFactored() == (mode == "Offline" && !bordered));
+      }
+      return E;
+    };
+    const auto E0 = energies(false, false);
+    for (const bool bordered : {false, true})
+    {
+      const auto E1 = energies(true, bordered);
+      for (int k = 0; k < 2; k++)
+      {
+        CAPTURE(bordered, k, E0[k], E1[k]);
+        CHECK(E0[k] > 0.0);
+        CHECK(std::abs(E1[k] - E0[k]) <= 1.0e-10 * E0[k]);
+      }
+    }
+  }
+}
+#endif
+
+TEST_CASE_METHOD(palace::test::SharedTempDir,
+                 "SubstructuringSolver resolves the regularization of fine elements",
+                 "[substructure][Serial][Parallel]")
+{
+  // An environment refined at a point to elements 2^-levels of the mesh's, at third order:
+  // a regularization of the extent of the mesh alone would be below the rounding of the
+  // curl-curl operator there, and the complex step's S^K would not be resolved. Its floor
+  // gives the energy of a closed current with a saved model as without (by the solves).
+  const int levels = GENERATE(18, 19);
+  CAPTURE(levels);
+  auto make_mesh = [&]()
+  {
+    mfem::Mesh serial = mfem::Mesh::MakeCartesian3D(4, 4, 4, mfem::Element::HEXAHEDRON);
+    for (int e = 0; e < serial.GetNE(); e++)
+    {
+      mfem::Vector c;
+      serial.GetElementCenter(e, c);
+      serial.SetAttribute(e, (c(0) < 0.5) ? 1 : 5);
+    }
+    for (int b = 0; b < serial.GetNBE(); b++)
+    {
+      mfem::Array<int> vtx;
+      serial.GetBdrElementVertices(b, vtx);
+      double xc = 0.0;
+      for (int j = 0; j < vtx.Size(); j++)
+      {
+        xc += serial.GetVertex(vtx[j])[0];
+      }
+      xc /= vtx.Size();
+      serial.SetBdrAttribute(b, xc < 1e-9 ? 1 : (xc > 1.0 - 1e-9 ? 2 : 3));
+    }
+    serial.SetAttributes();
+    serial.EnsureNCMesh();
+    const double p0[3] = {0.8, 0.7, 0.6};
+    for (int l = 0; l < levels; l++)
+    {
+      mfem::Array<int> refs;
+      for (int e = 0; e < serial.GetNE(); e++)
+      {
+        mfem::Array<int> v;
+        serial.GetElementVertices(e, v);
+        bool in = true;
+        for (int d = 0; d < 3; d++)
+        {
+          double lo = 1.0e9, hi = -1.0e9;
+          for (int j = 0; j < v.Size(); j++)
+          {
+            lo = std::min(lo, serial.GetVertex(v[j])[d]);
+            hi = std::max(hi, serial.GetVertex(v[j])[d]);
+          }
+          in = in && p0[d] >= lo - 1.0e-12 && p0[d] <= hi + 1.0e-12;
+        }
+        if (in)
+        {
+          refs.Append(e);
+        }
+      }
+      serial.GeneralRefinement(refs, 1);
+    }
+    std::vector<std::unique_ptr<Mesh>> mesh;
+    mesh.push_back(
+        std::make_unique<Mesh>(std::make_unique<mfem::ParMesh>(Mpi::World(), serial)));
+    return mesh;
+  };
+  auto energy = [&](bool save)
+  {
+    json config = {{"Problem", {{"Type", "Magnetostatic"}, {"Output", "test_output"}}},
+                   {"Model", {{"Mesh", "test.msh"}}},
+                   {"Domains",
+                    {{"Materials",
+                      {{{"Attributes", {1}}, {"Permeability", 1.0}},
+                       {{"Attributes", {5}}, {"Permeability", 2.0}}}}}},
+                   {"Boundaries", {{"PEC", {{"Attributes", {3}}}}}},
+                   {"Solver",
+                    {{"Order", 3},
+                     {"Substructuring",
+                      {{"Region", {{"Attributes", {1}}}},
+                       {"Environment", {{"Attributes", {5}}}},
+                       {"SaveModel", save}}}}}};
+    test::SetModelRun(config, "Offline",
+                      (temp_dir / "fine_regularization" / "environment.model").string());
+    config["Solver"]["Substructuring"]["SaveModel"] = save;
+    IoData iodata(config, false);
+    auto mesh = make_mesh();
+    const Vector J = ClosedCurrent(mesh.back()->Get(), 3);
+    SubstructuringSolver ss(iodata, mesh);
+    ss.CondenseEnvironment();
+    return CurrentEnergies(ss, {1}, {J})(0, 0);
+  };
+  const double E0 = energy(false), E1 = energy(true);
+  CAPTURE(E0, E1);
+  CHECK(E0 > 0.0);
+  CHECK(std::abs(E1 - E0) <= 1.0e-10 * E0);
+}
+
 TEST_CASE("SubstructuringSolver magnetostatics ignores terminals",
           "[substructure][Serial][Parallel]")
 {
@@ -2703,11 +2976,14 @@ TEST_CASE("SubstructuringSolver sparse direct solver choice",
                              kRegionStrumpackProcs))) == schur_ref);
     {
       SideSystem side({A.get()}, std::vector<char>(A->Height(), 1));
+      SchurOptions options;
+      options.type = schur_type;
+      options.spd = true;
+      options.compression_tol = kBlrTol;
       const auto schur = MakeSchurFactorization<double>(
-          schur_type, SymbolicFactorization::DEFAULT, Mpi::World(), side.n_glob,
-          static_cast<int>(side.rows.size()),
+          Mpi::World(), side.n_glob, static_cast<int>(side.rows.size()),
           {std::move(side.irn), std::move(side.jcn), std::move(side.parts[0])},
-          side.Indices(schur_vars), side.rows, true, false);
+          side.Indices(schur_vars), side.rows, options);
       CHECK(schur->ReleaseSchur().size() ==
             (Mpi::Root(Mpi::World()) ? schur_vars.size() * schur_vars.size() : 0));
     }
@@ -2872,6 +3148,30 @@ TEST_CASE_METHOD(palace::test::SharedTempDir, "SubstructuringSolver London sheet
   // The full-field path (fields requested) gives the same energies.
   std::vector<Vector> fields;
   const mfem::DenseMatrix E_full = SheetEnergies(ss, {1, 2}, a, &fields, 2);
+  // With the flux states given to the condensation, their modes border it (the generators
+  // reach Gamma): the same energies and volume energies, with no factorization of the
+  // environment.
+  {
+    IoData iodata_b = make_config("Offline");
+    std::vector<std::unique_ptr<Mesh>> mesh_b;
+    mesh_b.push_back(std::make_unique<Mesh>(MakeGradedSplit(4, 5, 6, design)));
+    SubstructuringSolver sb(iodata_b, mesh_b);
+    sb.CondenseEnvironment({}, {}, {1, 2}, a, {});
+    std::vector<double> V_b;
+    const mfem::DenseMatrix E_b = SheetEnergies(sb, {1, 2}, a, nullptr, 0, &V_b);
+    CHECK_FALSE(sb.EnvironmentFactored());
+    const double scale = E.MaxMaxNorm();
+    for (int i = 0; i < 2; i++)
+    {
+      CAPTURE(i, V_b[i], V[i]);
+      CHECK(std::abs(V_b[i] - V[i]) <= 1.0e-11 * scale);
+      for (int j = 0; j < 2; j++)
+      {
+        CAPTURE(j, E_b(i, j), E(i, j));
+        CHECK(std::abs(E_b(i, j) - E(i, j)) <= 1.0e-11 * scale);
+      }
+    }
+  }
 
   // Monolith: A = K_cc + M_sheet + eps M, u = A^-1 M_sheet a (PEC pinned) with one
   // refinement step for the regularization, and the energy formula above.
@@ -3268,6 +3568,21 @@ void CheckSurfaceCurrentEnergies(const std::filesystem::path &temp_dir, int orde
   CHECK(max_diff(E, E_mono12) <= tol * m);
   CHECK(max_diff(E_full, E_mono12) <= tol * m);
 
+  // With the currents given to the condensation, their modes border it: the same energies
+  // with no factorization of the environment, and the modes saved with the model (read
+  // online below).
+  {
+    IoData iodata_b = make_config("Offline");
+    std::vector<std::unique_ptr<Mesh>> mesh_b;
+    mesh_b.push_back(std::make_unique<Mesh>(MakeGradedSplit(4, 5, 6, design)));
+    SubstructuringSolver sb(iodata_b, mesh_b);
+    sb.CondenseEnvironment({1, 2}, J12, {}, {}, {});
+    const mfem::DenseMatrix E_b = CurrentEnergies(sb, {1, 2}, J12);
+    CAPTURE(max_diff(E_b, E) / m);
+    CHECK_FALSE(sb.EnvironmentFactored());
+    CHECK(max_diff(E_b, E) <= 1.0e-11 * m);
+  }
+
   // Online reuse of the saved model, without the environment, also with an added port in
   // the region (no environment part, so no modes).
   IoData iodata_on = make_config("Online");
@@ -3397,18 +3712,28 @@ void CheckSurfaceCurrentEnergies(const std::filesystem::path &temp_dir, int orde
                         2.0 * mfem::InnerProduct(pmesh.GetComm(), Ma, ua) +
                         mfem::InnerProduct(pmesh.GetComm(), Ma, a);
     const std::vector<Vector> Jm = {J[1], J[2]};
-    for (const bool online : {false, true})
+    // Offline, then with the excitations bordering the condensation, whose model the online
+    // run reads.
+    for (const auto [online, bordered] :
+         {std::pair{false, false}, std::pair{false, true}, std::pair{true, false}})
     {
       IoData io = make_config(online ? "Online" : "Offline");
       std::vector<std::unique_ptr<Mesh>> m_mix;
       m_mix.push_back(std::make_unique<Mesh>(MakeGradedSplit(4, 5, 6, design)));
       SubstructuringSolver mix(io, m_mix);
-      mix.CondenseEnvironment();
+      if (bordered)
+      {
+        mix.CondenseEnvironment({2, 3}, Jm, {5}, {a}, Jm);
+      }
+      else
+      {
+        mix.CondenseEnvironment();
+      }
       mfem::DenseMatrix linked;
       const mfem::DenseMatrix E_mix =
           mix.MagnetostaticEnergyMatrix({2, 3}, Jm, {5}, {a}, Jm, &linked);
-      CAPTURE(online, E_mix(2, 2), E_ff, linked(0, 0), linked(1, 0));
-      CHECK(mix.EnvironmentFactored() == !online);
+      CAPTURE(online, bordered, E_mix(2, 2), E_ff, linked(0, 0), linked(1, 0));
+      CHECK(mix.EnvironmentFactored() == (!online && !bordered));
       CHECK(std::abs(E_mix(0, 0) - E_mono(1, 1)) <= tol * m);
       CHECK(std::abs(E_mix(1, 1) - E_mono(2, 2)) <= tol * m);
       CHECK(std::abs(E_mix(0, 1) - E_mono(1, 2)) <= tol * m);

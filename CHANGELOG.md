@@ -95,6 +95,10 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     (`"LeafSize"`, `"CompressionTol"`), and `"AdaptiveMaxSamples"`, which bounds the
     environment's samples. Offline sweeps also use less memory. SchemaVer 7-1-2.
     [PR 1394](https://github.com/awslabs/palace/pull/1394).
+  - Extended `"Condensation": "Hierarchical"` to electrostatic and magnetostatic
+    substructuring. A saved magnetostatic model's energy operators now come from one complex
+    condensation instead of one solve per interface unknown. SchemaVer 7-1-4.
+    [PR 1401](https://github.com/awslabs/palace/pull/1401).
 
 #### Interface Changes
 

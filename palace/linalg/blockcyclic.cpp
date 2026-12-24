@@ -290,93 +290,6 @@ std::vector<T> BlockCyclicGrid::GatherColumnsToRoot(const std::vector<T> &local,
   return cols;
 }
 
-void BlockCyclicGrid::AddFromRows(const std::vector<double> &rows, int row0, int nrows,
-                                  int col0, int ncols, std::vector<double> &local,
-                                  int chunk) const
-{
-  // Each process sends the entries of its rows to the processes of the grid which hold
-  // them, in chunks of columns. The sender and the receiver of the entries of a pair of
-  // processes traverse them by rows, then columns, so that only their values are sent.
-  const int nranks = Mpi::Size(comm);
-  std::vector<int> off(nranks), cnt(nranks);
-  MPI_Allgather(&row0, 1, MPI_INT, off.data(), 1, MPI_INT, comm);
-  MPI_Allgather(&nrows, 1, MPI_INT, cnt.data(), 1, MPI_INT, comm);
-  // The local rows of the grid in the rows of each process, [l0, l1).
-  std::vector<int> l0(nranks, 0), l1(nranks, 0);
-  for (int s = 0, l = 0; s < nranks && InGrid(); s++)
-  {
-    while (l < mloc && GlobalRow(l) < off[s])
-    {
-      l++;
-    }
-    l0[s] = l;
-    while (l < mloc && GlobalRow(l) < off[s] + cnt[s])
-    {
-      l++;
-    }
-    l1[s] = l;
-  }
-  const int most =
-      std::max({1, *std::ranges::max_element(cnt), LocalCount(n, mb, 0, nprow)});
-  const int cols = std::max(1, chunk / most);
-  const std::size_t lld = LeadingDim();
-  std::vector<int> scnt(nranks), sdsp(nranks), rcnt(nranks), rdsp(nranks), pos;
-  std::vector<double> send, recv;
-  for (int c0 = col0; c0 < col0 + ncols; c0 += cols)
-  {
-    const int c1 = std::min(col0 + ncols, c0 + cols);
-    std::ranges::fill(scnt, 0);
-    for (int r = 0; r < nrows; r++)
-    {
-      for (int c = c0; c < c1; c++)
-      {
-        scnt[Owner(row0 + r, c)]++;
-      }
-    }
-    // The local columns of the grid in [c0, c1), [m0, m1).
-    int m0 = 0;
-    while (InGrid() && m0 < nloc && GlobalCol(m0) < c0)
-    {
-      m0++;
-    }
-    int m1 = m0;
-    while (InGrid() && m1 < nloc && GlobalCol(m1) < c1)
-    {
-      m1++;
-    }
-    for (int s = 0; s < nranks; s++)
-    {
-      rcnt[s] = (l1[s] - l0[s]) * (m1 - m0);
-      sdsp[s] = (s == 0) ? 0 : sdsp[s - 1] + scnt[s - 1];
-      rdsp[s] = (s == 0) ? 0 : rdsp[s - 1] + rcnt[s - 1];
-    }
-    send.resize(static_cast<std::size_t>(sdsp.back()) + scnt.back());
-    recv.resize(static_cast<std::size_t>(rdsp.back()) + rcnt.back());
-    pos = sdsp;
-    for (int r = 0; r < nrows; r++)
-    {
-      const double *row = rows.data() + static_cast<std::size_t>(r) * ncols;
-      for (int c = c0; c < c1; c++)
-      {
-        send[pos[Owner(row0 + r, c)]++] = row[c - col0];
-      }
-    }
-    MPI_Alltoallv(send.data(), scnt.data(), sdsp.data(), MPI_DOUBLE, recv.data(),
-                  rcnt.data(), rdsp.data(), MPI_DOUBLE, comm);
-    for (int s = 0; s < nranks; s++)
-    {
-      const double *v = recv.data() + rdsp[s];
-      for (int l = l0[s]; l < l1[s]; l++)
-      {
-        for (int m = m0; m < m1; m++)
-        {
-          local[l + lld * m] += *v++;
-        }
-      }
-    }
-  }
-}
-
 BlacsContext::BlacsContext(const BlockCyclicGrid &grid) : grid(grid)
 {
 #if defined(PALACE_WITH_SCALAPACK)
@@ -598,6 +511,21 @@ double LeastEigenvalue(const BlockCyclicGrid &grid, std::vector<double> &A)
   // The grid includes rank 0, which holds the eigenvalue.
   Mpi::Broadcast(1, w.data(), 0, grid.GetComm());
   return (n > 0) ? w[0] : 0.0;
+}
+
+std::vector<double> BlockCyclicGrid::Diagonal(const std::vector<double> &local) const
+{
+  std::vector<double> d(n, 0.0);
+  for (int c = 0; InGrid() && c < nloc; c++)
+  {
+    const int g = GlobalCol(c);
+    if ((g / mb) % nprow == myrow)
+    {
+      d[g] = local[LocalIndex(g, g)];
+    }
+  }
+  MPI_Allreduce(MPI_IN_PLACE, d.data(), n, MPI_DOUBLE, MPI_SUM, comm);
+  return d;
 }
 
 template <typename T>
