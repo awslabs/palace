@@ -3328,6 +3328,9 @@ TEST_CASE_METHOD(palace::test::SharedTempDir,
   }
   MPI_Comm comm = Mpi::World();
   json setup_json = ReducedPostprocessingSetup(temp_dir, permittivity);
+  // An impedance boundary, whose stored energy is a reduced form too.
+  setup_json["Boundaries"]["Impedance"] =
+      json::array({{{"Attributes", json::array({2})}, {"Ls", 1.0e-9}, {"Cs", 1.0e-12}}});
   IoData iodata(setup_json, false);
   auto mesh = LoadScaleParMesh2(iodata, comm);
   SpaceOperator space_op(iodata, mesh);
@@ -3449,6 +3452,13 @@ TEST_CASE_METHOD(palace::test::SharedTempDir,
     CHECK(close(reduced_port.inductor_energy, full_port.inductor_energy));
     CHECK(close(reduced_port.capacitor_energy, full_port.capacitor_energy));
   }
+  // The energies of the impedance boundary add to those of the port.
+  CHECK(full.lumped_port_capacitor_energy >
+        1.01 * full.lumped_port_vi.at(1).capacitor_energy);
+  CHECK(full.lumped_port_inductor_energy >
+        1.01 * full.lumped_port_vi.at(1).inductor_energy);
+  CHECK(close(reduced.lumped_port_capacitor_energy, full.lumped_port_capacitor_energy));
+  CHECK(close(reduced.lumped_port_inductor_energy, full.lumped_port_inductor_energy));
   // Pin the physical convention independently of the shared implementation, at the
   // excited port.
   {

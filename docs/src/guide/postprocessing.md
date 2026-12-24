@@ -137,8 +137,9 @@ material that has a stored energy; for a material without one, it is not reporte
 [Energy and postprocessing](model.md#Energy-and-postprocessing)).
 Lumped L/C energies use the circuit voltage and branch current, which can differ from the
 energy stored in the boundary sheet when the port field is not uniform. The energy stored
-in `"Impedance"`, `"RationalImpedance"` and `"Conductivity"` boundaries and, in the
-frequency domain, the kinetic energy of London superconductors are not included. These
+in the `"Cs"` and `"Ls"` of `"Impedance"` boundaries is included in `E_cap` and `E_ind`;
+that of `"RationalImpedance"` and `"Conductivity"` boundaries and, in the frequency domain,
+the kinetic energy of London superconductors are not. These
 columns therefore do not give a complete energy balance.
 
 ## Boundary postprocessing

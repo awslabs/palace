@@ -4,15 +4,18 @@
 #ifndef PALACE_MODELS_SURFACE_IMPEDANCE_OPERATOR_HPP
 #define PALACE_MODELS_SURFACE_IMPEDANCE_OPERATOR_HPP
 
+#include <memory>
 #include <unordered_map>
 #include <unordered_set>
 #include <vector>
 #include <mfem.hpp>
+#include "linalg/operator.hpp"
 #include "utils/configfile.hpp"
 
 namespace palace
 {
 
+class FiniteElementSpace;
 class IoData;
 class MaterialOperator;
 class MaterialPropertyCoefficient;
@@ -59,9 +62,16 @@ public:
   // Add contributions to system matrices from impedance boundaries with nonzero inductance,
   // resistance, and/or capacitance. For boundaries with more than R/L/C, impedances add in
   // parallel.
-  void AddStiffnessBdrCoefficients(double coeff, MaterialPropertyCoefficient &fb);
-  void AddDampingBdrCoefficients(double coeff, MaterialPropertyCoefficient &fb);
-  void AddMassBdrCoefficients(double coeff, MaterialPropertyCoefficient &fb);
+  void AddStiffnessBdrCoefficients(double coeff, MaterialPropertyCoefficient &fb) const;
+  void AddDampingBdrCoefficients(double coeff, MaterialPropertyCoefficient &fb) const;
+  void AddMassBdrCoefficients(double coeff, MaterialPropertyCoefficient &fb) const;
+
+  // Boundary mass matrices of Cs and 1/Ls on the H(curl) space, for the energy stored in
+  // the boundaries. Null, on every process, without boundaries with a nonzero Cs or Ls.
+  std::unique_ptr<Operator>
+  GetCapacitanceMassMatrix(const FiniteElementSpace &nd_fespace) const;
+  std::unique_ptr<Operator>
+  GetInverseInductanceMassMatrix(const FiniteElementSpace &nd_fespace) const;
 };
 
 }  // namespace palace

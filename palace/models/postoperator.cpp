@@ -267,6 +267,13 @@ PostOperator<solver_t>::PostOperator(const config::ProblemData &problem,
     output_n_post = solver.boundary_mode.n_post;
   }
 
+  if constexpr (solver_t == ProblemType::EIGENMODE || solver_t == ProblemType::DRIVEN)
+  {
+    const auto &surf_z_op = fem_op->GetSurfaceTerms().GetSurfaceImpedanceOp();
+    M_sheet_cap = surf_z_op.GetCapacitanceMassMatrix(fem_op->GetNDSpace());
+    M_sheet_ind = surf_z_op.GetInverseInductanceMassMatrix(fem_op->GetNDSpace());
+  }
+
   // Mode analysis impedance postprocessing setup.
   if constexpr (solver_t == ProblemType::BOUNDARYMODE)
   {
@@ -2135,6 +2142,26 @@ void PostOperator<solver_t>::MeasureLumpedPorts(
 }
 
 template <ProblemType solver_t>
+void PostOperator<solver_t>::MeasureImpedanceSheets() const
+{
+  // Depends on MeasureLumpedPorts: the Cs and Ls of impedance boundaries add to the lumped
+  // capacitor and inductor energies, as those of a lumped port:
+  //            E_cap += 1/4 ∫ Cs |E_t|² dS,  E_ind += 1/4 ∫ |E_t|² / (ω² Ls) dS.
+  const double omega = measurement_cache.freq.real();
+  if (M_sheet_cap)
+  {
+    measurement_cache.lumped_port_capacitor_energy +=
+        DomainPostOperator::GetFieldEnergy(*M_sheet_cap, *E, dom_post_op.D);
+  }
+  if (M_sheet_ind && omega != 0.0)
+  {
+    measurement_cache.lumped_port_inductor_energy +=
+        DomainPostOperator::GetFieldEnergy(*M_sheet_ind, *E, dom_post_op.D) /
+        (omega * omega);
+  }
+}
+
+template <ProblemType solver_t>
 void PostOperator<solver_t>::MeasureLumpedPortsEig() const
 {
   // Depends on MeasureLumpedPorts.
@@ -2144,7 +2171,7 @@ void PostOperator<solver_t>::MeasureLumpedPortsEig() const
     // electric-side energy U (Measurement::ElectricEnergyNormalization), which is
     // E_elec + E_cap for constant materials, and are left empty without one. The total
     // stored energy uses the weak-loss equipartition 2 U (E_elec + E_cap = E_mag + E_ind),
-    // which leaves out distributed sheet storage.
+    // which leaves out the storage of rational impedance and conductivity boundaries.
     const auto energy_electric_all = measurement_cache.ElectricEnergyNormalization();
     if (!energy_electric_all)
     {
@@ -2669,7 +2696,7 @@ void PostOperator<solver_t>::ConfigureReducedPostprocessing(const RomOperator &r
   // The energy forms on the true dofs, the whole domain first. The electric forms end with
   // the unit mass forms of the frequency-dependent materials, over the whole domain and
   // then over each postprocessing domain, weighted by their susceptibility at each
-  // frequency.
+  // frequency, and with the forms of the impedance boundary energies.
   std::vector<std::unique_ptr<ParOperator>> ops_E, ops_H;
   const auto &nd_fespace = fem_op->GetNDSpace();
   const auto &curl_fespace = fem_op->GetCurlSpace();
@@ -2687,6 +2714,13 @@ void PostOperator<solver_t>::ConfigureReducedPostprocessing(const RomOperator &r
   for (const auto &[idx, forms] : dom_post_op.M_elec_fd_i)
   {
     for (const auto &[m, op] : forms)
+    {
+      ops_E.push_back(std::make_unique<ParOperator>(*op, nd_fespace));
+    }
+  }
+  for (const auto *op : {M_sheet_cap.get(), M_sheet_ind.get()})
+  {
+    if (op)
     {
       ops_E.push_back(std::make_unique<ParOperator>(*op, nd_fespace));
     }
@@ -2758,6 +2792,8 @@ void PostOperator<solver_t>::ConfigureReducedPostprocessing(const RomOperator &r
   {
     reduced_domain_energy_E_fd.emplace(idx, unpack_fd(forms));
   }
+  reduced_sheet_cap = M_sheet_cap ? std::move(*form_E++) : Eigen::MatrixXd();
+  reduced_sheet_ind = M_sheet_ind ? std::move(*form_E++) : Eigen::MatrixXd();
   reduced_postprocessing_ready = true;
 }
 
@@ -2874,6 +2910,15 @@ void PostOperator<solver_t>::MeasureAndPrintReduced(int ex_idx, int step,
     i++;
   }
   MeasureLumpedPorts(port_voltages);
+  if (M_sheet_cap)
+  {
+    measurement_cache.lumped_port_capacitor_energy += quadratic(reduced_sheet_cap, Y);
+  }
+  if (M_sheet_ind)
+  {
+    measurement_cache.lumped_port_inductor_energy +=
+        quadratic(reduced_sheet_ind, Y) * scale_H;
+  }
   for (const auto &[idx, data] : fem_op->GetWavePortOp())
   {
     const auto *sV = rom_op.GetWavePortModePairing(idx);
@@ -2938,6 +2983,10 @@ void PostOperator<solver_t>::MeasureAndPrintReduced(int ex_idx, int step,
     compare(reduced.domain_H_field_energy_i[i].energy,
             full.domain_H_field_energy_i[i].energy, H_all);
   }
+  compare(reduced.lumped_port_capacitor_energy, full.lumped_port_capacitor_energy,
+          E_all + full.lumped_port_capacitor_energy);
+  compare(reduced.lumped_port_inductor_energy, full.lumped_port_inductor_energy,
+          H_all + full.lumped_port_inductor_energy);
   auto compare_ports = [&](const auto &values, const auto &exact, auto get)
   {
     double error = 0.0, scale = 0.0;
