@@ -82,6 +82,17 @@ TEST_CASE("Node Memory Stats Multi Process", "[memoryreporting][Parallel]")
   CHECK(peak_stats.sum >= peak_stats.min);
 }
 
+TEST_CASE("Node Memory Limit", "[memoryreporting][Serial][Parallel]")
+{
+  // The memory of the node bounds that of this process; every node holds the peaks of its
+  // processes, but not as much again as the limit for each.
+  const long limit = GetNodeMemoryLimit();
+  CHECK(limit > 0);
+  CHECK(limit >= GetCurrentMemory());
+  CHECK(NodeMemoryAllows(0, 1.0, MPI_COMM_WORLD));
+  CHECK_FALSE(NodeMemoryAllows(limit, 1.0, MPI_COMM_WORLD));
+}
+
 TEST_CASE("Timer Memory Data Invariants", "[memoryreporting][Serial]")
 {
   Timer timer;

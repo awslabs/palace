@@ -8,8 +8,11 @@
 #include <algorithm>
 #include <cmath>
 #include <memory>
+#include <string>
 #include <utility>
+#include <fmt/format.h>
 #include "utils/communication.hpp"
+#include "utils/memoryreporting.hpp"
 
 namespace palace
 {
@@ -27,17 +30,16 @@ void Release(V &v)
 }  // namespace
 
 template <typename T>
-MumpsSchurSolverT<T>::MumpsSchurSolverT(MPI_Comm comm, HYPRE_BigInt n_glob, int n_loc,
-                                        Coo &&A,
-                                        const std::vector<HYPRE_BigInt> &schur_vars,
-                                        double blr_tol, bool refactor, bool spd,
-                                        std::vector<int> rows,
-                                        SymbolicFactorization ordering, int block,
-                                        int grid_rows, int grid_cols)
-  : comm(comm), refactor(refactor), spd(spd), ordering(ordering), n_glob(n_glob),
-    n_loc(n_loc), n_schur(static_cast<int>(schur_vars.size())), nprow(grid_rows),
-    npcol(grid_cols), mb(block), rows(std::move(rows)), irn(std::move(A.irn)),
-    jcn(std::move(A.jcn)), val(std::move(A.val)), blr_tol(blr_tol)
+MumpsSchurSolverT<T>::MumpsSchurSolverT(
+    MPI_Comm comm, HYPRE_BigInt n_glob, int n_loc, Coo &&A,
+    const std::vector<HYPRE_BigInt> &schur_vars, double blr_tol, bool refactor, bool spd,
+    std::vector<int> rows, SymbolicFactorization ordering, int block, int grid_rows,
+    int grid_cols, bool discard, std::vector<MUMPS_INT> perm_in, bool print)
+  : comm(comm), refactor(refactor), spd(spd), discard(discard), print(print),
+    ordering(ordering), n_glob(n_glob), n_loc(n_loc),
+    n_schur(static_cast<int>(schur_vars.size())), nprow(grid_rows), npcol(grid_cols),
+    mb(block), rows(std::move(rows)), irn(std::move(A.irn)), jcn(std::move(A.jcn)),
+    perm(std::move(perm_in)), val(std::move(A.val)), blr_tol(blr_tol)
 {
   // Parent vectors if any rank gives rows (a rank with no local rows gives none).
   int mine = !this->rows.empty();
@@ -142,7 +144,14 @@ void MumpsSchurSolverT<T>::Init(const std::vector<HYPRE_BigInt> &schur_vars)
       icntl(7) = 5;
       break;
   }
+  if (!perm.empty())
+  {
+    icntl(7) = 1;   // the pivot order given on the host, which only the sequential
+    icntl(28) = 1;  // analysis takes
+    id.perm_in = perm.data();
+  }
   icntl(14) = 50;  // workspace relaxation (%); raised on a workspace failure below
+  icntl(31) = discard ? 1 : 0;  // the factors discarded during the factorization
   if (blr_tol > 0.0)
   {
     icntl(35) = 2;  // BLR in both factorization and solve (compressed factors)
@@ -164,9 +173,16 @@ void MumpsSchurSolverT<T>::Init(const std::vector<HYPRE_BigInt> &schur_vars)
   id.npcol = npcol;
   id.mblock = mb;
   id.nblock = mb;
+  // The analysis with Schur variables is sequential: the host (rank 0) gathers the
+  // structure of the whole matrix and orders it, which is the peak of its memory.
+  const long peak0 = memory_reporting::GetPeakMemory();
   id.job = 1;  // analysis
   Call();
   Check("analysis");
+  peak_analysis = memory_reporting::GetPeakMemory();
+  growth_analysis = peak_analysis - peak0;
+  Release(perm);
+  id.perm_in = nullptr;
   if (InGrid() && n_schur > 0)
   {
     id.schur_lld = std::max<MUMPS_INT>(1, id.schur_mloc);
@@ -268,21 +284,45 @@ void MumpsSchurSolverT<T>::Factor()
     {
       v *= scale;  // Schur(A / s) = S / s
     }
-    if (!factored)
-    {
-      // INFOG(21/22), (18/19), (16/17): memory used, allocated and estimated (full rank),
-      // max per rank / total (MB); INFOG(29/35): theoretical / effective factor entries.
-      auto big = [](MUMPS_INT v) { return v >= 0 ? static_cast<double>(v) : -1.0e6 * v; };
-      const int nranks = static_cast<int>(row_cnt.size());
-      Mpi::Print(
-          comm,
-          " MUMPS BLR (tol = {:.1e}): factor entries {:.1f}% of full rank, memory "
-          "{:.2f} GB used of {:.2f} GB allocated ({:.2f} GB estimated) on {:d} rank{} "
-          "({:.2f} / {:.2f} GB max per rank)\n",
-          blr_tol, 100.0 * big(id.infog[34]) / big(id.infog[28]), id.infog[21] / 1024.0,
-          id.infog[18] / 1024.0, id.infog[16] / 1024.0, nranks, (nranks > 1) ? "s" : "",
-          id.infog[20] / 1024.0, id.infog[17] / 1024.0);
-    }
+  }
+  if (!factored && print)
+  {
+    // INFOG(21/22), (18/19), (16/17): memory used, allocated and estimated, max per rank /
+    // total (MB); INFOG(29/35): theoretical / effective factor entries (BLR).
+    auto big = [](MUMPS_INT v) { return v >= 0 ? static_cast<double>(v) : -1.0e6 * v; };
+    const int nranks = static_cast<int>(row_cnt.size());
+    const std::string blr =
+        (blr_tol > 0.0)
+            ? fmt::format(", BLR (tol = {:.1e}) with factor entries {:.1f}% of "
+                          "full rank",
+                          blr_tol, 100.0 * big(id.infog[34]) / big(id.infog[28]))
+            : std::string();
+    Mpi::Print(
+        comm,
+        " MUMPS memory {:.2f} GB used of {:.2f} GB allocated ({:.2f} GB estimated) on "
+        "{:d} rank{} ({:.2f} / {:.2f} GB max per rank){}\n",
+        id.infog[21] / 1024.0, id.infog[18] / 1024.0, id.infog[16] / 1024.0, nranks,
+        (nranks > 1) ? "s" : "", id.infog[20] / 1024.0, id.infog[17] / 1024.0, blr);
+
+    // The growth of the peak memory of the processes in the analysis, on the host and on
+    // the others (which hold arrays of the size of the whole matrix), and in the first
+    // factorization.
+    const long peak = memory_reporting::GetPeakMemory();
+    double grow[3] = {static_cast<double>(peak - peak_analysis), static_cast<double>(peak),
+                      (rank > 0) ? static_cast<double>(growth_analysis) : 0.0},
+           grow_max[3] = {}, grow_sum[3] = {};
+    MPI_Reduce(grow, grow_max, 3, MPI_DOUBLE, MPI_MAX, 0, comm);
+    MPI_Reduce(grow, grow_sum, 3, MPI_DOUBLE, MPI_SUM, 0, comm);
+    using memory_reporting::FormatBytes;
+    Mpi::Print(
+        comm,
+        " MUMPS peak memory per rank: analysis +{} on the host (to {}), +{} max and "
+        "+{} avg on the others; factorization +{} max, +{} avg (to {} max, {} avg)\n",
+        FormatBytes(static_cast<double>(growth_analysis)),
+        FormatBytes(static_cast<double>(peak_analysis)), FormatBytes(grow_max[2]),
+        FormatBytes(grow_sum[2] / std::max(nranks - 1, 1)), FormatBytes(grow_max[0]),
+        FormatBytes(grow_sum[0] / nranks), FormatBytes(grow_max[1]),
+        FormatBytes(grow_sum[1] / nranks));
   }
   factored = true;
 }
@@ -470,6 +510,7 @@ template <typename T>
 void MumpsSchurSolverT<T>::SolveInternal(const std::vector<const VecType *> &X,
                                          const std::vector<VecType *> &Y)
 {
+  MFEM_VERIFY(!discard, "MumpsSchurSolver: its factors are discarded, so it cannot solve!");
   MFEM_VERIFY(!reduced, "MumpsSchurSolver: a Reduce is pending its Expand!");
   const int n = static_cast<int>(X.size());
   constexpr int B = 32;
@@ -493,6 +534,7 @@ void MumpsSchurSolverT<T>::Reduce(const std::vector<const VecType *> &B,
 {
   // The forward elimination is kept for Expand (MUMPS's RHSINTR), so the whole batch is
   // condensed in one solve. The condensation is independent of the scaling of A.
+  MFEM_VERIFY(!discard, "MumpsSchurSolver: its factors are discarded, so it cannot solve!");
   MFEM_VERIFY(n_schur > 0 && !reduced, "MumpsSchurSolver: invalid Reduce!");
   const int nb = static_cast<int>(B.size());
   SetRhs(B);

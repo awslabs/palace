@@ -6,6 +6,7 @@
 #include <memory>
 #include <string>
 #include <type_traits>
+#include <utility>
 #include <vector>
 #include <mfem.hpp>
 #include <catch2/catch_template_test_macros.hpp>
@@ -66,10 +67,18 @@ void Set(ComplexVector &x, int i, cplx v)
   x.Imag()(i) = v.imag();
 }
 
+// The scalar types of the system and of its dense term, by names without angle brackets,
+// which the XML list of the tests escapes into entities that their registration in an
+// installed CTest file splits the names at.
+using RealSystemRealTerm = std::pair<double, double>;
+using ComplexSystemComplexTerm = std::pair<cplx, cplx>;
+using RealSystemComplexTerm = std::pair<double, cplx>;
+
 }  // namespace
 
 TEMPLATE_TEST_CASE("RegionSolver solves a system with a dense interface term",
-                   "[substructure][Serial][Parallel]", double, cplx)
+                   "[substructure][Serial][Parallel]", RealSystemRealTerm,
+                   ComplexSystemComplexTerm, RealSystemComplexTerm)
 {
   // The system K + M (real, positive definite) or K + i M (complex symmetric) of H1 on a
   // square, with the DOFs g % 5 == 2 as Γ (in reverse order) and those g % 7 == 3 off it
@@ -77,9 +86,11 @@ TEMPLATE_TEST_CASE("RegionSolver solves a system with a dense interface term",
   // grids of one process and of all, in small blocks: the solutions of two right-hand
   // sides, in place, have residuals at rounding and are 0 on the pinned DOFs, also after a
   // refactorization with the system scaled by 2 and X by 3. Without Γ, it solves the
-  // system.
-  using T = TestType;
-  using VecType = typename RegionSolver<T>::VecType;
+  // system. The real system with a complex term X and complex right-hand sides is factored
+  // in real arithmetic as indefinite, and S_R + X in complex.
+  using T = typename TestType::first_type;
+  using TD = typename TestType::second_type;
+  using VecType = typename RegionSolver<T, TD>::VecType;
   constexpr bool real = std::is_same_v<T, double>;
   MPI_Comm comm = Mpi::World();
   mfem::Mesh serial = mfem::Mesh::MakeCartesian2D(6, 6, mfem::Element::QUADRILATERAL);
@@ -152,22 +163,22 @@ TEMPLATE_TEST_CASE("RegionSolver solves a system with a dense interface term",
   // The term sx X added on the grid.
   auto add_interface = [&](double sx)
   {
-    return [&grid, &X, sx](std::vector<T> &C)
+    return [&grid, &X, sx](std::vector<TD> &C)
     {
       for (int jl = 0; jl < grid.LocalCols(); jl++)
       {
         for (int il = 0; il < grid.LocalRows(); il++)
         {
           C[il + static_cast<std::size_t>(grid.LeadingDim()) * jl] +=
-              Entry<T>(sx * X(grid.GlobalRow(il), grid.GlobalCol(jl)));
+              Entry<TD>(sx * X(grid.GlobalRow(il), grid.GlobalCol(jl)));
         }
       }
     };
   };
-  RegionSolver<T> solver(grid, type, SymbolicFactorization::DEFAULT, side.n_glob,
-                         static_cast<int>(side.rows.size()),
-                         {std::move(side.irn), std::move(side.jcn), std::move(val)},
-                         side.Indices(gamma), side.rows, add_interface(1.0), true);
+  RegionSolver<T, TD> solver(grid, type, SymbolicFactorization::DEFAULT, side.n_glob,
+                             static_cast<int>(side.rows.size()),
+                             {std::move(side.irn), std::move(side.jcn), std::move(val)},
+                             side.Indices(gamma), side.rows, add_interface(1.0), true);
 
   std::vector<VecType> b(2, VecType(nt)), y(2, VecType(nt));
   for (int k = 0; k < 2; k++)
@@ -236,7 +247,7 @@ TEMPLATE_TEST_CASE("RegionSolver solves a system with a dense interface term",
         {
           for (int q = 0; q < nG; q++)
           {
-            Ay[gamma[a] - row0] += Entry<T>(sx * X(a, q)) * yg[q];
+            Ay[gamma[a] - row0] += Entry<TD>(sx * X(a, q)) * yg[q];
           }
         }
       }

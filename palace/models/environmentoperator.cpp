@@ -197,16 +197,27 @@ EnvironmentOperator::EnvironmentOperator(const IoData &iodata, SpaceOperator &sp
     {
       Mpi::Warning("The saved rational substructuring model did not converge (its sampling "
                    "stopped at {:d} samples, with an error of {:.3e} for \"AdaptiveTol\" "
-                   "{:.3e}): rerun the offline sweep (with a larger "
-                   "\"AdaptiveMaxSamples\" if its sampling reached it)!\n",
+                   "{:.3e}), so that the results between its samples are unreliable: "
+                   "rerun the offline sweep (with a larger "
+                   "config[\"Solver\"][\"Substructuring\"][\"AdaptiveMaxSamples\"] if its "
+                   "sampling reached it)!\n",
                    model.omega.size(), model.error, model.tol);
+    }
+    if (!sampled && !model.limited.empty())
+    {
+      Mpi::Warning(
+          "The samples of the saved rational substructuring model are not accurate "
+          "to its \"AdaptiveTol\" {:.3e} in {:d} regions of its band: {} GHz (the "
+          "least error of their samples), so that the results there are as "
+          "accurate as those samples only!\n",
+          model.tol, model.limited.size() / 3, LimitedRegions(model.limited, unit_GHz));
     }
     if (!sampled && model.passivity < -model.tol)
     {
       Mpi::Warning("The saved rational substructuring model is not passive between its "
                    "samples (least eigenvalue of Im S_E / ‖S_E‖ {:.3e} below the "
                    "samples'): rerun the offline sweep with a larger "
-                   "\"AdaptiveMaxSamples\"!\n",
+                   "config[\"Solver\"][\"Substructuring\"][\"AdaptiveMaxSamples\"]!\n",
                    model.passivity);
     }
   }

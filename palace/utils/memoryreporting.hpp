@@ -38,6 +38,15 @@ MemoryStats GetPeakNodeMemoryStats(MPI_Comm comm);
 // processes sharing a node and reports min/max/avg across nodes.
 MemoryStats ComputeNodeMemoryStats(std::string label, long local_value, MPI_Comm comm);
 
+// The memory the processes of the node of this process can use, in bytes: its physical
+// memory, or less under the limit of a control group of this process (Linux).
+long GetNodeMemoryLimit();
+
+// Whether on every node, the sum over its processes of their peak memory and extra bytes
+// more each is within fraction of the least memory limit of the nodes (GetNodeMemoryLimit),
+// which is true when it is not known. Collective.
+bool NodeMemoryAllows(long extra, double fraction, MPI_Comm comm);
+
 // Format a byte count as a human-readable string (e.g., "1.5G", "228.0M").
 std::string FormatBytes(double bytes);
 

@@ -50,11 +50,18 @@ public:
   // so with Schur variables a parallel ordering is replaced by its sequential counterpart.
   // block: the block size of the distribution of the Schur complement, on a grid of
   // grid_rows x grid_cols processes (by default, as square as the number of ranks allows).
+  // With discard, MUMPS discards the factors during the factorization (ICNTL(31) = 1),
+  // keeping only its active fronts: the Schur complement alone is used, with no solves.
+  // perm_in, on rank 0, is the analysis's pivot order (ICNTL(7) = 1): each global row's
+  // position (1-based), the Schur variables last (see NestedDissection). With print, the
+  // first factorization prints its memory.
   MumpsSchurSolverT(MPI_Comm comm, HYPRE_BigInt n_glob, int n_loc, Coo &&A,
                     const std::vector<HYPRE_BigInt> &schur_vars, double blr_tol = 0.0,
                     bool refactor = false, bool spd = true, std::vector<int> rows = {},
                     SymbolicFactorization ordering = SymbolicFactorization::DEFAULT,
-                    int block = 64, int grid_rows = 0, int grid_cols = 0);
+                    int block = 64, int grid_rows = 0, int grid_cols = 0,
+                    bool discard = false, std::vector<MUMPS_INT> perm_in = {},
+                    bool print = true);
 
   ~MumpsSchurSolverT() override;
 
@@ -74,6 +81,9 @@ public:
   // BlockCyclicGrid lays it out (of the given grid and block size), which the caller may
   // overwrite: the next factorization writes the Schur complement in it again.
   std::vector<T> &SchurBlocks() { return schur; }
+
+  // The floating-point operations of the last factorization (MUMPS's RINFOG(3)).
+  double Flops() const { return id.rinfog[2]; }
 
   void SolveInternal(const std::vector<const VecType *> &X,
                      const std::vector<VecType *> &Y) override;
@@ -115,7 +125,7 @@ private:
 
   MPI_Comm comm;
   int rank = 0;
-  bool refactor = false, spd = true, factored = false;
+  bool refactor = false, spd = true, factored = false, discard = false, print = true;
   SymbolicFactorization ordering = SymbolicFactorization::DEFAULT;
   HYPRE_BigInt n_glob;
   int n_loc, n_schur;
@@ -123,10 +133,12 @@ private:
   int nprow = 1, npcol = 1, mb;
   std::vector<int> row_cnt, row_disp, rows;
   int parent = 0;  // the vectors of the solves are of the parent space of rows
-  std::vector<MUMPS_INT> irn, jcn, listvar, irhs_loc, isol_loc;
+  std::vector<MUMPS_INT> irn, jcn, listvar, irhs_loc, isol_loc, perm;
   std::vector<T> val, schur, redrhs, rhs_loc, sol_loc;
   int reduced = 0;  // right-hand sides of the last Reduce, pending Expand
   double blr_tol = 0.0, scale = 1.0;
+  // This rank's peak memory after the analysis, and its growth there (bytes).
+  long peak_analysis = 0, growth_analysis = 0;
   std::vector<std::size_t> diag_pos;  // the diagonal entries of the local values (BLR)
   Struc id{};
 };

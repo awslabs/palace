@@ -218,6 +218,81 @@ TEST_CASE("Config Substructuring", "[config][Serial]")
     CHECK(config::SolverData(solver).substructuring->save_model);
     solver["Substructuring"]["SaveModel"] = false;
     CHECK_FALSE(config::SolverData(solver).substructuring->save_model);
+    // The environment is condensed whole, unless hierarchically, over a tree whose groups
+    // of processes hold by default a number of unknowns that follows the order (0), unless
+    // told otherwise.
+    CHECK(config::SolverData(solver).substructuring->condensation ==
+          EnvironmentCondensation::MONOLITHIC);
+    CHECK(config::SolverData(solver).substructuring->leaf_size == 0);
+    CHECK(config::SolverData(solver).substructuring->compression_tol == 0.0);
+    solver["Substructuring"]["Condensation"] = "Hierarchical";
+    solver["Substructuring"]["LeafSize"] = 1000;
+    solver["Substructuring"]["CompressionTol"] = 1.0e-10;
+    CHECK(config::SolverData(solver).substructuring->condensation ==
+          EnvironmentCondensation::HIERARCHICAL);
+    CHECK(config::SolverData(solver).substructuring->leaf_size == 1000);
+    CHECK(config::SolverData(solver).substructuring->compression_tol == 1.0e-10);
+    solver["Substructuring"]["CompressionTol"] = -1.0;
+    CHECK_THROWS(config::SolverData(solver));
+    solver["Substructuring"].erase("CompressionTol");
+    // The adaptive sampling of the environment has its own bound, not that of the driven
+    // solver (for each excitation's sweep of the region).
+    CHECK(config::SolverData(solver).substructuring->adaptive_max_samples == 100);
+    solver["Substructuring"]["AdaptiveMaxSamples"] = 40;
+    CHECK(config::SolverData(solver).substructuring->adaptive_max_samples == 40);
+    solver["Substructuring"]["AdaptiveMaxSamples"] = 0;
+    CHECK_THROWS(config::SolverData(solver));
+    solver["Substructuring"].erase("AdaptiveMaxSamples");
+  }
+
+  SECTION("Hierarchical condensation is for driven sweeps, with MUMPS")
+  {
+    json config = {{"Problem", {{"Type", "Driven"}, {"Output", "test_output"}}},
+                   {"Model", {{"Mesh", "test.msh"}}},
+                   {"Domains", {{"Materials", {{{"Attributes", {1, 2}}}}}}},
+                   {"Boundaries", json::object()},
+                   {"Solver",
+                    {{"Driven",
+                      {{"MinFreq", 1.0},
+                       {"MaxFreq", 2.0},
+                       {"FreqStep", 0.25},
+                       {"AdaptiveTol", 1.0e-6}}},
+                     {"Substructuring",
+                      {{"Region", {{"Attributes", {1}}}},
+                       {"Environment", {{"Attributes", {2}}}},
+                       {"Condensation", "Hierarchical"}}}}}};
+    using Catch::Matchers::ContainsSubstring;
+#if defined(MFEM_USE_MUMPS)
+    CHECK_NOTHROW(IoData(config, false));
+    config["Solver"]["Linear"] = {{"Type", "STRUMPACK"}};
+    CHECK_THROWS_WITH(IoData(config, false),
+                      ContainsSubstring("with MUMPS, not \"Solver.Linear.Type\""));
+    config["Solver"].erase("Linear");
+    // An exact sweep keeps the factors, to expand the environment's field, also as an
+    // adaptive sweep of two frequencies, which DrivenSolver reverts to a uniform one.
+    config["Solver"]["Driven"]["FreqStep"] = 1.0;
+    CHECK_NOTHROW(IoData(config, false));
+    config["Solver"]["Driven"]["FreqStep"] = 0.25;
+    config["Solver"]["Driven"].erase("AdaptiveTol");
+    CHECK_NOTHROW(IoData(config, false));
+    // Online, the environment is not condensed.
+    config["Solver"]["Substructuring"]["ModelFile"] = "environment.model";
+    CHECK_NOTHROW(IoData(config, false));
+    config["Solver"]["Substructuring"].erase("ModelFile");
+    // The compression is of the hierarchical condensation.
+    config["Solver"]["Substructuring"]["CompressionTol"] = 1.0e-9;
+    CHECK_NOTHROW(IoData(config, false));
+    config["Solver"]["Substructuring"]["Condensation"] = "Monolithic";
+    CHECK_THROWS_WITH(IoData(config, false),
+                      ContainsSubstring("compresses the hierarchical condensation"));
+    config["Solver"]["Substructuring"]["Condensation"] = "Hierarchical";
+    config["Solver"]["Substructuring"].erase("CompressionTol");
+    config["Problem"]["Type"] = "Electrostatic";
+    config["Solver"].erase("Driven");
+    CHECK_THROWS_WITH(IoData(config, false), ContainsSubstring("driven simulations only"));
+#else
+    CHECK_THROWS_WITH(IoData(config, false), ContainsSubstring("built without"));
+#endif
   }
 
   SECTION("Absent block leaves substructuring unset")
@@ -3864,6 +3939,14 @@ TEST_CASE("ConcretizeDefaults", "[config][Serial]")
           iodata1.solver.substructuring->save_model);
     CHECK(iodata2.solver.substructuring->model_file ==
           iodata1.solver.substructuring->model_file);
+    CHECK(iodata2.solver.substructuring->condensation ==
+          iodata1.solver.substructuring->condensation);
+    CHECK(iodata2.solver.substructuring->leaf_size ==
+          iodata1.solver.substructuring->leaf_size);
+    CHECK(iodata2.solver.substructuring->compression_tol ==
+          iodata1.solver.substructuring->compression_tol);
+    CHECK(iodata2.solver.substructuring->adaptive_max_samples ==
+          iodata1.solver.substructuring->adaptive_max_samples);
 
     auto sub_gaps = SchemaCoverageGaps("/properties/Solver/properties/Substructuring",
                                        config["Solver"]["Substructuring"]);

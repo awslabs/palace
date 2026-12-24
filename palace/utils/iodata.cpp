@@ -905,6 +905,35 @@ void IoData::CheckConfiguration()
                    "\"Solver.Linear.SuperLU3DCommunicator\" is not used!\n");
     }
     solver.substructuring->direct_solver = solver.linear.type;
+    solver.substructuring->parallel_ordering =
+        solver.linear.sym_factorization == SymbolicFactorization::PARMETIS ||
+        solver.linear.sym_factorization == SymbolicFactorization::PTSCOTCH;
+
+    // The hierarchical condensation factors its leaves by MUMPS (see
+    // HierarchicalSchurSolver).
+    if (solver.substructuring->condensation == EnvironmentCondensation::HIERARCHICAL &&
+        !solver.substructuring->Online())
+    {
+      MFEM_VERIFY(problem.type == ProblemType::DRIVEN,
+                  "\"Solver.Substructuring.Condensation\": \"Hierarchical\" condenses the "
+                  "environment of driven simulations only!");
+#if defined(MFEM_USE_MUMPS)
+      MFEM_VERIFY(solver.linear.type != LinearSolver::STRUMPACK &&
+                      solver.linear.type != LinearSolver::SUPERLU,
+                  "\"Solver.Substructuring.Condensation\": \"Hierarchical\" condenses the "
+                  "environment with MUMPS, not \"Solver.Linear.Type\" \""
+                      << ToString(solver.linear.type) << "\"!");
+#else
+      MFEM_ABORT("\"Solver.Substructuring.Condensation\": \"Hierarchical\" condenses the "
+                 "environment with MUMPS, which Palace is built without!");
+#endif
+    }
+    MFEM_VERIFY(
+        solver.substructuring->compression_tol == 0.0 ||
+            solver.substructuring->condensation == EnvironmentCondensation::HIERARCHICAL,
+        "\"Solver.Substructuring.CompressionTol\" compresses the hierarchical "
+        "condensation of the environment: set \"Solver.Substructuring.Condensation\": "
+        "\"Hierarchical\"!");
 
     // A driven sweep solves the region as a driven problem with the dense S_E of the
     // environment on Γ (see the SpaceOperator of an environment), by FGMRES preconditioned

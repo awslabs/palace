@@ -28,6 +28,7 @@
 #include "utils/communication.hpp"
 #include "utils/constants.hpp"
 #include "utils/iodata.hpp"
+#include "utils/memoryreporting.hpp"
 #include "utils/prettyprint.hpp"
 #include "utils/timer.hpp"
 
@@ -36,6 +37,11 @@ namespace palace
 
 namespace
 {
+
+// The fraction of the memory of each node which the adaptive sampling of the environment
+// takes at most: it stops before a sample whose condensation, which peaks as the last one
+// did, and record would take more.
+constexpr double kSamplingMemoryFraction = 0.9;
 
 // The functional of a wave port's S-parameter at ω as a true-DOF vector l (S = l^T E), as
 // in WavePortData::GetSParameter: s / (sqrt(2) R), the unconjugated reaction of the field
@@ -105,15 +111,12 @@ private:
   std::unique_ptr<DrivenSubstructure> ds;
   int nG = 0, n = 0;
   std::vector<int> ex_idx;
-  std::vector<ComplexVector> rhs;
   // The ports of the environment, and their attributes (for the model).
   std::vector<int> env_ports, env_port_attributes;
   // A restart continues the sweep in its order, all excitations at a frequency before the
   // next one: the records of the frequencies before that of solve "Restart" are kept.
   std::size_t first_freq = 0;
-  // The model: the functionals of the environment's ports, and the model column of each
-  // excitation (-1: no sources in the environment).
-  std::vector<ComplexVector> port_l;
+  // The model: the model column of each excitation (-1: no sources in the environment).
   std::vector<int> ex_col;
   int np = 0, ne = 0;
   // Adaptive: the samples of the rational model, chosen greedily as the adaptive driven
@@ -131,15 +134,12 @@ private:
   // wave ports, and so their sources, are reproducible to their eigensolver tolerance over
   // the spectral gap only.
   double SourceTol(int ex) const;
-  // The sources of a model's excitations lie away from Γ (as the lumped ports do).
-  void CheckSource(int k) const;
-  // The functionals l_j of the environment's ports at ω.
-  std::vector<const ComplexVector *> PortFunctionals(double omega);
+  // The sources b of a model's excitation k lie away from Γ (as the lumped ports do).
+  void CheckSource(int k, const ComplexVector &b) const;
   // The record of the environment at ω: the share of this process of S_E (see
-  // TriangleShare), and on rank 0 the condensed functionals of the environment's ports,
-  // h_j = Reduce(l_j), and with the condensed sources g_k and interior solutions
-  // x_k = A_EE^-1 b_E,k (Γ held at 0) of the excitations with environment sources,
-  // c_jk = l_j^T x_k, since l_j^T u_k = l_j^T x_k + h_j^T u_Γ,k.
+  // TriangleShare), and on rank 0 the condensed functionals h_j of the environment's
+  // ports, the condensed sources g_k of the excitations with environment sources, and their
+  // pairings c_jk (see DrivenSubstructure::Condense).
   Record CondensedEnvironment(double omega);
   void ScaleRecord(std::vector<std::complex<double>> &x, bool inverse);
   // Adaptive: sample the environment for the rational model, and check its passivity.
@@ -157,9 +157,14 @@ DrivenSubstructuredSweep::DrivenSubstructuredSweep(const IoData &iodata,
              (2 * std::numbers::pi)),
     fit(comm)
 {
-  ds = std::make_unique<DrivenSubstructure>(space_op, sub.region_attributes,
-                                            sub.environment_attributes, sub.direct_solver,
-                                            iodata.solver.linear.sym_factorization);
+  // An exact sweep expands the environment's part of its solutions, an adaptive one needs
+  // only the records: the environment's factors are discarded. A parallel ordering orders
+  // the environment by nested dissection of its partition, over whose tree a hierarchical
+  // condensation condenses it.
+  ds = std::make_unique<DrivenSubstructure>(
+      space_op, sub.region_attributes, sub.environment_attributes, sub.direct_solver,
+      iodata.solver.linear.sym_factorization, !adaptive_sweep, sub.parallel_ordering,
+      sub.condensation, sub.leaf_size, sub.compression_tol);
   nG = ds->GetInterface().size;
   MFEM_VERIFY(nG > 0, "The substructuring interface holds no unknowns, as of a region "
                       "enclosed by PEC: the region does not couple to the environment, so "
@@ -170,11 +175,6 @@ DrivenSubstructuredSweep::DrivenSubstructuredSweep(const IoData &iodata,
     ex_idx.push_back(idx);
   }
   n = static_cast<int>(ex_idx.size());
-  rhs.assign(n, ComplexVector(space_op.GetNDSpace().GetTrueVSize()));
-  for (int k = 0; k < n; k++)
-  {
-    rhs[k].UseDevice(true);
-  }
   env_ports = EnvironmentPorts(iodata, *ds, env_port_attributes);
   first_freq = (iodata.solver.driven.restart - 1) / n;
   SetUpModel();
@@ -190,11 +190,13 @@ void DrivenSubstructuredSweep::SetUpModel()
       TrueDofSignatures(space_op.GetNDSpace().Get(), ds->GetInterface().index, nG);
   model.fp_centers = ds->FingerprintCenters();
   model.env_fp = ds->EnvironmentFingerprint(omega_sample[0]);
+  ComplexVector b(space_op.GetNDSpace().GetTrueVSize());
+  b.UseDevice(true);
   for (int k = 0; k < n; k++)
   {
-    space_op.GetExcitationVector(ex_idx[k], omega_sample[0], rhs[k]);
-    CheckSource(k);
-    const auto fp = ds->SourceFingerprint(rhs[k]);
+    space_op.GetExcitationVector(ex_idx[k], omega_sample[0], b);
+    CheckSource(k, b);
+    const auto fp = ds->SourceFingerprint(b);
     ex_col.push_back(-1);
     if (fp[0] != 0.0)
     {
@@ -212,21 +214,22 @@ void DrivenSubstructuredSweep::SetUpModel()
     MFEM_VERIFY(iodata.solver.driven.adaptive_max_size >= n_init,
                 "Adaptive frequency sweep must sample at least " << n_init
                                                                  << " frequency points!");
+    MFEM_VERIFY(sub.adaptive_max_samples >= n_init,
+                "The adaptive sampling of the environment must sample at least "
+                    << n_init
+                    << " frequencies: raise "
+                       "config[\"Solver\"][\"Substructuring\"][\"AdaptiveMaxSamples\"]!");
   }
   else
   {
     model.omega = omega_sample;
-  }
-  for (int p : env_ports)
-  {
-    port_l.push_back((p > 0) ? VoltageFunctional(space_op, p) : ComplexVector());
   }
   if (save)
   {
     Mpi::Print(" Saving the substructuring model to {} ({}{:d} frequencies, {:d} "
                "excitations with environment sources, {:d} environment ports)\n",
                model_path, adaptive ? "up to " : "",
-               adaptive ? iodata.solver.driven.adaptive_max_size : omega_sample.size(),
+               adaptive ? sub.adaptive_max_samples : omega_sample.size(),
                model.excitations.size(), env_ports.size());
     // The mesh of the region alone for online runs, its collar with the environment's
     // ports, and the record of the environment.
@@ -295,67 +298,52 @@ double DrivenSubstructuredSweep::SourceTol(int ex) const
 }
 
 // The sources of a model's excitations lie away from Γ (as the lumped ports do).
-void DrivenSubstructuredSweep::CheckSource(int k) const
+void DrivenSubstructuredSweep::CheckSource(int k, const ComplexVector &b) const
 {
-  MFEM_VERIFY(!ds->OnInterface(rhs[k]),
+  MFEM_VERIFY(!ds->OnInterface(b),
               "Excitation " << ex_idx[k]
                             << " has sources on the substructuring interface: a saved "
                                "driven model, or an adaptive sweep, needs the sources "
                                "(surface currents, current dipoles) away from it!");
 }
 
-// The functionals l_j of the environment's ports at ω.
-std::vector<const ComplexVector *> DrivenSubstructuredSweep::PortFunctionals(double omega)
-{
-  std::vector<const ComplexVector *> L(np);
-  for (int j = 0; j < np; j++)
-  {
-    if (env_ports[j] < 0)
-    {
-      port_l[j] = WaveOverlapFunctional(space_op, -env_ports[j], omega);
-    }
-    L[j] = &port_l[j];
-  }
-  return L;
-}
-
-// The record alone, from the environment (not factoring the region): with the condensed
-// sources g_k and interior solutions x_k = A_EE^-1 b_E,k (Γ held at 0) of the excitations
-// with environment sources, c_jk = l_j^T x_k, since l_j^T u_k = l_j^T x_k + h_j^T u_Γ,k.
+// The record alone, from the environment (not factoring the region): the sources b_k of
+// the excitations with environment sources and the functionals l_j of the environment's
+// ports border its system, so that its partial factorization gives S_E with the condensed
+// sources g_k and functionals h_j, and the pairings c_jk = l_j^T A_EE^-1 b_E,k (Γ held at
+// 0), since l_j^T u_k = c_jk + h_j^T u_Γ,k.
 DrivenSubstructureModel::Record DrivenSubstructuredSweep::CondensedEnvironment(double omega)
 {
-  std::vector<const ComplexVector *> B(ne);
-  for (int e = 0; e < ne; e++)
+  // Each vector is computed when the environment takes it, so that they are not all held.
+  auto vector = [&](int k, ComplexVector &y)
   {
-    const int k =
-        static_cast<int>(std::ranges::find(ex_idx, model.excitations[e]) - ex_idx.begin());
-    space_op.GetExcitationVector(ex_idx[k], omega, rhs[k]);
-    B[e] = &rhs[k];
-  }
-  ds->Condense(omega);
-  DrivenSubstructureModel::Record rec;
-  rec.h = ds->CondenseEnvironment(PortFunctionals(omega));
-  std::vector<ComplexVector> x;
-  auto g = ds->CondenseEnvironment(B, &x);
-  std::vector<std::complex<double>> c(static_cast<std::size_t>(np) * ne);
-  for (int e = 0; e < ne; e++)
-  {
-    for (int j = 0; j < np; j++)
+    if (k < ne)
     {
-      // The port's functional of the field, lᵀ x (not conjugated).
-      const auto &l = port_l[j];
-      c[static_cast<std::size_t>(e) * np + j] = {
-          linalg::LocalDot(l.Real(), x[e].Real()) - linalg::LocalDot(l.Imag(), x[e].Imag()),
-          linalg::LocalDot(l.Real(), x[e].Imag()) +
-              linalg::LocalDot(l.Imag(), x[e].Real())};
+      space_op.GetExcitationVector(model.excitations[k], omega, y);
+      return;
     }
-  }
-  Mpi::GlobalSum(static_cast<int>(c.size()), c.data(), comm);
+    const int p = env_ports[k - ne];
+    y = (p > 0) ? VoltageFunctional(space_op, p)
+                : WaveOverlapFunctional(space_op, -p, omega);
+  };
+  ds->Condense(omega, ne + np, vector);
+  auto [red, pairings] = ds->TakeBorder();
+  DrivenSubstructureModel::Record rec;
   rec.S = ds->TakeSchur();
   if (root)
   {
-    rec.g = std::move(g);
-    rec.c = std::move(c);
+    const std::size_t m = static_cast<std::size_t>(ne) + np;
+    const auto split = red.begin() + static_cast<std::ptrdiff_t>(nG) * ne;
+    rec.g.assign(red.begin(), split);
+    rec.h.assign(split, red.end());
+    rec.c.resize(static_cast<std::size_t>(np) * ne);
+    for (int e = 0; e < ne; e++)
+    {
+      for (int j = 0; j < np; j++)
+      {
+        rec.c[static_cast<std::size_t>(e) * np + j] = pairings[e * m + ne + j];
+      }
+    }
   }
   return rec;
 }
@@ -399,12 +387,14 @@ void DrivenSubstructuredSweep::SampleEnvironment()
 {
   BlockTimer bt(Timer::KSP);
   const double tol = iodata.solver.driven.adaptive_tol;
-  const std::size_t max_samples = iodata.solver.driven.adaptive_max_size,
+  const std::size_t max_samples = sub.adaptive_max_samples,
                     memory_size = iodata.solver.driven.adaptive_memory;
   Mpi::Print("\nAdaptive sampling of the condensed environment (tol = {:.3e}, at most "
              "{:d} frequencies):\n",
              tol, max_samples);
   model.tol = tol;
+  // The bytes of a sample on this process, which the fit holds, as of the first.
+  long sample_bytes = 0;
   // The relative error of the rational model at a new sample, before adding it.
   auto sample = [&](double omega)
   {
@@ -414,6 +404,7 @@ void DrivenSubstructuredSweep::SampleEnvironment()
       model.AppendRecord(model_path, rec, comm);
     }
     auto x = DrivenSubstructureModel::Flatten(std::move(rec));
+    sample_bytes = static_cast<long>(x.size() * sizeof(std::complex<double>));
     ScaleRecord(x, false);
     double err = std::numeric_limits<double>::infinity();
     if (fit.Samples().size() >= 2)
@@ -452,23 +443,66 @@ void DrivenSubstructuredSweep::SampleEnvironment()
   {
     memory++;
   }
-  while (model.omega.size() < max_samples && memory < memory_size)
+  // Whether another sample fits in the memory of the nodes, its condensation peaking as the
+  // last one did, with all the records so far, and its record added.
+  bool out_of_memory = false;
+  auto room = [&]()
   {
-    double omega = root ? fit.FindMaxError() : 0.0;
+    out_of_memory =
+        !memory_reporting::NodeMemoryAllows(sample_bytes, kSamplingMemoryFraction, comm);
+    return !out_of_memory;
+  };
+  // The regions of the band where the samples are not accurate to the tolerance, on root,
+  // which chooses the samples (see SampleAccuracy): the sampling samples them no more.
+  SampleAccuracy accuracy(tol, omega_sample.front(), omega_sample.back());
+  bool exhausted = false;
+  while (model.omega.size() < max_samples && memory < memory_size && room())
+  {
+    double omega = 0.0;
+    if (root)
+    {
+      omega = accuracy.Limits()
+                  ? fit.FindMaxError([&](double x) { return accuracy.Excludes(x); })
+                  : fit.FindMaxError();
+    }
     Mpi::Broadcast(1, &omega, 0, comm);
+    if (std::isnan(omega))
+    {
+      exhausted = true;
+      break;
+    }
     errors.push_back(sample(omega));
+    if (root)
+    {
+      accuracy.Add(omega, errors.back());
+    }
     memory = (errors.back() < tol) ? memory + 1 : 0;
     Mpi::Print(" Greedy iteration {:d}: ω* = {:.6e} GHz, error = {:.3e}, memory = "
                "{:d}/{:d}\n",
                model.omega.size() - iodata.solver.driven.prom_indices.size(),
                omega * unit_GHz, errors.back(), memory, memory_size);
   }
-  Mpi::Print("\nAdaptive sampling{} {:d} frequency samples: error = {:.3e}, tol = {:.3e}, "
-             "memory = {:d}/{:d}\n",
-             (memory < memory_size) ? " reached maximum" : " converged with",
-             model.omega.size(), errors.back(), tol, memory, memory_size);
   const bool converged = (memory >= memory_size);
   const double error = errors.back();
+  Mpi::Print("\nAdaptive sampling{} {:d} frequency samples: error = {:.3e}, tol = {:.3e}, "
+             "memory = {:d}/{:d}\n",
+             converged       ? " converged with"
+             : exhausted     ? " stopped, the rest of the band limited by its samples, at"
+             : out_of_memory ? " stopped for the memory of the nodes at"
+                             : " reached maximum",
+             model.omega.size(), error, tol, memory, memory_size);
+  if (!converged && !exhausted)
+  {
+    Mpi::Warning("The rational environment model did not converge: its sampling stopped at "
+                 "{:d} frequencies{}, with an error of {:.3e} at the last for "
+                 "\"AdaptiveTol\" {:.3e}, so that the results between them are "
+                 "unreliable. {}, or narrow the band!\n",
+                 model.omega.size(),
+                 out_of_memory ? ", as another would not fit in the memory of the nodes"
+                               : " (config[\"Solver\"][\"Substructuring\"]"
+                                 "[\"AdaptiveMaxSamples\"])",
+                 error, tol, out_of_memory ? "Run on more nodes" : "Raise it");
+  }
   // Passivity between the samples, tested by Cholesky factorizations: the least eigenvalue
   // of Im S_E at a midpoint is to be no lower than at the samples beside it, which is zero
   // for a passive environment and can be negative for one that is not, as with a
@@ -508,11 +542,15 @@ void DrivenSubstructuredSweep::SampleEnvironment()
         }
       }
     }
-    if (passivity >= -tol || model.omega.size() >= max_samples)
+    if (passivity >= -tol || model.omega.size() >= max_samples || !room())
     {
       break;
     }
     errors.push_back(sample(at));
+    if (root)
+    {
+      accuracy.Add(at, errors.back());
+    }
     Mpi::Print(" Passivity sample: ω = {:.6e} GHz (least eigenvalue of Im S_E / ‖S_E‖ "
                "{:.3e} below its samples'), error = {:.3e}\n",
                at * unit_GHz, passivity, errors.back());
@@ -520,15 +558,35 @@ void DrivenSubstructuredSweep::SampleEnvironment()
   if (passivity < -tol)
   {
     Mpi::Warning("The rational environment model is not passive between its samples "
-                 "(least eigenvalue of Im S_E / ‖S_E‖ {:.3e} below the samples'): raise "
-                 "\"AdaptiveMaxSamples\"!\n",
-                 passivity);
+                 "(least eigenvalue of Im S_E / ‖S_E‖ {:.3e} below the samples'): {}!\n",
+                 passivity,
+                 out_of_memory ? "run on more nodes"
+                               : "raise config[\"Solver\"][\"Substructuring\"]"
+                                 "[\"AdaptiveMaxSamples\"]");
   }
   else
   {
     Mpi::Print(" Passive between the samples: least eigenvalue of Im S_E / ‖S_E‖ above "
                "the samples' less {:.3e}\n",
                tol);
+  }
+  // The regions where the samples limit the model, which its sampling sampled no more.
+  model.limited = root ? accuracy.Limited() : std::vector<double>{};
+  int num_limited = static_cast<int>(model.limited.size());
+  Mpi::Broadcast(1, &num_limited, 0, comm);
+  model.limited.resize(num_limited);
+  Mpi::Broadcast(num_limited, model.limited.data(), 0, comm);
+  if (num_limited > 0)
+  {
+    Mpi::Warning(
+        "The samples of the rational environment model are not accurate to "
+        "\"AdaptiveTol\" {:.3e} in {:d} regions of the band, where its sampling took "
+        "them again and again without its error falling: {} GHz (the least error of "
+        "their samples). The results there are as accurate as those samples: "
+        "condensing the environment exactly "
+        "(config[\"Solver\"][\"Substructuring\"][\"CompressionTol\"] 0) makes them "
+        "more so!\n",
+        tol, num_limited / 3, LimitedRegions(model.limited, unit_GHz));
   }
   utils::PrettyPrint(model.omega, unit_GHz, " Sampled frequencies (GHz):");
   utils::PrettyPrint(errors, 1.0, " Sample errors:");

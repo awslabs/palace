@@ -42,6 +42,7 @@ PALACE_ENUM_STRING_DECL(DomainOrthogonalizationWeight)
 PALACE_ENUM_STRING_DECL(Device)
 PALACE_ENUM_STRING_DECL(InactivePortMode)
 PALACE_ENUM_STRING_DECL(InteriorBoundaryOutput)
+PALACE_ENUM_STRING_DECL(EnvironmentCondensation)
 
 #undef PALACE_ENUM_STRING_DECL
 

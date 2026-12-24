@@ -69,10 +69,8 @@ int BlockCyclicGrid::LocalCount(int n, int b, int p, int np)
   return (blocks / np) * b + ((p < extra) ? b : (p == extra) ? n % b : 0);
 }
 
-BlockCyclicGrid::BlockCyclicGrid(MPI_Comm comm, int n, int nproc, int mb)
-  : comm(comm), n(n), mb(mb)
+std::array<int, 2> BlockCyclicGrid::Shape(int nranks, int n, int nproc)
 {
-  const int nranks = Mpi::Size(comm), rank = Mpi::Rank(comm);
 #if defined(PALACE_WITH_SCALAPACK)
   if (nproc <= 0)
   {
@@ -81,10 +79,21 @@ BlockCyclicGrid::BlockCyclicGrid(MPI_Comm comm, int n, int nproc, int mb)
   }
   nproc = std::clamp(nproc, 1, nranks);
 #else
+  MFEM_CONTRACT_VAR(nranks);
+  MFEM_CONTRACT_VAR(n);
   nproc = 1;
 #endif
-  nprow = static_cast<int>(std::sqrt(static_cast<double>(nproc)));
-  npcol = nproc / nprow;
+  const int rows = static_cast<int>(std::sqrt(static_cast<double>(nproc)));
+  return {rows, nproc / rows};
+}
+
+BlockCyclicGrid::BlockCyclicGrid(MPI_Comm comm, int n, int nproc, int mb)
+  : comm(comm), n(n), mb(mb)
+{
+  const int rank = Mpi::Rank(comm);
+  const auto shape = Shape(Mpi::Size(comm), n, nproc);
+  nprow = shape[0];
+  npcol = shape[1];
   if (rank < nprow * npcol)
   {
     myrow = rank / npcol;
@@ -197,6 +206,88 @@ std::vector<T> BlockCyclicGrid::GatherToRoot(const std::vector<T> &local) const
     MPI_Type_free(&column);
   }
   return full;
+}
+
+template <typename T>
+std::vector<T> BlockCyclicGrid::GatherColumnsToRoot(const std::vector<T> &local, int col0,
+                                                    int ncols) const
+{
+  MFEM_VERIFY(col0 >= 0 && ncols >= 0 && col0 + ncols <= n,
+              "Columns out of the range of a block cyclic matrix!");
+  std::vector<T> cols;
+  if (ncols == 0)
+  {
+    return cols;
+  }
+  MFEM_VERIFY(local.size() == LocalSize(), "Wrong size of a block cyclic matrix!");
+  // The local columns [first, last) of process column pc among those gathered: the global
+  // column of a local one grows with it. Each part is sent as columns of its leading
+  // dimension, so that the counts are columns.
+  auto range = [&](int pc)
+  {
+    const int nq = LocalCount(n, mb, pc, npcol);
+    int first = 0;
+    while (first < nq && GlobalIndex(first, mb, pc, npcol) < col0)
+    {
+      first++;
+    }
+    int last = first;
+    while (last < nq && GlobalIndex(last, mb, pc, npcol) < col0 + ncols)
+    {
+      last++;
+    }
+    return std::array<int, 2>{first, last};
+  };
+  const auto type = mpi::DataType<T>();
+  if (Mpi::Root(comm))
+  {
+    cols.assign(static_cast<std::size_t>(n) * ncols, T(0.0));
+    std::vector<T> block;
+    for (int q = 0; q < nprow * npcol; q++)
+    {
+      const int pr = q / npcol, pc = q % npcol, mq = LocalCount(n, mb, pr, nprow),
+                lld = std::max(1, mq);
+      const auto [first, last] = range(pc);
+      if (last == first)
+      {
+        continue;
+      }
+      const T *part = local.data() + static_cast<std::size_t>(lld) * first;
+      if (q > 0)
+      {
+        block.resize(static_cast<std::size_t>(lld) * (last - first));
+        MPI_Datatype column;
+        MPI_Type_contiguous(lld, type, &column);
+        MPI_Type_commit(&column);
+        MPI_Recv(block.data(), last - first, column, q, 0, comm, MPI_STATUS_IGNORE);
+        MPI_Type_free(&column);
+        part = block.data();
+      }
+      for (int jl = first; jl < last; jl++)
+      {
+        const auto j = static_cast<std::size_t>(GlobalIndex(jl, mb, pc, npcol) - col0);
+        for (int il = 0; il < mq; il++)
+        {
+          const auto i = static_cast<std::size_t>(GlobalIndex(il, mb, pr, nprow));
+          cols[i + j * n] = part[il + static_cast<std::size_t>(lld) * (jl - first)];
+        }
+      }
+    }
+  }
+  else if (InGrid())
+  {
+    const auto [first, last] = range(mycol);
+    if (last > first)
+    {
+      MPI_Datatype column;
+      MPI_Type_contiguous(LeadingDim(), type, &column);
+      MPI_Type_commit(&column);
+      MPI_Send(local.data() + static_cast<std::size_t>(LeadingDim()) * first, last - first,
+               column, 0, 0, comm);
+      MPI_Type_free(&column);
+    }
+  }
+  return cols;
 }
 
 void BlockCyclicGrid::AddFromRows(const std::vector<double> &rows, int row0, int nrows,
@@ -365,32 +456,11 @@ void BlockCyclicFactorization<T>::Solve(std::vector<T> &b, int nb) const
     return;
   }
   MPI_Comm comm = grid.GetComm();
-  const bool root = Mpi::Root(comm);
 #if defined(PALACE_WITH_SCALAPACK)
   // The right-hand sides go to the first column of the grid, which holds the rows of B
   // (one block column), and the solutions back to rank 0.
-  const auto type = mpi::DataType<T>();
-  const std::size_t size = static_cast<std::size_t>(n) * nb;
-  std::vector<T> all(size);
-  if (root)
-  {
-    std::copy(b.begin(), b.begin() + static_cast<std::ptrdiff_t>(size), all.begin());
-  }
-  MPI_Bcast(all.data(), static_cast<int>(size), type, 0, comm);
-  const bool first_col = grid.InGrid() && grid.MyCol() == 0;
-  const int mloc = grid.LocalRows(), lld = grid.LeadingDim();
-  std::vector<T> B(first_col ? static_cast<std::size_t>(lld) * nb : 1);
-  if (first_col)
-  {
-    for (int k = 0; k < nb; k++)
-    {
-      for (int il = 0; il < mloc; il++)
-      {
-        B[il + static_cast<std::size_t>(lld) * k] =
-            all[grid.GlobalRow(il) + static_cast<std::size_t>(n) * k];
-      }
-    }
-  }
+  const int lld = grid.LeadingDim();
+  std::vector<T> B = grid.ScatterToFirstColumn(b, nb);
   int info = 0;
   if (grid.InGrid())
   {
@@ -413,26 +483,9 @@ void BlockCyclicFactorization<T>::Solve(std::vector<T> &b, int nb) const
   }
   info = Failure(info, comm);
   MFEM_VERIFY(info == 0, "Dense solve failed (info = " << info << ")!");
-  std::fill(all.begin(), all.end(), T(0.0));
-  if (first_col)
-  {
-    for (int k = 0; k < nb; k++)
-    {
-      for (int il = 0; il < mloc; il++)
-      {
-        all[grid.GlobalRow(il) + static_cast<std::size_t>(n) * k] =
-            B[il + static_cast<std::size_t>(lld) * k];
-      }
-    }
-  }
-  MPI_Reduce(root ? MPI_IN_PLACE : all.data(), all.data(), static_cast<int>(size), type,
-             MPI_SUM, 0, comm);
-  if (root)
-  {
-    std::copy(all.begin(), all.end(), b.begin());
-  }
+  grid.GatherFromFirstColumn(B, nb, b);
 #else
-  if (root)
+  if (Mpi::Root(comm))
   {
     int info = 0;
     if constexpr (real)
@@ -547,6 +600,58 @@ double LeastEigenvalue(const BlockCyclicGrid &grid, std::vector<double> &A)
   return (n > 0) ? w[0] : 0.0;
 }
 
+template <typename T>
+std::vector<T> BlockCyclicGrid::ScatterToFirstColumn(const std::vector<T> &b, int nb) const
+{
+  const std::size_t size = static_cast<std::size_t>(n) * nb;
+  std::vector<T> all(size);
+  if (Mpi::Root(comm))
+  {
+    std::copy(b.begin(), b.begin() + static_cast<std::ptrdiff_t>(size), all.begin());
+  }
+  MPI_Bcast(all.data(), static_cast<int>(size), mpi::DataType<T>(), 0, comm);
+  const bool first_col = InGrid() && mycol == 0;
+  const std::size_t lld = LeadingDim();
+  std::vector<T> B(first_col ? lld * nb : 1);
+  if (first_col)
+  {
+    for (int k = 0; k < nb; k++)
+    {
+      for (int il = 0; il < mloc; il++)
+      {
+        B[il + lld * k] = all[GlobalRow(il) + static_cast<std::size_t>(n) * k];
+      }
+    }
+  }
+  return B;
+}
+
+template <typename T>
+void BlockCyclicGrid::GatherFromFirstColumn(const std::vector<T> &B, int nb,
+                                            std::vector<T> &b) const
+{
+  const std::size_t size = static_cast<std::size_t>(n) * nb;
+  std::vector<T> all(size, T(0.0));
+  if (InGrid() && mycol == 0)
+  {
+    const std::size_t lld = LeadingDim();
+    for (int k = 0; k < nb; k++)
+    {
+      for (int il = 0; il < mloc; il++)
+      {
+        all[GlobalRow(il) + static_cast<std::size_t>(n) * k] = B[il + lld * k];
+      }
+    }
+  }
+  const bool root = Mpi::Root(comm);
+  MPI_Reduce(root ? MPI_IN_PLACE : all.data(), all.data(), static_cast<int>(size),
+             mpi::DataType<T>(), MPI_SUM, 0, comm);
+  if (root)
+  {
+    std::copy(all.begin(), all.end(), b.begin());
+  }
+}
+
 template std::vector<double> BlockCyclicGrid::ScatterFromRoot(const std::vector<double> &,
                                                               bool) const;
 template std::vector<std::complex<double>>
@@ -555,6 +660,21 @@ template std::vector<double>
 BlockCyclicGrid::GatherToRoot(const std::vector<double> &) const;
 template std::vector<std::complex<double>>
 BlockCyclicGrid::GatherToRoot(const std::vector<std::complex<double>> &) const;
+template std::vector<double>
+BlockCyclicGrid::GatherColumnsToRoot(const std::vector<double> &, int, int) const;
+template std::vector<std::complex<double>>
+BlockCyclicGrid::GatherColumnsToRoot(const std::vector<std::complex<double>> &, int,
+                                     int) const;
+template std::vector<double>
+BlockCyclicGrid::ScatterToFirstColumn(const std::vector<double> &, int) const;
+template std::vector<std::complex<double>>
+BlockCyclicGrid::ScatterToFirstColumn(const std::vector<std::complex<double>> &, int) const;
+template void BlockCyclicGrid::GatherFromFirstColumn(const std::vector<double> &, int,
+                                                     std::vector<double> &) const;
+template void
+BlockCyclicGrid::GatherFromFirstColumn(const std::vector<std::complex<double>> &, int,
+                                       std::vector<std::complex<double>> &) const;
+
 template class BlockCyclicFactorization<double>;
 template class BlockCyclicFactorization<std::complex<double>>;
 

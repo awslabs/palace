@@ -11,6 +11,7 @@
 #include "linalg/mumpsschur.hpp"
 #include "linalg/rap.hpp"
 #include "linalg/schurfactory.hpp"
+#include "linalg/subsetschur.hpp"
 #include "models/environmentoperator.hpp"
 #include "models/spaceoperator.hpp"
 #include "utils/communication.hpp"
@@ -19,81 +20,189 @@
 namespace palace
 {
 
-template <typename T>
-RegionSolver<T>::RegionSolver(const BlockCyclicGrid &grid, LinearSolver type,
-                              SymbolicFactorization ordering, HYPRE_BigInt n_glob,
-                              int n_loc, typename SchurFactorization<T>::Coo &&A,
-                              const std::vector<HYPRE_BigInt> &gamma, std::vector<int> rows,
-                              const std::function<void(std::vector<T> &)> &add_interface,
-                              bool refactor)
-  : grid(grid)
+namespace
+{
+
+// The rows of a region's system for each process of its factorization, but on at least
+// kRegionProcesses processes (one node's online): a small region's factorization slows down
+// on more processes.
+constexpr long long kRegionRows = 100000;
+constexpr int kRegionProcesses = 192;
+
+// The wall time, once the processes of comm have reached it.
+double Wall(MPI_Comm comm)
+{
+  MPI_Barrier(comm);
+  return MPI_Wtime();
+}
+
+}  // namespace
+
+template <typename T, typename TD>
+RegionSolver<T, TD>::RegionSolver(
+    const BlockCyclicGrid &grid, LinearSolver type, SymbolicFactorization ordering,
+    HYPRE_BigInt n_glob, int n_loc, typename SchurFactorization<T>::Coo &&A,
+    const std::vector<HYPRE_BigInt> &gamma, std::vector<int> rows,
+    const std::function<void(std::vector<TD> &)> &add_interface, bool refactor)
+  : grid(grid), symmetric_schur(type == LinearSolver::MUMPS)
 {
   MFEM_VERIFY(static_cast<int>(gamma.size()) == grid.Size(),
               "The interface of a region solver is not that of its grid!");
   const bool has_gamma = (grid.Size() > 0);
-  factorization = MakeSchurFactorization<T>(
-      type, ordering, grid.GetComm(), n_glob, n_loc, std::move(A), gamma, std::move(rows),
-      std::is_same_v<T, double>, refactor, has_gamma ? &grid : nullptr);
+  MPI_Comm comm = grid.GetComm();
+  const int np = Mpi::Size(comm);
+  processes = static_cast<int>(std::clamp<long long>(
+      (static_cast<long long>(n_glob) + kRegionRows - 1) / kRegionRows,
+      std::min(np, kRegionProcesses), np));
+  // A real system with a real interface term is positive definite (static), and with a
+  // complex one indefinite (driven).
+  const double t0 = Wall(comm);
+  if (processes < np)
+  {
+    auto subset = std::make_unique<SubsetSchurFactorization<T>>(
+        type, ordering, comm, processes, n_glob, n_loc, std::move(A), gamma,
+        std::move(rows), std::is_same_v<TD, double>, has_gamma ? &grid : nullptr);
+    processes = subset->Processes();
+    factorization = std::move(subset);
+  }
+  else
+  {
+    factorization = MakeSchurFactorization<T>(
+        type, ordering, comm, n_glob, n_loc, std::move(A), gamma, std::move(rows),
+        std::is_same_v<TD, double>, refactor, has_gamma ? &grid : nullptr);
+  }
+  const double t1 = Wall(comm);
   if (has_gamma)
   {
     FactorInterface(add_interface);
   }
+  system_seconds = t1 - t0;
+  interface_seconds = Wall(comm) - t1;
 }
 
-template <typename T>
-void RegionSolver<T>::Refactor(const std::function<void(std::vector<T> &)> &add_interface)
+template <typename T, typename TD>
+void RegionSolver<T, TD>::Refactor(
+    const std::function<void(std::vector<TD> &)> &add_interface)
 {
+  MPI_Comm comm = grid.GetComm();
+  const double t0 = Wall(comm);
   factorization->Refactor();
+  const double t1 = Wall(comm);
   if (grid.Size() > 0)
   {
     FactorInterface(add_interface);
   }
+  system_seconds = t1 - t0;
+  interface_seconds = Wall(comm) - t1;
 }
 
-template <typename T>
-void RegionSolver<T>::FactorInterface(
-    const std::function<void(std::vector<T> &)> &add_interface)
+template <typename T, typename TD>
+void RegionSolver<T, TD>::FactorInterface(
+    const std::function<void(std::vector<TD> &)> &add_interface)
 {
-  std::vector<T> *C = &dense;
-#if defined(MFEM_USE_MUMPS)
-  if (auto *mumps = dynamic_cast<MumpsSchurSolverT<T> *>(factorization.get()))
+  std::vector<TD> *C = &dense;
+  if constexpr (std::is_same_v<T, TD>)
   {
-    C = &mumps->SchurBlocks();
+#if defined(MFEM_USE_MUMPS)
+    if (auto *mumps = dynamic_cast<MumpsSchurSolverT<T> *>(factorization.get()))
+    {
+      C = &mumps->SchurBlocks();
+    }
+    else
+#endif
+    {
+      dense = factorization->ReleaseSchurBlocks(grid);
+    }
   }
   else
-#endif
   {
-    dense = factorization->ReleaseSchurBlocks(grid);
+    // A real S_R, in the arithmetic of S_E.
+    const auto S = factorization->ReleaseSchurBlocks(grid);
+    dense.assign(S.begin(), S.end());
   }
   add_interface(*C);
+  if (!std::is_same_v<TD, double> && symmetric_schur)
+  {
+    if (!ldlt)
+    {
+      ldlt = std::make_unique<DenseLdltFactorization<TD>>(grid);
+    }
+    ldlt->Factor(*C);
+    return;
+  }
   if (!factors)
   {
-    factors = std::make_unique<BlockCyclicFactorization<T>>(grid);
+    factors = std::make_unique<BlockCyclicFactorization<TD>>(grid);
   }
   factors->Factor(*C);
 }
 
-template <typename T>
-void RegionSolver<T>::Mult(const std::vector<const VecType *> &X,
-                           const std::vector<VecType *> &Y) const
+template <typename T, typename TD>
+void RegionSolver<T, TD>::Mult(const std::vector<const VecType *> &X,
+                               const std::vector<VecType *> &Y) const
 {
   if (X.empty())
   {
     return;
   }
-  if (!factors)
+  if constexpr (std::is_same_v<T, TD>)
   {
-    factorization->SolveInternal(X, Y);
-    return;
+    if (!InterfaceFactored())
+    {
+      factorization->SolveInternal(X, Y);
+      return;
+    }
+    std::vector<T> u;
+    factorization->Reduce(X, u);
+    SolveInterface(u, static_cast<int>(X.size()));
+    factorization->Expand(u, Y);
   }
-  std::vector<T> u;
-  factorization->Reduce(X, u);
-  factors->Solve(u, static_cast<int>(X.size()));
-  factorization->Expand(u, Y);
+  else
+  {
+    // The vectors' real and imaginary parts apart on the real system, and the complex
+    // condensations on rank 0 (|Γ| x nb, column-major), solved, then apart again.
+    const int nb = static_cast<int>(X.size());
+    std::vector<const mfem::Vector *> Xr;
+    std::vector<mfem::Vector *> Yr;
+    for (int k = 0; k < nb; k++)
+    {
+      Xr.push_back(&X[k]->Real());
+      Xr.push_back(&X[k]->Imag());
+      Yr.push_back(&Y[k]->Real());
+      Yr.push_back(&Y[k]->Imag());
+    }
+    if (!InterfaceFactored())
+    {
+      factorization->SolveInternal(Xr, Yr);
+      return;
+    }
+    std::vector<T> ur;
+    factorization->Reduce(Xr, ur);
+    const std::size_t n = static_cast<std::size_t>(grid.Size());
+    std::vector<TD> u(ur.size() / 2);
+    for (std::size_t k = 0; k < u.size() / std::max<std::size_t>(n, 1); k++)
+    {
+      for (std::size_t i = 0; i < n; i++)
+      {
+        u[k * n + i] = TD(ur[2 * k * n + i], ur[(2 * k + 1) * n + i]);
+      }
+    }
+    SolveInterface(u, nb);
+    for (std::size_t k = 0; k < u.size() / std::max<std::size_t>(n, 1); k++)
+    {
+      for (std::size_t i = 0; i < n; i++)
+      {
+        ur[2 * k * n + i] = u[k * n + i].real();
+        ur[(2 * k + 1) * n + i] = u[k * n + i].imag();
+      }
+    }
+    factorization->Expand(ur, Yr);
+  }
 }
 
 template class RegionSolver<double>;
 template class RegionSolver<std::complex<double>>;
+template class RegionSolver<double, std::complex<double>>;
 
 DrivenRegionSolver::DrivenRegionSolver(const IoData &iodata, SpaceOperator &space_op,
                                        EnvironmentOperator &env)
@@ -119,6 +228,45 @@ void DrivenRegionSolver::SetOperator(const ComplexOperator &op)
   // S_E(ω) on the grid, at the frequency of the matrix.
   auto add = [this, omega = P->Frequency()](std::vector<std::complex<double>> &C)
   { env.AddSchurBlocks(omega, C); };
+  // The time of a factorization's stages.
+  auto report = [this](const auto &solver)
+  {
+    Mpi::Print(
+        space_op.GetComm(),
+        " Region factorization in {:.1f} s: the system {:.1f} s, S_R + S_E {:.1f} s\n",
+        solver.SystemSeconds() + solver.InterfaceSeconds(), solver.SystemSeconds(),
+        solver.InterfaceSeconds());
+  };
+  if (region_real)
+  {
+    // The new values in the same pattern, while the imaginary part stays zero; once it is
+    // not (as of a wave port above its cutoff), the system is factored anew in complex
+    // arithmetic, below.
+    auto &val = region_real->Values();
+    std::fill(val.begin(), val.end(), 0.0);
+    if (Ar)
+    {
+      side->AddPart(*Ar, 1.0, val);
+    }
+    double imag = 0.0;
+    if (Ai)
+    {
+      std::vector<double> vi(val.size(), 0.0);
+      side->AddPart(*Ai, 1.0, vi);
+      for (double v : vi)
+      {
+        imag = std::max(imag, std::abs(v));
+      }
+    }
+    Mpi::GlobalMax(1, &imag, space_op.GetComm());
+    if (imag == 0.0)
+    {
+      region_real->Refactor(add);
+      report(*region_real);
+      return;
+    }
+    region_real.reset();
+  }
   if (region)
   {
     // The new values in the same pattern.
@@ -133,6 +281,7 @@ void DrivenRegionSolver::SetOperator(const ComplexOperator &op)
       side->AddPart(*Ai, std::complex<double>(0.0, 1.0), val);
     }
     region->Refactor(add);
+    report(*region);
     return;
   }
 
@@ -150,22 +299,64 @@ void DrivenRegionSolver::SetOperator(const ComplexOperator &op)
   }
   side =
       std::make_unique<SideSystem>(std::vector<const mfem::HypreParMatrix *>{Ar, Ai}, keep);
-  auto val = side->Values(std::vector<std::complex<double>>{
-      std::complex<double>(1.0, 0.0), std::complex<double>(0.0, 1.0)});
+  // A system with no imaginary part (a lossless region with reactive ports) is factored in
+  // real arithmetic, a quarter of the flops and half the memory, and S_R + S_E in complex.
+  double imag = 0.0;
+  for (double v : side->parts[1])
+  {
+    imag = std::max(imag, std::abs(v));
+  }
+  Mpi::GlobalMax(1, &imag, comm);
   const int n_loc = static_cast<int>(side->rows.size());
-  region = std::make_unique<RegionSolver<std::complex<double>>>(
-      env.Grid(), type, ordering, side->n_glob, n_loc,
-      SchurFactorization<std::complex<double>>::Coo{std::move(side->irn),
-                                                    std::move(side->jcn), std::move(val)},
-      side->Indices(env.Interface().tdofs), side->rows, add, true);
-  Mpi::Print(comm, " Region solver: {}, dense LU on a {:d} x {:d} process grid\n",
-             SchurFactorizationName(type), env.Grid().NumProcessRows(),
+  const auto gamma = side->Indices(env.Interface().tdofs);
+  if (imag == 0.0)
+  {
+    auto val = side->Values(std::vector<double>{1.0, 0.0});
+    region_real = std::make_unique<RegionSolver<double, std::complex<double>>>(
+        env.Grid(), type, ordering, side->n_glob, n_loc,
+        SchurFactorization<double>::Coo{std::move(side->irn), std::move(side->jcn),
+                                        std::move(val)},
+        gamma, side->rows, add, true);
+  }
+  else
+  {
+    auto val = side->Values(std::vector<std::complex<double>>{
+        std::complex<double>(1.0, 0.0), std::complex<double>(0.0, 1.0)});
+    region = std::make_unique<RegionSolver<std::complex<double>>>(
+        env.Grid(), type, ordering, side->n_glob, n_loc,
+        SchurFactorization<std::complex<double>>::Coo{std::move(side->irn),
+                                                      std::move(side->jcn), std::move(val)},
+        gamma, side->rows, add, true);
+  }
+  const int processes = region_real ? region_real->Processes() : region->Processes();
+  Mpi::Print(comm,
+             " Region solver: {} on {:d} of {:d} processes, in {} arithmetic, dense {} on "
+             "a {:d} x "
+             "{:d} process grid\n",
+             SchurFactorizationName(type), processes, Mpi::Size(comm),
+             region_real ? "real" : "complex",
+             (type == LinearSolver::MUMPS) ? "LDL^T" : "LU", env.Grid().NumProcessRows(),
              env.Grid().NumProcessCols());
+  if (region_real)
+  {
+    report(*region_real);
+  }
+  else
+  {
+    report(*region);
+  }
 }
 
 void DrivenRegionSolver::Mult(const ComplexVector &x, ComplexVector &y) const
 {
-  region->Mult({&x}, {&y});
+  if (region_real)
+  {
+    region_real->Mult({&x}, {&y});
+  }
+  else
+  {
+    region->Mult({&x}, {&y});
+  }
   // The eliminated DOFs have identity rows.
   const double *xr = x.Real().HostRead(), *xi = x.Imag().HostRead();
   double *yr = y.Real().HostReadWrite(), *yi = y.Imag().HostReadWrite();

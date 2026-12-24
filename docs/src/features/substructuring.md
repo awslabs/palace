@@ -207,7 +207,12 @@ counterpart of `"ParMETIS"` or `"PTScotch"`), and take no other option of it: th
 compression of STRUMPACK and the 3D algorithm of SuperLU_DIST are not used (*Palace* warns). When
 running MUMPS with MPI, setting `OPENBLAS_NUM_THREADS=1` (or the equivalent for the BLAS in use)
 avoids oversubscribing cores. Driven runs follow the same `"ColumnOrdering"`, with the sparse direct
-solvers of [Driven problems](#Driven-problems).
+solvers of [Driven problems](#Driven-problems), except that with `"ParMETIS"` or `"PTScotch"` MUMPS
+is given the environment ordered by *Palace*, in parallel (also when *Palace* is built without
+them): by nested dissection of the partition of the environment over the processes, groups of
+processes (of at most `"LeafSize"` unknowns, 5 million by default) ordering jointly with METIS the
+unknowns they alone hold, so that MUMPS's host does not order the whole environment (its analysis is
+sequential, with a Schur complement).
 
 ## Magnetostatics
 
@@ -253,13 +258,26 @@ environment operator depends on the frequency, and substructuring condenses it e
 frequency of a sweep (`"Solver"/"Driven"/"Samples"`): one partial factorization of the environment
 gives ``\bm{S}_E(\omega)``, the condensation of the environment's sources onto the interface, and
 the condensed voltages of the environment's lumped ports and wave port overlaps (see the
-[reference](../reference.md#Driven-substructuring)). MUMPS factors the environment at full rank:
-block low-rank compression at round-off would save little of its factors, and would take memory on
-every process in proportion to the whole environment. The region is then solved against them,
-factored once per frequency for all excitations. Lumped ports, impedance, absorbing and conductivity
-boundaries, and lossy materials may lie in the region, in the environment, or on both sides, and
-wave ports inside either side, away from the interface (the modal terms of the environment's border
-its factorization).
+[reference](../reference.md#Driven-substructuring)): the sources and the port functionals border the
+factored system, so that its Schur complement holds them all, and an adaptive sweep, which needs no
+more of it, lets MUMPS discard its factors as it factors (about half of its memory). MUMPS factors
+the environment at full rank: block low-rank compression at round-off would save little of its
+factors, and would take memory on every process in proportion to the whole environment. With
+`"Condensation": "Hierarchical"`, a sweep condenses the environment over the tree of that nested
+dissection instead (see [Solvers](#Solvers)): MUMPS condenses each leaf of the tree onto its
+boundary, and the separators above the leaves are eliminated densely, level by level on all the
+processes, so that no process analyzes the whole environment or holds arrays of its size. An
+adaptive sweep discards the factors; an exact sweep keeps them, at about twice the memory, to expand
+the environment's field. With `"CompressionTol"` (0 by default, exact), the leaves are factored by
+MUMPS's block low-rank factorization within a hundredth of it, and the separators eliminated in
+block low-rank form within it, in less time and memory; an exact sweep, which keeps the factors,
+eliminates the separators densely. The S-parameters' error grows about in proportion to the
+tolerance, by a factor that depends on the problem (from about 20 to 2,500 on five chips at third
+order: 2e-8 to 2.5e-6 at 1e-9), so that one frequency is best checked against an exact condensation.
+The region is then solved against the condensed environment, factored once per frequency for all
+excitations. Lumped ports, impedance, absorbing and conductivity boundaries, and lossy materials may
+lie in the region, in the environment, or on both sides, and wave ports inside either side, away
+from the interface (the modal terms of the environment's border its factorization).
 
 An offline sweep saves these per frequency (unless `"SaveModel": false`). An online sweep at saved
 frequencies (any subset of them, matched by value) then solves only the region, which may be
@@ -303,20 +321,33 @@ offline sweep continues the model it was saving, so it runs in the same configur
 processes.
 
 An [adaptive sweep](../guide/problem.md#Driven-problems-in-the-frequency-domain) (nonzero
-`"AdaptiveTol"`) instead condenses the environment at frequencies chosen greedily, as the
-adaptive fast frequency sweep chooses its samples, for a rational model of the condensed data: a
-barycentric interpolant with one denominator for all of it. Sampling stops when the model
-predicts `"AdaptiveConvergenceMemory"` consecutive new samples to `"AdaptiveTol"` (relative to
-the condensed data), or at `"AdaptiveMaxSamples"` samples. The model's passivity is then checked
-between the samples (the imaginary part of the condensed environment operator, the power the
-environment absorbs, is positive semidefinite), and a violation beyond `"AdaptiveTol"` adds a
-sample there. The adaptive fast frequency sweep then reduces the region against the model, as it
-reduces a whole device, by Galerkin projection onto its fields at greedily chosen frequencies,
-which gives every frequency of the sweep with the outputs of an online sweep. Saved, such a model
-serves online sweeps at any frequency between its lowest and highest samples, reduced the same
-way with a nonzero `"AdaptiveTol"`, or solved frequency by frequency. An online sweep warns when the
-sampling of the model did not converge (it stopped at `"AdaptiveMaxSamples"` samples, or the
-offline run stopped before it ended), and when the model is not passive between its samples.
+`"AdaptiveTol"`) instead condenses the environment at frequencies chosen greedily, as the adaptive
+fast frequency sweep chooses its samples, for a rational model of the condensed data: a barycentric
+interpolant with one denominator for all of it. Sampling stops when the model predicts
+`"AdaptiveConvergenceMemory"` consecutive new samples to `"AdaptiveTol"` (relative to the condensed
+data), at the `"AdaptiveMaxSamples"` of `"Substructuring"` (100 by default), or before another
+sample would take the memory of a node past 90% of what it has. The environment is sampled once for
+all excitations, and can need more samples than the driven `"AdaptiveMaxSamples"` gives each
+excitation's sweep of the region: as many as its resonances in the band, with the interface held,
+take, each a condensation of the environment. A model whose sampling stops short of `"AdaptiveTol"`
+gives results which are unreliable between its samples, with a warning: raise its
+`"AdaptiveMaxSamples"`, run on more nodes, or narrow the band. Near a resonance of the environment
+with the interface held, the condensation's errors (the compression's most) grow, so that its
+samples there can miss `"AdaptiveTol"` however many are taken: three samples within a thousandth of
+the band of the latest, all above it, mark such a region, which the sampling then leaves. The
+regions are reported, offline and online, as where the results are only as accurate as their
+samples; condensing the environment exactly (`"CompressionTol"` 0) makes them more so. The model's
+passivity is then checked between the samples (the imaginary part of the condensed environment
+operator, the power the environment absorbs, is positive semidefinite), and a violation beyond
+`"AdaptiveTol"` adds a sample there. The adaptive fast frequency sweep then reduces the region
+against the model, as it reduces a whole device, by Galerkin projection onto its fields at greedily
+chosen frequencies, which gives every frequency of the sweep with the outputs of an online sweep.
+Saved, such a model serves online sweeps at any frequency between its lowest and highest samples,
+reduced the same way with a nonzero `"AdaptiveTol"`, or solved frequency by frequency. An online
+sweep warns when the sampling of the model did not converge (it stopped at its
+`"AdaptiveMaxSamples"`, for the memory of the nodes, or because the offline run stopped before it
+ended), where its samples are not accurate to its tolerance, and when the model is not passive
+between its samples.
 
 A saved model, and an adaptive sweep, need the lumped ports and the other sources (surface
 currents, current dipoles) away from the interface: the excitation of a source on it, and the

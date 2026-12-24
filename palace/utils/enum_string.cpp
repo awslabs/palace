@@ -165,6 +165,9 @@ PALACE_ENUM_STRING_DEFINE(InactivePortMode, {{InactivePortMode::OPEN, "Open"},
 PALACE_ENUM_STRING_DEFINE(InteriorBoundaryOutput,
                           {{InteriorBoundaryOutput::AVERAGE, "Average"},
                            {InteriorBoundaryOutput::TWO_SIDED, "TwoSided"}})
+PALACE_ENUM_STRING_DEFINE(EnvironmentCondensation,
+                          {{EnvironmentCondensation::MONOLITHIC, "Monolithic"},
+                           {EnvironmentCondensation::HIERARCHICAL, "Hierarchical"}})
 
 #undef PALACE_ENUM_STRING_DEFINE
 

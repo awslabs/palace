@@ -135,10 +135,11 @@ void ToRoot(MPI_Comm comm, const std::vector<T> &x, const std::vector<long long>
             std::size_t chunk, const std::function<void(const T *, std::size_t)> &write);
 
 // The share of this process (TriangleShare) of the lower triangle of a symmetric matrix on
-// a grid, from the local parts of the processes in it (the entries above the diagonal
-// ignored). Collective.
+// a grid, or of its leading n x n block (n >= 0), from the local parts of the processes in
+// it (the entries above the diagonal ignored). Collective.
 template <typename T>
-std::vector<T> ShareFromGrid(const BlockCyclicGrid &grid, const std::vector<T> &local);
+std::vector<T> ShareFromGrid(const BlockCyclicGrid &grid, const std::vector<T> &local,
+                             long long n = -1);
 
 }  // namespace palace
 

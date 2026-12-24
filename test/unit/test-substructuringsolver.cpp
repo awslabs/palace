@@ -47,8 +47,10 @@
 #include "linalg/blockcyclic.hpp"
 #include "linalg/directschur.hpp"
 #include "linalg/errorestimator.hpp"
+#include "linalg/hierarchicalschur.hpp"
 #include "linalg/lowertriangle.hpp"
 #include "linalg/mumpsschur.hpp"
+#include "linalg/nesteddissection.hpp"
 #include "linalg/rap.hpp"
 #include "linalg/schurfactory.hpp"
 #include "linalg/vector.hpp"
@@ -197,7 +199,8 @@ struct RegionDesign
 {
   double patch_y = 1.0;
   std::array<double, 3> block = {0.0, 0.0, 0.0};
-  bool sheet = false;  // interior boundary (attribute 4) on the plane y = 0.5, all x
+  bool sheet = false;        // interior boundary (attribute 4) on the plane y = 0.5, all x
+  bool gamma_sheet = false;  // interior boundary (attribute 5) on Γ, the plane x = 0.5
 };
 
 // A hex cube whose region (x<0.5, attr 1) and environment (x>0.5, attr 2) have independent
@@ -219,7 +222,9 @@ mfem::Mesh MakeGradedSplitSerial(int a, int b, int n, const RegionDesign &design
   const int nx = static_cast<int>(xs.size());
   auto vid = [&](int i, int j, int k) { return (i * (n + 1) + j) * (n + 1) + k; };
   mfem::Mesh serial(3, nx * (n + 1) * (n + 1), (nx - 1) * n * n,
-                    2 * n * n + 4 * (nx - 1) * n + (design.sheet ? (nx - 1) * n : 0), 3);
+                    2 * n * n + 4 * (nx - 1) * n + (design.sheet ? (nx - 1) * n : 0) +
+                        (design.gamma_sheet ? n * n : 0),
+                    3);
   for (int i = 0; i < nx; i++)
   {
     for (int j = 0; j <= n; j++)
@@ -292,6 +297,17 @@ mfem::Mesh MakeGradedSplitSerial(int a, int b, int n, const RegionDesign &design
         const int j = n / 2;
         int q[4] = {vid(i, j, k), vid(i + 1, j, k), vid(i + 1, j, k + 1), vid(i, j, k + 1)};
         serial.AddBdrQuad(q, 4);
+      }
+    }
+  }
+  if (design.gamma_sheet)
+  {
+    for (int j = 0; j < n; j++)
+    {
+      for (int k = 0; k < n; k++)
+      {
+        int q[4] = {vid(a, j, k), vid(a, j + 1, k), vid(a, j + 1, k + 1), vid(a, j, k + 1)};
+        serial.AddBdrQuad(q, 5);
       }
     }
   }
@@ -2719,6 +2735,49 @@ TEST_CASE("SubstructuringSolver sparse direct solver choice",
   }
 }
 
+// An offline driven substructuring condenses the environment by MUMPS or STRUMPACK.
+#if defined(MFEM_USE_MUMPS) || defined(MFEM_USE_STRUMPACK)
+TEST_CASE("Substructuring keeps the request of a parallel ordering",
+          "[substructure][Serial]")
+{
+  // A parallel "ColumnOrdering" orders the environment of a driven run by nested dissection
+  // of its partition (see NestedDissection), which takes METIS alone: the request is kept
+  // where Palace, built without ParMETIS, replaces "ParMETIS" with METIS.
+  for (const std::string ordering : {"ParMETIS", "PTScotch", "METIS", ""})
+  {
+    CAPTURE(ordering);
+    json config = {
+        {"Problem", {{"Type", "Driven"}, {"Output", "test_output"}}},
+        {"Model", {{"Mesh", "test.msh"}}},
+        {"Domains", {{"Materials", {{{"Attributes", {1, 2}}}}}}},
+        {"Boundaries",
+         {{"LumpedPort",
+           {{{"Index", 1},
+             {"R", 50.0},
+             {"Attributes", {2}},
+             {"Direction", "+Y"},
+             {"Excitation", true}}}}}},
+        {"Solver",
+         {{"Driven", {{"MinFreq", 1.0}, {"MaxFreq", 2.0}, {"FreqStep", 1.0}}},
+          {"Substructuring",
+           {{"Region", {{"Attributes", {1}}}}, {"Environment", {{"Attributes", {2}}}}}}}}};
+    if (!ordering.empty())
+    {
+      config["Solver"]["Linear"]["ColumnOrdering"] = ordering;
+    }
+    IoData iodata(config, false);
+    CHECK(iodata.solver.substructuring->parallel_ordering ==
+          (ordering == "ParMETIS" || ordering == "PTScotch"));
+#if !defined(PALACE_WITH_PARMETIS)
+    if (ordering == "ParMETIS")
+    {
+      CHECK(iodata.solver.linear.sym_factorization == SymbolicFactorization::METIS);
+    }
+#endif
+  }
+}
+#endif
+
 TEST_CASE_METHOD(palace::test::SharedTempDir, "SubstructuringSolver London sheet energies",
                  "[substructure][Serial][Parallel][Long]")
 {
@@ -3663,6 +3722,77 @@ TEST_CASE("Barycentric interpolation of a rational vector function",
   CHECK(a[2] == 1.0);
 }
 
+TEST_CASE("Regions where a rational model's samples are not accurate to its tolerance",
+          "[substructure][Serial]")
+{
+  // On [1, 2], near is a thousandth: three samples within it of each other with errors
+  // above the tolerance limit their region, which accurate or spread samples do not; a
+  // region met again is one with the new one, which takes twice its margin.
+  SampleAccuracy acc(1.0e-6, 1.0, 2.0);
+  for (double omega : {1.2, 1.21, 1.22})
+  {
+    acc.Add(omega, 1.0e-3);
+  }
+  for (int k = 0; k < 3; k++)
+  {
+    acc.Add(1.7 + 1.0e-4 * k, 1.0e-7);
+  }
+  acc.Add(1.5, 1.0e-3);
+  acc.Add(1.5004, 2.0e-3);
+  CHECK_FALSE(acc.Limits());
+  acc.Add(1.5008, 5.0e-4);
+  REQUIRE(acc.Limits());
+  auto lim = acc.Limited();
+  REQUIRE(lim.size() == 3);
+  CHECK(lim[0] == Catch::Approx(1.499));
+  CHECK(lim[1] == Catch::Approx(1.5018));
+  CHECK(lim[2] == 5.0e-4);
+  CHECK(acc.Excludes(1.5004));
+  CHECK(acc.Excludes(1.5017));
+  CHECK_FALSE(acc.Excludes(1.503));
+  CHECK_FALSE(acc.Excludes(1.21));
+  CHECK_FALSE(acc.Excludes(1.7001));
+  CHECK(LimitedRegions(lim, 1.0) == "1.499-1.5018 (5.0e-04)");
+  for (double omega : {1.5025, 1.5027, 1.5029})
+  {
+    acc.Add(omega, 3.0e-3);
+  }
+  lim = acc.Limited();
+  REQUIRE(lim.size() == 3);
+  CHECK(lim[0] == Catch::Approx(1.499));
+  CHECK(lim[1] == Catch::Approx(1.5049));
+  CHECK(lim[2] == 5.0e-4);
+}
+
+TEST_CASE("The greedy sampling of a rational model leaves the excluded frequencies",
+          "[substructure][Serial]")
+{
+  // The point of least denominator outside an excluded interval: the same as without it
+  // when it excludes nothing there, never inside it, and none when it excludes all.
+  constexpr int n = 8;
+  auto x = [](double omega)
+  {
+    std::vector<std::complex<double>> y(n);
+    for (int q = 0; q < n; q++)
+    {
+      y[q] = (1.0 + q) / (omega - std::complex<double>(1.41, 1.0e-3)) + 0.1 * q * omega;
+    }
+    return y;
+  };
+  BarycentricInterpolant fit;
+  for (double omega : {1.0, 2.0, 1.6, 1.3})
+  {
+    fit.AddSample(omega, x(omega));
+  }
+  const double free = fit.FindMaxError();
+  CHECK(fit.FindMaxError([](double) { return false; }) == free);
+  const double lo = free - 0.05, hi = free + 0.05;
+  const double other =
+      fit.FindMaxError([&](double omega) { return omega >= lo && omega <= hi; });
+  CHECK((other < lo || other > hi));
+  CHECK(std::isnan(fit.FindMaxError([](double) { return true; })));
+}
+
 TEST_CASE("Passivity of a condensed environment", "[substructure][Serial][Parallel]")
 {
   // S = Re + i Im with Im = Q diag(d) Q^T (Q a rotation): the least eigenvalue of Im,
@@ -3803,6 +3933,7 @@ TEST_CASE_METHOD(palace::test::SharedTempDir,
   m.error = 0.5;
   m.tol = 1.0e-8;
   m.passivity = -1.0e-3;
+  m.limited = {1.2, 1.3, 4.5e-4};
   const auto path = (temp_dir / "driven-model-cut.bin").string();
   // The position of the payload of the last record with a tag in the file.
   using substructuring::ModelFile;
@@ -3818,6 +3949,7 @@ TEST_CASE_METHOD(palace::test::SharedTempDir,
   CHECK(saved.error == m.error);
   CHECK(saved.tol == m.tol);
   CHECK(saved.passivity == m.passivity);
+  CHECK(saved.limited == m.limited);
   using Catch::Matchers::ContainsSubstring;
   std::filesystem::resize_file(path, std::filesystem::file_size(path) / 2);
   CHECK_THROWS_WITH(saved.ReadHeader(path, Mpi::World()),
@@ -4463,14 +4595,28 @@ TEST_CASE_METHOD(palace::test::SharedTempDir,
   // SuperLU_DIST's on rank 0), and the default one. Also with second-order absorbing walls
   // crossing Γ instead of the PEC ones: their term keeps its sign in the region's
   // preconditioner matrix (it is flipped on the coarse level of a multigrid preconditioner,
-  // applied to a real-valued approximation).
-  const bool absorbing = GENERATE(false, true);
+  // applied to a real-valued approximation). Lossless, the region without its port (the
+  // box excited by a port in the environment instead) is real, and factored in real
+  // arithmetic, with S_R + S_E in complex.
+  const bool absorbing = GENERATE(false, true), lossless = GENERATE(false, true);
+  if (absorbing && lossless)
+  {
+    return;  // the absorbing walls cross into the region
+  }
   auto walls = [=](json &config)
   {
     if (absorbing)
     {
       config["Boundaries"].erase("PEC");
       config["Boundaries"]["Absorbing"] = {{"Attributes", {2, 3}}, {"Order", 2}};
+    }
+    if (lossless)
+    {
+      config["Boundaries"]["LumpedPort"] = {{{"Index", 2},
+                                             {"R", 50.0},
+                                             {"Attributes", {5}},
+                                             {"Direction", "+Y"},
+                                             {"Excitation", 2}}};
     }
   };
   RunDrivenBox(temp_dir, "Offline", walls);
@@ -4527,6 +4673,7 @@ TEST_CASE_METHOD(palace::test::SharedTempDir,
   {
     solver.SetOperator(dynamic_cast<const BaseMultigridOperator<ComplexOperator> &>(*P)
                            .GetFinestOperator());
+    CHECK(solver.RealArithmetic() == lossless);
     solver.Mult(x, y);
     A->Mult(y, r);
     linalg::AXPY(-1.0, x, r);
@@ -5107,6 +5254,45 @@ TEST_CASE_METHOD(
   CHECK_THROWS_WITH(RunDrivenSheetSquare(temp_dir, "Online", ports(true)),
                     Catch::Matchers::ContainsSubstring("in their indices or attributes"));
 }
+
+#if defined(MFEM_USE_MUMPS)
+TEST_CASE_METHOD(palace::test::SharedTempDir,
+                 "Driven substructuring condenses the environment hierarchically",
+                 "[substructure][Serial][Parallel]")
+{
+  // An offline adaptive sweep with "Condensation": "Hierarchical" condenses the environment
+  // over the tree of the nested dissection of its partition, whose groups of processes hold
+  // at most "LeafSize" unknowns: a leaf per process with a "LeafSize" of 1, and one leaf of
+  // all the processes by default (the environment holds about 2000 unknowns).
+  auto offline = [this](const json &options)
+  {
+    return CaptureStdout(
+        [&]()
+        {
+          RunDrivenSheetSquare(temp_dir, "Offline",
+                               [&](json &config)
+                               {
+                                 config["Solver"]["Driven"]["FreqStep"] = 250.0;
+                                 config["Solver"]["Driven"]["AdaptiveTol"] = 1.0e-6;
+                                 auto &sub = config["Solver"]["Substructuring"];
+                                 sub["SaveModel"] = false;
+                                 sub["Condensation"] = "Hierarchical";
+                                 sub.update(options);
+                               });
+        });
+  };
+  const int nranks = Mpi::Size(Mpi::World());
+  const auto per_process = offline({{"LeafSize", 1}}), whole = offline(json::object());
+  if (Mpi::Root(Mpi::World()))
+  {
+    using Catch::Matchers::ContainsSubstring;
+    CHECK_THAT(per_process,
+               ContainsSubstring(fmt::format("Hierarchical condensation: {:d} {},", nranks,
+                                             (nranks > 1) ? "leaves" : "leaf")));
+    CHECK_THAT(whole, ContainsSubstring("Hierarchical condensation: 1 leaf,"));
+  }
+}
+#endif
 
 #if defined(MFEM_USE_GSLIB)
 TEST_CASE_METHOD(palace::test::SharedTempDir,
@@ -5717,21 +5903,28 @@ TEST_CASE_METHOD(
     "Driven substructuring warns about a rational model which did not converge",
     "[substructure][Serial][Parallel][Long]")
 {
-  // An online sweep warns about a rational model whose sampling stopped before it met
-  // "AdaptiveTol": at "AdaptiveMaxSamples", or in an offline run cut short, which leaves
-  // the header of its last sample.
-  auto offline = [&](int max_samples)
+  // An offline sweep warns about a rational model whose sampling stopped before it met
+  // "AdaptiveTol", at the "AdaptiveMaxSamples" of "Substructuring", not at that of the
+  // driven solver, which bounds each excitation's sweep of the region; and so does an
+  // online sweep with the model, or with that of an offline run cut short, which leaves the
+  // header of its last sample.
+  auto offline = [&](int env_max_samples, int max_samples)
   {
-    RunDrivenSheetSquare(temp_dir, "Offline",
-                         [&](json &config)
-                         {
-                           config["Solver"]["Driven"] = {
-                               {"MinFreq", 1000.0},
-                               {"MaxFreq", 3000.0},
-                               {"FreqStep", 250.0},
-                               {"AdaptiveTol", 1.0e-8},
-                               {"AdaptiveMaxSamples", max_samples}};
-                         });
+    return CaptureStdout(
+        [&]()
+        {
+          RunDrivenSheetSquare(
+              temp_dir, "Offline",
+              [&](json &config)
+              {
+                config["Solver"]["Driven"] = {{"MinFreq", 1000.0},
+                                              {"MaxFreq", 3000.0},
+                                              {"FreqStep", 250.0},
+                                              {"AdaptiveTol", 1.0e-8},
+                                              {"AdaptiveMaxSamples", max_samples}};
+                config["Solver"]["Substructuring"]["AdaptiveMaxSamples"] = env_max_samples;
+              });
+        });
   };
   auto online = [&]()
   {
@@ -5747,9 +5940,9 @@ TEST_CASE_METHOD(
                                });
         });
   };
-  offline(3);
+  const auto capped_offline = offline(3, 20);
   const auto capped = online();
-  offline(20);
+  const auto converged_offline = offline(100, 3);
   const auto converged = online();
   const bool root = Mpi::Root(Mpi::World());
   if (root)
@@ -5774,7 +5967,9 @@ TEST_CASE_METHOD(
   if (root)
   {
     using Catch::Matchers::ContainsSubstring;
+    CHECK_THAT(capped_offline, ContainsSubstring("did not converge"));
     CHECK_THAT(capped, ContainsSubstring("did not converge"));
+    CHECK_THAT(converged_offline, !ContainsSubstring("did not converge"));
     CHECK_THAT(converged, !ContainsSubstring("did not converge"));
     CHECK_THAT(cut, ContainsSubstring("did not converge"));
   }
@@ -5941,17 +6136,78 @@ TEST_CASE("DrivenSubstructure rejects attribute sets that do not split the mesh"
       Catch::Matchers::ContainsSubstring("\"Region\" attribute 4 is not a domain"));
 }
 
+TEST_CASE("DrivenSubstructure condenses complex terms on Γ alone in complex arithmetic",
+          "[substructure][Serial][Parallel]")
+{
+  // An environment lossless but for a resistive sheet on Γ, which is of the side of its
+  // lower-numbered element (the environment, attribute 1, here): with no complex terms off
+  // Γ to eliminate them by, a real condensation would leave the sheet's terms out of S_E,
+  // whose imaginary part is theirs alone.
+  json config = {
+      {"Problem", {{"Type", "Driven"}, {"Output", "test_output"}}},
+      {"Model", {{"Mesh", "test.msh"}}},
+      {"Domains", {{"Materials", {{{"Attributes", {1, 2}}, {"Permittivity", 2.0}}}}}},
+      {"Boundaries",
+       {{"PEC", {{"Attributes", {3}}}},
+        {"LumpedPort",
+         {{{"Index", 1},
+           {"R", 50.0},
+           {"Attributes", {2}},
+           {"Direction", "+Y"},
+           {"Excitation", true}}}},
+        {"Impedance", {{{"Attributes", {5}}, {"Rs", 1.0}}}}}},
+      {"Solver",
+       {{"Order", 1},
+        {"Device", "CPU"},
+        {"Driven", {{"MinFreq", 1.0}, {"MaxFreq", 2.0}, {"FreqStep", 1.0}}}}}};
+  IoData iodata(config, false);
+  RegionDesign design;
+  design.gamma_sheet = true;
+  std::vector<std::unique_ptr<Mesh>> mesh;
+  mesh.push_back(std::make_unique<Mesh>(MakeGradedSplit(2, 3, 2, design)));
+  SpaceOperator space_op(iodata, mesh);
+  const auto &fes = space_op.GetNDSpace().Get();
+  MPI_Comm comm = fes.GetComm();
+  const int nt = fes.GetTrueVSize();
+  DrivenSubstructure ds(space_op, {2}, {1});
+  ComplexVector b(nt);
+  b.Real().Randomize(7 + Mpi::Rank(comm));
+  b.Imag() = 0.0;
+  for (int i = 0; i < nt; i++)
+  {
+    if (!ds.GetInterface().env_int[i])
+    {
+      b.Real()(i) = 0.0;
+    }
+  }
+  ds.Condense(iodata.solver.driven.sample_f[0], 1, [&b](int, ComplexVector &y) { y = b; });
+  CHECK_FALSE(ds.RealEnvironment());
+  double imag = 0.0;
+  for (const auto &v : ds.TakeSchur())
+  {
+    imag = std::max(imag, std::abs(v.imag()));
+  }
+  Mpi::GlobalMax(1, &imag, comm);
+  CHECK(imag > 0.0);
+}
+
 TEST_CASE("DrivenSubstructure condenses the environment exactly",
           "[substructure][Serial][Parallel][Long]")
 {
   // S_E(ω) from the partial factorization of the environment operator against a dense
-  // condensation of the same operator, and the condensations and interior solutions of
-  // vectors of the environment: PEC in the region, a lumped port in the environment, a
-  // second-order absorbing boundary on both sides, an impedance sheet crossing Γ, a lossy
+  // condensation of the same operator, and the condensations and pairings of vectors of the
+  // environment bordering its system: PEC in the region, a lumped port in the environment,
+  // a second-order absorbing boundary on both sides, an impedance sheet crossing Γ, a lossy
   // dielectric region and a conducting environment. A second frequency reuses the analyses.
   // Hex meshes with an impedance sheet, conforming and nonconforming (hanging nodes on Γ
   // and on the sheet from either side), and tet meshes with a non-planar interface (where
-  // second-order Nédélec face DOFs shared between ranks combine with signs).
+  // second-order Nédélec face DOFs shared between ranks combine with signs). Lossless, the
+  // environment has no port (the port moves to the region's face, in place of PEC),
+  // conductivity or absorbing boundary, and the sheet is a pure inductance: its operator is
+  // real, and so are the vectors bordering it, so that the substructures without expand
+  // condense it in real arithmetic. With its port, lossless but for the port and the
+  // sheet's resistance, the unknowns of those complex terms join the Schur variables of its
+  // real condensation, the port's excitation being imaginary on them.
   enum class MeshKind
   {
     HEX,
@@ -6007,6 +6263,31 @@ TEST_CASE("DrivenSubstructure condenses the environment exactly",
   if (tet)
   {
     config["Boundaries"].erase("Impedance");
+  }
+  enum class EnvironmentKind
+  {
+    LOSSY,
+    LOSSLESS,
+    PORT
+  };
+  const auto env_kind =
+      GENERATE(EnvironmentKind::LOSSY, EnvironmentKind::LOSSLESS, EnvironmentKind::PORT);
+  const bool lossy = (env_kind == EnvironmentKind::LOSSY),
+             lossless = (env_kind == EnvironmentKind::LOSSLESS);
+  CAPTURE(static_cast<int>(env_kind));
+  if (!lossy)
+  {
+    config["Domains"]["Materials"][1].erase("Conductivity");
+    config["Boundaries"].erase("Absorbing");
+  }
+  if (lossless)
+  {
+    config["Boundaries"].erase("PEC");
+    config["Boundaries"]["LumpedPort"][0]["Attributes"] = {1};
+    if (!tet)
+    {
+      config["Boundaries"]["Impedance"] = {{{"Attributes", {4}}, {"Ls", 2.0}}};
+    }
   }
   IoData iodata(config, false);
   RegionDesign design;
@@ -6218,15 +6499,101 @@ TEST_CASE("DrivenSubstructure condenses the environment exactly",
     return d / m;
   };
 
+  // The vectors bordering the environment's system: the port excitation (an environment
+  // source; lossless, a real random vector), a random vector on both sides (whose entries
+  // off the environment are ignored; lossless, real) and a functional of the environment
+  // interior (as of a port voltage).
+  std::vector<ComplexVector> b(3, ComplexVector(nt));
+  auto take = [&b](int k, ComplexVector &y) { y = b[k]; };
+  // A substructure that does not expand, whose factors MUMPS discards (real, lossless),
+  // and with MUMPS one ordered by the nested dissection of its partition (for a parallel
+  // ordering), and two condensed over the tree of that nested dissection, with leaves of
+  // one process: one discarding its factors, one keeping them to expand.
+  std::unique_ptr<DrivenSubstructure> ordered, hierarchical, expanding;
+  auto twin = std::make_unique<DrivenSubstructure>(space_op, std::vector<int>{1},
+                                                   std::vector<int>{2}, type,
+                                                   SymbolicFactorization::DEFAULT, false);
+  using Catch::Matchers::ContainsSubstring;
+  if (type == LinearSolver::MUMPS)
+  {
+    ordered = std::make_unique<DrivenSubstructure>(
+        space_op, std::vector<int>{1}, std::vector<int>{2}, type,
+        SymbolicFactorization::DEFAULT, true, true);
+    hierarchical = std::make_unique<DrivenSubstructure>(
+        space_op, std::vector<int>{1}, std::vector<int>{2}, type,
+        SymbolicFactorization::DEFAULT, false, false, EnvironmentCondensation::HIERARCHICAL,
+        1);
+    expanding = std::make_unique<DrivenSubstructure>(
+        space_op, std::vector<int>{1}, std::vector<int>{2}, type,
+        SymbolicFactorization::DEFAULT, true, false, EnvironmentCondensation::HIERARCHICAL,
+        1);
+  }
+  if (type == LinearSolver::STRUMPACK)
+  {
+    CHECK_THROWS_WITH(DrivenSubstructure(space_op, {1}, {2}, type,
+                                         SymbolicFactorization::DEFAULT, false, false,
+                                         EnvironmentCondensation::HIERARCHICAL),
+                      ContainsSubstring("needs MUMPS"));
+  }
+  // Another substructure's condensation at omega against that of ds: its shares of S_E,
+  // and on rank 0 the condensations and pairings of the vectors, to tol.
+  auto check_same = [&](DrivenSubstructure &other, double omega,
+                        const std::vector<std::complex<double>> &share,
+                        const std::vector<std::complex<double>> &red,
+                        const std::vector<std::complex<double>> &pairings, double tol)
+  {
+    other.Condense(omega, 3, take);
+    const auto share_o = other.TakeSchur();
+    const auto [red_o, pairings_o] = other.TakeBorder();
+    REQUIRE(share_o.size() == share.size());
+    double d[2] = {0.0, 0.0};
+    for (std::size_t q = 0; q < share.size(); q++)
+    {
+      d[0] = std::max(d[0], std::abs(share_o[q] - share[q]));
+      d[1] = std::max(d[1], std::abs(share[q]));
+    }
+    Mpi::GlobalMax(2, d, comm);
+    CAPTURE(d[0], d[1]);
+    CHECK(d[0] <= tol * d[1]);
+    if (root)
+    {
+      CHECK(rel_diff(red_o.data(), red) <= tol);
+      CHECK(rel_diff(pairings_o.data(), pairings) <= tol);
+    }
+  };
   for (const double omega : {1.3, 0.7})
   {
     CAPTURE(omega);
     const auto A = dense_operator(omega);
-    ds.Condense(omega);
+    if (lossless)
+    {
+      b[0].Real().Randomize(17 + Mpi::Rank(comm));
+      b[0].Imag() = 0.0;
+    }
+    else
+    {
+      space_op.GetExcitationVector(1, omega, b[0]);
+    }
+    b[1].Real().Randomize(3 + Mpi::Rank(comm));
+    b[1].Imag().Randomize(5 + Mpi::Rank(comm));
+    if (!lossy)
+    {
+      b[1].Imag() = 0.0;
+    }
+    b[2].Real().Randomize(13 + Mpi::Rank(comm));
+    b[2].Imag() = 0.0;
+    for (int i = 0; i < nt; i++)
+    {
+      if (!ds.GetInterface().env_int[i])
+      {
+        b[2].Real()(i) = 0.0;
+      }
+    }
+    ds.Condense(omega, 3, take);
     // The shares of the processes of the lower triangle of S_E, by columns on rank 0.
+    const auto share = ds.TakeSchur();
     std::vector<std::complex<double>> lower;
-    ToRoot<std::complex<double>>(comm, ds.TakeSchur(), TriangleShareSizes(nG, comm),
-                                 kTriangleChunk,
+    ToRoot<std::complex<double>>(comm, share, TriangleShareSizes(nG, comm), kTriangleChunk,
                                  [&lower](const std::complex<double> *x, std::size_t m)
                                  { lower.insert(lower.end(), x, x + m); });
     if (root)
@@ -6248,47 +6615,118 @@ TEST_CASE("DrivenSubstructure condenses the environment exactly",
       CHECK(d <= exact_tol * m);
     }
 
-    // The condensations of the port excitation (an environment source), of a random vector
-    // on both sides and of a functional of the environment interior (as of a port voltage),
-    // and their interior solutions (0 on Γ).
-    std::vector<ComplexVector> b(3, ComplexVector(nt)), x;
-    space_op.GetExcitationVector(1, omega, b[0]);
-    b[1].Real().Randomize(3 + Mpi::Rank(comm));
-    b[1].Imag().Randomize(5 + Mpi::Rank(comm));
-    b[2].Real().Randomize(13 + Mpi::Rank(comm));
-    b[2].Imag() = 0.0;
-    for (int i = 0; i < nt; i++)
-    {
-      if (!ds.GetInterface().env_int[i])
-      {
-        b[2].Real()(i) = 0.0;
-      }
-    }
-    const auto red = ds.CondenseEnvironment({&b[0], &b[1], &b[2]}, &x);
-    CHECK(ds.CondenseEnvironment({}).empty());  // an environment without ports
-    REQUIRE(x.size() == 3);
+    // Their condensations, and their pairings b_j^T A_EE^-1 b_k, against the dense ones.
+    const auto [red, pairings] = ds.TakeBorder();
+    std::vector<std::vector<std::complex<double>>> bk(3), xk(3);
     for (int k = 0; k < 3; k++)
     {
-      const auto bk = gather(b[k]), xk = gather(x[k]);
-      if (!root)
-      {
-        continue;
-      }
-      const auto [red_ref, x_ref] = dense_condense(A, bk);
+      bk[k] = gather(b[k]);
+    }
+    if (root)
+    {
       REQUIRE(red.size() == 3 * static_cast<std::size_t>(nG));
-      const double d_red = rel_diff(red.data() + static_cast<std::size_t>(k) * nG, red_ref),
-                   d_x = rel_diff(xk.data(), x_ref);
-      double x_gamma = 0.0;
-      for (int a = 0; a < nG; a++)
+      REQUIRE(pairings.size() == 9);
+      for (int k = 0; k < 3; k++)
       {
-        x_gamma = std::max(x_gamma, std::abs(xk[nE + a]));
+        const auto [red_ref, x_ref] = dense_condense(A, bk[k]);
+        xk[k] = x_ref;
+        const double d_red =
+            rel_diff(red.data() + static_cast<std::size_t>(k) * nG, red_ref);
+        CAPTURE(k, d_red);
+        CHECK(d_red <= exact_tol);
       }
-      CAPTURE(k, d_red, d_x, x_gamma);
-      CHECK(d_red <= exact_tol);
-      CHECK(d_x <= exact_tol);
-      CHECK(x_gamma == 0.0);
+      std::vector<std::complex<double>> p_ref(9, 0.0);
+      for (int k = 0; k < 3; k++)
+      {
+        for (int j = 0; j < 3; j++)
+        {
+          for (int i = 0; i < nE; i++)
+          {
+            p_ref[3 * k + j] += bk[j][i] * xk[k][i];
+          }
+        }
+      }
+      const double d_pair = rel_diff(pairings.data(), p_ref);
+      CAPTURE(d_pair);
+      CHECK(d_pair <= exact_tol);
+    }
+
+    // Without its factors, the twin condenses alike (not lossy, in real arithmetic, to
+    // rounding, as do those that keep their factors), and expands nothing; in another
+    // order, and over the tree of the nested dissection, the same to rounding.
+    check_same(*twin, omega, share, red, pairings, lossy ? 1.0e-14 : exact_tol);
+    CHECK(twin->RealEnvironment() == !lossy);
+    CHECK((twin->ComplexTermUnknowns() > 0) == (env_kind == EnvironmentKind::PORT));
+    CHECK(ds.RealEnvironment() == twin->RealEnvironment());
+    if (ordered)
+    {
+      check_same(*ordered, omega, share, red, pairings, exact_tol);
+      check_same(*hierarchical, omega, share, red, pairings, exact_tol);
+      check_same(*expanding, omega, share, red, pairings, exact_tol);
+      CHECK(ordered->RealEnvironment() == twin->RealEnvironment());
+      CHECK(expanding->RealEnvironment() == twin->RealEnvironment());
+      CHECK(hierarchical->RealEnvironment() == !lossy);
+      CHECK(hierarchical->ComplexTermUnknowns() == twin->ComplexTermUnknowns());
+    }
+    ComplexVector E(nt);
+    E = 0.0;
+    for (auto *other : {twin.get(), hierarchical.get()})
+    {
+      if (other)
+      {
+        CHECK_THROWS_WITH(other->ExpandEnvironment(b[0], E),
+                          ContainsSubstring("kept with expand"));
+      }
+    }
+    // The environment's field from its values on Γ and its source, by the factors kept over
+    // the tree, against MUMPS's.
+    if (expanding)
+    {
+      ComplexVector E_ref(nt), E_tree(nt);
+      E_ref.Real().Randomize(23 + Mpi::Rank(comm));
+      E_ref.Imag().Randomize(29 + Mpi::Rank(comm));
+      E_tree = E_ref;
+      ds.ExpandEnvironment(b[0], E_ref);
+      expanding->ExpandEnvironment(b[0], E_tree);
+      double d[2] = {0.0, 0.0};
+      for (int i = 0; i < nt; i++)
+      {
+        if (ds.GetInterface().env_int[i])
+        {
+          const std::complex<double> x(E_ref.Real()(i), E_ref.Imag()(i)),
+              y(E_tree.Real()(i), E_tree.Imag()(i));
+          d[0] = std::max(d[0], std::abs(y - x));
+          d[1] = std::max(d[1], std::abs(x));
+        }
+      }
+      Mpi::GlobalMax(2, d, comm);
+      CAPTURE(d[0], d[1]);
+      CHECK(d[1] > 0.0);
+      CHECK(d[0] <= exact_tol * d[1]);
     }
   }
+
+  // A real environment's vectors are to stay real off its Schur variables.
+  if (!lossy)
+  {
+    b[1].Imag().Randomize(7 + Mpi::Rank(comm));
+    CHECK_THROWS_WITH(twin->Condense(1.0, 3, take),
+                      ContainsSubstring("off its Schur variables at another frequency"));
+    b[1].Imag() = 0.0;
+  }
+
+  // The vectors keep their number, and their supports of the first frequency.
+  CHECK_THROWS_WITH(ds.Condense(1.0, 2, take),
+                    Catch::Matchers::ContainsSubstring("changed between frequencies"));
+  for (int i = 0; i < nt; i++)
+  {
+    if (ds.GetInterface().gamma[i])
+    {
+      b[2].Real()(i) = 1.0;
+    }
+  }
+  CHECK_THROWS_WITH(ds.Condense(1.0, 3, take),
+                    Catch::Matchers::ContainsSubstring("outside its support"));
 }
 #endif
 
@@ -7406,7 +7844,257 @@ TEST_CASE_METHOD(palace::test::SharedTempDir,
   CHECK(d.Norml2() <= 1.0e-9 * u_ref.Norml2());
 }
 
+TEST_CASE("NestedDissection orders a system by the partition of its unknowns",
+          "[substructure][Serial][Parallel]")
+{
+  // The nested dissection of a second-order Nédélec system over the processes, with a
+  // face's DOFs last (as Schur variables) and an extra unknown on the last process coupled
+  // to the first DOF of each process: a permutation, with the extra unknown after the
+  // tree's rows and the last rows at the end, that separates the tree (every coupling is
+  // between a node and itself or an ancestor) and puts each node after the nodes below it;
+  // with leaves of one process, of groups of them (at most a third of the rows), and one
+  // leaf. With each mesh entity's unknowns grouped, a group's rows are consecutive in their
+  // leaf's order.
+  const int leaf_part = GENERATE(0, 3, 1);  // leaves of no rows, a third of them, all
+  const bool grouped = GENERATE(false, true);
+  CAPTURE(leaf_part, grouped);
+  auto pmesh = MakeSplitCube(4);
+  mfem::ND_FECollection fec(2, 3);
+  mfem::ParFiniteElementSpace fes(pmesh.get(), &fec);
+  mfem::ParBilinearForm a(&fes);
+  a.AddDomainIntegrator(new mfem::CurlCurlIntegrator);
+  a.AddDomainIntegrator(new mfem::VectorFEMassIntegrator);
+  a.Assemble();
+  a.Finalize();
+  std::unique_ptr<mfem::HypreParMatrix> A(a.ParallelAssemble());
+  MPI_Comm comm = fes.GetComm();
+  const int nt = fes.GetTrueVSize(), nranks = Mpi::Size(comm);
+  const bool root = Mpi::Root(comm);
+  mfem::Array<int> bdr(pmesh->bdr_attributes.Max()), face;
+  bdr = 0;
+  bdr[0] = 1;
+  fes.GetEssentialTrueDofs(bdr, face);
+  std::vector<int> cnt(nranks), disp(nranks, 0);
+  auto gather = [&](const std::vector<int> &x, bool all)
+  {
+    int m = static_cast<int>(x.size());
+    MPI_Allgather(&m, 1, MPI_INT, cnt.data(), 1, MPI_INT, comm);
+    std::partial_sum(cnt.begin(), cnt.end() - 1, disp.begin() + 1);
+    std::vector<int> y(disp.back() + cnt.back());
+    if (all)
+    {
+      MPI_Allgatherv(x.data(), m, MPI_INT, y.data(), cnt.data(), disp.data(), MPI_INT,
+                     comm);
+    }
+    else
+    {
+      MPI_Gatherv(x.data(), m, MPI_INT, y.data(), cnt.data(), disp.data(), MPI_INT, 0,
+                  comm);
+    }
+    return y;
+  };
+  std::vector<int> mine;
+  for (int i = 0; i < face.Size(); i++)
+  {
+    mine.push_back(static_cast<int>(fes.GetMyTDofOffset() + face[i]));
+  }
+  const auto face_dofs = gather(mine, true);
+  const std::vector<HYPRE_BigInt> last(face_dofs.begin(), face_dofs.end());
+  REQUIRE(!last.empty());
+  std::vector<int> irn, jcn, row_ptr, rows(nt);
+  std::vector<std::vector<double>> vals;
+  LowerTrianglePattern({A.get()}, irn, jcn, vals, row_ptr);
+  std::iota(rows.begin(), rows.end(), 0);
+  const int extra = static_cast<int>(A->GetGlobalNumRows()) + 1;  // (1-based)
+  if (nt > 0)
+  {
+    irn.push_back(extra);
+    jcn.push_back(static_cast<int>(fes.GetMyTDofOffset()) + 1);
+  }
+  if (Mpi::Rank(comm) == nranks - 1)
+  {
+    rows.push_back(-1);
+    irn.push_back(extra);
+    jcn.push_back(extra);
+  }
+  const long long leaf_rows = leaf_part ? extra / leaf_part : 0;
+  std::vector<long long> groups;
+  if (grouped)
+  {
+    const auto entity = TrueDofEntities(fes);
+    for (std::size_t i = 0; i < rows.size(); i++)
+    {
+      groups.push_back((rows[i] >= 0) ? entity[rows[i]] : -1 - static_cast<long long>(i));
+    }
+  }
+  const auto nd = NestedDissection(comm, static_cast<int>(rows.size()), irn, jcn, rows,
+                                   *fes.Dof_TrueDof_Matrix(), last, leaf_rows, groups);
+  if (grouped)
+  {
+    // The groups' positions in their leaf, on the processes of their rows.
+    std::map<long long, std::vector<int>> at;
+    for (std::size_t i = 0; i < rows.size(); i++)
+    {
+      if (nd.leaf_pos[i] >= 0)
+      {
+        at[groups[i]].push_back(nd.leaf_pos[i]);
+      }
+    }
+    double count[2] = {0.0, 0.0};  // groups apart, groups of several rows
+    for (auto &[key, pos] : at)
+    {
+      std::ranges::sort(pos);
+      count[0] += (pos.back() - pos.front() + 1 != static_cast<int>(pos.size()));
+      count[1] += (pos.size() > 1);
+    }
+    Mpi::GlobalSum(2, count, comm);
+    CHECK(count[0] == 0.0);
+    CHECK(count[1] > 0.0);
+  }
+  const bool one_leaf = (nranks == 1 || leaf_part == 1), single = (leaf_part == 0);
+  const auto nodes = gather(nd.node, false), ei = gather(irn, false),
+             ej = gather(jcn, false), leaf_pos = gather(nd.leaf_pos, false);
+  CHECK(nd.parent.size() == nd.size.size());
+  if (one_leaf || single)
+  {
+    CHECK(one_leaf == (nd.parent.size() == 1));
+  }
+  if (root)
+  {
+    const auto n = static_cast<std::size_t>(extra);
+    REQUIRE(nd.perm.size() == n);
+    std::vector<int> seen(n, 0);
+    for (int p : nd.perm)
+    {
+      REQUIRE((p >= 1 && p <= static_cast<int>(n)));
+      seen[p - 1]++;
+    }
+    CHECK(std::ranges::count(seen, 1) == static_cast<long>(n));
+    for (std::size_t k = 0; k < last.size(); k++)
+    {
+      CHECK(nd.perm[last[k]] == static_cast<int>(n - last.size() + k) + 1);
+    }
+    CHECK(nd.perm[n - 1] == static_cast<int>(n - last.size()));
+    // Whether node a is node b or an ancestor of it.
+    auto above = [&nd](int a, int b)
+    {
+      while (b >= 0 && b != a)
+      {
+        b = nd.parent[b];
+      }
+      return b == a;
+    };
+    int apart = 0, misplaced = 0, separated = 0;
+    for (std::size_t q = 0; q < ei.size(); q++)
+    {
+      const int i = ei[q] - 1, j = ej[q] - 1;
+      const int a = nodes[i], b = nodes[j];
+      if (i == j || a < 0 || b < 0)
+      {
+        continue;
+      }
+      apart += !above(a, b) && !above(b, a);
+      misplaced += (a != b && above(a, b) && nd.perm[i] < nd.perm[j]) ||
+                   (a != b && above(b, a) && nd.perm[j] < nd.perm[i]);
+      separated += (a != b);
+    }
+    CAPTURE(apart, misplaced, separated);
+    CHECK(apart == 0);
+    CHECK(misplaced == 0);
+    if (one_leaf || single)
+    {
+      CHECK(one_leaf == (separated == 0));
+    }
+
+    // The positions of each leaf's rows in its order are a permutation of them, and the
+    // other rows have none.
+    std::vector<char> leafy(nd.parent.size(), 1);
+    for (std::size_t v = 1; v < nd.parent.size(); v++)
+    {
+      leafy[nd.parent[v]] = 0;
+    }
+    std::vector<std::vector<int>> in_leaf(nd.parent.size());
+    int off_leaf = 0, wrong = 0;
+    for (std::size_t i = 0; i < nodes.size(); i++)
+    {
+      if (nodes[i] >= 0 && leafy[nodes[i]])
+      {
+        in_leaf[nodes[i]].push_back(leaf_pos[i]);
+      }
+      else
+      {
+        off_leaf += (leaf_pos[i] != -1);
+      }
+    }
+    for (auto &pos : in_leaf)
+    {
+      std::sort(pos.begin(), pos.end());
+      for (std::size_t k = 0; k < pos.size(); k++)
+      {
+        wrong += (pos[k] != static_cast<int>(k));
+      }
+    }
+    CAPTURE(off_leaf, wrong);
+    CHECK(off_leaf == 0);
+    CHECK(wrong == 0);
+  }
+}
+
 #if defined(MFEM_USE_MUMPS)
+
+TEST_CASE("NestedDissection orders a system with a process of none of its rows",
+          "[substructure][Parallel]")
+{
+  // A second-order Nédélec system on the true DOFs of all the processes but the first (as
+  // an environment that a process of the region holds none of), its rows grouped by their
+  // mesh entities, in leaves of several processes: its order is a permutation, the rows of
+  // each leaf have positions in it, and the first process takes part though it holds none.
+  MPI_Comm comm = Mpi::World();
+  if (Mpi::Size(comm) < 2)
+  {
+    return;
+  }
+  auto pmesh = MakeSplitCube(4);
+  mfem::ND_FECollection fec(2, 3);
+  mfem::ParFiniteElementSpace fes(pmesh.get(), &fec);
+  mfem::ParBilinearForm a(&fes);
+  a.AddDomainIntegrator(new mfem::CurlCurlIntegrator);
+  a.AddDomainIntegrator(new mfem::VectorFEMassIntegrator);
+  a.Assemble();
+  a.Finalize();
+  std::unique_ptr<mfem::HypreParMatrix> A(a.ParallelAssemble());
+  const int nt = fes.GetTrueVSize();
+  std::vector<char> keep(nt, Mpi::Rank(comm) > 0);
+  SideSystem sys({A.get()}, keep);
+  const int n_loc = static_cast<int>(sys.rows.size());
+  REQUIRE((n_loc == 0) == Mpi::Root(comm));
+  const auto entity = TrueDofEntities(fes);
+  std::vector<long long> groups(n_loc);
+  for (int r = 0; r < n_loc; r++)
+  {
+    groups[r] = entity[sys.rows[r]];
+  }
+  const auto nd = NestedDissection(comm, n_loc, sys.irn, sys.jcn, sys.rows,
+                                   *fes.Dof_TrueDof_Matrix(), {}, sys.n_glob / 3, groups);
+  int in_leaf = 0;
+  for (int r = 0; r < n_loc; r++)
+  {
+    in_leaf += (nd.leaf_pos[r] >= 0);
+  }
+  Mpi::GlobalSum(1, &in_leaf, comm);
+  CHECK(in_leaf > 0);
+  if (Mpi::Root(comm))
+  {
+    REQUIRE(static_cast<HYPRE_BigInt>(nd.perm.size()) == sys.n_glob);
+    std::vector<int> seen(nd.perm.size(), 0);
+    for (int p : nd.perm)
+    {
+      REQUIRE((p >= 1 && p <= static_cast<int>(nd.perm.size())));
+      seen[p - 1]++;
+    }
+    CHECK(std::ranges::count(seen, 1) == static_cast<long>(seen.size()));
+  }
+}
 
 TEST_CASE("MumpsSchurSolver refactors with new values", "[substructure][Serial][Parallel]")
 {
@@ -7568,6 +8256,1224 @@ TEST_CASE("MumpsSchurSolver keeps its tolerance relative when refactored",
       CHECK(d <= 1.0e-8 * m);
     }
   }
+}
+
+TEST_CASE("MumpsSchurSolver discards its factors for its Schur complement alone",
+          "[substructure][Serial][Parallel]")
+{
+  // With discard, MUMPS discards the factors during the factorization (ICNTL(31) = 1): the
+  // Schur complement is that of the factors kept, at the first values and refactored with
+  // new ones, in the block low-rank (BLR) factorization of the condensations; the solves
+  // are refused.
+  auto pmesh = MakeSplitCube(4);
+  mfem::H1_FECollection fec(2, 3);
+  mfem::ParFiniteElementSpace fes(pmesh.get(), &fec);
+  mfem::ParBilinearForm a(&fes);
+  a.AddDomainIntegrator(new mfem::DiffusionIntegrator);
+  a.AddDomainIntegrator(new mfem::MassIntegrator);
+  a.Assemble();
+  a.Finalize();
+  std::unique_ptr<mfem::HypreParMatrix> A(a.ParallelAssemble());
+  MPI_Comm comm = fes.GetComm();
+  const int nt = fes.GetTrueVSize(), nranks = Mpi::Size(comm);
+  mfem::Array<int> bdr(pmesh->bdr_attributes.Max()), face;
+  bdr = 0;
+  bdr[0] = 1;
+  fes.GetEssentialTrueDofs(bdr, face);
+  std::vector<HYPRE_BigInt> mine(face.Size()), schur_vars;
+  for (int i = 0; i < face.Size(); i++)
+  {
+    mine[i] = fes.GetMyTDofOffset() + face[i];
+  }
+  {
+    int n = face.Size();
+    std::vector<int> cnt(nranks), disp(nranks, 0);
+    MPI_Allgather(&n, 1, MPI_INT, cnt.data(), 1, MPI_INT, comm);
+    for (int r = 1; r < nranks; r++)
+    {
+      disp[r] = disp[r - 1] + cnt[r - 1];
+    }
+    schur_vars.resize(disp.back() + cnt.back());
+    MPI_Allgatherv(mine.data(), n, HYPRE_MPI_BIG_INT, schur_vars.data(), cnt.data(),
+                   disp.data(), HYPRE_MPI_BIG_INT, comm);
+  }
+  REQUIRE(!schur_vars.empty());
+  auto schur = [&](bool discard)
+  {
+    ComplexMumpsSchurSolver::Coo coo;
+    std::vector<std::vector<double>> vals;
+    std::vector<int> row_ptr;
+    LowerTrianglePattern({A.get()}, coo.irn, coo.jcn, vals, row_ptr);
+    for (double v : vals[0])
+    {
+      coo.val.push_back(std::complex<double>(1.0, 0.1) * v);
+    }
+    ComplexMumpsSchurSolver solver(comm, A->GetGlobalNumRows(), nt, std::move(coo),
+                                   schur_vars, kBlrTol, true, false, {},
+                                   SymbolicFactorization::DEFAULT, 64, 0, 0, discard);
+    std::array<std::vector<std::complex<double>>, 2> S;
+    S[0] = solver.ReleaseSchur();
+    for (auto &v : solver.Values())
+    {
+      v *= std::complex<double>(2.0, -0.5);
+    }
+    solver.Refactor();
+    S[1] = solver.ReleaseSchur();
+    if (discard)
+    {
+      ComplexVector x(nt), y(nt);
+      x = 1.0;
+      std::vector<std::complex<double>> red;
+      CHECK_THROWS_WITH(solver.SolveInternal({&x}, {&y}),
+                        Catch::Matchers::ContainsSubstring("factors are discarded"));
+      CHECK_THROWS_WITH(solver.Reduce({&x}, red),
+                        Catch::Matchers::ContainsSubstring("factors are discarded"));
+    }
+    return S;
+  };
+  const auto kept = schur(false), discarded = schur(true);
+  if (Mpi::Root(comm))
+  {
+    for (int k = 0; k < 2; k++)
+    {
+      REQUIRE(discarded[k].size() == kept[k].size());
+      double d = 0.0, m = 0.0;
+      for (std::size_t q = 0; q < kept[k].size(); q++)
+      {
+        d = std::max(d, std::abs(discarded[k][q] - kept[k][q]));
+        m = std::max(m, std::abs(kept[k][q]));
+      }
+      CAPTURE(k, d, m);
+      CHECK(d <= 1.0e-14 * m);
+    }
+  }
+}
+
+namespace
+{
+
+// The Schur complement onto the trailing nb rows of a dense symmetric matrix of a separator
+// of two panels (the last of part of a block) and a boundary, on a grid of all the
+// processes, against Eigen's on one process. Indefinite, with pairs of small diagonal
+// entries coupled strongly, which take 2 x 2 pivots.
+template <typename T>
+void CheckEliminateLeading()
+{
+  MPI_Comm comm = Mpi::World();
+  constexpr int nv = 1100, nb = 1000, n = nv + nb;
+  auto entry = [](int i, int j)
+  {
+    const int a = std::max(i, j), b = std::min(i, j);
+    if (a == b)
+    {
+      return (a % 7 == 2 || a % 7 == 3) ? T(1.0e-3)
+                                        : T(((a % 2) ? -2.0 : 2.0) * std::sqrt(double(n)));
+    }
+    if (a == b + 1 && b % 7 == 2)
+    {
+      return T(50.0);
+    }
+    const double x = std::sin(0.37 * a + 1.71 * b + 0.13 * a * b / n);
+    if constexpr (std::is_same_v<T, double>)
+    {
+      return T(x);
+    }
+    else
+    {
+      return T(x, 0.5 * std::cos(0.91 * a - 0.27 * b));
+    }
+  };
+  BlockCyclicGrid grid(comm, n), target(comm, nb);
+  std::vector<T> F(grid.LocalSize());
+  if (grid.InGrid())
+  {
+    for (int c = 0; c < grid.LocalCols(); c++)
+    {
+      for (int l = 0; l < grid.LocalRows(); l++)
+      {
+        F[static_cast<std::size_t>(c) * grid.LeadingDim() + l] =
+            entry(grid.GlobalRow(l), grid.GlobalCol(c));
+      }
+    }
+  }
+  const auto S = target.GatherToRoot(EliminateLeading(grid, std::move(F), nv, target));
+  if (Mpi::Root(comm))
+  {
+    using Matrix = Eigen::Matrix<T, Eigen::Dynamic, Eigen::Dynamic>;
+    Matrix A(n, n);
+    for (int j = 0; j < n; j++)
+    {
+      for (int i = 0; i < n; i++)
+      {
+        A(i, j) = entry(i, j);
+      }
+    }
+    const Matrix ref =
+        A.bottomRightCorner(nb, nb) -
+        A.bottomLeftCorner(nb, nv) *
+            A.topLeftCorner(nv, nv).partialPivLu().solve(A.topRightCorner(nv, nb));
+    double err = 0.0, scale = 0.0;
+    for (int j = 0; j < nb; j++)
+    {
+      for (int i = 0; i < nb; i++)
+      {
+        err = std::max(err, std::abs(S[static_cast<std::size_t>(j) * nb + i] - ref(i, j)));
+        scale = std::max(scale, std::abs(ref(i, j)));
+      }
+    }
+    CHECK(err <= 1.0e-10 * scale);
+  }
+}
+
+}  // namespace
+
+TEST_CASE("EliminateLeading condenses a front on a grid as on one process",
+          "[substructure][Parallel]")
+{
+  CheckEliminateLeading<double>();
+  CheckEliminateLeading<std::complex<double>>();
+}
+
+namespace
+{
+
+// A front of a smooth kernel over the points of a square, its rows in clusters of 8 x 8
+// points (a tile of 64 each), so that distant clusters' tiles have low rank: a diagonal of
+// +-3 (pairs coupled strongly, taking 2 x 2 pivots), 0.01 / (1 + 10 |x - y|^2) off it, and
+// its last nborder rows, which border the system, 1e6 times larger. In BLR on grids of
+// blocks of 64, against Eigen's: with tol 0 every tile dense; with 1e-10 and 1e-6, the
+// tiles compressed, S's bulk within 10 tol of its largest entry, and its bordering rows
+// within 1e5 tol of S's, as the later panels' solves amplify their errors by about the
+// conditioning of V (1e4 here).
+template <typename T>
+void CheckEliminateLeadingBlr()
+{
+  MPI_Comm comm = Mpi::World();
+  constexpr int side = 48, n = side * side, nv = 1280, nb = n - nv, nborder = 20, mb = 64;
+  // The point of a row: its cluster of 8 x 8 points, and its place in it.
+  auto point = [](int i)
+  {
+    const int c = i / 64, q = i % 64, cx = c % (side / 8), cy = c / (side / 8);
+    return std::array<double, 2>{(8 * cx + q % 8) / double(side),
+                                 (8 * cy + q / 8) / double(side)};
+  };
+  auto entry = [&](int i, int j)
+  {
+    const int a = std::max(i, j), c = std::min(i, j);
+    const double big = (a >= n - nborder) ? 1.0e6 : 1.0;
+    if (a == c)
+    {
+      return T(((a % 7 == 2 || a % 7 == 3) ? 1.0e-3 : ((a % 2) ? -3.0 : 3.0)) * big);
+    }
+    if (a == c + 1 && c % 7 == 2)
+    {
+      return T(50.0);
+    }
+    const auto x = point(a), y = point(c);
+    const double r2 = (x[0] - y[0]) * (x[0] - y[0]) + (x[1] - y[1]) * (x[1] - y[1]);
+    const double v = 0.01 * big / (1.0 + 10.0 * r2);
+    if constexpr (std::is_same_v<T, double>)
+    {
+      return T(v);
+    }
+    else
+    {
+      return T(v, 0.3 * v);
+    }
+  };
+  using Matrix = Eigen::Matrix<T, Eigen::Dynamic, Eigen::Dynamic>;
+  Matrix ref;
+  if (Mpi::Root(comm))
+  {
+    Matrix A(n, n);
+    for (int j = 0; j < n; j++)
+    {
+      for (int i = 0; i < n; i++)
+      {
+        A(i, j) = entry(i, j);
+      }
+    }
+    ref = A.bottomRightCorner(nb, nb) -
+          A.bottomLeftCorner(nb, nv) *
+              A.topLeftCorner(nv, nv).partialPivLu().solve(A.topRightCorner(nv, nb));
+  }
+  std::vector<long long> stored;
+  for (const double tol : {0.0, 1.0e-10, 1.0e-6})
+  {
+    BlockCyclicGrid grid(comm, n, 0, mb), target(comm, nb);
+    std::vector<T> F(grid.LocalSize());
+    if (grid.InGrid())
+    {
+      for (int c = 0; c < grid.LocalCols(); c++)
+      {
+        for (int l = 0; l < grid.LocalRows(); l++)
+        {
+          F[static_cast<std::size_t>(c) * grid.LeadingDim() + l] =
+              entry(grid.GlobalRow(l), grid.GlobalCol(c));
+        }
+      }
+    }
+    BlrStats st;
+    const auto S = target.GatherToRoot(
+        EliminateLeadingBlr(grid, std::move(F), nv, nborder, tol, target, &st));
+    long long counts[3] = {st.compressed, st.dense, st.dropped};
+    double entries[2] = {st.stored_entries, st.dense_entries};
+    Mpi::GlobalSum(3, counts, comm);
+    Mpi::GlobalSum(2, entries, comm);
+    stored.push_back(static_cast<long long>(entries[0]));
+    // The errors and scales of the bulk and of all of S.
+    double err[4] = {0.0, 0.0, 0.0, 0.0};
+    if (Mpi::Root(comm))
+    {
+      for (int j = 0; j < nb; j++)
+      {
+        for (int i = 0; i < nb; i++)
+        {
+          const double d = std::abs(S[static_cast<std::size_t>(j) * nb + i] - ref(i, j)),
+                       a = std::abs(ref(i, j));
+          if (i < nb - nborder && j < nb - nborder)
+          {
+            err[0] = std::max(err[0], d);
+            err[1] = std::max(err[1], a);
+          }
+          err[2] = std::max(err[2], d);
+          err[3] = std::max(err[3], a);
+        }
+      }
+    }
+    Mpi::Broadcast(4, err, 0, comm);
+    CAPTURE(tol, counts[0], counts[1], counts[2], entries[0] / entries[1], err[0] / err[1],
+            err[2] / err[3]);
+    if (tol == 0.0)
+    {
+      CHECK(counts[0] == 0);
+      CHECK(err[2] <= 1.0e-10 * err[3]);
+    }
+    else
+    {
+      CHECK(counts[0] > 0);
+      CHECK(err[0] <= 10.0 * tol * err[1]);
+      CHECK(err[2] <= 1.0e5 * tol * err[3]);
+    }
+  }
+  CHECK(stored[2] < stored[1]);
+  CHECK(stored[1] < stored[0]);
+}
+
+}  // namespace
+
+TEST_CASE("EliminateLeadingBlr condenses a front in BLR within its tolerance",
+          "[substructure][Serial][Parallel]")
+{
+  CheckEliminateLeadingBlr<double>();
+  CheckEliminateLeadingBlr<std::complex<double>>();
+}
+
+TEST_CASE("HierarchicalSchurSolver condenses as MUMPS does on the same entries",
+          "[substructure][Serial][Parallel]")
+{
+  // The nested dissection over the processes, with leaves of one process, against MUMPS's
+  // partial factorization of the same entries: K + M scaled (complex symmetric, and real
+  // positive definite), K - sigma (1 - 0.01i) M (indefinite, sigma between the cube's
+  // fourth and fifth Neumann eigenvalues), whose elimination pivots by interchanges, and K
+  // - sigma_d M (sigma_d the mean ratio of K's diagonal to M's), which takes 2 x 2 pivots,
+  // with blocks of 16; also with the fronts in BLR within 1e-12; at the first values and
+  // refactored, onto another grid, with no solves. From 3 processes the tree has nodes
+  // below the root, and on the finer cube the larger fronts are on grids of several
+  // processes, their separators over several panels.
+  const int nx = GENERATE(4, 12);
+  CAPTURE(nx);
+  auto pmesh = MakeSplitCube(nx);
+  mfem::H1_FECollection fec(2, 3);
+  mfem::ParFiniteElementSpace fes(pmesh.get(), &fec);
+  mfem::ParBilinearForm k(&fes), m(&fes);
+  k.AddDomainIntegrator(new mfem::DiffusionIntegrator);
+  m.AddDomainIntegrator(new mfem::MassIntegrator);
+  for (auto *f : {&k, &m})
+  {
+    f->Assemble();
+    f->Finalize();
+  }
+  std::unique_ptr<mfem::HypreParMatrix> A(k.ParallelAssemble()), M(m.ParallelAssemble());
+  MPI_Comm comm = fes.GetComm();
+  const int nt = fes.GetTrueVSize(), nranks = Mpi::Size(comm);
+  mfem::Array<int> bdr(pmesh->bdr_attributes.Max()), face;
+  bdr = 0;
+  bdr[0] = 1;
+  fes.GetEssentialTrueDofs(bdr, face);
+  std::vector<HYPRE_BigInt> mine(face.Size()), schur_vars;
+  for (int i = 0; i < face.Size(); i++)
+  {
+    mine[i] = fes.GetMyTDofOffset() + face[i];
+  }
+  {
+    int n = face.Size();
+    std::vector<int> cnt(nranks), disp(nranks, 0);
+    MPI_Allgather(&n, 1, MPI_INT, cnt.data(), 1, MPI_INT, comm);
+    for (int r = 1; r < nranks; r++)
+    {
+      disp[r] = disp[r - 1] + cnt[r - 1];
+    }
+    schur_vars.resize(disp.back() + cnt.back());
+    MPI_Allgatherv(mine.data(), n, HYPRE_MPI_BIG_INT, schur_vars.data(), cnt.data(),
+                   disp.data(), HYPRE_MPI_BIG_INT, comm);
+  }
+  REQUIRE(!schur_vars.empty());
+  std::vector<int> irn, jcn, row_ptr, rows(nt);
+  std::vector<std::vector<double>> vals;
+  LowerTrianglePattern({A.get(), M.get()}, irn, jcn, vals, row_ptr);
+  for (int i = 0; i < nt; i++)
+  {
+    rows[i] = i;
+  }
+  const auto tree =
+      NestedDissection(comm, nt, irn, jcn, rows, *fes.Dof_TrueDof_Matrix(), schur_vars);
+  // The entries of K + a M.
+  auto pencil = [&](auto a)
+  {
+    std::vector<decltype(a)> v(vals[0].size());
+    for (std::size_t q = 0; q < v.size(); q++)
+    {
+      v[q] = vals[0][q] + a * vals[1][q];
+    }
+    return v;
+  };
+  const int ns = static_cast<int>(schur_vars.size());
+
+  auto compare = [&](const auto &S, const auto &R, const char *what, double tol = 1.0e-10)
+  {
+    if (Mpi::Root(comm))
+    {
+      REQUIRE(S.size() == R.size());
+      double d = 0.0, m = 0.0;
+      for (std::size_t q = 0; q < R.size(); q++)
+      {
+        d = std::max(d, std::abs(S[q] - R[q]));
+        m = std::max(m, std::abs(R[q]));
+      }
+      CAPTURE(what, d, m);
+      CHECK(d <= tol * m);
+    }
+  };
+  auto run = [&](auto a, auto scale, auto refactor_scale, bool spd, int block = 64,
+                 double compression = 0.0)
+  {
+    const double tol = (compression > 0.0) ? 1.0e3 * compression : 1.0e-10;
+    using T = decltype(scale);
+    typename SchurFactorization<T>::Coo coo;
+    coo.irn = irn;
+    coo.jcn = jcn;
+    for (auto v : pencil(a))
+    {
+      coo.val.push_back(scale * v);
+    }
+    auto ref_coo = coo;
+    HierarchicalSchurSolverT<T> engine(comm, A->GetGlobalNumRows(), nt, std::move(coo),
+                                       schur_vars, tree, block, compression);
+    MumpsSchurSolverT<T> mumps(comm, A->GetGlobalNumRows(), nt, std::move(ref_coo),
+                               schur_vars, 0.0, true, spd);
+    int ancestors = engine.NumAncestors();
+    MPI_Allreduce(MPI_IN_PLACE, &ancestors, 1, MPI_INT, MPI_MAX, comm);
+    CHECK(engine.NumLeaves() == nranks);
+    CHECK((engine.SeparatorRows() > 0) == (nranks > 1));
+    CHECK((ancestors > 1) == (nranks > 2));
+    compare(engine.ReleaseSchur(), mumps.ReleaseSchur(), "first", tol);
+    for (auto *f : {static_cast<SchurFactorization<T> *>(&engine),
+                    static_cast<SchurFactorization<T> *>(&mumps)})
+    {
+      for (auto &v : f->Values())
+      {
+        v *= refactor_scale;
+      }
+      f->Refactor();
+    }
+    const auto S = engine.ReleaseSchur();
+    compare(S, mumps.ReleaseSchur(), "refactored", tol);
+    const BlockCyclicGrid grid(comm, ns, 0, 16);
+    compare(grid.GatherToRoot(engine.ReleaseSchurBlocks(grid)), S, "on a grid");
+    typename SchurFactorization<T>::VecType x(nt), y(nt);
+    x = 1.0;
+    CHECK_THROWS_WITH(engine.SolveInternal({&x}, {&y}),
+                      Catch::Matchers::ContainsSubstring("factors are discarded"));
+  };
+  run(1.0, std::complex<double>(1.0, 0.1), std::complex<double>(2.0, -0.5), false);
+  run(1.0, 1.0, 3.0, true);
+  run(std::complex<double>(-45.0, 0.45), std::complex<double>(1.0),
+      std::complex<double>(2.0, -0.5), false);
+  double ratio[2] = {0.0, 0.0};
+  for (std::size_t q = 0; q < vals[0].size(); q++)
+  {
+    if (irn[q] == jcn[q])
+    {
+      ratio[0] += vals[0][q] / vals[1][q];
+      ratio[1] += 1.0;
+    }
+  }
+  MPI_Allreduce(MPI_IN_PLACE, ratio, 2, MPI_DOUBLE, MPI_SUM, comm);
+  const double sigma_d = ratio[0] / ratio[1];
+  run(std::complex<double>(-sigma_d, 0.01 * sigma_d), std::complex<double>(1.0),
+      std::complex<double>(2.0, -0.5), false, 16);
+  // The same, its fronts in block low-rank form (tiles of 16) within 1e-12: within 1e-9.
+  run(std::complex<double>(-sigma_d, 0.01 * sigma_d), std::complex<double>(1.0),
+      std::complex<double>(2.0, -0.5), false, 16, 1.0e-12);
+}
+
+TEST_CASE("HierarchicalSchurSolver with its factors kept solves as MUMPS does",
+          "[substructure][Serial][Parallel]")
+{
+  // The setup of the test above, with the factors kept: the internal solves, the
+  // condensations, and the reductions with their expansions of a batch of vectors through
+  // the tree, against MUMPS's on the same entries; after the Schur complement is handed
+  // over, and refactored; for K + M scaled, complex symmetric and real symmetric positive
+  // definite, and K - sigma_d (1 - 0.01i) M, whose fronts take 2 x 2 pivots (blocks of 16),
+  // also with the leaves in block low-rank form within 1e-14 (the fronts are dense); with
+  // leaves of one process, and of two, rebalanced onto other processes and refactored.
+  const int nx = GENERATE(4, 12), leaf_procs = GENERATE(1, 2);
+  CAPTURE(nx, leaf_procs);
+  auto pmesh = MakeSplitCube(nx);
+  mfem::H1_FECollection fec(2, 3);
+  mfem::ParFiniteElementSpace fes(pmesh.get(), &fec);
+  mfem::ParBilinearForm k(&fes), m(&fes);
+  k.AddDomainIntegrator(new mfem::DiffusionIntegrator);
+  m.AddDomainIntegrator(new mfem::MassIntegrator);
+  for (auto *f : {&k, &m})
+  {
+    f->Assemble();
+    f->Finalize();
+  }
+  std::unique_ptr<mfem::HypreParMatrix> A(k.ParallelAssemble()), M(m.ParallelAssemble());
+  MPI_Comm comm = fes.GetComm();
+  const int nt = fes.GetTrueVSize(), nranks = Mpi::Size(comm);
+  mfem::Array<int> bdr(pmesh->bdr_attributes.Max()), face;
+  bdr = 0;
+  bdr[0] = 1;
+  fes.GetEssentialTrueDofs(bdr, face);
+  std::vector<HYPRE_BigInt> mine(face.Size()), schur_vars;
+  for (int i = 0; i < face.Size(); i++)
+  {
+    mine[i] = fes.GetMyTDofOffset() + face[i];
+  }
+  {
+    int n = face.Size();
+    std::vector<int> cnt(nranks), disp(nranks, 0);
+    MPI_Allgather(&n, 1, MPI_INT, cnt.data(), 1, MPI_INT, comm);
+    for (int r = 1; r < nranks; r++)
+    {
+      disp[r] = disp[r - 1] + cnt[r - 1];
+    }
+    schur_vars.resize(disp.back() + cnt.back());
+    MPI_Allgatherv(mine.data(), n, HYPRE_MPI_BIG_INT, schur_vars.data(), cnt.data(),
+                   disp.data(), HYPRE_MPI_BIG_INT, comm);
+  }
+  REQUIRE(!schur_vars.empty());
+  std::vector<int> irn, jcn, row_ptr, rows(nt);
+  std::vector<std::vector<double>> vals;
+  LowerTrianglePattern({A.get(), M.get()}, irn, jcn, vals, row_ptr);
+  for (int i = 0; i < nt; i++)
+  {
+    rows[i] = i;
+  }
+  const long long leaf_rows =
+      (leaf_procs == 1) ? 0 : leaf_procs * A->GetGlobalNumRows() / nranks;
+  const auto tree = NestedDissection(comm, nt, irn, jcn, rows, *fes.Dof_TrueDof_Matrix(),
+                                     schur_vars, leaf_rows);
+  auto pencil = [&](auto a)
+  {
+    std::vector<decltype(a)> v(vals[0].size());
+    for (std::size_t q = 0; q < v.size(); q++)
+    {
+      v[q] = vals[0][q] + a * vals[1][q];
+    }
+    return v;
+  };
+  const int ns = static_cast<int>(schur_vars.size());
+  constexpr int nb = 3;
+
+  // The largest difference of two batches of vectors (on every process), and of two
+  // matrices on rank 0, against the largest entry of the second.
+  auto vectors = [&](const auto &X, const auto &Y, const char *what)
+  {
+    double d = 0.0, m = 0.0;
+    for (std::size_t k = 0; k < X.size(); k++)
+    {
+      auto D = X[k];
+      D -= Y[k];
+      d = std::max(d, linalg::Norml2(comm, D));
+      m = std::max(m, linalg::Norml2(comm, Y[k]));
+    }
+    CAPTURE(what, d, m);
+    CHECK(d <= 1.0e-9 * m);
+  };
+  auto matrices = [&](const auto &S, const auto &R, const char *what)
+  {
+    if (Mpi::Root(comm))
+    {
+      REQUIRE(S.size() == R.size());
+      double d = 0.0, m = 0.0;
+      for (std::size_t q = 0; q < R.size(); q++)
+      {
+        d = std::max(d, std::abs(S[q] - R[q]));
+        m = std::max(m, std::abs(R[q]));
+      }
+      CAPTURE(what, d, m);
+      CHECK(d <= 1.0e-9 * m);
+    }
+  };
+  auto run = [&](auto a, auto scale, bool spd, int block = 64, double compression = 0.0)
+  {
+    using T = decltype(scale);
+    using VecType = typename SchurFactorization<T>::VecType;
+    typename SchurFactorization<T>::Coo coo;
+    coo.irn = irn;
+    coo.jcn = jcn;
+    for (auto v : pencil(a))
+    {
+      coo.val.push_back(scale * v);
+    }
+    auto ref_coo = coo;
+    HierarchicalSchurSolverT<T> engine(comm, A->GetGlobalNumRows(), nt, std::move(coo),
+                                       schur_vars, tree, block, compression, 0, true);
+    MumpsSchurSolverT<T> mumps(comm, A->GetGlobalNumRows(), nt, std::move(ref_coo),
+                               schur_vars, 0.0, true, spd);
+    std::vector<VecType> x(nb, VecType(nt)), y(nb, VecType(nt)), z(nb, VecType(nt));
+    std::vector<const VecType *> X(nb);
+    std::vector<VecType *> Y(nb), Z(nb);
+    for (int k = 0; k < nb; k++)
+    {
+      linalg::SetRandom(comm, x[k], k + 1);
+      X[k] = &x[k];
+      Y[k] = &y[k];
+      Z[k] = &z[k];
+    }
+    auto check = [&](const char *when)
+    {
+      CAPTURE(when);
+      engine.SolveInternal(X, Y);
+      mumps.SolveInternal(X, Z);
+      vectors(y, z, "internal solves");
+      std::vector<T> g, h;
+      engine.Condense(X, g);
+      mumps.Condense(X, h);
+      matrices(g, h, "condensations");
+      engine.Reduce(X, g);
+      mumps.Reduce(X, h);
+      matrices(g, h, "reductions");
+      std::vector<T> u;
+      if (Mpi::Root(comm))
+      {
+        u.resize(static_cast<std::size_t>(ns) * nb);
+        for (std::size_t q = 0; q < u.size(); q++)
+        {
+          u[q] = T(std::sin(0.37 * q + 0.1));
+        }
+      }
+      engine.Expand(u, Y);
+      mumps.Expand(u, Z);
+      vectors(y, z, "expansions");
+    };
+    check("first");
+    matrices(engine.ReleaseSchur(), mumps.ReleaseSchur(), "Schur complements");
+    check("after the Schur complement");
+    for (auto *f : {static_cast<SchurFactorization<T> *>(&engine),
+                    static_cast<SchurFactorization<T> *>(&mumps)})
+    {
+      for (auto &v : f->Values())
+      {
+        v *= T(2.0);
+      }
+      f->Refactor();
+    }
+    check("refactored");
+    const int nl = engine.NumLeaves();
+    if (nl > 1 && nl < nranks)
+    {
+      std::vector<int> processes(nl, 1);
+      processes.back() = nranks - (nl - 1);
+      engine.RebalanceLeaves(processes);
+      for (auto *f : {static_cast<SchurFactorization<T> *>(&engine),
+                      static_cast<SchurFactorization<T> *>(&mumps)})
+      {
+        for (auto &v : f->Values())
+        {
+          v *= T(0.5);
+        }
+        f->Refactor();
+      }
+      CHECK(engine.LeafProcesses() == ((Mpi::Rank(comm) < nl - 1) ? 1 : nranks - (nl - 1)));
+      check("rebalanced");
+    }
+  };
+  run(1.0, std::complex<double>(1.0, 0.1), false);
+  run(1.0, 1.0, true);
+  double ratio[2] = {0.0, 0.0};
+  for (std::size_t q = 0; q < vals[0].size(); q++)
+  {
+    if (irn[q] == jcn[q])
+    {
+      ratio[0] += vals[0][q] / vals[1][q];
+      ratio[1] += 1.0;
+    }
+  }
+  MPI_Allreduce(MPI_IN_PLACE, ratio, 2, MPI_DOUBLE, MPI_SUM, comm);
+  const double sigma_d = ratio[0] / ratio[1];
+  run(std::complex<double>(-sigma_d, 0.01 * sigma_d), std::complex<double>(1.0), false, 16);
+  run(std::complex<double>(-sigma_d, 0.01 * sigma_d), std::complex<double>(1.0), false, 16,
+      1.0e-12);
+}
+
+TEST_CASE("HierarchicalSchurSolver near a resonance of a leaf", "[substructure][Parallel]")
+{
+  // K - sigma M on the split cube (H1, order 2), with a face as the Schur variables and
+  // leaves of one process; sigma at the smallest eigenvalue of the first leaf's interior
+  // pencil (its boundary held fixed), times 1 + delta. The environment as a whole is not
+  // resonant there, so MUMPS's Schur complement of the same entries is the reference.
+  auto pmesh = MakeSplitCube(4);
+  mfem::H1_FECollection fec(2, 3);
+  mfem::ParFiniteElementSpace fes(pmesh.get(), &fec);
+  // Coefficients varying in every direction, so that no two parts of the partition are
+  // alike: a resonance of one leaf is then not one of the environment as a whole, as for a
+  // part and its mirror image, whose antisymmetric combination vanishes between them.
+  mfem::FunctionCoefficient kappa([](const mfem::Vector &x)
+                                  { return 1.0 + 0.5 * x(0) + 0.3 * x(1) * x(1); }),
+      rho([](const mfem::Vector &x) { return 1.0 + 0.4 * x(2) + 0.2 * x(0) * x(1); });
+  mfem::ParBilinearForm k(&fes), m(&fes);
+  k.AddDomainIntegrator(new mfem::DiffusionIntegrator(kappa));
+  m.AddDomainIntegrator(new mfem::MassIntegrator(rho));
+  k.Assemble();
+  k.Finalize();
+  m.Assemble();
+  m.Finalize();
+  std::unique_ptr<mfem::HypreParMatrix> K(k.ParallelAssemble()), M(m.ParallelAssemble());
+  MPI_Comm comm = fes.GetComm();
+  const int nt = fes.GetTrueVSize(), nranks = Mpi::Size(comm), rank = Mpi::Rank(comm);
+  if (nranks < 2)
+  {
+    return;
+  }
+  mfem::Array<int> bdr(pmesh->bdr_attributes.Max()), face;
+  bdr = 0;
+  bdr[0] = 1;
+  fes.GetEssentialTrueDofs(bdr, face);
+  std::vector<HYPRE_BigInt> mine(face.Size()), schur_vars;
+  for (int i = 0; i < face.Size(); i++)
+  {
+    mine[i] = fes.GetMyTDofOffset() + face[i];
+  }
+  {
+    int n = face.Size();
+    std::vector<int> cnt(nranks), disp(nranks, 0);
+    MPI_Allgather(&n, 1, MPI_INT, cnt.data(), 1, MPI_INT, comm);
+    for (int r = 1; r < nranks; r++)
+    {
+      disp[r] = disp[r - 1] + cnt[r - 1];
+    }
+    schur_vars.resize(disp.back() + cnt.back());
+    MPI_Allgatherv(mine.data(), n, HYPRE_MPI_BIG_INT, schur_vars.data(), cnt.data(),
+                   disp.data(), HYPRE_MPI_BIG_INT, comm);
+  }
+  std::vector<int> irn, jcn, row_ptr, rows(nt);
+  std::vector<std::vector<double>> vals;
+  LowerTrianglePattern({K.get(), M.get()}, irn, jcn, vals, row_ptr);
+  std::iota(rows.begin(), rows.end(), 0);
+  const auto tree =
+      NestedDissection(comm, nt, irn, jcn, rows, *fes.Dof_TrueDof_Matrix(), schur_vars);
+
+  // The smallest eigenvalue of the first leaf's interior pencil, on its process.
+  double lambda = 0.0;
+  int ni = 0;
+  if (rank == 0)
+  {
+    const int leaf = tree.leaf[0];
+    std::vector<int> idx(nt, -1);
+    for (int i = 0; i < nt; i++)
+    {
+      idx[i] = (tree.node[i] == leaf) ? ni++ : -1;
+    }
+    Eigen::MatrixXd Kd = Eigen::MatrixXd::Zero(ni, ni), Md = Eigen::MatrixXd::Zero(ni, ni);
+    const auto r0 = static_cast<long long>(fes.GetMyTDofOffset());
+    for (std::size_t q = 0; q < irn.size(); q++)
+    {
+      const long long i = irn[q] - 1 - r0, j = jcn[q] - 1 - r0;
+      if (i < 0 || j < 0 || i >= nt || j >= nt || idx[i] < 0 || idx[j] < 0)
+      {
+        continue;
+      }
+      Kd(idx[i], idx[j]) += vals[0][q];
+      Md(idx[i], idx[j]) += vals[1][q];
+      if (i != j)
+      {
+        Kd(idx[j], idx[i]) += vals[0][q];
+        Md(idx[j], idx[i]) += vals[1][q];
+      }
+    }
+    Eigen::GeneralizedSelfAdjointEigenSolver<Eigen::MatrixXd> es(Kd, Md,
+                                                                 Eigen::EigenvaluesOnly);
+    lambda = es.eigenvalues()(0);
+  }
+  MPI_Bcast(&lambda, 1, MPI_DOUBLE, 0, comm);
+  MPI_Bcast(&ni, 1, MPI_INT, 0, comm);
+  REQUIRE(ni > 0);
+  REQUIRE(lambda > 0.0);
+  // Away from the resonance the engine condenses as MUMPS does. Near it, MUMPS's Schur
+  // complement stays bounded, and the engine's elimination of the leaf grows like 1/delta,
+  // so that its result loses accuracy in proportion: by at most about 2e-16 / delta on 2 to
+  // 5 processes (1.5e-8 at delta = 1e-8).
+  double bound = 0.0;
+  for (const double delta : {1.0e-2, 1.0e-8})
+  {
+    CAPTURE(delta);
+    const double sigma = lambda * (1.0 + delta);
+    HierarchicalSchurSolver::Coo coo;
+    coo.irn = irn;
+    coo.jcn = jcn;
+    for (std::size_t q = 0; q < irn.size(); q++)
+    {
+      coo.val.push_back(vals[0][q] - sigma * vals[1][q]);
+    }
+    auto ref_coo = coo;
+    HierarchicalSchurSolver engine(comm, K->GetGlobalNumRows(), nt, std::move(coo),
+                                   schur_vars, tree);
+    MumpsSchurSolver mumps(comm, K->GetGlobalNumRows(), nt, std::move(ref_coo), schur_vars,
+                           0.0, false, false);
+    const auto S = engine.ReleaseSchur(), R = mumps.ReleaseSchur();
+    if (Mpi::Root(comm))
+    {
+      double d = 0.0, mr = 0.0;
+      for (std::size_t q = 0; q < R.size(); q++)
+      {
+        d = std::max(d, std::abs(S[q] - R[q]));
+        mr = std::max(mr, std::abs(R[q]));
+      }
+      CAPTURE(d, mr);
+      if (delta == 1.0e-2)
+      {
+        bound = mr;
+        CHECK(d <= 1.0e-11 * mr);
+      }
+      else
+      {
+        CHECK(mr <= 10.0 * bound);
+        CHECK(d <= 1.0e-7 * mr);
+      }
+    }
+  }
+}
+
+TEST_CASE("HierarchicalSchurSolver near a resonance of a separator",
+          "[substructure][Parallel]")
+{
+  // K - sigma M on the split cube (H1, order 2), with a face as the Schur variables and
+  // leaves of one process; sigma at the smallest eigenvalue of the interior pencil of the
+  // subtree of a node below the root (its leaves and separators, its boundary held fixed),
+  // times 1 + delta. The pivot block of the node's separator, its subtree's Schur
+  // complement onto it, is then near singular, and its elimination pivots within blocks of
+  // the grid's block size (see EliminateFront); the leaves below it, and the environment as
+  // a whole, are not resonant there, so MUMPS's Schur complement of the same entries is the
+  // reference. From 3 processes, where the tree has nodes below the root.
+  auto pmesh = MakeSplitCube(8);
+  mfem::H1_FECollection fec(2, 3);
+  mfem::ParFiniteElementSpace fes(pmesh.get(), &fec);
+  // Coefficients varying in every direction (see the test near a resonance of a leaf).
+  mfem::FunctionCoefficient kappa([](const mfem::Vector &x)
+                                  { return 1.0 + 0.5 * x(0) + 0.3 * x(1) * x(1); }),
+      rho([](const mfem::Vector &x) { return 1.0 + 0.4 * x(2) + 0.2 * x(0) * x(1); });
+  mfem::ParBilinearForm k(&fes), m(&fes);
+  k.AddDomainIntegrator(new mfem::DiffusionIntegrator(kappa));
+  m.AddDomainIntegrator(new mfem::MassIntegrator(rho));
+  for (auto *f : {&k, &m})
+  {
+    f->Assemble();
+    f->Finalize();
+  }
+  std::unique_ptr<mfem::HypreParMatrix> K(k.ParallelAssemble()), M(m.ParallelAssemble());
+  MPI_Comm comm = fes.GetComm();
+  const int nt = fes.GetTrueVSize(), nranks = Mpi::Size(comm);
+  if (nranks < 3)
+  {
+    return;
+  }
+  mfem::Array<int> bdr(pmesh->bdr_attributes.Max()), face;
+  bdr = 0;
+  bdr[0] = 1;
+  fes.GetEssentialTrueDofs(bdr, face);
+  std::vector<HYPRE_BigInt> mine(face.Size()), schur_vars;
+  for (int i = 0; i < face.Size(); i++)
+  {
+    mine[i] = fes.GetMyTDofOffset() + face[i];
+  }
+  {
+    int n = face.Size();
+    std::vector<int> cnt(nranks), disp(nranks, 0);
+    MPI_Allgather(&n, 1, MPI_INT, cnt.data(), 1, MPI_INT, comm);
+    for (int r = 1; r < nranks; r++)
+    {
+      disp[r] = disp[r - 1] + cnt[r - 1];
+    }
+    schur_vars.resize(disp.back() + cnt.back());
+    MPI_Allgatherv(mine.data(), n, HYPRE_MPI_BIG_INT, schur_vars.data(), cnt.data(),
+                   disp.data(), HYPRE_MPI_BIG_INT, comm);
+  }
+  std::vector<int> irn, jcn, row_ptr, rows(nt);
+  std::vector<std::vector<double>> vals;
+  LowerTrianglePattern({K.get(), M.get()}, irn, jcn, vals, row_ptr);
+  std::iota(rows.begin(), rows.end(), 0);
+  const auto tree =
+      NestedDissection(comm, nt, irn, jcn, rows, *fes.Dof_TrueDof_Matrix(), schur_vars);
+
+  // A node below the root with a separator, and its subtree.
+  const int nn = static_cast<int>(tree.parent.size());
+  std::vector<char> internal(nn, 0);
+  for (int v = 1; v < nn; v++)
+  {
+    internal[tree.parent[v]] = 1;
+  }
+  int node = -1;
+  for (int v = 0; v < nn && node < 0; v++)
+  {
+    node = (tree.depth[v] == 1 && internal[v] && tree.size[v] > 0) ? v : node;
+  }
+  REQUIRE(node >= 0);
+  auto in_subtree = [&](int v)
+  {
+    for (; v >= 0; v = tree.parent[v])
+    {
+      if (v == node)
+      {
+        return true;
+      }
+    }
+    return false;
+  };
+
+  // The smallest eigenvalue of the subtree's interior pencil: its entries, on rank 0.
+  std::vector<char> sub(nt, 0);
+  for (int i = 0; i < nt; i++)
+  {
+    sub[i] = tree.node[i] >= 0 && in_subtree(tree.node[i]);
+  }
+  std::vector<int> grows;
+  {
+    std::vector<int> mine_rows;
+    for (int i = 0; i < nt; i++)
+    {
+      if (sub[i])
+      {
+        mine_rows.push_back(static_cast<int>(fes.GetMyTDofOffset()) + i);
+      }
+    }
+    int n = static_cast<int>(mine_rows.size());
+    std::vector<int> cnt(nranks), disp(nranks, 0);
+    MPI_Allgather(&n, 1, MPI_INT, cnt.data(), 1, MPI_INT, comm);
+    for (int r = 1; r < nranks; r++)
+    {
+      disp[r] = disp[r - 1] + cnt[r - 1];
+    }
+    grows.resize(disp.back() + cnt.back());
+    MPI_Allgatherv(mine_rows.data(), n, MPI_INT, grows.data(), cnt.data(), disp.data(),
+                   MPI_INT, comm);
+    std::sort(grows.begin(), grows.end());
+  }
+  std::vector<double> triplets;  // (i, j, K, M) of the entries among the subtree's rows
+  {
+    std::vector<double> mine_t;
+    for (std::size_t q = 0; q < irn.size(); q++)
+    {
+      const int i = irn[q] - 1, j = jcn[q] - 1;
+      if (std::binary_search(grows.begin(), grows.end(), i) &&
+          std::binary_search(grows.begin(), grows.end(), j))
+      {
+        mine_t.insert(mine_t.end(), {double(i), double(j), vals[0][q], vals[1][q]});
+      }
+    }
+    int n = static_cast<int>(mine_t.size());
+    std::vector<int> cnt(nranks), disp(nranks, 0);
+    MPI_Gather(&n, 1, MPI_INT, cnt.data(), 1, MPI_INT, 0, comm);
+    for (int r = 1; r < nranks; r++)
+    {
+      disp[r] = disp[r - 1] + cnt[r - 1];
+    }
+    triplets.resize(Mpi::Root(comm) ? disp.back() + cnt.back() : 0);
+    MPI_Gatherv(mine_t.data(), n, MPI_DOUBLE, triplets.data(), cnt.data(), disp.data(),
+                MPI_DOUBLE, 0, comm);
+  }
+  double lambda = 0.0;
+  const int ns = static_cast<int>(grows.size());
+  if (Mpi::Root(comm))
+  {
+    Eigen::MatrixXd Kd = Eigen::MatrixXd::Zero(ns, ns), Md = Eigen::MatrixXd::Zero(ns, ns);
+    auto at = [&](double g)
+    {
+      return static_cast<int>(
+          std::lower_bound(grows.begin(), grows.end(), static_cast<int>(g)) -
+          grows.begin());
+    };
+    for (std::size_t q = 0; q + 3 < triplets.size(); q += 4)
+    {
+      const int i = at(triplets[q]), j = at(triplets[q + 1]);
+      Kd(i, j) += triplets[q + 2];
+      Md(i, j) += triplets[q + 3];
+      if (i != j)
+      {
+        Kd(j, i) += triplets[q + 2];
+        Md(j, i) += triplets[q + 3];
+      }
+    }
+    Eigen::GeneralizedSelfAdjointEigenSolver<Eigen::MatrixXd> es(Kd, Md,
+                                                                 Eigen::EigenvaluesOnly);
+    lambda = es.eigenvalues()(0);
+  }
+  MPI_Bcast(&lambda, 1, MPI_DOUBLE, 0, comm);
+  REQUIRE(lambda > 0.0);
+  // Away from the resonance the engine condenses as MUMPS does. Near it, MUMPS's Schur
+  // complement stays bounded, and the engine's elimination of the separator loses accuracy
+  // in proportion to 1 / delta.
+  double bound = 0.0;
+  for (const double delta : {1.0e-2, 1.0e-8})
+  {
+    CAPTURE(delta, ns, lambda);
+    const double sigma = lambda * (1.0 + delta);
+    HierarchicalSchurSolver::Coo coo;
+    coo.irn = irn;
+    coo.jcn = jcn;
+    for (std::size_t q = 0; q < irn.size(); q++)
+    {
+      coo.val.push_back(vals[0][q] - sigma * vals[1][q]);
+    }
+    auto ref_coo = coo;
+    HierarchicalSchurSolver engine(comm, K->GetGlobalNumRows(), nt, std::move(coo),
+                                   schur_vars, tree);
+    MumpsSchurSolver mumps(comm, K->GetGlobalNumRows(), nt, std::move(ref_coo), schur_vars,
+                           0.0, false, false);
+    const auto S = engine.ReleaseSchur(), R = mumps.ReleaseSchur();
+    if (Mpi::Root(comm))
+    {
+      double d = 0.0, mr = 0.0;
+      for (std::size_t q = 0; q < R.size(); q++)
+      {
+        d = std::max(d, std::abs(S[q] - R[q]));
+        mr = std::max(mr, std::abs(R[q]));
+      }
+      CAPTURE(d, mr);
+      if (delta == 1.0e-2)
+      {
+        bound = mr;
+        CHECK(d <= 1.0e-11 * mr);
+      }
+      else
+      {
+        CHECK(mr <= 10.0 * bound);
+        CHECK(d <= 1.0e-7 * mr);
+      }
+    }
+  }
+}
+
+TEST_CASE("HierarchicalSchurSolver condenses a system bordered by an extra unknown",
+          "[substructure][Serial][Parallel]")
+{
+  // A complex second-order Nedelec system bordered by an extra unknown on the last process,
+  // coupled to the first DOF of each process, as the environment's system is by a
+  // right-hand side (a Schur variable) or a wave port's modal unknown (at the root's
+  // separator): the hierarchical engine's Schur complement against MUMPS's, at the first
+  // values and refactored twice, with leaves of one process, of about three processes'
+  // rows, or one of all of them. With two leaves or more of several processes (from 4
+  // processes), the first refactor moves them to other processes, as rebalancing does.
+  const bool extra_schur = GENERATE(true, false);
+  const int leaf_procs = GENERATE(1, 3, 0);  // 0: all the processes
+  CAPTURE(extra_schur, leaf_procs);
+  auto pmesh = MakeSplitCube(4);
+  mfem::ND_FECollection fec(2, 3);
+  mfem::ParFiniteElementSpace fes(pmesh.get(), &fec);
+  mfem::ParBilinearForm a(&fes);
+  a.AddDomainIntegrator(new mfem::CurlCurlIntegrator);
+  a.AddDomainIntegrator(new mfem::VectorFEMassIntegrator);
+  a.Assemble();
+  a.Finalize();
+  std::unique_ptr<mfem::HypreParMatrix> A(a.ParallelAssemble());
+  MPI_Comm comm = fes.GetComm();
+  const int nt = fes.GetTrueVSize(), nranks = Mpi::Size(comm);
+  const bool last_rank = Mpi::Rank(comm) == nranks - 1;
+  mfem::Array<int> bdr(pmesh->bdr_attributes.Max()), face;
+  bdr = 0;
+  bdr[0] = 1;
+  fes.GetEssentialTrueDofs(bdr, face);
+  std::vector<HYPRE_BigInt> mine(face.Size()), schur_vars;
+  for (int i = 0; i < face.Size(); i++)
+  {
+    mine[i] = fes.GetMyTDofOffset() + face[i];
+  }
+  {
+    int n = face.Size();
+    std::vector<int> cnt(nranks), disp(nranks, 0);
+    MPI_Allgather(&n, 1, MPI_INT, cnt.data(), 1, MPI_INT, comm);
+    for (int r = 1; r < nranks; r++)
+    {
+      disp[r] = disp[r - 1] + cnt[r - 1];
+    }
+    schur_vars.resize(disp.back() + cnt.back());
+    MPI_Allgatherv(mine.data(), n, HYPRE_MPI_BIG_INT, schur_vars.data(), cnt.data(),
+                   disp.data(), HYPRE_MPI_BIG_INT, comm);
+  }
+  REQUIRE(!schur_vars.empty());
+  const HYPRE_BigInt n_glob = A->GetGlobalNumRows() + 1, extra = n_glob - 1;
+  if (extra_schur)
+  {
+    schur_vars.push_back(extra);
+  }
+  std::vector<int> irn, jcn, row_ptr, rows(nt);
+  std::vector<std::vector<double>> vals;
+  LowerTrianglePattern({A.get()}, irn, jcn, vals, row_ptr);
+  std::iota(rows.begin(), rows.end(), 0);
+  using T = std::complex<double>;
+  ComplexMumpsSchurSolver::Coo coo;
+  coo.irn = irn;
+  coo.jcn = jcn;
+  for (double v : vals[0])
+  {
+    coo.val.push_back(T(1.0, 0.1) * v);
+  }
+  if (nt > 0)
+  {
+    coo.irn.push_back(static_cast<int>(extra) + 1);
+    coo.jcn.push_back(static_cast<int>(fes.GetMyTDofOffset()) + 1);
+    coo.val.push_back(T(0.5, 0.2));
+  }
+  if (last_rank)
+  {
+    rows.push_back(-1);
+    coo.irn.push_back(static_cast<int>(extra) + 1);
+    coo.jcn.push_back(static_cast<int>(extra) + 1);
+    coo.val.push_back(extra_schur ? T(0.0) : T(10.0, 1.0));
+  }
+  const int n_loc = nt + (last_rank ? 1 : 0);
+  const long long leaf_rows =
+      (leaf_procs == 1) ? 0 : ((leaf_procs > 1) ? leaf_procs * n_glob / nranks : n_glob);
+  const auto tree = NestedDissection(comm, n_loc, coo.irn, coo.jcn, rows,
+                                     *fes.Dof_TrueDof_Matrix(), schur_vars, leaf_rows);
+  auto ref_coo = coo;
+  {
+    // With the factors kept, the internal solves and condensations of vectors of the true
+    // DOFs alone, which leave the extra unknown out (its row -1), against MUMPS's.
+    auto kept_coo = coo, rows_coo = coo;
+    ComplexHierarchicalSchurSolver kept(comm, n_glob, n_loc, std::move(kept_coo),
+                                        schur_vars, tree, 64, 0.0, 0, true, rows);
+    ComplexMumpsSchurSolver ref(comm, n_glob, n_loc, std::move(rows_coo), schur_vars, 0.0,
+                                false, false, rows);
+    ComplexVector x(nt), y(nt), z(nt);
+    linalg::SetRandom(comm, x, 5);
+    kept.SolveInternal({&x}, {&y});
+    ref.SolveInternal({&x}, {&z});
+    const double m = linalg::Norml2(comm, z);
+    z -= y;
+    CHECK(linalg::Norml2(comm, z) <= 1.0e-9 * m);
+    std::vector<T> g, h;
+    kept.Condense({&x}, g);
+    ref.Condense({&x}, h);
+    if (Mpi::Root(comm))
+    {
+      REQUIRE(g.size() == h.size());
+      double d = 0.0, n = 0.0;
+      for (std::size_t q = 0; q < h.size(); q++)
+      {
+        d = std::max(d, std::abs(g[q] - h[q]));
+        n = std::max(n, std::abs(h[q]));
+      }
+      CHECK(d <= 1.0e-9 * n);
+    }
+  }
+  // Each factorization prints the time of its stages once, and the first its setup too.
+  auto count = [](const std::string &out, const std::string &line)
+  {
+    std::size_t n = 0;
+    for (auto q = out.find(line); q != std::string::npos; q = out.find(line, q + 1))
+    {
+      n++;
+    }
+    return n;
+  };
+  std::unique_ptr<ComplexHierarchicalSchurSolver> engine;
+  const auto first = CaptureStdout(
+      [&]()
+      {
+        engine = std::make_unique<ComplexHierarchicalSchurSolver>(
+            comm, n_glob, n_loc, std::move(coo), schur_vars, tree);
+      });
+  if (Mpi::Root(comm))
+  {
+    CHECK(count(first, "Hierarchical condensation in ") == 1);
+    CHECK(count(first, " set up in ") == 1);
+  }
+  if (leaf_procs != 1 && nranks > 1)
+  {
+    CHECK(engine->NumLeaves() < nranks);
+  }
+  ComplexMumpsSchurSolver mumps(comm, n_glob, n_loc, std::move(ref_coo), schur_vars, 0.0,
+                                true, false);
+  const int nl = engine->NumLeaves();
+  for (int k = 0; k < 3; k++)
+  {
+    const auto S = engine->ReleaseSchur(), R = mumps.ReleaseSchur();
+    if (Mpi::Root(comm))
+    {
+      REQUIRE(S.size() == R.size());
+      double d = 0.0, m = 0.0;
+      for (std::size_t q = 0; q < R.size(); q++)
+      {
+        d = std::max(d, std::abs(S[q] - R[q]));
+        m = std::max(m, std::abs(R[q]));
+      }
+      CAPTURE(k, d, m);
+      CHECK(d <= 1.0e-10 * m);
+    }
+    if (k == 0 && nl > 1)
+    {
+      std::vector<int> processes(nl, 1);
+      processes.back() = nranks - (nl - 1);
+      engine->RebalanceLeaves(processes);
+    }
+    for (auto &v : engine->Values())
+    {
+      v *= T(2.0, -0.5);
+    }
+    for (auto &v : mumps.Values())
+    {
+      v *= T(2.0, -0.5);
+    }
+    const auto again = CaptureStdout([&]() { engine->Refactor(); });
+    if (Mpi::Root(comm))
+    {
+      CHECK(count(again, "Hierarchical condensation in ") == 1);
+      CHECK(count(again, " set up in ") == 0);
+    }
+    if (nl > 1)
+    {
+      CHECK(engine->LeafProcesses() ==
+            ((Mpi::Rank(comm) < nl - 1) ? 1 : nranks - (nl - 1)));
+    }
+    mumps.Refactor();
+  }
+}
+
+TEST_CASE("HierarchicalSchurSolver balances its leaves by their work",
+          "[substructure][Serial]")
+{
+  // The processes of each leaf for its time on its processes and its memory: in proportion
+  // to the larger of its shares of the work (process-seconds) and of the memory, if the
+  // slowest leaf, of a second at least, gains a tenth.
+  using Solver = HierarchicalSchurSolver;
+  CHECK(Solver::BalancedLeafProcesses({10.0, 10.0}, {4, 4}, {1.0, 1.0}, 8).empty());
+  CHECK(Solver::BalancedLeafProcesses({0.9, 0.1}, {4, 4}, {1.0, 1.0}, 8).empty());
+  CHECK(Solver::BalancedLeafProcesses({10.0}, {8}, {1.0}, 8).empty());
+  // 50 and 40 process-seconds on 10 processes: 6 and 4, the second leaf then as slow.
+  CHECK(Solver::BalancedLeafProcesses({10.0, 8.0}, {5, 5}, {1.0, 1.0}, 10).empty());
+  // 40, 20, 20 and 8 process-seconds on 16 processes: by the work alone (the memory in
+  // proportion to it), then with even memory, whose share protects the last leaf.
+  CHECK(Solver::BalancedLeafProcesses({10.0, 5.0, 5.0, 2.0}, {4, 4, 4, 4},
+                                      {40.0, 20.0, 20.0, 8.0},
+                                      16) == std::vector<int>{7, 4, 4, 1});
+  CHECK(Solver::BalancedLeafProcesses({10.0, 5.0, 5.0, 2.0}, {4, 4, 4, 4},
+                                      {1.0, 1.0, 1.0, 1.0},
+                                      16) == std::vector<int>{6, 4, 3, 3});
 }
 #endif
 

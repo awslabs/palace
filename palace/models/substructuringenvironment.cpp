@@ -243,7 +243,7 @@ void SubstructuringSolver::Impl::EnsureEnv(bool condense)
       type, iodata.solver.linear.sym_factorization, parent_fes.GetComm(), side.n_glob,
       static_cast<int>(side.rows.size()),
       {std::move(side.irn), std::move(side.jcn), std::move(side.parts[0])}, gamma,
-      side.rows, true, false, condense ? gamma_grid.get() : nullptr, 0.0);
+      side.rows, true, false, condense ? gamma_grid.get() : nullptr, false, {}, 0.0);
   env_condenses = condense;
 }
 
