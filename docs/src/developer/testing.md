@@ -38,8 +38,9 @@ make -j $(nproc) palace-tests
 The `PALACE_MFEM_USE_EXCEPTIONS` option is required: the unit tests check that
 MFEM assertions throw, and the unit-test build stops without it. If you want to
 also measure test coverage, turn `PALACE_BUILD_WITH_COVERAGE` on. See
-[Unit test coverage](#Unit-test-coverage) for more details on this. For Spack,
-these are the `mfem+exceptions` and the `palace+coverage` variants.
+[Unit test coverage](#Unit-test-coverage) for more details on this. With Spack,
+`--test root` builds MFEM with exceptions, and the `palace+coverage` variant
+turns coverage on.
 
 ### Enzyme-backed MMS tests
 
