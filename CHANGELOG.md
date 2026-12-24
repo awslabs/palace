@@ -95,6 +95,11 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     (`"LeafSize"`, `"CompressionTol"`), and `"AdaptiveMaxSamples"`, which bounds the
     environment's samples. Offline sweeps also use less memory. SchemaVer 7-1-2.
     [PR 1394](https://github.com/awslabs/palace/pull/1394).
+  - Added `config["Solver"]["Substructuring"]["EnvironmentModes"]`, which holds the
+    environment's sharp resonances apart from its rational model, so that adaptive sweeps
+    need fewer samples and are more accurate between them. `"EnvironmentModesOnly"` and
+    `"EnvironmentModesFile"` find the modes in a separate run. SchemaVer 7-1-3.
+    [PR 1395](https://github.com/awslabs/palace/pull/1395).
 
 #### Interface Changes
 
