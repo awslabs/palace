@@ -327,7 +327,7 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     boundary mode simulations aborted when a process had none, which can happen with
     `"Order": 1` or with about as many processes as elements
     ([#1393](https://github.com/awslabs/palace/issues/1393)).
-    [PR NNNN](https://github.com/awslabs/palace/pull/NNNN).
+    [PR 1403](https://github.com/awslabs/palace/pull/1403).
 
 #### Documentation
 
