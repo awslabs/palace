@@ -30,7 +30,7 @@ namespace arpack
 class ArpackEigenvalueSolver : public EigenvalueSolver
 {
 protected:
-  // MPI communicator for PARPACK.
+  // MPI communicator of the problem. PARPACK runs on its processes with unknowns.
   MPI_Comm comm;
 
   // Control print level for debugging.

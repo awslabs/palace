@@ -264,7 +264,6 @@ int ArpackEigenvalueSolver::SolveInternal(int n, std::complex<double> *r,
                                           std::complex<double> *V,
                                           std::complex<double> *eig, int *perm)
 {
-  MPI_Fint fcomm = MPI_Comm_c2f(comm);
   a_int iparam[11] = {0};
   iparam[0] = 1;                 // Exact shifts
   iparam[2] = (a_int)arpack_it;  // Maximum number of Arnoldi iterations
@@ -312,13 +311,29 @@ int ArpackEigenvalueSolver::SolveInternal(int n, std::complex<double> *r,
       break;
   }
 
-  // PARPACK requires unknowns on every process, and checks it on each process alone, so a
-  // process without unknowns would fail while the others wait for it.
-  int num_empty = (n == 0);
+  // PARPACK requires unknowns on every process of its communicator. A process without
+  // unknowns is left out of it: it applies the operators, which are collective on all
+  // processes, when PARPACK asks the others to, and receives the results from root.
+  const bool has_unknowns = (n > 0);
+  int num_empty = !has_unknowns, root = 0;
   Mpi::GlobalSum(1, &num_empty, comm);
-  MFEM_VERIFY(num_empty == 0,
-              "ARPACK eigenvalue solver cannot solve with processes without unknowns ("
-                  << num_empty << " of " << Mpi::Size(comm) << ")!");
+  MPI_Comm arpack_comm = comm;
+  if (num_empty > 0)
+  {
+    MFEM_VERIFY(num_empty < Mpi::Size(comm),
+                "ARPACK eigenvalue solver called for a problem without unknowns!");
+    MPI_Comm_split(comm, has_unknowns ? 0 : MPI_UNDEFINED, Mpi::Rank(comm), &arpack_comm);
+    root = has_unknowns ? Mpi::Rank(comm) : Mpi::Size(comm);
+    Mpi::GlobalMin(1, &root, comm);
+  }
+  MPI_Fint fcomm = MPI_Comm_c2f(arpack_comm);
+  auto Share = [&](int len, auto *buff)
+  {
+    if (num_empty > 0)
+    {
+      Mpi::Broadcast(len, buff, root, comm);
+    }
+  };
 
   // Allocate work arrays.
   a_int lworkl = 3 * ncv * ncv + 5 * ncv;
@@ -326,14 +341,20 @@ int ArpackEigenvalueSolver::SolveInternal(int n, std::complex<double> *r,
   auto workl = std::make_unique<std::complex<double>[]>(lworkl);
   auto rwork = std::make_unique<double[]>(ncv);
 
-  // Begin RCI loop.
-  a_int ido = 0, ainfo = (a_int)info, ipntr[14] = {0};
+  // Begin RCI loop. Without unknowns, ipntr stays at the start of the empty workd.
+  a_int ido = 0, ainfo = (a_int)info, ipntr[14] = {1, 1, 1};
   while (true)
   {
     // Call complex problem driver.
-    naupd(fcomm, ido, bmat_option, (a_int)n, which_option, (a_int)nev, rtol, r, (a_int)ncv,
-          V, (a_int)n, iparam, ipntr, workd.get(), workl.get(), lworkl, rwork.get(), ainfo);
+    if (has_unknowns)
+    {
+      naupd(fcomm, ido, bmat_option, (a_int)n, which_option, (a_int)nev, rtol, r,
+            (a_int)ncv, V, (a_int)n, iparam, ipntr, workd.get(), workl.get(), lworkl,
+            rwork.get(), ainfo);
+    }
+    Share(1, &ainfo);
     CheckInfoAUPD(ainfo);
+    Share(1, &ido);
 
     // We never use pre-computed B * x in workd[ipntr[2] - 1].
     if (ido == 1 || ido == -1)
@@ -355,6 +376,7 @@ int ArpackEigenvalueSolver::SolveInternal(int n, std::complex<double> *r,
   }
 
   // Print some log information.
+  Share(11, iparam);
   int num_it = static_cast<int>(iparam[2]);
   int num_conv = static_cast<int>(iparam[4]);
   if (print > 0)
@@ -372,24 +394,35 @@ int ArpackEigenvalueSolver::SolveInternal(int n, std::complex<double> *r,
         comm, "ARPACK eigenvalue solver found only {:d} of requested {:d} eigenvalues!\n",
         num_conv, nev);
   }
+
+  // Postprocess eigenvalues and eigenvectors. Without a converged eigenvalue, pzneupd
+  // extracts no eigenpair (info = -14).
+  if (num_conv > 0 && has_unknowns)
+  {
+    a_int rvec = 1;
+    ::arpack::howmny howmny_option = ::arpack::howmny::ritz_vectors;
+
+    // Allocate eigenvalue storage and work arrays.
+    auto select = std::make_unique<a_int[]>(ncv);
+    auto workev = std::make_unique<std::complex<double>[]>(2 * ncv);
+
+    // Call complex problem driver.
+    neupd(fcomm, rvec, howmny_option, select.get(), eig, V, (a_int)n, sigma / gamma,
+          workev.get(), bmat_option, (a_int)n, which_option, (a_int)nev, rtol, r,
+          (a_int)ncv, V, (a_int)n, iparam, ipntr, workd.get(), workl.get(), lworkl,
+          rwork.get(), ainfo);
+  }
+  if (num_empty > 0 && has_unknowns)
+  {
+    MPI_Comm_free(&arpack_comm);
+  }
   if (num_conv == 0)
   {
-    return 0;  // pzneupd extracts no eigenpair (info = -14)
+    return 0;
   }
-
-  // Postprocess eigenvalues and eigenvectors.
-  a_int rvec = 1;
-  ::arpack::howmny howmny_option = ::arpack::howmny::ritz_vectors;
-
-  // Allocate eigenvalue storage and work arrays.
-  auto select = std::make_unique<a_int[]>(ncv);
-  auto workev = std::make_unique<std::complex<double>[]>(2 * ncv);
-
-  // Call complex problem driver.
-  neupd(fcomm, rvec, howmny_option, select.get(), eig, V, (a_int)n, sigma / gamma,
-        workev.get(), bmat_option, (a_int)n, which_option, (a_int)nev, rtol, r, (a_int)ncv,
-        V, (a_int)n, iparam, ipntr, workd.get(), workl.get(), lworkl, rwork.get(), ainfo);
+  Share(1, &ainfo);
   CheckInfoEUPD(ainfo);
+  Share(nev, eig);
 
   // Unscale and properly sort the eigenvalues.
   auto CompareReal = [&eig](const int &l, const int &r)

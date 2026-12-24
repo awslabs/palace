@@ -239,8 +239,7 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     fails the schema validation. [PR 1260](https://github.com/awslabs/palace/pull/1260).
   - *Palace* runs with more MPI processes than the mesh has elements, with MFEM patches for
     [mfem/mfem#5436](https://github.com/mfem/mfem/pull/5436) and
-    [mfem/mfem#5791](https://github.com/mfem/mfem/pull/5791); the ARPACK eigenvalue solver
-    still needs unknowns on every process.
+    [mfem/mfem#5791](https://github.com/mfem/mfem/pull/5791).
     [PR 1276](https://github.com/awslabs/palace/pull/1276).
   - Fixed the marking of tetrahedra for conformal refinement, which could differ between the
     processes from 3 processes on and leave a mesh that was not conforming across them. The
@@ -324,6 +323,11 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     none of their unknowns, which can happen with `"Order": 1`
     ([#1317](https://github.com/awslabs/palace/issues/1317)).
     [PR 1382](https://github.com/awslabs/palace/pull/1382).
+  - The ARPACK eigenvalue solver no longer needs unknowns on every process: eigenmode and
+    boundary mode simulations aborted when a process had none, which can happen with
+    `"Order": 1` or with about as many processes as elements
+    ([#1393](https://github.com/awslabs/palace/issues/1393)).
+    [PR NNNN](https://github.com/awslabs/palace/pull/NNNN).
 
 #### Documentation
 
