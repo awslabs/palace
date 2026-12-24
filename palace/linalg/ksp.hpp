@@ -4,6 +4,7 @@
 #ifndef PALACE_LINALG_KSP_HPP
 #define PALACE_LINALG_KSP_HPP
 
+#include <array>
 #include <memory>
 #include <type_traits>
 #include <vector>
@@ -54,6 +55,10 @@ protected:
   std::unique_ptr<IterativeSolver<OperType>> ksp;
   std::unique_ptr<Solver<OperType>> pc;
 
+  // A snapshot of the last completed failure, retained across later successful solves.
+  mutable std::array<double, 4> last_failure{};
+  mutable int reported_failures = 0;
+
   // Counters for number of calls to Mult method for linear solves, cumulative number of
   // iterations, and number of solves which did not converge.
   mutable int ksp_mult, ksp_mult_it, ksp_mult_unconverged;
@@ -93,6 +98,10 @@ public:
 
   // Whether the most recent Mult converged to the requested tolerance.
   bool GetConverged() const { return converged; }
+
+  int NumReportableFailures() const { return reported_failures; }
+  // Final norm, stopping-test reference norm, relative tolerance, absolute tolerance.
+  const auto &GetLastFailure() const { return last_failure; }
 
   // Forward tolerance access to the underlying iterative solver.
   double GetRelTol() const { return ksp->GetRelTol(); }
