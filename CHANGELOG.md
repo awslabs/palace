@@ -315,6 +315,10 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     the quasi-Newton refinement which failed in Debug builds. A quasi-Newton attempt now
     ends when its residual is not finite.
     [PR 1375](https://github.com/awslabs/palace/pull/1375).
+  - Fixed ARPACK wave port mode solves aborting when a process has port elements but owns
+    none of their unknowns, which can happen with `"Order": 1`
+    ([#1317](https://github.com/awslabs/palace/issues/1317)).
+    [PR 1382](https://github.com/awslabs/palace/pull/1382).
 
 #### Documentation
 

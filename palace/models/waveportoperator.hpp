@@ -175,7 +175,8 @@ private:
   bool warned_reaction = false;
   void WarnReaction();
 
-  // Communicator for processes which have elements for this port.
+  // Communicator for the processes which own true dofs of this port (null elsewhere), and
+  // the lowest of their ranks in the FE space communicator.
   MPI_Comm port_comm = MPI_COMM_NULL;
   int port_root = 0;
 
