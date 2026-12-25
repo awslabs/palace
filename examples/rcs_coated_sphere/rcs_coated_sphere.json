@@ -32,6 +32,7 @@
         [
             {
                 "Index": 1,
+                "Excitation": 1,
                 "Attributes": [1, 2], // Total-field region, inside the Huygens surface S
                 "Direction": "+Z",
                 "Polarization": "+X",

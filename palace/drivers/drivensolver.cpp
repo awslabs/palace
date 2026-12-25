@@ -215,6 +215,9 @@ ErrorIndicator DrivenSolver::SweepUniform(SpaceOperator &space_op) const
     E = 0.0;
     E_prev.Clear();
 
+    ComplexVector RHS1;
+    const bool has_RHS1 = space_op.GetExcitationVector1(excitation_idx, RHS1);
+
     // Frequency loop. Delay the potentially large visualization operators until the
     // first solution is ready, so they do not increase the solve/preconditioner peak.
     const std::size_t omega_start =
@@ -255,7 +258,11 @@ ErrorIndicator DrivenSolver::SweepUniform(SpaceOperator &space_op) const
               : "");
 
       // Solve linear system.
-      space_op.GetExcitationVector(excitation_idx, omega, RHS);
+      space_op.GetExcitationVector2(excitation_idx, omega, RHS);
+      if (has_RHS1)
+      {
+        RHS.Add(1i * omega, RHS1);
+      }
       space_op.AddPlaneWaveExcitationVector(excitation_idx, omega, *A, RHS);
       if (E_prev.Size() > 1)
       {
@@ -295,17 +302,18 @@ ErrorIndicator DrivenSolver::SweepUniform(SpaceOperator &space_op) const
         // Switch ParaView subfolders once per excitation, after the first solve.
         post_op.InitializeParaviewDataCollection(excitation_idx);
       }
-      if (plane_wave_op.GetTotalAndScatteredField(excitation_idx, omega,
-                                                  space_op.GetNDSpace(), E, E_t, E_s))
+      if (const auto pw_idx = plane_wave_op.GetExcitationPlaneWave(excitation_idx))
       {
+        plane_wave_op.GetTotalAndScatteredField(*pw_idx, omega, space_op.GetNDSpace(), E,
+                                                E_t, E_s);
         CurlE(E_t, B_t, omega);
         CurlE(E_s, B_s, omega);
         post_op.MeasureAndPrintAll(excitation_idx, int(omega_i), E_t, B_t, omega, &E_s,
                                    &B_s);
         Mpi::Print(" Updating solution error estimates\n");
         estimator.AddErrorIndicator(E_t, B_t, E_s, B_s,
-                                    plane_wave_op.GetSource(excitation_idx).attr_marker,
-                                    omega, indicator);
+                                    plane_wave_op.GetSource(*pw_idx).attr_marker, omega,
+                                    indicator);
         continue;
       }
       CurlE(E, B, omega);
@@ -484,14 +492,15 @@ ErrorIndicator DrivenSolver::SweepAdaptive(SpaceOperator &space_op) const
     // PostOperator for energy postprocessing and error estimation. With a plane wave, the
     // error indicator is that of the total and scattered fields (see SweepUniform).
     BlockTimer bt0(Timer::POSTPRO);
-    if (plane_wave_op.GetTotalAndScatteredField(excitation_idx, omega,
-                                                space_op.GetNDSpace(), E, E_t, E_s))
+    if (const auto pw_idx = plane_wave_op.GetExcitationPlaneWave(excitation_idx))
     {
+      plane_wave_op.GetTotalAndScatteredField(*pw_idx, omega, space_op.GetNDSpace(), E, E_t,
+                                              E_s);
       CurlE(E_t, B_t, omega);
       CurlE(E_s, B_s, omega);
       estimator.AddErrorIndicator(E_t, B_t, E_s, B_s,
-                                  plane_wave_op.GetSource(excitation_idx).attr_marker,
-                                  omega, indicator);
+                                  plane_wave_op.GetSource(*pw_idx).attr_marker, omega,
+                                  indicator);
       return update.error;
     }
     CurlE(E, B, omega);
@@ -743,9 +752,10 @@ ErrorIndicator DrivenSolver::SweepAdaptive(SpaceOperator &space_op) const
 
     // Compute B = -1/(iω) ∇ x E on the true dofs, with the total and scattered fields of a
     // plane wave.
-    if (plane_wave_op.GetTotalAndScatteredField(excitation_idx, omega,
-                                                space_op.GetNDSpace(), E, E_t, E_s))
+    if (const auto pw_idx = plane_wave_op.GetExcitationPlaneWave(excitation_idx))
     {
+      plane_wave_op.GetTotalAndScatteredField(*pw_idx, omega, space_op.GetNDSpace(), E, E_t,
+                                              E_s);
       CurlE(E_t, B_t, omega);
       CurlE(E_s, B_s, omega);
       post_op.MeasureAndPrintAll(excitation_idx, int(omega_i), E_t, B_t, omega, &E_s, &B_s);

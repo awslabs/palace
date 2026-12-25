@@ -46,11 +46,16 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     [PR 1157](https://github.com/awslabs/palace/pull/1157).
   - Incident plane wave excitations (`Domains.PlaneWave`) for driven simulations, with the
     total-field/scattered-field formulation, in the uniform and adaptive frequency sweeps.
-    The outputs use the total field, the far field the scattered field, and with a
-    far-field surface the bistatic and monostatic radar cross sections are written
-    (`farfield-rcs.csv`, `rcs-monostatic.csv`). See the new example
-    `examples/rcs_coated_sphere`. SchemaVer 6-5-0
-    [PR 1212](https://github.com/awslabs/palace/pull/1212).
+    The outputs use the total field, the far field the scattered field, and with a far-field
+    surface the bistatic and monostatic radar cross sections are written
+    (`farfield-rcs.csv`, `rcs-monostatic.csv`). Each plane wave has an `"Index"` and an
+    `"Excitation"`, which it can share with ports, and an excitation has at most one plane
+    wave. The `"PlaneWave"` lists of the `"Excitations"` in `palace.json` hold the `"Index"`
+    of the plane waves. With plane waves, there are no S-parameters, so the ports keep their
+    excitation indices (`"Excitation": true` is excitation 1), and a warning names the ports
+    excited with a plane wave. See the new example `examples/rcs_coated_sphere`.
+    SchemaVer 6-5-0 [PR 1212](https://github.com/awslabs/palace/pull/1212),
+    [PR 1370](https://github.com/awslabs/palace/pull/1370).
   - Added `MattisBardeen` and `TabulatedConductivity` terms to frequency-dependent
     `Permittivity` objects, for superconductors and other conductors with a complex
     conductivity `σ(ω) = σ₁ - iσ₂`, in driven, boundary mode, and eigenmode simulations,
@@ -67,6 +72,10 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     convergence and polynomial exactness on hexahedra and tetrahedra with anisotropic
     materials, for the mass and curl-curl terms and for PEC, PMC and impedance boundaries.
     [PR 1361](https://github.com/awslabs/palace/pull/1361).
+  - The configuration schema declares that the `"Index"` of `LumpedPort`, `WavePort`,
+    `FloquetPort`, `SurfaceCurrent`, `FluxLoop`, and `Terminal` entries share one pool of
+    indices, with the custom keyword `"x-palace-index-pool"`, for tools which write
+    configuration files. [PR 1370](https://github.com/awslabs/palace/pull/1370).
 
 #### Interface Changes
 
@@ -107,9 +116,18 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     ones, which only pre-smooth, at twice the smoothing order of each level.
     `config["Solver"]["Linear"]["MGCycleType"]` (`"Symmetric"`, `"OneSided"` or `"Auto"`)
     sets them. SchemaVer 6-9-0 [PR 1233](https://github.com/awslabs/palace/pull/1233).
+  - The `"Index"` of `config["Boundaries"]["Postprocessing"]["Impedance"]` and
+    `config["Boundaries"]["Postprocessing"]["Voltage"]` entries must be positive, as every
+    other `"Index"`. `config["Domains"]["Materials"]`, `config["Boundaries"]["Terminal"]`,
+    the `"Elements"` of a lumped port and the `"FluxAmounts"` of a flux loop need at least
+    one entry, so they cannot be empty. A `"VoltagePath"` needs at least two points, and a
+    `"CurrentPath"` at least three. SchemaVer 7-0-0
+    [PR 1370](https://github.com/awslabs/palace/pull/1370).
 
 #### Performance Improvements
 
+  - At `Problem.Verbose: 0`, mesh reports show the global element count and omit the
+    detailed quality statistics. [PR 1316](https://github.com/awslabs/palace/pull/1316).
   - Added STRUMPACK patches for
     [pghysels/STRUMPACK#176](https://github.com/pghysels/STRUMPACK/pull/176),
     [pghysels/STRUMPACK#177](https://github.com/pghysels/STRUMPACK/pull/177) and
@@ -137,6 +155,9 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     parts in place, so each row sorts half as many entries. For a matrix with 749k unknowns
     on one process, this step takes 1.6 s instead of 3.6 s.
     [PR 1334](https://github.com/awslabs/palace/pull/1334).
+  - Uniform driven frequency sweeps assemble the frequency-independent lumped port and
+    surface current excitation once per excitation, on the excited boundary attributes
+    only. [PR 1373](https://github.com/awslabs/palace/pull/1373).
 
 #### Bug Fixes
 
@@ -147,6 +168,20 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     `Z_PV`. `H_t` is projected onto the edge elements with the mean of the values of the
     elements sharing each edge, so `Z_VI` also changes slightly for `μ_r = 1`.
     [PR 1374](https://github.com/awslabs/palace/pull/1374).
+  - Fixed the exact wave port mode solves in the online sweep of adaptive driven
+    simulations with circuit synthesis (`"AdaptiveCircuitSynthesis"`), which used the
+    tolerances of the synthesis, 1e-11 for the eigenvalue solve and 1e-12 for its linear
+    solves, instead of the configured `"EigenTol"` and `"KSPTol"` of the ports.
+    [PR 1384](https://github.com/awslabs/palace/pull/1384).
+  - Fixed coordinate-path line integrals (wave port `"VoltagePath"`, and the `"VoltagePath"`
+    and `"CurrentPath"` of `config["Boundaries"]["Postprocessing"]["Impedance"]` and
+    `["Voltage"]`) which aborted with "LineIntegrator failed to locate a quadrature point in
+    its element!" when a path passes within round-off of a mesh vertex. The elements around
+    the vertex then compute crossing parameters which differ by round-off, and a quadrature
+    point of the resulting sliver sub-interval can lie just outside the element it is
+    assigned to. Such a point is now accepted when the element maps its projection to within
+    the tolerance with which the sub-interval is assigned to the element, also on meshes
+    refined towards the vertex. [PR 1386](https://github.com/awslabs/palace/pull/1386).
   - Fixed wrong results of the x86 containers, for example of adaptive driven sweeps with a
     frequency-dependent PML: the containers are built with GCC 16, which Spack builds,
     instead of GCC 15.2, which miscompiles complex arithmetic for x86 targets with FMA
@@ -287,6 +322,15 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
   - Fixed two unit tests that failed on some numbers of MPI processes because they checked
     the values of each process: the boundary mode `Sn` test and the libCEED diagonal check.
     [PR 1369](https://github.com/awslabs/palace/pull/1369).
+  - Fixed the phase normalization of eigenmodes, wave port modes, and quasi-Newton initial
+    guesses, which gave `NaN` for a vector with exactly zero mean, and a size assertion of
+    the quasi-Newton refinement which failed in Debug builds. A quasi-Newton attempt now
+    ends when its residual is not finite.
+    [PR 1375](https://github.com/awslabs/palace/pull/1375).
+  - Fixed ARPACK wave port mode solves aborting when a process has port elements but owns
+    none of their unknowns, which can happen with `"Order": 1`
+    ([#1317](https://github.com/awslabs/palace/issues/1317)).
+    [PR 1382](https://github.com/awslabs/palace/pull/1382).
 
 #### Documentation
 
