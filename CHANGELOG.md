@@ -76,6 +76,15 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     `FloquetPort`, `SurfaceCurrent`, `FluxLoop`, and `Terminal` entries share one pool of
     indices, with the custom keyword `"x-palace-index-pool"`, for tools which write
     configuration files. [PR 1370](https://github.com/awslabs/palace/pull/1370).
+  - Added substructuring for electrostatic and magnetostatic simulations
+    (`config["Solver"]["Substructuring"]`): the environment of a region is condensed onto
+    their interface once and saved, and later runs solve only the region, also after a
+    redesign or re-meshing of it, for the capacitance and inductance matrices. Offline runs
+    also write the mesh of the region alone and the interface, a Gmsh mesh of its faces
+    (`environment_interface.msh`, the same file whatever the number of processes), for
+    meshing a redesigned region against it. Online runs on a mesh of the region alone check
+    it against the model's interface, face by face, and add the environment elements the
+    model holds. SchemaVer 7-1-0. [PR 995](https://github.com/awslabs/palace/pull/995).
 
 #### Interface Changes
 
@@ -158,6 +167,13 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
   - Uniform driven frequency sweeps assemble the frequency-independent lumped port and
     surface current excitation once per excitation, on the excited boundary attributes
     only. [PR 1373](https://github.com/awslabs/palace/pull/1373).
+  - Added a STRUMPACK patch for
+    [pghysels/STRUMPACK#167](https://github.com/pghysels/STRUMPACK/pull/167), which adds a
+    Schur complement interface to its sparse solvers. The partial factorization of
+    STRUMPACK then gives the Schur complement of a substructuring region with up to 10,000
+    interface unknowns on 32 processes or more, and without MUMPS that of the environment
+    too, instead of one solve per interface unknown.
+    [PR 995](https://github.com/awslabs/palace/pull/995).
 
 #### Bug Fixes
 
@@ -383,6 +399,15 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     circuit synthesis), and `qpu17_eigenmode`. Their mesh is gzip-compressed, so they are
     skipped when MFEM is built without zlib.
     [PR 1342](https://github.com/awslabs/palace/pull/1342).
+
+#### Build system
+
+  - The superbuild and the Spack recipe patch MFEM with
+    [mfem/mfem#5518](https://github.com/mfem/mfem/pull/5518), which fixes the orientation of
+    some shared faces of a parallel `mfem::ParSubMesh`: spaces with several DOFs per face
+    (Nédélec of order 2 and above, H1 of order 4 and above) were wrong across processes, and
+    so were the region error indicators of substructuring.
+    [PR 995](https://github.com/awslabs/palace/pull/995).
 
 ## [0.20.0] - 2026-11-23
 
