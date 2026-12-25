@@ -4,12 +4,28 @@
 #include "lowertriangle.hpp"
 
 #include <algorithm>
+#include <cmath>
 #include <complex>
+#include <cstdint>
 #include <limits>
 #include <numeric>
+#include <random>
 #include <utility>
 #include "linalg/blockcyclic.hpp"
 #include "utils/communication.hpp"
+
+extern "C"
+{
+  void dgemm_(const char *, const char *, const int *, const int *, const int *,
+              const double *, const double *, const int *, const double *, const int *,
+              const double *, double *, const int *);
+  void dgeqrf_(const int *, const int *, double *, const int *, double *, double *,
+               const int *, int *);
+  void dorgqr_(const int *, const int *, const int *, double *, const int *, const double *,
+               double *, const int *, int *);
+  void dsyev_(const char *, const char *, const int *, double *, const int *, double *,
+              double *, const int *, int *);
+}
 
 namespace palace
 {
@@ -640,5 +656,261 @@ template std::vector<double> ShareFromGrid(const BlockCyclicGrid &,
 template std::vector<std::complex<double>>
 ShareFromGrid(const BlockCyclicGrid &, const std::vector<std::complex<double>> &,
               long long);
+
+namespace
+{
+
+// Y = A X, summed over the processes of comm, for the symmetric n x n matrix A whose
+// entries are entry(s) of the entries s of the shares of the lower triangle, and X (n x m
+// by rows) on every process.
+template <typename T, typename Entry>
+std::vector<T> SharedProduct(MPI_Comm comm, long long n,
+                             const std::vector<std::complex<double>> &share,
+                             const std::vector<T> &X, int m, Entry entry)
+{
+  std::vector<T> Y(X.size(), T(0.0));
+  if (!share.empty())
+  {
+    auto [a, b] = TriangleEntry(n, TriangleShare(n, comm)[0]);
+    for (const auto &s : share)
+    {
+      const T v = entry(s);
+      T *ya = Y.data() + a * m;
+      const T *xb = X.data() + b * m;
+      for (int k = 0; k < m; k++)
+      {
+        ya[k] += v * xb[k];
+      }
+      if (a != b)
+      {
+        T *yb = Y.data() + b * m;
+        const T *xa = X.data() + a * m;
+        for (int k = 0; k < m; k++)
+        {
+          yb[k] += v * xa[k];
+        }
+      }
+      if (++a == n)
+      {
+        a = ++b;
+      }
+    }
+  }
+  constexpr std::size_t kPiece = std::size_t(1) << 26;
+  for (std::size_t q = 0; q < Y.size(); q += kPiece)
+  {
+    Mpi::GlobalSum(static_cast<int>(std::min(kPiece, Y.size() - q)), Y.data() + q, comm);
+  }
+  return Y;
+}
+
+// n x m standard normal entries, the same on every process for a seed.
+std::vector<double> Gaussian(long long n, int m, std::uint64_t seed)
+{
+  std::mt19937_64 gen(seed);
+  std::normal_distribution<double> normal;
+  std::vector<double> X(static_cast<std::size_t>(n) * m);
+  for (auto &x : X)
+  {
+    x = normal(gen);
+  }
+  return X;
+}
+
+// ‖S‖₂ by power iteration on S^H S = conj(S) S, to three digits.
+double SharedNorm(MPI_Comm comm, long long n,
+                  const std::vector<std::complex<double>> &share)
+{
+  using C = std::complex<double>;
+  const auto g = Gaussian(n, 2, 1);
+  std::vector<C> x(n);
+  for (long long i = 0; i < n; i++)
+  {
+    x[i] = {g[2 * i], g[2 * i + 1]};
+  }
+  double sigma = 0.0;
+  for (int it = 0; it < 100; it++)
+  {
+    double nx = 0.0;
+    for (const C v : x)
+    {
+      nx += std::norm(v);
+    }
+    if (!(nx > 0.0))
+    {
+      return 0.0;
+    }
+    nx = std::sqrt(nx);
+    for (C &v : x)
+    {
+      v /= nx;
+    }
+    const auto y = SharedProduct<C>(comm, n, share, x, 1, [](C s) { return s; });
+    x = SharedProduct<C>(comm, n, share, y, 1, [](C s) { return std::conj(s); });
+    double nz = 0.0;
+    for (const C v : x)
+    {
+      nz += std::norm(v);
+    }
+    const double next = std::sqrt(std::sqrt(nz));
+    if (std::abs(next - sigma) <= 1.0e-3 * next)
+    {
+      return next;
+    }
+    sigma = next;
+  }
+  return sigma;
+}
+
+// The n x m matrix (column-major, n >= m) of orthonormal columns spanning those of X.
+void Orthonormalize(std::vector<double> &X, int n, int m)
+{
+  std::vector<double> tau(m), work(1);
+  int lwork = -1, info = 0;
+  dgeqrf_(&n, &m, X.data(), &n, tau.data(), work.data(), &lwork, &info);
+  lwork = std::max(static_cast<int>(work[0]), 1);
+  work.resize(lwork);
+  dgeqrf_(&n, &m, X.data(), &n, tau.data(), work.data(), &lwork, &info);
+  MFEM_VERIFY(info == 0, "LAPACK dgeqrf failed: info = " << info << "!");
+  lwork = -1;
+  dorgqr_(&n, &m, &m, X.data(), &n, tau.data(), work.data(), &lwork, &info);
+  lwork = std::max(static_cast<int>(work[0]), 1);
+  work.resize(lwork);
+  dorgqr_(&n, &m, &m, X.data(), &n, tau.data(), work.data(), &lwork, &info);
+  MFEM_VERIFY(info == 0, "LAPACK dorgqr failed: info = " << info << "!");
+}
+
+// The transpose of an a x b matrix (column-major), as b x a.
+std::vector<double> Transpose(const std::vector<double> &X, long long a, long long b)
+{
+  std::vector<double> Y(X.size());
+  for (long long j = 0; j < b; j++)
+  {
+    for (long long i = 0; i < a; i++)
+    {
+      Y[j + i * b] = X[i + j * a];
+    }
+  }
+  return Y;
+}
+
+}  // namespace
+
+std::optional<LowRankPart>
+LowRankImaginaryPart(MPI_Comm comm, long long n,
+                     const std::vector<std::complex<double>> &share, double tol,
+                     int max_rank)
+{
+  // The range of Im S from its products with m Gaussian vectors, m doubled until the
+  // eigenvalues of Im S on it above tol ‖S‖₂ leave a margin of m, and a probe of the
+  // remainder agrees.
+  constexpr int kMargin = 8, kProbes = 4;
+  LowRankPart part;
+  part.norm = SharedNorm(comm, n, share);
+  const double cut = tol * part.norm;
+  const auto im = [](std::complex<double> s) { return s.imag(); };
+  const int nn = static_cast<int>(n);
+  const int cap = static_cast<int>(std::min<long long>(n, max_rank + kMargin));
+  for (int m = std::min(cap, 64); part.norm > 0.0 && m > 0; m = std::min(cap, 2 * m))
+  {
+    // Q, then B = Q^T Im S Q and its eigenvalues, ascending, with its eigenvectors.
+    auto Q = Transpose(
+        SharedProduct<double>(comm, n, share, Gaussian(n, m, 1000 + m), m, im), m, n);
+    Orthonormalize(Q, nn, m);
+    const auto Z =
+        Transpose(SharedProduct<double>(comm, n, share, Transpose(Q, n, m), m, im), m, n);
+    std::vector<double> B(static_cast<std::size_t>(m) * m), w(m), work(1);
+    const double one = 1.0, zero = 0.0;
+    dgemm_("T", "N", &m, &m, &nn, &one, Q.data(), &nn, Z.data(), &nn, &zero, B.data(), &m);
+    for (int j = 0; j < m; j++)
+    {
+      for (int i = j + 1; i < m; i++)
+      {
+        B[i + j * m] = 0.5 * (B[i + j * m] + B[j + i * m]);
+      }
+    }
+    int lwork = -1, info = 0;
+    dsyev_("V", "L", &m, B.data(), &m, w.data(), work.data(), &lwork, &info);
+    lwork = std::max(static_cast<int>(work[0]), 1);
+    work.resize(lwork);
+    dsyev_("V", "L", &m, B.data(), &m, w.data(), work.data(), &lwork, &info);
+    MFEM_VERIFY(info == 0, "LAPACK dsyev failed: info = " << info << "!");
+    std::vector<int> keep;
+    for (int k = 0; k < m; k++)
+    {
+      if (std::abs(w[k]) > cut)
+      {
+        keep.push_back(k);
+      }
+    }
+    std::ranges::sort(keep, [&w](int p, int q) { return std::abs(w[p]) > std::abs(w[q]); });
+    const int r = static_cast<int>(keep.size());
+    if (r > max_rank && (r <= m - kMargin || m == nn))
+    {
+      return std::nullopt;
+    }
+    if (r <= m - kMargin || m == nn)
+    {
+      // U = Q V on the kept eigenvectors.
+      std::vector<double> V(static_cast<std::size_t>(m) * r);
+      part.lambda.resize(r);
+      for (int c = 0; c < r; c++)
+      {
+        part.lambda[c] = w[keep[c]];
+        std::copy_n(B.data() + static_cast<std::size_t>(keep[c]) * m, m,
+                    V.data() + static_cast<std::size_t>(c) * m);
+      }
+      part.U.assign(static_cast<std::size_t>(n) * r, 0.0);
+      if (r > 0)
+      {
+        dgemm_("N", "N", &nn, &r, &m, &one, Q.data(), &nn, V.data(), &m, &zero,
+               part.U.data(), &nn);
+      }
+      // A probe: ‖Im S G - U Λ U^T G‖_F <= 10 tol ‖S‖₂ ‖G‖_F.
+      const auto G = Gaussian(n, kProbes, 7);
+      auto R = SharedProduct<double>(comm, n, share, G, kProbes, im);
+      double rr = 0.0, gg = 0.0;
+      for (int c = 0; c < r; c++)
+      {
+        const double *u = part.U.data() + static_cast<std::size_t>(c) * n;
+        for (int k = 0; k < kProbes; k++)
+        {
+          double ug = 0.0;
+          for (long long i = 0; i < n; i++)
+          {
+            ug += u[i] * G[i * kProbes + k];
+          }
+          ug *= part.lambda[c];
+          for (long long i = 0; i < n; i++)
+          {
+            R[i * kProbes + k] -= ug * u[i];
+          }
+        }
+      }
+      for (std::size_t q = 0; q < R.size(); q++)
+      {
+        rr += R[q] * R[q];
+        gg += G[q] * G[q];
+      }
+      if (std::sqrt(rr) <= 10.0 * cut * std::sqrt(gg) || m == nn)
+      {
+        // The same factors on every process, those of rank 0.
+        int rank = r;
+        Mpi::Broadcast(1, &rank, 0, comm);
+        part.lambda.resize(rank);
+        part.U.resize(static_cast<std::size_t>(n) * rank);
+        Mpi::Broadcast(rank, part.lambda.data(), 0, comm);
+        Mpi::BroadcastLarge(static_cast<std::int64_t>(part.U.size()), part.U.data(), 0,
+                            comm);
+        return part;
+      }
+    }
+    if (m == cap)
+    {
+      return std::nullopt;
+    }
+  }
+  return part;
+}
 
 }  // namespace palace

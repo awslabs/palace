@@ -8,6 +8,7 @@
 #include <complex>
 #include <cstddef>
 #include <functional>
+#include <optional>
 #include <utility>
 #include <vector>
 #include <mfem.hpp>
@@ -140,6 +141,22 @@ void ToRoot(MPI_Comm comm, const std::vector<T> &x, const std::vector<long long>
 template <typename T>
 std::vector<T> ShareFromGrid(const BlockCyclicGrid &grid, const std::vector<T> &local,
                              long long n = -1);
+
+// The imaginary part of a complex symmetric n x n matrix S, given by the share of each
+// process of its lower triangle (TriangleShare), when it is of low rank: Im S = U
+// diag(lambda) U^T to tol ‖S‖₂, with orthonormal columns of U (n x r, column-major), the
+// same on every process, from a randomized range of Im S (Halko, Martinsson and Tropp,
+// 2011). Absent when its rank to that tolerance exceeds max_rank. Collective.
+struct LowRankPart
+{
+  double norm = 0.0;  // ‖S‖₂
+  std::vector<double> lambda, U;
+  int Rank() const { return static_cast<int>(lambda.size()); }
+};
+std::optional<LowRankPart>
+LowRankImaginaryPart(MPI_Comm comm, long long n,
+                     const std::vector<std::complex<double>> &share, double tol,
+                     int max_rank);
 
 }  // namespace palace
 

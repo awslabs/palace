@@ -966,6 +966,150 @@ TEST_CASE("Saved lower triangles are redistributed onto rows and process grids",
   CheckTriangleRedistribution<std::complex<double>>(n, mapped);
 }
 
+TEST_CASE("The imaginary part of a lower triangle of low rank is found from its shares",
+          "[substructure][Serial][Parallel]")
+{
+  // S = A + i B, A real symmetric of norm about 1, and B of rank 7 (orthonormal columns V)
+  // whose eigenvalues reach below tol ‖S‖₂, zero, or of full rank; each process its share.
+  MPI_Comm comm = Mpi::World();
+  const int n = GENERATE(1, 40, 201);
+  const std::string kind = GENERATE("low rank", "zero", "full rank");
+  CAPTURE(n, kind);
+  constexpr double tol = 1.0e-14;
+  const std::vector<double> mu = {1.0e-3,  -2.0e-5, 1.0e-7, -3.0e-9,
+                                  1.0e-11, 1.0e-13, 1.0e-16};
+  std::mt19937_64 gen(42);
+  std::normal_distribution<double> normal;
+  auto symmetric = [&](double scale)
+  {
+    std::vector<double> X(static_cast<std::size_t>(n) * n);
+    for (int j = 0; j < n; j++)
+    {
+      for (int i = j; i < n; i++)
+      {
+        X[i + j * n] = X[j + i * n] = scale * normal(gen) / std::sqrt(n);
+      }
+    }
+    return X;
+  };
+  const auto A = symmetric(1.0);
+  std::vector<double> B(static_cast<std::size_t>(n) * n, 0.0);
+  int expected = 0;
+  if (kind == "low rank")
+  {
+    // Orthonormal V by Gram-Schmidt of normal vectors.
+    const int r = std::min<int>(n, static_cast<int>(mu.size()));
+    std::vector<std::vector<double>> V;
+    while (static_cast<int>(V.size()) < r)
+    {
+      std::vector<double> v(n);
+      for (auto &x : v)
+      {
+        x = normal(gen);
+      }
+      for (int pass = 0; pass < 2; pass++)
+      {
+        for (const auto &u : V)
+        {
+          const double d = std::inner_product(u.begin(), u.end(), v.begin(), 0.0);
+          for (int i = 0; i < n; i++)
+          {
+            v[i] -= d * u[i];
+          }
+        }
+      }
+      const double nv = std::sqrt(std::inner_product(v.begin(), v.end(), v.begin(), 0.0));
+      for (auto &x : v)
+      {
+        x /= nv;
+      }
+      V.push_back(v);
+    }
+    for (int c = 0; c < r; c++)
+    {
+      expected += (std::abs(mu[c]) > 1.0e-14);
+      for (int j = 0; j < n; j++)
+      {
+        for (int i = 0; i < n; i++)
+        {
+          B[i + j * n] += mu[c] * V[c][i] * V[c][j];
+        }
+      }
+    }
+  }
+  else if (kind == "full rank")
+  {
+    B = symmetric(1.0e-2);
+  }
+  const auto range = TriangleShare(n, comm);
+  auto [a, b] = TriangleEntry(n, range[0]);
+  std::vector<std::complex<double>> share;
+  for (long long e = range[0]; e < range[1]; e++)
+  {
+    share.emplace_back(A[a + b * n], B[a + b * n]);
+    if (++a == n)
+    {
+      a = ++b;
+    }
+  }
+  const int max_rank = (n == 1) ? 1 : 10;
+  const auto part = LowRankImaginaryPart(comm, n, share, tol, max_rank);
+  if (kind == "full rank" && n > max_rank)
+  {
+    CHECK(!part);
+    return;
+  }
+  if (kind == "low rank")
+  {
+    // A bound below the rank refuses it.
+    CHECK(!LowRankImaginaryPart(comm, n, share, tol, expected - 1));
+  }
+  REQUIRE(part);
+  CHECK(part->norm > 0.0);
+  if (kind == "zero")
+  {
+    CHECK(part->Rank() == 0);
+  }
+  if (kind == "low rank")
+  {
+    CHECK(part->Rank() == expected);
+  }
+  // U Λ U^T reproduces B to the tolerance, with orthonormal columns, the same on every
+  // process.
+  const int r = part->Rank();
+  double err = 0.0, orth = 0.0;
+  for (int j = 0; j < n; j++)
+  {
+    for (int i = 0; i < n; i++)
+    {
+      double x = 0.0;
+      for (int c = 0; c < r; c++)
+      {
+        x += part->U[i + c * n] * part->lambda[c] * part->U[j + c * n];
+      }
+      err = std::max(err, std::abs(x - B[i + j * n]));
+    }
+  }
+  for (int c = 0; c < r; c++)
+  {
+    for (int d = 0; d < r; d++)
+    {
+      double x = 0.0;
+      for (int i = 0; i < n; i++)
+      {
+        x += part->U[i + c * n] * part->U[i + d * n];
+      }
+      orth = std::max(orth, std::abs(x - (c == d)));
+    }
+  }
+  CHECK(err <= 10.0 * tol * part->norm);
+  CHECK(orth <= 1.0e-12);
+  double sum = std::accumulate(part->U.begin(), part->U.end(), 0.0), lo = sum, hi = sum;
+  Mpi::GlobalMin(1, &lo, comm);
+  Mpi::GlobalMax(1, &hi, comm);
+  CHECK(lo == hi);
+}
+
 TEST_CASE("The parts of a model record pass through rank 0 in chunks",
           "[substructure][Serial][Parallel]")
 {
