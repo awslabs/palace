@@ -554,7 +554,9 @@ LineIntegrator::LineIntegrator(const mfem::ParMesh &mesh_,
   }
 }
 
-double LineIntegrator::LocalIntegrate(const mfem::ParGridFunction &F) const
+double LineIntegrator::LocalIntegrate(
+    const mfem::ParGridFunction &F,
+    const std::function<double(const mfem::Vector &)> &scale) const
 {
   MFEM_VERIFY(F.FESpace()->GetMesh() == mesh_ptr,
               "LineIntegrator field does not live on the integration mesh!");
@@ -565,6 +567,12 @@ double LineIntegrator::LocalIntegrate(const mfem::ParGridFunction &F) const
   for (const auto &sample : samples)
   {
     F.GetVectorValue(sample.element, sample.point, val);
+    if (scale)
+    {
+      mfem::Vector x(sdim);
+      F.ParFESpace()->GetElementTransformation(sample.element)->Transform(sample.point, x);
+      val *= scale(x);
+    }
     for (int k = 0; k < ndot; k++)
     {
       result += sample.weighted_tangent[k] * val(k);

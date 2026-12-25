@@ -6,6 +6,7 @@
 
 #include <array>
 #include <complex>
+#include <functional>
 #include <vector>
 #include <mfem.hpp>
 
@@ -74,8 +75,11 @@ public:
   double Integrate(const mfem::ParGridFunction &F) const;
   std::complex<double> Integrate(const GridFunction &F) const;
 
-  // Local contribution only (not summed over processes).
-  double LocalIntegrate(const mfem::ParGridFunction &F) const;
+  // Local contribution only (not summed over processes), of the field times the given
+  // function of the coordinates, if any.
+  double
+  LocalIntegrate(const mfem::ParGridFunction &F,
+                 const std::function<double(const mfem::Vector &)> &scale = {}) const;
 
   int GetNumSubIntervals() const { return num_subintervals; }
   double GetPathLength() const { return path_length; }

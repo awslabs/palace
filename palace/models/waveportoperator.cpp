@@ -1925,6 +1925,20 @@ std::complex<double> WavePortData::GetVoltage(GridFunction &E) const
               "Wave ports expect complex-valued E field in port voltage calculation!");
   port_nd_transfer->Transfer(E.Real(), port_E->Real());
   port_nd_transfer->Transfer(E.Imag(), port_E->Imag());
+  if (floquet_phase)
+  {
+    // The voltage of the field F exp(-i k·x), where F is the solution.
+    mfem::Vector k(mat_op.GetWaveVector());
+    k *= mat_op.HasFloquetFrequencyScaling() ? omega0 : 1.0;
+    auto Cos = [&](const mfem::Vector &x) { return std::cos(k * x); };
+    auto Sin = [&](const mfem::Vector &x) { return std::sin(k * x); };
+    std::complex<double> V(voltage_integrator->LocalIntegrate(port_E->Real(), Cos) +
+                               voltage_integrator->LocalIntegrate(port_E->Imag(), Sin),
+                           voltage_integrator->LocalIntegrate(port_E->Imag(), Cos) -
+                               voltage_integrator->LocalIntegrate(port_E->Real(), Sin));
+    Mpi::GlobalSum(1, &V, port_nd_fespace->GetComm());
+    return V;
+  }
   return voltage_integrator->Integrate(*port_E);
 }
 

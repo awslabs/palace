@@ -93,6 +93,11 @@ SpaceOperator::SpaceOperator(const config::SolverData &solver,
   // Floquet wave vectors.
   surface_terms.GetFarfieldOp().CheckFloquetPassivity(solver, problem_type, units,
                                                       *mesh.back());
+  if (mat_op.HasWaveVector() && problem_type == ProblemType::DRIVEN)
+  {
+    lumped_port_op.SetUpFloquetPhase(boundaries.periodic, solver.driven.adaptive_tol == 0.0,
+                                     GetH1Space().Get());
+  }
 
   // The incident field of a plane wave is that of the background material around its
   // total-field region.
@@ -2999,6 +3004,7 @@ bool SpaceOperator::GetExcitationVector(int excitation_idx, double omega,
                                         ComplexVector &RHS)
 {
   // Frequency domain excitation vector: RHS = iω RHS1 + RHS2(ω).
+  lumped_port_op.PrepareFrequency(omega);
   RHS.SetSize(GetNDSpace().GetTrueVSize());
   RHS.UseDevice(true);
   RHS = 0.0;

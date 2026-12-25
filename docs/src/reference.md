@@ -615,10 +615,22 @@ specifying an offset distance ``d`` for each wave port:
 Lumped and Floquet ports have ``d = 0``, so the S-parameters between a wave port and a port of
 another type carry the factor of the wave port once, whichever of the two is excited.
 
-With a [Floquet wave vector](#Floquet-periodic-boundary-conditions), port voltages are those of
-the periodic electric field ``\bm{E}_p``, like the field output. The phase of the S-parameters
-between a wave port and a port of another type then depends on the origin of the mesh
-coordinates.
+With a [Floquet wave vector](#Floquet-periodic-boundary-conditions) ``\bm{k}_p``, the
+S-parameters and voltages of lumped and wave ports are those of the physical field ``\bm{E}``,
+while the field output is its periodic part ``\bm{E}_p``. The phase of the S-parameters between
+such a port and a Floquet port depends on the origin of the mesh coordinates. In the following
+cases, the ports and sources are applied to ``\bm{E}_p`` instead, without the phase
+``e^{-i \bm{k}_p \cdot \bm{x}}``:
+
+  - Adaptive frequency sweeps and eigenmode simulations do not support the phase yet, nor do
+    wave ports which touch second-order absorbing boundaries, or ports in a mesh which is
+    periodic itself, without `"BoundaryPairs"`.
+  - A lumped port which touches periodic boundaries continues in the neighboring cells, whose
+    phases ``\bm{E}_p`` takes into account. Along directions in which the port does not
+    continue, the phase of the wave vector is missing, and power is lost.
+  - A wave port which touches periodic boundaries has a mode which depends on ``\bm{k}_p``, but
+    is calculated without it.
+  - Surface currents and current dipoles are sources of ``\bm{E}_p``.
 
 ## Adaptive driven solver and reduced-order modeling
 

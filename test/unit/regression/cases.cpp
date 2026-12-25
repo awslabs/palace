@@ -3194,6 +3194,22 @@ TEST_CASE("rectangular_guide_driven_floquet", "[Serial][Parallel][GPU][Regressio
                                   opts);
 }
 
+// The guide of rectangular_guide_driven_floquet between a wave port and a lumped port, with
+// a Floquet wave vector across and along it which scales with frequency. The S-parameters
+// and the voltages of both ports do not depend on it: the reference is the result without
+// it, here within 3e-6. Without the phase of the wave vector in the ports, the phase of S₂₁
+// changes by 29 and 34 degrees.
+TEST_CASE("rectangular_guide_driven_floquet_lumped", "[Serial][Parallel][GPU][Regression]")
+{
+  palace::test::RegressionOptions opts;
+  opts.rtol = 1.0e-4;
+  opts.paraview_fields = false;
+  opts.unstored_files = {"domain-E.csv", "error-indicators.csv", "port-I.csv",
+                         "port-Z.csv"};
+  palace::test::RunRegressionCase("rectangular_guide", "driven_floquet_lumped.json",
+                                  "floquet_lumped", opts);
+}
+
 // A uniform guide, W x H x L = 1 x 0.5 x 2 m, between PEC plates y = 0 and y = H, with
 // absorbing sides x = 0 and x = W of second order, between two wave ports, at 0.4 to 0.6
 // GHz: the port mode is that of test::ExactAbsorbingParallelPlateKn, and with the term of
@@ -4398,6 +4414,22 @@ TEST_CASE("coaxial_lumped_wave", "[Serial][Parallel][GPU][Regression]")
   opts.custom_checks["port-Z.csv"] = TestWavePortInputImpedance(2, opts);
   palace::test::RunRegressionCase("coaxial", "coaxial_lumped_wave.json", "lumped_wave",
                                   opts);
+}
+
+// The lossless line between two coaxial lumped ports, one of them without excitation, with
+// a Floquet wave vector across and along it, on which the S-parameters do not depend (see
+// rectangular_guide_driven_floquet_lumped): the reference is the result without it, here
+// within 2e-4. Without the phase of the wave vector in the ports, the phase of S₂₁ changes
+// by 92 degrees.
+TEST_CASE("coaxial_lumped_floquet", "[Serial][Parallel][GPU][Regression]")
+{
+  palace::test::RegressionOptions opts;
+  opts.paraview_fields = false;
+  opts.unstored_files = {"domain-E.csv", "error-indicators.csv", "port-I.csv",
+                         "port-V.csv"};
+  opts.custom_checks["port-S.csv"] = ComparePortSParameters(1.0e-3, 0.0);
+  palace::test::RunRegressionCase("coaxial", "coaxial_lumped_floquet.json",
+                                  "lumped_floquet", opts);
 }
 
 // Uniform coaxial line of finite-conductivity conductors between two wave ports, whose port

@@ -28,6 +28,7 @@ namespace config
 {
 
 struct LumpedPortData;
+struct PeriodicBoundaryData;
 
 }  // namespace config
 
@@ -56,6 +57,11 @@ public:
   // per-port "SynthesisAnchor" config flag (default false).
   bool synthesis_anchor;
 
+  // The Floquet wave vector k at the current frequency (LumpedPortOperator::
+  // PrepareFrequency) of a port whose source and voltage are those of the electric field
+  // E = F exp(-i k·x), where F is the solution. Empty for all other ports.
+  mfem::Vector floquet_k;
+
 private:
   // Complex weight a = A exp(i φ) on the unit-power incident wave of this port, from the
   // configured "ExcitationAmplitude" and "ExcitationPhase". It is dimensionless and
@@ -65,7 +71,7 @@ private:
 
 protected:
   // Linear forms for postprocessing integrated quantities on the port.
-  mutable std::unique_ptr<mfem::LinearForm> v;
+  mutable std::unique_ptr<mfem::LinearForm> v, v_imag;
 
   // libCEED surface functionals for port power, voltage, and S-parameter computation,
   // replacing host boundary LinearForm paths when supported.
@@ -240,6 +246,12 @@ public:
   LumpedPortOperator(const IoData &iodata, const MaterialOperator &mat_op,
                      const mfem::ParMesh &mesh);
 
+  // Set the ports with the phase of the Floquet wave vector, and update it if it scales
+  // with frequency. The latter returns whether the excitation has changed.
+  void SetUpFloquetPhase(const config::PeriodicBoundaryData &periodic, bool uniform_sweep,
+                         mfem::ParFiniteElementSpace &h1_fespace);
+  bool PrepareFrequency(double omega);
+
   // Access data structures for the lumped port with the given index.
   const LumpedPortData &GetPort(int idx) const;
   auto begin() const { return ports.begin(); }
@@ -275,8 +287,9 @@ public:
   // excited port boundaries, -U_inc/(iω) for the real version (versus the full -U_inc for
   // the complex one). The incident field of each port includes its excitation weight, whose
   // real part is added to fbr, usable in the time domain, and whose imaginary part is added
-  // to fbi, for the frequency domain only. Both are frequency independent. Before the
-  // weight, time-harmonic excitations carry unit time-averaged incident power and time
+  // to fbi, for the frequency domain only. Both are frequency independent, except for the
+  // phases of a Floquet wave vector which scales with frequency (PrepareFrequency). Before
+  // the weight, time-harmonic excitations carry unit time-averaged incident power and time
   // domain ones unit instantaneous power (see LumpedPortData::GetExcitationPower).
   void AddExcitationBdrCoefficients(int excitation_idx, SumVectorCoefficient &fbr,
                                     SumVectorCoefficient &fbi, bool time_harmonic);

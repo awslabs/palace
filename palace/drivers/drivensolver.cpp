@@ -257,7 +257,12 @@ ErrorIndicator DrivenSolver::SweepUniform(SpaceOperator &space_op) const
                             omega_sample.size() * port_excitations.Size())
               : "");
 
-      // Solve linear system.
+      // Solve linear system. The lumped port sources only depend on frequency with a
+      // Floquet wave vector which does.
+      if (space_op.GetLumpedPortOp().PrepareFrequency(omega))
+      {
+        space_op.GetExcitationVector1(excitation_idx, RHS1);
+      }
       space_op.GetExcitationVector2(excitation_idx, omega, RHS);
       if (has_RHS1)
       {
