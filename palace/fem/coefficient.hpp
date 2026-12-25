@@ -1149,6 +1149,35 @@ public:
   }
 };
 
+// Compute the in-plane H field of a waveguide mode, Ht = μ⁻¹ Bt, with the μ⁻¹ of the
+// element (on a 2D mesh, the inverse of the in-plane block of μ, as in the mode solve).
+class ModeInPlaneHCoefficient : public mfem::VectorCoefficient
+{
+  ModeInPlaneBCoefficient bt;
+  const MaterialOperator &mat_op;
+
+public:
+  ModeInPlaneHCoefficient(const MaterialOperator &mat_op, const mfem::ParGridFunction &et_r,
+                          const mfem::ParGridFunction &et_i,
+                          const mfem::ParGridFunction &ez_r,
+                          const mfem::ParGridFunction &ez_i, double kn_r, double kn_i,
+                          double omega, bool compute_real)
+    : mfem::VectorCoefficient(2),
+      bt(et_r, et_i, ez_r, ez_i, kn_r, kn_i, omega, compute_real), mat_op(mat_op)
+  {
+  }
+
+  void Eval(mfem::Vector &V, mfem::ElementTransformation &T,
+            const mfem::IntegrationPoint &ip) override
+  {
+    double B_data[2];
+    mfem::Vector B(B_data, 2);
+    bt.Eval(B, T, ip);
+    V.SetSize(2);
+    mat_op.GetInvPermeability(T.Attribute).Mult(B, V);
+  }
+};
+
 }  // namespace palace
 
 #endif  // PALACE_FEM_COEFFICIENT_HPP

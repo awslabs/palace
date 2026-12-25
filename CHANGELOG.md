@@ -161,6 +161,13 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
 
 #### Bug Fixes
 
+  - Fixed the current of the voltage-current impedance `Z_VI` (and so `L_VI` and `C_VI`) of
+    boundary mode simulations in magnetic materials: the current is now the line integral of
+    the in-plane magnetic field `H_t = μ⁻¹ B_t`, instead of `B_t`, which was only correct
+    for `μ_r = 1`: for a CPW on a substrate with `μ_r = 2`, `Z_VI` was 28% lower than
+    `Z_PV`. `H_t` is projected onto the edge elements with the mean of the values of the
+    elements sharing each edge, so `Z_VI` also changes slightly for `μ_r = 1`.
+    [PR 1374](https://github.com/awslabs/palace/pull/1374).
   - Fixed the exact wave port mode solves in the online sweep of adaptive driven
     simulations with circuit synthesis (`"AdaptiveCircuitSynthesis"`), which used the
     tolerances of the synthesis, 1e-11 for the eigenvalue solve and 1e-12 for its linear
