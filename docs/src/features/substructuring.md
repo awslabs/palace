@@ -144,7 +144,7 @@ one that cuts through a finely meshed area. Its memory does too: ``\bm{S}_E`` is
 (``|\Gamma|^2`` values, 7 GB at ``|\Gamma| = 30{,}000``), distributed over a grid of processes
 (STRUMPACK and SuperLU_DIST form it whole on one process first), and the region solve holds as many
 values again. A saved model holds its lower triangle, and a driven model one per frequency or
-sample, complex (see [Driven problems](#Driven-problems)). One process holds the whole mesh to write
+sample (see [Driven problems](#Driven-problems)). One process holds the whole mesh to write
 the mesh of the region. The [transmon example](@ref substructuring-transmon-example) retags the
 elements of an existing mesh by the position of their centroids.
 
@@ -404,11 +404,13 @@ voltage of a lumped port, would depend on both sides.
     freedom, matched by their coordinates, depend on the partition), frequency-dependent
     permittivity, PML regions, `"AdaptiveCircuitSynthesis"` and the adaptive refinement of the
     region in online sweeps are not supported yet. The model holds one dense
-    ``|\Gamma| \times |\Gamma|`` matrix per frequency or sample (16 bytes per entry of its lower
-    triangle). The processes hold it distributed, each a share of its lower triangle, which they
-    read in parallel online and which one process writes in chunks offline; the samples of an
-    adaptive sweep are distributed alike, and its passivity checks factor ``\mathrm{Im}\,\bm{S}_E``
-    on a grid of the processes.
+    ``|\Gamma| \times |\Gamma|`` matrix per frequency or sample by its lower triangle: real (8 bytes
+    per entry), with its imaginary part as a factorization of rank at most ``|\Gamma|/8`` to
+    ``10^{-14}`` of its norm, as for an environment lossless but for its lumped ports, or else
+    complex (16 bytes per entry). The processes hold it distributed, each a share of its lower
+    triangle, which they read in parallel online and which one process writes in chunks offline; the
+    samples of an adaptive sweep are distributed alike, and its passivity checks factor
+    ``\mathrm{Im}\,\bm{S}_E`` on a grid of the processes.
 
 ## [Example: transmon capacitance](@id substructuring-transmon-example)
 
