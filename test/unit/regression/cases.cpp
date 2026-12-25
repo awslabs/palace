@@ -5815,11 +5815,8 @@ TEST_CASE("cpw2d_thick_conductivity", "[Serial][Parallel][GPU][Regression]")
                                   "thick_conductivity", opts);
 }
 
-// cpw2d_thick_conductivity on a magnetic substrate (μ_r = 2). The current loop around the
-// center conductor crosses the substrate/vacuum interface, so Z_VI matches Z_PV only if the
-// current integrates the in-plane H_t = μ⁻¹ B_t, and not B_t: with B_t, Z_VI was 28% lower
-// than Z_PV (issue 893). Z_VI is excluded from the CSV comparison, so the impedance check
-// is what tests this.
+// cpw2d_thick_conductivity on a μ_r = 2 substrate: the current loop crosses it, so Z_VI
+// matches Z_PV only if the current integrates H_t = μ⁻¹ B_t, not B_t (issue 893).
 TEST_CASE("cpw2d_thick_permeability", "[Serial][Parallel][GPU][Regression]")
 {
   palace::test::RegressionOptions opts;

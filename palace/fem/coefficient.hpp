@@ -1149,13 +1149,8 @@ public:
   }
 };
 
-// In-plane magnetic field intensity of a waveguide mode, Ht = μ⁻¹ Bt, with the inverse
-// permeability of the element being evaluated. On a 2D mesh, GetInvPermeability is the
-// inverse of the in-plane (2 x 2) block of μ, not the in-plane block of μ⁻¹ (they differ
-// only when μ is tilted out of the plane), consistent with the mode solve and the power.
-// Project this with ProjectDiscCoefficient(..., ARITHMETIC), which takes for each edge the
-// mean of the one-sided tangential values of the elements sharing it, independent of the
-// element order and the partitioning.
+// Compute the in-plane H field of a waveguide mode, Ht = μ⁻¹ Bt, with the μ⁻¹ of the
+// element (on a 2D mesh, the inverse of the in-plane block of μ, as in the mode solve).
 class ModeInPlaneHCoefficient : public mfem::VectorCoefficient
 {
   ModeInPlaneBCoefficient bt;

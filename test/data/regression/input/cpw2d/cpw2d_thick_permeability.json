@@ -19,8 +19,7 @@
     "Materials":
     [
       {
-        // A magnetic substrate: the current loop below crosses the substrate/vacuum
-        // interface, so Z_VI is only right if the current integrates H_t = μ⁻¹ B_t.
+        // The current loop crosses this μ_r = 2 substrate, which tests H_t = μ⁻¹ B_t.
         "Attributes": [1],
         "Permeability": 2.0,
         "Permittivity": 11.47,

@@ -3435,12 +3435,8 @@ std::optional<double> PostOperator<solver_t>::MeasureAndPrintAll(
   };
   std::set<int> filled_voltage_postpro;
 
-  // The current I = ∮ H · t dl needs Ht = μ⁻¹ Bt, not Bt (they differ when μ_r ≠ 1). Build
-  // Ht on the ND space only if some impedance entry has a current (a current path or
-  // current attributes). The projection takes, for each edge, the mean of the one-sided
-  // tangential values of the elements sharing it, on every edge and not only where μ
-  // jumps: this is independent of the element order and the partitioning, and also
-  // changes Z_VI slightly where μ_r = 1.
+  // The current I = ∮ H · t dl needs Ht = μ⁻¹ Bt. The tangential values of the elements
+  // sharing an edge differ, so take their mean, which does not depend on the partitioning.
   std::unique_ptr<GridFunction> Ht_inplane;
   if (HasCurrent())
   {
