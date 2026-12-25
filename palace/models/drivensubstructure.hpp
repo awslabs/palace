@@ -155,10 +155,18 @@ std::string LimitedRegions(const std::vector<double> &limited, double unit);
 //
 struct DrivenSubstructureModel
 {
-  static constexpr int kVersion = 14;  // of the model (a new header record leaves it)
+  static constexpr int kVersion = 16;  // of the model (a new header record leaves it)
   // Of a model with a modal part, whose records are remainders, which a version that does
   // not know it would take for the whole condensation.
-  static constexpr int kModalVersion = 15;
+  static constexpr int kModalVersion = 17;
+  // The versions before real records (see AppendRecord), which hold complex ones only and
+  // are read as well.
+  static constexpr int kComplexVersion = 14, kComplexModalVersion = 15;
+  // A real record holds the imaginary part of S_E as U diag(lambda) U^T, to
+  // kRealRecordTol ‖S_E‖₂, when its rank is at most nG / kRealRecordRankDivisor (see
+  // LowRankImaginaryPart).
+  static constexpr double kRealRecordTol = 1.0e-14;
+  static constexpr int kRealRecordRankDivisor = 8;
   static constexpr int kSourceFp = 7;  // see DrivenSubstructure::SourceFingerprint
   // Relative tolerance of the comparisons of the environment with that of a saved model:
   // its fingerprint and element moments are sums over elements, which the partition changes
@@ -252,9 +260,15 @@ struct DrivenSubstructureModel
   // Number of complete records of frequencies in the file.
   int NumRecords(const std::string &path) const;
 
-  // The positions in a model file of the payloads of its records, in order, each checked to
-  // be of RecordBytes() (on every process). Collective.
-  std::vector<long long> RecordPositions(const std::string &path, MPI_Comm comm) const;
+  // The records of the frequencies in a model file, in order: the position of the payload
+  // of each, and the rank of the imaginary part of a real one (-1 for a complex one), each
+  // checked to be of its size (on every process). Collective.
+  struct RecordLayout
+  {
+    long long pos;
+    int rank;
+  };
+  std::vector<RecordLayout> RecordLayouts(const std::string &path, MPI_Comm comm) const;
   // The file cut to the header and its first n records (for a restarted sweep).
   void TruncateRecords(const std::string &path, int n) const;
 
@@ -286,9 +300,13 @@ struct DrivenSubstructureModel
   static bool Passive(const std::complex<double> *share, int n, double tol,
                       const BlockCyclicGrid &grid);
 
-private:
+  // The bytes of a complex record, and of a real one with an imaginary part of rank r: the
+  // real part of S_E by the columns of its lower triangle, r, the r eigenvalues and the
+  // nG x r factor of its imaginary part, then g, h and c.
   std::size_t RecordBytes() const;
+  std::size_t RealRecordBytes(int r) const;
 
+private:
   // The modal part from the entries of its record (see WriteModes), false for entries
   // which are not those of one.
   bool SetModalPart(const std::vector<std::complex<double>> &x);

@@ -1361,7 +1361,8 @@ namespace
 // per field or group of fields after DHED [kVersion], and the record of the environment
 // (later ones supersede them, as the frequencies of an adaptive sweep are added; a reader
 // skips the records it does not know); and the condensed environment at each frequency, in
-// the order of the frequencies. The header records: DFPC [the fingerprint centers, 9
+// the order of the frequencies, a real record DRRL or a complex one DREC (see
+// AppendRecord). The header records: DFPC [the fingerprint centers, 9
 // doubles], DENF [env_fp], DEXC [excitations], DSFP [exc_fp], DPRT [ports], DPRA
 // [port_attributes], DFRQ [omega], DWGT [weights, empty for an exact model] and DSMP
 // [error, tol, passivity, converged (1 or 0)].
@@ -1381,7 +1382,8 @@ constexpr std::uint32_t kHeaderTag = ModelFile::Tag("DHED"),
                         kModesTag = ModelFile::Tag("DMOD"),
                         kModesWindowTag = ModelFile::Tag("DMWN"),
                         kEnvRecordTag = substructuring::kEnvironmentRecordTag,
-                        kRecordTag = ModelFile::Tag("DREC");
+                        kRecordTag = ModelFile::Tag("DREC"),
+                        kRealRecordTag = ModelFile::Tag("DRRL");
 
 // Append the entries of x as the record tag.
 template <typename T>
@@ -1401,7 +1403,7 @@ std::vector<ModelFile::Record> FrequencyRecords(const ModelFile &file)
   std::vector<ModelFile::Record> records;
   for (const auto &r : file.records)
   {
-    if (r.tag == kRecordTag)
+    if (r.tag == kRecordTag || r.tag == kRealRecordTag)
     {
       records.push_back(r);
     }
@@ -1931,6 +1933,13 @@ std::size_t DrivenSubstructureModel::RecordBytes() const
   return sizeof(std::complex<double>) * (sz[0] + sz[1] + sz[2] + sz[3]);
 }
 
+std::size_t DrivenSubstructureModel::RealRecordBytes(int r) const
+{
+  const auto sz = PartSizes();
+  return sizeof(double) * (sz[0] + 1 + static_cast<std::size_t>(r) * (nG + 1)) +
+         sizeof(std::complex<double>) * (sz[1] + sz[2] + sz[3]);
+}
+
 void DrivenSubstructureModel::WriteHeader(const std::string &path, bool create) const
 {
   MFEM_VERIFY(weights.empty() || weights.size() == omega.size(),
@@ -1973,24 +1982,61 @@ void DrivenSubstructureModel::AppendRecord(const std::string &path, const Record
                                            MPI_Comm comm) const
 {
   // S_E by the columns of its lower triangle, from the shares of the processes, then g, h
-  // and c.
+  // and c: real, with its imaginary part as r, the r eigenvalues and the nG x r factor of
+  // U diag(lambda) U^T after it, when that part is of low rank, else complex.
   using T = std::complex<double>;
   const auto size = TriangleShareSizes(nG, comm);
+  const auto low =
+      LowRankImaginaryPart(comm, nG, r.S, kRealRecordTol, nG / kRealRecordRankDivisor);
+  auto writer = [](std::ostream &f)
+  {
+    return [&f]<typename V>(const V *x, std::size_t n)
+    {
+      f.write(reinterpret_cast<const char *>(x),
+              static_cast<std::streamsize>(sizeof(V) * n));
+    };
+  };
+  auto tail = [&](std::ostream &f)
+  {
+    auto write = writer(f);
+    write(r.g.data(), r.g.size());
+    write(r.h.data(), r.h.size());
+    write(r.c.data(), r.c.size());
+  };
+  if (!low)
+  {
+    ModelFile::Append(
+        path, comm, kRecordTag, static_cast<long long>(RecordBytes()),
+        [&](std::ostream &f)
+        {
+          auto write = writer(f);
+          ToRoot<T>(comm, r.S, size, kTriangleChunk,
+                    [&](const T *x, std::size_t n) { write(x, n); });
+          tail(f);
+        },
+        [&]() { ToRoot<T>(comm, r.S, size, kTriangleChunk, {}); });
+    return;
+  }
+  std::vector<double> re(r.S.size());
+  for (std::size_t q = 0; q < re.size(); q++)
+  {
+    re[q] = r.S[q].real();
+  }
+  const int rank = low->Rank();
   ModelFile::Append(
-      path, comm, kRecordTag, static_cast<long long>(RecordBytes()),
+      path, comm, kRealRecordTag, static_cast<long long>(RealRecordBytes(rank)),
       [&](std::ostream &f)
       {
-        auto write = [&f](const T *x, std::size_t n)
-        {
-          f.write(reinterpret_cast<const char *>(x),
-                  static_cast<std::streamsize>(sizeof(T) * n));
-        };
-        ToRoot<T>(comm, r.S, size, kTriangleChunk, write);
-        write(r.g.data(), r.g.size());
-        write(r.h.data(), r.h.size());
-        write(r.c.data(), r.c.size());
+        auto write = writer(f);
+        ToRoot<double>(comm, re, size, kTriangleChunk,
+                       [&](const double *x, std::size_t n) { write(x, n); });
+        const double rr = rank;
+        write(&rr, 1);
+        write(low->lambda.data(), low->lambda.size());
+        write(low->U.data(), low->U.size());
+        tail(f);
       },
-      [&]() { ToRoot<T>(comm, r.S, size, kTriangleChunk, {}); });
+      [&]() { ToRoot<double>(comm, re, size, kTriangleChunk, {}); });
 }
 
 void DrivenSubstructureModel::WriteModes(const std::string &path) const
@@ -2045,7 +2091,9 @@ void DrivenSubstructureModel::ReadShared(const ModelFile &file, const std::strin
   { ReadTag(file, path, comm, tag, v, incomplete); };
   std::vector<int> head;
   read(kHeaderTag, head);
-  version(head.size() == 1 && (head[0] == kVersion || head[0] == kModalVersion));
+  version(head.size() == 1 &&
+          (head[0] == kVersion || head[0] == kModalVersion || head[0] == kComplexVersion ||
+           head[0] == kComplexModalVersion));
   std::vector<double> centers;
   read(kCentersTag, centers);
   incomplete(centers.size() == 9);
@@ -2068,7 +2116,7 @@ void DrivenSubstructureModel::ReadShared(const ModelFile &file, const std::strin
   // The modal part of a model of the modal version, which its records exclude, and the
   // window of the search of a run with "EnvironmentModes", even one that found no mode.
   modal = {};
-  if (head[0] == kModalVersion)
+  if (head[0] == kModalVersion || head[0] == kComplexModalVersion)
   {
     std::vector<std::complex<double>> x;
     read(kModesTag, x);
@@ -2241,17 +2289,38 @@ bool DrivenSubstructureModel::SameHeader(const DrivenSubstructureModel &saved,
   return true;
 }
 
-std::vector<long long> DrivenSubstructureModel::RecordPositions(const std::string &path,
-                                                                MPI_Comm comm) const
+std::vector<DrivenSubstructureModel::RecordLayout>
+DrivenSubstructureModel::RecordLayouts(const std::string &path, MPI_Comm comm) const
 {
-  std::vector<long long> pos;
-  for (const auto &r : FrequencyRecords(ModelFile::Read(path, comm)))
+  // The rank of a real record after its real part, read on root.
+  const auto records = FrequencyRecords(ModelFile::Read(path, comm));
+  std::vector<double> ranks(records.size(), -1.0);
+  if (Mpi::Root(comm))
   {
-    MFEM_VERIFY(r.size == static_cast<long long>(RecordBytes()),
-                "Truncated substructuring model \"" << path << "\"!");
-    pos.push_back(r.pos);
+    std::ifstream f(path, std::ios::binary);
+    for (std::size_t j = 0; j < records.size(); j++)
+    {
+      if (records[j].tag == kRealRecordTag && f)
+      {
+        f.seekg(records[j].pos + static_cast<long long>(sizeof(double) * PartSizes()[0]));
+        f.read(reinterpret_cast<char *>(&ranks[j]), sizeof(double));
+        ranks[j] = f ? ranks[j] : -2.0;
+      }
+    }
   }
-  return pos;
+  Mpi::Broadcast(static_cast<int>(ranks.size()), ranks.data(), 0, comm);
+  std::vector<RecordLayout> layouts;
+  for (std::size_t j = 0; j < records.size(); j++)
+  {
+    const int r = static_cast<int>(ranks[j]);
+    MFEM_VERIFY(records[j].size == static_cast<long long>((records[j].tag == kRecordTag)
+                                                              ? RecordBytes()
+                                                          : (r >= 0) ? RealRecordBytes(r)
+                                                                     : 0),
+                "Truncated substructuring model \"" << path << "\"!");
+    layouts.push_back({records[j].pos, (records[j].tag == kRecordTag) ? -1 : r});
+  }
+  return layouts;
 }
 
 std::vector<int> EnvironmentPorts(const IoData &iodata, const DrivenSubstructure &ds,

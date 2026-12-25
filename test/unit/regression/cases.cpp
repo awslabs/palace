@@ -3373,7 +3373,7 @@ TEST_CASE("substructuring_driven_offline_restart", "[Serial][Parallel][Regressio
   opts.linear_solver_policy = force_default_solver;
   opts.paraview_fields = false;
   opts.setup_config = "driven_offline.json";
-  const std::complex<double> sentinel(12345.0, -678.0);
+  const double sentinel = 12345.0;
   opts.after_setup = [&](const fs::path &dir)
   {
     if (!palace::Mpi::Root(palace::Mpi::World()))
@@ -3425,7 +3425,7 @@ TEST_CASE("substructuring_driven_offline_restart", "[Serial][Parallel][Regressio
     std::vector<ModelFile::Record> records;
     for (const auto &r : ModelFile::Read(model.string(), MPI_COMM_SELF).records)
     {
-      if (r.tag == ModelFile::Tag("DREC"))
+      if (r.tag == ModelFile::Tag("DREC") || r.tag == ModelFile::Tag("DRRL"))
       {
         records.push_back(r);
       }
@@ -3456,7 +3456,7 @@ TEST_CASE("substructuring_driven_offline_restart", "[Serial][Parallel][Regressio
       const auto y = palace::test::ReadDrivenRecord(ref, full, j);
       if (j == 0)
       {
-        CHECK(x[0] == sentinel);
+        CHECK(x[0].real() == sentinel);
         x[0] = y[0];
       }
       double diff = 0.0, scale = 0.0;
@@ -3507,7 +3507,8 @@ TEST_CASE("substructuring_driven_online_flux", "[Serial][Parallel][Regression]")
 // greedily for a rational model of its condensed data, and an online sweep at frequencies
 // between the samples solves the redesigned region of substructuring_driven_online against
 // it. The references are a regular simulation of the redesigned configuration, in the
-// online run's columns.
+// online run's columns. The environment is lossless but for its lumped ports, so that the
+// model's records are real, their imaginary parts of low rank.
 TEST_CASE("substructuring_driven_adaptive", "[Serial][Parallel][Regression]")
 {
   palace::test::RegressionOptions opts;
@@ -3516,6 +3517,23 @@ TEST_CASE("substructuring_driven_adaptive", "[Serial][Parallel][Regression]")
   opts.linear_solver_policy = force_default_solver;
   opts.paraview_fields = false;
   opts.setup_config = "driven_offline_adaptive.json";
+  opts.after_setup = [](const std::filesystem::path &dir)
+  {
+    if (!palace::Mpi::Root(palace::Mpi::World()))
+    {
+      return;
+    }
+    const auto path = (dir / "postpro" / "offline_adaptive" / "environment.model").string();
+    palace::DrivenSubstructureModel m;
+    m.ReadHeader(path, MPI_COMM_SELF);
+    const auto layouts = m.RecordLayouts(path, MPI_COMM_SELF);
+    REQUIRE(!layouts.empty());
+    for (const auto &layout : layouts)
+    {
+      CHECK(layout.rank >= 0);
+      CHECK(m.RealRecordBytes(layout.rank) <= 0.6 * m.RecordBytes());
+    }
+  };
   palace::test::RunRegressionCase("substructuring_driven", "driven_online_adaptive.json",
                                   "online_adaptive", opts);
 }

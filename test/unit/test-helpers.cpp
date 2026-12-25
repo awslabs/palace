@@ -275,15 +275,47 @@ std::vector<std::array<mfem::Vector, 3>> ObliqueFrames(int num_frames)
 std::vector<std::complex<double>> ReadDrivenRecord(const DrivenSubstructureModel &model,
                                                    const std::string &path, int j)
 {
-  const auto pos = model.RecordPositions(path, MPI_COMM_SELF);
-  MFEM_VERIFY(j >= 0 && static_cast<std::size_t>(j) < pos.size(),
+  // A complex record as saved, or a real one with its imaginary part U diag(lambda) U^T
+  // added back.
+  const auto layouts = model.RecordLayouts(path, MPI_COMM_SELF);
+  MFEM_VERIFY(j >= 0 && static_cast<std::size_t>(j) < layouts.size(),
               "No record " << j << " in the substructuring model \"" << path << "\"!");
+  const auto [pos, rank] = layouts[j];
   const auto sz = model.PartSizes();
   std::vector<std::complex<double>> x(sz[0] + sz[1] + sz[2] + sz[3]);
   std::ifstream f(path, std::ios::binary);
-  f.seekg(pos[j]);
-  f.read(reinterpret_cast<char *>(x.data()),
-         static_cast<std::streamsize>(x.size() * sizeof(std::complex<double>)));
+  f.seekg(pos);
+  auto read = [&f](auto *y, std::size_t n)
+  { f.read(reinterpret_cast<char *>(y), static_cast<std::streamsize>(sizeof(*y) * n)); };
+  if (rank < 0)
+  {
+    read(x.data(), x.size());
+  }
+  else
+  {
+    const int n = model.nG;
+    std::vector<double> re(sz[0]), lambda(rank), U(static_cast<std::size_t>(rank) * n);
+    double r = 0.0;
+    read(re.data(), re.size());
+    read(&r, 1);
+    read(lambda.data(), lambda.size());
+    read(U.data(), U.size());
+    read(x.data() + sz[0], x.size() - sz[0]);
+    std::size_t e = 0;
+    for (int b = 0; b < n; b++)
+    {
+      for (int a = b; a < n; a++, e++)
+      {
+        double im = 0.0;
+        for (int c = 0; c < rank; c++)
+        {
+          im += U[a + static_cast<std::size_t>(c) * n] * lambda[c] *
+                U[b + static_cast<std::size_t>(c) * n];
+        }
+        x[e] = {re[e], im};
+      }
+    }
+  }
   MFEM_VERIFY(f, "Truncated substructuring model \"" << path << "\"!");
   return x;
 }
