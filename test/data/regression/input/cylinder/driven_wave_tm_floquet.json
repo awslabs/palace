@@ -1,0 +1,72 @@
+{
+  "Problem":
+  {
+    "Type": "Driven",
+    "Verbose": 2,
+    "Output": "postpro/driven_wave_tm_floquet"
+  },
+  "Model":
+  {
+    "Mesh": "mesh/cylinder_hex.msh",
+    "L0": 1.0e-2  // cm
+  },
+  "Domains":
+  {
+    "Materials":
+    [
+      {
+        "Attributes": [1],
+        "Permittivity": 2.08
+      }
+    ]
+  },
+  "Boundaries":
+  {
+    "Periodic":
+    {
+      // Across and along the axis z of the guide.
+      "FloquetWaveVector": [0.3, 0.2, 0.25],
+      "FloquetReferenceFrequency": 3.0,
+      "BoundaryPairs": []
+    },
+    "WavePort":
+    [
+      {
+        "Index": 1,
+        "Attributes": [2],
+        "Mode": 3,  // TM01, as in driven_wave_tm
+        "Excitation": true,
+        "KSPTol": 1e-8,
+        "EigenTol": 1e-6
+      },
+      {
+        "Index": 2,
+        "Attributes": [3],
+        "Mode": 3,
+        "KSPTol": 1e-8,
+        "EigenTol": 1e-6
+      }
+    ],
+    "PEC":
+    {
+      "Attributes": [4]
+    }
+  },
+  "Solver":
+  {
+    "Order": 3,
+    "Device": "CPU",
+    "Driven":
+    {
+      "Samples": [{"Type": "Point", "Freq": [3.4]}],
+      "SaveStep": 0
+    },
+    "Linear":
+    {
+      "Type": "Default",
+      "KSPType": "GMRES",
+      "Tol": 1.0e-9,
+      "MaxIts": 100
+    }
+  }
+}

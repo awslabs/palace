@@ -615,6 +615,11 @@ specifying an offset distance ``d`` for each wave port:
 Lumped and Floquet ports have ``d = 0``, so the S-parameters between a wave port and a port of
 another type carry the factor of the wave port once, whichever of the two is excited.
 
+With a [Floquet wave vector](#Floquet-periodic-boundary-conditions), port voltages are those of
+the periodic electric field ``\bm{E}_p``, like the field output. The phase of the S-parameters
+between a wave port and a port of another type then depends on the origin of the mesh
+coordinates.
+
 ## Adaptive driven solver and reduced-order modeling
 
 The driven solver assembles a frequency-dependent linear system of the form

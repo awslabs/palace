@@ -3111,6 +3111,24 @@ TEST_CASE("cylinder_driven_wave_tm_aniso", "[Serial][Parallel][GPU][Regression]"
                                   "driven_wave_tm_aniso", opts);
 }
 
+// Without periodic boundaries, a Floquet wave vector is only a change of gauge, so that the
+// S-parameters of a guide between two wave ports do not depend on it. For the TM01 mode of
+// the lossless guide of cylinder_driven_wave_tm, of radius 2.74 cm and length 5.48 cm, with
+// a wave vector across and along the guide: S₂₁ = exp(−ikₙL) (here within 4e-3, from the
+// mesh of the circle, as without the wave vector) and |S₁₁| is −106 dB. Without the phase
+// of the wave vector in the modes of the ports, |S₂₁| = 0.72.
+TEST_CASE("cylinder_driven_wave_tm_floquet", "[Serial][Parallel][GPU][Regression]")
+{
+  palace::test::RegressionOptions opts;
+  opts.paraview_fields = false;
+  opts.unstored_files = {"domain-E.csv", "error-indicators.csv"};
+  opts.custom_checks["port-S.csv"] = TestWavePortMatchedGuide(
+      [](double k) { return std::sqrt(2.08 * k * k - std::pow(2.404826 / 2.74e-2, 2)); },
+      5.48e-2, -90.0, 5.0e-3);
+  palace::test::RunRegressionCase("cylinder", "driven_wave_tm_floquet.json",
+                                  "driven_wave_tm_floquet", opts);
+}
+
 // A uniform PEC guide, W x H x L = 1 x 0.4 x 1 m, at 0.5 GHz, between two wave ports, with
 // μ = diag(μx, μy, μz) = diag(2, 3, 1): the port mode with E along y has kₙ² = μx (k² -
 // (π/W)²/μz), the propagation constant of μy without the rotation of μ⁻¹ in the plane of
@@ -3158,6 +3176,22 @@ TEST_CASE("rectangular_guide_driven_aniso_rotated", "[Serial][Parallel][GPU][Reg
   opts.custom_checks["port-S.csv"] = TestWavePortMatchedGuide({}, 1.0, -50.0, 0.0);
   palace::test::RunRegressionCase("rectangular_guide", "driven_aniso_rotated.json",
                                   "aniso_rotated", opts);
+}
+
+// The TE10 mode of the same guide in vacuum at 0.2 GHz, with a Floquet wave vector across
+// it (30 degrees), on which the S-parameters do not depend, as for
+// cylinder_driven_wave_tm_floquet: S₂₁ = exp(−ikₙL) (here within 7e-4) and |S₁₁| is −83 dB.
+// Without the phase of the wave vector in the modes of the ports, |S₂₁| = 0.86.
+TEST_CASE("rectangular_guide_driven_floquet", "[Serial][Parallel][GPU][Regression]")
+{
+  palace::test::RegressionOptions opts;
+  opts.paraview_fields = false;
+  opts.unstored_files = {"domain-E.csv", "error-indicators.csv"};
+  opts.custom_checks["port-S.csv"] = TestWavePortMatchedGuide(
+      [](double k) { return std::sqrt(k * k - std::pow(std::numbers::pi, 2)); }, 1.0, -70.0,
+      2.0e-3);
+  palace::test::RunRegressionCase("rectangular_guide", "driven_floquet.json", "floquet",
+                                  opts);
 }
 
 // A uniform guide, W x H x L = 1 x 0.5 x 2 m, between PEC plates y = 0 and y = H, with
@@ -4071,13 +4105,23 @@ TEST_CASE("patch_antenna_pml", "[Serial][Parallel][GPU][Regression]")
 // constant permittivity ε(ω) solved at each frequency. The Floquet S-parameters are
 // compared as complex values, so that their phases are checked too, with an absolute
 // tolerance of 1e-8 (-160 dB): the orders that are not excited are round-off below -170
-// dB, and the excited orders, down to -52 dB, are compared to the relative tolerance.
+// dB, and the excited orders, down to -52 dB, are compared to the relative tolerance. The
+// power balance (within 1.5e-4) needs the phase of the Floquet wave vector in the mode of
+// the wave port: without it, up to 2e-3 of the power is lost.
 TEST_CASE("floquet_wave_dispersive", "[Serial][Parallel][GPU][Regression]")
 {
   palace::test::RegressionOptions opts;
   opts.rtol = 1.0e-5;
   opts.atol = 1.0e-16;
-  opts.custom_checks["port-floquet-S.csv"] = ComparePortSParameters(opts.rtol, 1.0e-8);
+  opts.custom_checks["port-floquet-S.csv"] =
+      [compare = ComparePortSParameters(opts.rtol, 1.0e-8),
+       power = TestFloquetSParams(1.5e-4, 1.0e-8, /*linear=*/true)](
+          palace::Table &actual, palace::Table &reference,
+          const std::filesystem::path &actual_path)
+  {
+    compare(actual, reference, actual_path);
+    power(actual, reference, actual_path);
+  };
   opts.paraview_fields = false;
   palace::test::RunRegressionCase("floquet_wave", "floquet_wave_dispersive.json",
                                   "floquet_wave_dispersive", opts);

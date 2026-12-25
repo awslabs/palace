@@ -74,6 +74,10 @@ public:
   // and the port boundary condition its term along them (GetModeEdgeIntegrator).
   bool second_order_farfield_edges = false;
 
+  // Whether the mode has the phase of the Floquet wave vector as a source and projection of
+  // the solution, which is the periodic part of the field (set by WavePortOperator).
+  bool floquet_phase = false;
+
   // The edges of the cross-section on second-order absorbing boundaries, for each element
   // of the port submesh: its local edges there, the coefficient μ⁻¹c of the absorbing
   // boundary for the material of the element (with its high-frequency permittivity), and
@@ -304,11 +308,11 @@ public:
   // Modal n×H coefficient used to inject the excitation and to assemble the wave-port LHS
   // operator. With include_gradient=false the ∇ₜEₙ longitudinal-gradient term is dropped
   // (scalar-admittance n×H), matching the sparse local boundary mass; used to build
-  // W_scalar.
+  // W_scalar. With floquet_phase, phase_sign is 1 for a source and -1 for a projection.
   std::unique_ptr<mfem::VectorCoefficient>
-  GetModeExcitationCoefficientReal(bool include_gradient = true) const;
+  GetModeExcitationCoefficientReal(bool include_gradient = true, int phase_sign = 1) const;
   std::unique_ptr<mfem::VectorCoefficient>
-  GetModeExcitationCoefficientImag(bool include_gradient = true) const;
+  GetModeExcitationCoefficientImag(bool include_gradient = true, int phase_sign = 1) const;
 
   // The term of the second-order absorbing boundary condition along the edges of the port
   // on such boundaries, which the absorbing faces beyond the port give the port boundary
@@ -509,12 +513,15 @@ public:
   // the PROM / adaptive sweep can build the Galerkin projection Wᵣ = Σ_k g_k
   // (Vᵀs_k)(Vᵀs_k)ᵀ directly instead of applying the matrix-free operator. `s` lives on the
   // parent ND true-dof space with essential dofs eliminated; `g = ±iω/R`; `port` is the
-  // index of the wave port the term belongs to.
+  // index of the wave port the term belongs to. With the phase of a Floquet wave vector,
+  // the term is g·s·wᵀ, and `partner` is the index of the term with the vector w, whose g
+  // is 0.
   struct ModalCorrectionTerm
   {
     std::unique_ptr<ComplexVector> s;
     std::complex<double> g;
     int port;
+    int partner = -1;
   };
 
   // Assemble the rank-1 terms of the modal correction W = Σ_ports (W_full − W_scalar) over
