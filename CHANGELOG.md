@@ -161,6 +161,10 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
 
 #### Bug Fixes
 
+  - `E_cap` and `E_ind` in `domain-E.csv` now include the energy of the `"Cs"` and `"Ls"`
+    of `"Impedance"` boundaries, as they do for a lumped port with the same values. The
+    interface participations, EPR and port coupling rates are normalized by this energy.
+    [Issue 1103](https://github.com/awslabs/palace/issues/1103).
   - Fixed the exact wave port mode solves in the online sweep of adaptive driven
     simulations with circuit synthesis (`"AdaptiveCircuitSynthesis"`), which used the
     tolerances of the synthesis, 1e-11 for the eigenvalue solve and 1e-12 for its linear

@@ -3,6 +3,11 @@
 
 #include "surfaceimpedanceoperator.hpp"
 
+#include <algorithm>
+
+#include "fem/bilinearform.hpp"
+#include "fem/fespace.hpp"
+#include "fem/integrator.hpp"
 #include "models/boundaryattributes.hpp"
 #include "models/materialoperator.hpp"
 #include "utils/communication.hpp"
@@ -12,6 +17,23 @@
 
 namespace palace
 {
+
+namespace
+{
+
+std::unique_ptr<Operator> AssembleBdrMassMatrix(const FiniteElementSpace &nd_fespace,
+                                                const MaterialPropertyCoefficient &fb)
+{
+  BilinearForm m(nd_fespace);
+  m.SkipZeroCoefficientElements();
+  if (!fb.empty())  // Can be empty on some processes only
+  {
+    m.AddBoundaryIntegrator<VectorFEMassIntegrator>(fb);
+  }
+  return m.PartialAssemble();
+}
+
+}  // namespace
 
 SurfaceImpedanceOperator::SurfaceImpedanceOperator(
     const std::vector<config::ImpedanceData> &impedance,
@@ -157,8 +179,8 @@ mfem::Array<int> SurfaceImpedanceOperator::GetCsAttrList() const
   return attr_list;
 }
 
-void SurfaceImpedanceOperator::AddStiffnessBdrCoefficients(double coeff,
-                                                           MaterialPropertyCoefficient &fb)
+void SurfaceImpedanceOperator::AddStiffnessBdrCoefficients(
+    double coeff, MaterialPropertyCoefficient &fb) const
 {
   // Lumped inductor boundaries.
   for (const auto &bdr : boundaries)
@@ -174,8 +196,8 @@ void SurfaceImpedanceOperator::AddStiffnessBdrCoefficients(double coeff,
   }
 }
 
-void SurfaceImpedanceOperator::AddDampingBdrCoefficients(double coeff,
-                                                         MaterialPropertyCoefficient &fb)
+void SurfaceImpedanceOperator::AddDampingBdrCoefficients(
+    double coeff, MaterialPropertyCoefficient &fb) const
 {
   // Lumped resistor boundaries.
   for (const auto &bdr : boundaries)
@@ -192,7 +214,7 @@ void SurfaceImpedanceOperator::AddDampingBdrCoefficients(double coeff,
 }
 
 void SurfaceImpedanceOperator::AddMassBdrCoefficients(double coeff,
-                                                      MaterialPropertyCoefficient &fb)
+                                                      MaterialPropertyCoefficient &fb) const
 {
   // Lumped capacitor boundaries.
   for (const auto &bdr : boundaries)
@@ -206,6 +228,30 @@ void SurfaceImpedanceOperator::AddMassBdrCoefficients(double coeff,
       }
     }
   }
+}
+
+std::unique_ptr<Operator> SurfaceImpedanceOperator::GetCapacitanceMassMatrix(
+    const FiniteElementSpace &nd_fespace) const
+{
+  if (std::ranges::none_of(boundaries, [](const auto &bdr) { return bdr.Cs != 0.0; }))
+  {
+    return {};
+  }
+  MaterialPropertyCoefficient fb(mat_op.MaxCeedBdrAttribute());
+  AddMassBdrCoefficients(1.0, fb);
+  return AssembleBdrMassMatrix(nd_fespace, fb);
+}
+
+std::unique_ptr<Operator> SurfaceImpedanceOperator::GetInverseInductanceMassMatrix(
+    const FiniteElementSpace &nd_fespace) const
+{
+  if (std::ranges::none_of(boundaries, [](const auto &bdr) { return bdr.Ls != 0.0; }))
+  {
+    return {};
+  }
+  MaterialPropertyCoefficient fb(mat_op.MaxCeedBdrAttribute());
+  AddStiffnessBdrCoefficients(1.0, fb);
+  return AssembleBdrMassMatrix(nd_fespace, fb);
 }
 
 }  // namespace palace

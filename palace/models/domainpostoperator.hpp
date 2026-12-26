@@ -45,6 +45,10 @@ public:
     return 0.5 * electromagnetics::TimeAverageWeight(complex_phasor);
   }
 
+  // Evaluate the energy quadratic form 1/2 uᴴ M u for a real or complex field u, with the
+  // time-average weight applied for complex peak phasors.
+  static double GetFieldEnergy(const Operator &M, const GridFunction &u, Vector &Mu);
+
   // Temporary vectors for inner product calculations.
   mutable Vector D, H, D_n;
 
@@ -195,10 +199,6 @@ private:
                              const GridFunction &E, const Operator *M_n,
                              const FrequencyDependentForms *M_n_fd, const GridFunction *En,
                              double omega, ElectricEnergy type) const;
-
-  // Evaluate the energy quadratic form 1/2 uᴴ M u for a real or complex field u, with the
-  // time-average weight applied for complex peak phasors.
-  static double GetFieldEnergy(const Operator &M, const GridFunction &u, Vector &Mu);
 };
 
 }  // namespace palace

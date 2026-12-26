@@ -961,11 +961,14 @@ Finally, the total time-averaged electric energy in mode ``m`` is
 \mathcal{E}^{elec}_m
     = \frac{1}{4} \, \text{Re}\left\{\int_\Omega\bm{D}_m^*\cdot\bm{E}_m\,dV\right\}
     + \sum_j \frac{1}{4} \, C_j|V_{mj}|^2
+    + \sum_k \frac{1}{4} \int_{\Gamma_k} C_{s,k}|\bm{E}_{m,t}|^2\,dS
 ```
 
 where ``\bm{D}_m = \varepsilon_r\bm{E}_m`` is the electric flux density for mode ``m`` and
 the second term on the right-hand side accounts for any lumped capacitive boundaries with
-nonzero circuit capacitance ``C_j``. For a lossless mode with nondispersive storage,
+nonzero circuit capacitance ``C_j``. The third accounts for impedance boundaries
+``\Gamma_k`` with capacitance per square ``C_{s,k}``.
+For a lossless mode with nondispersive storage,
 equipartition gives the total energy ``\mathcal{E}_m = 2\mathcal{E}^{elec}_m``, and the
 port-Q estimate below uses it. This holds for weak loss. It can fail for strongly damped,
 open or dispersive modes, and when the port field is not uniform, since the lumped L/C energy

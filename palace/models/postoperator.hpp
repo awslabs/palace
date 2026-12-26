@@ -350,6 +350,10 @@ protected:
   Vector a_l;
   SurfacePostOperator surf_post_op;  // Dielectric Interface Energy, Flux, and FarField
 
+  // Boundary mass matrices of the Cs and 1/Ls of impedance boundaries, for their stored
+  // energy (null without any).
+  std::unique_ptr<Operator> M_sheet_cap, M_sheet_ind;
+
   // Backscattering directions (theta, phi) of the incident plane waves by excitation index,
   // in which the far field is also evaluated for the monostatic radar cross section.
   std::map<int, std::pair<double, double>> farfield_back;
@@ -360,11 +364,13 @@ protected:
   // Reduced-coordinate outputs for adaptive online postprocessing: the electric energy
   // form, the factor R of the curls of the basis vectors (the time-averaged magnetic energy
   // is 1/4 |R y|² / ω²), the domain energy forms (electric in the basis, magnetic in the
-  // coordinates R y), and the lumped-port voltages of the basis vectors (one row per port).
+  // coordinates R y), the forms of the impedance boundary energies (empty without any), and
+  // the lumped-port voltages of the basis vectors (one row per port).
   bool reduced_postprocessing_ready = false;
   std::set<int> reduced_postprocessing_checked;  // Excitations checked
   double reduced_postprocessing_tol = 0.0;
   Eigen::MatrixXd reduced_energy_E, reduced_curl_R, reduced_port_V;
+  Eigen::MatrixXd reduced_sheet_cap, reduced_sheet_ind;
   std::map<int, std::pair<Eigen::MatrixXd, Eigen::MatrixXd>> reduced_domain_energy;
   // Projections of the unit mass forms of the frequency-dependent materials, weighted at
   // each frequency by their stored-energy susceptibility.
@@ -408,13 +414,14 @@ protected:
   void MeasureDomainFieldEnergy() const;
   void MeasureLumpedPorts() const;
   void MeasureLumpedPorts(const std::map<int, std::complex<double>> &port_voltages) const;
+  void MeasureImpedanceSheets() const;  // Depends: LumpedPorts
   void MeasureWavePorts() const;
   void MeasureFloquetPorts() const;
-  void MeasureLumpedPortsEig() const;  // Depends: DomainFieldEnergy, LumpedPorts
+  void MeasureLumpedPortsEig() const;  // Depends: DomainFieldEnergy, ImpedanceSheets
   void MeasureSParameter() const;      // Depends: LumpedPorts, WavePorts, FloquetPorts
   void MeasureSurfaceFlux() const;
   void MeasureFarField() const;
-  void MeasureInterfaceEFieldEnergy() const;  // Depends: LumpedPorts
+  void MeasureInterfaceEFieldEnergy() const;  // Depends: ImpedanceSheets
   void MeasureProbes() const;
 
   // Helper function called by all solvers. Has to ensure correct call order to deal with
@@ -423,6 +430,7 @@ protected:
   {
     MeasureDomainFieldEnergy();
     MeasureLumpedPorts();
+    MeasureImpedanceSheets();
     MeasureWavePorts();
     MeasureFloquetPorts();
     MeasureLumpedPortsEig();
