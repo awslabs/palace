@@ -690,6 +690,7 @@ json IoData::ConcretizeDefaults(const IoData &iodata, json config)
     Concretize(j_sub, "Condensation", ToString(sub.condensation));
     Concretize(j_sub, "LeafSize", sub.leaf_size);
     Concretize(j_sub, "CompressionTol", sub.compression_tol);
+    Concretize(j_sub, "ModelCompressionTol", sub.model_compression_tol);
     Concretize(j_sub, "AdaptiveMaxSamples", sub.adaptive_max_samples);
     Concretize(j_sub, "EnvironmentModes", sub.environment_modes);
     Concretize(j_sub, "EnvironmentModesOnly", sub.environment_modes_only);

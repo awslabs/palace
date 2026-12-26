@@ -240,12 +240,6 @@ std::vector<double> TrueDofSignatures(const mfem::ParFiniteElementSpace &fespace
   return glob;
 }
 
-namespace
-{
-
-// The point p of each DOF from its signature: the coordinates of an H1 DOF, and for a
-// point-tangent DOF u(p).t with the signature (t_b, p_a t_b) (and a side moment), p = Q t /
-// |t|^2 with Q_ab = p_a t_b.
 std::vector<std::array<double, 3>> SignaturePoints(const std::vector<double> &sig,
                                                    int width)
 {
@@ -270,6 +264,9 @@ std::vector<std::array<double, 3>> SignaturePoints(const std::vector<double> &si
   }
   return p;
 }
+
+namespace
+{
 
 // The matching tolerance for the signatures of a saved set.
 double SignatureTolerance(const std::vector<double> &saved)

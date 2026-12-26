@@ -97,9 +97,10 @@ mfem::Mesh ReadSerialRegionMesh(IoData &iodata,
 std::unique_ptr<mfem::ParMesh>
 ReadRegionMesh(IoData &iodata, const std::function<void(mfem::Mesh &)> &change = {});
 
-// The record j of the frequencies in the file of a driven substructuring model, as written:
-// the lower triangle of S by columns, then g, h and c (see
-// DrivenSubstructureModel::PartSizes), read by the calling process.
+// The record j of the frequencies in the file of a driven substructuring model: the lower
+// triangle of S by columns (with a real record's imaginary part added back, and a record in
+// block low-rank form expanded), then g, h and c (see DrivenSubstructureModel::PartSizes),
+// read by the calling process.
 std::vector<std::complex<double>> ReadDrivenRecord(const DrivenSubstructureModel &model,
                                                    const std::string &path, int j);
 

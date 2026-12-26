@@ -28,7 +28,7 @@ struct PointClusters
   PointClusters() = default;
   PointClusters(std::vector<int> &&perm, std::vector<int> &&offset);
 
-  int Size() const { return static_cast<int>(offset.size()) - 1; }
+  int Size() const { return offset.empty() ? 0 : static_cast<int>(offset.size()) - 1; }
   int Length(int i) const { return offset[i + 1] - offset[i]; }
 };
 

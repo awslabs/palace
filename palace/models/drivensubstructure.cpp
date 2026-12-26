@@ -1361,11 +1361,13 @@ namespace
 // per field or group of fields after DHED [kVersion], and the record of the environment
 // (later ones supersede them, as the frequencies of an adaptive sweep are added; a reader
 // skips the records it does not know); and the condensed environment at each frequency, in
-// the order of the frequencies, a real record DRRL or a complex one DREC (see
-// AppendRecord). The header records: DFPC [the fingerprint centers, 9
-// doubles], DENF [env_fp], DEXC [excitations], DSFP [exc_fp], DPRT [ports], DPRA
-// [port_attributes], DFRQ [omega], DWGT [weights, empty for an exact model] and DSMP
-// [error, tol, passivity, converged (1 or 0)].
+// the order of the frequencies, a real record DRRL or a complex one DREC, or in block
+// low-rank form DRBL or DCBL (see AppendRecord). The header records: DFPC [the
+// fingerprint centers, 9 doubles], DENF [env_fp], DEXC [excitations], DSFP [exc_fp], DPRT
+// [ports], DPRA [port_attributes], DFRQ [omega], DWGT [weights, empty for an exact model],
+// DSMP [error, tol, passivity, converged (1 or 0)] and, for records in block low-rank
+// form, DBLK [compression_tol (a double), then int32s: the number of clusters, their
+// offsets and the permutation of the clusters].
 using ModelFile = substructuring::ModelFile;
 using substructuring::InterfaceRecords;
 constexpr std::uint32_t kHeaderTag = ModelFile::Tag("DHED"),
@@ -1383,7 +1385,10 @@ constexpr std::uint32_t kHeaderTag = ModelFile::Tag("DHED"),
                         kModesWindowTag = ModelFile::Tag("DMWN"),
                         kEnvRecordTag = substructuring::kEnvironmentRecordTag,
                         kRecordTag = ModelFile::Tag("DREC"),
-                        kRealRecordTag = ModelFile::Tag("DRRL");
+                        kRealRecordTag = ModelFile::Tag("DRRL"),
+                        kCompressedRecordTag = ModelFile::Tag("DRBL"),
+                        kCompressedComplexRecordTag = ModelFile::Tag("DCBL"),
+                        kClustersTag = ModelFile::Tag("DBLK");
 
 // Append the entries of x as the record tag.
 template <typename T>
@@ -1397,13 +1402,36 @@ void AppendArray(const std::string &path, std::uint32_t tag, const std::vector<T
                     });
 }
 
+// The entries of the blocks of a record in block low-rank form on those clusters, of those
+// ranks in order (0 if they are not as many as the blocks).
+std::size_t CompressedEntries(const PointClusters &clusters,
+                              const std::vector<int> &block_ranks)
+{
+  const int nc = clusters.Size();
+  if (static_cast<long long>(block_ranks.size()) != TriangleSize(nc))
+  {
+    return 0;
+  }
+  std::size_t entries = 0, b = 0;
+  for (int j = 0; j < nc; j++)
+  {
+    for (int i = j; i < nc; i++)
+    {
+      entries += BlrSymmetric<double>::Entries(clusters.Length(i), clusters.Length(j),
+                                               block_ranks[b++]);
+    }
+  }
+  return entries;
+}
+
 // The records of the frequencies of a model file.
 std::vector<ModelFile::Record> FrequencyRecords(const ModelFile &file)
 {
   std::vector<ModelFile::Record> records;
   for (const auto &r : file.records)
   {
-    if (r.tag == kRecordTag || r.tag == kRealRecordTag)
+    if (r.tag == kRecordTag || r.tag == kRealRecordTag || r.tag == kCompressedRecordTag ||
+        r.tag == kCompressedComplexRecordTag)
     {
       records.push_back(r);
     }
@@ -1940,6 +1968,38 @@ std::size_t DrivenSubstructureModel::RealRecordBytes(int r) const
          sizeof(std::complex<double>) * (sz[1] + sz[2] + sz[3]);
 }
 
+std::size_t
+DrivenSubstructureModel::CompressedRecordBytes(const std::vector<int> &block_ranks,
+                                               int r) const
+{
+  const auto sz = PartSizes();
+  MFEM_VERIFY(static_cast<long long>(block_ranks.size()) == TriangleSize(clusters.Size()),
+              "The blocks of a compressed record are not those of its clusters!");
+  const std::size_t entries = CompressedEntries(block_ranks);
+  std::size_t bytes = sizeof(long long) + sizeof(int) * block_ranks.size() +
+                      ((r >= 0) ? sizeof(double) : sizeof(std::complex<double>)) * entries +
+                      sizeof(std::complex<double>) * (sz[1] + sz[2] + sz[3]);
+  if (r >= 0)
+  {
+    bytes += sizeof(double) * (1 + static_cast<std::size_t>(r) * (nG + 1));
+  }
+  return bytes;
+}
+
+std::size_t
+DrivenSubstructureModel::CompressedEntries(const std::vector<int> &block_ranks) const
+{
+  return palace::CompressedEntries(clusters, block_ranks);
+}
+
+void DrivenSubstructureModel::SetCompression(double tol)
+{
+  compression_tol = tol;
+  clusters = (tol > 0.0) ? BisectPoints(SignaturePoints(signatures, sig_w),
+                                        std::clamp(nG / 16, kMinClusterLeaf, kClusterLeaf))
+                         : PointClusters();
+}
+
 void DrivenSubstructureModel::WriteHeader(const std::string &path, bool create) const
 {
   MFEM_VERIFY(weights.empty() || weights.size() == omega.size(),
@@ -1958,8 +2018,11 @@ void DrivenSubstructureModel::WriteHeader(const std::string &path, bool create) 
   {
     centers.insert(centers.end(), c.begin(), c.end());
   }
+  const bool compressed = compression_tol > 0.0;
   AppendArray(path, kHeaderTag,
-              std::vector<int>{(modal.Size() > 0) ? kModalVersion : kVersion});
+              std::vector<int>{(modal.Size() > 0)
+                                   ? (compressed ? kCompressedModalVersion : kModalVersion)
+                                   : (compressed ? kCompressedVersion : kVersion)});
   AppendArray(path, kCentersTag, centers);
   AppendArray(path, kEnvFpTag, env_fp);
   AppendArray(path, kExcitationsTag, excitations);
@@ -1971,6 +2034,24 @@ void DrivenSubstructureModel::WriteHeader(const std::string &path, bool create) 
   AppendArray(path, kSamplingTag,
               std::vector<double>{error, tol, passivity, converged ? 1.0 : 0.0});
   AppendArray(path, kLimitedTag, limited);
+  if (compressed)
+  {
+    const std::vector<int> &off = clusters.offset, &perm = clusters.perm;
+    const int nc = clusters.Size();
+    ModelFile::Append(path, MPI_COMM_SELF, kClustersTag,
+                      static_cast<long long>(sizeof(double) +
+                                             sizeof(int) * (1 + off.size() + perm.size())),
+                      [&](std::ostream &f)
+                      {
+                        f.write(reinterpret_cast<const char *>(&compression_tol),
+                                sizeof(double));
+                        f.write(reinterpret_cast<const char *>(&nc), sizeof(int));
+                        f.write(reinterpret_cast<const char *>(off.data()),
+                                static_cast<std::streamsize>(sizeof(int) * off.size()));
+                        f.write(reinterpret_cast<const char *>(perm.data()),
+                                static_cast<std::streamsize>(sizeof(int) * perm.size()));
+                      });
+  }
   const std::vector<char> record = environment.Serialize();
   ModelFile::Append(
       path, MPI_COMM_SELF, kEnvRecordTag, static_cast<long long>(record.size()),
@@ -1988,6 +2069,11 @@ void DrivenSubstructureModel::AppendRecord(const std::string &path, const Record
   const auto size = TriangleShareSizes(nG, comm);
   const auto low =
       LowRankImaginaryPart(comm, nG, r.S, kRealRecordTol, nG / kRealRecordRankDivisor);
+  if (compression_tol > 0.0)
+  {
+    AppendCompressedRecord(path, r, low ? &*low : nullptr, comm);
+    return;
+  }
   auto writer = [](std::ostream &f)
   {
     return [&f]<typename V>(const V *x, std::size_t n)
@@ -2037,6 +2123,87 @@ void DrivenSubstructureModel::AppendRecord(const std::string &path, const Record
         tail(f);
       },
       [&]() { ToRoot<double>(comm, re, size, kTriangleChunk, {}); });
+}
+
+void DrivenSubstructureModel::AppendCompressedRecord(const std::string &path,
+                                                     const Record &r,
+                                                     const LowRankPart *low,
+                                                     MPI_Comm comm) const
+{
+  // S_E (its real part, for a real record) in block low-rank form within compression_tol
+  // ‖S_E‖₂: the number of blocks and the ranks of all of them, the blocks of the processes
+  // in rank order (which is that of the blocks), then the imaginary part of a real record
+  // and g, h and c.
+  auto layout = std::make_shared<const BlrLayout>(comm, PointClusters(clusters));
+  auto write = [](std::ostream &f, const auto *x, std::size_t n)
+  {
+    f.write(reinterpret_cast<const char *>(x),
+            static_cast<std::streamsize>(sizeof(*x) * n));
+  };
+  auto append = [&]<typename T>(const BlrSymmetric<T> &B, std::uint32_t tag)
+  {
+    std::vector<int> ranks;
+    std::vector<T> data;
+    for (const auto &blk : B.Blocks())
+    {
+      ranks.push_back(blk.rank);
+      data.insert(data.end(), blk.data.begin(), blk.data.end());
+    }
+    const int nprocs = Mpi::Size(comm);
+    std::vector<int> counts(nprocs), displs(nprocs);
+    for (int q = 0; q < nprocs; q++)
+    {
+      counts[q] = static_cast<int>(layout->First(q + 1) - layout->First(q));
+      displs[q] = static_cast<int>(layout->First(q));
+    }
+    const bool root = Mpi::Root(comm);
+    std::vector<int> all(root ? layout->NumBlocks() : 0);
+    MPI_Gatherv(ranks.data(), static_cast<int>(ranks.size()), MPI_INT, all.data(),
+                counts.data(), displs.data(), MPI_INT, 0, comm);
+    long long n_data = static_cast<long long>(data.size());
+    std::vector<long long> sizes(nprocs);
+    MPI_Allgather(&n_data, 1, MPI_LONG_LONG, sizes.data(), 1, MPI_LONG_LONG, comm);
+    const int rank = low ? low->Rank() : -1;
+    const long long bytes =
+        root ? static_cast<long long>(CompressedRecordBytes(all, rank)) : 0;
+    ModelFile::Append(
+        path, comm, tag, bytes,
+        [&](std::ostream &f)
+        {
+          const long long nb = layout->NumBlocks();
+          write(f, &nb, 1);
+          write(f, all.data(), all.size());
+          ToRoot<T>(comm, data, sizes, kTriangleChunk,
+                    [&](const T *x, std::size_t n) { write(f, x, n); });
+          if (low)
+          {
+            const double rr = rank;
+            write(f, &rr, 1);
+            write(f, low->lambda.data(), low->lambda.size());
+            write(f, low->U.data(), low->U.size());
+          }
+          write(f, r.g.data(), r.g.size());
+          write(f, r.h.data(), r.h.size());
+          write(f, r.c.data(), r.c.size());
+        },
+        [&]() { ToRoot<T>(comm, data, sizes, kTriangleChunk, {}); });
+  };
+  if (low)
+  {
+    std::vector<double> re(r.S.size());
+    for (std::size_t q = 0; q < re.size(); q++)
+    {
+      re[q] = r.S[q].real();
+    }
+    append(BlrSymmetric<double>(layout, re, compression_tol * low->norm),
+           kCompressedRecordTag);
+  }
+  else
+  {
+    append(BlrSymmetric<std::complex<double>>(
+               layout, r.S, compression_tol * TriangleNorm(comm, nG, r.S)),
+           kCompressedComplexRecordTag);
+  }
 }
 
 void DrivenSubstructureModel::WriteModes(const std::string &path) const
@@ -2093,7 +2260,8 @@ void DrivenSubstructureModel::ReadShared(const ModelFile &file, const std::strin
   read(kHeaderTag, head);
   version(head.size() == 1 &&
           (head[0] == kVersion || head[0] == kModalVersion || head[0] == kComplexVersion ||
-           head[0] == kComplexModalVersion));
+           head[0] == kComplexModalVersion || head[0] == kCompressedVersion ||
+           head[0] == kCompressedModalVersion));
   std::vector<double> centers;
   read(kCentersTag, centers);
   incomplete(centers.size() == 9);
@@ -2116,7 +2284,8 @@ void DrivenSubstructureModel::ReadShared(const ModelFile &file, const std::strin
   // The modal part of a model of the modal version, which its records exclude, and the
   // window of the search of a run with "EnvironmentModes", even one that found no mode.
   modal = {};
-  if (head[0] == kModalVersion || head[0] == kComplexModalVersion)
+  if (head[0] == kModalVersion || head[0] == kComplexModalVersion ||
+      head[0] == kCompressedModalVersion)
   {
     std::vector<std::complex<double>> x;
     read(kModesTag, x);
@@ -2133,6 +2302,28 @@ void DrivenSubstructureModel::ReadShared(const ModelFile &file, const std::strin
     modal.band_hi = w[3];
     modal.reach = w[4];
     modal.tol = w[5];
+  }
+  // The clusters of the records in block low-rank form.
+  compression_tol = 0.0;
+  clusters = {};
+  if (head[0] == kCompressedVersion || head[0] == kCompressedModalVersion)
+  {
+    const auto *r = file.Find(kClustersTag);
+    incomplete(r != nullptr);
+    const std::vector<char> p = ModelFile::ReadPayload(path, *r, comm);
+    int nc = -1;
+    if (p.size() >= sizeof(double) + sizeof(int))
+    {
+      std::memcpy(&compression_tol, p.data(), sizeof(double));
+      std::memcpy(&nc, p.data() + sizeof(double), sizeof(int));
+    }
+    incomplete(nc >= 0 && compression_tol > 0.0 &&
+               p.size() == sizeof(double) + sizeof(int) * (2 + nc + std::size_t(nG)));
+    std::vector<int> off(nc + 1), perm(nG);
+    const char *q = p.data() + sizeof(double) + sizeof(int);
+    std::memcpy(off.data(), q, sizeof(int) * off.size());
+    std::memcpy(perm.data(), q + sizeof(int) * off.size(), sizeof(int) * perm.size());
+    clusters = PointClusters(std::move(perm), std::move(off));
   }
 }
 
@@ -2268,8 +2459,8 @@ bool DrivenSubstructureModel::SameHeader(const DrivenSubstructureModel &saved,
       saved.excitations != excitations || saved.exc_fp.size() != exc_fp.size() ||
       saved.ports != ports || saved.port_attributes != port_attributes ||
       saved.omega != omega || saved.weights != weights ||
-      saved.length_scale != length_scale || !SameEnvironment(saved.env_fp, env_fp) ||
-      saved_env.attributes != env.attributes ||
+      saved.length_scale != length_scale || saved.compression_tol != compression_tol ||
+      !SameEnvironment(saved.env_fp, env_fp) || saved_env.attributes != env.attributes ||
       saved_env.bdr_attributes != env.bdr_attributes ||
       saved_env.config_hash != env.config_hash ||
       saved_env.excitations_hash != env.excitations_hash ||
@@ -2292,33 +2483,74 @@ bool DrivenSubstructureModel::SameHeader(const DrivenSubstructureModel &saved,
 std::vector<DrivenSubstructureModel::RecordLayout>
 DrivenSubstructureModel::RecordLayouts(const std::string &path, MPI_Comm comm) const
 {
-  // The rank of a real record after its real part, read on root.
+  // The rank of a real record after its real part, and the ranks of the blocks of one in
+  // block low-rank form before them (then the rank of a real one after them), read on
+  // root.
   const auto records = FrequencyRecords(ModelFile::Read(path, comm));
   std::vector<double> ranks(records.size(), -1.0);
+  std::vector<std::vector<int>> blocks(records.size());
   if (Mpi::Root(comm))
   {
     std::ifstream f(path, std::ios::binary);
-    for (std::size_t j = 0; j < records.size(); j++)
+    for (std::size_t j = 0; j < records.size() && f; j++)
     {
-      if (records[j].tag == kRealRecordTag && f)
+      const auto tag = records[j].tag;
+      if (tag == kRealRecordTag)
       {
         f.seekg(records[j].pos + static_cast<long long>(sizeof(double) * PartSizes()[0]));
         f.read(reinterpret_cast<char *>(&ranks[j]), sizeof(double));
-        ranks[j] = f ? ranks[j] : -2.0;
       }
+      else if (tag == kCompressedRecordTag || tag == kCompressedComplexRecordTag)
+      {
+        long long nb = 0;
+        f.seekg(records[j].pos);
+        f.read(reinterpret_cast<char *>(&nb), sizeof(nb));
+        if (!f || nb != TriangleSize(clusters.Size()))
+        {
+          ranks[j] = -2.0;
+          continue;
+        }
+        blocks[j].resize(nb);
+        f.read(reinterpret_cast<char *>(blocks[j].data()),
+               static_cast<std::streamsize>(sizeof(int) * blocks[j].size()));
+        if (f && tag == kCompressedRecordTag)
+        {
+          f.seekg(records[j].pos +
+                  static_cast<long long>(sizeof(long long) + sizeof(int) * nb +
+                                         sizeof(double) * CompressedEntries(blocks[j])));
+          f.read(reinterpret_cast<char *>(&ranks[j]), sizeof(double));
+        }
+      }
+      ranks[j] = f ? ranks[j] : -2.0;
     }
   }
   Mpi::Broadcast(static_cast<int>(ranks.size()), ranks.data(), 0, comm);
   std::vector<RecordLayout> layouts;
   for (std::size_t j = 0; j < records.size(); j++)
   {
+    int nb = static_cast<int>(blocks[j].size());
+    Mpi::Broadcast(1, &nb, 0, comm);
+    blocks[j].resize(nb);
+    Mpi::Broadcast(nb, blocks[j].data(), 0, comm);
+    const auto tag = records[j].tag;
     const int r = static_cast<int>(ranks[j]);
-    MFEM_VERIFY(records[j].size == static_cast<long long>((records[j].tag == kRecordTag)
-                                                              ? RecordBytes()
-                                                          : (r >= 0) ? RealRecordBytes(r)
-                                                                     : 0),
+    const bool complex = (tag == kRecordTag || tag == kCompressedComplexRecordTag);
+    std::size_t bytes = 0;
+    if (tag == kRecordTag)
+    {
+      bytes = RecordBytes();
+    }
+    else if (tag == kRealRecordTag)
+    {
+      bytes = (r >= 0) ? RealRecordBytes(r) : 0;
+    }
+    else if (nb > 0 && (complex || r >= 0))
+    {
+      bytes = CompressedRecordBytes(blocks[j], complex ? -1 : r);
+    }
+    MFEM_VERIFY(records[j].size == static_cast<long long>(bytes),
                 "Truncated substructuring model \"" << path << "\"!");
-    layouts.push_back({records[j].pos, (records[j].tag == kRecordTag) ? -1 : r});
+    layouts.push_back({records[j].pos, complex ? -1 : r, std::move(blocks[j])});
   }
   return layouts;
 }

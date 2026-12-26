@@ -16,6 +16,7 @@
 #include <mfem.hpp>
 #include "fem/substructure.hpp"
 #include "linalg/blockcyclic.hpp"
+#include "linalg/blrsymmetric.hpp"
 #include "linalg/operator.hpp"
 #include "linalg/vector.hpp"
 #include "models/drivensubstructure.hpp"
@@ -189,12 +190,16 @@ private:
   // current interface, the rows of U of the rows and columns of the grid of this process
   // (U_rows and U_cols, column-major); and on the current interface, the rows of Γ of this
   // process of the condensed sources g (per model column) and of the port functionals h
-  // (per port), and c (ports x model columns, column-major) on every process.
+  // (per port), and c (ports x model columns, column-major) on every process. A record of
+  // a rational model in block low-rank form (compressed, see BlrSymmetric) holds the real
+  // part as Br, or S as Bc, instead of the share.
   struct Rows
   {
     std::vector<std::complex<double>> S;
-    bool real = false;
+    bool real = false, compressed = false;
     std::vector<double> Sr, lambda, U, U_rows, U_cols;
+    BlrSymmetric<double> Br;
+    BlrSymmetric<std::complex<double>> Bc;
     std::vector<std::vector<std::complex<double>>> g, h;
     std::vector<std::complex<double>> c;
   };
@@ -225,12 +230,24 @@ private:
   std::optional<BlockCyclicGrid> grid;
   std::vector<int> grid_rows, grid_cols;
 
+  // The blocks of the records in block low-rank form (null for records by their shares).
+  std::shared_ptr<const BlrLayout> blr;
+
   // A record from the shares of the processes (see RecordFunction), or record j of the
-  // model file, whose S_E each process reads a share of, with S_E on the grid (on_grid) or
-  // by the shares, and the record from the parts after S_E on root. Collective.
+  // model file, whose S_E each process reads a share of (or its blocks of, for a record in
+  // block low-rank form), with S_E on the grid (on_grid) or by the shares or blocks, and
+  // the record from the parts after S_E on root. Collective.
   Rows Distribute(std::vector<std::complex<double>> &&x, bool on_grid) const;
   Rows ReadRecord(int j, bool on_grid) const;
   Rows DistributeVectors(const std::complex<double> *tail) const;
+  // A record of shares, real (Sr with its imaginary part) or complex (S), held in block
+  // low-rank form instead, within model.compression_tol times norm (its ‖S_E‖₂).
+  // Collective.
+  void Compress(Rows &rows, double norm) const;
+  // The blocks of this process of a record in block low-rank form whose blocks start at
+  // byte pos of the model file, of those ranks in order.
+  template <typename T>
+  BlrSymmetric<T> ReadBlocks(long long pos, const std::vector<int> &block_ranks) const;
 
   // S_E on the grid on the current interface from the shares of its lower triangle as
   // recorded: each entry, mapped onto the current interface, goes to the processes holding
@@ -256,6 +273,18 @@ private:
   void AddImaginaryParts(const std::vector<std::complex<double>> &a,
                          const std::vector<Rows> &recs,
                          std::vector<std::complex<double>> &C) const;
+  // C += A B^T for the rows A (rows of the grid of this process x k) and B (its columns x
+  // k) of two factors, column-major, C the local part of a matrix on the grid.
+  void AddGridProduct(const std::vector<std::complex<double>> &A,
+                      const std::vector<std::complex<double>> &B, int k,
+                      std::vector<std::complex<double>> &C) const;
+  // C += the modal part at ω (see DrivenSubstructureModel::ModalPart) on the grid.
+  void AddModalGrid(double omega, std::vector<std::complex<double>> &C) const;
+  // C = Σ_k a_k S_k of the records in block low-rank form, on the grid (the real records'
+  // real parts only). Collective.
+  void CompressedToGrid(const std::vector<std::complex<double>> &a,
+                        const std::vector<const Rows *> &recs,
+                        std::vector<std::complex<double>> &C) const;
 
   // Form the terms of the operator (S_E and g) at ω, or the port functionals (c and h),
   // unless they are held (an exact model reads them whole).
@@ -277,6 +306,11 @@ private:
           const std::vector<std::complex<double>> &x) const;
   template <typename T, typename V, typename Entry>
   std::vector<T> ShareProduct(const std::vector<V> &S, const std::vector<T> &x, Entry entry,
+                              const Rows *imag = nullptr, T coef = T(0.0)) const;
+  // The same with the product of this process given in the saved basis, local(xs, ys)
+  // adding its part of S xs to ys, as for the blocks of a record in block low-rank form.
+  template <typename T, typename Local>
+  std::vector<T> SavedProduct(const std::vector<T> &x, Local local,
                               const Rows *imag = nullptr, T coef = T(0.0)) const;
   // y += R_Γᵀ y_Γ for the values y_Γ of all of Γ.
   void AddInterfaceValues(const std::vector<std::complex<double>> &yG,

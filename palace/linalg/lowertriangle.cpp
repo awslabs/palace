@@ -722,6 +722,12 @@ std::vector<double> Transpose(const std::vector<double> &X, long long a, long lo
 
 }  // namespace
 
+double TriangleNorm(MPI_Comm comm, long long n,
+                    const std::vector<std::complex<double>> &share)
+{
+  return SharedNorm(comm, n, share);
+}
+
 std::optional<LowRankPart>
 LowRankImaginaryPart(MPI_Comm comm, long long n,
                      const std::vector<std::complex<double>> &share, double tol,

@@ -936,6 +936,10 @@ void IoData::CheckConfiguration()
         "\"Solver.Substructuring.CompressionTol\" compresses the hierarchical "
         "condensation of the environment: set \"Solver.Substructuring.Condensation\": "
         "\"Hierarchical\"!");
+    MFEM_VERIFY(solver.substructuring->model_compression_tol == 0.0 ||
+                    problem.type == ProblemType::DRIVEN,
+                "\"Solver.Substructuring.ModelCompressionTol\" compresses the records of a "
+                "driven substructuring model, of a driven problem only!");
 
     // The environment's modes are held apart from the rational model of an offline adaptive
     // driven sweep only (see DrivenSubstructuredSweep).

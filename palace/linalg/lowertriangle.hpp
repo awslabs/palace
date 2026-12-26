@@ -212,6 +212,11 @@ template <typename T>
 std::vector<T> ShareFromGrid(const BlockCyclicGrid &grid, const std::vector<T> &local,
                              long long n = -1);
 
+// ‖S‖₂ of a complex symmetric n x n matrix given by the share of each process of its lower
+// triangle (TriangleShare), by power iteration to three digits. Collective.
+double TriangleNorm(MPI_Comm comm, long long n,
+                    const std::vector<std::complex<double>> &share);
+
 // The imaginary part of a complex symmetric n x n matrix S, given by the share of each
 // process of its lower triangle (TriangleShare), when it is of low rank: Im S = U
 // diag(lambda) U^T to tol ‖S‖₂, with orthonormal columns of U (n x r, column-major), the

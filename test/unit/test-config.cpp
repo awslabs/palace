@@ -235,6 +235,13 @@ TEST_CASE("Config Substructuring", "[config][Serial]")
     solver["Substructuring"]["CompressionTol"] = -1.0;
     CHECK_THROWS(config::SolverData(solver));
     solver["Substructuring"].erase("CompressionTol");
+    // A driven model's records are saved and held exact, unless compressed.
+    CHECK(config::SolverData(solver).substructuring->model_compression_tol == 0.0);
+    solver["Substructuring"]["ModelCompressionTol"] = 1.0e-10;
+    CHECK(config::SolverData(solver).substructuring->model_compression_tol == 1.0e-10);
+    solver["Substructuring"]["ModelCompressionTol"] = -1.0;
+    CHECK_THROWS(config::SolverData(solver));
+    solver["Substructuring"].erase("ModelCompressionTol");
     // The adaptive sampling of the environment has its own bound, not that of the driven
     // solver (for each excitation's sweep of the region).
     CHECK(config::SolverData(solver).substructuring->adaptive_max_samples == 100);
@@ -4018,6 +4025,8 @@ TEST_CASE("ConcretizeDefaults", "[config][Serial]")
           iodata1.solver.substructuring->leaf_size);
     CHECK(iodata2.solver.substructuring->compression_tol ==
           iodata1.solver.substructuring->compression_tol);
+    CHECK(iodata2.solver.substructuring->model_compression_tol ==
+          iodata1.solver.substructuring->model_compression_tol);
     CHECK(iodata2.solver.substructuring->adaptive_max_samples ==
           iodata1.solver.substructuring->adaptive_max_samples);
     CHECK(iodata2.solver.substructuring->environment_modes ==

@@ -288,6 +288,7 @@ void DrivenSubstructuredSweep::SetUpModel()
   model.ports = env_ports;
   model.port_attributes = env_port_attributes;
   model.length_scale = iodata.model.Lc;
+  model.SetCompression(sub.model_compression_tol);
   if (adaptive)
   {
     const std::size_t n_init = iodata.solver.driven.prom_indices.size();

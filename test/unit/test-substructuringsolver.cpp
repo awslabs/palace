@@ -4027,7 +4027,7 @@ TEST_CASE_METHOD(palace::test::SharedTempDir,
   {
     const auto pos = payload(header);
     std::fstream f(path, std::ios::binary | std::ios::in | std::ios::out);
-    const int version = DrivenSubstructureModel::kModalVersion + 1;
+    const int version = DrivenSubstructureModel::kCompressedModalVersion + 1;
     f.seekp(pos);
     f.write(reinterpret_cast<const char *>(&version), sizeof(int));
   }
@@ -4461,11 +4461,11 @@ std::filesystem::path DrivenModel(const std::filesystem::path &dir)
   return dir / "postpro_Offline" / "environment.model";
 }
 
-// A driven sweep of the substructuring_driven mesh (Γ the plane x = 0.5, the sheet 8 at
-// z = 0.5 crossing it, lumped port 1 in the region and 2 in the environment, each its own
-// excitation), run in process. Collective.
-void RunDrivenSheetSquare(const std::filesystem::path &dir, const std::string &mode,
-                          const std::function<void(json &)> &edit = {})
+// The configuration of a driven sweep of the substructuring_driven mesh (Γ the plane x =
+// 0.5, the sheet 8 at z = 0.5 crossing it, lumped port 1 in the region and 2 in the
+// environment, each its own excitation).
+json DrivenSheetSquareConfig(const std::filesystem::path &dir, const std::string &mode,
+                             const std::function<void(json &)> &edit = {})
 {
   const auto mesh = std::filesystem::path(PALACE_TEST_DATA_DIR) / "regression" / "input" /
                     "substructuring_magnetostatic" / "mesh" / "sheet_square.msh";
@@ -4503,7 +4503,14 @@ void RunDrivenSheetSquare(const std::filesystem::path &dir, const std::string &m
   {
     edit(config);
   }
-  IoData iodata(config, false);
+  return config;
+}
+
+// The sweep of DrivenSheetSquareConfig, run in process. Collective.
+void RunDrivenSheetSquare(const std::filesystem::path &dir, const std::string &mode,
+                          const std::function<void(json &)> &edit = {})
+{
+  IoData iodata(DrivenSheetSquareConfig(dir, mode, edit), false);
   MPI_Comm comm = Mpi::World();
   MakeOutputFolder(iodata, comm);
   BlockTimer::Reset();
@@ -4866,6 +4873,76 @@ TEST_CASE_METHOD(palace::test::SharedTempDir,
     }
   }
   CHECK(files >= 5);
+}
+
+TEST_CASE_METHOD(palace::test::SharedTempDir,
+                 "Driven substructuring records multiply as their real and imaginary parts",
+                 "[substructure][Serial][Parallel]")
+{
+  // The records of a rational model of the sheet's environment, as terms of a reduced
+  // model: the product of each with a real vector is that of its real part plus i times
+  // that of its imaginary part, the records real (the environment lossless but for its
+  // lumped port) or complex (lossy), held by their shares or in block low-rank form (saved
+  // so offline, or so held online from a model saved without).
+  const bool lossy = GENERATE(false, true);
+  const int compressed = GENERATE(0, 1, 2);
+  auto edit = [=](json &config, bool online)
+  {
+    config["Solver"]["Driven"] = {{"MinFreq", 1000.0},
+                                  {"MaxFreq", 3000.0},
+                                  {"FreqStep", 250.0},
+                                  {"AdaptiveTol", 1.0e-8}};
+    if (lossy)
+    {
+      config["Domains"]["Materials"][1]["LossTan"] = 1.0e-3;
+    }
+    if (compressed == (online ? 2 : 1))
+    {
+      config["Solver"]["Substructuring"]["ModelCompressionTol"] = 1.0e-8;
+    }
+  };
+  RunDrivenSheetSquare(temp_dir, "Offline", [&](json &config) { edit(config, false); });
+  if (Mpi::Root(Mpi::World()))
+  {
+    DrivenSubstructureModel m;
+    m.ReadHeader(DrivenModel(temp_dir).string(), MPI_COMM_SELF);
+    for (const auto &layout :
+         m.RecordLayouts(DrivenModel(temp_dir).string(), MPI_COMM_SELF))
+    {
+      CHECK((layout.rank >= 0) == !lossy);
+      CHECK(layout.Compressed() == (compressed == 1));
+    }
+  }
+  OnlineRegion region(DrivenSheetSquareConfig(temp_dir, "Online",
+                                              [&](json &config) { edit(config, true); }));
+  const auto &env = *region.env;
+  REQUIRE(env.NumRecords() > 0);
+  MPI_Comm comm = Mpi::World();
+  const ComplexVector u = RandomField(*region.space_op, 1);
+  const int n = u.Size();
+  ComplexVector x(n), y(n);
+  x.UseDevice(true);
+  y.UseDevice(true);
+  x.Real() = u.Real();
+  x.Imag() = 0.0;
+  Vector yr(n), yi(n);
+  yr.UseDevice(true);
+  yi.UseDevice(true);
+  for (std::size_t k = 0; k < env.NumRecords(); k++)
+  {
+    y = 0.0;
+    yr = 0.0;
+    yi = 0.0;
+    env.RecordAddMult(k, x, y);
+    env.RecordAddMultPart(k, false, u.Real(), yr);
+    env.RecordAddMultPart(k, true, u.Real(), yi);
+    const double norm = linalg::Norml2(comm, y);
+    CHECK(norm > 0.0);
+    yr -= y.Real();
+    yi -= y.Imag();
+    CHECK(linalg::Norml2(comm, yr) <= 1.0e-12 * norm);
+    CHECK(linalg::Norml2(comm, yi) <= 1.0e-12 * norm);
+  }
 }
 
 TEST_CASE_METHOD(palace::test::SharedTempDir,

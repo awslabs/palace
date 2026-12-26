@@ -17,6 +17,7 @@
 #include "fem/substructure.hpp"
 #include "fem/substructuremesh.hpp"
 #include "linalg/blockcyclic.hpp"
+#include "linalg/blrsymmetric.hpp"
 #include "linalg/denseldlt.hpp"
 #include "linalg/nesteddissection.hpp"
 #include "linalg/operator.hpp"
@@ -39,6 +40,7 @@ struct DomainData;
 
 }  // namespace config
 
+struct LowRankPart;
 class PortExcitations;
 class SideSystem;
 class SpaceOperator;
@@ -162,6 +164,12 @@ struct DrivenSubstructureModel
   // The versions before real records (see AppendRecord), which hold complex ones only and
   // are read as well.
   static constexpr int kComplexVersion = 14, kComplexModalVersion = 15;
+  // Of a model whose records hold S_E in block low-rank form (see AppendRecord), and of one
+  // with a modal part too, which a version that does not know that form cannot read.
+  static constexpr int kCompressedVersion = 18, kCompressedModalVersion = 19;
+  // The most points of a cluster of the interface for that form (see BisectPoints): a
+  // sixteenth of the interface, within kMinClusterLeaf and kClusterLeaf.
+  static constexpr int kMinClusterLeaf = 64, kClusterLeaf = 1024;
   // A real record holds the imaginary part of S_E as U diag(lambda) U^T, to
   // kRealRecordTol ‖S_E‖₂, when its rank is at most nG / kRealRecordRankDivisor (see
   // LowRankImaginaryPart).
@@ -193,6 +201,14 @@ struct DrivenSubstructureModel
   // The regions where the samples limit the model (see SampleAccuracy): the lowest and
   // highest frequency of each, then the least error of its samples.
   std::vector<double> limited;
+
+  // The tolerance of the block low-rank form of the records' S_E (see BlrSymmetric),
+  // relative to the 2-norm of each (0 for none), and the clusters of the points of the
+  // interface it is on (see SignaturePoints).
+  double compression_tol = 0.0;
+  PointClusters clusters;
+  // Set compression_tol and, for a positive one, the clusters, from the signatures.
+  void SetCompression(double tol);
 
   // The modes of the environment held on Γ that the records exclude (see EnvironmentModes),
   // which makes them remainders: S_E(ω) = R_S(ω) - Σ_m u_m(ω) u_m(ω)ᵀ / ((iω - λ_m) n_m),
@@ -246,7 +262,8 @@ struct DrivenSubstructureModel
   // records of a new file (substructuring::InterfaceRecords: nG, sig_w, the signatures and
   // length_scale), the header and the record of the environment, in a new file or appended
   // (superseding the previous ones), and the records of the frequencies, which rank 0
-  // writes, S from the shares of the processes in chunks.
+  // writes, S from the shares of the processes in chunks (in block low-rank form for a
+  // positive compression_tol).
   void WriteHeader(const std::string &path, bool create = true) const;
   // The records of the modal part and of its window, appended once they are known (the
   // header's version then marks the records as remainders).
@@ -261,12 +278,15 @@ struct DrivenSubstructureModel
   int NumRecords(const std::string &path) const;
 
   // The records of the frequencies in a model file, in order: the position of the payload
-  // of each, and the rank of the imaginary part of a real one (-1 for a complex one), each
+  // of each, the rank of the imaginary part of a real one (-1 for a complex one) and, for
+  // one in block low-rank form, the ranks of its blocks in order (see BlrSymmetric), each
   // checked to be of its size (on every process). Collective.
   struct RecordLayout
   {
     long long pos;
     int rank;
+    std::vector<int> block_ranks;
+    bool Compressed() const { return !block_ranks.empty(); }
   };
   std::vector<RecordLayout> RecordLayouts(const std::string &path, MPI_Comm comm) const;
   // The file cut to the header and its first n records (for a restarted sweep).
@@ -274,7 +294,7 @@ struct DrivenSubstructureModel
 
   // Whether a saved header is that of this model: the same interface (and so partition),
   // environment (its fingerprint and record), sources (to source_tol, see SameSource),
-  // ports, boundaries and frequencies.
+  // ports, boundaries, frequencies and compression of the records.
   bool SameHeader(const DrivenSubstructureModel &saved, double source_tol) const;
 
   // Whether fingerprints agree, to a relative tolerance: the environment's (two counts,
@@ -305,11 +325,24 @@ struct DrivenSubstructureModel
   // nG x r factor of its imaginary part, then g, h and c.
   std::size_t RecordBytes() const;
   std::size_t RealRecordBytes(int r) const;
+  // The bytes of a record in block low-rank form, real (with an imaginary part of rank r)
+  // or complex (r < 0), whose blocks have those ranks: their number, their ranks, the
+  // blocks in order, then for a real one r, the eigenvalues and the factor, then g, h and
+  // c.
+  std::size_t CompressedRecordBytes(const std::vector<int> &block_ranks, int r) const;
+  // The entries of the blocks of such a record (0 if the ranks are not as many as the
+  // blocks of the clusters).
+  std::size_t CompressedEntries(const std::vector<int> &block_ranks) const;
 
 private:
   // The modal part from the entries of its record (see WriteModes), false for entries
   // which are not those of one.
   bool SetModalPart(const std::vector<std::complex<double>> &x);
+
+  // A record in block low-rank form (see AppendRecord), real with the imaginary part low
+  // or complex without it. Collective.
+  void AppendCompressedRecord(const std::string &path, const Record &r,
+                              const LowRankPart *low, MPI_Comm comm) const;
 
   // What a saved model and saved modes share (see ReadHeader and ReadModes): the
   // fingerprints, excitations, ports, interface and modal part, failing by

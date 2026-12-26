@@ -3554,6 +3554,94 @@ TEST_CASE("substructuring_driven_adaptive_online", "[Serial][Parallel][GPU][Regr
                                   "online_reduced", opts);
 }
 
+// substructuring_driven_adaptive with the records of the model in block low-rank form
+// ("ModelCompressionTol"), as the offline run holds its samples and saves them, and the
+// online run reads them: the online run against the same references.
+TEST_CASE("substructuring_driven_adaptive_compressed", "[Serial][Parallel][Regression]")
+{
+  palace::test::RegressionOptions opts;
+  opts.rtol = 1.0e-6;
+  opts.atol = 1.0e-22;
+  opts.linear_solver_policy = force_default_solver;
+  opts.paraview_fields = false;
+  opts.stage = "online_adaptive_compressed";
+  opts.setup_config = "driven_offline_adaptive_compressed.json";
+  opts.after_setup = [](const std::filesystem::path &dir)
+  {
+    if (!palace::Mpi::Root(palace::Mpi::World()))
+    {
+      return;
+    }
+    const auto path = (dir / "postpro" / "offline_adaptive" / "environment.model").string();
+    palace::DrivenSubstructureModel m;
+    m.ReadHeader(path, MPI_COMM_SELF);
+    CHECK(m.compression_tol == 1.0e-8);
+    const auto layouts = m.RecordLayouts(path, MPI_COMM_SELF);
+    REQUIRE(!layouts.empty());
+    long long low_rank = 0;
+    for (const auto &layout : layouts)
+    {
+      REQUIRE(layout.Compressed());
+      CHECK(layout.rank >= 0);
+      CHECK(m.CompressedRecordBytes(layout.block_ranks, layout.rank) <
+            m.RealRecordBytes(layout.rank));
+      low_rank += std::ranges::count_if(layout.block_ranks, [](int r) { return r >= 0; });
+    }
+    CHECK(low_rank > 0);
+  };
+  palace::test::RunRegressionCase("substructuring_driven", "driven_online_adaptive.json",
+                                  "online_adaptive", opts);
+}
+
+// substructuring_driven_adaptive_online against the model of
+// substructuring_driven_adaptive_compressed: the reduced model's terms from the records'
+// blocks.
+TEST_CASE("substructuring_driven_adaptive_online_compressed",
+          "[Serial][Parallel][Regression]")
+{
+  palace::test::RegressionOptions opts;
+  opts.rtol = 1.0e-6;
+  opts.atol = 1.0e-22;
+  opts.linear_solver_policy = force_default_solver;
+  opts.paraview_fields = false;
+  opts.stage = "online_reduced_compressed";
+  opts.setup_config = "driven_offline_adaptive_compressed.json";
+  palace::test::RunRegressionCase("substructuring_driven", "driven_online_reduced.json",
+                                  "online_reduced", opts);
+}
+
+// substructuring_driven_adaptive with the online run holding the records of the model,
+// saved without compression, in block low-rank form: against the same references.
+TEST_CASE("substructuring_driven_adaptive_compressed_online",
+          "[Serial][Parallel][Regression]")
+{
+  palace::test::RegressionOptions opts;
+  opts.rtol = 1.0e-6;
+  opts.atol = 1.0e-22;
+  opts.linear_solver_policy = force_default_solver;
+  opts.paraview_fields = false;
+  opts.stage = "online_adaptive_compressed_online";
+  opts.setup_config = "driven_offline_adaptive.json";
+  palace::test::RunRegressionCase("substructuring_driven",
+                                  "driven_online_adaptive_compressed.json",
+                                  "online_adaptive", opts);
+}
+
+// substructuring_driven_online against an exact model whose records are in block low-rank
+// form, each read onto the grid at its frequency: against the same references.
+TEST_CASE("substructuring_driven_online_compressed", "[Serial][Parallel][Regression]")
+{
+  palace::test::RegressionOptions opts;
+  opts.rtol = 1.0e-6;
+  opts.atol = 1.0e-22;
+  opts.linear_solver_policy = force_default_solver;
+  opts.paraview_fields = false;
+  opts.stage = "online_compressed";
+  opts.setup_config = "driven_offline_compressed.json";
+  palace::test::RunRegressionCase("substructuring_driven", "driven_online.json", "online",
+                                  opts);
+}
+
 #if defined(PALACE_WITH_SLEPC)
 
 // substructuring_driven_adaptive_online with the environment's modes held apart from its
@@ -3568,6 +3656,22 @@ TEST_CASE("substructuring_driven_adaptive_online_modes", "[Serial][Parallel][Reg
   opts.paraview_fields = false;
   opts.stage = "online_reduced_modes";
   opts.setup_config = "driven_offline_adaptive_modes.json";
+  palace::test::RunRegressionCase("substructuring_driven", "driven_online_reduced.json",
+                                  "online_reduced", opts);
+}
+
+// substructuring_driven_adaptive_online_modes with the records of the model in block
+// low-rank form: S_E(ω) on the grid from their blocks, with the modal part added there.
+TEST_CASE("substructuring_driven_adaptive_online_modes_compressed",
+          "[Serial][Parallel][Regression]")
+{
+  palace::test::RegressionOptions opts;
+  opts.rtol = 1.0e-6;
+  opts.atol = 1.0e-22;
+  opts.linear_solver_policy = force_default_solver;
+  opts.paraview_fields = false;
+  opts.stage = "online_reduced_modes_compressed";
+  opts.setup_config = "driven_offline_adaptive_modes_compressed.json";
   palace::test::RunRegressionCase("substructuring_driven", "driven_online_reduced.json",
                                   "online_reduced", opts);
 }
@@ -3723,6 +3827,22 @@ TEST_CASE("substructuring_driven_box_adaptive_modes", "[Serial][Parallel][Regres
   opts.paraview_fields = false;
   palace::test::RunRegressionCase("substructuring_driven_box", "driven_adaptive_modes.json",
                                   "adaptive_modes", opts);
+}
+
+// The same, the sweep's samples of the environment held in block low-rank form: against
+// the same references.
+TEST_CASE("substructuring_driven_box_adaptive_modes_compressed",
+          "[Serial][Parallel][Regression]")
+{
+  palace::test::RegressionOptions opts;
+  opts.rtol = 1.0e-6;
+  opts.atol = 1.0e-22;
+  opts.linear_solver_policy = force_default_solver;
+  opts.paraview_fields = false;
+  opts.stage = "adaptive_modes_compressed";
+  palace::test::RunRegressionCase("substructuring_driven_box",
+                                  "driven_adaptive_modes_compressed.json", "adaptive_modes",
+                                  opts);
 }
 
 // The same, the environment's modes found and saved by one run (EnvironmentModesOnly), and

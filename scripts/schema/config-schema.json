@@ -1,6 +1,6 @@
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
-  "$id": "urn:palace:schema:7-1-3",
+  "$id": "urn:palace:schema:7-1-5",
   "title": "Configuration File Schema",
   "description": "Palace configuration file schema for 3D electromagnetic simulations.",
   "type": "object",
@@ -3801,6 +3801,12 @@
           "type": "number",
           "minimum": 0,
           "description": "The tolerance of the block low-rank compression of the hierarchical condensation of a driven run's environment (\"Condensation\": \"Hierarchical\"), relative to each panel's largest entry; the leaves are compressed within a hundredth of it, and an exact sweep, which keeps the factors, eliminates the fronts densely. The S-parameters' error grows about in proportion to it, by a factor that depends on the problem (from about 20 to 2,500 on five chips at third order). 0 (the default) for an exact condensation.",
+          "default": 0
+        },
+        "ModelCompressionTol": {
+          "type": "number",
+          "minimum": 0,
+          "description": "The tolerance of the block low-rank compression of the records of a driven substructuring model, the environment's Schur complement at each frequency, relative to the 2-norm of each: an offline run saves them and holds its samples compressed, and an online run holds those of a model saved without compression so (those of a compressed model as saved). The S-parameters' error grows about in proportion to it, by a factor that depends on the problem (about 2,000 on a large device at third order, where 1e-10 kept them within about 2e-7 with records 14 times smaller). 0 (the default) for none.",
           "default": 0
         },
         "AdaptiveMaxSamples": {
