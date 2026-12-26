@@ -155,6 +155,9 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     parts in place, so each row sorts half as many entries. For a matrix with 749k unknowns
     on one process, this step takes 1.6 s instead of 3.6 s.
     [PR 1334](https://github.com/awslabs/palace/pull/1334).
+  - Uniform driven frequency sweeps assemble the frequency-independent lumped port and
+    surface current excitation once per excitation, on the excited boundary attributes
+    only. [PR 1373](https://github.com/awslabs/palace/pull/1373).
 
 #### Bug Fixes
 
@@ -162,6 +165,11 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     of `"Impedance"` boundaries, as they do for a lumped port with the same values. The
     interface participations, EPR and port coupling rates are normalized by this energy.
     [Issue 1103](https://github.com/awslabs/palace/issues/1103).
+  - Fixed the exact wave port mode solves in the online sweep of adaptive driven
+    simulations with circuit synthesis (`"AdaptiveCircuitSynthesis"`), which used the
+    tolerances of the synthesis, 1e-11 for the eigenvalue solve and 1e-12 for its linear
+    solves, instead of the configured `"EigenTol"` and `"KSPTol"` of the ports.
+    [PR 1384](https://github.com/awslabs/palace/pull/1384).
   - Fixed coordinate-path line integrals (wave port `"VoltagePath"`, and the `"VoltagePath"`
     and `"CurrentPath"` of `config["Boundaries"]["Postprocessing"]["Impedance"]` and
     `["Voltage"]`) which aborted with "LineIntegrator failed to locate a quadrature point in
@@ -316,6 +324,10 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     the quasi-Newton refinement which failed in Debug builds. A quasi-Newton attempt now
     ends when its residual is not finite.
     [PR 1375](https://github.com/awslabs/palace/pull/1375).
+  - Fixed ARPACK wave port mode solves aborting when a process has port elements but owns
+    none of their unknowns, which can happen with `"Order": 1`
+    ([#1317](https://github.com/awslabs/palace/issues/1317)).
+    [PR 1382](https://github.com/awslabs/palace/pull/1382).
 
 #### Documentation
 

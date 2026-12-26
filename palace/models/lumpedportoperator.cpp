@@ -881,6 +881,23 @@ mfem::Array<int> LumpedPortOperator::GetAttrList() const
   return attr_list;
 }
 
+mfem::Array<int> LumpedPortOperator::GetExcitationAttrList(int excitation_idx) const
+{
+  mfem::Array<int> attr_list;
+  for (const auto &[idx, data] : ports)
+  {
+    if (data.excitation != excitation_idx)
+    {
+      continue;
+    }
+    for (const auto &elem : data.elems)
+    {
+      attr_list.Append(elem->GetAttrList());
+    }
+  }
+  return attr_list;
+}
+
 mfem::Array<int> LumpedPortOperator::GetRsAttrList() const
 {
   mfem::Array<int> attr_list;

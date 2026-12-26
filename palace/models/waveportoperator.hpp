@@ -149,6 +149,7 @@ private:
   // Port-local linear solver configuration and boundary mode eigenvalue problem solver.
   // The local copy allows per-port overrides without changing the full 3D linear solver.
   config::LinearSolverData port_linear;
+  const double port_eig_tol;
   std::unique_ptr<ModeEigenSolver> mode_solver;
   ComplexVector e0;
 
@@ -175,7 +176,8 @@ private:
   bool warned_reaction = false;
   void WarnReaction();
 
-  // Communicator for processes which have elements for this port.
+  // Communicator for the processes which own true dofs of this port (null elsewhere), and
+  // the lowest of their ranks in the FE space communicator.
   MPI_Comm port_comm = MPI_COMM_NULL;
   int port_root = 0;
 
@@ -221,6 +223,7 @@ public:
   [[nodiscard]] constexpr bool HasExcitation() const { return excitation != 0; }
   [[nodiscard]] bool HasVoltageCoords() const { return has_voltage_coords; }
 
+  const ModeEigenSolver &GetModeSolver() const { return *mode_solver; }
   const auto &GetAttrList() const { return attr_list; }
   const auto &GetAttrMarker() const { return attr_marker; }
 
@@ -249,6 +252,7 @@ public:
   // fit—and the eigenvalues derived from it—depend on the MPI partition). Invalidates the
   // cached real-ω solve so the next Initialize re-solves at the new tolerance.
   void SetSynthesisEigTol(double eig_tol, double ksp_tol);
+  void RestoreEigTol() { SetSynthesisEigTol(port_eig_tol, port_linear.tol); }
 
   // Configure exact offline snapshot collection before any adaptive HDM or synthesis
   // reference solve, then enable guarded reduced evaluation after offline training.
@@ -410,6 +414,13 @@ public:
     for (auto &[idx, data] : ports)
     {
       data.SetSynthesisEigTol(eig_tol, ksp_tol);
+    }
+  }
+  void RestoreEigTol()
+  {
+    for (auto &[idx, data] : ports)
+    {
+      data.RestoreEigTol();
     }
   }
 
