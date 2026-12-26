@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <complex>
+#include <cstdint>
 #include <type_traits>
 #include <utility>
 #include "linalg/lowertriangle.hpp"
@@ -36,6 +37,10 @@ double Wall(MPI_Comm comm)
   MPI_Barrier(comm);
   return MPI_Wtime();
 }
+
+// EXPERIMENT, not for commit: a relative perturbation of S_R + S_E before its
+// factorization.
+double exp_interface_noise = 0.0;
 
 }  // namespace
 
@@ -122,6 +127,32 @@ void RegionSolver<T, TD>::FactorInterface(
     dense.assign(S.begin(), S.end());
   }
   add_interface(*C);
+  // EXPERIMENT, not for commit: each entry times (1 + noise r), r in [-1, 1] by a hash of
+  // its position (symmetric), as the rounding of a lower precision would perturb it.
+  if (exp_interface_noise > 0.0)
+  {
+    auto unit = [](std::uint64_t x)
+    {
+      x += 0x9e3779b97f4a7c15ULL;
+      x = (x ^ (x >> 30)) * 0xbf58476d1ce4e5b9ULL;
+      x = (x ^ (x >> 27)) * 0x94d049bb133111ebULL;
+      x ^= x >> 31;
+      return static_cast<double>(x >> 11) * 0x1.0p-53 * 2.0 - 1.0;
+    };
+    const std::uint64_t n = static_cast<std::uint64_t>(grid.Size());
+    for (int jl = 0; jl < grid.LocalCols(); jl++)
+    {
+      for (int il = 0; il < grid.LocalRows(); il++)
+      {
+        const int g = grid.GlobalRow(il), h = grid.GlobalCol(jl);
+        const std::uint64_t key = static_cast<std::uint64_t>(std::min(g, h)) * n +
+                                  static_cast<std::uint64_t>(std::max(g, h));
+        (*C)[grid.LocalIndex(g, h)] *= 1.0 + exp_interface_noise * unit(key);
+      }
+    }
+    Mpi::Print(grid.GetComm(), " EXP S_R + S_E perturbed by a relative {:.0e}\n",
+               exp_interface_noise);
+  }
   if (!std::is_same_v<TD, double> && symmetric_schur)
   {
     if (!ldlt)
@@ -212,6 +243,11 @@ DrivenRegionSolver::DrivenRegionSolver(const IoData &iodata, SpaceOperator &spac
                         env.Grid().Size(), Mpi::Size(space_op.GetComm()))),
     ordering(iodata.solver.linear.sym_factorization)
 {
+  // EXPERIMENT, not for commit: the perturbation of S_R + S_E from the configuration.
+  if (iodata.solver.linear.strumpack_compression_type == SparseCompression::HSS)
+  {
+    exp_interface_noise = iodata.solver.linear.strumpack_lr_tol;
+  }
 }
 
 DrivenRegionSolver::~DrivenRegionSolver() = default;
