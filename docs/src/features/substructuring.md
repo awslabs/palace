@@ -143,10 +143,12 @@ in a coarsely meshed part of the domain (substrate or vacuum away from the metal
 one that cuts through a finely meshed area. Its memory does too: ``\bm{S}_E`` is dense
 (``|\Gamma|^2`` values, 7 GB at ``|\Gamma| = 30{,}000``), distributed over a grid of processes
 (STRUMPACK and SuperLU_DIST form it whole on one process first), and the region solve holds as many
-values again. A saved model holds its lower triangle, and a driven model one per frequency or
-sample (see [Driven problems](#Driven-problems)). One process holds the whole mesh to write
-the mesh of the region. The [transmon example](@ref substructuring-transmon-example) retags the
-elements of an existing mesh by the position of their centroids.
+values again. A saved model holds its lower triangle, and a driven model one per frequency or sample
+(see [Driven problems](#Driven-problems)), or with `"ModelCompressionTol"` (0 by default) in block
+low-rank form: its off-diagonal blocks, on clusters of at most 1024 of the interface's points,
+within the tolerance times its 2-norm. One process holds the whole mesh to write the mesh of the
+region. The [transmon example](@ref substructuring-transmon-example) retags the elements of an
+existing mesh by the position of their centroids.
 
 ### Adaptive mesh refinement
 
@@ -200,7 +202,9 @@ condenses onto the interface, solves there and expands. A saved magnetostatic mo
 energy operator of the environment, which takes an environment solve and a condensation (the forward
 elimination of the partial factorization, half a solve) per interface unknown, and with London
 sheets in the environment their kinetic energy operator, for another condensation per interface
-unknown and as many values again in the model. The factorizations follow the
+unknown and as many values again in the model. With `"ModelCompressionTol"`, these are saved in
+block low-rank form, but not ``\bm{S}_E``: the region solve factors it, and the least eigenvalues of
+its regularization lie far below any useful tolerance. The factorizations follow the
 [`"ColumnOrdering"`](../config/reference.md#config-solver-linear-columnordering) of
 `config["Solver"]["Linear"]` (the partial factorizations are analyzed with the sequential
 counterpart of `"ParMETIS"` or `"PTScotch"`), and take no other option of it: they are exact, so the
@@ -407,8 +411,15 @@ voltage of a lumped port, would depend on both sides.
     ``|\Gamma| \times |\Gamma|`` matrix per frequency or sample by its lower triangle: real (8 bytes
     per entry), with its imaginary part as a factorization of rank at most ``|\Gamma|/8`` to
     ``10^{-14}`` of its norm, as for an environment lossless but for its lumped ports, or else
-    complex (16 bytes per entry). The processes hold it distributed, each a share of its lower
-    triangle, which they read in parallel online and which one process writes in chunks offline; the
+    complex (16 bytes per entry). With `"ModelCompressionTol"` (0 by default), the matrices are in
+    block low-rank form instead, on clusters of at most 1024 of the interface's points: their
+    off-diagonal blocks within the tolerance times their 2-norm, an error that the S-parameters
+    amplify by a factor that depends on the problem and is largest near sharp resonances: on a large
+    device at third order, about 2,000 away from them and ``3 \cdot 10^5`` near them, where
+    ``10^{-12}`` kept them within ``4 \cdot 10^{-7}`` with records 9 times smaller. An offline run
+    then saves and holds its samples so, and an online run holds those of a model saved without
+    compression so. The processes hold it distributed, each a share of its lower triangle (or of its
+    blocks), which they read in parallel online and which one process writes in chunks offline; the
     samples of an adaptive sweep are distributed alike, and its passivity checks factor
     ``\mathrm{Im}\,\bm{S}_E`` on a grid of the processes.
 
