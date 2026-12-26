@@ -1630,6 +1630,12 @@ public:
   // none, the condensation exact but for rounding.
   double compression_tol = 0.0;
 
+  // The tolerance of the block low-rank compression of the records of S_E of a driven
+  // model (see BlrSymmetric), relative to the 2-norm of each: an offline run saves them
+  // and holds its samples compressed, and an online run holds those of a model saved
+  // without compression so; 0 for none.
+  double model_compression_tol = 0.0;
+
   // The most frequencies at which an offline adaptive sweep condenses the environment for
   // its rational model (see DrivenSubstructuredSweep): sampled once for all excitations,
   // the environment can need more than each excitation's sweep of the region, as many as

@@ -3,12 +3,14 @@
 
 #include "test-helpers.hpp"
 
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <filesystem>
 #include <fstream>
 #include <limits>
 #include <map>
+#include <memory>
 #include <numbers>
 #include <random>
 #include <stdexcept>
@@ -17,6 +19,7 @@
 #include <unistd.h>
 #include "fem/substructuremesh.hpp"
 #include "fixtures.hpp"
+#include "linalg/lowertriangle.hpp"
 #include "models/drivensubstructure.hpp"
 #include "utils/iodata.hpp"
 
@@ -276,44 +279,92 @@ std::vector<std::complex<double>> ReadDrivenRecord(const DrivenSubstructureModel
                                                    const std::string &path, int j)
 {
   // A complex record as saved, or a real one with its imaginary part U diag(lambda) U^T
-  // added back.
+  // added back, S_E by the columns of its lower triangle (from its blocks, for a record in
+  // block low-rank form).
   const auto layouts = model.RecordLayouts(path, MPI_COMM_SELF);
   MFEM_VERIFY(j >= 0 && static_cast<std::size_t>(j) < layouts.size(),
               "No record " << j << " in the substructuring model \"" << path << "\"!");
-  const auto [pos, rank] = layouts[j];
+  const auto &layout = layouts[j];
+  const int rank = layout.rank, n = model.nG;
   const auto sz = model.PartSizes();
   std::vector<std::complex<double>> x(sz[0] + sz[1] + sz[2] + sz[3]);
   std::ifstream f(path, std::ios::binary);
-  f.seekg(pos);
-  auto read = [&f](auto *y, std::size_t n)
-  { f.read(reinterpret_cast<char *>(y), static_cast<std::streamsize>(sizeof(*y) * n)); };
-  if (rank < 0)
+  f.seekg(layout.pos);
+  auto read = [&f](auto *y, std::size_t m)
+  { f.read(reinterpret_cast<char *>(y), static_cast<std::streamsize>(sizeof(*y) * m)); };
+  if (layout.Compressed())
+  {
+    // Every block, by the layout of one process, each block's entries to the triangle.
+    auto blr = std::make_shared<const BlrLayout>(MPI_COMM_SELF,
+                                                 PointClusters(model.compression.clusters));
+    const auto &cl = blr->Clusters();
+    auto expand = [&]<typename T>()
+    {
+      const BlrSymmetric<T> B = substructuring::ReadCompressedBlocks<T>(
+          path, layout.pos, blr, layout.block_ranks);
+      std::vector<std::complex<double>> D;
+      for (long long b = 0; b < blr->NumBlocks(); b++)
+      {
+        const auto [i, k] = blr->Block(b);
+        const int m = cl.Length(i), w = cl.Length(k);
+        D.assign(static_cast<std::size_t>(m) * w, 0.0);
+        B.AddBlock(b, std::complex<double>(1.0), D);
+        for (int c = 0; c < w; c++)
+        {
+          for (int r = 0; r < m; r++)
+          {
+            const long long g = cl.perm[cl.offset[i] + r], h = cl.perm[cl.offset[k] + c];
+            const long long lo = std::min(g, h), hi = std::max(g, h);
+            x[TriangleColumnStart(n, lo) + (hi - lo)] =
+                D[r + static_cast<std::size_t>(m) * c];
+          }
+        }
+      }
+      f.seekg(layout.pos + static_cast<long long>(substructuring::CompressedBytes(
+                               cl, layout.block_ranks, sizeof(T))));
+    };
+    if (rank < 0)
+    {
+      expand.template operator()<std::complex<double>>();
+      read(x.data() + sz[0], x.size() - sz[0]);
+      MFEM_VERIFY(f, "Truncated substructuring model \"" << path << "\"!");
+      return x;
+    }
+    expand.template operator()<double>();
+  }
+  else if (rank < 0)
   {
     read(x.data(), x.size());
+    MFEM_VERIFY(f, "Truncated substructuring model \"" << path << "\"!");
+    return x;
   }
   else
   {
-    const int n = model.nG;
-    std::vector<double> re(sz[0]), lambda(rank), U(static_cast<std::size_t>(rank) * n);
-    double r = 0.0;
+    std::vector<double> re(sz[0]);
     read(re.data(), re.size());
-    read(&r, 1);
-    read(lambda.data(), lambda.size());
-    read(U.data(), U.size());
-    read(x.data() + sz[0], x.size() - sz[0]);
-    std::size_t e = 0;
-    for (int b = 0; b < n; b++)
+    for (std::size_t e = 0; e < re.size(); e++)
     {
-      for (int a = b; a < n; a++, e++)
+      x[e] = re[e];
+    }
+  }
+  std::vector<double> lambda(rank), U(static_cast<std::size_t>(rank) * n);
+  double r = 0.0;
+  read(&r, 1);
+  read(lambda.data(), lambda.size());
+  read(U.data(), U.size());
+  read(x.data() + sz[0], x.size() - sz[0]);
+  std::size_t e = 0;
+  for (int b = 0; b < n; b++)
+  {
+    for (int a = b; a < n; a++, e++)
+    {
+      double im = 0.0;
+      for (int c = 0; c < rank; c++)
       {
-        double im = 0.0;
-        for (int c = 0; c < rank; c++)
-        {
-          im += U[a + static_cast<std::size_t>(c) * n] * lambda[c] *
-                U[b + static_cast<std::size_t>(c) * n];
-        }
-        x[e] = {re[e], im};
+        im += U[a + static_cast<std::size_t>(c) * n] * lambda[c] *
+              U[b + static_cast<std::size_t>(c) * n];
       }
+      x[e] += std::complex<double>(0.0, im);
     }
   }
   MFEM_VERIFY(f, "Truncated substructuring model \"" << path << "\"!");
