@@ -37,6 +37,9 @@ double Wall(MPI_Comm comm)
   return MPI_Wtime();
 }
 
+// EXPERIMENT, not for commit: the BLR tolerance of the region's MUMPS (negative: default).
+double exp_region_blr = -1.0;
+
 }  // namespace
 
 template <typename T, typename TD>
@@ -70,7 +73,10 @@ RegionSolver<T, TD>::RegionSolver(
   {
     factorization = MakeSchurFactorization<T>(
         type, ordering, comm, n_glob, n_loc, std::move(A), gamma, std::move(rows),
-        std::is_same_v<TD, double>, refactor, has_gamma ? &grid : nullptr);
+        std::is_same_v<TD, double>, refactor, has_gamma ? &grid : nullptr, false, {},
+        (exp_region_blr >= 0.0) ? exp_region_blr : kBlrTol);  // EXPERIMENT, not for commit
+    Mpi::Print(comm, " EXP region MUMPS BLR tolerance {:.1e}\n",
+               (exp_region_blr >= 0.0) ? exp_region_blr : kBlrTol);  // EXPERIMENT
   }
   const double t1 = Wall(comm);
   if (has_gamma)
@@ -122,6 +128,43 @@ void RegionSolver<T, TD>::FactorInterface(
     dense.assign(S.begin(), S.end());
   }
   add_interface(*C);
+  // EXPERIMENT, not for commit: the time of the elimination of S_R + S_E, exact and in
+  // block low-rank form, on a grid of blocks of 256.
+  if constexpr (!std::is_same_v<TD, double>)
+  {
+    const int n = grid.Size();
+    MPI_Comm comm = grid.GetComm();
+    const auto share = ShareFromGrid(grid, *C, n);
+    const long long e0 = TriangleShare(n, comm)[0];
+    for (double tol : {0.0, 1.0e-4, 1.0e-6, 1.0e-8})
+    {
+      BlockCyclicGrid g(comm, n, 0, 256);
+      std::vector<TD> F(g.LocalSize(), TD(0.0));
+      RedistributeTriangle<TD>(
+          comm, n, [&](long long e, long long m, TD *y)
+          { std::copy_n(share.data() + (e - e0), m, y); }, {}, [&](int a, int b)
+          { return g.Owner(a, b); }, [&](int a, int b) { return g.LocalIndex(a, b); }, F);
+      MPI_Barrier(comm);
+      const double t0 = MPI_Wtime();
+      BlrStats st;
+      const double flops = (tol > 0.0)
+                               ? EliminateFrontBlr<TD>(g, F, n, 0, 0, tol, nullptr, &st)
+                               : EliminateFront<TD>(g, F, n, 0);
+      MPI_Barrier(comm);
+      const double t = MPI_Wtime() - t0;
+      long long v[4] = {st.compressed, st.dense, st.dropped, st.rank_sum};
+      double w[3] = {st.stored_entries, st.dense_entries, flops};
+      Mpi::GlobalSum(4, v, comm);
+      Mpi::GlobalSum(3, w, comm);
+      Mpi::Print(
+          comm,
+          " EXP elimination of S_R + S_E at tol {:.0e}: {:.1f} s, {:.3e} flops (root "
+          "{:.3e}); tiles compressed {:d}, dense {:d}, dropped {:d}, mean rank {:.1f}, "
+          "stored {:.3f} of dense\n",
+          tol, t, w[2], flops, v[0], v[1], v[2],
+          v[0] ? static_cast<double>(v[3]) / v[0] : 0.0, (w[1] > 0.0) ? w[0] / w[1] : 1.0);
+    }
+  }
   if (!std::is_same_v<TD, double> && symmetric_schur)
   {
     if (!ldlt)
@@ -212,6 +255,11 @@ DrivenRegionSolver::DrivenRegionSolver(const IoData &iodata, SpaceOperator &spac
                         env.Grid().Size(), Mpi::Size(space_op.GetComm()))),
     ordering(iodata.solver.linear.sym_factorization)
 {
+  // EXPERIMENT, not for commit: the region's MUMPS BLR tolerance from the configuration.
+  if (iodata.solver.linear.strumpack_compression_type == SparseCompression::BLR)
+  {
+    exp_region_blr = iodata.solver.linear.strumpack_lr_tol;
+  }
 }
 
 DrivenRegionSolver::~DrivenRegionSolver() = default;
