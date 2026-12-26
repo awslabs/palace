@@ -407,9 +407,15 @@ voltage of a lumped port, would depend on both sides.
     ``|\Gamma| \times |\Gamma|`` matrix per frequency or sample by its lower triangle: real (8 bytes
     per entry), with its imaginary part as a factorization of rank at most ``|\Gamma|/8`` to
     ``10^{-14}`` of its norm, as for an environment lossless but for its lumped ports, or else
-    complex (16 bytes per entry). The processes hold it distributed, each a share of its lower
-    triangle, which they read in parallel online and which one process writes in chunks offline; the
-    samples of an adaptive sweep are distributed alike, and its passivity checks factor
+    complex (16 bytes per entry). With `"ModelCompressionTol"` (0 by default), the matrices are in
+    block low-rank form instead, on clusters of at most 1024 of the interface's points: their
+    off-diagonal blocks within the tolerance times their 2-norm, an error that the S-parameters
+    amplify by a factor that depends on the problem (about 2,000 on a large device at third order,
+    where ``10^{-10}`` kept them within about ``2 \cdot 10^{-7}`` with records 14 times smaller). An
+    offline run then saves and holds its samples so, and an online run holds those of a model saved
+    without compression so. The processes hold it distributed, each a share of its lower triangle
+    (or of its blocks), which they read in parallel online and which one process writes in chunks
+    offline; the samples of an adaptive sweep are distributed alike, and its passivity checks factor
     ``\mathrm{Im}\,\bm{S}_E`` on a grid of the processes.
 
 ## [Example: transmon capacitance](@id substructuring-transmon-example)
