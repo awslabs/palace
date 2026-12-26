@@ -11,6 +11,7 @@ target_sources(${LIB_TARGET_NAME}
   ${CMAKE_CURRENT_SOURCE_DIR}/ams.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/blockcyclic.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/blockprecond.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/blrsymmetric.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/arpack.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/blockcyclic.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/chebyshev.cpp
