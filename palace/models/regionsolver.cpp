@@ -16,6 +16,7 @@
 #include "models/spaceoperator.hpp"
 #include "utils/communication.hpp"
 #include "utils/iodata.hpp"
+#include "utils/timer.hpp"
 
 namespace palace
 {
@@ -225,17 +226,23 @@ void DrivenRegionSolver::SetOperator(const ComplexOperator &op)
   auto assembled = [](const Operator *part) -> const mfem::HypreParMatrix *
   { return part ? &dynamic_cast<const ParOperator &>(*part).ParallelAssemble() : nullptr; };
   const auto *Ar = assembled(P->Real()), *Ai = assembled(P->Imag());
-  // S_E(ω) on the grid, at the frequency of the matrix.
-  auto add = [this, omega = P->Frequency()](std::vector<std::complex<double>> &C)
-  { env.AddSchurBlocks(omega, C); };
-  // The time of a factorization's stages.
-  auto report = [this](const auto &solver)
+  // S_E(ω) on the grid, at the frequency of the matrix, and the time it takes.
+  double form_seconds = 0.0;
+  auto add =
+      [this, &form_seconds, omega = P->Frequency()](std::vector<std::complex<double>> &C)
   {
-    Mpi::Print(
-        space_op.GetComm(),
-        " Region factorization in {:.1f} s: the system {:.1f} s, S_R + S_E {:.1f} s\n",
-        solver.SystemSeconds() + solver.InterfaceSeconds(), solver.SystemSeconds(),
-        solver.InterfaceSeconds());
+    const auto t0 = Timer::Now();
+    env.AddSchurBlocks(omega, C);
+    form_seconds = Timer::Duration(Timer::Now() - t0).count();
+  };
+  // The time of a factorization's stages.
+  auto report = [this, &form_seconds](const auto &solver)
+  {
+    Mpi::Print(space_op.GetComm(),
+               " Region factorization in {:.1f} s: the system {:.1f} s, S_R + S_E {:.1f} s "
+               "(S_E formed in {:.1f} s)\n",
+               solver.SystemSeconds() + solver.InterfaceSeconds(), solver.SystemSeconds(),
+               solver.InterfaceSeconds(), form_seconds);
   };
   if (region_real)
   {
