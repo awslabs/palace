@@ -100,6 +100,13 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     need fewer samples and are more accurate between them. `"EnvironmentModesOnly"` and
     `"EnvironmentModesFile"` find the modes in a separate run. SchemaVer 7-1-3.
     [PR 1395](https://github.com/awslabs/palace/pull/1395).
+  - Added `config["Solver"]["Substructuring"]["ModelCompressionTol"]`, which saves the
+    interface operators of a substructuring model in block low-rank form, within the
+    tolerance of their norm: a driven model's records, also held so in memory (about 9 times
+    smaller at 1e-12 on a large device at third order), and a static model's (in
+    magnetostatics, its energy operators). Records whose imaginary part is of low rank are
+    saved real, which halves uncompressed driven models. SchemaVer 7-1-5.
+    [PR 1407](https://github.com/awslabs/palace/pull/1407).
 
 #### Interface Changes
 
