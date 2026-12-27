@@ -143,13 +143,14 @@ in a coarsely meshed part of the domain (substrate or vacuum away from the metal
 one that cuts through a finely meshed area. Its memory does too: ``\bm{S}_E`` is dense
 (``|\Gamma|^2`` values, 7 GB at ``|\Gamma| = 30{,}000``), distributed over a grid of processes
 (STRUMPACK and SuperLU_DIST form it whole on one process first), and the region solve holds as many
-values again. A saved model holds its lower triangle, and a driven model one per frequency or sample
-(see [Driven problems](#Driven-problems)), or with `"ModelCompressionTol"` (0 by default) in block
-low-rank form: its off-diagonal blocks, on clusters of at most 1024 of the interface's points,
-within the tolerance times its 2-norm. Static models take a looser tolerance than the S-parameters
-of driven ones: on a large device at third order, ``10^{-8}`` kept the capacitances within about
-``10^{-9}`` of their largest entry, with ``\bm{S}_E`` 8 times smaller, and the inductances within
-about ``3 \cdot 10^{-10}`` of theirs (``1.5 \cdot 10^{-10}`` against the exact model). One process
+values again. A saved model holds the lower triangle of ``\bm{S}_E`` (a driven model one per
+frequency or sample, see [Driven problems](#Driven-problems)), or with `"ModelCompressionTol"` (0 by
+default) its block low-rank form: on clusters of at most 1024 of the interface's points, each
+off-diagonal block within the tolerance times ``\|\bm{S}_E\|_2``. Static models take a looser
+tolerance than the S-parameters of driven ones: on a large device at third order, ``10^{-8}`` kept
+the capacitances of the online runs within about ``10^{-9}`` of the largest entry of the offline
+run's, with ``\bm{S}_E`` 8 times smaller, and the inductances within about ``3 \cdot 10^{-10}`` of
+theirs, where an exact model's are within ``1.5 \cdot 10^{-10}``. One process
 holds the whole mesh to write the mesh of the region. The
 [transmon example](@ref substructuring-transmon-example) retags the elements of an existing mesh by
 the position of their centroids.
@@ -207,8 +208,9 @@ energy operator of the environment, which takes an environment solve and a conde
 elimination of the partial factorization, half a solve) per interface unknown, and with London
 sheets in the environment their kinetic energy operator, for another condensation per interface
 unknown and as many values again in the model. With `"ModelCompressionTol"`, these are saved in
-block low-rank form, but not ``\bm{S}_E``: the region solve factors it, and the least eigenvalues of
-its regularization lie far below any useful tolerance. The factorizations follow the
+block low-rank form, but not ``\bm{S}_E``, which the region solve factors by Cholesky: the least
+eigenvalues of its regularization lie far below any useful tolerance, so that its compression would
+leave it indefinite. The factorizations follow the
 [`"ColumnOrdering"`](../config/reference.md#config-solver-linear-columnordering) of
 `config["Solver"]["Linear"]` (the partial factorizations are analyzed with the sequential
 counterpart of `"ParMETIS"` or `"PTScotch"`), and take no other option of it: they are exact, so the
@@ -416,16 +418,16 @@ voltage of a lumped port, would depend on both sides.
     per entry), with its imaginary part as a factorization of rank at most ``|\Gamma|/8`` to
     ``10^{-14}`` of its norm, as for an environment lossless but for its lumped ports, or else
     complex (16 bytes per entry). With `"ModelCompressionTol"` (0 by default), the matrices are in
-    block low-rank form instead, on clusters of at most 1024 of the interface's points: their
-    off-diagonal blocks within the tolerance times their 2-norm, an error that the S-parameters
-    amplify by a factor that depends on the problem and is largest near sharp resonances: on a large
-    device at third order, about 2,000 away from them and ``3 \cdot 10^5`` near them, where
-    ``10^{-12}`` kept them within ``4 \cdot 10^{-7}`` with records 9 times smaller. An offline run
-    then saves and holds its samples so, and an online run holds those of a model saved without
-    compression so. The processes hold it distributed, each a share of its lower triangle (or of its
-    blocks), which they read in parallel online and which one process writes in chunks offline; the
-    samples of an adaptive sweep are distributed alike, and its passivity checks factor
-    ``\mathrm{Im}\,\bm{S}_E`` on a grid of the processes.
+    block low-rank form instead (see [Choosing the region](#Choosing-the-region)): an offline run
+    saves and holds its samples so, and an online run compresses those of a model saved without (a
+    compressed model is read as saved, and a restarted sweep continues it only at the same
+    tolerance). The S-parameters amplify the tolerance by a factor that depends on the problem and
+    is largest near sharp resonances: on a large device at third order, about 2,000 away from them
+    and ``3 \cdot 10^5`` near them, so that ``10^{-12}`` kept them within ``4 \cdot 10^{-7}`` there,
+    with records 9 times smaller. The processes hold each matrix distributed, each a share of its
+    lower triangle (or of its blocks), which they read in parallel online and which one process
+    writes in chunks offline; the samples of an adaptive sweep are distributed alike, and its
+    passivity checks factor ``\mathrm{Im}\,\bm{S}_E`` on a grid of the processes.
 
 ## [Example: transmon capacitance](@id substructuring-transmon-example)
 
