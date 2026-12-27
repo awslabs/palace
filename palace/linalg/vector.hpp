@@ -341,16 +341,18 @@ inline auto Mean(MPI_Comm comm, const VecType &x)
 }
 
 // Normalize a complex vector so its mean is on the positive real axis. A vector with
-// exactly zero mean has no phase and is left unchanged, and one with a mean at rounding
-// level gets an arbitrary phase. Returns the original mean phase.
+// exactly zero mean (as the antisymmetric combination of a degenerate pair of modes of a
+// symmetric guide), or a mean which is not finite, is left unchanged, and one with a mean
+// at rounding level gets an arbitrary phase. Returns the original mean phase.
 inline double NormalizePhase(MPI_Comm comm, ComplexVector &x)
 {
   std::complex<double> mean = Mean(comm, x);
-  if (mean == 0.0)
+  const double r = std::abs(mean);
+  if (!(r > 0.0) || !std::isfinite(r))
   {
     return 0.0;
   }
-  x *= std::conj(mean) / std::abs(mean);
+  x *= std::conj(mean) / r;
   return std::atan2(mean.imag(), mean.real());
 }
 

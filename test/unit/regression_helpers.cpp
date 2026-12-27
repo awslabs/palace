@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <exception>
 #include <filesystem>
 #include <fstream>
 #include <iterator>
@@ -496,7 +497,16 @@ void CheckRegionMeshFiles(const IoData &iodata)
 std::string ResolveSolverOverride(SolverOverridePolicy policy,
                                   const std::string &global_override)
 {
-  return (policy == SolverOverridePolicy::ForceDefault) ? "Default" : global_override;
+  switch (policy)
+  {
+    case SolverOverridePolicy::ForceDefault:
+      return "Default";
+    case SolverOverridePolicy::KeepCase:
+      return {};
+    case SolverOverridePolicy::UseGlobalOverride:
+      break;
+  }
+  return global_override;
 }
 
 // Inject any override knobs and return a fully constructed IoData.
@@ -644,6 +654,27 @@ void RunRegressionCase(std::string_view case_dir, std::string_view config_json,
     BlockTimer::Reset();
     palace::Run(setup, comm, omp_threads, /*git_tag=*/nullptr);
     CheckRegionMeshFiles(setup);
+    if (effective_opts.after_setup)
+    {
+      // A step that fails on some ranks (it may run on rank 0 only) fails the case on all.
+      std::exception_ptr error;
+      try
+      {
+        effective_opts.after_setup(stage.path());
+      }
+      catch (...)
+      {
+        error = std::current_exception();
+      }
+      int ok = !error;
+      Mpi::GlobalMin(1, &ok, comm);
+      if (error)
+      {
+        std::rethrow_exception(error);
+      }
+      REQUIRE(ok);
+    }
+    // The setup run or after_setup may write the case's mesh.
     require_mesh(config, stage.path());
   }
   IoData iodata = LoadCaseIoData(std::move(config), effective_opts);
@@ -652,6 +683,10 @@ void RunRegressionCase(std::string_view case_dir, std::string_view config_json,
   BlockTimer::Reset();
   palace::Run(iodata, comm, omp_threads, /*git_tag=*/nullptr);
   CheckRegionMeshFiles(iodata);
+  if (effective_opts.after_run)
+  {
+    effective_opts.after_run(stage.path());
+  }
 
   // palace::Run ends with a collective metadata write, so rank 0 can read
   // without a barrier. Use CHECK (non-throwing) so a mismatch on rank 0
