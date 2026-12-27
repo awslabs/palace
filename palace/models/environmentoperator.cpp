@@ -652,7 +652,7 @@ void EnvironmentOperator::AddModalGrid(double omega,
   for (int m = 0; m < k; m++)
   {
     const Cx f = model.modal.Pole(m, omega);
-    const auto &[uK, uC, uM] = modal_u[m];
+    const auto &uK = modal_u[m][0], &uC = modal_u[m][1], &uM = modal_u[m][2];
     auto u = [&](int g) { return uK[g] + iw * uC[g] - omega * omega * uM[g]; };
     for (int l = 0; l < Lr; l++)
     {

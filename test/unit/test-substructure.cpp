@@ -1927,11 +1927,13 @@ TEST_CASE_METHOD(palace::test::SharedTempDir,
 
   // Records of 4 points that are not clusters of them, a point twice or offsets out of
   // order, are refused; those that are, read.
-  for (const auto &[off, perm, valid] :
+  for (const auto &c :
        {std::tuple{std::vector<int>{0, 2, 4}, std::vector<int>{0, 1, 1, 3}, false},
         std::tuple{std::vector<int>{0, 3, 1, 4}, std::vector<int>{0, 1, 2, 3}, false},
         std::tuple{std::vector<int>{0, 2, 4}, std::vector<int>{3, 1, 0, 2}, true}})
   {
+    const auto &off = std::get<0>(c), &perm = std::get<1>(c);
+    const bool valid = std::get<2>(c);
     const std::string bad = (temp_dir / "clusters.model").string();
     const double t = 1.0e-8;
     const int nc = static_cast<int>(off.size()) - 1;
