@@ -3961,6 +3961,7 @@ TEST_CASE_METHOD(palace::test::SharedTempDir,
   m.modal.uK = {{{1.0, 0.0}, {0.0, 1.0}}};
   m.modal.uC = {{{0.5, 0.0}, {0.0, 0.0}}};
   m.modal.uM = {{{0.25, 0.0}, {0.0, -0.25}}};
+  const auto modal = m.modal;
   m.WriteHeader(path);
   m.WriteModes(path);
   saved.ReadHeader(path, Mpi::World());
@@ -4023,14 +4024,32 @@ TEST_CASE_METHOD(palace::test::SharedTempDir,
   }
   CHECK_THROWS_WITH(saved.ReadHeader(path, Mpi::World()),
                     ContainsSubstring("is incomplete"));
-  m.WriteHeader(path);
+  // The versions before real records, whose records are complex, are read as well; a later
+  // one is rejected.
+  auto set_version = [&](int version)
   {
     const auto pos = payload(header);
     std::fstream f(path, std::ios::binary | std::ios::in | std::ios::out);
-    const int version = DrivenSubstructureModel::kCompressedModalVersion + 1;
     f.seekp(pos);
     f.write(reinterpret_cast<const char *>(&version), sizeof(int));
+  };
+  for (const bool with_modes : {false, true})
+  {
+    auto old = m;
+    old.modal = with_modes ? modal : decltype(modal){};
+    old.WriteHeader(path);
+    if (with_modes)
+    {
+      old.WriteModes(path);
+    }
+    set_version(with_modes ? DrivenSubstructureModel::kComplexModalVersion
+                           : DrivenSubstructureModel::kComplexVersion);
+    CAPTURE(with_modes);
+    saved.ReadHeader(path, Mpi::World());
+    CHECK(saved.modal.lambda == old.modal.lambda);
   }
+  m.WriteHeader(path);
+  set_version(DrivenSubstructureModel::kCompressedModalVersion + 1);
   CHECK_THROWS_WITH(saved.ReadHeader(path, Mpi::World()),
                     ContainsSubstring("written by another version"));
   std::ofstream(path, std::ios::binary) << "not a model";
