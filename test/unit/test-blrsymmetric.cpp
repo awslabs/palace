@@ -170,7 +170,7 @@ TEMPLATE_TEST_CASE("Block low-rank symmetric matrices from their shares",
 
   // Exact, every block dense.
   const BlrSymmetric<T> exact(layout, Share<T>(comm, n, f0), 0.0);
-  CHECK(max_error(Gather(*layout, n, dense_of(exact)), f0) == 0.0);
+  CHECK(max_error(Gather(*layout, n, dense_of(exact)), f0) <= 1.0e-15 * fro);
 
   // Compressed within thr: every entry within it, and fewer entries held.
   const double thr = 1.0e-8 * fro;
@@ -353,7 +353,9 @@ TEMPLATE_TEST_CASE("Block low-rank symmetric matrices with zero and dense coupli
                    "[blrsymmetric][Serial][Parallel]", double, cplx)
 {
   // Two clusters apart, coupled by nothing (a block of rank 0) or by a block of full rank
-  // (held dense): the blocks are the matrix, and its products those of the matrix.
+  // (held dense): the blocks are the matrix exactly (its entries computed once, as the
+  // compiler may round them differently where they are computed again), and its products
+  // those of the matrix.
   using T = TestType;
   MPI_Comm comm = Mpi::World();
   const bool root = Mpi::Root(comm);
@@ -366,23 +368,29 @@ TEMPLATE_TEST_CASE("Block low-rank symmetric matrices with zero and dense coupli
   }
   auto layout = std::make_shared<const BlrLayout>(comm, BisectPoints(p, half));
   REQUIRE(layout->Clusters().Size() == 2);
-  auto f = [&](int a, int b) -> T
+  std::vector<T> F(static_cast<std::size_t>(n) * n, T(0.0));
+  for (int b = 0; b < n; b++)
   {
-    const int lo = std::min(a, b), hi = std::max(a, b);
-    if ((lo < half) != (hi < half) && !coupled)
+    for (int a = b; a < n; a++)
     {
-      return T(0.0);
+      if ((a < half) != (b < half) && !coupled)
+      {
+        continue;
+      }
+      const double v = Unit(b * n + a, 3) - 0.5 + ((a == b) ? 4.0 : 0.0);
+      T e;
+      if constexpr (std::is_same_v<T, double>)
+      {
+        e = v;
+      }
+      else
+      {
+        e = cplx(v, 0.5 * Unit(b * n + a, 4));
+      }
+      F[a + static_cast<std::size_t>(n) * b] = F[b + static_cast<std::size_t>(n) * a] = e;
     }
-    const double v = Unit(lo * n + hi, 3) - 0.5 + ((a == b) ? 4.0 : 0.0);
-    if constexpr (std::is_same_v<T, double>)
-    {
-      return v;
-    }
-    else
-    {
-      return cplx(v, 0.5 * Unit(lo * n + hi, 4));
-    }
-  };
+  }
+  auto f = [&F, n](int a, int b) { return F[a + static_cast<std::size_t>(n) * b]; };
   const BlrSymmetric<T> S(layout, Share<T>(comm, n, f), 1.0e-12);
   for (std::size_t k = 0; k < S.Blocks().size(); k++)
   {
