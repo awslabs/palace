@@ -347,11 +347,12 @@ EnvironmentOperator::Distribute(std::vector<std::complex<double>> &&x, bool on_g
   }
   // A record of a rational model, held real when its imaginary part is of low rank, as a
   // saved model holds it.
-  auto low = LowRankImaginaryPart(comm, nG, x, DrivenSubstructureModel::kRealRecordTol,
-                                  nG / DrivenSubstructureModel::kRealRecordRankDivisor);
+  const double norm = TriangleNorm(comm, nG, x);
+  auto low =
+      LowRankImaginaryPart(comm, nG, x, norm, DrivenSubstructureModel::kRealRecordTol,
+                           DrivenSubstructureModel::MaxImaginaryRank(nG));
   if (!low)
   {
-    const double norm = blr ? TriangleNorm(comm, nG, x) : 0.0;
     rows.S = std::move(x);
     if (blr)
     {
@@ -369,7 +370,7 @@ EnvironmentOperator::Distribute(std::vector<std::complex<double>> &&x, bool on_g
   SetImaginaryPart(rows, std::move(low->lambda), std::move(low->U));
   if (blr)
   {
-    Compress(rows, low->norm);
+    Compress(rows, norm);
   }
   return rows;
 }
@@ -549,31 +550,41 @@ void EnvironmentOperator::SetImaginaryPart(Rows &rows, std::vector<double> &&lam
                                            std::vector<double> &&U) const
 {
   // U_cur = C U with C = M^-T, as ToGrid maps S, on the rows of the grid's rows and
-  // columns of this process.
+  // columns of this process, from U on root kColumns columns at a time.
+  constexpr int kColumns = 16;
   int r = static_cast<int>(lambda.size());
   Mpi::Broadcast(1, &r, 0, comm);
   lambda.resize(r);
-  U.resize(static_cast<std::size_t>(r) * nG);
   Mpi::Broadcast(r, lambda.data(), 0, comm);
-  Mpi::BroadcastLarge(static_cast<std::int64_t>(U.size()), U.data(), 0, comm);
-  auto rows_of = [&](const std::vector<int> &dofs)
+  rows.U_rows.assign(grid_rows.size() * r, 0.0);
+  rows.U_cols.assign(grid_cols.size() * r, 0.0);
+  std::vector<double> Uc;
+  auto add_rows = [&](const std::vector<int> &dofs, int c0, int w, std::vector<double> &X)
   {
     const std::size_t L = dofs.size();
-    std::vector<double> X(L * r, 0.0);
     for (std::size_t l = 0; l < L; l++)
     {
       for (const auto &[a, coef] : gamma_map.rows[dofs[l]])
       {
-        for (int c = 0; c < r; c++)
+        for (int c = 0; c < w; c++)
         {
-          X[l + c * L] += coef * U[a + static_cast<std::size_t>(c) * nG];
+          X[l + (c0 + c) * L] += coef * Uc[a + static_cast<std::size_t>(c) * nG];
         }
       }
     }
-    return X;
   };
-  rows.U_rows = rows_of(grid_rows);
-  rows.U_cols = rows_of(grid_cols);
+  for (int c0 = 0; c0 < r; c0 += kColumns)
+  {
+    const int w = std::min(kColumns, r - c0);
+    Uc.resize(static_cast<std::size_t>(w) * nG);
+    if (root)
+    {
+      std::copy_n(U.data() + static_cast<std::size_t>(c0) * nG, Uc.size(), Uc.data());
+    }
+    Mpi::BroadcastLarge(static_cast<std::int64_t>(Uc.size()), Uc.data(), 0, comm);
+    add_rows(grid_rows, c0, w, rows.U_rows);
+    add_rows(grid_cols, c0, w, rows.U_cols);
+  }
   rows.lambda = std::move(lambda);
   rows.U = root ? std::move(U) : std::vector<double>{};
 }

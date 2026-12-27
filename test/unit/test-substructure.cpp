@@ -18,6 +18,7 @@
 #include <random>
 #include <sstream>
 #include <string>
+#include <tuple>
 #include <type_traits>
 #include <vector>
 #include <mfem.hpp>
@@ -970,14 +971,36 @@ TEST_CASE("The imaginary part of a lower triangle of low rank is found from its 
           "[substructure][Serial][Parallel]")
 {
   // S = A + i B, A real symmetric of norm about 1, and B of rank 7 (orthonormal columns V)
-  // whose eigenvalues reach below tol ‖S‖₂, zero, or of full rank; each process its share.
+  // whose eigenvalues reach below tol ‖S‖₂, of rank 80 (beyond a first range of 64), zero,
+  // or of full rank, or S zero; each process its share.
   MPI_Comm comm = Mpi::World();
-  const int n = GENERATE(1, 40, 201);
-  const std::string kind = GENERATE("low rank", "zero", "full rank");
+  const auto row = GENERATE(table<int, std::string>({{1, "low rank"},
+                                                     {40, "low rank"},
+                                                     {201, "low rank"},
+                                                     {201, "high rank"},
+                                                     {1, "zero"},
+                                                     {40, "zero"},
+                                                     {201, "zero"},
+                                                     {1, "full rank"},
+                                                     {40, "full rank"},
+                                                     {201, "full rank"},
+                                                     {40, "null"}}));
+  const int n = std::get<0>(row);
+  const std::string kind = std::get<1>(row);
   CAPTURE(n, kind);
   constexpr double tol = 1.0e-14;
-  const std::vector<double> mu = {1.0e-3,  -2.0e-5, 1.0e-7, -3.0e-9,
-                                  1.0e-11, 1.0e-13, 1.0e-16};
+  std::vector<double> mu;
+  if (kind == "low rank")
+  {
+    mu = {1.0e-3, -2.0e-5, 1.0e-7, -3.0e-9, 1.0e-11, 1.0e-13, 1.0e-16};
+  }
+  else if (kind == "high rank")
+  {
+    for (int c = 0; c < 80; c++)
+    {
+      mu.push_back(((c % 2) ? -1.0e-3 : 1.0e-3) * std::pow(0.9, c));
+    }
+  }
   std::mt19937_64 gen(42);
   std::normal_distribution<double> normal;
   auto symmetric = [&](double scale)
@@ -992,10 +1015,11 @@ TEST_CASE("The imaginary part of a lower triangle of low rank is found from its 
     }
     return X;
   };
-  const auto A = symmetric(1.0);
+  const auto A = (kind == "null") ? std::vector<double>(static_cast<std::size_t>(n) * n)
+                                  : symmetric(1.0);
   std::vector<double> B(static_cast<std::size_t>(n) * n, 0.0);
   int expected = 0;
-  if (kind == "low rank")
+  if (!mu.empty())
   {
     // Orthonormal V by Gram-Schmidt of normal vectors.
     const int r = std::min<int>(n, static_cast<int>(mu.size()));
@@ -1052,31 +1076,47 @@ TEST_CASE("The imaginary part of a lower triangle of low rank is found from its 
       a = ++b;
     }
   }
-  const int max_rank = (n == 1) ? 1 : 10;
-  const auto part = LowRankImaginaryPart(comm, n, share, tol, max_rank);
+  const double norm = TriangleNorm(comm, n, share);
+  CHECK((norm > 0.0) == (kind != "null"));
+  const int max_rank = (n == 1) ? 1 : (n == 201 && kind != "low rank") ? 100 : 10;
+  const auto part = LowRankImaginaryPart(comm, n, share, norm, tol, max_rank);
   if (kind == "full rank" && n > max_rank)
   {
     CHECK(!part);
     return;
   }
-  if (kind == "low rank")
+  if (!mu.empty())
   {
     // A bound below the rank refuses it.
-    CHECK(!LowRankImaginaryPart(comm, n, share, tol, expected - 1));
+    CHECK(!LowRankImaginaryPart(comm, n, share, norm, tol, expected - 1));
   }
   REQUIRE(part);
-  CHECK(part->norm > 0.0);
-  if (kind == "zero")
+  if (kind == "zero" || kind == "null")
   {
     CHECK(part->Rank() == 0);
   }
-  if (kind == "low rank")
+  if (!mu.empty())
   {
     CHECK(part->Rank() == expected);
   }
-  // U Λ U^T reproduces B to the tolerance, with orthonormal columns, the same on every
-  // process.
+  // The eigenvalues the same on every process, and on rank 0 U Λ U^T reproduces B to the
+  // tolerance, with orthonormal columns.
   const int r = part->Rank();
+  double sum = std::accumulate(part->lambda.begin(), part->lambda.end(), 0.0), lo = sum,
+         hi = sum;
+  int r_lo = r, r_hi = r;
+  Mpi::GlobalMin(1, &lo, comm);
+  Mpi::GlobalMax(1, &hi, comm);
+  Mpi::GlobalMin(1, &r_lo, comm);
+  Mpi::GlobalMax(1, &r_hi, comm);
+  CHECK(lo == hi);
+  CHECK(r_lo == r_hi);
+  if (!Mpi::Root(comm))
+  {
+    CHECK(part->U.empty());
+    return;
+  }
+  REQUIRE(part->U.size() == static_cast<std::size_t>(n) * r);
   double err = 0.0, orth = 0.0;
   for (int j = 0; j < n; j++)
   {
@@ -1102,12 +1142,47 @@ TEST_CASE("The imaginary part of a lower triangle of low rank is found from its 
       orth = std::max(orth, std::abs(x - (c == d)));
     }
   }
-  CHECK(err <= 10.0 * tol * part->norm);
+  CHECK(err <= 10.0 * tol * norm);
   CHECK(orth <= 1.0e-12);
-  double sum = std::accumulate(part->U.begin(), part->U.end(), 0.0), lo = sum, hi = sum;
-  Mpi::GlobalMin(1, &lo, comm);
-  Mpi::GlobalMax(1, &hi, comm);
-  CHECK(lo == hi);
+}
+
+TEST_CASE("The 2-norm of a lower triangle from its shares",
+          "[substructure][Serial][Parallel]")
+{
+  // A diagonal matrix of entries d_i (complex, or their real parts), whose 2-norm is the
+  // largest |d_i|, which the estimate approaches from below.
+  MPI_Comm comm = Mpi::World();
+  const int n = 37;
+  std::vector<std::complex<double>> d(n);
+  for (int i = 0; i < n; i++)
+  {
+    d[i] = {std::cos(0.7 * i), std::sin(1.3 * i) + 0.1 * i};
+  }
+  const auto range = TriangleShare(n, comm);
+  auto [a, b] = TriangleEntry(n, range[0]);
+  std::vector<std::complex<double>> share;
+  std::vector<double> share_r;
+  for (long long e = range[0]; e < range[1]; e++)
+  {
+    share.push_back((a == b) ? d[a] : 0.0);
+    share_r.push_back(share.back().real());
+    if (++a == n)
+    {
+      a = ++b;
+    }
+  }
+  double max_c = 0.0, max_r = 0.0;
+  for (const auto &v : d)
+  {
+    max_c = std::max(max_c, std::abs(v));
+    max_r = std::max(max_r, std::abs(v.real()));
+  }
+  for (const auto &[norm, max] : {std::pair{TriangleNorm(comm, n, share), max_c},
+                                  std::pair{TriangleNorm(comm, n, share_r), max_r}})
+  {
+    CHECK(norm <= max * (1.0 + 1.0e-12));
+    CHECK(norm >= 0.98 * max);
+  }
 }
 
 TEST_CASE("The parts of a model record pass through rank 0 in chunks",

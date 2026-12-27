@@ -7,6 +7,7 @@
 #include <cmath>
 #include <complex>
 #include <cstdint>
+#include <functional>
 #include <limits>
 #include <numeric>
 #include <random>
@@ -586,45 +587,95 @@ ShareFromGrid(const BlockCyclicGrid &, const std::vector<std::complex<double>> &
 namespace
 {
 
-// Y = A X, summed over the processes of comm, for the symmetric n x n matrix A whose
-// entries are entry(s) of the entries s of the shares of the lower triangle, and X (n x m
-// by rows) on every process.
+// The most values of a reduction over the processes at a time.
+constexpr std::size_t kPiece = std::size_t(1) << 26;
+
+// Y += A X by the share of this process of the lower triangle of the symmetric n x n
+// matrix A, whose entries are entry(s) of those s of the share, for X and Y (n x m by
+// rows).
+template <typename T, typename S, typename Entry>
+void ShareAddMult(MPI_Comm comm, long long n, const std::vector<S> &share, const T *X, T *Y,
+                  int m, Entry entry)
+{
+  if (share.empty())
+  {
+    return;
+  }
+  auto [a, b] = TriangleEntry(n, TriangleShare(n, comm)[0]);
+  for (const auto &s : share)
+  {
+    const T v = entry(s);
+    T *ya = Y + a * m;
+    const T *xb = X + b * m;
+    for (int k = 0; k < m; k++)
+    {
+      ya[k] += v * xb[k];
+    }
+    if (a != b)
+    {
+      T *yb = Y + b * m;
+      const T *xa = X + a * m;
+      for (int k = 0; k < m; k++)
+      {
+        yb[k] += v * xa[k];
+      }
+    }
+    if (++a == n)
+    {
+      a = ++b;
+    }
+  }
+}
+
+// Y = A X summed over the processes of comm, for X (n x m by rows) on every process.
 template <typename T, typename S, typename Entry>
 std::vector<T> SharedProduct(MPI_Comm comm, long long n, const std::vector<S> &share,
                              const std::vector<T> &X, int m, Entry entry)
 {
   std::vector<T> Y(X.size(), T(0.0));
-  if (!share.empty())
-  {
-    auto [a, b] = TriangleEntry(n, TriangleShare(n, comm)[0]);
-    for (const auto &s : share)
-    {
-      const T v = entry(s);
-      T *ya = Y.data() + a * m;
-      const T *xb = X.data() + b * m;
-      for (int k = 0; k < m; k++)
-      {
-        ya[k] += v * xb[k];
-      }
-      if (a != b)
-      {
-        T *yb = Y.data() + b * m;
-        const T *xa = X.data() + a * m;
-        for (int k = 0; k < m; k++)
-        {
-          yb[k] += v * xa[k];
-        }
-      }
-      if (++a == n)
-      {
-        a = ++b;
-      }
-    }
-  }
-  constexpr std::size_t kPiece = std::size_t(1) << 26;
+  ShareAddMult(comm, n, share, X.data(), Y.data(), m, entry);
   for (std::size_t q = 0; q < Y.size(); q += kPiece)
   {
     Mpi::GlobalSum(static_cast<int>(std::min(kPiece, Y.size() - q)), Y.data() + q, comm);
+  }
+  return Y;
+}
+
+// The most columns of a product with the imaginary part that a process holds at a time.
+constexpr int kColumns = 64;
+
+// Y = Im A X on rank 0 (n x m, column-major; empty elsewhere), the columns of X given
+// kColumns at a time on every process by columns(c0, w, Xc) (n x w by rows). Collective.
+std::vector<double>
+RootImaginaryProduct(MPI_Comm comm, long long n,
+                     const std::vector<std::complex<double>> &share, int m,
+                     const std::function<void(int, int, std::vector<double> &)> &columns)
+{
+  const bool root = Mpi::Root(comm);
+  std::vector<double> Y(root ? static_cast<std::size_t>(n) * m : 0), Xc, Yc;
+  for (int c0 = 0; c0 < m; c0 += kColumns)
+  {
+    const int w = std::min(kColumns, m - c0);
+    columns(c0, w, Xc);
+    Yc.assign(static_cast<std::size_t>(n) * w, 0.0);
+    ShareAddMult(comm, n, share, Xc.data(), Yc.data(), w,
+                 [](std::complex<double> s) { return s.imag(); });
+    for (std::size_t q = 0; q < Yc.size(); q += kPiece)
+    {
+      const int len = static_cast<int>(std::min(kPiece, Yc.size() - q));
+      MPI_Reduce(root ? MPI_IN_PLACE : Yc.data() + q, Yc.data() + q, len,
+                 mpi::DataType<double>(), MPI_SUM, 0, comm);
+    }
+    if (root)
+    {
+      for (long long i = 0; i < n; i++)
+      {
+        for (int k = 0; k < w; k++)
+        {
+          Y[i + (c0 + k) * n] = Yc[i * w + k];
+        }
+      }
+    }
   }
   return Y;
 }
@@ -642,7 +693,7 @@ std::vector<double> Gaussian(long long n, int m, std::uint64_t seed)
   return X;
 }
 
-// ‖S‖₂ by power iteration on S^H S = conj(S) S, to three digits.
+// ‖S‖₂ from below by power iteration on S^H S = conj(S) S, to a change of 10^-3 a step.
 template <typename S>
 double SharedNorm(MPI_Comm comm, long long n, const std::vector<S> &share)
 {
@@ -661,7 +712,9 @@ double SharedNorm(MPI_Comm comm, long long n, const std::vector<S> &share)
     {
       nx += std::norm(v);
     }
-    if (!(nx > 0.0))
+    int zero = !(nx > 0.0);
+    Mpi::Broadcast(1, &zero, 0, comm);
+    if (zero)
     {
       return 0.0;
     }
@@ -677,12 +730,16 @@ double SharedNorm(MPI_Comm comm, long long n, const std::vector<S> &share)
     {
       nz += std::norm(v);
     }
+    // Rank 0 decides, so that every process stops at once.
     const double next = std::sqrt(std::sqrt(nz));
-    if (std::abs(next - sigma) <= 1.0e-3 * next)
-    {
-      return next;
-    }
+    int done = std::abs(next - sigma) <= 1.0e-3 * next;
     sigma = next;
+    Mpi::Broadcast(1, &done, 0, comm);
+    Mpi::Broadcast(1, &sigma, 0, comm);
+    if (done)
+    {
+      break;
+    }
   }
   return sigma;
 }
@@ -705,20 +762,6 @@ void Orthonormalize(std::vector<double> &X, int n, int m)
   MFEM_VERIFY(info == 0, "LAPACK dorgqr failed: info = " << info << "!");
 }
 
-// The transpose of an a x b matrix (column-major), as b x a.
-std::vector<double> Transpose(const std::vector<double> &X, long long a, long long b)
-{
-  std::vector<double> Y(X.size());
-  for (long long j = 0; j < b; j++)
-  {
-    for (long long i = 0; i < a; i++)
-    {
-      Y[j + i * b] = X[i + j * a];
-    }
-  }
-  return Y;
-}
-
 }  // namespace
 
 double TriangleNorm(MPI_Comm comm, long long n, const std::vector<double> &share)
@@ -734,119 +777,169 @@ double TriangleNorm(MPI_Comm comm, long long n,
 
 std::optional<LowRankPart>
 LowRankImaginaryPart(MPI_Comm comm, long long n,
-                     const std::vector<std::complex<double>> &share, double tol,
-                     int max_rank)
+                     const std::vector<std::complex<double>> &share, double norm,
+                     double tol, int max_rank)
 {
-  // The range of Im S from its products with m Gaussian vectors, m doubled until the
-  // eigenvalues of Im S on it above tol ‖S‖₂ leave a margin of m, and a probe of the
-  // remainder agrees.
+  // The range Q of Im S from its products with m Gaussian vectors, m doubled until at most
+  // m - kMargin eigenvalues of B = Q^T Im S Q exceed tol ‖S‖₂ and a probe of the rest
+  // agrees. Rank 0 holds Q and decides; more such eigenvalues than max_rank refuse at once,
+  // as they bound those of Im S from below (Cauchy's interlacing).
   constexpr int kMargin = 8, kProbes = 4;
-  LowRankPart part;
-  part.norm = SharedNorm(comm, n, share);
-  const double cut = tol * part.norm;
-  const auto im = [](std::complex<double> s) { return s.imag(); };
+  enum Verdict
+  {
+    MORE,
+    REFUSE,
+    PROBE,
+    ACCEPT
+  };
+  const bool root = Mpi::Root(comm);
+  const double cut = tol * norm;
   const int nn = static_cast<int>(n);
   const int cap = static_cast<int>(std::min<long long>(n, max_rank + kMargin));
-  for (int m = std::min(cap, 64); part.norm > 0.0 && m > 0; m = std::min(cap, 2 * m))
+  LowRankPart part;
+  if (!(norm > 0.0))
   {
-    // Q, then B = Q^T Im S Q and its eigenvalues, ascending, with its eigenvectors.
-    auto Q = Transpose(
-        SharedProduct<double>(comm, n, share, Gaussian(n, m, 1000 + m), m, im), m, n);
-    Orthonormalize(Q, nn, m);
-    const auto Z =
-        Transpose(SharedProduct<double>(comm, n, share, Transpose(Q, n, m), m, im), m, n);
-    std::vector<double> B(static_cast<std::size_t>(m) * m), w(m), work(1);
-    const double one = 1.0, zero = 0.0;
-    dgemm_("T", "N", &m, &m, &nn, &one, Q.data(), &nn, Z.data(), &nn, &zero, B.data(), &m);
-    for (int j = 0; j < m; j++)
+    return part;
+  }
+  for (int m = std::min(cap, kColumns);; m = std::min(cap, 2 * m))
+  {
+    auto Q =
+        RootImaginaryProduct(comm, n, share, m, [&](int c0, int w, std::vector<double> &Xc)
+                             { Xc = Gaussian(n, w, 1000 + m + c0); });
+    if (root)
     {
-      for (int i = j + 1; i < m; i++)
-      {
-        B[i + j * m] = 0.5 * (B[i + j * m] + B[j + i * m]);
-      }
+      Orthonormalize(Q, nn, m);
     }
-    int lwork = -1, info = 0;
-    dsyev_("V", "L", &m, B.data(), &m, w.data(), work.data(), &lwork, &info);
-    lwork = std::max(static_cast<int>(work[0]), 1);
-    work.resize(lwork);
-    dsyev_("V", "L", &m, B.data(), &m, w.data(), work.data(), &lwork, &info);
-    MFEM_VERIFY(info == 0, "LAPACK dsyev failed: info = " << info << "!");
-    std::vector<int> keep;
-    for (int k = 0; k < m; k++)
-    {
-      if (std::abs(w[k]) > cut)
-      {
-        keep.push_back(k);
-      }
-    }
-    std::ranges::sort(keep, [&w](int p, int q) { return std::abs(w[p]) > std::abs(w[q]); });
-    const int r = static_cast<int>(keep.size());
-    if (r > max_rank && (r <= m - kMargin || m == nn))
-    {
-      return std::nullopt;
-    }
-    if (r <= m - kMargin || m == nn)
-    {
-      // U = Q V on the kept eigenvectors.
-      std::vector<double> V(static_cast<std::size_t>(m) * r);
-      part.lambda.resize(r);
-      for (int c = 0; c < r; c++)
-      {
-        part.lambda[c] = w[keep[c]];
-        std::copy_n(B.data() + static_cast<std::size_t>(keep[c]) * m, m,
-                    V.data() + static_cast<std::size_t>(c) * m);
-      }
-      part.U.assign(static_cast<std::size_t>(n) * r, 0.0);
-      if (r > 0)
-      {
-        dgemm_("N", "N", &nn, &r, &m, &one, Q.data(), &nn, V.data(), &m, &zero,
-               part.U.data(), &nn);
-      }
-      // A probe: ‖Im S G - U Λ U^T G‖_F <= 10 tol ‖S‖₂ ‖G‖_F.
-      const auto G = Gaussian(n, kProbes, 7);
-      auto R = SharedProduct<double>(comm, n, share, G, kProbes, im);
-      double rr = 0.0, gg = 0.0;
-      for (int c = 0; c < r; c++)
-      {
-        const double *u = part.U.data() + static_cast<std::size_t>(c) * n;
-        for (int k = 0; k < kProbes; k++)
+    const auto Z = RootImaginaryProduct(
+        comm, n, share, m,
+        [&](int c0, int w, std::vector<double> &Xc)
         {
-          double ug = 0.0;
-          for (long long i = 0; i < n; i++)
+          Xc.resize(static_cast<std::size_t>(n) * w);
+          if (root)
           {
-            ug += u[i] * G[i * kProbes + k];
+            for (long long i = 0; i < n; i++)
+            {
+              for (int k = 0; k < w; k++)
+              {
+                Xc[i * w + k] = Q[i + (c0 + k) * n];
+              }
+            }
           }
-          ug *= part.lambda[c];
-          for (long long i = 0; i < n; i++)
-          {
-            R[i * kProbes + k] -= ug * u[i];
-          }
+          Mpi::BroadcastLarge(static_cast<std::int64_t>(Xc.size()), Xc.data(), 0, comm);
+        });
+    // On rank 0: the eigenvalues of B above the cut, largest first, and U = Q V on them.
+    int verdict = MORE;
+    if (root)
+    {
+      std::vector<double> B(static_cast<std::size_t>(m) * m), w(m), work(1);
+      const double one = 1.0, zero = 0.0;
+      dgemm_("T", "N", &m, &m, &nn, &one, Q.data(), &nn, Z.data(), &nn, &zero, B.data(),
+             &m);
+      for (int j = 0; j < m; j++)
+      {
+        for (int i = j + 1; i < m; i++)
+        {
+          B[i + j * m] = 0.5 * (B[i + j * m] + B[j + i * m]);
         }
       }
-      for (std::size_t q = 0; q < R.size(); q++)
+      int lwork = -1, info = 0;
+      dsyev_("V", "L", &m, B.data(), &m, w.data(), work.data(), &lwork, &info);
+      lwork = std::max(static_cast<int>(work[0]), 1);
+      work.resize(lwork);
+      dsyev_("V", "L", &m, B.data(), &m, w.data(), work.data(), &lwork, &info);
+      MFEM_VERIFY(info == 0, "LAPACK dsyev failed: info = " << info << "!");
+      std::vector<int> keep;
+      for (int k = 0; k < m; k++)
       {
-        rr += R[q] * R[q];
-        gg += G[q] * G[q];
+        if (std::abs(w[k]) > cut)
+        {
+          keep.push_back(k);
+        }
       }
-      if (std::sqrt(rr) <= 10.0 * cut * std::sqrt(gg) || m == nn)
+      std::ranges::sort(keep,
+                        [&w](int p, int q) { return std::abs(w[p]) > std::abs(w[q]); });
+      const int r = static_cast<int>(keep.size());
+      verdict = (r > max_rank)                  ? REFUSE
+                : (r <= m - kMargin || m == nn) ? PROBE
+                : (m == cap)                    ? REFUSE
+                                                : MORE;
+      if (verdict == PROBE)
       {
-        // The same factors on every process, those of rank 0.
-        int rank = r;
-        Mpi::Broadcast(1, &rank, 0, comm);
-        part.lambda.resize(rank);
-        part.U.resize(static_cast<std::size_t>(n) * rank);
-        Mpi::Broadcast(rank, part.lambda.data(), 0, comm);
-        Mpi::BroadcastLarge(static_cast<std::int64_t>(part.U.size()), part.U.data(), 0,
-                            comm);
-        return part;
+        std::vector<double> V(static_cast<std::size_t>(m) * r);
+        part.lambda.resize(r);
+        for (int c = 0; c < r; c++)
+        {
+          part.lambda[c] = w[keep[c]];
+          std::copy_n(B.data() + static_cast<std::size_t>(keep[c]) * m, m,
+                      V.data() + static_cast<std::size_t>(c) * m);
+        }
+        part.U.assign(static_cast<std::size_t>(n) * r, 0.0);
+        if (r > 0)
+        {
+          dgemm_("N", "N", &nn, &r, &m, &one, Q.data(), &nn, V.data(), &m, &zero,
+                 part.U.data(), &nn);
+        }
       }
     }
-    if (m == cap)
+    Mpi::Broadcast(1, &verdict, 0, comm);
+    if (verdict == REFUSE)
     {
       return std::nullopt;
     }
+    if (verdict == PROBE)
+    {
+      // A probe: ‖Im S G - U Λ U^T G‖_F <= 10 tol ‖S‖₂ ‖G‖_F, on rank 0.
+      const auto R = RootImaginaryProduct(comm, n, share, kProbes,
+                                          [&](int c0, int w, std::vector<double> &Xc)
+                                          { Xc = Gaussian(n, w, 7 + c0); });
+      if (root)
+      {
+        const auto G = Gaussian(n, kProbes, 7);
+        double rr = 0.0, gg = 0.0;
+        for (int k = 0; k < kProbes; k++)
+        {
+          std::vector<double> res(R.begin() + static_cast<std::size_t>(k) * n,
+                                  R.begin() + static_cast<std::size_t>(k + 1) * n);
+          for (int c = 0; c < part.Rank(); c++)
+          {
+            const double *u = part.U.data() + static_cast<std::size_t>(c) * n;
+            double ug = 0.0;
+            for (long long i = 0; i < n; i++)
+            {
+              ug += u[i] * G[i * kProbes + k];
+            }
+            ug *= part.lambda[c];
+            for (long long i = 0; i < n; i++)
+            {
+              res[i] -= ug * u[i];
+            }
+          }
+          for (long long i = 0; i < n; i++)
+          {
+            rr += res[i] * res[i];
+            gg += G[i * kProbes + k] * G[i * kProbes + k];
+          }
+        }
+        verdict = (std::sqrt(rr) <= 10.0 * cut * std::sqrt(gg) || m == nn) ? ACCEPT
+                  : (m == cap)                                             ? REFUSE
+                                                                           : MORE;
+      }
+      Mpi::Broadcast(1, &verdict, 0, comm);
+      if (verdict == ACCEPT)
+      {
+        int r = part.Rank();
+        Mpi::Broadcast(1, &r, 0, comm);
+        part.lambda.resize(r);
+        Mpi::Broadcast(r, part.lambda.data(), 0, comm);
+        return part;
+      }
+      if (verdict == REFUSE)
+      {
+        return std::nullopt;
+      }
+      part = {};
+    }
   }
-  return part;
 }
 
 }  // namespace palace

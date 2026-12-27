@@ -2019,11 +2019,12 @@ void DrivenSubstructureModel::AppendRecord(const std::string &path, const Record
   // U diag(lambda) U^T after it, when that part is of low rank, else complex.
   using T = std::complex<double>;
   const auto size = TriangleShareSizes(nG, comm);
+  const double norm = TriangleNorm(comm, nG, r.S);
   const auto low =
-      LowRankImaginaryPart(comm, nG, r.S, kRealRecordTol, nG / kRealRecordRankDivisor);
+      LowRankImaginaryPart(comm, nG, r.S, norm, kRealRecordTol, MaxImaginaryRank(nG));
   if (compression.tol > 0.0)
   {
-    AppendCompressedRecord(path, r, low ? &*low : nullptr, comm);
+    AppendCompressedRecord(path, r, low ? &*low : nullptr, norm, comm);
     return;
   }
   auto writer = [](std::ostream &f)
@@ -2079,7 +2080,7 @@ void DrivenSubstructureModel::AppendRecord(const std::string &path, const Record
 
 void DrivenSubstructureModel::AppendCompressedRecord(const std::string &path,
                                                      const Record &r,
-                                                     const LowRankPart *low,
+                                                     const LowRankPart *low, double norm,
                                                      MPI_Comm comm) const
 {
   // S_E (its real part, for a real record) in block low-rank form within the tolerance
@@ -2119,15 +2120,14 @@ void DrivenSubstructureModel::AppendCompressedRecord(const std::string &path,
     }
     substructuring::AppendCompressed(
         path, kCompressedRecordTag,
-        BlrSymmetric<double>(layout, re, compression.tol * low->norm), tail_bytes, tail);
+        BlrSymmetric<double>(layout, re, compression.tol * norm), tail_bytes, tail);
   }
   else
   {
     substructuring::AppendCompressed(
         path, kCompressedComplexRecordTag,
-        BlrSymmetric<std::complex<double>>(layout, r.S,
-                                           compression.tol * TriangleNorm(comm, nG, r.S)),
-        tail_bytes, tail);
+        BlrSymmetric<std::complex<double>>(layout, r.S, compression.tol * norm), tail_bytes,
+        tail);
   }
 }
 

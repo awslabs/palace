@@ -4,6 +4,7 @@
 #ifndef PALACE_MODELS_DRIVEN_SUBSTRUCTURE_HPP
 #define PALACE_MODELS_DRIVEN_SUBSTRUCTURE_HPP
 
+#include <algorithm>
 #include <array>
 #include <complex>
 #include <functional>
@@ -169,10 +170,15 @@ struct DrivenSubstructureModel
   // with a modal part too, which a version that does not know that form cannot read.
   static constexpr int kCompressedVersion = 18, kCompressedModalVersion = 19;
   // A real record holds the imaginary part of S_E as U diag(lambda) U^T, to
-  // kRealRecordTol ‖S_E‖₂, when its rank is at most nG / kRealRecordRankDivisor (see
-  // LowRankImaginaryPart).
+  // kRealRecordTol ‖S_E‖₂, when its rank is at most MaxImaginaryRank(nG): nG /
+  // kRealRecordRankDivisor, and kMaxRealRecordRank, which bounds the work of finding it
+  // (see LowRankImaginaryPart).
   static constexpr double kRealRecordTol = 1.0e-14;
-  static constexpr int kRealRecordRankDivisor = 8;
+  static constexpr int kRealRecordRankDivisor = 8, kMaxRealRecordRank = 512;
+  static int MaxImaginaryRank(int n)
+  {
+    return std::min(n / kRealRecordRankDivisor, kMaxRealRecordRank);
+  }
   static constexpr int kSourceFp = 7;  // see DrivenSubstructure::SourceFingerprint
   // Relative tolerance of the comparisons of the environment with that of a saved model:
   // its fingerprint and element moments are sums over elements, which the partition changes
@@ -336,7 +342,7 @@ private:
   // A record in block low-rank form (see AppendRecord), real with the imaginary part low
   // or complex without it. Collective.
   void AppendCompressedRecord(const std::string &path, const Record &r,
-                              const LowRankPart *low, MPI_Comm comm) const;
+                              const LowRankPart *low, double norm, MPI_Comm comm) const;
 
   // What a saved model and saved modes share (see ReadHeader and ReadModes): the
   // fingerprints, excitations, ports, interface and modal part, failing by
