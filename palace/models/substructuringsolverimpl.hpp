@@ -436,19 +436,17 @@ struct SubstructuringSolver::Impl
   bool ModesMatch(const std::vector<int> &ids, const std::vector<mfem::Vector> &xd,
                   std::vector<int> &col, std::vector<char> &need) const;
 
-  // The block low-rank form of the interface operators of the model saved offline (see
-  // substructuring::ClusterRecord; tol 0: none).
-  substructuring::ClusterRecord compression;
-
   // Append a symmetric interface operator on gamma_grid (its local part) to the model as
   // the record tag, by its lower triangle by columns (see TriangleSize): each rank takes
   // its share of the triangle from the grid (ShareFromGrid), which rank 0 writes in rank
-  // order (ToRoot); with compression, in block low-rank form within compression.tol times
+  // order (ToRoot); with compression (a positive tolerance, see
+  // substructuring::ClusterRecord), in block low-rank form within compression.tol times
   // its 2-norm instead, as the record CompressedTag(tag), but for a magnetostatic S_E: the
   // online run factors S_E, and the least eigenvalues of a magnetostatic one's
   // regularization lie far below any useful tolerance. Collective.
   void AppendTriangle(const std::string &path, std::uint32_t tag,
-                      const std::vector<double> &local) const;
+                      const std::vector<double> &local,
+                      const substructuring::ClusterRecord &compression) const;
 
   // The local part on gamma_grid of the interface operator of a record of the model (by
   // its lower triangle, or in block low-rank form on the model's clusters), mapped onto
@@ -494,13 +492,18 @@ struct SubstructuringSolver::Impl
                                  kSourceModesTag = ModelFile::Tag("SRCM"),
                                  kEnvLoopsTag = ModelFile::Tag("ELPS"),
                                  kFluxoidsTag = ModelFile::Tag("FLXD");
-  // The record of an operator in block low-rank form in place of SENV, SKEN or SKIN.
+  // The record of an operator in block low-rank form in place of SENV, SKEN or SKIN (0 for
+  // another tag), and the record of one in a model file: in that form if the model is
+  // compressed and holds it so, else by its lower triangle.
   static constexpr std::uint32_t CompressedTag(std::uint32_t tag)
   {
     return (tag == kSETag)     ? kSECompressedTag
            : (tag == kSKenTag) ? kSKenCompressedTag
-                               : kSKinCompressedTag;
+           : (tag == kSKinTag) ? kSKinCompressedTag
+                               : 0;
   }
+  static const ModelFile::Record *FindOperator(const ModelFile &file, std::uint32_t tag,
+                                               bool compressed);
 
   // The flux loops of the environment, left out of the mesh of the region: no DOF of their
   // films and holes in the region or on Gamma, and no surface current or aperture on them.

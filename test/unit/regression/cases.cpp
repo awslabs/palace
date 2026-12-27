@@ -2230,6 +2230,57 @@ palace::test::CustomCheck TestAbsorbingReflection(int order, double atol_lin)
   };
 }
 
+// After the setup, the static model in postpro/<name> is of the version of compressed
+// models, holds the records blocks in block low-rank form (with blocks of low rank, if
+// low_rank: the operators of small cases are held dense) and the records exact by their
+// lower triangles, and no operator in both forms.
+std::function<void(const std::filesystem::path &)>
+CompressedStaticModel(const std::string &name, const std::vector<std::uint32_t> &blocks,
+                      const std::vector<std::uint32_t> &exact, bool low_rank)
+{
+  return [=](const std::filesystem::path &dir)
+  {
+    if (!palace::Mpi::Root(palace::Mpi::World()))
+    {
+      return;
+    }
+    using palace::substructuring::ModelFile;
+    const auto path = (dir / "postpro" / name / "environment.model").string();
+    const auto file = ModelFile::Read(path, MPI_COMM_SELF);
+    const auto *head = file.Find(ModelFile::Tag("HEAD"));
+    REQUIRE(head);
+    int version = 0;
+    std::ifstream(path, std::ios::binary)
+        .seekg(head->pos)
+        .read(reinterpret_cast<char *>(&version), sizeof(int));
+    CHECK(version == 12);
+    palace::substructuring::InterfaceRecords iface;
+    REQUIRE(iface.Read(path, file, MPI_COMM_SELF));
+    palace::substructuring::ClusterRecord cr;
+    REQUIRE(cr.Read(path, file, iface.n, MPI_COMM_SELF));
+    // Each operator by its lower triangle or in block low-rank form, not both.
+    for (const auto &[t, b] : {std::pair{ModelFile::Tag("SENV"), ModelFile::Tag("SENB")},
+                               std::pair{ModelFile::Tag("SKEN"), ModelFile::Tag("SKEB")},
+                               std::pair{ModelFile::Tag("SKIN"), ModelFile::Tag("SKIB")}})
+    {
+      CHECK_FALSE((file.Find(t) && file.Find(b)));
+    }
+    for (const auto tag : exact)
+    {
+      CHECK(file.Find(tag));
+    }
+    for (const auto tag : blocks)
+    {
+      const auto *r = file.Find(tag);
+      REQUIRE(r);
+      const auto ranks =
+          palace::substructuring::ReadCompressedRanks(path, *r, cr.clusters, MPI_COMM_SELF);
+      REQUIRE(ranks);
+      CHECK((std::ranges::count_if(*ranks, [](int k) { return k >= 0; }) > 0) == low_rank);
+    }
+  };
+}
+
 // An online run on the mesh of the region written by an offline run in the same staging
 // directory: the reference diff at the case tolerances, then the outputs of the offline run
 // (in postpro/<offline>) reproduced to rounding (rtol), or to the tolerance of a model's
@@ -2910,6 +2961,8 @@ TEST_CASE("substructuring_electrostatic_region_compressed",
   opts.stage = "online_region_compressed";
   opts.setup_config = "electrostatic_compressed.json";
   opts.custom_checks["terminal-C.csv"] = TestOfflineRunReproduced("base", opts, 1.0e-8);
+  using palace::substructuring::ModelFile;
+  opts.after_setup = CompressedStaticModel("base", {ModelFile::Tag("SENB")}, {}, false);
   palace::test::RunRegressionCase("substructuring_electrostatic",
                                   "electrostatic_online_region.json", "online_region",
                                   opts);
@@ -3086,38 +3139,10 @@ TEST_CASE("substructuring_magnetostatic_two_films_online_compressed",
   opts.setup_config = "magnetostatic_two_films_compressed.json";
   opts.custom_checks["terminal-M.csv"] =
       TestOfflineRunReproduced("two_films", opts, 1.0e-8);
-  opts.after_setup = [](const std::filesystem::path &dir)
-  {
-    if (!palace::Mpi::Root(palace::Mpi::World()))
-    {
-      return;
-    }
-    using palace::substructuring::ModelFile;
-    const auto path = (dir / "postpro" / "two_films" / "environment.model").string();
-    const auto file = ModelFile::Read(path, MPI_COMM_SELF);
-    const auto *head = file.Find(ModelFile::Tag("HEAD"));
-    REQUIRE(head);
-    int version = 0;
-    std::ifstream(path, std::ios::binary)
-        .seekg(head->pos)
-        .read(reinterpret_cast<char *>(&version), sizeof(int));
-    CHECK(version == 12);
-    palace::substructuring::InterfaceRecords iface;
-    REQUIRE(iface.Read(path, file, MPI_COMM_SELF));
-    palace::substructuring::ClusterRecord cr;
-    REQUIRE(cr.Read(path, file, iface.n, MPI_COMM_SELF));
-    CHECK(file.Find(ModelFile::Tag("SENV")));
-    CHECK_FALSE(file.Find(ModelFile::Tag("SENB")));
-    for (const auto tag : {ModelFile::Tag("SKEB"), ModelFile::Tag("SKIB")})
-    {
-      const auto *r = file.Find(tag);
-      REQUIRE(r);
-      const auto ranks =
-          palace::substructuring::ReadCompressedRanks(path, *r, cr.clusters, MPI_COMM_SELF);
-      REQUIRE(ranks);
-      CHECK(std::ranges::count_if(*ranks, [](int k) { return k >= 0; }) > 0);
-    }
-  };
+  using palace::substructuring::ModelFile;
+  opts.after_setup =
+      CompressedStaticModel("two_films", {ModelFile::Tag("SKEB"), ModelFile::Tag("SKIB")},
+                            {ModelFile::Tag("SENV")}, true);
   palace::test::RunRegressionCase("substructuring_magnetostatic",
                                   "magnetostatic_two_films_online.json", "two_films_online",
                                   opts);
@@ -3277,6 +3302,9 @@ TEST_CASE("substructuring_magnetostatic_two_sided_region_compressed",
   opts.setup_config = "magnetostatic_two_sided_compressed.json";
   opts.custom_checks["terminal-M.csv"] =
       TestOfflineRunReproduced("two_sided", opts, 1.0e-8);
+  using palace::substructuring::ModelFile;
+  opts.after_setup = CompressedStaticModel("two_sided", {ModelFile::Tag("SKEB")},
+                                           {ModelFile::Tag("SENV")}, false);
   palace::test::RunRegressionCase("substructuring_magnetostatic",
                                   "magnetostatic_two_sided_online_region.json",
                                   "two_sided_online_region", opts);

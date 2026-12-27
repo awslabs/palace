@@ -47,8 +47,9 @@ void SubstructuringSolver::Impl::AppendRecord(
   ModelFile::Append(path, parent_fes.GetComm(), tag, size, write);
 }
 
-void SubstructuringSolver::Impl::AppendTriangle(const std::string &path, std::uint32_t tag,
-                                                const std::vector<double> &local) const
+void SubstructuringSolver::Impl::AppendTriangle(
+    const std::string &path, std::uint32_t tag, const std::vector<double> &local,
+    const substructuring::ClusterRecord &compression) const
 {
   MPI_Comm comm = parent_fes.GetComm();
   const int nG = iface.size;
@@ -66,7 +67,8 @@ void SubstructuringSolver::Impl::AppendTriangle(const std::string &path, std::ui
                : (tag == kSKenTag) ? "S^K"
                                    : "S^Kin",
                compression.tol,
-               100.0 * static_cast<double>(held) / static_cast<double>(TriangleSize(nG)));
+               100.0 * static_cast<double>(held) /
+                   static_cast<double>(std::max<long long>(TriangleSize(nG), 1)));
     return;
   }
   const std::vector<long long> size = TriangleShareSizes(nG, comm);
@@ -82,6 +84,14 @@ void SubstructuringSolver::Impl::AppendTriangle(const std::string &path, std::ui
                        });
       },
       [&]() { ToRoot<double>(comm, share, size, kIoChunk, {}); });
+}
+
+const substructuring::ModelFile::Record *
+SubstructuringSolver::Impl::FindOperator(const ModelFile &file, std::uint32_t tag,
+                                         bool compressed)
+{
+  const auto *r = compressed ? file.Find(CompressedTag(tag)) : nullptr;
+  return r ? r : file.Find(tag);
 }
 
 std::vector<double> SubstructuringSolver::Impl::ReadTriangle(const std::string &path,
@@ -230,9 +240,7 @@ SubstructuringSolver::Impl::ReadSavedHead(const std::string &path, MPI_Comm comm
   const bool compressed = h.version == kCompressedModelVersion;
   const int w = SignatureFileWidth(h.sig_type);
   const long long nG = h.nG;
-  const auto *S = (compressed && h.file.Find(kSECompressedTag))
-                      ? h.file.Find(kSECompressedTag)
-                      : h.file.Find(kSETag);
+  const auto *S = FindOperator(h.file, kSETag, compressed);
   const auto *fp = h.file.Find(kEnvFpTag);
   const auto *env = h.file.Find(kEnvRecordTag);
   const auto environment =
@@ -703,9 +711,7 @@ void SubstructuringSolver::Impl::LoadSections(const std::string &path,
   }
   for (const auto tag : {kSKenTag, kSKinTag})
   {
-    const auto *r = (saved.compression.tol > 0.0 && file.Find(CompressedTag(tag)))
-                        ? file.Find(CompressedTag(tag))
-                        : file.Find(tag);
+    const auto *r = FindOperator(file, tag, saved.compression.tol > 0.0);
     if (r)
     {
       complete(r->tag != tag ||
@@ -813,7 +819,7 @@ void SubstructuringSolver::Impl::SaveModel(const std::string &model_path, int si
   const std::vector<double> sig =
       InterfaceSignatures(sig_w);  // collective: all ranks participate
   const double tol = iodata.solver.substructuring->model_compression_tol;
-  compression = substructuring::ClusterRecord::Make(tol, sig, sig_w);
+  const auto compression = substructuring::ClusterRecord::Make(tol, sig, sig_w);
   {
     BlockTimer bt_io(Timer::IO);
     ModelFile::Create(model_path, parent_fes.GetComm());
@@ -827,7 +833,7 @@ void SubstructuringSolver::Impl::SaveModel(const std::string &model_path, int si
     {
       compression.Append(model_path, parent_fes.GetComm());
     }
-    AppendTriangle(model_path, kSETag, S_grid);  // collective
+    AppendTriangle(model_path, kSETag, S_grid, compression);  // collective
   }
   AppendEnvFingerprint(model_path);  // collective
   WriteRegionMesh(model_path);
@@ -842,10 +848,10 @@ void SubstructuringSolver::Impl::SaveModel(const std::string &model_path, int si
   if (have_sk)
   {
     BlockTimer bt_io(Timer::IO);
-    AppendTriangle(model_path, kSKenTag, SK_grid);  // collective
+    AppendTriangle(model_path, kSKenTag, SK_grid, compression);  // collective
     if (have_skin)
     {
-      AppendTriangle(model_path, kSKinTag, SKin_grid);
+      AppendTriangle(model_path, kSKinTag, SKin_grid, compression);
     }
   }
   if (modes_ready)
