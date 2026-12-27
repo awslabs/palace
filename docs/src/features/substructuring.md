@@ -146,9 +146,13 @@ one that cuts through a finely meshed area. Its memory does too: ``\bm{S}_E`` is
 values again. A saved model holds its lower triangle, and a driven model one per frequency or sample
 (see [Driven problems](#Driven-problems)), or with `"ModelCompressionTol"` (0 by default) in block
 low-rank form: its off-diagonal blocks, on clusters of at most 1024 of the interface's points,
-within the tolerance times its 2-norm. One process holds the whole mesh to write the mesh of the
-region. The [transmon example](@ref substructuring-transmon-example) retags the elements of an
-existing mesh by the position of their centroids.
+within the tolerance times its 2-norm. Static models take a looser tolerance than the S-parameters
+of driven ones: on a large device at third order, ``10^{-8}`` kept the capacitances within about
+``10^{-9}`` of their largest entry, with ``\bm{S}_E`` 8 times smaller, and the inductances within
+about ``3 \cdot 10^{-10}`` of theirs (``1.5 \cdot 10^{-10}`` against the exact model). One process
+holds the whole mesh to write the mesh of the region. The
+[transmon example](@ref substructuring-transmon-example) retags the elements of an existing mesh by
+the position of their centroids.
 
 ### Adaptive mesh refinement
 
