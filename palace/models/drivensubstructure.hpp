@@ -19,7 +19,6 @@
 #include "fem/substructuremesh.hpp"
 #include "fem/substructuremodel.hpp"
 #include "linalg/blockcyclic.hpp"
-#include "linalg/blrsymmetric.hpp"
 #include "linalg/denseldlt.hpp"
 #include "linalg/nesteddissection.hpp"
 #include "linalg/operator.hpp"
@@ -42,7 +41,6 @@ struct DomainData;
 
 }  // namespace config
 
-struct LowRankPart;
 class PortExcitations;
 class SideSystem;
 class SpaceOperator;
@@ -283,13 +281,16 @@ struct DrivenSubstructureModel
   // The records of the frequencies in a model file, in order: the position of the payload
   // of each, the rank of the imaginary part of a real one (-1 for a complex one), whether
   // it is in block low-rank form and then the ranks of its blocks in order (see
-  // BlrSymmetric), each checked to be of its size (on every process). Collective.
+  // BlrSymmetric), and the positions after S_E of the imaginary part of a real one (-1 for
+  // a complex one) and of g, h and c, each checked to be of its size (on every process).
+  // Collective.
   struct RecordLayout
   {
     long long pos;
     int rank;
     bool compressed;
     std::vector<int> block_ranks;
+    long long imag, tail;
   };
   std::vector<RecordLayout> RecordLayouts(const std::string &path, MPI_Comm comm) const;
   // The file cut to the header and its first n records (for a restarted sweep).
@@ -339,10 +340,11 @@ private:
   // which are not those of one.
   bool SetModalPart(const std::vector<std::complex<double>> &x);
 
-  // A record in block low-rank form (see AppendRecord), real with the imaginary part low
-  // or complex without it. Collective.
-  void AppendCompressedRecord(const std::string &path, const Record &r,
-                              const LowRankPart *low, double norm, MPI_Comm comm) const;
+  // The bytes of the parts of a record after S_E (or its real part): the imaginary part of
+  // a real one of rank r (r, the r eigenvalues and the nG x r factor; none for r < 0), and
+  // that part with g, h and c.
+  std::size_t ImaginaryBytes(int r) const;
+  std::size_t TailBytes(int r) const;
 
   // What a saved model and saved modes share (see ReadHeader and ReadModes): the
   // fingerprints, excitations, ports, interface and modal part, failing by

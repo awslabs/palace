@@ -190,13 +190,13 @@ private:
   // current interface, the rows of U of the rows and columns of the grid of this process
   // (U_rows and U_cols, column-major); and on the current interface, the rows of Γ of this
   // process of the condensed sources g (per model column) and of the port functionals h
-  // (per port), and c (ports x model columns, column-major) on every process. A record of
-  // a rational model in block low-rank form (compressed, see BlrSymmetric) holds the real
-  // part as Br, or S as Bc, instead of the share.
+  // (per port), and c (ports x model columns, column-major) on every process. The records
+  // of a rational model in block low-rank form (all of them when blr is set, see
+  // BlrSymmetric) hold the real part as Br, or S as Bc, instead of the share.
   struct Rows
   {
     std::vector<std::complex<double>> S;
-    bool real = false, compressed = false;
+    bool real = false;
     std::vector<double> Sr, lambda, U, U_rows, U_cols;
     BlrSymmetric<double> Br;
     BlrSymmetric<std::complex<double>> Bc;
@@ -267,7 +267,7 @@ private:
   // C += Σ_k a_k i U_k diag(lambda_k) U_k^T for the real records k, C the local part of a
   // matrix on the grid.
   void AddImaginaryParts(const std::vector<std::complex<double>> &a,
-                         const std::vector<Rows> &recs,
+                         const std::vector<const Rows *> &recs,
                          std::vector<std::complex<double>> &C) const;
   // C += A B^T for the rows A (rows of the grid of this process x k) and B (its columns x
   // k) of two factors, column-major, C the local part of a matrix on the grid.

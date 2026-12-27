@@ -1933,31 +1933,33 @@ void DrivenSubstructureModel::AddModalPart(double omega, double sign,
 
 std::size_t DrivenSubstructureModel::RecordBytes() const
 {
-  const auto sz = PartSizes();
-  return sizeof(std::complex<double>) * (sz[0] + sz[1] + sz[2] + sz[3]);
+  return sizeof(std::complex<double>) * PartSizes()[0] + TailBytes(-1);
 }
 
 std::size_t DrivenSubstructureModel::RealRecordBytes(int r) const
 {
-  const auto sz = PartSizes();
-  return sizeof(double) * (sz[0] + 1 + static_cast<std::size_t>(r) * (nG + 1)) +
-         sizeof(std::complex<double>) * (sz[1] + sz[2] + sz[3]);
+  return sizeof(double) * PartSizes()[0] + TailBytes(r);
 }
 
 std::size_t
 DrivenSubstructureModel::CompressedRecordBytes(const std::vector<int> &block_ranks,
                                                int r) const
 {
+  return substructuring::CompressedBytes(compression.clusters, block_ranks,
+                                         (r >= 0) ? sizeof(double)
+                                                  : sizeof(std::complex<double>)) +
+         TailBytes(r);
+}
+
+std::size_t DrivenSubstructureModel::ImaginaryBytes(int r) const
+{
+  return (r < 0) ? 0 : sizeof(double) * (1 + static_cast<std::size_t>(r) * (nG + 1));
+}
+
+std::size_t DrivenSubstructureModel::TailBytes(int r) const
+{
   const auto sz = PartSizes();
-  std::size_t bytes = substructuring::CompressedBytes(
-                          compression.clusters, block_ranks,
-                          (r >= 0) ? sizeof(double) : sizeof(std::complex<double>)) +
-                      sizeof(std::complex<double>) * (sz[1] + sz[2] + sz[3]);
-  if (r >= 0)
-  {
-    bytes += sizeof(double) * (1 + static_cast<std::size_t>(r) * (nG + 1));
-  }
-  return bytes;
+  return ImaginaryBytes(r) + sizeof(std::complex<double>) * (sz[1] + sz[2] + sz[3]);
 }
 
 void DrivenSubstructureModel::SetCompression(double tol)
@@ -2013,89 +2015,29 @@ void DrivenSubstructureModel::WriteHeader(const std::string &path, bool create) 
 void DrivenSubstructureModel::AppendRecord(const std::string &path, const Record &r,
                                            MPI_Comm comm) const
 {
-  // S_E by the columns of its lower triangle, from the shares of the processes, then g, h
-  // and c: real, with its imaginary part as r, the r eigenvalues and the nG x r factor of
-  // U diag(lambda) U^T after it, when that part is of low rank, else complex.
+  // S_E by the columns of its lower triangle, from the shares of the processes, or in block
+  // low-rank form within compression.tol ‖S_E‖₂ (see substructuring::AppendCompressed),
+  // then g, h and c: real, with its imaginary part as r, the r eigenvalues and the nG x r
+  // factor of U diag(lambda) U^T after it, when that part is of low rank, else complex.
   using T = std::complex<double>;
-  const auto size = TriangleShareSizes(nG, comm);
   const double norm = TriangleNorm(comm, nG, r.S);
   const auto low =
       LowRankImaginaryPart(comm, nG, r.S, norm, kRealRecordTol, MaxImaginaryRank(nG));
-  if (compression.tol > 0.0)
+  const int rank = low ? low->Rank() : -1;
+  std::vector<double> re;
+  if (low)
   {
-    AppendCompressedRecord(path, r, low ? &*low : nullptr, norm, comm);
-    return;
-  }
-  auto writer = [](std::ostream &f)
-  {
-    return [&f]<typename V>(const V *x, std::size_t n)
+    re.resize(r.S.size());
+    for (std::size_t q = 0; q < re.size(); q++)
     {
-      f.write(reinterpret_cast<const char *>(x),
-              static_cast<std::streamsize>(sizeof(V) * n));
-    };
-  };
-  auto tail = [&](std::ostream &f)
-  {
-    auto write = writer(f);
-    write(r.g.data(), r.g.size());
-    write(r.h.data(), r.h.size());
-    write(r.c.data(), r.c.size());
-  };
-  if (!low)
-  {
-    ModelFile::Append(
-        path, comm, kRecordTag, static_cast<long long>(RecordBytes()),
-        [&](std::ostream &f)
-        {
-          auto write = writer(f);
-          ToRoot<T>(comm, r.S, size, kTriangleChunk,
-                    [&](const T *x, std::size_t n) { write(x, n); });
-          tail(f);
-        },
-        [&]() { ToRoot<T>(comm, r.S, size, kTriangleChunk, {}); });
-    return;
+      re[q] = r.S[q].real();
+    }
   }
-  std::vector<double> re(r.S.size());
-  for (std::size_t q = 0; q < re.size(); q++)
-  {
-    re[q] = r.S[q].real();
-  }
-  const int rank = low->Rank();
-  ModelFile::Append(
-      path, comm, kRealRecordTag, static_cast<long long>(RealRecordBytes(rank)),
-      [&](std::ostream &f)
-      {
-        auto write = writer(f);
-        ToRoot<double>(comm, re, size, kTriangleChunk,
-                       [&](const double *x, std::size_t n) { write(x, n); });
-        const double rr = rank;
-        write(&rr, 1);
-        write(low->lambda.data(), low->lambda.size());
-        write(low->U.data(), low->U.size());
-        tail(f);
-      },
-      [&]() { ToRoot<double>(comm, re, size, kTriangleChunk, {}); });
-}
-
-void DrivenSubstructureModel::AppendCompressedRecord(const std::string &path,
-                                                     const Record &r,
-                                                     const LowRankPart *low, double norm,
-                                                     MPI_Comm comm) const
-{
-  // S_E (its real part, for a real record) in block low-rank form within the tolerance
-  // times ‖S_E‖₂ (see substructuring::AppendCompressed), then the imaginary part of a real
-  // record and g, h and c.
-  const auto layout = compression.Layout(comm);
   auto write = [](std::ostream &f, const auto *x, std::size_t n)
   {
     f.write(reinterpret_cast<const char *>(x),
             static_cast<std::streamsize>(sizeof(*x) * n));
   };
-  const auto sz = PartSizes();
-  const int rank = low ? low->Rank() : -1;
-  const long long tail_bytes = static_cast<long long>(
-      sizeof(std::complex<double>) * (sz[1] + sz[2] + sz[3]) +
-      (low ? sizeof(double) * (1 + static_cast<std::size_t>(rank) * (nG + 1)) : 0));
   auto tail = [&](std::ostream &f)
   {
     if (low)
@@ -2109,23 +2051,45 @@ void DrivenSubstructureModel::AppendCompressedRecord(const std::string &path,
     write(f, r.h.data(), r.h.size());
     write(f, r.c.data(), r.c.size());
   };
+  if (compression.tol > 0.0)
+  {
+    const auto layout = compression.Layout(comm);
+    const double thr = compression.tol * norm;
+    const auto tail_bytes = static_cast<long long>(TailBytes(rank));
+    if (low)
+    {
+      substructuring::AppendCompressed(path, kCompressedRecordTag,
+                                       BlrSymmetric<double>(layout, re, thr), tail_bytes,
+                                       tail);
+    }
+    else
+    {
+      substructuring::AppendCompressed(path, kCompressedComplexRecordTag,
+                                       BlrSymmetric<T>(layout, r.S, thr), tail_bytes, tail);
+    }
+    return;
+  }
+  const auto size = TriangleShareSizes(nG, comm);
+  auto append =
+      [&]<typename V>(std::uint32_t tag, const std::vector<V> &share, std::size_t bytes)
+  {
+    ModelFile::Append(
+        path, comm, tag, static_cast<long long>(bytes),
+        [&](std::ostream &f)
+        {
+          ToRoot<V>(comm, share, size, kTriangleChunk,
+                    [&](const V *x, std::size_t n) { write(f, x, n); });
+          tail(f);
+        },
+        [&]() { ToRoot<V>(comm, share, size, kTriangleChunk, {}); });
+  };
   if (low)
   {
-    std::vector<double> re(r.S.size());
-    for (std::size_t q = 0; q < re.size(); q++)
-    {
-      re[q] = r.S[q].real();
-    }
-    substructuring::AppendCompressed(
-        path, kCompressedRecordTag,
-        BlrSymmetric<double>(layout, re, compression.tol * norm), tail_bytes, tail);
+    append(kRealRecordTag, re, RealRecordBytes(rank));
   }
   else
   {
-    substructuring::AppendCompressed(
-        path, kCompressedComplexRecordTag,
-        BlrSymmetric<std::complex<double>>(layout, r.S, compression.tol * norm), tail_bytes,
-        tail);
+    append(kRecordTag, r.S, RecordBytes());
   }
 }
 
@@ -2406,12 +2370,14 @@ DrivenSubstructureModel::RecordLayouts(const std::string &path, MPI_Comm comm) c
     {
       blocks = substructuring::ReadCompressedRanks(path, rec, compression.clusters, comm);
     }
+    // The bytes of S_E, or of its real part.
+    const std::size_t head =
+        !compressed ? width * PartSizes()[0]
+        : blocks    ? substructuring::CompressedBytes(compression.clusters, *blocks, width)
+                    : 0;
     int rank = -1;
     if (real && (!compressed || blocks))
     {
-      const std::size_t head =
-          compressed ? substructuring::CompressedBytes(compression.clusters, *blocks, width)
-                     : width * PartSizes()[0];
       double r = -1.0;
       if (Mpi::Root(comm))
       {
@@ -2424,14 +2390,12 @@ DrivenSubstructureModel::RecordLayouts(const std::string &path, MPI_Comm comm) c
       rank = static_cast<int>(r);
     }
     const bool ok = (!compressed || blocks) && (!real || rank >= 0);
-    const std::size_t bytes = !ok          ? 0
-                              : compressed ? CompressedRecordBytes(*blocks, rank)
-                              : real       ? RealRecordBytes(rank)
-                                           : RecordBytes();
-    MFEM_VERIFY(ok && rec.size == static_cast<long long>(bytes),
+    MFEM_VERIFY(ok && rec.size == static_cast<long long>(head + TailBytes(rank)),
                 "Truncated substructuring model \"" << path << "\"!");
-    layouts.push_back(
-        {rec.pos, rank, compressed, blocks ? std::move(*blocks) : std::vector<int>{}});
+    const long long imag = rec.pos + static_cast<long long>(head);
+    layouts.push_back({rec.pos, rank, compressed,
+                       blocks ? std::move(*blocks) : std::vector<int>{}, real ? imag : -1,
+                       imag + static_cast<long long>(ImaginaryBytes(rank))});
   }
   return layouts;
 }

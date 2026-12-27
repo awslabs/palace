@@ -319,12 +319,11 @@ std::vector<std::complex<double>> ReadDrivenRecord(const DrivenSubstructureModel
           }
         }
       }
-      f.seekg(layout.pos + static_cast<long long>(substructuring::CompressedBytes(
-                               cl, layout.block_ranks, sizeof(T))));
     };
     if (rank < 0)
     {
       expand.template operator()<std::complex<double>>();
+      f.seekg(layout.tail);
       read(x.data() + sz[0], x.size() - sz[0]);
       MFEM_VERIFY(f, "Truncated substructuring model \"" << path << "\"!");
       return x;
@@ -348,6 +347,7 @@ std::vector<std::complex<double>> ReadDrivenRecord(const DrivenSubstructureModel
   }
   std::vector<double> lambda(rank), U(static_cast<std::size_t>(rank) * n);
   double r = 0.0;
+  f.seekg(layout.imag);
   read(&r, 1);
   read(lambda.data(), lambda.size());
   read(U.data(), U.size());

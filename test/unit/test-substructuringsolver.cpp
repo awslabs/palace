@@ -4135,8 +4135,8 @@ TEST_CASE_METHOD(palace::test::SharedTempDir,
   CHECK(test::ReadDrivenRecord(m, path, 1) == flat(4.0));
 
   // The model of another sweep does not continue: other frequencies, interface, boundaries,
-  // ports, environment (beyond the rounding of its moments) or sources (beyond their
-  // tolerance).
+  // ports, environment (beyond the rounding of its moments), sources (beyond their
+  // tolerance) or block low-rank form.
   auto other = m;
   other.environment.bdr_attributes = {3};
   CHECK_FALSE(other.SameHeader(saved, 1.0e-10));
@@ -4161,6 +4161,9 @@ TEST_CASE_METHOD(palace::test::SharedTempDir,
   other.exc_fp[6] *= 1.0 + 1.0e-6;
   CHECK_FALSE(other.SameHeader(saved, 1.0e-10));
   CHECK(other.SameHeader(saved, 1.0e-4));
+  other = m;
+  other.compression.tol = 1.0e-8;
+  CHECK_FALSE(other.SameHeader(saved, 1.0e-10));
 }
 
 #if defined(MFEM_USE_SUPERLU) || defined(MFEM_USE_STRUMPACK)
@@ -4950,16 +4953,25 @@ TEST_CASE_METHOD(palace::test::SharedTempDir,
                  "[substructure][Serial][Parallel]")
 {
   // The records of a rational model, held by the shares of the processes of the lower
-  // triangles of their S_E as recorded, apply as S_E(ω) of their combination, which is
-  // formed on the grid on the current interface: Σ_k c_k(ω) S_k x = S_E(ω) x, also for the
-  // real and imaginary parts of the records with a real x. On the mesh of the region, and
-  // on the full mesh with its vertices and elements numbered in reverse, so that the
+  // triangles of their S_E as recorded or in block low-rank form (saved so offline, or so
+  // held online from a model saved without), apply as S_E(ω) of their combination, which
+  // is formed on the grid on the current interface: Σ_k c_k(ω) S_k x = S_E(ω) x, also for
+  // the real and imaginary parts of the records with a real x. On the mesh of the region,
+  // and on the full mesh with its vertices and elements numbered in reverse, so that the
   // interface DOFs are numbered and oriented unlike the model's.
-  auto edit = [](json &config) { EnvironmentPort(config); };
-  RunDrivenBox(temp_dir, "Offline", edit);
+  const int compressed = GENERATE(0, 1, 2);
+  auto edit = [compressed](json &config, bool online)
+  {
+    EnvironmentPort(config);
+    if (compressed == (online ? 2 : 1))
+    {
+      config["Solver"]["Substructuring"]["ModelCompressionTol"] = 1.0e-8;
+    }
+  };
+  RunDrivenBox(temp_dir, "Offline", [&](json &c) { edit(c, false); });
   const bool region_mesh = GENERATE(false, true);
-  CAPTURE(region_mesh);
-  json config = DrivenBoxConfig(temp_dir, "Online", edit);
+  CAPTURE(compressed, region_mesh);
+  json config = DrivenBoxConfig(temp_dir, "Online", [&](json &c) { edit(c, true); });
   if (region_mesh)
   {
     config["Model"]["Mesh"] = RegionMeshPath(DrivenModel(temp_dir).string());
