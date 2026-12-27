@@ -45,8 +45,17 @@ public:
   // Class that holds mesh scale and converts between SI quantities and normalized values.
   Units units;
 
+  // The configuration this was constructed from, with its defaults resolved
+  // (ConcretizeDefaults); null if constructed from units only.
+  std::shared_ptr<const nlohmann::json> resolved_config;
+
   // What mesh::Load keeps of a mesh file read in parallel, for mesh::Partition.
   std::shared_ptr<mesh::NCMeshFile> nc_mesh_file;
+
+  // What mesh::Load finds of a mesh of the region alone for an online substructuring run,
+  // to which it adds the model's collar (see AddModelCollar): the attribute of the faces of
+  // the interface Γ, or 0 for another mesh.
+  int region_mesh_interface = 0;
 
 private:
   bool init;

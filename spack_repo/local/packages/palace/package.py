@@ -210,18 +210,20 @@ class Palace(CMakePackage, CudaPackage, ROCmPackage):
     # 668cd1b8 by the STRUMPACK maintainer, which fix the pivoting of the distributed BLR
     # fronts (to be removed with the next STRUMPACK release), of the source changes of
     # https://github.com/pghysels/STRUMPACK/pull/174, which add the option to store the
-    # permutation of the distributed solver once per node, and of the source changes of
+    # permutation of the distributed solver once per node, of the source changes of
     # https://github.com/pghysels/STRUMPACK/pull/173, which add the option to invert the
     # triangular factors of the distributed fronts (selective inversion), with
     # https://github.com/pghysels/STRUMPACK/pull/180 for matrices with 2^31 or more
-    # nonzeros, and with the copies of the source changes of
+    # nonzeros, with the copies of the source changes of
     # https://github.com/pghysels/STRUMPACK/pull/176,
     # https://github.com/pghysels/STRUMPACK/pull/177 and
     # https://github.com/pghysels/STRUMPACK/pull/178 for the selective inversion, which keep
     # the triangular factors of the fronts stored compressed, decide the inversion of the
     # two triangular factors of a front separately, and do not invert a factor U that a
-    # lower bound of its condition number rejects. Kept off the `with` blocks so the Palace
-    # variants are not folded into the patch condition.
+    # lower bound of its condition number rejects, and with
+    # https://github.com/pghysels/STRUMPACK/pull/167 for the Schur complements of
+    # substructuring. Kept off the `with` blocks so the Palace variants are not folded
+    # into the patch condition.
     depends_on(
         "strumpack@8.1.0",
         when="@0.20:+strumpack",
@@ -305,6 +307,13 @@ class Palace(CMakePackage, CudaPackage, ROCmPackage):
                 "cd74a14c07a0d30b15b6d1006fe60f557d4e9da6/extern/patch/STRUMPACK/"
                 "strumpack_pr178.diff",
                 sha256="1e521490c2875e6c64752da5705cc8452c2ec37456b1ee5e37f853b9dfa4a21c",
+                when="@8.1.0",
+            ),
+            patch(
+                "https://raw.githubusercontent.com/awslabs/palace/"
+                "fe392733181ab8b206b3e786f37609318e3b73ef/extern/patch/STRUMPACK/"
+                "strumpack_pr167.diff",
+                sha256="d3e762482fd1a20fc6c90867070ee276c52efeac15c7d391d5ecba911d5acbe6",
                 when="@8.1.0",
             ),
         ],
@@ -713,6 +722,14 @@ class Palace(CMakePackage, CudaPackage, ROCmPackage):
                 "c79f309399361b2d6aadc207087ca6dc475513b4.diff?full_index=1",
                 sha256="8e3b016986383d5999c2f83a49aaacb9dae08ca75acc877ba18b1b0bd7844318",
                 when="@4.10:",
+            ),
+            # https://github.com/mfem/mfem/pull/5518
+            patch(
+                "https://github.com/mfem/mfem/compare/"
+                "3001edfcf4fd91535273ebdf450e9fa4c7bd6776..."
+                "ec92e77c63715a2673fdfe415b7935fcfb8d62ce.diff",
+                sha256="7d39edc1f76e05242a30f42a2cd17f8d76bf5d657c1c0a66d251b2024e4601e7",
+                when="@4.10.0",
             ),
             # https://github.com/mfem/mfem/pull/5731: setters for the supernode sizes of
             # SuperLUSolver
