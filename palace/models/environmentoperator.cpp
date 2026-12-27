@@ -578,9 +578,10 @@ void EnvironmentOperator::AddImaginaryParts(const std::vector<std::complex<doubl
                                             const std::vector<const Rows *> &recs,
                                             std::vector<std::complex<double>> &C) const
 {
-  // One product of the rows of the factors, each column scaled by a_k i lambda_kc, with
-  // those of the columns.
+  // Products of the rows of the factors, each column scaled by a_k i lambda_kc, with those
+  // of the columns, kColumns columns at a time.
   using Cx = std::complex<double>;
+  constexpr int kColumns = 256;
   const int Lr = static_cast<int>(grid_rows.size()),
             Lc = static_cast<int>(grid_cols.size());
   int R = 0;
@@ -592,8 +593,10 @@ void EnvironmentOperator::AddImaginaryParts(const std::vector<std::complex<doubl
   {
     return;
   }
-  std::vector<Cx> A(static_cast<std::size_t>(Lr) * R), B(static_cast<std::size_t>(Lc) * R);
-  int off = 0;
+  const int width = std::min(R, kColumns);
+  std::vector<Cx> A(static_cast<std::size_t>(Lr) * width),
+      B(static_cast<std::size_t>(Lc) * width);
+  int w = 0;
   for (std::size_t k = 0; k < recs.size(); k++)
   {
     const auto &rec = *recs[k];
@@ -603,16 +606,23 @@ void EnvironmentOperator::AddImaginaryParts(const std::vector<std::complex<doubl
       const Cx coef = a[k] * 1i * rec.lambda[c];
       for (int l = 0; l < Lr; l++)
       {
-        A[l + static_cast<std::size_t>(off + c) * Lr] = coef * rec.U_rows[l + c * Lr];
+        A[l + static_cast<std::size_t>(w) * Lr] = coef * rec.U_rows[l + c * Lr];
       }
       for (int l = 0; l < Lc; l++)
       {
-        B[l + static_cast<std::size_t>(off + c) * Lc] = rec.U_cols[l + c * Lc];
+        B[l + static_cast<std::size_t>(w) * Lc] = rec.U_cols[l + c * Lc];
+      }
+      if (++w == width)
+      {
+        AddGridProduct(A, B, w, C);
+        w = 0;
       }
     }
-    off += r;
   }
-  AddGridProduct(A, B, R, C);
+  if (w > 0)
+  {
+    AddGridProduct(A, B, w, C);
+  }
 }
 
 void EnvironmentOperator::AddGridProduct(const std::vector<std::complex<double>> &A,
