@@ -144,9 +144,9 @@ public:
   template <typename V>
   void AddBlock(long long b, V a, std::vector<V> &D) const;
 
-  // y += S x for x on all the rows (in the order of the matrix, not of the clusters), from
-  // the blocks of this process: summed over the processes, the product. V is T or, for a
-  // real matrix, complex.
+  // y += the part of S x of the blocks of this process, for x and y in the order of the
+  // matrix (not of the clusters): summed over the processes, S x. V is T or, for a real
+  // matrix, complex.
   template <typename V>
   void AddMult(const std::vector<V> &x, std::vector<V> &y) const;
 

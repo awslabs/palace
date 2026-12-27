@@ -155,9 +155,9 @@ struct ClusterRecord
 };
 
 // A record of an interface operator in block low-rank form on the clusters of the model's
-// ClusterRecord: the number of its blocks (int64) and their ranks (int32), then the blocks
-// in their order (see BlrSymmetric::Block), and after them what the kind of model adds. The
-// bytes of the record before that, of entries of scalar_bytes.
+// ClusterRecord: the number of its blocks (int64), their ranks (int32), the blocks in
+// order (see BlrSymmetric::Block), then the tail the kind of model adds; the bytes before
+// the tail, for entries of scalar_bytes.
 std::size_t CompressedBytes(const PointClusters &clusters, const std::vector<int> &ranks,
                             std::size_t scalar_bytes);
 

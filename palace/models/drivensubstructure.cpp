@@ -2017,8 +2017,9 @@ void DrivenSubstructureModel::AppendRecord(const std::string &path, const Record
 {
   // S_E by the columns of its lower triangle, from the shares of the processes, or in block
   // low-rank form within compression.tol ‖S_E‖₂ (see substructuring::AppendCompressed),
-  // then g, h and c: real, with its imaginary part as r, the r eigenvalues and the nG x r
-  // factor of U diag(lambda) U^T after it, when that part is of low rank, else complex.
+  // then g, h and c: real, with its imaginary part as r (a double), the r eigenvalues and
+  // the nG x r factor of U diag(lambda) U^T after it, when that part is of low rank, else
+  // complex.
   using T = std::complex<double>;
   const double norm = TriangleNorm(comm, nG, r.S);
   const auto low =

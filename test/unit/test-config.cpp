@@ -235,7 +235,7 @@ TEST_CASE("Config Substructuring", "[config][Serial]")
     solver["Substructuring"]["CompressionTol"] = -1.0;
     CHECK_THROWS(config::SolverData(solver));
     solver["Substructuring"].erase("CompressionTol");
-    // A driven model's records are saved and held exact, unless compressed.
+    // A model's interface operators are saved exact unless compressed.
     CHECK(config::SolverData(solver).substructuring->model_compression_tol == 0.0);
     solver["Substructuring"]["ModelCompressionTol"] = 1.0e-10;
     CHECK(config::SolverData(solver).substructuring->model_compression_tol == 1.0e-10);

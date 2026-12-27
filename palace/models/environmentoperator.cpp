@@ -190,8 +190,7 @@ EnvironmentOperator::EnvironmentOperator(const IoData &iodata, SpaceOperator &sp
                 "Truncated substructuring model \"" << model_path << "\"!");
   }
 
-  // Records in block low-rank form: those of a model saved so, or those of a model saved
-  // without, or the samples of this run, with "ModelCompressionTol".
+  // Records in block low-rank form: as saved, or compressed with "ModelCompressionTol".
   if (model.compression.tol == 0.0 && sub.model_compression_tol > 0.0)
   {
     model.SetCompression(sub.model_compression_tol);
@@ -406,9 +405,8 @@ EnvironmentOperator::ToGrid(const std::vector<std::complex<double>> &share) cons
 
 EnvironmentOperator::Rows EnvironmentOperator::ReadRecord(int j, bool on_grid) const
 {
-  // The parts after S_E, small, on root, and the imaginary part of a real record after its
-  // real part: by the columns of its lower triangle, or after the number and ranks of its
-  // blocks, its blocks in block low-rank form.
+  // On root, the imaginary part of a real record and the parts after S_E, at their places
+  // (RecordLayouts); S_E by the shares or blocks of the processes, or onto the grid.
   using C = std::complex<double>;
   const auto sz = model.PartSizes();
   const auto &layout = record_layout[j];
@@ -839,9 +837,8 @@ void EnvironmentOperator::Prepare(double omega)
   }
   else
   {
-    // The shares of the records, real or complex, combined with the modal part, on the
-    // grid (or their blocks, combined on the grid with the modal part), then the imaginary
-    // parts of the real records there.
+    // S_E(ω) on the grid: the records combined by their blocks or shares, with the modal
+    // part, then the imaginary parts of the real records.
     const auto a = Coefficients(omega);
     std::vector<const Rows *> recs;
     for (const auto &r : records)

@@ -182,17 +182,14 @@ private:
   SubstructureInterface iface;
   std::vector<int> gamma_local;
 
-  // A record: S_E, the local part of S_E on the grid on the current interface or (for the
-  // records of a rational model) the share of this process of its lower triangle as
-  // recorded (see TriangleShare); for a real record of a rational model (see
-  // DrivenSubstructureModel::AppendRecord), the share Sr of its real part instead, and its
-  // imaginary part U diag(lambda) U^T by U whole on root (in the saved basis) and, on the
-  // current interface, the rows of U of the rows and columns of the grid of this process
-  // (U_rows and U_cols, column-major); and on the current interface, the rows of Γ of this
-  // process of the condensed sources g (per model column) and of the port functionals h
-  // (per port), and c (ports x model columns, column-major) on every process. The records
-  // of a rational model in block low-rank form (all of them when blr is set, see
-  // BlrSymmetric) hold the real part as Br, or S as Bc, instead of the share.
+  // A record: S_E on the grid on the current interface (an exact model's) or by the share
+  // of this process of its lower triangle as recorded (a rational model's, TriangleShare);
+  // for a real record, Sr, the share of its real part, with Im S_E = U diag(lambda) U^T (U
+  // whole on root, in the saved basis; U_rows and U_cols its rows of the grid's rows and
+  // columns of this process, column-major, on the current interface); in block low-rank
+  // form (when blr is set), Br or Bc in place of the share. Then the rows of Γ of this
+  // process of g (per model column) and h (per port), and c (ports x model columns) on
+  // every process.
   struct Rows
   {
     std::vector<std::complex<double>> S;

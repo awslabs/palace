@@ -183,7 +183,8 @@ TEMPLATE_TEST_CASE("Block low-rank symmetric matrices from their shares",
   Mpi::GlobalSum(1, &full, comm);
   CHECK(held < full);
 
-  // The ranks of the blocks those of one process, whose blocks are all of them.
+  // The ranks of the blocks those of one process holding all of them: the compression is
+  // independent of the partition.
   std::vector<int> ranks, counts(Mpi::Size(comm)), displs(Mpi::Size(comm));
   for (const auto &blk : S0.Blocks())
   {

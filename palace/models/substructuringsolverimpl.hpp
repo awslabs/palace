@@ -439,11 +439,10 @@ struct SubstructuringSolver::Impl
   // Append a symmetric interface operator on gamma_grid (its local part) to the model as
   // the record tag, by its lower triangle by columns (see TriangleSize): each rank takes
   // its share of the triangle from the grid (ShareFromGrid), which rank 0 writes in rank
-  // order (ToRoot); with compression (a positive tolerance, see
-  // substructuring::ClusterRecord), in block low-rank form within compression.tol times
-  // its 2-norm instead, as the record CompressedTag(tag), but for a magnetostatic S_E: the
-  // online run factors S_E, and the least eigenvalues of a magnetostatic one's
-  // regularization lie far below any useful tolerance. Collective.
+  // order (ToRoot); with compression (a positive tolerance), in block low-rank form within
+  // compression.tol times its 2-norm instead, as CompressedTag(tag), but for a
+  // magnetostatic S_E, which the online run factors (the least eigenvalues of its
+  // regularization lie far below any useful tolerance). Collective.
   void AppendTriangle(const std::string &path, std::uint32_t tag,
                       const std::vector<double> &local,
                       const substructuring::ClusterRecord &compression) const;
@@ -469,12 +468,10 @@ struct SubstructuringSolver::Impl
   // environment), MODE [K][ids][fingerprints 2K][G nG x K][Cmode KxK] (electrostatics),
   // SRCM [K][ids][fingerprints 2K][g nG x K][h nG x K][c KxK][B KxK] (then [h^kin nG x
   // K][c^kin KxK] in a model with S^Kin), and FLXD [K][L][excitation ids K][loop ids L]
-  // [fluxoids KxL] (flux loops driven together). A model of kCompressedModelVersion holds
-  // S^K and S^Kin, and in electrostatics S_E, in block low-rank form instead (see
-  // AppendTriangle), SENB, SKEB and SKIB in place of SENV, SKEN and SKIN (see
-  // substructuring::AppendCompressed), on the clusters of BLKC
-  // (substructuring::ClusterRecord), which a version that does not know that form cannot
-  // read.
+  // [fluxoids KxL] (flux loops driven together). A model of kCompressedModelVersion adds
+  // BLKC (substructuring::ClusterRecord) and holds SKEB, SKIB and, in electrostatics, SENB
+  // (substructuring::AppendCompressed, see AppendTriangle) in place of SKEN, SKIN and
+  // SENV, which a version that does not know that form cannot read.
   static constexpr int kModelVersion = 11, kCompressedModelVersion = 12;
   using ModelFile = substructuring::ModelFile;
   static constexpr std::uint32_t kHeadTag = ModelFile::Tag("HEAD"),

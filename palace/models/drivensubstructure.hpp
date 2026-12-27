@@ -264,7 +264,7 @@ struct DrivenSubstructureModel
   // length_scale), the header and the record of the environment, in a new file or appended
   // (superseding the previous ones), and the records of the frequencies, which rank 0
   // writes, S from the shares of the processes in chunks (in block low-rank form for a
-  // positive compression_tol).
+  // positive compression.tol).
   void WriteHeader(const std::string &path, bool create = true) const;
   // The records of the modal part and of its window, appended once they are known (the
   // header's version then marks the records as remainders).
