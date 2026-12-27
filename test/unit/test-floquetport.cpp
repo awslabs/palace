@@ -385,6 +385,7 @@ TEST_CASE_METHOD(test::SharedTempDir,
       {"Materials", json::array({{{"Attributes", {1, 3}}},
                                  {{"Attributes", {2}}, {"Permittivity", eps_bottom}}})},
       {"PlaneWave", json::array({{{"Index", 1},
+                                  {"Excitation", 1},
                                   {"Attributes", {3}},
                                   {"Direction", {0.0, 0.0, kz}},
                                   {"Polarization", "+X"}}})}});
