@@ -226,7 +226,7 @@ SubstructuringSolver::Impl::ReadOnlineHead(const IoData &iodata, bool magnetosta
   MFEM_VERIFY(saved.version > 0, "\"" << model
                                       << "\" is not a saved substructuring model: run "
                                          "offline (without \"ModelFile\") to write one!");
-  MFEM_VERIFY(saved.version == kModelVersion,
+  MFEM_VERIFY(saved.version == kModelVersion || saved.version == kCompressedModelVersion,
               "The saved substructuring model \""
                   << model
                   << "\" was written by another version of Palace: rerun offline "

@@ -2232,12 +2232,14 @@ palace::test::CustomCheck TestAbsorbingReflection(int order, double atol_lin)
 
 // An online run on the mesh of the region written by an offline run in the same staging
 // directory: the reference diff at the case tolerances, then the outputs of the offline run
-// (in postpro/<offline>) reproduced to rounding.
+// (in postpro/<offline>) reproduced to rounding (rtol), or to the tolerance of a model's
+// compression.
 palace::test::CustomCheck TestOfflineRunReproduced(const std::string &offline,
-                                                   palace::test::RegressionOptions opts)
+                                                   palace::test::RegressionOptions opts,
+                                                   double rtol = 1.0e-10)
 {
-  return [offline, opts](palace::Table &actual, palace::Table &reference,
-                         const std::filesystem::path &actual_path)
+  return [offline, opts, rtol](palace::Table &actual, palace::Table &reference,
+                               const std::filesystem::path &actual_path)
   {
     palace::test::CompareCSVFiles(actual, reference, opts);
     palace::TableWithCSVFile offline_file(
@@ -2245,7 +2247,7 @@ palace::test::CustomCheck TestOfflineRunReproduced(const std::string &offline,
             .string(),
         /*load_existing_file=*/true);
     palace::test::RegressionOptions rounding = opts;
-    rounding.rtol = 1.0e-10;
+    rounding.rtol = rtol;
     rounding.atol = 0.0;
     palace::test::CompareCSVFiles(actual, offline_file.table, rounding);
   };
@@ -2896,6 +2898,23 @@ TEST_CASE("substructuring_electrostatic_region", "[Serial][Parallel][GPU][Regres
                                   opts);
 }
 
+// substructuring_electrostatic_region against a model with S_E in block low-rank form,
+// read onto the grid from its blocks.
+TEST_CASE("substructuring_electrostatic_region_compressed",
+          "[Serial][Parallel][Regression]")
+{
+  palace::test::RegressionOptions opts;
+  opts.rtol = 1.0e-6;
+  opts.atol = 1.0e-19;
+  opts.paraview_fields = false;
+  opts.stage = "online_region_compressed";
+  opts.setup_config = "electrostatic_compressed.json";
+  opts.custom_checks["terminal-C.csv"] = TestOfflineRunReproduced("base", opts, 1.0e-8);
+  palace::test::RunRegressionCase("substructuring_electrostatic",
+                                  "electrostatic_online_region.json", "online_region",
+                                  opts);
+}
+
 // Region-condensed (substructuring) magnetostatic solve on the mirror-split
 // double-circular- hole slab: the environment (right hole, attr 2) is condensed to a DtN
 // operator and the region (left hole, attr 1) is solved against it for each flux-loop
@@ -3053,6 +3072,57 @@ TEST_CASE("substructuring_magnetostatic_two_films_online", "[Serial][Parallel][R
                                   opts);
 }
 
+// substructuring_magnetostatic_two_films_online against a model with its energy operators
+// S^K and S^Kin in block low-rank form (version 12), some of their blocks of low rank, and
+// S_E exact.
+TEST_CASE("substructuring_magnetostatic_two_films_online_compressed",
+          "[Serial][Parallel][Regression]")
+{
+  palace::test::RegressionOptions opts;
+  opts.rtol = 1.0e-5;
+  opts.atol = 1.0e-19;
+  opts.paraview_fields = false;  // Solver.Magnetostatic.Save = 0
+  opts.stage = "two_films_online_compressed";
+  opts.setup_config = "magnetostatic_two_films_compressed.json";
+  opts.custom_checks["terminal-M.csv"] =
+      TestOfflineRunReproduced("two_films", opts, 1.0e-8);
+  opts.after_setup = [](const std::filesystem::path &dir)
+  {
+    if (!palace::Mpi::Root(palace::Mpi::World()))
+    {
+      return;
+    }
+    using palace::substructuring::ModelFile;
+    const auto path = (dir / "postpro" / "two_films" / "environment.model").string();
+    const auto file = ModelFile::Read(path, MPI_COMM_SELF);
+    const auto *head = file.Find(ModelFile::Tag("HEAD"));
+    REQUIRE(head);
+    int version = 0;
+    std::ifstream(path, std::ios::binary)
+        .seekg(head->pos)
+        .read(reinterpret_cast<char *>(&version), sizeof(int));
+    CHECK(version == 12);
+    palace::substructuring::InterfaceRecords iface;
+    REQUIRE(iface.Read(path, file, MPI_COMM_SELF));
+    palace::substructuring::ClusterRecord cr;
+    REQUIRE(cr.Read(path, file, iface.n, MPI_COMM_SELF));
+    CHECK(file.Find(ModelFile::Tag("SENV")));
+    CHECK_FALSE(file.Find(ModelFile::Tag("SENB")));
+    for (const auto tag : {ModelFile::Tag("SKEB"), ModelFile::Tag("SKIB")})
+    {
+      const auto *r = file.Find(tag);
+      REQUIRE(r);
+      std::ifstream f(path, std::ios::binary);
+      const auto ranks =
+          palace::substructuring::ReadCompressedRanks(f, r->pos, cr.clusters);
+      CHECK(std::ranges::count_if(ranks, [](int k) { return k >= 0; }) > 0);
+    }
+  };
+  palace::test::RunRegressionCase("substructuring_magnetostatic",
+                                  "magnetostatic_two_films_online.json", "two_films_online",
+                                  opts);
+}
+
 // The same with the fields of both excitations saved: that of the flux loop of the
 // environment, whose excitation is the model's, has its own drive.
 TEST_CASE("substructuring_magnetostatic_two_films_fields", "[Serial][Parallel][Regression]")
@@ -3188,6 +3258,25 @@ TEST_CASE("substructuring_magnetostatic_two_sided_region",
   opts.paraview_fields = false;  // Solver.Magnetostatic.Save = 0
   opts.setup_config = "magnetostatic_two_sided.json";
   opts.custom_checks["terminal-M.csv"] = TestOfflineRunReproduced("two_sided", opts);
+  palace::test::RunRegressionCase("substructuring_magnetostatic",
+                                  "magnetostatic_two_sided_online_region.json",
+                                  "two_sided_online_region", opts);
+}
+
+// substructuring_magnetostatic_two_sided_region against a model with its operators in
+// block low-rank form, on clusters of the points of the two-sided interface (the split
+// DOFs' signatures with their side moments).
+TEST_CASE("substructuring_magnetostatic_two_sided_region_compressed",
+          "[Serial][Parallel][Regression]")
+{
+  palace::test::RegressionOptions opts;
+  opts.rtol = 1.0e-5;
+  opts.atol = 1.0e-19;
+  opts.paraview_fields = false;  // Solver.Magnetostatic.Save = 0
+  opts.stage = "two_sided_online_region_compressed";
+  opts.setup_config = "magnetostatic_two_sided_compressed.json";
+  opts.custom_checks["terminal-M.csv"] =
+      TestOfflineRunReproduced("two_sided", opts, 1.0e-8);
   palace::test::RunRegressionCase("substructuring_magnetostatic",
                                   "magnetostatic_two_sided_online_region.json",
                                   "two_sided_online_region", opts);

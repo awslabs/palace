@@ -108,9 +108,10 @@ struct SubstructuringSolver::Impl
   // The head of a model, from rank 0: its format version (-1: the file cannot be read, 0:
   // not a model; a container of another version reads as another version), order,
   // interface size, signature type and width (0: another version, or an incomplete model),
-  // its records, the interface signatures, the position of S_E, the record of the
-  // environment, magnetostatic regularization, and sides of the sheet faces on Gamma (0 or
-  // empty: not saved). Collective.
+  // its records, the interface signatures, the record of S_E, the record of the
+  // environment, magnetostatic regularization, sides of the sheet faces on Gamma (0 or
+  // empty: not saved), and the clusters of a model whose operators are in block low-rank
+  // form (tol 0: none). Collective.
   struct SavedHead
   {
     int version = -1, order = 0, nG = 0, sig_type = 0, width = 0;
@@ -119,7 +120,8 @@ struct SubstructuringSolver::Impl
     EnvironmentRecord environment;
     double regularization = 0.0;
     std::vector<double> sheet_sides;
-    long long S_pos = 0;
+    substructuring::ModelFile::Record S;
+    substructuring::ClusterRecord compression;
   };
   static SavedHead ReadSavedHead(const std::string &path, MPI_Comm comm);
   // The head of the model of an online run, checked against the run (empty offline).
@@ -434,18 +436,28 @@ struct SubstructuringSolver::Impl
   bool ModesMatch(const std::vector<int> &ids, const std::vector<mfem::Vector> &xd,
                   std::vector<int> &col, std::vector<char> &need) const;
 
+  // The block low-rank form of the interface operators of the model saved offline (see
+  // substructuring::ClusterRecord; tol 0: none).
+  substructuring::ClusterRecord compression;
+
   // Append a symmetric interface operator on gamma_grid (its local part) to the model as
   // the record tag, by its lower triangle by columns (see TriangleSize): each rank takes
   // its share of the triangle from the grid (ShareFromGrid), which rank 0 writes in rank
-  // order (ToRoot). Collective.
+  // order (ToRoot); with compression, in block low-rank form within compression.tol times
+  // its 2-norm instead, as the record CompressedTag(tag), but for a magnetostatic S_E: the
+  // online run factors S_E, and the least eigenvalues of a magnetostatic one's
+  // regularization lie far below any useful tolerance. Collective.
   void AppendTriangle(const std::string &path, std::uint32_t tag,
                       const std::vector<double> &local) const;
 
-  // The local part on gamma_grid of an interface operator of the model at byte offset pos,
-  // mapped onto the current interface (S_cur = M^-T S M^-1, see SignatureMap): each rank
-  // reads its share of the lower triangle, whose entries go to the processes of the grid
-  // holding the entries they add to (see RedistributeTriangle). Collective.
-  std::vector<double> ReadTriangle(const std::string &path, std::streamoff pos,
+  // The local part on gamma_grid of the interface operator of a record of the model (by
+  // its lower triangle, or in block low-rank form on the model's clusters), mapped onto
+  // the current interface (S_cur = M^-T S M^-1, see SignatureMap): each rank reads its
+  // share of the triangle, or its blocks, whose entries go to the processes of the grid
+  // holding the entries they add to (see RedistributeTriangle and BlrLayout::ToTarget).
+  // Collective.
+  std::vector<double> ReadTriangle(const std::string &path,
+                                   const substructuring::ModelFile::Record &r,
                                    const SignatureMap &map) const;
 
   // The records of a model file (see substructuring::ModelFile): HEAD [kModelVersion,
@@ -459,8 +471,13 @@ struct SubstructuringSolver::Impl
   // environment), MODE [K][ids][fingerprints 2K][G nG x K][Cmode KxK] (electrostatics),
   // SRCM [K][ids][fingerprints 2K][g nG x K][h nG x K][c KxK][B KxK] (then [h^kin nG x
   // K][c^kin KxK] in a model with S^Kin), and FLXD [K][L][excitation ids K][loop ids L]
-  // [fluxoids KxL] (flux loops driven together).
-  static constexpr int kModelVersion = 11;
+  // [fluxoids KxL] (flux loops driven together). A model of kCompressedModelVersion holds
+  // S^K and S^Kin, and in electrostatics S_E, in block low-rank form instead (see
+  // AppendTriangle), SENB, SKEB and SKIB in place of SENV, SKEN and SKIN (see
+  // substructuring::AppendCompressed), on the clusters of BLKC
+  // (substructuring::ClusterRecord), which a version that does not know that form cannot
+  // read.
+  static constexpr int kModelVersion = 11, kCompressedModelVersion = 12;
   using ModelFile = substructuring::ModelFile;
   static constexpr std::uint32_t kHeadTag = ModelFile::Tag("HEAD"),
                                  kSETag = ModelFile::Tag("SENV"),
@@ -470,10 +487,20 @@ struct SubstructuringSolver::Impl
                                  kEnvRecordTag = substructuring::kEnvironmentRecordTag,
                                  kSKenTag = ModelFile::Tag("SKEN"),
                                  kSKinTag = ModelFile::Tag("SKIN"),
+                                 kSECompressedTag = ModelFile::Tag("SENB"),
+                                 kSKenCompressedTag = ModelFile::Tag("SKEB"),
+                                 kSKinCompressedTag = ModelFile::Tag("SKIB"),
                                  kModesTag = ModelFile::Tag("MODE"),
                                  kSourceModesTag = ModelFile::Tag("SRCM"),
                                  kEnvLoopsTag = ModelFile::Tag("ELPS"),
                                  kFluxoidsTag = ModelFile::Tag("FLXD");
+  // The record of an operator in block low-rank form in place of SENV, SKEN or SKIN.
+  static constexpr std::uint32_t CompressedTag(std::uint32_t tag)
+  {
+    return (tag == kSETag)     ? kSECompressedTag
+           : (tag == kSKenTag) ? kSKenCompressedTag
+                               : kSKinCompressedTag;
+  }
 
   // The flux loops of the environment, left out of the mesh of the region: no DOF of their
   // films and holes in the region or on Gamma, and no surface current or aperture on them.
