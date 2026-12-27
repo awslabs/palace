@@ -100,6 +100,12 @@ int SignatureWidth(const mfem::ParFiniteElementSpace &fespace);
 std::vector<double> TrueDofSignatures(const mfem::ParFiniteElementSpace &fespace,
                                       const std::vector<int> &index, int n);
 
+// The point p of each DOF from its signature (n x width, row-major): the coordinates of an
+// H1 DOF, and for a point-tangent DOF u(p).t with the signature (t_b, p_a t_b) (and a side
+// moment), p = Q t / |t|^2 with Q_ab = p_a t_b.
+std::vector<std::array<double, 3>> SignaturePoints(const std::vector<double> &sig,
+                                                   int width);
+
 // Change of basis between the saved and the current DOF sets: current DOF values (of a
 // field) u_cur = M u_saved, with M a signed permutation (signed one-to-one matches) except
 // on groups of DOFs at a common point whose basis depends on the partition (the face DOFs

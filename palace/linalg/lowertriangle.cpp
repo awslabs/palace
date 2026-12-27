@@ -589,9 +589,8 @@ namespace
 // Y = A X, summed over the processes of comm, for the symmetric n x n matrix A whose
 // entries are entry(s) of the entries s of the shares of the lower triangle, and X (n x m
 // by rows) on every process.
-template <typename T, typename Entry>
-std::vector<T> SharedProduct(MPI_Comm comm, long long n,
-                             const std::vector<std::complex<double>> &share,
+template <typename T, typename S, typename Entry>
+std::vector<T> SharedProduct(MPI_Comm comm, long long n, const std::vector<S> &share,
                              const std::vector<T> &X, int m, Entry entry)
 {
   std::vector<T> Y(X.size(), T(0.0));
@@ -644,8 +643,8 @@ std::vector<double> Gaussian(long long n, int m, std::uint64_t seed)
 }
 
 // ‖S‖₂ by power iteration on S^H S = conj(S) S, to three digits.
-double SharedNorm(MPI_Comm comm, long long n,
-                  const std::vector<std::complex<double>> &share)
+template <typename S>
+double SharedNorm(MPI_Comm comm, long long n, const std::vector<S> &share)
 {
   using C = std::complex<double>;
   const auto g = Gaussian(n, 2, 1);
@@ -671,8 +670,8 @@ double SharedNorm(MPI_Comm comm, long long n,
     {
       v /= nx;
     }
-    const auto y = SharedProduct<C>(comm, n, share, x, 1, [](C s) { return s; });
-    x = SharedProduct<C>(comm, n, share, y, 1, [](C s) { return std::conj(s); });
+    const auto y = SharedProduct<C>(comm, n, share, x, 1, [](S s) { return C(s); });
+    x = SharedProduct<C>(comm, n, share, y, 1, [](S s) { return C(std::conj(s)); });
     double nz = 0.0;
     for (const C v : x)
     {
@@ -721,6 +720,17 @@ std::vector<double> Transpose(const std::vector<double> &X, long long a, long lo
 }
 
 }  // namespace
+
+double TriangleNorm(MPI_Comm comm, long long n, const std::vector<double> &share)
+{
+  return SharedNorm(comm, n, share);
+}
+
+double TriangleNorm(MPI_Comm comm, long long n,
+                    const std::vector<std::complex<double>> &share)
+{
+  return SharedNorm(comm, n, share);
+}
 
 std::optional<LowRankPart>
 LowRankImaginaryPart(MPI_Comm comm, long long n,

@@ -1777,4 +1777,148 @@ TEST_CASE_METHOD(palace::test::SharedTempDir, "Records of a substructuring model
   CHECK(ModelFile::Read(path, comm).version == -1);
 }
 
+TEST_CASE_METHOD(palace::test::SharedTempDir,
+                 "Interface operators of a substructuring model in block low-rank form",
+                 "[substructure][Serial][Parallel]")
+{
+  // A real and a complex operator on the clusters of an interface's points, compressed and
+  // written with the cluster record (the real one with a tail after its blocks), are read
+  // back by the blocks of each process as written, and by one process whole within the
+  // threshold of their entries; the cluster record is refused for another interface.
+  using substructuring::ClusterRecord;
+  using substructuring::ModelFile;
+  using cplx = std::complex<double>;
+  MPI_Comm comm = Mpi::World();
+  const bool root = Mpi::Root(comm);
+  const std::string path = (temp_dir / "compressed.model").string();
+  const int n = 300;
+  std::vector<double> sig(3 * n);
+  for (int k = 0; k < n; k++)
+  {
+    for (int d = 0; d < 3; d++)
+    {
+      const double u = std::sin(12.9898 * k + 78.233 * d + 1.0) * 43758.5453;
+      sig[3 * k + d] = ((d == 0) ? 16.0 : 1.0) * (u - std::floor(u));
+    }
+  }
+  const auto cr = ClusterRecord::Make(1.0e-8, sig, 3);
+  REQUIRE(cr.clusters.Size() > 1);
+  auto layout = std::make_shared<const BlrLayout>(comm, PointClusters(cr.clusters));
+  auto entry = [&](int a, int b)
+  {
+    double r2 = 0.0;
+    for (int d = 0; d < 3; d++)
+    {
+      r2 += (sig[3 * a + d] - sig[3 * b + d]) * (sig[3 * a + d] - sig[3 * b + d]);
+    }
+    return std::exp(-std::sqrt(r2)) + ((a == b) ? 1.0 : 0.0);
+  };
+  const auto range = TriangleShare(n, comm);
+  std::vector<double> share_r;
+  std::vector<cplx> share_z;
+  {
+    auto [a, b] = TriangleEntry(n, range[0]);
+    for (long long e = range[0]; e < range[1]; e++)
+    {
+      share_r.push_back(entry(static_cast<int>(a), static_cast<int>(b)));
+      share_z.push_back(cplx(1.0, 0.3) * share_r.back());
+      if (++a == n)
+      {
+        a = ++b;
+      }
+    }
+  }
+  const double thr = 1.0e-8 * TriangleNorm(comm, n, share_r);
+  const BlrSymmetric<double> R(layout, share_r, thr);
+  const BlrSymmetric<cplx> Z(layout, share_z, thr);
+  const auto A = ModelFile::Tag("AAAA"), B = ModelFile::Tag("BBBB");
+  const std::vector<double> tail = {1.0, 2.0, 3.0};
+  ModelFile::Create(path, comm);
+  cr.Append(path, comm);
+  substructuring::AppendCompressed(
+      path, A, R, static_cast<long long>(sizeof(double) * tail.size()),
+      [&](std::ostream &f)
+      {
+        f.write(reinterpret_cast<const char *>(tail.data()), sizeof(double) * tail.size());
+      });
+  substructuring::AppendCompressed(path, B, Z);
+  const auto file = ModelFile::Read(path, comm);
+  ClusterRecord read;
+  REQUIRE(read.Read(path, file, n, comm));
+  CHECK(read.tol == 1.0e-8);
+  CHECK(read.clusters.perm == cr.clusters.perm);
+  CHECK(read.clusters.offset == cr.clusters.offset);
+  CHECK_FALSE(ClusterRecord().Read(path, file, n + 1, comm));
+
+  // The ranks on root, then on every process.
+  auto ranks_of = [&](std::uint32_t tag)
+  {
+    std::vector<int> ranks;
+    if (root)
+    {
+      std::ifstream f(path, std::ios::binary);
+      ranks = substructuring::ReadCompressedRanks(f, file.Find(tag)->pos, read.clusters);
+    }
+    int m = static_cast<int>(ranks.size());
+    Mpi::Broadcast(1, &m, 0, comm);
+    ranks.resize(m);
+    Mpi::Broadcast(m, ranks.data(), 0, comm);
+    return ranks;
+  };
+  const auto rr = ranks_of(A), rz = ranks_of(B);
+  REQUIRE(static_cast<long long>(rr.size()) == layout->NumBlocks());
+  REQUIRE(static_cast<long long>(rz.size()) == layout->NumBlocks());
+  CHECK(std::ranges::count_if(rr, [](int r) { return r >= 0; }) > 0);
+  CHECK(file.Find(A)->size ==
+        static_cast<long long>(
+            substructuring::CompressedBytes(read.clusters, rr, sizeof(double)) +
+            sizeof(double) * tail.size()));
+  CHECK(file.Find(B)->size == static_cast<long long>(substructuring::CompressedBytes(
+                                  read.clusters, rz, sizeof(cplx))));
+
+  // The blocks of each process as written, and the tail after them.
+  const auto R2 =
+      substructuring::ReadCompressedBlocks<double>(path, file.Find(A)->pos, layout, rr);
+  const auto Z2 =
+      substructuring::ReadCompressedBlocks<cplx>(path, file.Find(B)->pos, layout, rz);
+  REQUIRE(R2.Blocks().size() == R.Blocks().size());
+  REQUIRE(Z2.Blocks().size() == Z.Blocks().size());
+  for (std::size_t k = 0; k < R.Blocks().size(); k++)
+  {
+    CHECK(R2.Blocks()[k].rank == R.Blocks()[k].rank);
+    CHECK(R2.Blocks()[k].data == R.Blocks()[k].data);
+    CHECK(Z2.Blocks()[k].rank == Z.Blocks()[k].rank);
+    CHECK(Z2.Blocks()[k].data == Z.Blocks()[k].data);
+  }
+  if (root)
+  {
+    std::vector<double> t(tail.size());
+    std::ifstream f(path, std::ios::binary);
+    f.seekg(file.Find(A)->pos + static_cast<long long>(substructuring::CompressedBytes(
+                                    read.clusters, rr, sizeof(double))));
+    f.read(reinterpret_cast<char *>(t.data()), sizeof(double) * t.size());
+    CHECK(t == tail);
+
+    // On one process, all the blocks: the operator within the threshold.
+    auto serial =
+        std::make_shared<const BlrLayout>(MPI_COMM_SELF, PointClusters(read.clusters));
+    const auto Rs =
+        substructuring::ReadCompressedBlocks<double>(path, file.Find(A)->pos, serial, rr);
+    std::vector<double> y(static_cast<std::size_t>(n) * n, 0.0);
+    serial->ToTarget<double>([&](long long b, std::vector<double> &D)
+                             { Rs.AddBlock(b, 1.0, D); }, {}, [](int, int) { return 0; },
+                             [n](int g, int h)
+                             { return g + static_cast<std::size_t>(n) * h; }, y);
+    double err = 0.0;
+    for (int b = 0; b < n; b++)
+    {
+      for (int a = 0; a < n; a++)
+      {
+        err = std::max(err, std::abs(y[a + static_cast<std::size_t>(n) * b] - entry(a, b)));
+      }
+    }
+    CHECK(err <= thr);
+  }
+}
+
 }  // namespace palace
