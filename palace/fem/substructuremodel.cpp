@@ -255,9 +255,18 @@ bool InterfaceRecords::Read(const std::string &path, const ModelFile &file, MPI_
 ClusterRecord ClusterRecord::Make(double tol, const std::vector<double> &signatures,
                                   int width)
 {
+  if (!(tol > 0.0))
+  {
+    return {};
+  }
   const int n = static_cast<int>(signatures.size() / width);
   return {tol, BisectPoints(SignaturePoints(signatures, width),
                             std::clamp(n / 16, kMinLeaf, kMaxLeaf))};
+}
+
+std::shared_ptr<const BlrLayout> ClusterRecord::Layout(MPI_Comm comm) const
+{
+  return std::make_shared<const BlrLayout>(comm, PointClusters(clusters));
 }
 
 void ClusterRecord::Append(const std::string &path, MPI_Comm comm) const
@@ -303,18 +312,7 @@ bool ClusterRecord::Read(const std::string &path, const ModelFile &file, int n,
   const char *q = p.data() + sizeof(double) + sizeof(int);
   std::memcpy(off.data(), q, sizeof(int) * off.size());
   std::memcpy(perm.data(), q + sizeof(int) * off.size(), sizeof(int) * perm.size());
-  // Clusters of all n DOFs, each once.
-  std::vector<char> seen(n, 0);
-  bool ok = off.front() == 0 && off.back() == n && std::ranges::is_sorted(off);
-  for (int g : perm)
-  {
-    ok = ok && g >= 0 && g < n && !seen[g];
-    if (ok)
-    {
-      seen[g] = 1;
-    }
-  }
-  if (!ok)
+  if (!PointClusters::Valid(perm, off))
   {
     return false;
   }
@@ -334,8 +332,8 @@ std::size_t CompressedBytes(const PointClusters &clusters, const std::vector<int
   {
     for (int i = j; i < nc; i++)
     {
-      entries +=
-          BlrSymmetric<double>::Entries(clusters.Length(i), clusters.Length(j), ranks[b++]);
+      entries += BlrSymmetric<double>::BlockEntries(clusters.Length(i), clusters.Length(j),
+                                                    ranks[b++]);
     }
   }
   return sizeof(long long) + sizeof(int) * ranks.size() + scalar_bytes * entries;
@@ -396,23 +394,30 @@ void AppendCompressed(const std::string &path, std::uint32_t tag, const BlrSymme
       [&]() { ToRoot<T>(comm, data, sizes, kTriangleChunk, {}); });
 }
 
-std::vector<int> ReadCompressedRanks(std::istream &f, long long pos,
-                                     const PointClusters &clusters)
+std::optional<std::vector<int>> ReadCompressedRanks(const std::string &path,
+                                                    const ModelFile::Record &r,
+                                                    const PointClusters &clusters,
+                                                    MPI_Comm comm)
 {
-  long long nb = 0;
-  f.seekg(pos);
-  f.read(reinterpret_cast<char *>(&nb), sizeof(nb));
-  if (!f || nb != TriangleSize(clusters.Size()))
-  {
-    return {};
-  }
+  const long long nb = TriangleSize(clusters.Size());
   std::vector<int> ranks(nb);
-  f.read(reinterpret_cast<char *>(ranks.data()),
-         static_cast<std::streamsize>(sizeof(int) * ranks.size()));
-  if (!f || std::ranges::any_of(ranks, [](int r) { return r < -1; }))
+  int ok = 1;
+  if (Mpi::Root(comm))
   {
-    return {};
+    long long m = -1;
+    std::ifstream f(path, std::ios::binary);
+    f.seekg(r.pos);
+    f.read(reinterpret_cast<char *>(&m), sizeof(m));
+    f.read(reinterpret_cast<char *>(ranks.data()),
+           static_cast<std::streamsize>(sizeof(int) * ranks.size()));
+    ok = f && m == nb && std::ranges::none_of(ranks, [](int k) { return k < -1; });
   }
+  Mpi::Broadcast(1, &ok, 0, comm);
+  if (!ok)
+  {
+    return std::nullopt;
+  }
+  Mpi::Broadcast(static_cast<int>(nb), ranks.data(), 0, comm);
   return ranks;
 }
 
@@ -425,7 +430,7 @@ BlrSymmetric<T> ReadCompressedBlocks(const std::string &path, long long pos,
   auto entries = [&](long long b)
   {
     const auto [i, j] = layout->Block(b);
-    return BlrSymmetric<T>::Entries(cl.Length(i), cl.Length(j), ranks[b]);
+    return BlrSymmetric<T>::BlockEntries(cl.Length(i), cl.Length(j), ranks[b]);
   };
   std::size_t before = 0;
   for (long long b = 0; b < layout->LocalFirst(); b++)

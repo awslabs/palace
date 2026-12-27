@@ -12,6 +12,7 @@
 #include <mfem.hpp>
 #include <catch2/catch_template_test_macros.hpp>
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 #include "linalg/blrsymmetric.hpp"
 #include "linalg/lowertriangle.hpp"
 #include "utils/communication.hpp"
@@ -169,7 +170,7 @@ TEMPLATE_TEST_CASE("Block low-rank symmetric matrices from their shares",
 
   // Exact, every block dense.
   const BlrSymmetric<T> exact(layout, Share<T>(comm, n, f0), 0.0);
-  CHECK(max_error(Gather(*layout, n, dense_of(exact)), f0) <= 1.0e-15 * fro);
+  CHECK(max_error(Gather(*layout, n, dense_of(exact)), f0) == 0.0);
 
   // Compressed within thr: every entry within it, and fewer entries held.
   const double thr = 1.0e-8 * fro;
@@ -199,11 +200,11 @@ TEMPLATE_TEST_CASE("Block low-rank symmetric matrices from their shares",
   if (root)
   {
     auto serial = std::make_shared<const BlrLayout>(MPI_COMM_SELF, BisectPoints(p, 64));
-    const BlrSymmetric<T> S1(serial, Share<T>(MPI_COMM_SELF, n, f0), thr);
+    const BlrSymmetric<T> Ss(serial, Share<T>(MPI_COMM_SELF, n, f0), thr);
     int compressed = 0;
     for (long long b = 0; b < layout->NumBlocks(); b++)
     {
-      CHECK(all[b] == S1.Blocks()[b].rank);
+      CHECK(all[b] == Ss.Blocks()[b].rank);
       compressed += (all[b] >= 0);
     }
     CHECK(compressed > 0);
@@ -345,6 +346,71 @@ TEMPLATE_TEST_CASE("Block low-rank symmetric matrices from their shares",
       CHECK(err <= 4.0 * thr);
     }
   }
+}
+
+TEMPLATE_TEST_CASE("Block low-rank symmetric matrices with zero and dense couplings",
+                   "[blrsymmetric][Serial][Parallel]", double, cplx)
+{
+  // Two clusters apart, coupled by nothing (a block of rank 0) or by a block of full rank
+  // (held dense): the blocks are the matrix, and its products those of the matrix.
+  using T = TestType;
+  MPI_Comm comm = Mpi::World();
+  const bool root = Mpi::Root(comm);
+  const bool coupled = GENERATE(false, true);
+  const int n = 100, half = n / 2;
+  std::vector<std::array<double, 3>> p(n);
+  for (int k = 0; k < n; k++)
+  {
+    p[k] = {((k < half) ? 0.0 : 100.0) + Unit(k, 0), Unit(k, 1), Unit(k, 2)};
+  }
+  auto layout = std::make_shared<const BlrLayout>(comm, BisectPoints(p, half));
+  REQUIRE(layout->Clusters().Size() == 2);
+  auto f = [&](int a, int b) -> T
+  {
+    const int lo = std::min(a, b), hi = std::max(a, b);
+    if ((lo < half) != (hi < half) && !coupled)
+    {
+      return T(0.0);
+    }
+    const double v = Unit(lo * n + hi, 3) - 0.5 + ((a == b) ? 4.0 : 0.0);
+    if constexpr (std::is_same_v<T, double>)
+    {
+      return v;
+    }
+    else
+    {
+      return cplx(v, 0.5 * Unit(lo * n + hi, 4));
+    }
+  };
+  const BlrSymmetric<T> S(layout, Share<T>(comm, n, f), 1.0e-12);
+  for (std::size_t k = 0; k < S.Blocks().size(); k++)
+  {
+    const auto [i, j] = layout->Block(layout->LocalFirst() + static_cast<long long>(k));
+    CHECK(S.Blocks()[k].rank == ((i != j && !coupled) ? 0 : -1));
+  }
+  const auto y = Gather(*layout, n, [&S](long long b, std::vector<cplx> &D)
+                        { S.AddBlock(b, cplx(1.0), D); });
+  std::vector<cplx> x(n), Sx(n, 0.0);
+  for (int k = 0; k < n; k++)
+  {
+    x[k] = cplx(Unit(k, 5) - 0.5, Unit(k, 6) - 0.5);
+  }
+  S.AddMult(x, Sx);
+  Mpi::GlobalSum(n, Sx.data(), comm);
+  bool exact = true;
+  double err = 0.0;
+  for (int a = 0; a < n; a++)
+  {
+    cplx ref = 0.0;
+    for (int b = 0; b < n; b++)
+    {
+      ref += cplx(f(a, b)) * x[b];
+      exact = exact && (!root || y[a + static_cast<std::size_t>(n) * b] == cplx(f(a, b)));
+    }
+    err = std::max(err, std::abs(Sx[a] - ref));
+  }
+  CHECK(exact);
+  CHECK(err <= 1.0e-13 * n);
 }
 
 }  // namespace palace

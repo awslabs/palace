@@ -292,11 +292,10 @@ std::vector<std::complex<double>> ReadDrivenRecord(const DrivenSubstructureModel
   f.seekg(layout.pos);
   auto read = [&f](auto *y, std::size_t m)
   { f.read(reinterpret_cast<char *>(y), static_cast<std::streamsize>(sizeof(*y) * m)); };
-  if (layout.Compressed())
+  if (layout.compressed)
   {
     // Every block, by the layout of one process, each block's entries to the triangle.
-    auto blr = std::make_shared<const BlrLayout>(MPI_COMM_SELF,
-                                                 PointClusters(model.compression.clusters));
+    const auto blr = model.compression.Layout(MPI_COMM_SELF);
     const auto &cl = blr->Clusters();
     auto expand = [&]<typename T>()
     {

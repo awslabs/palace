@@ -28,6 +28,10 @@ struct PointClusters
   PointClusters() = default;
   PointClusters(std::vector<int> &&perm, std::vector<int> &&offset);
 
+  // Whether offset (ascending, from 0 to the number of points) and perm (each point once)
+  // are those of clusters.
+  static bool Valid(const std::vector<int> &perm, const std::vector<int> &offset);
+
   int Size() const { return offset.empty() ? 0 : static_cast<int>(offset.size()) - 1; }
   int Length(int i) const { return offset[i + 1] - offset[i]; }
 };
@@ -51,28 +55,15 @@ public:
   MPI_Comm GetComm() const { return comm; }
   const PointClusters &Clusters() const { return clusters; }
 
-  // The number of blocks, the clusters (i, j) of block b of the order, and the order of
-  // block (i, j).
+  // The number of blocks and the clusters (i, j) of block b of the order.
   long long NumBlocks() const { return first.back(); }
   std::array<int, 2> Block(long long b) const;
-  long long Order(int i, int j) const;
 
   // The first block of process q (q up to the number of processes, the last one
-  // NumBlocks()), and the process holding block (i, j).
+  // NumBlocks()); those of this process are from LocalFirst() to LocalEnd().
   long long First(int q) const { return first[q]; }
-  int Owner(int i, int j) const;
-
-  // The blocks of this process are those from LocalFirst() to LocalEnd(), block b dense
-  // from LocalStart(b) of their concatenation.
   long long LocalFirst() const { return first[rank]; }
   long long LocalEnd() const { return first[rank + 1]; }
-  std::size_t LocalStart(long long b) const { return local_start[b - LocalFirst()]; }
-
-  // The dense blocks of this process (m x n, column-major, concatenated in order) of a
-  // matrix of which each process holds the share of its lower triangle (see
-  // TriangleShare). Collective.
-  template <typename T>
-  std::vector<T> DenseBlocks(const std::vector<T> &share) const;
 
   // The blocks of this process, dense(b, D) setting D to block b of the order (m x n,
   // column-major), added onto a target through a map of the DOFs: each entry S_ab adds
@@ -87,11 +78,25 @@ public:
                 const std::function<std::size_t(int, int)> &index, std::vector<V> &y) const;
 
 private:
+  template <typename T>
+  friend class BlrSymmetric;
+
   MPI_Comm comm;
   int rank;
   PointClusters clusters;
   std::vector<long long> first;
   std::vector<std::size_t> local_start;
+
+  // The order of block (i, j), and the process holding it.
+  long long Order(int i, int j) const;
+  int Owner(int i, int j) const;
+
+  // The dense blocks of this process (m x n, column-major, concatenated in order, block b
+  // from LocalStart(b)) of a matrix of which each process holds the share of its lower
+  // triangle (see TriangleShare). Collective.
+  std::size_t LocalStart(long long b) const { return local_start[b - LocalFirst()]; }
+  template <typename T>
+  std::vector<T> DenseBlocks(const std::vector<T> &share) const;
 };
 
 //
@@ -112,7 +117,7 @@ public:
     std::vector<T> data;
   };
   // The entries of the data of a block of m x n of rank r.
-  static std::size_t Entries(int m, int n, int r)
+  static std::size_t BlockEntries(int m, int n, int r)
   {
     return static_cast<std::size_t>((r < 0) ? m * static_cast<long long>(n)
                                             : r * static_cast<long long>(m + n));

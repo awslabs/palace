@@ -1962,8 +1962,7 @@ DrivenSubstructureModel::CompressedRecordBytes(const std::vector<int> &block_ran
 
 void DrivenSubstructureModel::SetCompression(double tol)
 {
-  compression = (tol > 0.0) ? substructuring::ClusterRecord::Make(tol, signatures, sig_w)
-                            : substructuring::ClusterRecord();
+  compression = substructuring::ClusterRecord::Make(tol, signatures, sig_w);
 }
 
 void DrivenSubstructureModel::WriteHeader(const std::string &path, bool create) const
@@ -2086,8 +2085,7 @@ void DrivenSubstructureModel::AppendCompressedRecord(const std::string &path,
   // S_E (its real part, for a real record) in block low-rank form within the tolerance
   // times ‖S_E‖₂ (see substructuring::AppendCompressed), then the imaginary part of a real
   // record and g, h and c.
-  auto layout =
-      std::make_shared<const BlrLayout>(comm, PointClusters(compression.clusters));
+  const auto layout = compression.Layout(comm);
   auto write = [](std::ostream &f, const auto *x, std::size_t n)
   {
     f.write(reinterpret_cast<const char *>(x),
@@ -2392,69 +2390,48 @@ bool DrivenSubstructureModel::SameHeader(const DrivenSubstructureModel &saved,
 std::vector<DrivenSubstructureModel::RecordLayout>
 DrivenSubstructureModel::RecordLayouts(const std::string &path, MPI_Comm comm) const
 {
-  // The rank of a real record after its real part, and the ranks of the blocks of one in
-  // block low-rank form before them (then the rank of a real one after them), read on
-  // root.
+  // The ranks of the blocks of a record in block low-rank form, and the rank of the
+  // imaginary part of a real one after S_E's real part (a double), read on root.
+  using C = std::complex<double>;
   const auto records = FrequencyRecords(ModelFile::Read(path, comm));
-  std::vector<double> ranks(records.size(), -1.0);
-  std::vector<std::vector<int>> blocks(records.size());
-  if (Mpi::Root(comm))
-  {
-    std::ifstream f(path, std::ios::binary);
-    for (std::size_t j = 0; j < records.size() && f; j++)
-    {
-      const auto tag = records[j].tag;
-      if (tag == kRealRecordTag)
-      {
-        f.seekg(records[j].pos + static_cast<long long>(sizeof(double) * PartSizes()[0]));
-        f.read(reinterpret_cast<char *>(&ranks[j]), sizeof(double));
-      }
-      else if (tag == kCompressedRecordTag || tag == kCompressedComplexRecordTag)
-      {
-        blocks[j] =
-            substructuring::ReadCompressedRanks(f, records[j].pos, compression.clusters);
-        if (blocks[j].empty())
-        {
-          ranks[j] = -2.0;
-          continue;
-        }
-        if (tag == kCompressedRecordTag)
-        {
-          f.seekg(records[j].pos + static_cast<long long>(substructuring::CompressedBytes(
-                                       compression.clusters, blocks[j], sizeof(double))));
-          f.read(reinterpret_cast<char *>(&ranks[j]), sizeof(double));
-        }
-      }
-      ranks[j] = f ? ranks[j] : -2.0;
-    }
-  }
-  Mpi::Broadcast(static_cast<int>(ranks.size()), ranks.data(), 0, comm);
   std::vector<RecordLayout> layouts;
-  for (std::size_t j = 0; j < records.size(); j++)
+  for (const auto &rec : records)
   {
-    int nb = static_cast<int>(blocks[j].size());
-    Mpi::Broadcast(1, &nb, 0, comm);
-    blocks[j].resize(nb);
-    Mpi::Broadcast(nb, blocks[j].data(), 0, comm);
-    const auto tag = records[j].tag;
-    const int r = static_cast<int>(ranks[j]);
-    const bool complex = (tag == kRecordTag || tag == kCompressedComplexRecordTag);
-    std::size_t bytes = 0;
-    if (tag == kRecordTag)
+    const bool compressed =
+        (rec.tag == kCompressedRecordTag || rec.tag == kCompressedComplexRecordTag);
+    const bool real = (rec.tag == kRealRecordTag || rec.tag == kCompressedRecordTag);
+    const std::size_t width = real ? sizeof(double) : sizeof(C);
+    std::optional<std::vector<int>> blocks;
+    if (compressed)
     {
-      bytes = RecordBytes();
+      blocks = substructuring::ReadCompressedRanks(path, rec, compression.clusters, comm);
     }
-    else if (tag == kRealRecordTag)
+    int rank = -1;
+    if (real && (!compressed || blocks))
     {
-      bytes = (r >= 0) ? RealRecordBytes(r) : 0;
+      const std::size_t head =
+          compressed ? substructuring::CompressedBytes(compression.clusters, *blocks, width)
+                     : width * PartSizes()[0];
+      double r = -1.0;
+      if (Mpi::Root(comm))
+      {
+        std::ifstream f(path, std::ios::binary);
+        f.seekg(rec.pos + static_cast<long long>(head));
+        f.read(reinterpret_cast<char *>(&r), sizeof(double));
+        r = (f && r >= 0.0 && r <= nG && r == std::floor(r)) ? r : -1.0;
+      }
+      Mpi::Broadcast(1, &r, 0, comm);
+      rank = static_cast<int>(r);
     }
-    else if (nb > 0 && (complex || r >= 0))
-    {
-      bytes = CompressedRecordBytes(blocks[j], complex ? -1 : r);
-    }
-    MFEM_VERIFY(records[j].size == static_cast<long long>(bytes),
+    const bool ok = (!compressed || blocks) && (!real || rank >= 0);
+    const std::size_t bytes = !ok          ? 0
+                              : compressed ? CompressedRecordBytes(*blocks, rank)
+                              : real       ? RealRecordBytes(rank)
+                                           : RecordBytes();
+    MFEM_VERIFY(ok && rec.size == static_cast<long long>(bytes),
                 "Truncated substructuring model \"" << path << "\"!");
-    layouts.push_back({records[j].pos, complex ? -1 : r, std::move(blocks[j])});
+    layouts.push_back(
+        {rec.pos, rank, compressed, blocks ? std::move(*blocks) : std::vector<int>{}});
   }
   return layouts;
 }

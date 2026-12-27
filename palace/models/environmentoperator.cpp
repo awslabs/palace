@@ -198,8 +198,7 @@ EnvironmentOperator::EnvironmentOperator(const IoData &iodata, SpaceOperator &sp
   }
   if (model.compression.tol > 0.0)
   {
-    blr =
-        std::make_shared<const BlrLayout>(comm, PointClusters(model.compression.clusters));
+    blr = model.compression.Layout(comm);
   }
 
   // The frequencies of the sweep: anywhere between the samples of a rational model, or at
@@ -418,10 +417,10 @@ EnvironmentOperator::Rows EnvironmentOperator::ReadRecord(int j, bool on_grid) c
   const int rank = layout.rank;
   const std::size_t r = std::max(rank, 0), width = (rank < 0) ? sizeof(C) : sizeof(double);
   const long long real_end =
-      pos + static_cast<long long>(layout.Compressed() ? substructuring::CompressedBytes(
-                                                             model.compression.clusters,
-                                                             layout.block_ranks, width)
-                                                       : width * sz[0]);
+      pos + static_cast<long long>(layout.compressed ? substructuring::CompressedBytes(
+                                                           model.compression.clusters,
+                                                           layout.block_ranks, width)
+                                                     : width * sz[0]);
   const long long head =
       real_end +
       ((rank < 0) ? 0LL : static_cast<long long>(sizeof(double) * (1 + r * (nG + 1))));
@@ -447,7 +446,7 @@ EnvironmentOperator::Rows EnvironmentOperator::ReadRecord(int j, bool on_grid) c
     MFEM_VERIFY(f, "Truncated substructuring model \"" << model_path << "\"!");
   }
   Rows rows = DistributeVectors(root ? tail.data() : nullptr);
-  if (layout.Compressed())
+  if (layout.compressed)
   {
     if (rank >= 0)
     {

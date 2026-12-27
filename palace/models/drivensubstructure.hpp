@@ -281,15 +281,15 @@ struct DrivenSubstructureModel
   int NumRecords(const std::string &path) const;
 
   // The records of the frequencies in a model file, in order: the position of the payload
-  // of each, the rank of the imaginary part of a real one (-1 for a complex one) and, for
-  // one in block low-rank form, the ranks of its blocks in order (see BlrSymmetric), each
-  // checked to be of its size (on every process). Collective.
+  // of each, the rank of the imaginary part of a real one (-1 for a complex one), whether
+  // it is in block low-rank form and then the ranks of its blocks in order (see
+  // BlrSymmetric), each checked to be of its size (on every process). Collective.
   struct RecordLayout
   {
     long long pos;
     int rank;
+    bool compressed;
     std::vector<int> block_ranks;
-    bool Compressed() const { return !block_ranks.empty(); }
   };
   std::vector<RecordLayout> RecordLayouts(const std::string &path, MPI_Comm comm) const;
   // The file cut to the header and its first n records (for a restarted sweep).

@@ -6,7 +6,6 @@
 
 #include <cstdint>
 #include <functional>
-#include <istream>
 #include <memory>
 #include <optional>
 #include <ostream>
@@ -143,8 +142,11 @@ struct ClusterRecord
   PointClusters clusters;
 
   // The clusters of the points of the signatures of an interface (n x width, see
-  // SignaturePoints).
+  // SignaturePoints), none unless tol > 0.
   static ClusterRecord Make(double tol, const std::vector<double> &signatures, int width);
+
+  // The blocks of a matrix on the clusters over the processes of comm.
+  std::shared_ptr<const BlrLayout> Layout(MPI_Comm comm) const;
 
   // Append it to a model file (see ModelFile::Append), and read it from the records of a
   // file: false if it is missing or not of an interface of n DOFs. Collective.
@@ -166,10 +168,12 @@ void AppendCompressed(const std::string &path, std::uint32_t tag, const BlrSymme
                       long long tail_bytes = 0,
                       const std::function<void(std::ostream &)> &tail = {});
 
-// The ranks of the blocks of the record at byte pos of a model file, read by the calling
-// process (empty if they are not those of the clusters' blocks or cannot be read).
-std::vector<int> ReadCompressedRanks(std::istream &f, long long pos,
-                                     const PointClusters &clusters);
+// The ranks of the blocks of a record of a model file, read on rank 0: absent if they are
+// not those of the clusters' blocks or cannot be read. Collective.
+std::optional<std::vector<int>> ReadCompressedRanks(const std::string &path,
+                                                    const ModelFile::Record &r,
+                                                    const PointClusters &clusters,
+                                                    MPI_Comm comm);
 
 // The blocks of this process of the record at byte pos of a model file, whose blocks have
 // those ranks: each process reads its own, which follow one another. Collective.

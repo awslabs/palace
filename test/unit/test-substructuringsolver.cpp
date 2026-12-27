@@ -4910,7 +4910,7 @@ TEST_CASE_METHOD(palace::test::SharedTempDir,
          m.RecordLayouts(DrivenModel(temp_dir).string(), MPI_COMM_SELF))
     {
       CHECK((layout.rank >= 0) == !lossy);
-      CHECK(layout.Compressed() == (compressed == 1));
+      CHECK(layout.compressed == (compressed == 1));
     }
   }
   OnlineRegion region(DrivenSheetSquareConfig(temp_dir, "Online",

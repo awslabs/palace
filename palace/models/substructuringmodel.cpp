@@ -55,9 +55,7 @@ void SubstructuringSolver::Impl::AppendTriangle(const std::string &path, std::ui
   const std::vector<double> share = ShareFromGrid(*gamma_grid, local);
   if (compression.tol > 0.0 && !(magnetostatic && tag == kSETag))
   {
-    auto layout =
-        std::make_shared<const BlrLayout>(comm, PointClusters(compression.clusters));
-    const BlrSymmetric<double> B(layout, share,
+    const BlrSymmetric<double> B(compression.Layout(comm), share,
                                  compression.tol * TriangleNorm(comm, nG, share));
     substructuring::AppendCompressed(path, CompressedTag(tag), B);
     long long held = static_cast<long long>(B.Entries());
@@ -105,27 +103,16 @@ std::vector<double> SubstructuringSolver::Impl::ReadTriangle(const std::string &
   if (r.tag == kSECompressedTag || r.tag == kSKenCompressedTag ||
       r.tag == kSKinCompressedTag)
   {
-    // The ranks of the blocks on rank 0, checked against the record, then the blocks of
-    // each process onto the grid.
+    // The ranks of the blocks, checked against the record, then the blocks of each
+    // process onto the grid.
     const auto &cl = saved.compression.clusters;
-    std::vector<int> ranks;
-    if (Mpi::Root(comm))
-    {
-      std::ifstream f(path, std::ios::binary);
-      ranks = substructuring::ReadCompressedRanks(f, r.pos, cl);
-      if (!ranks.empty() && static_cast<long long>(substructuring::CompressedBytes(
-                                cl, ranks, sizeof(double))) != r.size)
-      {
-        ranks.clear();
-      }
-    }
-    int nb = static_cast<int>(ranks.size());
-    Mpi::Broadcast(1, &nb, 0, comm);
-    MFEM_VERIFY(nb > 0, "Reading the substructuring model \"" << path << "\" failed!");
-    ranks.resize(nb);
-    Mpi::Broadcast(nb, ranks.data(), 0, comm);
-    auto layout = std::make_shared<const BlrLayout>(comm, PointClusters(cl));
-    const auto B = substructuring::ReadCompressedBlocks<double>(path, r.pos, layout, ranks);
+    const auto ranks = substructuring::ReadCompressedRanks(path, r, cl, comm);
+    MFEM_VERIFY(ranks && static_cast<long long>(substructuring::CompressedBytes(
+                             cl, *ranks, sizeof(double))) == r.size,
+                "Reading the substructuring model \"" << path << "\" failed!");
+    const auto layout = saved.compression.Layout(comm);
+    const auto B =
+        substructuring::ReadCompressedBlocks<double>(path, r.pos, layout, *ranks);
     layout->ToTarget<double>([&](long long b, std::vector<double> &D)
                              { B.AddBlock(b, 1.0, D); }, to,
                              [&](int g, int h) { return grid.Owner(g, h); },
@@ -826,8 +813,7 @@ void SubstructuringSolver::Impl::SaveModel(const std::string &model_path, int si
   const std::vector<double> sig =
       InterfaceSignatures(sig_w);  // collective: all ranks participate
   const double tol = iodata.solver.substructuring->model_compression_tol;
-  compression = (tol > 0.0) ? substructuring::ClusterRecord::Make(tol, sig, sig_w)
-                            : substructuring::ClusterRecord();
+  compression = substructuring::ClusterRecord::Make(tol, sig, sig_w);
   {
     BlockTimer bt_io(Timer::IO);
     ModelFile::Create(model_path, parent_fes.GetComm());

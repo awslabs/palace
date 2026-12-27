@@ -3112,10 +3112,10 @@ TEST_CASE("substructuring_magnetostatic_two_films_online_compressed",
     {
       const auto *r = file.Find(tag);
       REQUIRE(r);
-      std::ifstream f(path, std::ios::binary);
       const auto ranks =
-          palace::substructuring::ReadCompressedRanks(f, r->pos, cr.clusters);
-      CHECK(std::ranges::count_if(ranks, [](int k) { return k >= 0; }) > 0);
+          palace::substructuring::ReadCompressedRanks(path, *r, cr.clusters, MPI_COMM_SELF);
+      REQUIRE(ranks);
+      CHECK(std::ranges::count_if(*ranks, [](int k) { return k >= 0; }) > 0);
     }
   };
   palace::test::RunRegressionCase("substructuring_magnetostatic",
@@ -3670,7 +3670,7 @@ TEST_CASE("substructuring_driven_adaptive_compressed", "[Serial][Parallel][Regre
     long long low_rank = 0;
     for (const auto &layout : layouts)
     {
-      REQUIRE(layout.Compressed());
+      REQUIRE(layout.compressed);
       CHECK(layout.rank >= 0);
       CHECK(m.CompressedRecordBytes(layout.block_ranks, layout.rank) <
             m.RealRecordBytes(layout.rank));

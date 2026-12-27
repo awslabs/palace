@@ -29,21 +29,38 @@ namespace palace
 PointClusters::PointClusters(std::vector<int> &&p, std::vector<int> &&off)
   : perm(std::move(p)), offset(std::move(off))
 {
+  MFEM_VERIFY(Valid(perm, offset), "Invalid clusters of points!");
   const int n = static_cast<int>(perm.size());
-  MFEM_VERIFY(!offset.empty() && offset.front() == 0 && offset.back() == n,
-              "Invalid clusters of points!");
   cluster.assign(n, -1);
   place.assign(n, -1);
   for (int i = 0; i < Size(); i++)
   {
     for (int k = offset[i]; k < offset[i + 1]; k++)
     {
-      MFEM_VERIFY(perm[k] >= 0 && perm[k] < n && cluster[perm[k]] < 0,
-                  "Invalid clusters of points!");
       cluster[perm[k]] = i;
       place[perm[k]] = k - offset[i];
     }
   }
+}
+
+bool PointClusters::Valid(const std::vector<int> &perm, const std::vector<int> &offset)
+{
+  const int n = static_cast<int>(perm.size());
+  if (offset.empty() || offset.front() != 0 || offset.back() != n ||
+      !std::ranges::is_sorted(offset))
+  {
+    return false;
+  }
+  std::vector<char> seen(n, 0);
+  for (int g : perm)
+  {
+    if (g < 0 || g >= n || seen[g])
+    {
+      return false;
+    }
+    seen[g] = 1;
+  }
+  return true;
 }
 
 PointClusters BisectPoints(const std::vector<std::array<double, 3>> &points, int leaf)
@@ -287,7 +304,7 @@ BlrSymmetric<T>::BlrSymmetric(std::shared_ptr<const BlrLayout> l,
       blk.data.assign(A, A + static_cast<std::size_t>(m) * n);
       continue;
     }
-    blk.data.reserve(Entries(m, n, r));
+    blk.data.reserve(BlockEntries(m, n, r));
     blk.data.assign(U.begin(), U.end());
     blk.data.insert(blk.data.end(), S.begin(), S.end());
   }
@@ -305,7 +322,7 @@ BlrSymmetric<T>::BlrSymmetric(std::shared_ptr<const BlrLayout> l, std::vector<Bl
   {
     const auto [i, j] = layout->Block(layout->LocalFirst() + k);
     MFEM_VERIFY(blocks[k].data.size() ==
-                    Entries(cl.Length(i), cl.Length(j), blocks[k].rank),
+                    BlockEntries(cl.Length(i), cl.Length(j), blocks[k].rank),
                 "A block of a block low-rank matrix is not of its size!");
   }
 }
@@ -404,13 +421,19 @@ void BlrSymmetric<T>::AddMult(const std::vector<V> &x, std::vector<V> &y) const
       for (int s = 0; s < n; s++)
       {
         const T *col = A + static_cast<std::size_t>(m) * s;
-        V dot(0.0);
         for (int r = 0; r < m; r++)
         {
           yi[r] += col[r] * xj[s];
-          dot += col[r] * xi[r];
         }
-        yj[s] += dot;
+        if (i != j)
+        {
+          V dot(0.0);
+          for (int r = 0; r < m; r++)
+          {
+            dot += col[r] * xi[r];
+          }
+          yj[s] += dot;
+        }
       }
     }
     else

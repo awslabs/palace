@@ -1878,7 +1878,7 @@ TEST_CASE_METHOD(palace::test::SharedTempDir,
   }
   const auto cr = ClusterRecord::Make(1.0e-8, sig, 3);
   REQUIRE(cr.clusters.Size() > 1);
-  auto layout = std::make_shared<const BlrLayout>(comm, PointClusters(cr.clusters));
+  const auto layout = cr.Layout(comm);
   auto entry = [&](int a, int b)
   {
     double r2 = 0.0;
@@ -1925,22 +1925,60 @@ TEST_CASE_METHOD(palace::test::SharedTempDir,
   CHECK(read.clusters.offset == cr.clusters.offset);
   CHECK_FALSE(ClusterRecord().Read(path, file, n + 1, comm));
 
-  // The ranks on root, then on every process.
-  auto ranks_of = [&](std::uint32_t tag)
+  // Records of 4 points that are not clusters of them, a point twice or offsets out of
+  // order, are refused; those that are, read.
+  for (const auto &[off, perm, valid] :
+       {std::tuple{std::vector<int>{0, 2, 4}, std::vector<int>{0, 1, 1, 3}, false},
+        std::tuple{std::vector<int>{0, 3, 1, 4}, std::vector<int>{0, 1, 2, 3}, false},
+        std::tuple{std::vector<int>{0, 2, 4}, std::vector<int>{3, 1, 0, 2}, true}})
   {
-    std::vector<int> ranks;
-    if (root)
-    {
-      std::ifstream f(path, std::ios::binary);
-      ranks = substructuring::ReadCompressedRanks(f, file.Find(tag)->pos, read.clusters);
-    }
-    int m = static_cast<int>(ranks.size());
-    Mpi::Broadcast(1, &m, 0, comm);
-    ranks.resize(m);
-    Mpi::Broadcast(m, ranks.data(), 0, comm);
-    return ranks;
-  };
-  const auto rr = ranks_of(A), rz = ranks_of(B);
+    const std::string bad = (temp_dir / "clusters.model").string();
+    const double t = 1.0e-8;
+    const int nc = static_cast<int>(off.size()) - 1;
+    ModelFile::Create(bad, comm);
+    ModelFile::Append(bad, comm, ClusterRecord::kTag,
+                      static_cast<long long>(sizeof(double) +
+                                             sizeof(int) * (1 + off.size() + perm.size())),
+                      [&](std::ostream &f)
+                      {
+                        f.write(reinterpret_cast<const char *>(&t), sizeof(double));
+                        f.write(reinterpret_cast<const char *>(&nc), sizeof(int));
+                        f.write(reinterpret_cast<const char *>(off.data()),
+                                static_cast<std::streamsize>(sizeof(int) * off.size()));
+                        f.write(reinterpret_cast<const char *>(perm.data()),
+                                static_cast<std::streamsize>(sizeof(int) * perm.size()));
+                      });
+    CHECK(ClusterRecord().Read(bad, ModelFile::Read(bad, comm), 4, comm) == valid);
+  }
+
+  // An interface without DOFs: no clusters, and a record without blocks.
+  {
+    const std::string empty = (temp_dir / "empty.model").string();
+    const auto ce = ClusterRecord::Make(1.0e-8, {}, 3);
+    CHECK(ce.clusters.Size() == 0);
+    ModelFile::Create(empty, comm);
+    ce.Append(empty, comm);
+    substructuring::AppendCompressed(empty, A,
+                                     BlrSymmetric<double>(ce.Layout(comm), {}, 0.0));
+    const auto fe = ModelFile::Read(empty, comm);
+    ClusterRecord re;
+    REQUIRE(re.Read(empty, fe, 0, comm));
+    const auto ranks =
+        substructuring::ReadCompressedRanks(empty, *fe.Find(A), re.clusters, comm);
+    REQUIRE(ranks);
+    CHECK(ranks->empty());
+    CHECK(fe.Find(A)->size == static_cast<long long>(substructuring::CompressedBytes(
+                                  re.clusters, *ranks, sizeof(double))));
+  }
+
+  // The ranks on every process.
+  const auto ranks_r =
+      substructuring::ReadCompressedRanks(path, *file.Find(A), read.clusters, comm);
+  const auto ranks_z =
+      substructuring::ReadCompressedRanks(path, *file.Find(B), read.clusters, comm);
+  REQUIRE(ranks_r);
+  REQUIRE(ranks_z);
+  const auto &rr = *ranks_r, &rz = *ranks_z;
   REQUIRE(static_cast<long long>(rr.size()) == layout->NumBlocks());
   REQUIRE(static_cast<long long>(rz.size()) == layout->NumBlocks());
   CHECK(std::ranges::count_if(rr, [](int r) { return r >= 0; }) > 0);
@@ -1975,8 +2013,7 @@ TEST_CASE_METHOD(palace::test::SharedTempDir,
     CHECK(t == tail);
 
     // On one process, all the blocks: the operator within the threshold.
-    auto serial =
-        std::make_shared<const BlrLayout>(MPI_COMM_SELF, PointClusters(read.clusters));
+    const auto serial = read.Layout(MPI_COMM_SELF);
     const auto Rs =
         substructuring::ReadCompressedBlocks<double>(path, file.Find(A)->pos, serial, rr);
     std::vector<double> y(static_cast<std::size_t>(n) * n, 0.0);
