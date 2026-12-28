@@ -172,6 +172,8 @@ of the driven solver as well as the following additional files:
     substrate uses ``\varepsilon_\infty`` of the substrate, where `surface-Q.csv` uses
     ``|\varepsilon(i\omega)|`` at the frequency of the field. *Palace* prints the
     participations of each synthesized eigenvector with its eigenvalue estimate.
+    Electrostatic simulations write the corresponding matrices over the terminals to
+    `surface-Cp.csv` (see [Electrostatic problems](../guide/problem.md#Electrostatic-problems)).
 
 There are several constraints and considerations for using this feature:
 

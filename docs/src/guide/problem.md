@@ -293,20 +293,26 @@ p_k = \frac{\bm{V}^T\bm{C}_{p,k}\bm{V}}{\bm{V}^T\bm{C}\bm{V}} \,.
 
 This gives the participation ratios for any terminal voltages without additional
 simulations, for example for the voltages of the modes of a circuit model built from the
-capacitance matrix. Likewise, the conductance matrix of the dielectric loss in such a model
-is ``\omega\sum_k\tan\delta_k\bm{C}_{p,k}`` for the loss tangents ``\tan\delta_k``. Note
-that the mode of two floating conductors connected by an inductor, such as the pads of a
-floating transmon, carries opposite charges, so that
-``\bm{V} \propto \bm{C}^{-1}(1, -1)^T``: unless the conductors are symmetric, this differs
-from opposite voltages ``\bm{V} \propto (1, -1)^T``.
+capacitance matrix. With lumped capacitances ``\bm{C}_{ext}`` in the circuit model, such as
+that of a Josephson junction, the participation ratios are normalized by
+``\bm{V}^T(\bm{C}+\bm{C}_{ext})\bm{V}`` instead, as those of eigenmode simulations include
+the energy of capacitive lumped elements. Likewise, the conductance matrix of the dielectric
+loss in such a model is ``\omega\sum_k\tan\delta_k\bm{C}_{p,k}``, with the loss tangent
+``\tan\delta_k`` of each interface, or of each domain of a single material. Note that the
+mode of two floating conductors connected by an inductor, such as the pads of a floating
+transmon, carries opposite charges, so that ``\bm{V} \propto \bm{C}^{-1}(1, -1)^T``: unless
+the conductors are symmetric, this differs from opposite voltages
+``\bm{V} \propto (1, -1)^T``.
 
 The diagonal entries of ``\bm{C}_{p,k}`` are the participation ratios of the unit terminal
 excitations times the diagonal entries of ``\bm{C}``. The domain matrices are the parts of
 the capacitance matrix due to the field energy in each domain, so that those of a partition
 of the computational domain sum to ``\bm{C}``. The interface matrices are those of the thin
 interface layers of the interface dielectric model, which are not part of the computational
-domain and do not contribute to ``\bm{C}``. Neither kind is a Maxwell capacitance matrix:
-their off-diagonal entries can have either sign.
+domain and do not contribute to ``\bm{C}``. They are the electrostatic counterpart of the
+interface capacitance matrices that [circuit synthesis](../features/circuit_extraction.md)
+writes over its reduced basis (`rom-interface-<index>-C.csv`). Neither kind is a Maxwell
+capacitance matrix: their off-diagonal entries can have either sign.
 
 ## Magnetostatic problems
 
