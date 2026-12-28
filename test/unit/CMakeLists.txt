@@ -156,6 +156,8 @@ add_executable(unit-tests
   ${CMAKE_CURRENT_SOURCE_DIR}/test-identificationv2splitfar.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/test-identificationv2spread.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/test-identificationv2find3dspread.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/test-identificationv2servingplacing.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/test-identificationv2servingplacingpass.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/test-identificationv2spreadpack.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/test-identificationv2edgesplits.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/test-identificationv2foldspread.cpp

@@ -234,4 +234,27 @@ TEST_CASE("IdentificationV2 serving THE IMAGE DECIDES: the count is summed over 
   CHECK(again.outside_by_design == 0.0);
 }
 
+TEST_CASE(
+    "IdentificationV2 serving THE IMAGE DECIDES: the counts put back to what a reader "
+    "found (the key's pass of the stored models placed by the solved field)",
+    "[identificationv2][Serial]")
+{
+  nlohmann::json reset;
+  NoteSamplesAcceptedByImage(MPI_COMM_SELF, reset);  // other cases' direct calls
+  CountSampleAcceptedByImage(mfem::InverseElementTransformation::Outside);
+  CountSampleAcceptedByImage(mfem::InverseElementTransformation::Unknown);
+  const std::int64_t outside = SamplesOutsideByDesignOnRank(),
+                     unconverged = SamplesUnconvergedOnRank();
+  REQUIRE((outside == 1 && unconverged == 1));
+  for (int i = 0; i < 5; i++)  // the pass's own samples
+  {
+    CountSampleAcceptedByImage(mfem::InverseElementTransformation::Outside);
+  }
+  CountSampleAcceptedByImage(mfem::InverseElementTransformation::Unknown);
+  RestoreSamplesAcceptedByImage(outside, unconverged);
+  CHECK((SamplesOutsideByDesignOnRank() == 1 && SamplesUnconvergedOnRank() == 1));
+  const auto sums = NoteSamplesAcceptedByImage(MPI_COMM_SELF, reset);
+  CHECK((sums.outside_by_design == 1.0 && sums.unconverged == 1.0));
+}
+
 }  // namespace palace

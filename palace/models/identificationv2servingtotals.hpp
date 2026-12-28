@@ -12,6 +12,7 @@
 #include <utility>
 #include <vector>
 #include "models/identificationv2servingcells.hpp"
+#include "models/identificationv2servingplacing.hpp"
 
 namespace palace::identv2
 {
@@ -107,6 +108,35 @@ std::string ServingLedgerLine(const ServingLedgerCheck &check, std::size_t f);
 // UNBOXED entries of Type T; 0 for a Type with none. std::logic_error: the sizes differ.
 std::array<double, kServedTypes> RawByType(std::span<const owners::TargetEntry> entries,
                                            std::span<const double> raw_entry);
+
+// THE KEY'S NUMBERS OF ONE FIELD (identificationv2servingplacing.hpp) from its key ledger,
+// whose labels >= 0 are the plan's placements (label i: placement i's one raw record: its
+// owner's WHOLE region). types: per Type over its unboxed entries, exactly as V2TotalsOf
+// forms them, thin_T(i) and N_T = the sum over every label but OUTSIDE (ranked: the Type
+// has an unboxed entry). entries: per target entry e its column, thin[i] = label i's energy
+// in e and near_edge = the sum over every label but OUTSIDE; a boxed entry's from its box's
+// copies (slot n + e, V2RowsOf's box_near). A label >= `placements`: std::logic_error.
+struct PlacingKeyNumbers
+{
+  PlacingTypes types;
+  std::vector<PlacingColumn> entries;
+};
+PlacingKeyNumbers PlacingKeyNumbersOf(const owners::CellLedger &ledger,
+                                      std::span<const owners::TargetEntry> entries,
+                                      std::size_t placements);
+// WHAT EACH RECORD OF `labels` ADDS TO THE CORRECTED VALUES OF PART f (the placing's
+// delta, identificationv2servingplacing.hpp): kServedTypes + entries.size() columns a
+// label: a Type's total (served - thin where V2TotalsOf counts it: a served record holding
+// a region of the Type), then each entry's row as V2RowsOf forms it (an unboxed entry's:
+// ShareRecord's terms, its Type's where it is the Type's one entry; a boxed entry's: its
+// served energy given to the box less its thin energy there). After V2TotalsOf and
+// V2RowsOf (the records' thin, the rows' box_served). A label that is not a record at f:
+// std::logic_error.
+struct V2Rows;
+std::vector<double> RecordGainsOf(std::size_t f, const owners::CellLedger &ledger,
+                                  std::span<const owners::TargetEntry> entries,
+                                  std::span<const ServedRecord> records, const V2Rows &rows,
+                                  std::span<const std::int32_t> labels);
 
 // THE PER-ENTRY ROWS OF FIELD PART f (W4d; ruling WR-R9 Q12 (A) sharpened), on the root,
 // one a target entry in entry order. A boxed entry (WR-R31, WR-R37, WR-R38): U_b = raw_b -

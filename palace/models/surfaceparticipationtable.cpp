@@ -541,6 +541,7 @@ AddParticipationTypeTotals(const std::vector<SurfaceParticipationRow> &rows)
       SurfaceParticipationRow sum = row;
       sum.interface = 0;
       sum.type_total = true;
+      sum.placing_information = row.placing_type_information;
       sum.p_raw = sum.p_corrected = sum.p_corrected_raw_total = 0.0;
       sum.q_raw = sum.q_corrected = 0.0;  // the sums of 1 / Q until the end
       sum.reason.clear();
@@ -808,6 +809,10 @@ std::string ParticipationInformation(const SurfaceParticipationRow &row)
   {
     parts.push_back(row.resolution_read ? row.resolution_information
                                         : kParticipationV2ResolutionNotEvaluated);
+  }
+  if (!row.placing_information.empty())
+  {
+    parts.push_back(row.placing_information);
   }
   if (row.sheet_served)
   {
