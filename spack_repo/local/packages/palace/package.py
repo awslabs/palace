@@ -378,14 +378,13 @@ class Palace(CMakePackage, CudaPackage, ROCmPackage):
     )
 
     # As in the superbuild, https://github.com/hypre-space/hypre/pull/1650 (builds with
-    # CUDA 13.5; also applied to the develop version, narrow to @3.2.0:3.2.1 once it is in
-    # hypre's master and Lookahead flags it), https://github.com/hypre-space/hypre/pull/1651
-    # (hybrid Gauss-Seidel relaxation without the halo exchange of a zero initial guess), the
-    # implementation of https://github.com/hypre-space/hypre/pull/1652, with fixes
-    # (multicomponent vectors in hybrid Gauss-Seidel and Gaussian elimination), and the
-    # copies in extern/patch/hypre of the patch for AMS with a fixed number of iterations (no
-    # residual norms with a zero tolerance, and the zero flag of the initial guess used and
-    # maintained) and of the patch for the AMS coarse-level agglomeration (a prototype for
+    # CUDA 13.5), https://github.com/hypre-space/hypre/pull/1651 (hybrid Gauss-Seidel
+    # relaxation without the halo exchange of a zero initial guess), the implementation of
+    # https://github.com/hypre-space/hypre/pull/1652, with fixes (multicomponent vectors in
+    # hybrid Gauss-Seidel and Gaussian elimination), and the copies in extern/patch/hypre of
+    # the patch for AMS with a fixed number of iterations (no residual norms with a zero
+    # tolerance, and the zero flag of the initial guess used and maintained) and of the patch
+    # for the AMS coarse-level agglomeration (a prototype for
     # https://github.com/hypre-space/hypre/issues/1654), which applies after it. Kept off
     # the `with` blocks so the Palace variants are not folded into the patch conditions.
     depends_on(
@@ -396,7 +395,7 @@ class Palace(CMakePackage, CudaPackage, ROCmPackage):
                 "https://github.com/hypre-space/hypre/commit/"
                 "ff50a2832ee666e356f785f0ae8ed3b36f66e30f.patch?full_index=1",
                 sha256="1c9e7d3897a131431b1586cb5139617f2891080975b39ca260158c43460cb494",
-                when="@3.2.0:",
+                when="@3.2.0:3.2.1",
             ),
             patch(
                 "https://github.com/hypre-space/hypre/commit/"
