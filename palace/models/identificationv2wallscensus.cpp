@@ -147,9 +147,12 @@ double WalkedKnotEdge(const std::array<double, 3> &x, const std::array<double, 3
   }
   for (const auto &p : pieces)
   {
+    if (p.size() < kWalkedKnotPieceValues)
+    {
+      continue;  // a short record reads as none
+    }
     const std::size_t k = p.size() - kWalkedKnotPieceValues;  // its report's place
-    if (std::sqrt(off) <= departure && p.size() >= kWalkedKnotPieceValues &&
-        p[k + 1] <= t && t <= p[k + 2])
+    if (std::sqrt(off) <= departure && p[k + 1] <= t && t <= p[k + 2])
     {
       return p[k];
     }
