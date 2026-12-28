@@ -397,3 +397,19 @@ class TestRecheckOfAFrontDecidedHere(unittest.TestCase):
         self.assertEqual((rec["equal"], rec["differ"], rec["missing"], rec["byte_equal"]),
                          (["thick-base-plane-L1.msh2"], ["thick-base.msh2"], [], False))
         self.assertIn(words, rec["front_decided"]["base"])
+
+    def test_a_seed_built_models_joins_are_made_again_at_its_seed_and_a_front_built_ones_by_the_front(self):
+        import json
+        for extra, want in (({}, (False, None)), ({"front_decided_by": {"tag": "base"}}, (True, None)),
+                            ({"front_decided_by": {"tag": "base"}, "seed_decided_by": {"seed": 3, "crashed": []}}, (True, 3))):
+            with self.subTest(extra=sorted(extra)), tempfile.TemporaryDirectory() as d:
+                os.makedirs(os.path.join(d, "mesh", "w0000"))
+                with open(os.path.join(d, "build.json"), "w") as f:
+                    json.dump(dict({"base": {"attempts": [{"tag": "base", "recipe": [0.01, 0.25, 0.25, 0.5],
+                                                          "mesh_status": "DONE"}]}, "levels": [], "meshes": {}}, **extra), f)
+                w = mock.Mock(gmsh={})
+                w.job.side_effect = lambda d_, tag, *a, **kw: (open(os.path.join(d_, "mesh-%s.json" % tag), "w").write(
+                    json.dumps({"thick": {"per_plane": True, "ok": True}})), "DONE")[1]
+                with mock.patch.object(mesh, "Worker", return_value=w), mock.patch.object(mesh, "join") as j:
+                    build.records.recheck(d)
+                self.assertEqual((j.call_args.kwargs["front"], j.call_args.kwargs["seed"]), want)
