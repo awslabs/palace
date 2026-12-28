@@ -3758,7 +3758,14 @@ not used on this route); what belongs to the mesh is still formed once a batch. 
 models are placed in rounds on each process (every route): a round holds at most 5 % of
 what its node's processes hold, over their number, at least 64 MiB, never more than 1 / 12
 of the node's headroom over them (a model larger than that is a round of its own); the
-served models' records are read once for all the run's batches. A run with
+rounds are formed on the root by where each model's cells are (its centre located): a
+round's walk and line integrals wait for their slowest process, so models whose cells one
+process holds go to different rounds where the budget allows; the
+served models' records are read once for all the run's batches. The section runs that
+serve owners without a stored model are dealt from the root: a process holds its own runs
+and the outline of those its mesh's vertices can meet (a run a process needs and was not
+dealt stops the run on every process, named). A Maxwell batch gives its freed memory back
+to the system at its end (the log says how much). A run with
 no converged mode serves nothing and says so.
 
 The stored models are electrostatic. A Maxwell field drives them through its potential on
