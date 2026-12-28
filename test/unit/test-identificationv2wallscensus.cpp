@@ -552,9 +552,10 @@ std::vector<WalkedKnot> KnotsInLeaves(mfem::ParMesh &mesh, int count, unsigned s
 }
 
 // Over every rank: the knots that their piece's safe part takes from the walk (within the
-// departure of their line), and of those the ones whose value is not the census's own
-// locate (LocateResolutionPatchKnots: the largest edge of every leaf holding the point).
-std::array<double, 2> TakenAndDiffering(mfem::ParMesh &mesh,
+// departure of their line); of those the ones whose value is not the census's own locate
+// (LocateResolutionPatchKnots: the largest edge of every leaf holding the point); and the
+// knots that a larger leaf holds (the locate's value above their own leaf's edge).
+std::array<double, 3> TakenAndDiffering(mfem::ParMesh &mesh,
                                         const std::vector<WalkedKnot> &knots)
 {
   const double unit = WalkedKnotUnit(mesh);
@@ -576,14 +577,15 @@ std::array<double, 2> TakenAndDiffering(mfem::ParMesh &mesh,
     points.push_back({q.x});
   }
   const auto located = LocateResolutionPatchKnots(mesh, 3, points);
-  std::array<double, 2> counts = {0.0, 0.0};
+  std::array<double, 3> counts = {0.0, 0.0, 0.0};
   for (std::size_t k = 0; k < knots.size(); k++)
   {
     const bool equal = located.at(k).located == 1 && located[k].h == edge[k];
     counts[0] += taken[k] ? 1.0 : 0.0;
     counts[1] += (taken[k] && !equal) ? 1.0 : 0.0;
+    counts[2] += (located[k].located == 1 && located[k].h > edge[k]) ? 1.0 : 0.0;
   }
-  Mpi::GlobalSum(2, counts.data(), mesh.GetComm());
+  Mpi::GlobalSum(3, counts.data(), mesh.GetComm());
   return counts;
 }
 
@@ -618,6 +620,66 @@ TEST_CASE("IdentificationV2 walls census: A PERIODIC MESH READS NO KNOT FROM THE
   const auto read = TakenAndDiffering(plain, KnotsInLeaves(plain, 40, 7));
   CHECK(read[0] > 0.0);
   CHECK(read[1] == 0.0);
+}
+
+TEST_CASE(
+    "IdentificationV2 walls census: A FAR LEAF'S REACH INSIDE ITS BOX (a small leaf's "
+    "knots that a far larger leaf's point test also holds are not taken; the band is in "
+    "the mesh's largest edge, not the knot's own leaf's)",
+    "[identificationv2][Serial][Parallel]")
+{
+  // c: a flat cap at the origin about +x (its edges from the origin at 85 degrees from x,
+  // its longest edge about 1.73), on the first rank; c': a leaf about 600 times larger at
+  // the origin, on the last rank, whose point test reaches about 1.9 units (e L_max) along
+  // +x into c, inside its own box. The other ranks hold neither.
+  const int rank = Mpi::Rank(MPI_COMM_WORLD), size = Mpi::Size(MPI_COMM_WORLD);
+  MPI_Comm pair = MPI_COMM_NULL;
+  MPI_Comm_split(MPI_COMM_WORLD, (rank == 0 || rank == size - 1) ? 0 : MPI_UNDEFINED, rank,
+                 &pair);
+  if (pair == MPI_COMM_NULL)
+  {
+    return;
+  }
+  const double F = 1000.0, a = 85.0 * M_PI / 180.0, tau = 2.0 * M_PI / 3.0;
+  mfem::Mesh serial(3, 7, 2);
+  serial.AddVertex(0.0, 0.0, 0.0);
+  for (int k = 0; k < 3; k++)
+  {
+    serial.AddVertex(std::cos(a), std::sin(a) * std::cos(k * tau),
+                     std::sin(a) * std::sin(k * tau));
+  }
+  serial.AddVertex(0.01 * F, 0.0, -0.2 * F);
+  serial.AddVertex(-F, -0.01 * F, 0.1 * F);
+  serial.AddVertex(-F, 0.01 * F, 0.1 * F);
+  serial.AddTet(0, 1, 2, 3);
+  serial.AddTet(0, 4, 5, 6);
+  serial.FinalizeTetMesh(1, 0, true);
+  std::vector<int> part = {0, Mpi::Size(pair) - 1};
+  mfem::ParMesh mesh(pair, serial, part.data());
+  const double U = WalkedKnotUnit(mesh);
+  REQUIRE(std::isfinite(U));
+  // Knots on the x axis at 1.7 to 12 units from the origin: on a line along the axis, and
+  // on a line 0.9 units deeper (the departure).
+  std::vector<WalkedKnot> knots;
+  const std::array<double, 3> g = {0.75 * std::cos(a), 0.0, 0.0};
+  for (const double r : {0.9 * 1.99e-6, 0.99 * 1.99e-6, 3.0 * U, 4.0 * U, 5.0 * U, 6.2 * U,
+                         7.0 * U, 9.0 * U, 12.0 * U})
+  {
+    if (Mpi::Rank(pair) == 0)
+    {
+      knots.push_back({{r, 0.0, 0.0}, g, {2.0 * r - g[0], 0.0, 0.0}, 0.5, 0});
+      knots.push_back({{r, 0.0, 0.0},
+                       {r + 0.9 * U, -5.0 * U, 0.0},
+                       {r + 0.9 * U, 5.0 * U, 0.0},
+                       0.5,
+                       0});
+    }
+  }
+  const auto counts = TakenAndDiffering(mesh, knots);
+  CHECK(counts[0] >= 4.0);  // the knots 9 and 12 units deep
+  CHECK(counts[1] == 0.0);
+  CHECK(counts[2] >= 4.0);  // the rule acts: c' holds the knots of its reach
+  MPI_Comm_free(&pair);
 }
 
 }  // namespace palace
