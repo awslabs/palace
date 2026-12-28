@@ -8,9 +8,11 @@
 #include <cstdio>
 #include <iterator>
 #include <limits>
+#include <map>
 #include <numbers>
 #include <set>
 #include <string>
+#include <utility>
 #include <variant>
 #include <vector>
 #include <unistd.h>
@@ -22,6 +24,7 @@
 #include <catch2/matchers/catch_matchers_string.hpp>
 #include "embedded_schema.hpp"
 #include "linalg/ksp.hpp"
+#include "test-helpers.hpp"
 #include "utils/conductivitymodel.hpp"
 #include "utils/configfile.hpp"
 #include "utils/constants.hpp"
@@ -154,6 +157,43 @@ std::vector<std::string> SchemaCoverageGaps(const std::string &pointer,
   return gaps;
 }
 
+// Add the "x-palace-index-pool" of the "Index" of the entries of each array of the given
+// object schema, "" without one, keyed by the path of the array below the object (such as
+// "LumpedPort" or "Postprocessing/SurfaceFlux").
+void CollectIndexPools(const json &root, const json &object, const std::string &prefix,
+                       std::map<std::string, std::string> &pools)
+{
+  auto Resolve = [&root](const json &node) -> const json &
+  {
+    const auto ref = node.value("$ref", "");
+    return ref.empty() ? node : root.at(json::json_pointer(ref.substr(1)));
+  };
+  for (const auto &[name, field] : Resolve(object).at("properties").items())
+  {
+    const json &resolved = Resolve(field);
+    if (resolved.contains("properties"))
+    {
+      CollectIndexPools(root, resolved, prefix + name + "/", pools);
+    }
+    else if (resolved.contains("items"))
+    {
+      // The variants of the entries ("oneOf") must have the same pool.
+      const json &items = Resolve(resolved.at("items"));
+      for (const auto &variant : items.value("oneOf", json::array({items})))
+      {
+        const json &entry = Resolve(variant);
+        if (entry.contains("properties") && entry.at("properties").contains("Index"))
+        {
+          const auto pool =
+              Resolve(entry.at("properties").at("Index")).value("x-palace-index-pool", "");
+          auto [it, inserted] = pools.try_emplace(prefix + name, pool);
+          CHECK(it->second == pool);
+        }
+      }
+    }
+  }
+}
+
 }  // namespace
 
 TEST_CASE("Config Domain Postprocessing", "[config][Serial]")
@@ -195,10 +235,12 @@ TEST_CASE("Config Plane Wave", "[config][Serial]")
   json domains = {{"Materials", {{{"Attributes", {1, 2, 3}}}}},
                   {"PlaneWave",
                    {{{"Index", 2},
+                     {"Excitation", 1},
                      {"Attributes", {3, 1}},
                      {"Direction", "+Z"},
                      {"Polarization", {1.0, 0.0, 0.5}}},
                     {{"Index", 1},
+                     {"Excitation", 3},
                      {"Attributes", {2}},
                      {"Direction", {0.0, -1.0, 0.0}},
                      {"Polarization", "-X"},
@@ -210,6 +252,7 @@ TEST_CASE("Config Plane Wave", "[config][Serial]")
     config::DomainData data(domains);
     REQUIRE(data.plane_wave.size() == 2);
     const auto &pw1 = data.plane_wave.at(1);
+    CHECK(pw1.excitation == 3);
     CHECK(pw1.attributes == std::vector<int>{2});
     CHECK(pw1.direction == std::array<double, 3>{0.0, -1.0, 0.0});
     CHECK(pw1.polarization == std::array<double, 3>{-1.0, 0.0, 0.0});
@@ -219,6 +262,7 @@ TEST_CASE("Config Plane Wave", "[config][Serial]")
     // Attributes are sorted; the amplitude and the origin have defaults. The polarization
     // is made orthogonal to the direction by the operator, not by the parser.
     const auto &pw2 = data.plane_wave.at(2);
+    CHECK(pw2.excitation == 1);
     CHECK(pw2.attributes == std::vector<int>{1, 3});
     CHECK(pw2.direction == std::array<double, 3>{0.0, 0.0, 1.0});
     CHECK(pw2.polarization == std::array<double, 3>{1.0, 0.0, 0.5});
@@ -228,7 +272,8 @@ TEST_CASE("Config Plane Wave", "[config][Serial]")
 
   SECTION("Required fields and unique indices")
   {
-    for (const auto *key : {"Attributes", "Direction", "Polarization", "Index"})
+    for (const auto *key :
+         {"Attributes", "Direction", "Polarization", "Index", "Excitation"})
     {
       json missing = domains;
       missing["PlaneWave"][0].erase(key);
@@ -238,6 +283,18 @@ TEST_CASE("Config Plane Wave", "[config][Serial]")
     repeated["PlaneWave"][1]["Index"] = 2;
     CHECK_THROWS_WITH(config::DomainData(repeated),
                       Catch::Matchers::ContainsSubstring("Repeated \"Index\""));
+  }
+
+  SECTION("Excitation is positive, with one plane wave each")
+  {
+    json bad = domains;
+    bad["PlaneWave"][1]["Excitation"] = 0;
+    CHECK_THROWS_WITH(config::DomainData(bad),
+                      Catch::Matchers::ContainsSubstring("\"Excitation\" of a plane wave"));
+    bad["PlaneWave"][1]["Excitation"] = 1;
+    CHECK_THROWS_WITH(config::DomainData(bad),
+                      Catch::Matchers::ContainsSubstring(
+                          "Plane waves 1 and 2 have the same \"Excitation\" 1"));
   }
 
   SECTION("Amplitude must be positive and finite")
@@ -886,6 +943,123 @@ TEST_CASE("Config Boundary Ports", "[config][Serial]")
     REQUIRE(boundary_data.waveport.at(3).complex_coarse_solve.has_value());
     CHECK_FALSE(boundary_data.waveport.at(3).complex_coarse_solve.value());
   }
+}
+
+TEST_CASE("Config Index pools of the schema", "[config][Serial]")
+{
+  // The "Index" values whose schemas carry the same "x-palace-index-pool" must be unique
+  // across those sections, and the others only within their own array. Tools read the
+  // pools from the schema: check that config::Validate agrees on every pair of sections.
+  const auto &schema_map = schema::GetSchemaMap();
+  auto it = schema_map.find("config-schema.json");
+  REQUIRE(it != schema_map.end());
+  const json root = json::parse(it->second);
+  std::map<std::string, std::string> pools, domain_pools;
+  CollectIndexPools(root, root.at(json::json_pointer("/properties/Boundaries")), "", pools);
+  CollectIndexPools(root, root.at(json::json_pointer("/properties/Domains")), "",
+                    domain_pools);
+
+  // config::Validate checks the pools of config["Boundaries"] only.
+  CHECK_FALSE(domain_pools.empty());
+  for (const auto &[section, pool] : domain_pools)
+  {
+    INFO("Domains section: " << section);
+    CHECK(pool.empty());
+  }
+
+  // A minimal entry, without its "Index", of each section of config["Boundaries"] with an
+  // "Index".
+  const std::map<std::string, json> entries = {
+      {"LumpedPort", {{"Attributes", {1}}, {"R", 50.0}, {"Direction", "+X"}}},
+      {"WavePort", {{"Attributes", {2}}}},
+      {"FloquetPort", {{"Attributes", {3}}}},
+      {"SurfaceCurrent", {{"Attributes", {4}}, {"Direction", "+X"}}},
+      {"FluxLoop",
+       {{"FilmAttributes", {5}},
+        {"HoleAttributes", {6}},
+        {"FluxAmounts", {1.0}},
+        {"Direction", "+Z"}}},
+      {"Terminal", {{"Attributes", {7}}}},
+      {"Postprocessing/SurfaceFlux", {{"Attributes", {8}}, {"Type", "Electric"}}},
+      {"Postprocessing/Dielectric",
+       {{"Attributes", {9}}, {"Thickness", 1.0}, {"Permittivity", 1.0}}},
+      {"Postprocessing/Impedance", {{"VoltageAttributes", {10}}}},
+      {"Postprocessing/Voltage", {{"VoltageAttributes", {11}}}}};
+  for (const auto &[section, pool] : pools)
+  {
+    INFO("Boundaries section with an \"Index\" without an entry in this test: " << section);
+    CHECK(entries.contains(section));
+  }
+  REQUIRE(entries.size() == pools.size());
+
+  // With "Index" 1 in both sections, config::Validate reports a duplicate if and only if
+  // they share a pool.
+  for (auto a = entries.begin(); a != entries.end(); ++a)
+  {
+    for (auto b = std::next(a); b != entries.end(); ++b)
+    {
+      json boundaries = json::object();
+      for (auto [section, entry] : {*a, *b})
+      {
+        entry["Index"] = 1;
+        boundaries[json::json_pointer("/" + section)].push_back(entry);
+      }
+      INFO("Sections: " << a->first << " and " << b->first);
+      CHECK(ValidateConfig(boundaries, "Boundaries").empty());
+      const auto err = config::Validate(config::BoundaryData(boundaries));
+      const auto &pool = pools.at(a->first);
+      const bool shared = !pool.empty() && pool == pools.at(b->first);
+      CHECK((err && err->find("Duplicate \"Index\"") != std::string::npos) == shared);
+    }
+  }
+}
+
+TEST_CASE("Config port excitations with plane waves", "[config][Serial]")
+{
+  // A single port with "Excitation" 1 is upgraded to its "Index" for the S-parameters, and
+  // otherwise single ports must give their "Index" as "Excitation". There are none with
+  // plane waves, which share the excitation indices of the ports: these are kept as given.
+  json config = {
+      {"Problem", {{"Type", "Driven"}, {"Output", "test_output"}}},
+      {"Model", {{"Mesh", "test.msh"}}},
+      {"Domains",
+       {{"Materials", {{{"Attributes", {1, 2}}}}},
+        {"PlaneWave",
+         {{{"Index", 2},
+           {"Excitation", 1},
+           {"Attributes", {1}},
+           {"Direction", "+Z"},
+           {"Polarization", "+X"}}}}}},
+      {"Boundaries",
+       {{"LumpedPort",
+         {{{"Index", 3},
+           {"Attributes", {3}},
+           {"R", 50.0},
+           {"Direction", "+X"},
+           {"Excitation", 1}}}}}},
+      {"Solver", {{"Driven", {{"MinFreq", 1.0}, {"MaxFreq", 2.0}, {"FreqStep", 0.5}}}}}};
+  // The excitation index of the port, and whether a warning tells that it is excited with
+  // the plane wave.
+  auto PortExcitation = [&config]()
+  {
+    int excitation = 0;
+    const auto out = test::CaptureStdout(
+        [&] { excitation = IoData(config, false).boundaries.lumpedport.at(3).excitation; });
+    return std::pair(excitation,
+                     out.find("Port 3 is excited with plane wave 2 (excitation 1)") !=
+                         std::string::npos);
+  };
+  CHECK(PortExcitation() == std::pair(1, true));
+  config["Boundaries"]["LumpedPort"][0]["Excitation"] = true;
+  CHECK(PortExcitation() == std::pair(1, true));
+  config["Boundaries"]["LumpedPort"][0]["Excitation"] = 2;
+  CHECK(PortExcitation() == std::pair(2, false));  // Alone in its excitation
+
+  config["Domains"].erase("PlaneWave");
+  CHECK_THROWS_WITH(PortExcitation(), Catch::Matchers::ContainsSubstring(
+                                          "\"Excitation\" must match \"Index\""));
+  config["Boundaries"]["LumpedPort"][0]["Excitation"] = 1;
+  CHECK(PortExcitation() == std::pair(3, false));
 }
 
 TEST_CASE("LumpedPort excitation weight", "[config][Serial]")
@@ -2480,6 +2654,7 @@ TEST_CASE("ConcretizeDefaults", "[config][Serial]")
     CHECK(iodata.solver.linear.initial_guess == 1);
     CHECK(iodata.solver.linear.pc_mat_shifted == 0);
     CHECK(iodata.solver.linear.mg_smooth_aux == 0);
+    CHECK(iodata.solver.linear.mg_cycle == MultigridCycle::SYMMETRIC);
     CHECK(iodata.solver.linear.ams_singular_op == 0);
     CHECK(iodata.solver.linear.amg_agg_coarsen == 1);
     CHECK(iodata.solver.linear.ams_max_it == 1);
@@ -2495,6 +2670,7 @@ TEST_CASE("ConcretizeDefaults", "[config][Serial]")
     CHECK(j_linear["InitialGuess"].get<int>() == 1);
     CHECK(j_linear["PCMatShifted"].get<int>() == 0);
     CHECK(j_linear["MGAuxiliarySmoother"].get<int>() == 0);
+    CHECK(j_linear["MGCycleType"].get<std::string>() == "Symmetric");
     CHECK(j_linear["AMSSingularOperator"].get<int>() == 0);
     CHECK(j_linear["AMGAggressiveCoarsening"].get<int>() == 1);
     CHECK(j_linear["AMSMaxIts"].get<int>() == 1);
@@ -2896,6 +3072,96 @@ TEST_CASE("ConcretizeDefaults", "[config][Serial]")
             .complex_coarse_solve);
   }
 
+  SECTION("Multigrid V-cycles resolve from the problem and the Krylov solver")
+  {
+    // The first two solves choose the V-cycles by default for eigenmode problems with GMRES
+    // and FGMRES, also with an explicit smoothing order. One-sided V-cycles, or the choice,
+    // are an error with CG. The smoothing order is that of symmetric V-cycles.
+    auto Resolve = [](const char *problem, json linear, int order = 2)
+    {
+      json solver = {{"Order", order}, {"Linear", std::move(linear)}};
+      json boundaries = json::object();
+      if (std::string(problem) == "Eigenmode")
+      {
+        solver["Eigenmode"] = {{"Target", 1.0}};
+      }
+      else if (std::string(problem) == "BoundaryMode")
+      {
+        solver["BoundaryMode"] = {{"Freq", 10.0}};
+      }
+      else if (std::string(problem) == "Driven")
+      {
+        solver["Driven"] = {
+            {"Samples", {{{"MinFreq", 1.0}, {"MaxFreq", 2.0}, {"FreqStep", 0.5}}}}};
+        boundaries["LumpedPort"] = {{{"Index", 1},
+                                     {"Attributes", {2}},
+                                     {"R", 50.0},
+                                     {"Direction", "+X"},
+                                     {"Excitation", true}}};
+      }
+      else if (std::string(problem) == "Transient")
+      {
+        solver["Transient"] = {
+            {"Excitation", "Sinusoidal"}, {"MaxTime", 1.0}, {"TimeStep", 0.01}};
+      }
+      json config = {{"Problem", {{"Type", problem}, {"Output", "test_output"}}},
+                     {"Model", {{"Mesh", "test.msh"}}},
+                     {"Domains", {{"Materials", {{{"Attributes", {1}}}}}}},
+                     {"Boundaries", std::move(boundaries)},
+                     {"Solver", std::move(solver)}};
+      IoData iodata(config, false);
+      config = IoData::ConcretizeDefaults(iodata, config);
+      CHECK(config["Solver"]["Linear"]["MGCycleType"].get<std::string>() ==
+            ToString(iodata.solver.linear.mg_cycle));
+      CHECK(config["Solver"]["Linear"]["MGSmoothOrder"].get<int>() ==
+            iodata.solver.linear.mg_smooth_order);
+
+      // The resolved configuration, with both settings, resolves to the same V-cycles.
+      IoData resolved(config, false);
+      CHECK(resolved.solver.linear.mg_cycle == iodata.solver.linear.mg_cycle);
+      CHECK(resolved.solver.linear.mg_smooth_order == iodata.solver.linear.mg_smooth_order);
+      return iodata.solver.linear;
+    };
+    const auto eigenmode = Resolve("Eigenmode", json::object());
+    CHECK(eigenmode.krylov_solver == KrylovSolver::GMRES);
+    CHECK(eigenmode.mg_cycle == MultigridCycle::AUTO);
+    CHECK(eigenmode.mg_smooth_order == 4);
+    CHECK(Resolve("Eigenmode", json::object(), 3).mg_smooth_order == 6);
+    CHECK(Resolve("Eigenmode", {{"KSPType", "FGMRES"}}).mg_cycle == MultigridCycle::AUTO);
+    const auto driven = Resolve("Driven", json::object());
+    CHECK(driven.krylov_solver == KrylovSolver::GMRES);
+    CHECK(driven.mg_cycle == MultigridCycle::SYMMETRIC);
+    const auto driven_one_sided = Resolve("Driven", {{"MGCycleType", "OneSided"}});
+    CHECK(driven_one_sided.mg_cycle == MultigridCycle::ONE_SIDED);
+    CHECK(driven_one_sided.mg_smooth_order == 4);
+    const auto boundary_mode = Resolve("BoundaryMode", {{"MGMaxLevels", 2}});
+    CHECK(boundary_mode.krylov_solver == KrylovSolver::GMRES);
+    CHECK(boundary_mode.mg_cycle == MultigridCycle::SYMMETRIC);
+    CHECK(Resolve("BoundaryMode", {{"MGMaxLevels", 2}, {"MGCycleType", "Auto"}}).mg_cycle ==
+          MultigridCycle::AUTO);
+    for (const char *problem : {"Electrostatic", "Magnetostatic", "Transient"})
+    {
+      INFO("problem " << problem);
+      const auto linear = Resolve(problem, json::object());
+      CHECK(linear.krylov_solver == KrylovSolver::CG);
+      CHECK(linear.mg_cycle == MultigridCycle::SYMMETRIC);
+      CHECK(linear.mg_smooth_order == 4);
+    }
+    CHECK(Resolve("Eigenmode", {{"KSPType", "CG"}}).mg_cycle == MultigridCycle::SYMMETRIC);
+    CHECK(Resolve("Eigenmode", {{"MGCycleType", "Symmetric"}}).mg_cycle ==
+          MultigridCycle::SYMMETRIC);
+    CHECK(Resolve("Eigenmode", {{"MGCycleType", "OneSided"}}).mg_cycle ==
+          MultigridCycle::ONE_SIDED);
+    const auto explicit_order = Resolve("Eigenmode", {{"MGSmoothOrder", 6}});
+    CHECK(explicit_order.mg_cycle == MultigridCycle::AUTO);
+    CHECK(explicit_order.mg_smooth_order == 6);
+    CHECK(Resolve("Eigenmode", {{"MGSmoothOrder", 6}, {"MGCycleType", "Auto"}}).mg_cycle ==
+          MultigridCycle::AUTO);
+    CHECK_THROWS(Resolve("Eigenmode", {{"KSPType", "CG"}, {"MGCycleType", "OneSided"}}));
+    CHECK_THROWS(Resolve("Eigenmode", {{"KSPType", "CG"}, {"MGCycleType", "Auto"}}));
+    CHECK_THROWS(Resolve("Electrostatic", {{"MGCycleType", "OneSided"}}));
+  }
+
   SECTION("Round-trip: resolved config validates and re-parses identically")
   {
     // Start from a sparse Electrostatic config with one non-default (Order=3) and one
@@ -2929,6 +3195,7 @@ TEST_CASE("ConcretizeDefaults", "[config][Serial]")
     CHECK(l2.pc_mat_shifted == l1.pc_mat_shifted);
     CHECK(l2.mg_smooth_aux == l1.mg_smooth_aux);
     CHECK(l2.mg_smooth_order == l1.mg_smooth_order);
+    CHECK(l2.mg_cycle == l1.mg_cycle);
     CHECK(l2.mg_cycle_it == l1.mg_cycle_it);
     CHECK(l2.ams_singular_op == l1.ams_singular_op);
     CHECK(l2.ams_max_it == l1.ams_max_it);

@@ -496,7 +496,8 @@ TEST_CASE_METHOD(test::SharedTempDir, "Boundary mode Sn is SI time-averaged powe
   std::ifstream input(path);
   REQUIRE(input.good());
   mfem::GridFunction Sn(&meshes.back()->Get(), input);
-  REQUIRE(Sn.Size() > 0);
+  // Ranks which own no elements have an empty Sn.
+  REQUIRE((Sn.Size() > 0) == (meshes.back()->Get().GetNE() > 0));
   for (int i = 0; i < Sn.Size(); i++)
   {
     CHECK_THAT(Sn(i), WithinRel(1.0 / (2.0 * mu * electromagnetics::Z0_), 1.0e-5));

@@ -4295,7 +4295,8 @@ TEST_CASE("rcs_empty", "[Serial][Parallel][GPU][Regression]")
 // in separate directories): the plane wave excitation of the reduced-order model is exact
 // at each frequency, so the outputs agree to AdaptiveTol = 1e-5 (the radar cross section,
 // as the square of the far field, to twice that). The error indicators of the two sweeps
-// differ.
+// differ. The plane wave has "Index" 3 in the uniform sweep and 2 in the adaptive sweep,
+// both for "Excitation" 1: the outputs are keyed by the excitation.
 TEST_CASE("rcs_sweep", "[Serial][Parallel][GPU][Regression]")
 {
   palace::test::RegressionOptions opts;
@@ -5846,6 +5847,28 @@ TEST_CASE("cpw2d_thick_conductivity", "[Serial][Parallel][GPU][Regression]")
   opts.paraview_fields = false;
   palace::test::RunRegressionCase("cpw2d", "cpw2d_thick_conductivity.json",
                                   "thick_conductivity", opts);
+}
+
+// cpw2d_thick_conductivity on a μ_r = 2 substrate: the current loop crosses it, so Z_VI
+// matches Z_PV only if the current integrates H_t = μ⁻¹ B_t, not B_t (issue 893).
+TEST_CASE("cpw2d_thick_permeability", "[Serial][Parallel][GPU][Regression]")
+{
+  palace::test::RegressionOptions opts;
+  opts.rtol = 1.0e-3;
+  opts.atol = 1.0e-10;
+  // The current around the center conductor nearly vanishes for the other mode (mode 1), so
+  // its Z_VI is not reproducible: the Z_VI of mode 2 enters the impedance check instead.
+  opts.excluded_columns = {"Maximum",           "Minimum",       "Mean",
+                           "Error (Bkwd.)",     "Error (Abs.)",  "Re{Z_VI[1]} (Ohm)",
+                           "Im{Z_VI[1]} (Ohm)", "L_VI[1] (H/m)", "C_VI[1] (F/m)"};
+  opts.skip_rowcount = true;
+  opts.linear_solver_policy = force_default_solver;
+  // The energies are below atol, so compare them with the relative tolerance only.
+  opts.custom_checks["domain-E.csv"] = CompareComplexMagnitudes(opts.rtol, 0.0);
+  opts.custom_checks["mode-Z.csv"] = TestBoundaryModeLossyImpedance(2, opts);
+  opts.paraview_fields = false;
+  palace::test::RunRegressionCase("cpw2d", "cpw2d_thick_permeability.json",
+                                  "thick_permeability", opts);
 }
 
 // 2D mode analysis from a 3D mesh: back to reltol=1e-4, atol still 1e-10.

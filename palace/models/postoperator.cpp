@@ -232,7 +232,7 @@ PostOperator<solver_t>::PostOperator(const config::ProblemData &problem,
         {
           phi += 2.0 * std::numbers::pi;
         }
-        farfield_back.emplace(idx, std::make_pair(theta, phi));
+        farfield_back.emplace(src.excitation, std::make_pair(theta, phi));
       }
     }
   }
@@ -2255,13 +2255,10 @@ void PostOperator<solver_t>::MeasureFloquetPorts() const
       return;
     }
     // Floquet port S-parameters are normalized to the incident Floquet mode of a port, so
-    // they are not computed for the excitations with a plane wave.
-    for (const auto &[idx, src] : fem_op->GetPlaneWaveOp())
+    // they are only computed with S-parameters (see MeasureSParameters).
+    if (!fem_op->GetPortExcitations().HasSParameters())
     {
-      if (idx == measurement_cache.ex_idx)
-      {
-        return;
-      }
+      return;
     }
     // Determine if the excitation uses circular polarization (for output basis).
     bool circular_output = false;
@@ -2478,7 +2475,9 @@ void PostOperator<solver_t>::MeasureFarField() const
     {
       if (idx == measurement_cache.ex_idx)
       {
-        measurement_cache.farfield.E0 = fem_op->GetPlaneWaveOp().GetSource(idx).amplitude;
+        const auto &plane_wave_op = fem_op->GetPlaneWaveOp();
+        measurement_cache.farfield.E0 =
+            plane_wave_op.GetSource(*plane_wave_op.GetExcitationPlaneWave(idx)).amplitude;
         measurement_cache.farfield.thetaphi_back = thetaphi;
         measurement_cache.farfield.E_back = rE[i];
       }
@@ -3451,6 +3450,23 @@ std::optional<double> PostOperator<solver_t>::MeasureAndPrintAll(
   };
   std::set<int> filled_voltage_postpro;
 
+  // The current I = ∮ H · t dl needs Ht = μ⁻¹ Bt. The tangential values of the elements
+  // sharing an edge differ, so take their mean, which does not depend on the partitioning.
+  std::unique_ptr<GridFunction> Ht_inplane;
+  if (HasCurrent())
+  {
+    const auto &mat_op = fem_op->GetMaterialOp();
+    Ht_inplane = std::make_unique<GridFunction>(fem_op->GetNDSpace(), true);
+    ModeInPlaneHCoefficient ht_real_coeff(mat_op, E->Real(), E->Imag(), En->Real(),
+                                          En->Imag(), kn.real(), kn.imag(), omega, true);
+    ModeInPlaneHCoefficient ht_imag_coeff(mat_op, E->Real(), E->Imag(), En->Real(),
+                                          En->Imag(), kn.real(), kn.imag(), omega, false);
+    Ht_inplane->Real().ProjectDiscCoefficient(ht_real_coeff,
+                                              mfem::GridFunction::ARITHMETIC);
+    Ht_inplane->Imag().ProjectDiscCoefficient(ht_imag_coeff,
+                                              mfem::GridFunction::ARITHMETIC);
+  }
+
   // Compute impedance for each configured entry. P is the Poynting power of the
   // power-normalized mode (|P| ≈ 1), computed by the caller on the mode eigensolver.
   for (const auto &[idx, cfg] : impedance_postpro)
@@ -3480,7 +3496,7 @@ std::optional<double> PostOperator<solver_t>::MeasureAndPrintAll(
     if (cfg.has_current)
     {
       auto I = ComputeCurrent(cfg.current_path, cfg.has_current_path, cfg.current_marker,
-                              cfg.current_integrator.get(), *Bt_inplane);
+                              cfg.current_integrator.get(), *Ht_inplane);
       if (std::abs(I) > 1e-30)
       {
         result.Z_VI = V / I;
