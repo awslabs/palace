@@ -2808,10 +2808,12 @@ TEST_CASE_METHOD(palace::test::SharedTempDir,
 // attributes 2 and 4 of mfem::Mesh::MakeCartesian3D) and PMC sides, and its quasi-TEM mode
 // is a TEM mode of n_eff = 1. A "BoundaryMode" simulation of its mode at 10 GHz with the
 // given linear solver, AMR iterations and output folder returns the standard output and
-// the message of the exception it throws, if any.
-std::pair<std::string, std::string> RunParallelPlateMode(const fs::path &output, double L0,
-                                                         const nlohmann::json &linear,
-                                                         int max_it = 0)
+// the message of the exception it throws, if any. Other boundary conditions and settings of
+// the mode analysis can be given.
+std::pair<std::string, std::string> RunParallelPlateMode(
+    const fs::path &output, double L0, const nlohmann::json &linear, int max_it = 0,
+    const nlohmann::json &boundaries = {{"PEC", {{"Attributes", {2, 4}}}}},
+    const nlohmann::json &boundary_mode = {{"Attributes", {1}}, {"Freq", 10.0}})
 {
   MPI_Comm comm = Mpi::World();
   const auto mesh_path = output.parent_path() / "parallel-plate.mesh";
@@ -2829,11 +2831,8 @@ std::pair<std::string, std::string> RunParallelPlateMode(const fs::path &output,
       {"Model",
        {{"Mesh", mesh_path.string()}, {"L0", L0}, {"Refinement", {{"MaxIts", max_it}}}}},
       {"Domains", {{"Materials", nlohmann::json::array({vacuum})}}},
-      {"Boundaries", {{"PEC", {{"Attributes", {2, 4}}}}}},
-      {"Solver",
-       {{"Order", 1},
-        {"BoundaryMode", {{"Attributes", {1}}, {"Freq", 10.0}}},
-        {"Linear", linear}}}};
+      {"Boundaries", boundaries},
+      {"Solver", {{"Order", 1}, {"BoundaryMode", boundary_mode}, {"Linear", linear}}}};
   IoData iodata(setup, /*print=*/false);
   MakeOutputFolder(iodata, comm);
   BlockTimer::Reset();
@@ -2900,6 +2899,42 @@ TEST_CASE_METHOD(palace::test::SharedTempDir,
     REQUIRE(mode_kn.table[3].header_text == "Re{n_eff}");
     REQUIRE(mode_kn.table[3].data.size() == 1);
     CHECK_THAT(mode_kn.table[3].data[0], WithinAbs(1.0, (L0 < 1.0e-6) ? 1.0e-3 : 1.0e-9));
+  }
+}
+
+// The guide with PEC sides and an impedance boundary with Ls and Cs instead of the plate y
+// = 0.4, above the cutoff of its TE10-like mode, whose currents on the boundary are along
+// the guide and transverse to it. The electric and magnetic energies of the lossless mode
+// are equal with those of the boundary, which have the ratio ω² Ls Cs.
+TEST_CASE_METHOD(palace::test::SharedTempDir,
+                 "BoundaryMode stored energy of an impedance boundary",
+                 "[boundarymodeoperator][Serial][Parallel]")
+{
+  constexpr double Ls = 1.0e-9, Cs = 1.0e-14, freq = 25.0;
+  const auto output = temp_dir / "output";
+  const auto [out, error] = RunParallelPlateMode(
+      output, 1.0e-2, {{"Tol", 1.0e-12}}, 0,
+      {{"PEC", {{"Attributes", {2, 3, 5}}}},
+       {"Impedance",
+        nlohmann::json::array({{{"Attributes", {4}}, {"Ls", Ls}, {"Cs", Cs}}})}},
+      {{"Attributes", {1}}, {"Freq", freq}, {"Tol", 1.0e-10}});
+  CHECK(error.empty());
+  if (Mpi::Root(Mpi::World()))
+  {
+    TableWithCSVFile domain_E((output / "domain-E.csv").string(),
+                              /*load_existing_file=*/true);
+    auto Energy = [&](std::size_t j, const std::string &name)
+    {
+      REQUIRE(domain_E.table[j].header_text == name + " (J)");
+      REQUIRE(domain_E.table[j].data.size() == 1);
+      return domain_E.table[j].data[0];
+    };
+    const double E_elec = Energy(1, "E_elec"), E_mag = Energy(2, "E_mag"),
+                 E_cap = Energy(3, "E_cap"), E_ind = Energy(4, "E_ind");
+    const double omega = 2.0e9 * std::numbers::pi * freq;
+    CHECK(E_ind > 0.01 * E_mag);
+    CHECK_THAT(E_cap / E_ind, WithinRel(omega * omega * Ls * Cs, 1.0e-9));
+    CHECK_THAT(E_elec + E_cap, WithinRel(E_mag + E_ind, 1.0e-8));
   }
 }
 

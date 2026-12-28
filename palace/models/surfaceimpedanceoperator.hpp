@@ -66,12 +66,13 @@ public:
   void AddDampingBdrCoefficients(double coeff, MaterialPropertyCoefficient &fb) const;
   void AddMassBdrCoefficients(double coeff, MaterialPropertyCoefficient &fb) const;
 
-  // Boundary mass matrices of Cs and 1/Ls on the H(curl) space, for the energy stored in
-  // the boundaries. Null, on every process, without boundaries with a nonzero Cs or Ls.
+  // Boundary mass matrices of Cs and 1/Ls on the H(curl) space, or on the H1 space of the
+  // out-of-plane E of mode analysis, for the energy stored in the boundaries. Null, on
+  // every process, without boundaries with a nonzero Cs or Ls.
   std::unique_ptr<Operator>
-  GetCapacitanceMassMatrix(const FiniteElementSpace &nd_fespace) const;
+  GetCapacitanceMassMatrix(const FiniteElementSpace &fespace) const;
   std::unique_ptr<Operator>
-  GetInverseInductanceMassMatrix(const FiniteElementSpace &nd_fespace) const;
+  GetInverseInductanceMassMatrix(const FiniteElementSpace &fespace) const;
 };
 
 }  // namespace palace

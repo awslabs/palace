@@ -21,14 +21,21 @@ namespace palace
 namespace
 {
 
-std::unique_ptr<Operator> AssembleBdrMassMatrix(const FiniteElementSpace &nd_fespace,
+std::unique_ptr<Operator> AssembleBdrMassMatrix(const FiniteElementSpace &fespace,
                                                 const MaterialPropertyCoefficient &fb)
 {
-  BilinearForm m(nd_fespace);
+  BilinearForm m(fespace);
   m.SkipZeroCoefficientElements();
   if (!fb.empty())  // Can be empty on some processes only
   {
-    m.AddBoundaryIntegrator<VectorFEMassIntegrator>(fb);
+    if (fespace.GetFEColl().GetMapType(fespace.Dimension()) == mfem::FiniteElement::H_CURL)
+    {
+      m.AddBoundaryIntegrator<VectorFEMassIntegrator>(fb);
+    }
+    else
+    {
+      m.AddBoundaryIntegrator<MassIntegrator>(fb);
+    }
   }
   return m.PartialAssemble();
 }
@@ -230,8 +237,8 @@ void SurfaceImpedanceOperator::AddMassBdrCoefficients(double coeff,
   }
 }
 
-std::unique_ptr<Operator> SurfaceImpedanceOperator::GetCapacitanceMassMatrix(
-    const FiniteElementSpace &nd_fespace) const
+std::unique_ptr<Operator>
+SurfaceImpedanceOperator::GetCapacitanceMassMatrix(const FiniteElementSpace &fespace) const
 {
   if (std::ranges::none_of(boundaries, [](const auto &bdr) { return bdr.Cs != 0.0; }))
   {
@@ -239,11 +246,11 @@ std::unique_ptr<Operator> SurfaceImpedanceOperator::GetCapacitanceMassMatrix(
   }
   MaterialPropertyCoefficient fb(mat_op.MaxCeedBdrAttribute());
   AddMassBdrCoefficients(1.0, fb);
-  return AssembleBdrMassMatrix(nd_fespace, fb);
+  return AssembleBdrMassMatrix(fespace, fb);
 }
 
 std::unique_ptr<Operator> SurfaceImpedanceOperator::GetInverseInductanceMassMatrix(
-    const FiniteElementSpace &nd_fespace) const
+    const FiniteElementSpace &fespace) const
 {
   if (std::ranges::none_of(boundaries, [](const auto &bdr) { return bdr.Ls != 0.0; }))
   {
@@ -251,7 +258,7 @@ std::unique_ptr<Operator> SurfaceImpedanceOperator::GetInverseInductanceMassMatr
   }
   MaterialPropertyCoefficient fb(mat_op.MaxCeedBdrAttribute());
   AddStiffnessBdrCoefficients(1.0, fb);
-  return AssembleBdrMassMatrix(nd_fespace, fb);
+  return AssembleBdrMassMatrix(fespace, fb);
 }
 
 }  // namespace palace

@@ -351,8 +351,8 @@ protected:
   SurfacePostOperator surf_post_op;  // Dielectric Interface Energy, Flux, and FarField
 
   // Boundary mass matrices of the Cs and 1/Ls of impedance boundaries, for their stored
-  // energy (null without any).
-  std::unique_ptr<Operator> M_sheet_cap, M_sheet_ind;
+  // energy (null without any), and those of the out-of-plane E (H1) for mode analysis.
+  std::unique_ptr<Operator> M_sheet_cap, M_sheet_ind, M_sheet_cap_n, M_sheet_ind_n;
 
   // Backscattering directions (theta, phi) of the incident plane waves by excitation index,
   // in which the far field is also evaluated for the monostatic radar cross section.

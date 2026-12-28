@@ -267,11 +267,17 @@ PostOperator<solver_t>::PostOperator(const config::ProblemData &problem,
     output_n_post = solver.boundary_mode.n_post;
   }
 
-  if constexpr (solver_t == ProblemType::EIGENMODE || solver_t == ProblemType::DRIVEN)
+  if constexpr (solver_t == ProblemType::EIGENMODE || solver_t == ProblemType::DRIVEN ||
+                solver_t == ProblemType::BOUNDARYMODE)
   {
     const auto &surf_z_op = fem_op->GetSurfaceTerms().GetSurfaceImpedanceOp();
     M_sheet_cap = surf_z_op.GetCapacitanceMassMatrix(fem_op->GetNDSpace());
     M_sheet_ind = surf_z_op.GetInverseInductanceMassMatrix(fem_op->GetNDSpace());
+    if constexpr (solver_t == ProblemType::BOUNDARYMODE)
+    {
+      M_sheet_cap_n = surf_z_op.GetCapacitanceMassMatrix(fem_op->GetH1Space());
+      M_sheet_ind_n = surf_z_op.GetInverseInductanceMassMatrix(fem_op->GetH1Space());
+    }
   }
 
   // Mode analysis impedance postprocessing setup.
@@ -2155,17 +2161,22 @@ void PostOperator<solver_t>::MeasureImpedanceSheets() const
   // Depends on MeasureLumpedPorts: the Cs and Ls of impedance boundaries add to the lumped
   // capacitor and inductor energies, as those of a lumped port:
   //            E_cap += 1/4 ∫ Cs |E_t|² dS,  E_ind += 1/4 ∫ |E_t|² / (ω² Ls) dS.
+  // Mode analysis adds the out-of-plane E.
   const double omega = measurement_cache.freq.real();
+  auto Energy = [this](const Operator &M, const Operator *M_n)
+  {
+    return DomainPostOperator::GetFieldEnergy(M, *E, dom_post_op.D) +
+           (M_n ? DomainPostOperator::GetFieldEnergy(*M_n, *En, dom_post_op.D_n) : 0.0);
+  };
   if (M_sheet_cap)
   {
     measurement_cache.lumped_port_capacitor_energy +=
-        DomainPostOperator::GetFieldEnergy(*M_sheet_cap, *E, dom_post_op.D);
+        Energy(*M_sheet_cap, M_sheet_cap_n.get());
   }
   if (M_sheet_ind && omega != 0.0)
   {
     measurement_cache.lumped_port_inductor_energy +=
-        DomainPostOperator::GetFieldEnergy(*M_sheet_ind, *E, dom_post_op.D) /
-        (omega * omega);
+        Energy(*M_sheet_ind, M_sheet_ind_n.get()) / (omega * omega);
   }
 }
 
