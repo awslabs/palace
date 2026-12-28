@@ -95,16 +95,19 @@ private:
   PlacesPieceCensus pieces;
 };
 
-// THE KNOTS READ FROM THEIR WALKED LEAVES. On a straight tetrahedral mesh the census's
-// locator holds a point in a leaf when each of its barycentric coordinates is >= -e (e =
-// ElementPointLocator::kLinearSimplexReferenceTolerance): the leaf scaled by 1 + 4 e
-// about its centroid, at most 3 e L beyond it (L its longest edge); at most 4 e L_max with
-// the coordinates' rounding (at most e / 3: a point on a face is held by both sides). No
-// other leaf meets a leaf's interior, so a knot farther than 4 e L_max inside a leaf is
-// held by that leaf alone: its census value is that leaf's longest edge. The band, in e
-// L_max: 4 for that reach, 1 for the knot's departure from its item's line (checked on
-// each knot), 1 for the band's own rounding.
-inline constexpr double kWalkedKnotBandUnits = 6.0;
+// THE KNOTS READ FROM THEIR WALKED LEAVES. On a straight tetrahedral mesh whose leaves tile
+// by their GetVertex corners the census's locator holds a point in a leaf when each of its
+// four barycentric tests is >= -e (e =
+// ElementPointLocator::kLinearSimplexReferenceTolerance). Under the locator's own premise,
+// each test's rounding below e (a point on a face that two leaves share passes both), every
+// exact coordinate of a held point is > -2 e: the leaf scaled by 1 + 8 e about its
+// centroid, at most 6 e L beyond it (L its longest edge). No other leaf meets a leaf's
+// interior, so a knot farther than 6 e L_max inside a leaf is held by that leaf alone: its
+// census value is that leaf's longest edge. The band, in e L_max: 6 for that reach, 1 for
+// the knot's departure from its item's line (checked on each knot), 1 for the band's own
+// rounding. The premise holds up to a leaf aspect of about 3e6 (more on a leaf smaller than
+// L_max); beyond it the locator's own answer is its rounding.
+inline constexpr double kWalkedKnotBandUnits = 8.0;
 inline constexpr double kWalkedKnotDepartureUnits = 1.0;
 // The values a walked piece's record carries after its own (WalkedKnotPiece's).
 inline constexpr std::size_t kWalkedKnotPieceValues = 3;
