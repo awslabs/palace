@@ -614,7 +614,11 @@ TEST_CASE("CutCellRule work a list cut to the reach of a process's rules builds 
     const auto a = cutcell::BuildPartitionCellRules(fespace, whole, R, tol, slots);
     const auto b = cutcell::BuildPartitionCellRules(fespace, cut, R, tol, slots, false,
                                                     cutcell::SegmentsScale(whole));
-    REQUIRE(a.elements.size() == b.elements.size());
+    // Each process's verdict over every process before the collective below: a fault on
+    // one fails every process here instead of leaving the others waiting.
+    bool same_count = a.elements.size() == b.elements.size();
+    Mpi::GlobalAnd(1, &same_count, Mpi::World());
+    REQUIRE(same_count);
     double built = static_cast<double>(a.elements.size());
     Mpi::GlobalSum(1, &built, Mpi::World());
     CHECK(built > 0.0);  // some process's elements own a slot (a process may own none)
