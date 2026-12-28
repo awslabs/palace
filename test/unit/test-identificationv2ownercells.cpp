@@ -608,8 +608,10 @@ TEST_CASE("IdentificationV2 the candidate grid restricted to a process's cell bl
           "whole grid's candidates inside, a stop outside",
           "[identificationv2][Serial]")
 {
-  // Segments of a zigzag, a long diagonal (more than 64 cells: the distance rule) and a
-  // short vertical one; cell R = 1.9, queries of radius R + delta.
+  // Segments of a zigzag, a long diagonal (more than 64 cells: the distance rule), a short
+  // vertical one, one in the highest held cell row alone, and one whose whole range is
+  // above 64 cells but whose part in the held blocks' box is not (the rule is the whole
+  // range's); cell R = 1.9, queries of radius R + delta.
   const double R = 1.9, delta = 0.05, r = R + delta;
   std::vector<OwnerSegment> segs;
   for (int i = 0; i < 24; i++)
@@ -621,6 +623,10 @@ TEST_CASE("IdentificationV2 the candidate grid restricted to a process's cell bl
   }
   segs.push_back({{-5.0, -7.0, -1.0}, {41.0, 29.0, 1.5}});
   segs.push_back({{9.5, 1.0, -4.0}, {9.5, 1.0, 4.0}});
+  segs.push_back({{10.0, 7.0, 0.0}, {14.0, 7.0, 0.0}});
+  segs.push_back({{2.5, -100.0, -3.0}, {2.5, 100.0, 3.0}});
+  const auto top = static_cast<std::int32_t>(segs.size() - 2),
+             tall = static_cast<std::int32_t>(segs.size() - 1);
   const SegmentGrid whole(segs, R);
   const std::int64_t side = CellBlocks::SideFor(r, R);
   CHECK(side == 4);  // floor(2 (R + delta) / R) + 2
@@ -648,6 +654,31 @@ TEST_CASE("IdentificationV2 the candidate grid restricted to a process's cell bl
   }
   const Point3 off{std::nextafter(lo1[0], -1.0), std::nextafter(lo1[1], -1.0), 0.0};
   CHECK(mine.Near(off, r) == whole.Near(off, r));
+  // Every query of the held blocks' whole box stops or reads the whole grid's list: the
+  // highest held cell row (the segment `top` there alone) and a cell where the distance
+  // rule leaves `tall` out among them.
+  const Point3 at_top{12.5, 5.0, 0.0}, above{2.5, 1.0, 4.5};
+  const auto top_list = whole.Near(at_top, r), above_list = whole.Near(above, r);
+  CHECK(std::find(top_list.begin(), top_list.end(), top) != top_list.end());
+  CHECK(std::find(above_list.begin(), above_list.end(), tall) == above_list.end());
+  CHECK(mine.Near(at_top, r) == top_list);
+  CHECK(mine.Near(above, r) == above_list);
+  int lists = 0, stops = 0;
+  for (int k = 0; k < 2000; k++)
+  {
+    const Point3 x{-7.6 + u(gen) * 60.8, -7.6 + u(gen) * 15.2, -7.6 + u(gen) * 15.2};
+    try
+    {
+      const auto found = mine.Near(x, r);
+      CHECK(found == whole.Near(x, r));
+      lists++;
+    }
+    catch (const std::logic_error &)
+    {
+      stops++;
+    }
+  }
+  CHECK((lists > 0 && stops > 0));
   // Between the two boxes, and beyond the reach: a stop by name, never a shorter list.
   for (const Point3 &x : {Point3{22.0, 1.5, 0.0}, Point3{4.5, 2.5, 6.0}})
   {
