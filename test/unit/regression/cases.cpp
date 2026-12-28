@@ -3717,7 +3717,10 @@ TEST_CASE("substructuring_driven_adaptive_online_compressed",
           "[Serial][Parallel][Regression]")
 {
   palace::test::RegressionOptions opts;
-  opts.rtol = 1.0e-6;
+  // The reduced model from records within 1e-8 of the exact ones puts the small real parts
+  // of the ports' couplings up to about 1e-6 off the exact references (2.6e-7 to 1.4e-6,
+  // as the compilers round).
+  opts.rtol = 1.0e-5;
   opts.atol = 1.0e-22;
   opts.linear_solver_policy = force_default_solver;
   opts.paraview_fields = false;
@@ -3783,7 +3786,10 @@ TEST_CASE("substructuring_driven_adaptive_online_modes_compressed",
           "[Serial][Parallel][Regression]")
 {
   palace::test::RegressionOptions opts;
-  opts.rtol = 1.0e-6;
+  // The reduced model from records within 1e-8 of the exact ones puts the small real parts
+  // of the ports' couplings up to about 1e-6 off the exact references (2.6e-7 to 1.4e-6,
+  // as the compilers round).
+  opts.rtol = 1.0e-5;
   opts.atol = 1.0e-22;
   opts.linear_solver_policy = force_default_solver;
   opts.paraview_fields = false;
