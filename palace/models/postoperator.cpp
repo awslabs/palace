@@ -3077,34 +3077,39 @@ PostOperator<solver_t>::MeasureEnergyMatrices(const std::vector<Vector> &potenti
   const int n = static_cast<int>(potentials.size());
   const auto comm = fem_op->GetComm();
 
-  // Domain energies, with the same operators as for the energies of the individual
-  // solutions and the Maxwell capacitance matrix: (C_k)ᵢⱼ = Vᵢᵀ M_k Vⱼ for domain k.
+  // Domain energies, with the operators of the domain energies of the individual
+  // potentials: (C_k)ᵢⱼ = Vⱼᵀ Pᵀ M_k P Vᵢ for domain k, with P the prolongation from the
+  // true dofs, applied to one potential at a time.
   if (!dom_post_op.M_i.empty())
   {
-    std::vector<Vector> V_l(n);
+    const auto &P = *fem_op->GetH1Space().GetProlongationMatrix();
+    Vector t(P.Width());
+    t.UseDevice(true);
+    for (const auto &[idx, ops] : dom_post_op.M_i)
+    {
+      matrices.domain[idx].SetSize(n);
+      matrices.domain[idx] = 0.0;
+    }
     for (int i = 0; i < n; i++)
     {
       SetVGridFunction(potentials[i], false);
-      V_l[i].UseDevice(true);
-      V_l[i] = V->Real();
-    }
-    for (const auto &[idx, ops] : dom_post_op.M_i)
-    {
-      auto &C = matrices.domain[idx];
-      C.SetSize(n);
-      C = 0.0;
-      if (!ops.first)
+      for (const auto &[idx, ops] : dom_post_op.M_i)
       {
-        continue;
-      }
-      for (int i = 0; i < n; i++)
-      {
-        ops.first->Mult(V_l[i], dom_post_op.D);
+        if (!ops.first)
+        {
+          continue;
+        }
+        ops.first->Mult(V->Real(), dom_post_op.D);
+        P.MultTranspose(dom_post_op.D, t);
+        auto &C = matrices.domain.at(idx);
         for (int j = i; j < n; j++)
         {
-          C(i, j) = linalg::LocalDot(V_l[j], dom_post_op.D);
+          C(i, j) = linalg::LocalDot(potentials[j], t);
         }
       }
+    }
+    for (auto &[idx, C] : matrices.domain)
+    {
       Mpi::GlobalSum(n * n, C.Data(), comm);
       for (int i = 0; i < n; i++)
       {
