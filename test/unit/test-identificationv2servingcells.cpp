@@ -2031,12 +2031,12 @@ TEST_CASE("IdentificationV2 serving THE DEVICE CELLS A RANK'S RULES CAN REACH: t
   // pieces of x < 3: its own slots are fewer than the root's), from 3 ranks on also the
   // first slab (its box spans the mesh); the chain runs to x = 12 (bent: up to y = 8), so
   // every rank's cut drops some. A cut piece or site is the whole list's (by value, in
-  // order; a site with the whole site's key and adjacent pieces, the gap's too); a part's cut
-  // cells with the whole cells' slots, records and scale build the
-  // whole cells' rules on every rank (every element, slot, point and weight; the near
-  // segments by value) and set every record's cell energies bit for bit; the root's whole
-  // cells shared give the same; part 1's rules rebuilt from part 0's held rules on the cut
-  // cells (the serving's held rebuild) are the whole cells' too.
+  // order; a site with the whole site's key and adjacent pieces, the gap's too); a part's
+  // cut cells with the whole cells' slots, records and scale build the whole cells' rules
+  // on every rank (every element, slot, point and weight; the near segments by value) and
+  // set every record's cell energies bit for bit; the root's whole cells shared give the
+  // same; part 1's rules rebuilt from part 0's held rules on the cut cells (the serving's
+  // held rebuild) are the whole cells' too.
   const MPI_Comm world = Mpi::World();
   const bool root = Mpi::Root(world);
   const int size = Mpi::Size(world);
@@ -2085,9 +2085,9 @@ TEST_CASE("IdentificationV2 serving THE DEVICE CELLS A RANK'S RULES CAN REACH: t
     auto in = DeviceRouteRoot(form == 1 || form == 3);
     if (form == 3)
     {
-      // A gap: owner 1's span (h 0's) ends at x = 3.5, short of the convex kept node (4, 0),
-      // so the site's `in` segment does not reach its point (2 ranks: the last rank's reach
-      // holds the node, not the segment).
+      // A gap: owner 1's span (h 0's) ends at x = 3.5, short of the convex kept node at
+      // x = 4, so the site's `in` segment does not reach its point (2 ranks: the last
+      // rank's reach holds the node, not the segment).
       in.owners[1].spans[0].t1 = 3.5;
     }
     if (form == 2)
@@ -2128,8 +2128,8 @@ TEST_CASE("IdentificationV2 serving THE DEVICE CELLS A RANK'S RULES CAN REACH: t
     CHECK(at == cut.pieces.size());
     // The cut sites: a subsequence of the whole sites, each with the whole site's key and
     // adjacent pieces (by value; -1 where the whole site has none).
-    const auto same_piece = [&](const DevicePieces &l, std::int64_t i,
-                                const DevicePieces &m, std::int64_t j)
+    const auto same_piece =
+        [&](const DevicePieces &l, std::int64_t i, const DevicePieces &m, std::int64_t j)
     {
       if (i < 0 || j < 0)
       {
@@ -2137,8 +2137,8 @@ TEST_CASE("IdentificationV2 serving THE DEVICE CELLS A RANK'S RULES CAN REACH: t
       }
       const DevicePiece &a = l.pieces[static_cast<std::size_t>(i)],
                         &b = m.pieces[static_cast<std::size_t>(j)];
-      return a.segment == b.segment && a.owner == b.owner &&
-             same_point(a.first, b.first) && same_point(a.last, b.last);
+      return a.segment == b.segment && a.owner == b.owner && same_point(a.first, b.first) &&
+             same_point(a.last, b.last);
     };
     const auto key_of = [](const SampleKey &k)
     {
@@ -2267,13 +2267,13 @@ TEST_CASE("IdentificationV2 serving THE ROOT'S CELLS DECIDE A REBUILD: two field
           "[identificationv2][Serial][Parallel]")
 {
   // Tetrahedra of [-1, 6] x [-0.75, 0.75]^2 in slabs of x in order over the ranks (the last
-  // rank holds x > 2.5 at 2 ranks, x > 5.125 at 8). Field F's whole cells: segments of slots
-  // 2 F and 2 F + 1 in x > 5.2 (the last rank's at every rank count) and, of slot 2 F, the
-  // line y = 0.25, z = 0 from x = -0.5 to 1: one segment at field 0, two at field 1 (the
-  // same points: other cells beyond the last rank's reach). The root forms the whole cells,
-  // every other rank the whole cells' segments that meet its rules' reach: the last rank's
-  // two fields are the same cells and the root's are not. The root decides: every rank
-  // builds twice, and every record's energies are those of the whole cells on every rank.
+  // rank holds x > 2.5 at 2 ranks, x > 5.125 at 8). Field F's whole cells: the slots 2F and
+  // 2F + 1 on two segments in x > 5.2 (the last rank's at every rank count), and slot 2F on
+  // the line y = 0.25, z = 0 from x = -0.5 to 1, as one segment at field 0 and two at field
+  // 1 (the same points: other cells, beyond the last rank's reach). The root forms the
+  // whole cells, every other rank the whole cells' segments that meet its rules' reach: the
+  // last rank's two fields are the same cells, the root's are not. The root decides: every
+  // rank builds twice, and every record's energies are the whole cells' on every rank.
   const MPI_Comm world = Mpi::World();
   const bool root = Mpi::Root(world);
   const int size = Mpi::Size(world), rank = Mpi::Rank(world);
@@ -2287,8 +2287,8 @@ TEST_CASE("IdentificationV2 serving THE ROOT'S CELLS DECIDE A REBUILD: two field
   {
     mfem::Vector c(3);
     serial.GetElementCenter(e, c);
-    part[e] = std::clamp(static_cast<int>(std::floor((c(0) + 1.0) / 7.0 * size)), 0,
-                         size - 1);
+    part[e] =
+        std::clamp(static_cast<int>(std::floor((c(0) + 1.0) / 7.0 * size)), 0, size - 1);
   }
   mfem::ParMesh mesh(world, serial, part.data());
   mfem::ND_FECollection fec(1, 3);
@@ -2338,7 +2338,8 @@ TEST_CASE("IdentificationV2 serving THE ROOT'S CELLS DECIDE A REBUILD: two field
     {
       for (int d = 0; d < 3; d++)
       {
-        scale = std::max({scale, std::abs(s.first[d]), std::abs(s.first[d] + s.direction[d])});
+        scale =
+            std::max({scale, std::abs(s.first[d]), std::abs(s.first[d] + s.direction[d])});
       }
     }
     const auto reach = cutcell::RulesReachOf(mesh, c.radius, c.tie_tolerance, scale);
@@ -2366,7 +2367,7 @@ TEST_CASE("IdentificationV2 serving THE ROOT'S CELLS DECIDE A REBUILD: two field
     }
     return c;
   };
-  // The split the root's decision settles: the last rank's own two fields are the same cells.
+  // The split the root decides: the last rank's own two fields are the same cells.
   std::array<DeviceCells, 2> own = {cells_on_rank(0), cells_on_rank(1)};
   ShareDeviceCellSlots(world, own[0]);
   ShareDeviceCellSlots(world, own[1]);
