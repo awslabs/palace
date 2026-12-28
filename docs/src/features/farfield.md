@@ -63,7 +63,12 @@ directions is the radiated power. For another homogeneous exterior, use the wave
     with ``A`` the area of the cell and ``\theta_{mn}`` the angle between
     ``\hat{\bm{r}}_{mn}`` and the normal of the surface. An interior surface across the
     cell needs a plane on each side of the structure: a single plane has no side facing
-    the center of its bounding box. A closed surface inside the cell gives the far field
+    the center of its bounding box. A structure on a ground plane at the bottom of the
+    cell radiates on one side only: the surface is then the top boundary of the cell,
+    where the domain ends with a Floquet port or an absorbing boundary rather than a
+    PML. A plane above the structure together with the ground plane would enclose what
+    lies above the ground, and give its far field as if the ground were absent.
+    A closed surface inside the cell gives the far field
     of what it encloses only, as if the rest of the cell were the exterior medium, and
     must not cross the periodic boundaries. Between the Floquet directions, the far field
     depends on the surface. The surface must not lie on the periodic boundaries. With a
