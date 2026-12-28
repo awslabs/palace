@@ -3068,12 +3068,13 @@ double PostOperator<solver_t>::MeasureAndPrintAll(int step, const Vector &v,
 }
 
 template <ProblemType solver_t>
-typename PostOperator<solver_t>::EnergyMatrices
-PostOperator<solver_t>::MeasureEnergyMatrices(const std::vector<Vector> &potentials)
+typename PostOperator<solver_t>::ParticipationCapacitances
+PostOperator<solver_t>::MeasureParticipationCapacitances(
+    const std::vector<Vector> &potentials)
   requires(solver_t == ProblemType::ELECTROSTATIC)
 {
   BlockTimer bt0(Timer::POSTPRO);
-  EnergyMatrices matrices;
+  ParticipationCapacitances matrices;
   const int n = static_cast<int>(potentials.size());
   const auto comm = fem_op->GetComm();
 

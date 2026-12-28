@@ -587,11 +587,12 @@ public:
   // that their diagonal entries are twice the energies measured for each potential. The
   // nondimensional matrices are keyed by postprocessing index. Overwrites the potential and
   // electric field grid functions. Collective.
-  struct EnergyMatrices
+  struct ParticipationCapacitances
   {
     std::map<int, mfem::DenseMatrix> domain, surface;
   };
-  EnergyMatrices MeasureEnergyMatrices(const std::vector<Vector> &potentials)
+  ParticipationCapacitances
+  MeasureParticipationCapacitances(const std::vector<Vector> &potentials)
     requires(solver_t == ProblemType::ELECTROSTATIC);
 
   double MeasureAndPrintAll(int step, const Vector &a, const Vector &b, int idx)

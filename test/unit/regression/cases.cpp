@@ -1470,10 +1470,10 @@ TestBoundaryModeKn(double freq_ghz,
 // the matrix of that domain energy index covers the whole computational domain and must
 // equal C, which checks the off-diagonal cross terms against the independently computed
 // capacitances.
-palace::test::CustomCheck TestEnergyMatrices(std::string name, std::string p_name,
-                                             std::string p_file,
-                                             palace::test::RegressionOptions opts,
-                                             std::optional<int> full_domain = std::nullopt)
+palace::test::CustomCheck
+TestParticipationCapacitances(std::string name, std::string p_name, std::string p_file,
+                              palace::test::RegressionOptions opts,
+                              std::optional<int> full_domain = std::nullopt)
 {
   return [name, p_name, p_file, opts, full_domain](palace::Table &actual,
                                                    palace::Table &reference,
@@ -1489,15 +1489,17 @@ palace::test::CustomCheck TestEnergyMatrices(std::string name, std::string p_nam
     palace::TableWithCSVFile p_table((dir / p_file).string(), /*load_existing_file=*/true);
     auto find_column = [](palace::Table &table, const std::string &header)
     {
+      std::vector<double> *data = nullptr;
       for (auto &column : table)
       {
         if (column.header_text == header)
         {
-          return &column.data;
+          data = &column.data;
         }
       }
-      FAIL("Missing column \"" << header << "\"");
-      return &table[0].data;
+      INFO("column \"" << header << "\"");
+      REQUIRE(data != nullptr);
+      return data;
     };
     const auto terminals = c_file.table[0].data;
     const std::size_t n = terminals.size();
@@ -2475,10 +2477,10 @@ TEST_CASE("spheres", "[Serial][Parallel][GPU][Regression]")
   // The interface energies are far below the default absolute tolerance scale.
   auto surface_opts = opts;
   surface_opts.atol = 1.0e-30;
-  opts.custom_checks["domain-Cp.csv"] =
-      TestEnergyMatrices("Cp_elec", "p_elec", "domain-E.csv", opts, /*full_domain=*/1);
+  opts.custom_checks["domain-Cp.csv"] = TestParticipationCapacitances(
+      "Cp_elec", "p_elec", "domain-E.csv", opts, /*full_domain=*/1);
   opts.custom_checks["surface-Cp.csv"] =
-      TestEnergyMatrices("Cp_surf", "p_surf", "surface-Q.csv", surface_opts);
+      TestParticipationCapacitances("Cp_surf", "p_surf", "surface-Q.csv", surface_opts);
   palace::test::RunRegressionCase("spheres", "spheres.json", "", opts);
 }
 
@@ -5815,8 +5817,8 @@ TEST_CASE("cavity2d_electrostatic", "[Serial][Parallel][GPU][Regression]")
   opts.rtol = 1.0e-4;
   opts.atol = 1.0e-10;
   opts.excluded_columns = {"Maximum", "Minimum"};
-  opts.custom_checks["domain-Cp.csv"] =
-      TestEnergyMatrices("Cp_elec", "p_elec", "domain-E.csv", opts, /*full_domain=*/1);
+  opts.custom_checks["domain-Cp.csv"] = TestParticipationCapacitances(
+      "Cp_elec", "p_elec", "domain-E.csv", opts, /*full_domain=*/1);
   palace::test::RunRegressionCase("cavity2d", "cavity2d_electrostatic.json",
                                   "electrostatic", opts);
 }

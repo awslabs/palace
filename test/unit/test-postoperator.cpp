@@ -1598,13 +1598,15 @@ TEST_CASE("GridFunction scaling keeps face-neighbor data consistent",
   CheckScaling(gf_complex, scale);
 }
 
-TEST_CASE_METHOD(test::SharedTempDir, "Electrostatic energy matrices",
+TEST_CASE_METHOD(test::SharedTempDir,
+                 "Electrostatic participation-weighted capacitance matrices",
                  "[postoperator][Serial][Parallel]")
 {
-  // The energy matrices over a set of potentials Vᵢ must reproduce the domain and interface
-  // dielectric energies of any linear combination V = ∑ᵢ aᵢ Vᵢ, aᵀ C_k a = 2 U_k(V), with
-  // the energies U_k as the postprocessing of a single potential computes them
-  // (domain-E.csv and surface-Q.csv, the latter with the libCEED interface functional).
+  // The participation-weighted capacitance matrices over a set of potentials Vᵢ must
+  // reproduce the domain and interface dielectric energies of any linear combination
+  // V = ∑ᵢ aᵢ Vᵢ, aᵀ C_k a = 2 U_k(V), with the energies U_k as the postprocessing of a
+  // single potential computes them (domain-E.csv and surface-Q.csv, the latter with the
+  // libCEED interface functional).
   Units units(0.496, 1.453);
   IoData iodata = IoData(units);
   iodata.problem.type = ProblemType::ELECTROSTATIC;
@@ -1661,7 +1663,7 @@ TEST_CASE_METHOD(test::SharedTempDir, "Electrostatic energy matrices",
     auto &v = V.emplace_back(h1_fespace.GetTrueVSize());
     gf.GetTrueDofs(v);
   }
-  const auto matrices = post_op.MeasureEnergyMatrices(V);
+  const auto matrices = post_op.MeasureParticipationCapacitances(V);
   REQUIRE(matrices.domain.size() == 2);
   REQUIRE(matrices.surface.size() == 3);
 
@@ -1727,7 +1729,7 @@ TEST_CASE_METHOD(test::SharedTempDir, "Electrostatic energy matrices",
     }
   }
 
-  // The domain energy matrices of a partition of the domain sum to the total energy form,
+  // The domain matrices of a partition of the domain sum to the total energy form,
   // which defines the Maxwell capacitance matrix.
   auto &V_gf = post_op.GetVGridFunction().Real();
   const auto &dom_post_op = post_op.GetDomainPostOp();
