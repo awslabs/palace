@@ -714,7 +714,7 @@ void WriteServedOwnersTable(const std::string &path, const ServedSolve &solve,
          {std::pair{"entry_list", &entry.list}, std::pair{"entry_key", &entry.key},
           std::pair{"entry_build", &entry.build}})
     {
-      table[name] << (text->empty() ? std::string("-") : *text);
+      table[name] << (text->empty() ? std::string("-") : CsvKey(*text));
     }
     for (std::size_t T = 0; T < kServedTypes; T++)
     {
