@@ -7,6 +7,7 @@
 #include <limits>
 #include <map>
 #include <memory>
+#include <random>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -489,6 +490,134 @@ TEST_CASE("IdentificationV2 walls census: A RUN'S KNOTS READ FROM THEIR WALKED L
       CHECK(h[k] == Catch::Approx(a / 2.0).epsilon(1e-14));
     }
   }
+}
+
+namespace
+{
+
+// A knot of a walked piece: its point, its item's line p0 + t (p1 - p0), its leaf (a local
+// element index).
+struct WalkedKnot
+{
+  std::array<double, 3> x, p0, p1;
+  double t;
+  int cell;
+};
+
+// `count` knots inside each local leaf by its node corners (its element transformation's
+// images of the reference corners), each on a short line through it at t = 1/2.
+std::vector<WalkedKnot> KnotsInLeaves(mfem::ParMesh &mesh, int count, unsigned seed)
+{
+  std::mt19937 rng(seed);
+  std::uniform_real_distribution<double> uniform(0.0, 1.0);
+  const mfem::IntegrationRule &corners =
+      *mfem::Geometries.GetVertices(mfem::Geometry::TETRAHEDRON);
+  const std::array<double, 3> step = {1.0e-3, 2.0e-4, 3.0e-4};
+  std::vector<WalkedKnot> knots;
+  for (int cell = 0; cell < mesh.GetNE(); cell++)
+  {
+    mfem::ElementTransformation &T = *mesh.GetElementTransformation(cell);
+    std::array<std::array<double, 3>, 4> x{};
+    for (int k = 0; k < 4; k++)
+    {
+      mfem::Vector p(3);
+      T.Transform(corners.IntPoint(k), p);
+      x[k] = {p(0), p(1), p(2)};
+    }
+    for (int s = 0; s < count; s++)
+    {
+      std::array<double, 4> l{};
+      double sum = 0.0;
+      for (auto &w : l)
+      {
+        w = uniform(rng);
+        sum += w;
+      }
+      std::array<double, 3> q = {0.0, 0.0, 0.0};
+      for (int k = 0; k < 4; k++)
+      {
+        for (int d = 0; d < 3; d++)
+        {
+          q[d] += x[k][d] * l[k] / sum;
+        }
+      }
+      knots.push_back({q,
+                       {q[0] - step[0], q[1] - step[1], q[2] - step[2]},
+                       {q[0] + step[0], q[1] + step[1], q[2] + step[2]},
+                       0.5,
+                       cell});
+    }
+  }
+  return knots;
+}
+
+// Over every rank: the knots that their piece's safe part takes from the walk (within the
+// departure of their line), and of those the ones whose value is not the census's own
+// locate (LocateResolutionPatchKnots: the largest edge of every leaf holding the point).
+std::array<double, 2> TakenAndDiffering(mfem::ParMesh &mesh,
+                                        const std::vector<WalkedKnot> &knots)
+{
+  const double unit = WalkedKnotUnit(mesh);
+  std::vector<std::vector<std::array<double, 3>>> points;
+  std::vector<double> edge;
+  std::vector<bool> taken;
+  for (const auto &q : knots)
+  {
+    const auto piece = WalkedKnotPiece(mesh, q.cell, q.p0, q.p1, unit);
+    double off = 0.0;
+    for (int d = 0; d < 3; d++)
+    {
+      const double e = q.x[d] - (q.p0[d] + q.t * (q.p1[d] - q.p0[d]));
+      off += e * e;
+    }
+    taken.push_back(piece[1] <= q.t && q.t <= piece[2] &&
+                    std::sqrt(off) <= kWalkedKnotDepartureUnits * unit);
+    edge.push_back(piece[0]);
+    points.push_back({q.x});
+  }
+  const auto located = LocateResolutionPatchKnots(mesh, 3, points);
+  std::array<double, 2> counts = {0.0, 0.0};
+  for (std::size_t k = 0; k < knots.size(); k++)
+  {
+    const bool equal = located.at(k).located == 1 && located[k].h == edge[k];
+    counts[0] += taken[k] ? 1.0 : 0.0;
+    counts[1] += (taken[k] && !equal) ? 1.0 : 0.0;
+  }
+  Mpi::GlobalSum(2, counts.data(), mesh.GetComm());
+  return counts;
+}
+
+}  // namespace
+
+TEST_CASE("IdentificationV2 walls census: A PERIODIC MESH READS NO KNOT FROM THE WALK (its "
+          "leaves across the seam have GetVertex corners off their nodes: every knot is "
+          "located as without the walk; the same box without the seam reads them)",
+          "[identificationv2][Serial][Parallel]")
+{
+  // A box periodic in x, its interior vertices moved in x (leaves of different sizes).
+  const int n = 4;
+  mfem::Mesh serial =
+      mfem::Mesh::MakeCartesian3D(n, n, n, mfem::Element::TETRAHEDRON, 1.0, 1.0, 1.0);
+  for (int i = 0; i < serial.GetNV(); i++)
+  {
+    double *v = serial.GetVertex(i);
+    v[0] += (v[0] > 1.0e-9 && v[0] < 1.0 - 1.0e-9) ? 0.15 / n * std::sin(7.3 * i) : 0.0;
+  }
+  mfem::Vector shift(3);
+  shift = 0.0;
+  shift(0) = 1.0;
+  mfem::Mesh periodic =
+      mfem::Mesh::MakePeriodic(serial, serial.CreatePeriodicVertexMapping({shift}));
+  mfem::ParMesh mesh(MPI_COMM_WORLD, periodic);
+  CHECK(std::isnan(WalkedKnotUnit(mesh)));
+  const auto counts = TakenAndDiffering(mesh, KnotsInLeaves(mesh, 40, 7));
+  CHECK(counts[0] == 0.0);
+  CHECK(counts[1] == 0.0);
+  mfem::ParMesh plain(MPI_COMM_WORLD, serial);
+  CHECK(std::isfinite(WalkedKnotUnit(plain)));
+  const auto read = TakenAndDiffering(plain, KnotsInLeaves(plain, 40, 7));
+  CHECK(read[0] > 0.0);
+  CHECK(read[1] == 0.0);
 }
 
 }  // namespace palace

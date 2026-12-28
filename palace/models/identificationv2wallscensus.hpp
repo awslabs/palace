@@ -110,7 +110,8 @@ inline constexpr double kWalkedKnotDepartureUnits = 1.0;
 inline constexpr std::size_t kWalkedKnotPieceValues = 3;
 
 // e L_max on `mesh` (L_max: the largest ResolutionElementLongestEdge over every rank); NaN
-// unless every leaf of every rank is a straight tetrahedron. Collective.
+// unless every leaf of every rank is a straight tetrahedron whose corners by GetVertex are
+// its nodes' corners where the mesh has nodes (NaN on a periodic mesh). Collective.
 double WalkedKnotUnit(mfem::ParMesh &mesh);
 
 // A walked piece's report, on the rank holding leaf `cell`: the leaf's longest edge, then
