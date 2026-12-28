@@ -511,16 +511,21 @@ ReadMaxwellChunk(WalkMesh &walk, const std::vector<Placement> &placements,
 }
 
 std::vector<double> FinishMaxwellReads(std::vector<MaxwellPlacementRead> &reads,
-                                       std::size_t fields, MPI_Comm comm)
+                                       std::size_t fields, MPI_Comm comm,
+                                       std::span<const std::uint8_t> booked)
 {
   std::vector<double> amax(fields, 0.0);
-  bool defect = false;
-  for (const auto &r : reads)
+  bool defect = !booked.empty() && booked.size() != reads.size() * 2 * fields;
+  for (std::size_t i = 0; i < reads.size() && !defect; i++)
   {
+    const auto &r = reads[i];
     defect = defect || (!r.fields.empty() && r.fields.size() != fields);
     for (std::size_t f = 0; f < r.fields.size() && !defect; f++)
     {
-      amax[f] = std::max(amax[f], r.fields[f].read.entry_amplitude);
+      if (booked.empty() || booked[i * 2 * fields + 2 * f] != 0)
+      {
+        amax[f] = std::max(amax[f], r.fields[f].read.entry_amplitude);
+      }
     }
   }
   Mpi::GlobalOr(1, &defect, comm);
@@ -528,7 +533,7 @@ std::vector<double> FinishMaxwellReads(std::vector<MaxwellPlacementRead> &reads,
   {
     throw std::logic_error(
         "IDENTIFICATION v2 STOP in the Maxwell read: a placement's reads "
-        "are not one a field");
+        "are not one a field, or its booked flags not one a read and part");
   }
   Mpi::GlobalMax(static_cast<int>(fields), amax.data(), comm);
   for (auto &r : reads)
@@ -582,19 +587,27 @@ ChunkConsumer MaxwellChunkConsumer(MaxwellServingState &state)
     state.reads.resize(serving.size());
     if (chunk.last)
     {
-      state.amax =
-          FinishMaxwellReads(state.reads, state.fields.size(), state.walk.mesh.GetComm());
       const std::size_t F = state.fields.size();
+      // this rank's booked flags (empty: every read at every part)
+      const std::span<const std::uint8_t> booked =
+          state.placing ? std::span<const std::uint8_t>(state.placing->block)
+                        : std::span<const std::uint8_t>();
+      const auto at = [&](std::size_t i, std::size_t f)
+      { return booked.empty() || booked[i * 2 * F + 2 * f] != 0; };
+      state.amax = FinishMaxwellReads(state.reads, F, state.walk.mesh.GetComm(), booked);
       state.contact_count.assign(F, {0.0, 0.0});
       state.contact.assign(F, {0.0, std::numeric_limits<double>::infinity()});
-      state.unread_rows = 0.0, state.unread_placements = 0.0;
+      state.unread.assign(F, {0.0, 0.0});
       std::vector<std::int64_t> conductors_at;  // (OwnerList row, field) pairs: MAJOR-2
       for (std::size_t i = 0; i < serving.size(); i++)
       {
         auto &s = serving[i];
         const auto &r = state.reads[i];
-        state.unread_rows += static_cast<double>(s.unread_contacts);  // WR-R50's count
-        state.unread_placements += (s.unread_contacts > 0) ? 1.0 : 0.0;
+        for (std::size_t f = 0; f < F; f++)  // WR-R50's count, at its booked fields
+        {
+          state.unread[f][0] += at(i, f) ? static_cast<double>(s.unread_contacts) : 0.0;
+          state.unread[f][1] += (at(i, f) && s.unread_contacts > 0) ? 1.0 : 0.0;
+        }
         if (s.by != ServedBy::kStoredModel || r.fields.empty())
         {
           continue;
@@ -606,11 +619,14 @@ ChunkConsumer MaxwellChunkConsumer(MaxwellServingState &state)
           const bool by_contact = field.contact > kContactRunBar;  // WM-R12 (3), WM-R13
           const bool conductors = by_contact || field.read.ratio > kMaxwellReadingBar;
           auto &c = state.contact[f];
-          c[0] = by_contact ? c[0] : std::max(c[0], field.contact);
-          c[1] = by_contact ? std::min(c[1], field.contact) : c[1];
-          state.contact_count[f][0] += by_contact ? 1.0 : 0.0;
-          state.contact_count[f][1] += (r.sliver && !conductors) ? 1.0 : 0.0;
-          if (conductors)
+          if (at(i, f))  // the counts and the runs' fields at its booked fields alone
+          {
+            c[0] = by_contact ? c[0] : std::max(c[0], field.contact);
+            c[1] = by_contact ? std::min(c[1], field.contact) : c[1];
+            state.contact_count[f][0] += by_contact ? 1.0 : 0.0;
+            state.contact_count[f][1] += (r.sliver && !conductors) ? 1.0 : 0.0;
+          }
+          if (conductors && at(i, f))
           {
             conductors_at.insert(conductors_at.end(),
                                  {r.owner, static_cast<std::int64_t>(f)});
@@ -800,10 +816,10 @@ MaxwellServedEnergies ServeMaxwellEnergies(mfem::ParMesh &mesh, const ServingRou
     }
     StopOnAnyRank(mesh.GetComm(), error);
   };
-  out.served =
-      ServeEnergies(mesh, route, plan, options, {}, {}, settings,
-                    out.walls->Placements(MaxwellChunkConsumer(state)), parts.size(),
-                    out.walls->Sections(finish), parts, MaxwellSectionIntegrand(sections));
+  out.served = ServeEnergies(mesh, route, plan, options, {}, {}, settings,
+                             out.walls->Placements(MaxwellChunkConsumer(state)),
+                             parts.size(), out.walls->Sections(finish), parts,
+                             MaxwellSectionIntegrand(sections), state.placing);
   out.read_bytes = MaxwellReadBytes(state.reads, sections);  // M1 MAJOR-1's law
   return out;
 }

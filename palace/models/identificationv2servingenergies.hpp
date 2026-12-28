@@ -384,6 +384,17 @@ struct ServedEnergies
   std::vector<ServedCover> covers;
   std::vector<ContactCounts> contacts;  // per part: the 3D placements' share (every rank)
 };
+// THE BOOKED TABLE of the stored 3D models (identificationv2servingplacing.hpp; null in
+// ServeEnergies: every plan placement placed and booked at every part). `booked` on the
+// root, one flag a plan placement and part (placement i's part f at i * parts + f). A
+// placement booked at no part is not placed (no build held, no round); its records, and a
+// placed owner's records at the parts where it is not booked, are raw under kNotPlacedWord;
+// a placement's contact counts and fallback runs are read at its booked parts alone.
+// `block`: this rank's flags, its block's placements in order (ServeEnergies forms it).
+struct PlacingBooked
+{
+  std::vector<std::uint8_t> booked, block;
+};
 ServedEnergies
 ServeEnergies(mfem::ParMesh &mesh, const ServingRoute &route, const ServingPlan &plan,
               const StoreReadOptions &options,
@@ -392,7 +403,7 @@ ServeEnergies(mfem::ParMesh &mesh, const ServingRoute &route, const ServingPlan 
               const ChunkConsumer &consumer = {}, std::size_t parts = 0,
               const SectionConsumer &section_consumer = {},
               std::span<const mfem::ParGridFunction *const> section_fields = {},
-              const SectionIntegrand &integrand = {});
+              const SectionIntegrand &integrand = {}, PlacingBooked *placing = nullptr);
 
 // THE COVERS IN BYTES (as the plan's pieces): every field in order; Unpack throws
 // std::runtime_error on bytes that are not one such list.

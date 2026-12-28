@@ -41,6 +41,12 @@ void CountSampleAcceptedByImage(int found);
 std::int64_t SamplesOutsideByDesignOnRank();
 std::int64_t SamplesUnconvergedOnRank();
 
+// This rank's counts put back to values read before (the key's pass of the stored models
+// placed by the solved field reads the field's samples before the serving does: its counts
+// are not the serving's, so the pass puts back what it found).
+void RestoreSamplesAcceptedByImage(std::int64_t outside_by_design,
+                                   std::int64_t unconverged);
+
 // Collective: the ranks' two counts summed in double over comm, printed on one stage line
 // and written as metadata["SamplesOutsideElementByDesign"] and
 // metadata["SamplesUnconvergedAcceptedByImage"]; each rank's counts reset to zero. Returns

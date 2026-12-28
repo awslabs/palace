@@ -1,6 +1,6 @@
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
-  "$id": "urn:palace:schema:9-0-0",
+  "$id": "urn:palace:schema:9-1-0",
   "title": "Configuration File Schema",
   "description": "Palace configuration file schema for 3D electromagnetic simulations.",
   "type": "object",
@@ -4286,6 +4286,12 @@
               "type": "boolean",
               "description": "The one developer switch of identification v2, the geometry identification being built to replace today's feature matching (developer documentation: surface-response roadmap). Needs `\"Developer\": true` in the same block (refused by name without it); not listed among the parked options (`DEVELOPER OPTIONS`, `SurfaceResponse.Developer`). With it on, the edge stage of package P1 runs at each three-dimensional identification pass: its `IDENTIFICATION v2:` lines, a dump under `postpro/diagnostics/identification-v2/iteration<k>/`, and four named stops of version 2 that end the run (a periodic mesh and quadrilateral metal, port or truncation faces refused; the crack displacement at a quarter of the weld tolerance; a metal-side flip at a removed node); the identification of record runs unchanged otherwise. With it off nothing of identification v2 runs.",
               "default": false
+            },
+            "StoredModelPlacing": {
+              "type": "string",
+              "enum": ["ByEnergy", "All"],
+              "description": "Where identification v2 places its stored 3D models after the solve: `All` (the default) places every stored model; `ByEnergy` (asked by this key) keeps, a field at a time, the owners holding the largest shares of that field's own thin near-edge energy until those left out hold at most 1e-4 of each type's and each box's, places a hashed sample of the rest drawn by size, and prints the sample's estimate `D +- 5 s` of what the owners not placed would have added (an estimate, not a proved bound); an owner not placed reads raw under `NOT-PLACED-LOW-ENERGY`; a field with fewer than 4,096 such owners places every one. Read on identification v2's route alone.",
+              "default": "All"
             },
             "CorrectionMode": {
               "type": "string",

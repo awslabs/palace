@@ -839,10 +839,14 @@ std::vector<MaxwellSectionScale> FinishMaxwellSections(
   // and the 3D reads' owners CONDUCTORS by their contact runs and those served holding a
   // CONTACT-SLIVER; the largest departure that passed, the smallest refused.
   // Per field f at 7 f: its section runs and 3D owners CONDUCTORS and holding a sliver,
-  // then its pass's masked runs, places and blind groups (WR-R54); then the 3D rows.
-  std::vector<double> counts(7 * fields + 2, 0.0), range(2 * fields, 0.0);
-  counts[7 * fields] = three_d ? three_d->unread_rows : 0.0;  // WR-R50 (WM-R35)
-  counts[7 * fields + 1] = three_d ? three_d->unread_placements : 0.0;
+  // then its pass's masked runs, places and blind groups (WR-R54); then per field its 3D
+  // rows unread and the placements holding one (at the placements booked there).
+  std::vector<double> counts(9 * fields, 0.0), range(2 * fields, 0.0);
+  for (std::size_t f = 0; three_d && f < fields && f < three_d->unread.size(); f++)
+  {
+    counts[7 * fields + 2 * f] = three_d->unread[f][0];  // WR-R50 (WM-R35)
+    counts[7 * fields + 2 * f + 1] = three_d->unread[f][1];
+  }
   for (std::size_t f = 0; f < fields; f++)
   {
     const auto &o = out[f];
@@ -864,7 +868,8 @@ std::vector<MaxwellSectionScale> FinishMaxwellSections(
     auto &o = out[f];
     o.contact_runs = counts[7 * f], o.sliver_runs = counts[7 * f + 1];
     o.contact_3d = counts[7 * f + 2], o.sliver_3d = counts[7 * f + 3];
-    o.unread_rows_3d = counts[7 * fields], o.unread_placements_3d = counts[7 * fields + 1];
+    o.unread_rows_3d = counts[7 * fields + 2 * f];
+    o.unread_placements_3d = counts[7 * fields + 2 * f + 1];
     o.unread_runs_sections = counts[7 * f + 4];
     o.unread_places_sections = counts[7 * f + 5];
     o.blind_groups_sections = counts[7 * f + 6];

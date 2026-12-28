@@ -17,6 +17,7 @@
 #include "models/identificationv2contactruns.hpp"
 #include "models/identificationv2serving.hpp"
 #include "models/identificationv2servingdevice.hpp"
+#include "models/identificationv2servingplacingpass.hpp"
 #include "models/identificationv2wallscensus.hpp"
 #include "models/identificationv2wiring.hpp"
 #include "utils/communication.hpp"
@@ -309,15 +310,32 @@ ServedSolve ServeSolvedRun(mfem::ParMesh &mesh, const ServingRoute &route,
     local_error = std::string("the serving plan: ") + e.what();
   }
   StopOnAnyRank(comm, local_error);
-  WallsCensus walls(mesh, run.settings.R_um, run.settings.models.length_scale);
-  ServedEnergies served =
-      ServeEnergies(mesh, route, plan, run.options, fields, excitation, run.settings,
-                    walls.Placements(), 0, walls.Sections());
-  out.walls = walls.Readings(served.records);
-  out.places_pieces = walls.PlacesPieces(served.records);
+  // THE CUT FIRST, in every run: the surface cells are cut before any stored model is
+  // served (one order of the passes), and held through the stored models' stage.
   const SurfaceCells cells =
       CutSurfaceCells(comm, mesh, run.entries, run.density_degree, run.nm_per_unit,
                       root ? route.cells_input.get() : nullptr);
+  const SurfaceDensity density = [&](std::int32_t e, std::size_t f, int be, const Point3 &x)
+  { return joule * run.density(e, f, be, x); };
+  // THE STORED MODELS' PLACING BY THE SOLVED FIELD: the key's ledger a part at a time.
+  const auto part_ledger = [&](std::size_t F, const CellClassifier &classify)
+  {
+    const SurfaceDensity one = [&](std::int32_t e, std::size_t, int be, const Point3 &x)
+    { return density(e, F, be, x); };
+    const DensityPart one_part =
+        run.density_part ? DensityPart([&](std::size_t) { run.density_part(F); })
+                         : DensityPart();
+    return std::move(ServingCellLedgers(comm, cells, classify, 1, one, one_part).at(0));
+  };
+  BatchPlacing placing = PlaceBatchByEnergy(comm, route, plan, cells, run.placing,
+                                            parts.size(), 1, to_um, part_ledger);
+  WallsCensus walls(mesh, run.settings.R_um, run.settings.models.length_scale);
+  ServedEnergies served = ServeEnergies(
+      mesh, route, plan, run.options, fields, excitation, run.settings, walls.Placements(),
+      0, walls.Sections(), {}, {}, placing.on ? &placing.booked : nullptr);
+  placing.booked = PlacingBooked();  // read: released
+  out.walls = walls.Readings(served.records);
+  out.places_pieces = walls.PlacesPieces(served.records);
   CellClassTable table;
   try
   {
@@ -333,8 +351,6 @@ ServedSolve ServeSolvedRun(mfem::ParMesh &mesh, const ServingRoute &route,
   BroadcastCellClassTable(comm, table);
   const CellClassifier classify(cells.geometry, table, route.handover, route.owner_row,
                                 to_um);
-  const SurfaceDensity density = [&](std::int32_t e, std::size_t f, int be, const Point3 &x)
-  { return joule * run.density(e, f, be, x); };
   const std::vector<owners::CellLedger> ledgers =
       ServingCellLedgers(comm, cells, classify, parts.size(), density, run.density_part);
   // Per part on the root: the totals, the ledgers' identities, the per-entry rows.
@@ -353,6 +369,9 @@ ServedSolve ServeSolvedRun(mfem::ParMesh &mesh, const ServingRoute &route,
       r.check = CheckServingLedgers(ledgers[f], cells.result.ledger, cells.entries, raw);
       r.rows =
           V2RowsOf(f, ledgers[f], cells.entries, served.records, r.totals, raw_entry[f]);
+      r.placing = PlacingSummaryOf(placing, f, route, plan, table, f, ledgers[f],
+                                   cells.entries, served.records, r.rows);
+      Mpi::Print(comm, "{}", PlacingEstimateLine(r.placing, f, r.totals.corrected));
       out.parts.push_back(std::move(r));
       for (std::size_t b = 0, j = 0; b < cells.entries.size(); b++)  // WR-R31 (addition)
       {
