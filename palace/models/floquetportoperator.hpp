@@ -228,7 +228,8 @@ private:
   std::complex<double> gamma0 = 0.0;
 
   // BZ wrapping offset: when MaterialOperator wraps k_F by subtracting G = bz_m*b1+bz_n*b2,
-  // the Fourier projection kernel must be shifted accordingly. Mode labels remain physical.
+  // the Fourier projection kernel of each order is shifted by +G. Mode labels remain
+  // physical.
   // The offset is frequency-dependent when FloquetReferenceFrequency is used.
   int bz_m = 0, bz_n = 0;
 
