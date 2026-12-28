@@ -306,9 +306,7 @@ the capacitance matrix due to the field energy in each domain, so that those of 
 of the computational domain sum to ``\bm{C}``. The interface matrices are those of the thin
 interface layers of the interface dielectric model, which are not part of the computational
 domain and do not contribute to ``\bm{C}``. Neither kind is a Maxwell capacitance matrix:
-their off-diagonal entries can have either sign. The interface matrices require an
-evaluation of the interface integrals for each pair of terminals, so their cost grows with
-the square of the number of terminals.
+their off-diagonal entries can have either sign.
 
 ## Magnetostatic problems
 

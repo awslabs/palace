@@ -3116,55 +3116,34 @@ PostOperator<solver_t>::MeasureEnergyMatrices(const std::vector<Vector> &potenti
     }
   }
 
-  // Interface dielectric energies. The integrands are quadratic in E, so the cross terms
-  // follow from the energies of the pairwise sums: (C_k)ᵢⱼ = W_k(Eᵢ + Eⱼ) - W_k(Eᵢ) -
-  // W_k(Eⱼ) for i ≠ j, and (C_k)ᵢᵢ = 2 W_k(Eᵢ), where W_k is the interface energy of
-  // surface k.
+  // Interface dielectric energies, from the bilinear forms U_k of the interface energies
+  // with the quadrature, evaluation sides, and integrands of the interface dielectric
+  // postprocessing, evaluated with each field once: (C_k)ᵢⱼ = 2 U_k(Eᵢ, Eⱼ) for the real
+  // fields Eᵢ = -∇Vᵢ.
   if (!surf_post_op.eps_surfs.empty())
   {
     const auto &Grad = fem_op->GetGradMatrix();
-    Vector v(Grad.Width()), e(Grad.Height());
-    v.UseDevice(true);
+    Vector e(Grad.Height());
     e.UseDevice(true);
-    const int n_eps = static_cast<int>(surf_post_op.eps_surfs.size());
-    auto MeasureInterfaceEnergies = [&](const Vector &v_, double *energies)
-    {
-      // E = -∇V on the true dofs, as for the individual solutions.
-      e = 0.0;
-      Grad.AddMult(v_, e, -1.0);
-      SetEGridFunction(e);
-      int k = 0;
-      for (const auto &[idx, data] : surf_post_op.eps_surfs)
-      {
-        energies[k++] = surf_post_op.GetInterfaceElectricFieldEnergy(idx, *E, 0.0);
-      }
-    };
-    std::vector<double> W(n * n_eps), W_ij(n_eps);
-    for (int i = 0; i < n; i++)
-    {
-      MeasureInterfaceEnergies(potentials[i], W.data() + i * n_eps);
-    }
-    for (const auto &[idx, data] : surf_post_op.eps_surfs)
-    {
-      matrices.surface[idx].SetSize(n);
-    }
-    for (int i = 0; i < n; i++)
-    {
-      int k = 0;
-      for (auto &[idx, C] : matrices.surface)
-      {
-        C(i, i) = 2.0 * W[i * n_eps + k++];
-      }
-      for (int j = i + 1; j < n; j++)
-      {
-        v = potentials[i];
-        v += potentials[j];
-        MeasureInterfaceEnergies(v, W_ij.data());
-        k = 0;
-        for (auto &[idx, C] : matrices.surface)
+    const auto forms = surf_post_op.GetInterfaceElectricFieldEnergyMatrices(
+        n,
+        [&](int k) -> mfem::ParGridFunction &
         {
-          C(i, j) = C(j, i) = W_ij[k] - W[i * n_eps + k] - W[j * n_eps + k];
-          k++;
+          // E = -∇V on the true dofs, as for the individual solutions.
+          e = 0.0;
+          Grad.AddMult(potentials[k], e, -1.0);
+          E->Real().SetFromTrueDofs(e);
+          return E->Real();
+        });
+    for (const auto &[idx, B] : forms)
+    {
+      auto &C = matrices.surface[idx];
+      C.SetSize(n);
+      for (int i = 0; i < n; i++)
+      {
+        for (int j = 0; j < n; j++)
+        {
+          C(i, j) = 2.0 * B(i, j);
         }
       }
     }

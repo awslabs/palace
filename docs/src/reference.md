@@ -1110,11 +1110,12 @@ quadratic in ``\bm{E}``. The participation-weighted capacitance matrices
 \end{aligned}
 ```
 
-are computed using the same integration for the energies of the pairwise sums of the
-terminal solutions as for the individual solutions. For the potential
-``V = \sum_i a_i V_i``, the energy of domain or surface ``k`` is then
-``\mathcal{E}_k(V) = \frac{1}{2}\bm{a}^T\bm{C}_{p,k}\bm{a}``, and its participation ratio
-is ``\bm{a}^T\bm{C}_{p,k}\bm{a} / \bm{a}^T\bm{C}\bm{a}``.
+are the bilinear forms of these energies over the terminal solutions. They are evaluated
+with the quadrature of the energies, and for an interface with the same evaluation sides
+and integrands, so that their diagonal entries are twice the energies of the individual
+terminal solutions. For the potential ``V = \sum_i a_i V_i``, the energy of domain or
+surface ``k`` is then ``\mathcal{E}_k(V) = \frac{1}{2}\bm{a}^T\bm{C}_{p,k}\bm{a}``, and its
+participation ratio is ``\bm{a}^T\bm{C}_{p,k}\bm{a} / \bm{a}^T\bm{C}\bm{a}``.
 
 ## Magnetostatic Simulations
 

@@ -579,12 +579,14 @@ public:
 
   // Bilinear forms of the electric field energy in each domain energy postprocessing region
   // and of the interface dielectric energy of each interface dielectric postprocessing
-  // surface, over a set of potential solutions Vᵢ (the terminal excitations). They are
-  // normalized like the Maxwell capacitance matrix: the energy of V = ∑ᵢ aᵢ Vᵢ is ½ aᵀ C a.
-  // The diagonal entries are twice the energies measured for each solution, and the
-  // off-diagonal entries follow from the energies of the pairwise sums (polarization
-  // identity), so every entry uses the same integration as the energy of a single solution.
-  // The nondimensional matrices are keyed by postprocessing index.
+  // surface, over a set of potentials Vᵢ given by their true dofs (the terminal
+  // excitations). They are normalized like the Maxwell capacitance matrix: the energy of
+  // V = ∑ᵢ aᵢ Vᵢ is ½ aᵀ C a. The domain matrices use the operators of the domain energies,
+  // and the interface matrices the quadrature, evaluation sides, and integrands of the
+  // interface energies (SurfacePostOperator::GetInterfaceElectricFieldEnergyMatrices), so
+  // that their diagonal entries are twice the energies measured for each potential. The
+  // nondimensional matrices are keyed by postprocessing index. Overwrites the potential and
+  // electric field grid functions. Collective.
   struct EnergyMatrices
   {
     std::map<int, mfem::DenseMatrix> domain, surface;

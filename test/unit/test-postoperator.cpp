@@ -7,9 +7,11 @@
 #include <fstream>
 #include <functional>
 #include <iterator>
+#include <map>
 #include <numbers>
 #include <sstream>
 #include <string>
+#include <utility>
 #include <vector>
 #include <fmt/format.h>
 #include <catch2/catch_test_macros.hpp>
@@ -46,6 +48,36 @@ public:
     SetBGridFunction(b);
     MeasureLumpedPorts();
     return measurement_cache.lumped_port_vi.at(idx);
+  }
+};
+
+class ElectrostaticPostOperatorTest : public PostOperator<ProblemType::ELECTROSTATIC>
+{
+public:
+  using PostOperator<ProblemType::ELECTROSTATIC>::PostOperator;
+
+  // The domain and interface dielectric energies of the potential v (true dofs), keyed by
+  // postprocessing index, as the postprocessing of a terminal excitation computes them
+  // (domain-E.csv and surface-Q.csv).
+  std::pair<std::map<int, double>, std::map<int, double>> EnergiesForTest(const Vector &v)
+  {
+    const auto &Grad = fem_op->GetGradMatrix();
+    Vector e(Grad.Height());
+    e.UseDevice(true);
+    e = 0.0;
+    Grad.AddMult(v, e, -1.0);
+    SetVGridFunction(v);
+    SetEGridFunction(e);
+    std::map<int, double> domain, surface;
+    for (const auto &[idx, ops] : dom_post_op.M_i)
+    {
+      domain[idx] = dom_post_op.GetDomainElectricFieldEnergy(idx, *V, 0.0);
+    }
+    for (const auto &[idx, data] : surf_post_op.eps_surfs)
+    {
+      surface[idx] = surf_post_op.GetInterfaceElectricFieldEnergy(idx, *E, 0.0);
+    }
+    return {domain, surface};
   }
 };
 
@@ -1569,9 +1601,10 @@ TEST_CASE("GridFunction scaling keeps face-neighbor data consistent",
 TEST_CASE_METHOD(test::SharedTempDir, "Electrostatic energy matrices",
                  "[postoperator][Serial][Parallel]")
 {
-  // The energy matrices over a set of potentials must reproduce the domain and interface
-  // dielectric energies of any linear combination of the potentials, as evaluated directly
-  // for a single potential (a 1 x 1 energy matrix is twice the energy).
+  // The energy matrices over a set of potentials Vᵢ must reproduce the domain and interface
+  // dielectric energies of any linear combination V = ∑ᵢ aᵢ Vᵢ, aᵀ C_k a = 2 U_k(V), with
+  // the energies U_k as the postprocessing of a single potential computes them
+  // (domain-E.csv and surface-Q.csv, the latter with the libCEED interface functional).
   Units units(0.496, 1.453);
   IoData iodata = IoData(units);
   iodata.problem.type = ProblemType::ELECTROSTATIC;
@@ -1611,7 +1644,7 @@ TEST_CASE_METHOD(test::SharedTempDir, "Electrostatic energy matrices",
   mesh.push_back(
       std::make_unique<Mesh>(std::make_unique<mfem::ParMesh>(comm, *serial_mesh)));
   LaplaceOperator laplace_op(iodata, mesh);
-  PostOperator<ProblemType::ELECTROSTATIC> post_op(iodata, laplace_op);
+  ElectrostaticPostOperatorTest post_op(iodata, laplace_op);
 
   // The energies are bilinear forms in any potentials, not only in Laplace solutions.
   auto &h1_fespace = laplace_op.GetH1Space();
@@ -1655,19 +1688,22 @@ TEST_CASE_METHOD(test::SharedTempDir, "Electrostatic energy matrices",
     CheckSymmetric(C);
   }
 
-  // Quadratic form aᵀ C a, with a tolerance relative to the magnitudes of its terms.
+  // Quadratic form aᵀ C a, with a tolerance relative to the largest entry of C: the energy
+  // of a combination can vanish to roundoff, for example that of the potential x at the
+  // faces of normal z for the MA and MS interfaces.
   auto CheckQuadraticForm =
       [n](const std::vector<double> &a, const mfem::DenseMatrix &C, double direct)
   {
-    double quad = 0.0, scale = 0.0;
+    double quad = 0.0, a_sum = 0.0;
     for (int i = 0; i < n; i++)
     {
+      a_sum += std::abs(a[i]);
       for (int j = 0; j < n; j++)
       {
         quad += a[i] * C(i, j) * a[j];
-        scale += std::abs(a[i] * C(i, j) * a[j]);
       }
     }
+    const double scale = C.MaxMaxNorm() * a_sum * a_sum;
     CHECK(scale > 0.0);
     CHECK_THAT(quad, WithinAbs(direct, 1.0e-10 * scale));
   };
@@ -1680,14 +1716,14 @@ TEST_CASE_METHOD(test::SharedTempDir, "Electrostatic energy matrices",
     {
       v.Add(a[i], V[i]);
     }
-    const auto direct = post_op.MeasureEnergyMatrices({v});
+    const auto [domain, surface] = post_op.EnergiesForTest(v);
     for (const auto &[idx, C] : matrices.domain)
     {
-      CheckQuadraticForm(a, C, direct.domain.at(idx)(0, 0));
+      CheckQuadraticForm(a, C, 2.0 * domain.at(idx));
     }
     for (const auto &[idx, C] : matrices.surface)
     {
-      CheckQuadraticForm(a, C, direct.surface.at(idx)(0, 0));
+      CheckQuadraticForm(a, C, 2.0 * surface.at(idx));
     }
   }
 
