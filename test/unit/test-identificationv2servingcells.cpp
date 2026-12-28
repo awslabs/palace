@@ -8,6 +8,7 @@
 #include <cstdint>
 #include <limits>
 #include <map>
+#include <memory>
 #include <numbers>
 #include <optional>
 #include <set>
@@ -22,6 +23,7 @@
 #include <nlohmann/json.hpp>
 #include "models/identificationv2cellread.hpp"
 #include "models/identificationv2contactruns.hpp"
+#include "models/identificationv2maxwellsolve.hpp"
 #include "models/identificationv2servingcells.hpp"
 #include "models/identificationv2servingdevice.hpp"
 #include "models/identificationv2servingsolve.hpp"
@@ -2257,4 +2259,147 @@ TEST_CASE("IdentificationV2 serving THE DEVICE CELLS A RANK'S RULES CAN REACH: t
   }
   Mpi::GlobalSum(1, &kept, world);
   CHECK(kept > 0.0);  // the held rebuild took some element's rules on some rank
+}
+
+TEST_CASE("IdentificationV2 serving THE ROOT'S CELLS DECIDE A REBUILD: two fields whose "
+          "whole cells differ only beyond the last rank's reach are rebuilt on every rank, "
+          "their energies the whole cells' bit for bit",
+          "[identificationv2][Serial][Parallel]")
+{
+  // Tetrahedra of [-1, 6] x [-0.75, 0.75]^2 in slabs of x in order over the ranks (the last
+  // rank holds x > 2.5 at 2 ranks, x > 5.125 at 8). Field F's whole cells: segments of slots
+  // 2 F and 2 F + 1 in x > 5.2 (the last rank's at every rank count) and, of slot 2 F, the
+  // line y = 0.25, z = 0 from x = -0.5 to 1: one segment at field 0, two at field 1 (the
+  // same points: other cells beyond the last rank's reach). The root forms the whole cells,
+  // every other rank the whole cells' segments that meet its rules' reach: the last rank's
+  // two fields are the same cells and the root's are not. The root decides: every rank
+  // builds twice, and every record's energies are those of the whole cells on every rank.
+  const MPI_Comm world = Mpi::World();
+  const bool root = Mpi::Root(world);
+  const int size = Mpi::Size(world), rank = Mpi::Rank(world);
+  const auto bits = [](double x) { return std::bit_cast<std::uint64_t>(x); };
+  auto serial =
+      mfem::Mesh::MakeCartesian3D(28, 6, 6, mfem::Element::TETRAHEDRON, 7.0, 1.5, 1.5);
+  serial.Transform([](const mfem::Vector &p, mfem::Vector &q)
+                   { q = p, q(0) -= 1.0, q(1) -= 0.75, q(2) -= 0.75; });
+  std::vector<int> part(serial.GetNE());
+  for (int e = 0; e < serial.GetNE(); e++)
+  {
+    mfem::Vector c(3);
+    serial.GetElementCenter(e, c);
+    part[e] = std::clamp(static_cast<int>(std::floor((c(0) + 1.0) / 7.0 * size)), 0,
+                         size - 1);
+  }
+  mfem::ParMesh mesh(world, serial, part.data());
+  mfem::ND_FECollection fec(1, 3);
+  mfem::ParFiniteElementSpace nd(&mesh, &fec);
+  std::vector<std::unique_ptr<mfem::ParGridFunction>> E;
+  std::vector<MaxwellSolvedField> fields;
+  for (int F = 0; F < 2; F++)
+  {
+    for (const double p : {0.5, -0.25})
+    {
+      auto &g = E.emplace_back(std::make_unique<mfem::ParGridFunction>(&nd));
+      mfem::VectorFunctionCoefficient c(3,
+                                        [F, p](const mfem::Vector &x, mfem::Vector &v)
+                                        {
+                                          v.SetSize(3);
+                                          v(0) = (1.0 + F) * x(1) * x(2) - p;
+                                          v(1) = x(0) * x(0) + 0.5 * F * p;
+                                          v(2) = (p - 0.25 * F) * x(1);
+                                        });
+      g->ProjectCoefficient(c);
+    }
+    fields.push_back({E[2 * F].get(), E[2 * F + 1].get(), 1.0, {}});
+  }
+  const cutcell::Permittivity eps = [](int, mfem::DenseMatrix &e)
+  {
+    e.SetSize(3);
+    e = 0.0;
+    e(0, 0) = 2.0, e(1, 1) = 3.0, e(2, 2) = 5.0;
+  };
+  std::vector<DeviceCells> whole(2);
+  for (int F = 0; F < 2; F++)
+  {
+    DeviceCells &w = whole[F];
+    w.segments = {{2 * F, {5.25, 0.25, 0.125}, {0.5, 0.0, 0.0}},
+                  {2 * F + 1, {5.5, -0.375, -0.25}, {0.0, 0.0, 0.5}},
+                  {2 * F, {-0.5, 0.25, 0.0}, {1.5, 0.0, 0.0}}};
+    w.slots = {2 * F, 2 * F + 1}, w.record = {2 * F, 2 * F + 1};
+    w.radius = 0.3, w.tie_tolerance = 1e-12;
+  }
+  whole[1].segments[2].direction[0] = 0.75;
+  whole[1].segments.push_back({2, {0.25, 0.25, 0.0}, {0.75, 0.0, 0.0}});
+  const auto cells_on_rank = [&](std::size_t F)
+  {
+    DeviceCells c = whole.at(F);
+    double scale = 1.0;
+    for (const cutcell::Segment &s : c.segments)
+    {
+      for (int d = 0; d < 3; d++)
+      {
+        scale = std::max({scale, std::abs(s.first[d]), std::abs(s.first[d] + s.direction[d])});
+      }
+    }
+    const auto reach = cutcell::RulesReachOf(mesh, c.radius, c.tie_tolerance, scale);
+    const auto beyond = [&](const cutcell::Segment &s)
+    {
+      bool meets = true;
+      for (int d = 0; d < 3; d++)
+      {
+        meets = meets && reach.Meets(d, s.first[d], s.first[d] + s.direction[d]);
+      }
+      return !meets;
+    };
+    if (!root)
+    {
+      std::erase_if(c.segments, beyond);
+      c.slots.clear(), c.record.clear(), c.cut_for = &mesh;
+      for (const int slot : whole.at(F).slots)
+      {
+        if (std::any_of(c.segments.begin(), c.segments.end(),
+                        [slot](const cutcell::Segment &s) { return s.slot == slot; }))
+        {
+          c.slots.push_back(slot), c.record.push_back(slot);
+        }
+      }
+    }
+    return c;
+  };
+  // The split the root's decision settles: the last rank's own two fields are the same cells.
+  std::array<DeviceCells, 2> own = {cells_on_rank(0), cells_on_rank(1)};
+  ShareDeviceCellSlots(world, own[0]);
+  ShareDeviceCellSlots(world, own[1]);
+  const bool own_same = SameCellGeometry(own[0], own[1]);
+  CHECK((rank != 0 || !own_same));
+  CHECK((size == 1 || rank != size - 1 || own_same));
+  std::vector<ServedRecord> mine;
+  for (int k = 0; root && k < 4; k++)
+  {
+    ServedRecord &r = mine.emplace_back();
+    r.record.field.field = k / 2;
+    r.cell_word = (k == 1) ? "D-ABSENT" : kCellReadWord;
+  }
+  std::vector<ServedRecord> of_whole = mine, of_cut = mine;
+  const auto whole_of = [&whole](std::size_t F) { return whole.at(F); };
+  const MaxwellDeviceCellCounts n_whole =
+      MaxwellDeviceCellEnergies(world, fields, whole_of, eps, 3.0, of_whole);
+  const MaxwellDeviceCellCounts n_cut =
+      MaxwellDeviceCellEnergies(world, fields, cells_on_rank, eps, 3.0, of_cut);
+  long long builds[4] = {static_cast<long long>(n_whole.rule_builds),
+                         static_cast<long long>(n_cut.rule_builds),
+                         -static_cast<long long>(n_whole.rule_builds),
+                         -static_cast<long long>(n_cut.rule_builds)};
+  Mpi::GlobalMin(4, builds, world);
+  CHECK((builds[0] == 2 && builds[1] == 2 && builds[2] == -2 && builds[3] == -2));
+  for (std::size_t k = 0; k < mine.size(); k++)
+  {
+    INFO("record " << k);
+    const auto &a = of_whole[k].record, &b = of_cut[k].record;
+    CHECK((of_whole[k].cell_device_evaluated && of_cut[k].cell_device_evaluated));
+    CHECK(a.cell_device > 0.0);
+    CHECK((bits(b.cell_device) == bits(a.cell_device) &&
+           bits(b.cell_bar) == bits(a.cell_bar) &&
+           bits(b.cell_device_d) == bits(a.cell_device_d)));
+  }
 }
