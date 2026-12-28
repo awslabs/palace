@@ -6,18 +6,23 @@ function(palace_escape_external_project_list output values)
   set(${output} "${escaped}" PARENT_SCOPE)
 endfunction()
 
-# Append -DCMAKE_CUDA_ARCHITECTURES=<list> to an ExternalProject options list.
-# ExternalProject_Add splits its command on ";", so the semicolon-separated
-# architecture list is escaped or only the first entry survives. No-op when no
-# architectures are set, so callers can invoke this unconditionally from within
-# their CUDA branch.
-function(palace_append_cuda_architectures options_var)
-  if("${CMAKE_CUDA_ARCHITECTURES}" STREQUAL "")
-    return()
-  endif()
-  palace_escape_external_project_list(escaped "${CMAKE_CUDA_ARCHITECTURES}")
+# Append -DCMAKE_<lang>_ARCHITECTURES=<list> to an ExternalProject options list, for lang
+# CUDA or HIP. ExternalProject_Add splits its command on ";", so the semicolon-separated
+# architecture list is escaped or only the first entry survives.
+function(palace_append_architectures options_var lang)
+  palace_escape_external_project_list(escaped "${CMAKE_${lang}_ARCHITECTURES}")
   set(options "${${options_var}}")
-  list(APPEND options "-DCMAKE_CUDA_ARCHITECTURES=${escaped}")
+  list(APPEND options "-DCMAKE_${lang}_ARCHITECTURES=${escaped}")
+  set(${options_var} "${options}" PARENT_SCOPE)
+endfunction()
+
+# Append -DGPU_TARGETS=<CMAKE_HIP_ARCHITECTURES> to an ExternalProject options list, for
+# dependencies that compile HIP sources as C++ with the hip::device target of ROCm, which
+# adds --offload-arch for each entry of GPU_TARGETS and ignores CMAKE_HIP_ARCHITECTURES.
+function(palace_append_hip_gpu_targets options_var)
+  palace_escape_external_project_list(escaped "${CMAKE_HIP_ARCHITECTURES}")
+  set(options "${${options_var}}")
+  list(APPEND options "-DGPU_TARGETS=${escaped}")
   set(${options_var} "${options}" PARENT_SCOPE)
 endfunction()
 

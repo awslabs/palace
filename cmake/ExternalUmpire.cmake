@@ -12,8 +12,7 @@ set(UMPIRE_OPTIONS ${PALACE_SUPERBUILD_DEFAULT_ARGS})
 list(APPEND UMPIRE_OPTIONS
   "-DCMAKE_CXX_COMPILER=${CMAKE_CXX_COMPILER}"
   "-DCMAKE_CXX_FLAGS=${CMAKE_CXX_FLAGS}"
-  "-DENABLE_C=ON"
-  "-DENABLE_FORTRAN=ON"
+  "-DUMPIRE_ENABLE_C=ON"  # hypre uses the C interface
   # Use the fmt of the superbuild, otherwise Umpire installs its own copy of fmt over it
   "-Dfmt_DIR=${CMAKE_INSTALL_PREFIX}"
 )
@@ -24,14 +23,18 @@ if(PALACE_WITH_CUDA)
     "-DENABLE_CUDA=ON"
     "-DCMAKE_CUDA_COMPILER=${CMAKE_CUDA_COMPILER}"
     "-DCUDA_TOOLKIT_ROOT_DIR=${CUDAToolkit_LIBRARY_ROOT}"
+    # The shared CUDA runtime, which Palace links, for Umpire, camp, and the "cuda" target of
+    # BLT, instead of the static one
+    "-DCMAKE_CUDA_RUNTIME_LIBRARY=Shared"
+    "-DCUDA_USE_STATIC_CUDA_RUNTIME=OFF"
   )
-  palace_append_cuda_architectures(UMPIRE_OPTIONS)
+  palace_append_architectures(UMPIRE_OPTIONS CUDA)
 elseif(PALACE_WITH_HIP)
   list(APPEND UMPIRE_OPTIONS
     "-DENABLE_HIP=ON"
     "-DCMAKE_HIP_COMPILER=${CMAKE_HIP_COMPILER}"
-    "-DCMAKE_HIP_ARCHITECTURES=${CMAKE_HIP_ARCHITECTURES}"
   )
+  palace_append_architectures(UMPIRE_OPTIONS HIP)
 endif()
 
 string(REPLACE ";" "; " UMPIRE_OPTIONS_PRINT "${UMPIRE_OPTIONS}")

@@ -20,7 +20,7 @@
 #if defined(PALACE_WITH_PARMETIS)
 #include <parmetis.h>
 #endif
-#if defined(PALACE_WITH_SUPERLU)
+#if defined(MFEM_USE_SUPERLU)
 #include <superlu_defs.h>
 #endif
 #if defined(MFEM_USE_MUMPS)
@@ -41,39 +41,15 @@
 #elif defined(MFEM_USE_HIP)
 #include <hip/hip_runtime.h>
 #endif
-#if defined(PALACE_WITH_UMPIRE)
+#if defined(MFEM_USE_UMPIRE)
 #include <camp/config.hpp>
 #include <umpire/config.hpp>
 #endif
-#if defined(PALACE_WITH_CUDSS)
+#if defined(MFEM_USE_CUDSS)
 #include <cudss.h>
 #endif
-#if defined(PALACE_WITH_ZLIB)
+#if defined(MFEM_USE_ZLIB)
 #include <zlib.h>
-#endif
-#if defined(PALACE_WITH_ZFP)
-#include <zfp.h>
-#endif
-
-// SLATE, BLAS++, and LAPACK++ version queries, declared here to avoid pulling in their full
-// headers (which require e.g. OpenMP).
-#if defined(PALACE_WITH_SLATE)
-namespace slate
-{
-int version();
-}  // namespace slate
-#endif
-#if defined(PALACE_WITH_BLASPP)
-namespace blas
-{
-int blaspp_version();
-}  // namespace blas
-#endif
-#if defined(PALACE_WITH_LAPACKPP)
-namespace lapack
-{
-int lapackpp_version();
-}  // namespace lapack
 #endif
 
 // LAPACK and vendor BLAS version queries, declared here since their headers are
@@ -103,7 +79,7 @@ extern "C"
 namespace palace
 {
 
-#if defined(PALACE_WITH_GSLIB)
+#if defined(MFEM_USE_GSLIB)
 // Defined in utils/gslibversion.cpp, which isolates the GSLIB header
 int GetGslibReleaseVersion();
 #endif
@@ -116,13 +92,6 @@ std::string DecodeVersion(long long version, long long major_scale, long long mi
 {
   return fmt::format("{}.{}.{}", version / major_scale,
                      (version % major_scale) / minor_scale, version % minor_scale);
-}
-
-// Format a date-based version encoded as yyyymmrr (SLATE, BLAS++, LAPACK++).
-[[maybe_unused]] std::string DateVersion(int version)
-{
-  return fmt::format("{:04}.{:02}.{:02}", version / 10000, (version / 100) % 100,
-                     version % 100);
 }
 
 }  // namespace
@@ -183,7 +152,7 @@ std::vector<std::pair<std::string, std::string>> GetDependencyVersions()
   versions.emplace_back("ARPACK-NG", "unknown");
 #endif
 #endif
-#if defined(PALACE_WITH_SUPERLU)
+#if defined(MFEM_USE_SUPERLU)
   superlu_dist_GetVersionNumber(&major, &minor, &patch);
   versions.emplace_back("SuperLU_DIST", fmt::format("{}.{}.{}", major, minor, patch));
 #endif
@@ -191,27 +160,6 @@ std::vector<std::pair<std::string, std::string>> GetDependencyVersions()
   versions.emplace_back("STRUMPACK",
                         fmt::format("{}.{}.{}", STRUMPACK_VERSION_MAJOR,
                                     STRUMPACK_VERSION_MINOR, STRUMPACK_VERSION_PATCH));
-#endif
-#if defined(PALACE_BUTTERFLYPACK_VERSION)
-  versions.emplace_back("ButterflyPACK", PALACE_BUTTERFLYPACK_VERSION);
-#endif
-#if defined(PALACE_WITH_ZFP)
-  // zfp_version_string reads "zfp version X.Y.Z (<release date>)"
-  std::string zfp(zfp_version_string);
-  if (zfp.rfind("zfp version ", 0) == 0)
-  {
-    zfp = zfp.substr(12, zfp.find(' ', 12) - 12);
-  }
-  versions.emplace_back("ZFP", zfp);
-#endif
-#if defined(PALACE_WITH_SLATE)
-  versions.emplace_back("SLATE", DateVersion(slate::version()));
-#endif
-#if defined(PALACE_WITH_BLASPP)
-  versions.emplace_back("BLAS++", DateVersion(blas::blaspp_version()));
-#endif
-#if defined(PALACE_WITH_LAPACKPP)
-  versions.emplace_back("LAPACK++", DateVersion(lapack::lapackpp_version()));
 #endif
 #if defined(MFEM_USE_MUMPS)
   versions.emplace_back("MUMPS", MUMPS_VERSION);
@@ -221,14 +169,14 @@ std::vector<std::pair<std::string, std::string>> GetDependencyVersions()
   SUNDIALSGetVersion(sundials_version, sizeof(sundials_version));
   versions.emplace_back("SUNDIALS", sundials_version);
 #endif
-#if defined(PALACE_WITH_CUDSS)
+#if defined(MFEM_USE_CUDSS)
   major = minor = patch = 0;
   cudssGetProperty(MAJOR_VERSION, &major);
   cudssGetProperty(MINOR_VERSION, &minor);
   cudssGetProperty(PATCH_LEVEL, &patch);
   versions.emplace_back("cuDSS", fmt::format("{}.{}.{}", major, minor, patch));
 #endif
-#if defined(PALACE_WITH_GSLIB)
+#if defined(MFEM_USE_GSLIB)
   versions.emplace_back("GSLIB", DecodeVersion(GetGslibReleaseVersion(), 10000, 100));
 #endif
   versions.emplace_back("METIS", fmt::format("{}.{}.{}", METIS_VER_MAJOR, METIS_VER_MINOR,
@@ -253,7 +201,7 @@ std::vector<std::pair<std::string, std::string>> GetDependencyVersions()
     versions.emplace_back("HIP runtime", DecodeVersion(hip_version, 10000000, 100000));
   }
 #endif
-#if defined(PALACE_WITH_UMPIRE)
+#if defined(MFEM_USE_UMPIRE)
   // Umpire versions are dates (vYYYY.MM.P)
   versions.emplace_back("Umpire", fmt::format("{}.{:02}.{}", UMPIRE_VERSION_MAJOR,
                                               UMPIRE_VERSION_MINOR, UMPIRE_VERSION_PATCH));
@@ -266,7 +214,7 @@ std::vector<std::pair<std::string, std::string>> GetDependencyVersions()
 #if defined(PALACE_MAGMA_VERSION)
   versions.emplace_back("MAGMA", PALACE_MAGMA_VERSION);
 #endif
-#if defined(PALACE_WITH_ZLIB)
+#if defined(MFEM_USE_ZLIB)
   versions.emplace_back("zlib", zlibVersion());
 #endif
 

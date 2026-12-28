@@ -27,10 +27,6 @@ inputs:
     description: 'Spack git ref to use (e.g. develop, releases/v1.2)'
     required: false
     default: 'releases/v1.2'
-  spack-packages-commit:
-    description: 'spack-packages commit used by the builtin Spack repository'
-    required: false
-    default: '83a7913e7f6e0f46b403dca3f1bba7598d3d188e'
   test-cases:
     description: 'Test cases: "default", "long", or space-separated list'
     required: false
@@ -53,8 +49,7 @@ runs:
         # Defaults to the pinned Spack 1.2 release series (see the action's
         # input default); the lookahead workflow overrides this with `develop`.
         spack-version: ${{ inputs.spack-version }}
-        spack-packages-commit: ${{ inputs.spack-packages-commit }}
-        # LLVM 19 because it is the latest supported by CUDA 12.9
+        # The Clang of LLVM 19 is in the range that the recipe requires for +enzyme.
         llvm-version: ${{ inputs.toolchain == 'llvm' && '19' || 'dont-install' }}
         setup-intel: ${{ inputs.toolchain == 'intel-oneapi' && 'true' || 'false' }}
 
@@ -74,10 +69,7 @@ runs:
         CACHE_SUFFIX="${CACHE_SUFFIX#v}"
         CACHE_SUFFIX="$(printf '%s' "${CACHE_SUFFIX}" | tr '[:upper:]/' '[:lower:]-' | tr -c 'a-z0-9._-' '-')"
         PALACE_BUILD_CACHE_NAME="palace-${CACHE_SUFFIX}"
-        echo "PALACE_BUILD_CACHE_NAME=${PALACE_BUILD_CACHE_NAME}" >> "${GITHUB_ENV}"
-        echo "PALACE_BUILD_CACHE_WRITE=true" >> "${GITHUB_ENV}"
         echo "GHCR buildcache package: ghcr.io/awslabs/${PALACE_BUILD_CACHE_NAME}"
-        echo "GHCR buildcache access: read/write"
 
         if [[ "${{ inputs.variant }}" == *"+cuda"* ]]; then
           CUDA_ARCH=$(nvidia-smi --query-gpu=compute_cap --format=csv,noheader | head -1 | tr -d '.')
@@ -140,6 +132,10 @@ runs:
             reuse: false
             unify: true
           packages:
+            # CI never needs the examples of a package. ArmPL's would also add libgomp to
+            # its BLAS libraries, which hides static links that miss the OpenMP runtime.
+            all:
+              prefer: ["~examples"]
             petsc:
               require: ~hdf5
             mpi:
@@ -223,11 +219,6 @@ runs:
               externals:
               - spec: cuda@${CUDA_VERSION}
                 prefix: ${CUDA_PREFIX}/
-            # When some packages are built with OpenMP in a non-OpenMP build,
-            # FindSTRUMPACK in MFEM cannot compile the test program. Hopefully,
-            # we can remove this when MFEM is not in the superbuild.
-            all:
-              require: ~openmp
         CUDAEOF
         fi
 
@@ -354,9 +345,7 @@ runs:
           fi
           sleep $((120 * attempt))
         done
-        if [[ "${PALACE_BUILD_CACHE_WRITE:-false}" == "true" ]]; then
-          spack -e compilers buildcache push --allow-missing --with-build-dependencies --unsigned local-buildcache || true
-        fi
+        spack -e compilers buildcache push --allow-missing --with-build-dependencies --unsigned local-buildcache || true
         end_timer "Build Compilers"
 
     - name: Concretize
@@ -371,10 +360,15 @@ runs:
         spack -e . concretize -f --test root
         end_timer "Concretize"
 
+    - name: Print the commits of the @develop dependencies
+      if: inputs.use-develop-deps == 'true'
+      shell: bash
+      run: spack -e . find -c --format '{name}@{version} {variants.commit}' hypre mfem
+
     # Palace develop builds the dependency versions of the superbuild. Lookahead builds newer
     # ones on purpose: the develop versions of hypre and MFEM, or the tip of spack-packages.
     - name: Check dependency versions
-      if: inputs.use-develop-deps != 'true' && inputs.spack-packages-commit != ''
+      if: inputs.use-develop-deps != 'true' && inputs.spack-version != 'develop'
       shell: bash
       run: ./scripts/check-spack-versions spack.lock
 
@@ -387,11 +381,7 @@ runs:
         # non-redistributable specs (the autopush hook does not, so it is not
         # used); skip --update-index since installs probe OCI tags directly.
         bank_progress() {
-          if [[ "${PALACE_BUILD_CACHE_WRITE:-false}" == "true" ]]; then
-            spack -e . buildcache push --allow-missing --with-build-dependencies --only dependencies --unsigned local-buildcache || true
-          else
-            echo "Skipping buildcache publish from non-canonical Spack version."
-          fi
+          spack -e . buildcache push --allow-missing --with-build-dependencies --only dependencies --unsigned local-buildcache || true
         }
         # No --fail-fast: build (and bank) everything possible; retry to ride
         # out transient source-fetch failures.
@@ -431,15 +421,6 @@ runs:
           spack/var/spack/cache/_source-cache/archive/*/*
           !spack/var/spack/cache/_source-cache/archive/*/*.*
         key: spack-patches-${{ steps.spack-patches-hash.outputs.hash }}-${{ github.run_id }}-${{ github.run_attempt }}-${{ github.job }}
-
-    - name: Print @develop commit hashes
-      if: inputs.use-develop-deps == 'true'
-      shell: bash
-      run: |
-        echo "=== @develop package commit hashes ==="
-        echo "hypre: $(git ls-remote https://github.com/hypre-space/hypre.git HEAD | cut -f1)"
-        echo "mfem: $(git ls-remote https://github.com/mfem/mfem.git HEAD | cut -f1)"
-        echo "=== end @develop hashes ==="
 
     - name: Build Palace
       shell: bash
@@ -516,11 +497,7 @@ runs:
         # container build). Do not force-overwrite existing spec tags: OCI
         # installs probe tags directly, and replacing a tag from another build
         # can invalidate consumers even when the Spack DAG hash is unchanged.
-        if [[ "${PALACE_BUILD_CACHE_WRITE:-false}" == "true" ]]; then
-          spack -e . buildcache push --allow-missing --with-build-dependencies --only dependencies --unsigned local-buildcache || true
-        else
-          echo "Skipping buildcache publish from non-canonical Spack version."
-        fi
+        spack -e . buildcache push --allow-missing --with-build-dependencies --only dependencies --unsigned local-buildcache || true
         end_timer "Push to GHCR cache"
 
     - name: Run Regression Tests

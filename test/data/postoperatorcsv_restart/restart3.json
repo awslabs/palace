@@ -1,6 +1,6 @@
 {
   "Problem": {"Type": "Driven", "Verbose": 2, "Output": "postoperatorcsv_restart/restart3_c63"},
-  "Model": {"Mesh": "mesh/fichera-tet.mesh", "L0": 1.0e-6, "Refinement": {}},
+  "Model": {"Mesh": "fichera-tet.mesh", "L0": 1.0e-6, "Refinement": {}},
   "Domains": {
     "Materials": [ { "Attributes": [1], "Permeability": 1.0, "Permittivity": 1.0, "LossTan": 0.0 } ],
     "Postprocessing": {

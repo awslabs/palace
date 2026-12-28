@@ -8,10 +8,6 @@ inputs:
     description: 'Spack git ref to use (e.g. develop, releases/v1.2)'
     required: false
     default: 'releases/v1.2'
-  spack-packages-commit:
-    description: 'spack-packages commit used by the builtin Spack repository'
-    required: false
-    default: '83a7913e7f6e0f46b403dca3f1bba7598d3d188e'
   llvm-version:
     description: 'Version of LLVM to use (only major version supported, e.g. "19")'
     required: false
@@ -92,14 +88,6 @@ runs:
         echo 'APT::Periodic::Update-Package-Lists "0";' | sudo tee /etc/apt/apt.conf.d/20auto-upgrades
         echo 'APT::Periodic::Unattended-Upgrade "0";' | sudo tee -a /etc/apt/apt.conf.d/20auto-upgrades
 
-    - name: Setup gh
-      shell: bash
-      run: |
-        source /tmp/timing_functions.sh
-        start_timer
-        sudo apt-get install -y gh
-        end_timer "Setup gh"
-
     - name: Setup Intel OneAPI
       if: inputs.setup-intel == 'true'
       shell: bash
@@ -153,29 +141,16 @@ runs:
         echo "SPACK_DISABLE_LOCAL_CONFIG=1" >> "$GITHUB_ENV"
         echo "SPACK_COLOR=always" >> "$GITHUB_ENV"
 
+    # Spack develop uses the tip of spack-packages
     - name: Pin Spack packages
-      if: inputs.spack-packages-commit != ''
+      if: inputs.spack-version != 'develop'
       shell: bash
-      env:
-        SPACK_PACKAGES_COMMIT: ${{ inputs.spack-packages-commit }}
       run: |
+        SPACK_PACKAGES_COMMIT=$(cat spack_repo/spack-packages-commit)
         spack repo update --commit "$SPACK_PACKAGES_COMMIT" builtin
         test "$(git -C "$(spack location --repo builtin)" rev-parse HEAD)" = \
           "$SPACK_PACKAGES_COMMIT"
 
     - name: Patch Spack package.py files for known problems
       shell: bash
-      run: |
-        PALACE_DIR=$PWD
-        cd $(spack location --repo builtin)
-        for patch in "$PALACE_DIR"/spack_repo/patches/*.diff; do
-          if [ -f "$patch" ]; then
-            if ! git apply --check "$patch" 2>/dev/null; then
-              echo "Cannot apply $patch (PR may have already been merged)"
-              echo "Please remove $patch from the Palace repo if the PR was merged"
-            else
-              echo "Applying patch: $patch"
-              git apply "$patch"
-            fi
-          fi
-        done
+      run: spack_repo/patches/apply.sh "$(spack location --repo builtin)" spack_repo/patches

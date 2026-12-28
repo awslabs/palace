@@ -94,7 +94,6 @@ if [[ -z "$PALACE" ]]; then
 elif [[ $(echo "$PALACE" | wc -l) -gt 1 ]]; then
     TABLE=""
     while IFS= read -r FILE; do
-        DIR=$(echo $FILE | cut -d "/" -f2)
         TABLE="  $FILE\n$TABLE"
     done <<< "$PALACE"
     echo "Error: Could not locate a single Palace executable in \"$PALACE_DIR\""
@@ -165,7 +164,7 @@ else
         $MPIRUN $PALACE $CONFIG
         EXIT_CODE=$?
     else
-        echo The master node of this job is `hostname`
+        echo The main node of this job is `hostname`
         echo The working directory is `echo $WORK_DIR`
         echo This job runs on the following nodes: && cat $NODE_FILE
         MPIRUN="$MPIRUN --hostfile $NODE_FILE"

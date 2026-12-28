@@ -32,41 +32,21 @@ endif()
 
 # User might specify the MPI compiler wrappers directly, otherwise we need to supply MPI
 # as found from the CMake module
-if(NOT MPI_FOUND)
-  message(FATAL_ERROR "MPI is not found when trying to build GSLIB")
-endif()
 if(NOT CMAKE_C_COMPILER STREQUAL MPI_C_COMPILER)
   foreach(INCLUDE_DIR IN LISTS MPI_C_INCLUDE_DIRS)
     set(GSLIB_CFLAGS "${GSLIB_CFLAGS} -I${INCLUDE_DIR}")
   endforeach()
-  string(REPLACE ";" " " GSLIB_MPI_LIBRARIES "${MPI_C_LIBRARIES}")
-  set(GSLIB_LDFLAGS "${GSLIB_LDFLAGS} ${GSLIB_MPI_LIBRARIES}")
+  # Like CMake, skip the implicit link directories in the RPATHs to the MPI libraries (the
+  # linker flags have those of LIBRARY_PATH)
+  foreach(LIB IN LISTS MPI_C_LIBRARIES)
+    get_filename_component(LIB_DIR "${LIB}" DIRECTORY)
+    set(GSLIB_LDFLAGS "${GSLIB_LDFLAGS} ${LIB}")
+    if(IS_ABSOLUTE "${LIB}" AND NOT LIB_DIR IN_LIST CMAKE_C_IMPLICIT_LINK_DIRECTORIES AND
+       NOT LIB_DIR IN_LIST CMAKE_PLATFORM_IMPLICIT_LINK_DIRECTORIES)
+      set(GSLIB_LDFLAGS "${GSLIB_LDFLAGS} -Wl,-rpath,${LIB_DIR}")
+    endif()
+  endforeach()
 endif()
-
-# Don't build GSLIB with external BLAS (default option)
-list(APPEND GSLIB_OPTIONS
-  "BLAS=0"
-)
-
-# # Configure BLAS dependency
-# if(NOT "${BLAS_LAPACK_LIBRARIES}" STREQUAL "")
-#   string(REPLACE "$<SEMICOLON>" " " GSLIB_BLAS_LAPACK_LIBRARIES "${BLAS_LAPACK_LIBRARIES}")
-#   set(GSLIB_LDFLAGS "${GSLIB_LDFLAGS} ${GSLIB_BLAS_LAPACK_LIBRARIES}")
-#   if(BLA_VENDOR MATCHES "Intel")
-#     list(APPEND GSLIB_OPTIONS
-#       "BLAS=1"
-#       "MKL=1"
-#     )
-#   else()
-#     list(APPEND GSLIB_OPTIONS
-#       "BLAS=1"
-#     )
-#   endif()
-# else()
-#   list(APPEND GSLIB_OPTIONS
-#     "BLAS=0"
-#   )
-# endif()
 
 list(APPEND GSLIB_OPTIONS
   "CFLAGS=${GSLIB_CFLAGS}"

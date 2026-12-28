@@ -117,7 +117,7 @@ class Palace(CMakePackage, CudaPackage, ROCmPackage):
     depends_on("mpi")
     depends_on("blas")
     depends_on("lapack")
-    depends_on("zlib-api")
+    depends_on("zlib-api", when="@:0.20")
     depends_on("nlohmann-json")
     depends_on("nlohmann-json-schema-validator@2.4.0:", when="@0.16:")
     depends_on("fmt+shared", when="+shared")
@@ -125,8 +125,8 @@ class Palace(CMakePackage, CudaPackage, ROCmPackage):
     depends_on("scnlib+shared", when="+shared@0.14:")
     depends_on("scnlib~shared", when="~shared@0.14:")
     depends_on("eigen", type="build")
-    depends_on("lcov@1.15:", when="+coverage@0.16:", type="run")
-    depends_on("enzyme@0.0.206:", when="+enzyme@0.19:")
+    depends_on("lcov@1.15:", when="+coverage", type="run")
+    depends_on("enzyme@0.0.206:", when="+enzyme")
 
     conflicts(
         "~superlu-dist~strumpack~mumps",
@@ -162,7 +162,8 @@ class Palace(CMakePackage, CudaPackage, ROCmPackage):
 
     conflicts("^mumps+int64", msg="Palace requires MUMPS without 64 bit integers")
     with when("+mumps"):
-        depends_on("fortran", type="build")
+        # The superbuild compiles Fortran for MUMPS and STRUMPACK
+        depends_on("fortran", type="build", when="@:0.20")
         depends_on("mumps+metis")
         depends_on("mumps+parmetis", when="@:0.19")
         depends_on("mumps+parmetis", when="+parmetis")
@@ -183,11 +184,12 @@ class Palace(CMakePackage, CudaPackage, ROCmPackage):
         depends_on("superlu-dist~shared", when="~shared")
         depends_on("superlu-dist+int64", when="+int64")
         depends_on("superlu-dist~int64", when="~int64")
-        depends_on("superlu-dist+openmp", when="+openmp")
-        depends_on("superlu-dist~openmp", when="~openmp")
+        # CPU-only, as in the superbuild: with OpenMP, the solves can be inaccurate with more
+        # than one thread, and with GPU offload, SuperLU_DIST aborts on hosts without a GPU
+        depends_on("superlu-dist~openmp~cuda~rocm")
 
     with when("+strumpack"):
-        depends_on("fortran", type="build")
+        depends_on("fortran", type="build", when="@:0.20")
         depends_on("strumpack+butterflypack+zfp")
         depends_on("strumpack+parmetis", when="@:0.19")
         depends_on("strumpack+parmetis", when="+parmetis")
@@ -456,7 +458,9 @@ class Palace(CMakePackage, CudaPackage, ROCmPackage):
         depends_on("petsc~openmp", when="~openmp")
 
     with when("+arpack"):
-        depends_on("fortran", type="build")
+        # The CMake package of a static ARPACK-NG enables Fortran
+        depends_on("fortran", type="build", when="@:0.20")
+        depends_on("fortran", type="build", when="~shared")
         depends_on("arpack-ng+mpi+icb")
         depends_on("arpack-ng+shared", when="+shared")
         depends_on("arpack-ng~shared", when="~shared")
@@ -821,9 +825,27 @@ class Palace(CMakePackage, CudaPackage, ROCmPackage):
         depends_on("mfem+libunwind", when="build_type=Debug")
         depends_on("eigen@3.5:", type="build")
 
-    with when("@0.19:"):
-        depends_on("mfem+cudss", when="+cudss")
-        depends_on("cudss+mpi", when="+cudss")
+    with when("@0.21:"):
+        depends_on("mfem build_system=cmake")
+        # https://github.com/mfem/mfem/pull/5828 (the libunwind check of the CMake build
+        # passes without the library on aarch64, so MFEM does not link it)
+        depends_on(
+            "mfem+libunwind",
+            when="build_type=Debug",
+            patches=[
+                patch(
+                    "https://github.com/mfem/mfem/pull/5828.diff?full_index=1",
+                    sha256="8cc01737265a4fa682664889e91859cbcb9ba4eb2ebf5ef80d85e0313c71406a",
+                ),
+            ],
+        )
+        # palace/ uses CUDA, HIP, and cuDSS when MFEM does
+        depends_on("mfem~cuda", when="~cuda")
+        depends_on("mfem~rocm", when="~rocm")
+        depends_on("mfem~cudss", when="~cudss")
+
+    depends_on("mfem+cudss", when="+cudss")
+    depends_on("cudss+mpi", when="+cudss")
 
     with when("+libxsmm"):
         depends_on("libxsmm@2: blas=0")
@@ -848,7 +870,7 @@ class Palace(CMakePackage, CudaPackage, ROCmPackage):
         depends_on("libceed+shared", when="+shared")
         depends_on("libceed~shared", when="~shared")
 
-    with when("+sundials @0.14:"):
+    with when("+sundials"):
         depends_on("sundials+mpi+lapack~examples~examples-install")
         depends_on("sundials+shared", when="+shared")
         depends_on("sundials~shared", when="~shared")
@@ -906,10 +928,9 @@ class Palace(CMakePackage, CudaPackage, ROCmPackage):
             depends_on(f"mfem+umpire{cuda_variant}", when=f"{cuda_variant} @0.16:")
             depends_on(f"magma{cuda_variant}", when=f"{cuda_variant}")
             depends_on(f"libceed{cuda_variant}", when=f"{cuda_variant} @0.14:")
-            depends_on(f"sundials{cuda_variant}", when=f"+sundials{cuda_variant} @0.14:")
+            depends_on(f"sundials{cuda_variant}", when=f"+sundials{cuda_variant}")
             depends_on(f"slepc{cuda_variant}", when=f"+slepc{cuda_variant}")
             depends_on(f"petsc{cuda_variant}", when=f"+slepc{cuda_variant}")
-            depends_on(f"superlu-dist{cuda_variant}", when=f"+superlu-dist{cuda_variant}")
             depends_on(f"strumpack{cuda_variant}", when=f"+strumpack{cuda_variant}")
 
     with when("+rocm"):
@@ -926,37 +947,32 @@ class Palace(CMakePackage, CudaPackage, ROCmPackage):
             depends_on(f"mfem+umpire{rocm_variant}", when=f"{rocm_variant} @0.16:")
             depends_on(f"magma{rocm_variant}", when=f"{rocm_variant}")
             depends_on(f"libceed{rocm_variant}", when=f"{rocm_variant} @0.14:")
-            depends_on(f"sundials{rocm_variant}", when=f"+sundials{rocm_variant} @0.14:")
+            depends_on(f"sundials{rocm_variant}", when=f"+sundials{rocm_variant}")
             depends_on(f"slepc{rocm_variant}", when=f"+slepc{rocm_variant}")
             depends_on(f"petsc{rocm_variant}", when=f"+slepc{rocm_variant}")
-            depends_on(f"superlu-dist{rocm_variant}", when=f"+superlu-dist{rocm_variant}")
             depends_on(f"strumpack{rocm_variant}", when=f"+strumpack{rocm_variant}")
 
-    depends_on("catch2@3:", type="test")
+    # Catch2 3.16.1 passes the EXTRA_ARGS of catch_discover_tests to the test as one argument
+    # (https://github.com/catchorg/Catch2/issues/3239)
+    depends_on("catch2@3:3.16.0,3.16.2:", type="test")
+
+    @property
+    def root_cmakelists_dir(self):
+        # From 0.21, Spack builds Palace directly instead of through the superbuild
+        if self.spec.satisfies("@0.21:"):
+            return join_path(self.stage.source_path, "palace")
+        return self.stage.source_path
 
     def cmake_args(self):
         args = [
             self.define_from_variant("CMAKE_CXX_STANDARD", "cxxstd"),
             self.define_from_variant("BUILD_SHARED_LIBS", "shared"),
-            self.define_from_variant("PALACE_WITH_64BIT_INT", "int64"),
             self.define_from_variant("PALACE_WITH_ARPACK", "arpack"),
-            self.define_from_variant("PALACE_WITH_CUDA", "cuda"),
-            self.define_from_variant("PALACE_WITH_GSLIB", "gslib"),
-            self.define_from_variant("PALACE_WITH_HIP", "rocm"),
-            self.define_from_variant("PALACE_WITH_LIBXSMM", "libxsmm"),
-            self.define_from_variant("PALACE_WITH_MUMPS", "mumps"),
-            self.define_from_variant("PALACE_WITH_CUDSS", "cudss"),
             self.define_from_variant("PALACE_WITH_PARMETIS", "parmetis"),
-            self.define_from_variant("PALACE_WITH_OPENMP", "openmp"),
             self.define_from_variant("PALACE_WITH_SLEPC", "slepc"),
-            self.define_from_variant("PALACE_WITH_STRUMPACK", "strumpack"),
-            self.define_from_variant("PALACE_WITH_SUNDIALS", "sundials"),
-            self.define_from_variant("PALACE_WITH_SUPERLU", "superlu-dist"),
             self.define_from_variant("PALACE_BUILD_WITH_COVERAGE", "coverage"),
             self.define_from_variant("PALACE_BUILD_WITH_SANITIZERS", "asan"),
             self.define_from_variant("PALACE_WITH_ENZYME", "enzyme"),
-            self.define("PALACE_BUILD_EXTERNAL_DEPS", False),
-            self.define("PALACE_MFEM_USE_EXCEPTIONS", self.run_tests),
             # Pin the test suite's MPI ranks and OpenMP threads so CTest's
             # PROCESSORS accounting (ranks x threads) is exact. Unit [Parallel]
             # cases stay at 2 ranks (light, fast); regression cases use ~8 CPUs
@@ -983,15 +999,33 @@ class Palace(CMakePackage, CudaPackage, ROCmPackage):
         # Lets `palace --version` point at the full spec (`spack find /<hash>`)
         args.append(self.define("PALACE_BUILD_ID", f"Spack {self.spec.dag_hash()}"))
 
-        if self.spec.satisfies("@0.16:"):
-            args.append(self.define("MFEM_DIR", self.spec["mfem"].prefix))
-            if self.spec.satisfies("+enzyme"):
-                args.append(
-                    self.define(
-                        "ENZYME_DIR",
-                        self.spec["enzyme"].prefix.lib.join("cmake").join("Enzyme"),
-                    )
+        if self.spec.satisfies("+enzyme @:0.20"):
+            args.append(
+                self.define(
+                    "ENZYME_DIR", self.spec["enzyme"].prefix.lib.join("cmake").join("Enzyme")
                 )
+            )
+
+        # Before 0.21, Spack builds Palace through the superbuild, and Palace does not take
+        # its configuration and dependencies from MFEM's CMake package
+        if self.spec.satisfies("@:0.20"):
+            args.extend(
+                [
+                    self.define("PALACE_BUILD_EXTERNAL_DEPS", False),
+                    self.define_from_variant("PALACE_WITH_CUDA", "cuda"),
+                    self.define_from_variant("PALACE_WITH_HIP", "rocm"),
+                    self.define_from_variant("PALACE_WITH_OPENMP", "openmp"),
+                    self.define_from_variant("PALACE_WITH_GSLIB", "gslib"),
+                    self.define_from_variant("PALACE_WITH_MUMPS", "mumps"),
+                    self.define_from_variant("PALACE_WITH_CUDSS", "cudss"),
+                    self.define_from_variant("PALACE_WITH_STRUMPACK", "strumpack"),
+                    self.define_from_variant("PALACE_WITH_SUNDIALS", "sundials"),
+                    self.define_from_variant("PALACE_WITH_SUPERLU", "superlu-dist"),
+                ]
+            )
+
+        if self.spec.satisfies("@0.16:0.20"):
+            args.append(self.define("MFEM_DIR", self.spec["mfem"].prefix))
             if self.spec.satisfies("+mumps"):
                 args.append(self.define("MUMPS_DIR", self.spec["mumps"].prefix))
             if self.spec.satisfies("+cudss"):
@@ -1006,9 +1040,16 @@ class Palace(CMakePackage, CudaPackage, ROCmPackage):
             if self.spec.satisfies("@:0.19") or self.spec.satisfies("+parmetis"):
                 args.append(self.define("PARMETIS_DIR", self.spec["parmetis"].prefix))
             args.append(self.define("HYPRE_DIR", self.spec["hypre"].prefix))
-        else:
-            # Pass libraries down to the ExternalMFEM cmake file. Needed only
-            # before 0.16 because we compile MFEM with Spack afterwards.
+        elif self.spec.satisfies("@:0.15"):
+            # The superbuild builds MFEM and its dependencies before 0.16
+            args.extend(
+                [
+                    self.define_from_variant("PALACE_WITH_64BIT_INT", "int64"),
+                    self.define_from_variant("PALACE_WITH_LIBXSMM", "libxsmm"),
+                    self.define("PALACE_MFEM_USE_EXCEPTIONS", self.run_tests),
+                ]
+            )
+            # Pass libraries down to the ExternalMFEM cmake file
             hypre_packages = ["LAPACK", "BLAS"]
             if self.spec.satisfies("^hypre+umpire"):
                 hypre_packages.append("Umpire")
@@ -1019,13 +1060,6 @@ class Palace(CMakePackage, CudaPackage, ROCmPackage):
 
             # MPI compiler wrappers are not required, but MFEM test builds need to know to link
             # against MPI libraries.
-            if self.spec.satisfies("+superlu-dist"):
-                superlu_packages = ["ParMETIS", "METIS", "LAPACK", "BLAS", "MPI"]
-                if self.spec.satisfies("+openmp"):
-                    superlu_packages.append("OpenMP")
-                args.append(
-                    self.define("SuperLUDist_REQUIRED_PACKAGES", ";".join(superlu_packages))
-                )
             if self.spec.satisfies("+sundials"):
                 sundials_packages = ["LAPACK", "BLAS", "MPI"]
                 if self.spec.satisfies("+openmp"):
@@ -1176,9 +1210,9 @@ class Palace(CMakePackage, CudaPackage, ROCmPackage):
                 args.append(self.define("LIBXSMM_DIR", self.spec["libxsmm"].prefix))
             if self.spec.satisfies("+cuda") or self.spec.satisfies("+rocm"):
                 args.append(self.define("MAGMA_DIR", self.spec["magma"].prefix))
-        else:
-            # After v 0.13 gslib and libceed are built externally and
-            # so the directories for these are passed explicitly.
+        elif self.spec.satisfies("@:0.20"):
+            # From 0.14, gslib and libceed are built externally, and the superbuild takes
+            # their directories (from 0.21, palace/ finds libCEED with pkg-config)
             args.append(self.define("LIBCEED_DIR", self.spec["libceed"].prefix))
             if self.spec.satisfies("+gslib"):
                 args.append(self.define("GSLIB_DIR", self.spec["gslib"].prefix))
@@ -1186,17 +1220,22 @@ class Palace(CMakePackage, CudaPackage, ROCmPackage):
         return args
 
     def build(self, spec, prefix):
+        if self.run_tests and spec.satisfies("^mfem~exceptions"):
+            raise InstallError(
+                "Palace tests require mfem+exceptions. "
+                "Reinstall with: spack install palace ^mfem+exceptions"
+            )
         with working_dir(self.build_directory):
+            make()
             if self.run_tests:
-                if spec.satisfies("^mfem~exceptions"):
-                    raise InstallError(
-                        "Palace tests require mfem+exceptions. "
-                        "Reinstall with: spack install palace ^mfem+exceptions"
-                    )
                 make("palace-tests")
-            else:
-                make()
+
+    def check(self):
+        # --test builds and installs the unit tests, which are run with CTest separately
+        pass
 
     def install(self, spec, prefix):
-        # No install phase for Palace (always performed during build)
-        pass
+        # Before 0.21, the superbuild installs Palace while building it
+        if spec.satisfies("@0.21:"):
+            with working_dir(self.build_directory):
+                make("install")

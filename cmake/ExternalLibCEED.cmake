@@ -69,13 +69,6 @@ if(PALACE_WITH_LIBXSMM)
     "XSMM_DIR=${CMAKE_INSTALL_PREFIX}"
     "PKGCONF=pkg-config"  # Not every system provides the pkgconf command
   )
-  # LIBXSMM can require linkage with BLAS for fallback
-  if(NOT "${BLAS_LAPACK_LIBRARIES}" STREQUAL "")
-    string(REPLACE "$<SEMICOLON>" " " LIBCEED_BLAS_LAPACK_LIBRARIES "${BLAS_LAPACK_LIBRARIES}")
-    list(APPEND LIBCEED_OPTIONS
-      "BLAS_LIB=${LIBCEED_BLAS_LAPACK_LIBRARIES}"
-    )
-  endif()
 endif()
 if(PALACE_WITH_CUDA)
   list(APPEND LIBCEED_OPTIONS
@@ -93,7 +86,8 @@ if(PALACE_WITH_HIP)
     "ROCM_DIR=${ROCM_DIR}"
   )
   if(NOT "${CMAKE_HIP_ARCHITECTURES}" STREQUAL "")
-    list(GET CMAKE_HIP_ARCHITECTURES 0 LIBCEED_HIP_ARCH)
+    # HIP_ARCH goes to --offload-arch, which takes a comma-separated list
+    list(JOIN CMAKE_HIP_ARCHITECTURES "," LIBCEED_HIP_ARCH)
     list(APPEND LIBCEED_OPTIONS
       "HIP_ARCH=${LIBCEED_HIP_ARCH}"
     )

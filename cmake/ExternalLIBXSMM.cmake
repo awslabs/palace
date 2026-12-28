@@ -17,9 +17,7 @@ set(LIBXSMM_OPTIONS
   "CXX=${CMAKE_CXX_COMPILER}"
   "FC="
   "FORTRAN=0"
-  "BLAS=0"  # For now, no BLAS linkage (like PyFR)
   "SYM=1"   # Always build with symbols
-  "VERBOSE=1"
 )
 
 # macOS SDK from xcrun (https://github.com/libxsmm/libxsmm/pull/1116, in the next release)
@@ -44,12 +42,15 @@ if(CMAKE_BUILD_TYPE MATCHES "Debug|debug|DEBUG")
   )
 endif()
 
-# Fix libxsmmext library linkage on macOS
+# Link with the linker flags of the other dependencies, and fix libxsmmext library linkage
+# on macOS
+set(LIBXSMM_LDFLAGS "${CMAKE_SHARED_LINKER_FLAGS}")
 if(CMAKE_SYSTEM_NAME MATCHES "Darwin")
-  list(APPEND LIBXSMM_OPTIONS
-    "LDFLAGS=-undefined dynamic_lookup"
-  )
+  string(APPEND LIBXSMM_LDFLAGS " -undefined dynamic_lookup")
 endif()
+list(APPEND LIBXSMM_OPTIONS
+  "LDFLAGS=${LIBXSMM_LDFLAGS}"
+)
 
 string(REPLACE ";" "; " LIBXSMM_OPTIONS_PRINT "${LIBXSMM_OPTIONS}")
 message(STATUS "LIBXSMM_OPTIONS: ${LIBXSMM_OPTIONS_PRINT}")

@@ -30,12 +30,10 @@ list(APPEND ARPACK_OPTIONS
 )
 
 # Configure BLAS/LAPACK
-if(NOT "${BLAS_LAPACK_LIBRARIES}" STREQUAL "")
-  list(APPEND ARPACK_OPTIONS
-    "-DLAPACK_LIBRARIES=${BLAS_LAPACK_LIBRARIES}"
-    "-DBLAS_LIBRARIES=${BLAS_LAPACK_LIBRARIES}"
-  )
-endif()
+list(APPEND ARPACK_OPTIONS
+  "-DLAPACK_LIBRARIES=${BLAS_LAPACK_LIBRARIES}"
+  "-DBLAS_LIBRARIES=${BLAS_LAPACK_LIBRARIES}"
+)
 
 string(REPLACE ";" "; " ARPACK_OPTIONS_PRINT "${ARPACK_OPTIONS}")
 message(STATUS "ARPACK_OPTIONS: ${ARPACK_OPTIONS_PRINT}")
@@ -43,7 +41,6 @@ message(STATUS "ARPACK_OPTIONS: ${ARPACK_OPTIONS_PRINT}")
 # ARPACK-NG patches zdotc to a custom zzdotc, which unfortunately conflicts with a similar
 # patch from the reference ScaLAPACK, so we patch the patch
 set(ARPACK_PATCH_FILES
-  "${CMAKE_SOURCE_DIR}/extern/patch/arpack-ng/patch_build.diff"
   "${CMAKE_SOURCE_DIR}/extern/patch/arpack-ng/patch_zdotc.diff"
   "${CMAKE_SOURCE_DIR}/extern/patch/arpack-ng/patch_pzneupd.diff"
 )

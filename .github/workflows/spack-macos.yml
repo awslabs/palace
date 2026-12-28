@@ -22,7 +22,6 @@ concurrency:
   cancel-in-progress: true
 
 env:
-  SPACK_PACKAGES_COMMIT: 83a7913e7f6e0f46b403dca3f1bba7598d3d188e
   GITHUB_USER: ${{ github.actor }}
   GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
@@ -67,11 +66,17 @@ jobs:
         with:
           submodules: 'recursive'
 
+      - name: Read the spack-packages commit
+        id: spack-packages
+        run: |
+          commit=$(cat spack_repo/spack-packages-commit)
+          echo "commit=$commit" >> "$GITHUB_OUTPUT"
+
       - name: Setup Spack
         uses: spack/setup-spack@16b756799ede8b28951287f89bcd3fdb32ec1ca3 # v3.0.0
         with:
           spack_ref: releases/v1.2
-          packages_ref: ${{ env.SPACK_PACKAGES_COMMIT }}
+          packages_ref: ${{ steps.spack-packages.outputs.commit }}
           buildcache: true
           color: true
 
@@ -86,20 +91,7 @@ jobs:
           docs/src/developer/spack/setup-macos.sh
 
       - name: Patch Spack package.py files for known problems
-        run: |
-          PALACE_DIR=$PWD
-          cd "$(spack location --repo builtin)"
-          for patch in "$PALACE_DIR"/spack_repo/patches/*.diff; do
-            if [ -f "$patch" ]; then
-              if ! git apply --check "$patch" 2>/dev/null; then
-                echo "Cannot apply $patch (PR may have already been merged)"
-                echo "Please remove $patch from the Palace repo if the PR was merged"
-              else
-                echo "Applying patch: $patch"
-                git apply "$patch"
-              fi
-            fi
-          done
+        run: spack_repo/patches/apply.sh "$(spack location --repo builtin)" spack_repo/patches
 
       - name: Prepare spack.yaml
         run: |
@@ -107,7 +99,6 @@ jobs:
           # binaries carry platform=darwin + the microarch in their DAG hash, so
           # they never collide with the Linux OCI tags in the same cache.
           PALACE_BUILD_CACHE_NAME="palace-1.2"
-          echo "PALACE_BUILD_CACHE_NAME=${PALACE_BUILD_CACHE_NAME}" >> "${GITHUB_ENV}"
           echo "GHCR buildcache package: ghcr.io/awslabs/${PALACE_BUILD_CACHE_NAME}"
 
           # CI-specific settings stay out of the developer environment.
