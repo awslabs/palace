@@ -802,9 +802,13 @@ The `Excitation` settings can either be specified as non-negative integers or bo
     the port index and excitation index must be equal. This avoids ambiguity in the scattering
     matrix.
 
-[Plane waves](../features/planewave.md) share the excitation indices of the ports. There is no
-scattering matrix with plane waves, so the excitation indices of the ports are then kept as
-given: they are not promoted to the port `"Index"`, and need not match it.
+[Plane waves](../features/planewave.md) share the excitation indices of the ports. With plane
+waves, the excitation indices of the ports are kept as given: they are not promoted to the port
+`"Index"`. Without Floquet ports, there is no scattering matrix with plane waves, and they need
+not match it. With Floquet ports, the Floquet port S-parameters of the excitations of single
+plane waves are written next to those of the single ports, which must then give their
+`"Index"` as `"Excitation"`, unless a port shares the excitation of a plane wave, which
+leaves no S-parameters.
 
 For frequency domain driven simulations only, it is possible to specify multiple excitations in the
 same simulation using different positive integers ("multi-excitation"). These excitations are

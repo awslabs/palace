@@ -1017,8 +1017,10 @@ TEST_CASE("Config Index pools of the schema", "[config][Serial]")
 TEST_CASE("Config port excitations with plane waves", "[config][Serial]")
 {
   // A single port with "Excitation" 1 is upgraded to its "Index" for the S-parameters, and
-  // otherwise single ports must give their "Index" as "Excitation". There are none with
-  // plane waves, which share the excitation indices of the ports: these are kept as given.
+  // otherwise single ports must give their "Index" as "Excitation". Plane waves share the
+  // excitation indices of the ports, which are then kept as given: without Floquet ports,
+  // there are no S-parameters with plane waves, and with them, single ports must give their
+  // "Index" for the Floquet port S-parameters.
   json config = {
       {"Problem", {{"Type", "Driven"}, {"Output", "test_output"}}},
       {"Model", {{"Mesh", "test.msh"}}},
@@ -1055,6 +1057,19 @@ TEST_CASE("Config port excitations with plane waves", "[config][Serial]")
   config["Boundaries"]["LumpedPort"][0]["Excitation"] = 2;
   CHECK(PortExcitation() == std::pair(2, false));  // Alone in its excitation
 
+  // With a Floquet port, the plane wave has Floquet port S-parameters, and the single ports
+  // must then give their "Index", unless one shares the excitation of the plane wave.
+  config["Boundaries"]["FloquetPort"] = {
+      {{"Index", 4}, {"Attributes", {4}}, {"Excitation", 4}}};
+  CHECK_THROWS_WITH(PortExcitation(), Catch::Matchers::ContainsSubstring(
+                                          "for single ports next to plane waves"));
+  config["Boundaries"]["LumpedPort"][0]["Excitation"] = 3;
+  CHECK(PortExcitation() == std::pair(3, false));
+  config["Boundaries"]["LumpedPort"][0]["Excitation"] = true;
+  CHECK(PortExcitation() == std::pair(1, true));  // Excited with the plane wave
+  config["Boundaries"].erase("FloquetPort");
+
+  config["Boundaries"]["LumpedPort"][0]["Excitation"] = 2;
   config["Domains"].erase("PlaneWave");
   CHECK_THROWS_WITH(PortExcitation(), Catch::Matchers::ContainsSubstring(
                                           "\"Excitation\" must match \"Index\""));

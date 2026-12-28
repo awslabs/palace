@@ -2303,14 +2303,28 @@ std::optional<std::string> Validate(const BoundaryData &boundaries,
   CheckIndices(boundaries.floquetport, "FloquetPort");
   CheckIndices(boundaries.terminal, "Terminal");
 
-  // Check excitation indices match port indices for S-parameter calculation, without plane
-  // waves, and flux loop indices for the inductance matrix.
+  // Check excitation indices match port indices for S-parameter calculation, and flux loop
+  // indices for the inductance matrix. With plane waves, the excitation indices of the
+  // ports are kept as given (see BoundaryData), and only Floquet ports have S-parameters:
+  // those of the excitations of single plane waves, next to those of single ports, which
+  // must then give their "Index", unless a port shares the excitation of a plane wave.
   if (auto groups = GroupByExcitation(boundaries.lumpedport, boundaries.waveport,
                                       boundaries.floquetport);
       plane_wave.empty() && SingleSourceExcitations(groups) &&
       !SingleSourceExcitationsMatchIndices(groups))
   {
     errors << "\"Excitation\" must match \"Index\" for single ports to avoid ambiguity\n";
+  }
+  else if (!plane_wave.empty() && !boundaries.floquetport.empty() &&
+           SingleSourceExcitations(groups) &&
+           std::ranges::none_of(plane_wave, [&groups](const auto &pw)
+                                { return groups.contains(pw.second.excitation); }) &&
+           !std::ranges::all_of(groups,
+                                [](const auto &x) { return x.first == x.second[0]; }))
+  {
+    errors << "\"Excitation\" must match \"Index\" for single ports next to plane waves "
+              "with Floquet ports, to avoid ambiguity in the Floquet port S-parameters "
+              "(\"Excitation\": true is excitation 1 with plane waves)\n";
   }
   if (auto groups = GroupByExcitation(boundaries.fluxloop);
       SingleSourceExcitations(groups) && !SingleSourceExcitationsMatchIndices(groups))
