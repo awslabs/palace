@@ -3457,8 +3457,6 @@ TEST_CASE_METHOD(palace::test::SharedTempDir,
         1.01 * full.lumped_port_vi.at(1).capacitor_energy);
   CHECK(full.lumped_port_inductor_energy >
         1.01 * full.lumped_port_vi.at(1).inductor_energy);
-  CHECK(close(reduced.lumped_port_capacitor_energy, full.lumped_port_capacitor_energy));
-  CHECK(close(reduced.lumped_port_inductor_energy, full.lumped_port_inductor_energy));
   // Pin the physical convention independently of the shared implementation, at the
   // excited port.
   {

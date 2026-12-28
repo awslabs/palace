@@ -2522,8 +2522,8 @@ void PostOperator<solver_t>::MeasureFarField() const
 template <ProblemType solver_t>
 void PostOperator<solver_t>::MeasureInterfaceEFieldEnergy() const
 {
-  // Depends on Lumped Port Energy since this is used in normalization of participation
-  // ratio.
+  // Depends on the energies of the lumped ports and impedance boundaries since these are
+  // used in normalization of participation ratio.
 
   // Compute the surface dielectric participation ratio and associated quality factor for
   // the material interface given by index idx. We have:
@@ -2535,11 +2535,8 @@ void PostOperator<solver_t>::MeasureInterfaceEFieldEnergy() const
   measurement_cache.interface_eps_i.clear();
   if constexpr (HasEGridFunction<solver_t>())
   {
-    // Domain and port energies must have been measured first. E_cap returns zero if the
-    // solver does not support lumped ports.
-    //
-    // TODO: Should this not include other types of energy too (surface impedance case)?
-    // Without U, the participations are not measured.
+    // Domain, port, and impedance boundary energies must have been measured first. Without
+    // U, the participations are not measured.
     const auto energy_electric_all = measurement_cache.ElectricEnergyNormalization();
     if (!energy_electric_all)
     {

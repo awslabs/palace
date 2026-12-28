@@ -238,6 +238,7 @@ struct Measurement
   std::vector<DomainData> domain_E_field_energy_i;
   std::vector<DomainData> domain_H_field_energy_i;
 
+  // E_cap and E_ind of the active lumped ports and the impedance boundaries.
   double lumped_port_capacitor_energy = 0.0;
   double lumped_port_inductor_energy = 0.0;
 

@@ -1014,7 +1014,8 @@ present in domain ``j`` with associated loss tangent ``\tan{\delta}_j`` is given
 ```
 
 where, as above, ``\mathcal{E}^{elec}`` is the total time-averaged electric field energy in
-the domain, including the contributions due to capacitive lumped elements.
+the domain, including the contributions due to capacitive lumped elements and impedance
+boundaries.
 
 Likewise, the quality factor due to surface interface dielectric loss for interface ``j`` is
 given by
