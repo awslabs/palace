@@ -70,7 +70,8 @@ def level(w, dev, d, tag, numbers, from_tag, R, gap_stations=False, vertex_zones
     if s == "DONE":       # the mesher's own record (a DONE without it is WORKER-DIED: mesh.mesher_record)
         rec["mesh"] = m
         if rec["mesh"]["thick"].get("per_plane") and rec["mesh"]["thick"]["ok"]:
-            rec["join"] = mesh.join(d, tag, w.gmsh, kw["z_interval_max_um"], front=w.join_front)   # R185 (1)
+            rec["join"] = mesh.join(d, tag, w.gmsh, kw["z_interval_max_um"], front=w.join_front, seed=w.join_seed,
+                                    next_seeds=w.join_next_seeds)   # R185 (1); the seed way
         ok = rec["mesh"]["thick"]["ok"] and rec["mesh"]["thin"]["ok"]   # BF-R12: both legs by the mesher's own record
         join_ok = not rec.get("join") or rec["join"]["ok"]
         ok = ok and join_ok

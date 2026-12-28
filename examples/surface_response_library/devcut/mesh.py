@@ -21,7 +21,7 @@ import time
 import traceback
 
 from . import capwidth, clip, gates, jgap, recipe, records, split_planes, vzone
-from .join import CAVITY_MARK, FRONT_FLAG
+from .join import CAVITY_MARK, FRONT_FLAG, SEED_FLAG
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 WINDOW_MESHER = os.path.normpath(os.path.join(HERE, "..", "..", "cpw3d_surface", "window_validation"))
@@ -46,6 +46,22 @@ DELAUNAY_REFUSED = "DelaunayRefused("   # BF-R5 (MINOR-3): the record of a first
 # (Gmsh 4.15.2's Netgen optimizer dies on some cavities' zero-volume slivers); R185: only where both deaths left the cavity
 # mark, and then the model's every join is by the front (FrontDecided)
 JOIN_CRASH_RC = -signal.SIGSEGV
+# THE SEED WAY'S SEEDS, in this order: the next two after Gmsh's default Mesh.RandomSeed (1); no other basis
+SEED_WAY_SEEDS = (2, 3)
+
+
+class SeedDecided(Exception):
+    """THE SEED WAY, A THIRD MODEL-WIDE WAY: a join child of the model's front build (or of its build at a
+    seed) died by SIGSEGV inside the cavity's volume mesh generation (it left the cavity mark): the model is to be built
+    once more with EVERY join by the first way at the seed NEXT_SEED. Raised by join ONLY after such a crash, never after a
+    failed check or gate: a model that fails a check or a gate is not retried with another seed (that would be fishing
+    for a pass). Decided by devcut.build.build_at_depth (DECISION: the tag, the way that crashed, its seed, the code)."""
+
+    def __init__(self, tag, way, seed, rc, next_seed):
+        super().__init__("the join of %s by the %s died by SIGSEGV in the cavity's mesher: every join by the first way at "
+                         "seed %d" % (tag, way, next_seed))
+        self.decision = {"tag": tag, "join_way": way, "join_seed": seed, "rc": rc, "cavity_mark": True}
+        self.next_seed = next_seed
 
 
 class FrontDecided(Exception):
@@ -69,15 +85,19 @@ class FrontDecided(Exception):
 
 
 class Worker:
-    def __init__(self, log, region_size_max_um=None, join_front=False, wall_end_extent_um=None, far=None):
+    def __init__(self, log, region_size_max_um=None, join_front=False, wall_end_extent_um=None, far=None, join_seed=None,
+                 join_next_seeds=()):
         """REGION_SIZE_MAX_UM (P10BC-R100): the cap ladder's rung of the build this worker meshes (um): mesh.attempt and
         build.level give it to every job (the 15th token, the region's plan size max); None: no 15th token, today's line.
         JOIN_FRONT (P10BC-R185 (1)): every join of the build this worker meshes is by the front (join's FRONT).
         WALL_END_EXTENT_UM (BF-R11, R14): the wall-end bound of the build's retry (um), the 16th token of every thick job;
         None: no 16th token, today's line. FAR (the far recipe): {"recipe", "ends": MODEL/slot-ends.json,
-        "form"}: the 17th and 18th tokens of every job (far_form; the cure's ends); None: today's recipe, today's lines."""
+        "form"}: the 17th and 18th tokens of every job (far_form; the cure's ends); None: today's recipe, today's lines.
+        JOIN_SEED: every join of the build is by the seed way at that seed (join's SEED); JOIN_NEXT_SEEDS: the
+        seeds left after a marked crash of this build's front or seed way (join's NEXT_SEEDS; (): JOIN-FAULT as before)."""
         self.log, self.p, self.gmsh = log, None, {}
         self.region_size_max_um, self.join_front = region_size_max_um, join_front
+        self.join_seed, self.join_next_seeds = join_seed, tuple(join_next_seeds)
         self.wall_end_extent_um, self.far = wall_end_extent_um, far
 
     def start(self):
@@ -209,9 +229,10 @@ def mesher_record(w, job, d, tag):
     return ("MESH-UNREPEATED" if st == "DONE" and again != first else st), m, rep
 
 
-def join_child(d, tag, gmsh, bound, front_first=False):
+def join_child(d, tag, gmsh, bound, front_first=False, seed=None):
     """one join child in a FRESH process: python -B -m devcut.join in the package's directory, with the pinned Gmsh the
-    worker reported (its libraries alone on LD_LIBRARY_PATH), single-threaded; FRONT_FIRST: the second way's token.
+    worker reported (its libraries alone on LD_LIBRARY_PATH), single-threaded; FRONT_FIRST: the second way's token; SEED:
+    the seed way's token SEED_FLAG=SEED.
     P10BC-R185 (3): the record, the joined mesh and its manifest of an earlier child (or attempt) of TAG and the cavity
     mark are removed first: what the parent reads after it is this child's alone."""
     for f in ("join-%s.json", "thick-%s.msh2", "thick-%s.json", CAVITY_MARK):
@@ -219,11 +240,12 @@ def join_child(d, tag, gmsh, bound, front_first=False):
             os.remove(os.path.join(d, f % tag))
     env = dict(os.environ, LD_LIBRARY_PATH=gmsh["GMSH_LIBPATH"], **SINGLE_THREAD)
     return subprocess.run([sys.executable, "-B", "-m", "devcut.join", gmsh["GMSH_LIB"], d, tag] + bound +
-                          ([FRONT_FLAG] if front_first else []), cwd=os.path.dirname(HERE), env=env, capture_output=True,
+                          ([FRONT_FLAG] if front_first else []) + (["%s=%d" % (SEED_FLAG, seed)] if seed is not None else []),
+                          cwd=os.path.dirname(HERE), env=env, capture_output=True,
                           text=True)
 
 
-def join(d, tag, gmsh, z_interval_max_um=None, front=False):
+def join(d, tag, gmsh, z_interval_max_um=None, front=False, seed=None, next_seeds=()):
     """a two-plane cut: the per-plane thick meshes -> thick-TAG.msh2 (+ .json) by devcut.join in its own process, with the
     pinned Gmsh the worker reported; returns the record (or the JOIN error; the word JOIN-FAULT where the join's process
     failed: P10BC-R165 (2)). The process runs in the package's directory,
@@ -236,30 +258,40 @@ def join(d, tag, gmsh, z_interval_max_um=None, front=False):
     one left no mark, any other end of the repeat, every other death: JOIN-FAULT (a join after a SIGSEGV is never a
     stored JOIN). FRONT (R185 (1); the build's Worker.join_front): one fresh child, the cavity by the front from the start
     (FRONT_FLAG); any end but its join is JOIN-FAULT. The record says so: join_way ('first' | 'front'), first_way_rc and
-    first_way_cavity_mark (each first-way child's return code and whether it left the mark)."""
+    first_way_cavity_mark (each first-way child's return code and whether it left the mark). SEED (the
+    build's Worker.join_seed): one fresh child, the cavity by the first way at Gmsh's RandomSeed SEED, every other end as
+    the front's. NEXT_SEEDS (Worker.join_next_seeds): where the front's or the seed way's child dies by SIGSEGV leaving the
+    mark and a seed is left, SeedDecided names the first (the model built again at it); none left: JOIN-FAULT as before.
+    join_seed (None: none set, Gmsh's default) and, for the seed way ('first-seed'), seed_way_rc are stamped too."""
+    one = front or seed is not None   # one fresh child of the model's decided way: the front's or the seed way's
     d = os.path.abspath(d)
     bound = [] if z_interval_max_um is None else [repr(float(z_interval_max_um))]
     path, mark, rcs, marks = os.path.join(d, "join-%s.json" % tag), os.path.join(d, CAVITY_MARK % tag), [], []
-    while not front and len(rcs) < 2 and (not rcs or rcs[-1] == JOIN_CRASH_RC):
+    while not one and len(rcs) < 2 and (not rcs or rcs[-1] == JOIN_CRASH_RC):
         r = join_child(d, tag, gmsh, bound)
         rcs.append(r.returncode)
         marks.append(r.returncode == JOIN_CRASH_RC and os.path.exists(mark))
     if marks == [True, True]:
         raise FrontDecided(tag, rcs, marks)
-    if front:
-        r = join_child(d, tag, gmsh, bound, front_first=True)
-    stamp = {"join_way": "front" if front else "first", "first_way_rc": rcs, "first_way_cavity_mark": marks}
+    if one:
+        r = join_child(d, tag, gmsh, bound, front_first=seed is None, seed=seed)
+        if r.returncode == JOIN_CRASH_RC and os.path.exists(mark) and next_seeds:   # a marked crash alone
+            raise SeedDecided(tag, "front" if seed is None else "first-seed", seed, r.returncode, next_seeds[0])
+    stamp = {"join_way": "first-seed" if seed is not None else "front" if front else "first", "join_seed": seed,
+             "first_way_rc": rcs, "first_way_cavity_mark": marks}
+    if seed is not None:   # the seed way's one child
+        stamp["seed_way_rc"] = [r.returncode]
     if r.returncode != 0 or not os.path.exists(path):   # P10BC-R165 (2): the join PROCESS failed: a fault, never JOIN
         return dict({"ok": False, "word": "JOIN-FAULT", "error": ("join process rc %d: " % r.returncode + r.stderr)[-600:],
                      "record": {}}, **stamp)
     with open(path) as f:
         rec = json.load(f)
     err = str(rec.get("error"))
-    if not front and rcs == [0] and not rec["ok"] and err.startswith(CAVITY_INVALID):   # BF-R1: ONE WAY A MODEL
+    if not one and rcs == [0] and not rec["ok"] and err.startswith(CAVITY_INVALID):   # BF-R1: ONE WAY A MODEL
         raise FrontDecided(tag, rcs, marks, invalid=err[:300])
-    if not front and rcs == [0] and not rec["ok"] and err.startswith(DELAUNAY_REFUSED):   # BF-R5: the same
+    if not one and rcs == [0] and not rec["ok"] and err.startswith(DELAUNAY_REFUSED):   # BF-R5: the same
         raise FrontDecided(tag, rcs, marks, refused=err[:300])
-    if not rec["ok"] and (front or len(rcs) > 1 or not err.startswith(JOIN_OWN_ERRORS) or RESOURCE_TEXT.search(err)):
+    if not rec["ok"] and (one or len(rcs) > 1 or not err.startswith(JOIN_OWN_ERRORS) or RESOURCE_TEXT.search(err)):
         rec["word"] = "JOIN-FAULT"   # the process's own exception (memory, a file, its code), or a refusal after a SIGSEGV
     rec.update(stamp)
     return rec
@@ -315,7 +347,8 @@ def attempt(w, dev, d, tag, numbers, R, timeout=JOB_TIMEOUT_S, row_law="today", 
     if st == "DONE":     # the mesher's own record (a DONE without it is WORKER-DIED: mesher_record)
         rec["mesh"] = m
         if rec["mesh"]["thick"].get("per_plane") and rec["mesh"]["thick"]["ok"]:
-            rec["join"] = join(d, tag, w.gmsh, kw["z_interval_max_um"], front=w.join_front)   # R185 (1): the model's way
+            rec["join"] = join(d, tag, w.gmsh, kw["z_interval_max_um"], front=w.join_front, seed=w.join_seed,
+                               next_seeds=w.join_next_seeds)   # R185 (1): the model's way (the seed way's too)
             rec["mesh"]["thick"]["ok"] = rec["join"]["ok"]
         for side in ("thick", "thin"):
             f = os.path.join(d, "%s-%s.msh2" % (side, tag))

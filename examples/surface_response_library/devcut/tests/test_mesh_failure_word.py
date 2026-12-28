@@ -24,6 +24,7 @@ class RecordWorker:
     """a mesh worker whose every job writes the mesher's record mesh-TAG.json with LEGS ({side: error text or None}) and an
     empty mesh file for each leg that is ok (a two-plane thick leg: PER_PLANE, its plane L1's text); ends DONE."""
     region_size_max_um, wall_end_extent_um, join_front, far = None, None, False, None
+    join_seed, join_next_seeds = None, ()   # today's ways (no seed set, none left)
 
     def __init__(self, legs, per_plane=False):
         self.legs, self.per_plane, self.gmsh, self.jobs, self.stops = legs, per_plane, {}, 0, 0
