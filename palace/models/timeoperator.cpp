@@ -113,7 +113,6 @@ public:
     // dependence.
     space_op.GetExcitationVector(excitation_idx, NegJ);
     RHS.SetSize(2 * size_E + size_B + size_flux);
-
     RHS.UseDevice(true);
 
     // Inductive ports, whose flux linkage is integrated in time.
