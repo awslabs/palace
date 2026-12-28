@@ -6,6 +6,7 @@
 #include <complex>
 #include <iterator>
 #include <memory>
+#include <numbers>
 #include <regex>
 #include <string>
 #include <utility>
@@ -663,11 +664,134 @@ TEST_CASE("Quasi-Newton updates a stale preconditioner below PreconditionerLagTo
   }
 }
 
+// Two strings of length 1, held at one end, each with a damper of admittance 0.99 at the
+// other end, which absorbs most of the incident wave: T(λ) = K + λ C + λ² M, with n lumped
+// elements per string, is complex symmetric, and its modes are strongly damped, with Re λ
+// near -½ log(199). Their left eigenvectors conj(x) are far from the right ones. The
+// strings are equal, with degenerate modes, or their stiffness differs by 0.1%. With the
+// left vector L⁻ᴴ c of the eigenvalue correction, the iteration converges to all the modes,
+// at the first attempt from each guess: an eigenvalue 5% off, and the shape of the undamped
+// string, on the first string or on both. With T⁻¹ c, attempts stall.
+TEST_CASE("Quasi-Newton finds strongly damped modes", "[nleps][Serial]")
+{
+  constexpr int n = 20, num = 6;
+  constexpr double y = 0.99, tol = 1.0e-10;
+  const double detuning = GENERATE(0.0, 1.0e-3);
+  CAPTURE(detuning);
+  const DiagonalLorentzProblem p(std::vector<double>(2 * n, 1.0));
+  Eigen::MatrixXd k = Eigen::MatrixXd::Zero(2 * n, 2 * n), c = k,
+                  m = Eigen::MatrixXd::Identity(2 * n, 2 * n);
+  for (int i = 0; i < 2 * n; i++)
+  {
+    const double stiffness = n * n * ((i < n) ? 1.0 : 1.0 + detuning);
+    if (i % n > 0)
+    {
+      k(i, i - 1) = k(i - 1, i) = -stiffness;
+    }
+    if (i % n < n - 1)
+    {
+      k(i, i) = 2.0 * stiffness;
+    }
+    else
+    {
+      k(i, i) = stiffness;
+      m(i, i) = 0.5;
+      c(i, i) = y * n;
+    }
+  }
+  auto Matrix = [&](const Eigen::MatrixXd &a)
+  {
+    auto A = std::make_unique<mfem::SparseMatrix>(2 * n, 2 * n);
+    for (int i = 0; i < 2 * n; i++)
+    {
+      for (int j = std::max(i - 1, 0); j < std::min(i + 2, 2 * n); j++)
+      {
+        A->Add(i, j, a(i, j));
+      }
+    }
+    A->Finalize();
+    return A;
+  };
+  const ComplexParOperator K(Matrix(k), nullptr, *p.fespace),
+      C(Matrix(c), nullptr, *p.fespace), M(Matrix(m), nullptr, *p.fespace);
+
+  // The exact eigenvalues, from the companion matrix, by increasing Im λ > 0.
+  Eigen::MatrixXd companion = Eigen::MatrixXd::Zero(4 * n, 4 * n);
+  companion.topRightCorner(2 * n, 2 * n).setIdentity();
+  companion.bottomLeftCorner(2 * n, 2 * n) = -m.inverse() * k;
+  companion.bottomRightCorner(2 * n, 2 * n) = -m.inverse() * c;
+  const Eigen::VectorXcd lambda = companion.eigenvalues();
+  std::vector<std::complex<double>> exact;
+  std::copy_if(lambda.begin(), lambda.end(), std::back_inserter(exact),
+               [](auto l) { return l.imag() > 1.0; });
+  std::sort(exact.begin(), exact.end(), [](auto a, auto b) { return a.imag() < b.imag(); });
+  exact.resize(num);
+
+  std::vector<std::complex<double>> theta;
+  std::vector<ComplexVector> vecs;
+  for (int j = 0; j < num; j++)
+  {
+    theta.push_back(1.05 * exact[j]);
+    ComplexVector v(2 * n);
+    v = 0.0;
+    auto *vr = v.Real().HostWrite();
+    for (int i = 0; i < n; i++)
+    {
+      vr[i] = std::sin((j / 2 + 0.5) * std::numbers::pi * (i + 1) / n);
+      vr[n + i] = (j % 2) * vr[i];
+    }
+    vecs.push_back(std::move(v));
+  }
+  QuasiNewtonSolver qn(Mpi::World(),
+                       std::make_unique<SeedEigenpairs>(std::move(theta), std::move(vecs)),
+                       num, 1, true);
+  qn.SetTol(tol);
+  qn.SetMaxIter(40);
+  qn.SetOperators(K, C, M, EigenvalueSolver::ScaleType::NONE);
+  qn.SetExtraSystemMatrix(
+      [&](std::complex<double>)
+      {
+        return std::make_unique<ComplexParOperator>(
+            Matrix(Eigen::MatrixXd::Zero(2 * n, 2 * n)), nullptr, *p.fespace);
+      });
+  qn.SetPreconditionerUpdate(
+      [](std::complex<double>, std::complex<double>, std::complex<double>,
+         std::complex<double>)
+      {
+        return std::make_unique<DiagonalComplexOperator>(
+            std::vector<std::complex<double>>(2 * n, 1.0));
+      });
+  qn.SetNumModes(num, num);
+  qn.SetPreconditionerLag(1, 1.0e-4);
+  qn.SetMaxRestart(0);
+  qn.SetSymmetric(true);
+  auto gmres = std::make_unique<GmresSolver<ComplexOperator>>(Mpi::World(), 0);
+  gmres->SetRelTol(1.0e-12);
+  gmres->SetMaxIter(6 * n);
+  ComplexKspSolver ksp(std::move(gmres), std::make_unique<ScaledDiagonalInverse>(1.0));
+  qn.SetLinearSolver(ksp);
+  qn.SetShiftInvert(std::complex<double>(0.0, 1.0));
+  int nconv = 0;
+  const auto out = test::CaptureStdout([&] { nconv = qn.Solve(); });
+  CAPTURE(out);
+  REQUIRE(nconv == num);
+  for (int j = 0; j < num; j++)
+  {
+    CAPTURE(j, qn.GetEigenvalue(j), exact[j]);
+    CHECK(std::abs(qn.GetEigenvalue(j) - exact[j]) <= 1.0e-8 * std::abs(exact[j]));
+    CHECK(qn.GetError(j, EigenvalueSolver::ErrorType::BACKWARD) <= tol);
+  }
+  CHECK(out.find("did not converge") == std::string::npos);
+  CHECK(out.find("stalled") == std::string::npos);
+}
+
 // A problem of a single dof: on more processes, the others have no unknowns, and take part
 // in the solve all the same.
 TEST_CASE("Quasi-Newton on processes without unknowns", "[nleps][Serial][Parallel]")
 {
   constexpr double k0 = 4.0, tol = 1.0e-10;
+  const bool symmetric = GENERATE(false, true);
+  CAPTURE(symmetric);
   const DiagonalLorentzProblem p(std::vector<double>{k0});
   REQUIRE(p.LocalSize() == (Mpi::Root(Mpi::World()) ? 1 : 0));
   const auto roots = p.Roots(k0);
@@ -690,6 +814,7 @@ TEST_CASE("Quasi-Newton on processes without unknowns", "[nleps][Serial][Paralle
   qn.SetNumModes(1, 1);
   qn.SetPreconditionerLag(1, 0.0);
   qn.SetMaxRestart(0);
+  qn.SetSymmetric(symmetric);
   auto gmres = std::make_unique<GmresSolver<ComplexOperator>>(Mpi::World(), 0);
   gmres->SetRelTol(1.0e-12);
   gmres->SetMaxIter(100);

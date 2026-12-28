@@ -347,6 +347,10 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     condition was that of a growing instead of a decaying wave. In driven simulations, it
     was for a permittivity with a small gain where Re{ε} < 0.
     [PR 1371](https://github.com/awslabs/palace/pull/1371).
+  - Improved the convergence of the `"Hybrid"` nonlinear eigenvalue solver for modes with
+    strong damping, without a Floquet wave vector: it took many iterations, stalled, or
+    converged to a mode farther from the target.
+    [PR 1371](https://github.com/awslabs/palace/pull/1371).
   - Fixed the PML quadrature unit test hanging on 3 or more MPI processes.
     [PR 1366](https://github.com/awslabs/palace/pull/1366).
   - Fixed two unit tests that failed on some numbers of MPI processes because they checked

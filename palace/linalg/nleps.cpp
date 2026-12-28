@@ -598,13 +598,42 @@ int QuasiNewtonSolver::Solve()
       linalg::AXPY(1.0, MatVecMult(X, y), x1);
     };
 
-    // Compute w0 = T^-1 c and normalize it. The w0 vector is only used as a
-    // projection direction for the eigenvalue correction, so moderate accuracy suffices.
-    opInv->SetRelTol(std::max(ksp_rel_tol, inexact_tol));
-    deflated_solve(c, c2, w0, w2);
-    double norm_w0 = std::sqrt(std::abs(linalg::Dot(GetComm(), w0, w0)) + w2.squaredNorm());
-    w0 *= 1.0 / norm_w0;
-    w2 *= 1.0 / norm_w0;
+    // Compute the left vector [w0, w2] of the eigenvalue correction and normalize it. It is
+    // L⁻ᴴ [c, c2], with L the matrix of deflated_solve, for the correction to keep the
+    // product of [c, c2] and the eigenvector estimate: w2 = G⁻¹ (Xᴴ c - Sᴴ c2) and
+    // w0 = T⁻ᴴ (c - X w2), with T⁻ᴴ b = conj(T⁻¹ conj(b)) for a complex-symmetric T.
+    // Otherwise, L⁻¹ [c, c2] takes its place, which is the same for a Hermitian T without
+    // deflation. This is only a projection direction, so moderate accuracy suffices.
+    auto compute_w0 = [&]()
+    {
+      opInv->SetRelTol(std::max(ksp_rel_tol, inexact_tol));
+      if (symmetric)
+      {
+        z = c;
+        if (k > 0)
+        {
+          w2 = -(eig_opInv * Eigen::MatrixXcd::Identity(k, k) - H).adjoint() * c2;
+          for (int j = 0; j < k; j++)
+          {
+            w2(j) += linalg::Dot(GetComm(), c, X[j]);
+          }
+          w2 = G_lu.solve(w2).eval();
+          linalg::AXPY(-1.0, MatVecMult(X, w2), z);
+        }
+        z.Conj();
+        opInv->Mult(z, w0);
+        w0.Conj();
+      }
+      else
+      {
+        deflated_solve(c, c2, w0, w2);
+      }
+      const double norm_w0 =
+          std::sqrt(std::abs(linalg::Dot(GetComm(), w0, w0)) + w2.squaredNorm());
+      w0 *= 1.0 / norm_w0;
+      w2 *= 1.0 / norm_w0;
+    };
+    compute_w0();
 
     // Evaluate the deflated residual r = T(lam) vv + T(lam) X (lam I - H)^-1 vv2, with
     // rr2 = X^* vv. A2_out returns the built A2 operator so the caller can hold onto it
@@ -906,13 +935,7 @@ int QuasiNewtonSolver::Solve()
         opP = (*funcP)(1.0 + 0.0i, eig_opInv, eig_opInv * eig_opInv,
                        eig_opInv / std::complex<double>(0.0, 1.0));
         opInv->SetOperators(*opA, *opP);
-        // Recompute w0 and normalize.
-        opInv->SetRelTol(std::max(ksp_rel_tol, inexact_tol));
-        deflated_solve(c, c2, w0, w2);
-        double norm_w0 =
-            std::sqrt(std::abs(linalg::Dot(GetComm(), w0, w0)) + w2.squaredNorm());
-        w0 *= 1.0 / norm_w0;
-        w2 *= 1.0 / norm_w0;
+        compute_w0();
       }
 
       it++;
