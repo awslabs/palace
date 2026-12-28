@@ -2128,9 +2128,9 @@ PartitionCellEnergies(const mfem::ParFiniteElementSpace &fespace, const CellInte
 namespace
 {
 
-// Each local element's ball (the whole element's: centre and radius), the box of the
-// centres (box.lo > box.hi: no element), the largest radius and the largest of 1 and every
-// |centre coordinate|: the build's own loop, also RulesReachOf's.
+// Each local element's ball (ElementMap::Ball's, inlined here by the compiler: a copy whose
+// bits must stay the routine's), the box of the centres (lo > hi: none), the largest radius
+// and the largest of 1 and every |centre coordinate|: the build's own loop, RulesReachOf's.
 void ElementBalls(const mfem::ParMesh &mesh, std::vector<std::array<double, 4>> &ball,
                   RulesReach &box, double &r_max, double &scale)
 {
