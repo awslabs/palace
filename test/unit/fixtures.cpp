@@ -8,6 +8,9 @@
 #include <string>
 #include <system_error>
 #include <vector>
+#include <catch2/reporters/catch_reporter_event_listener.hpp>
+#include <catch2/reporters/catch_reporter_registrars.hpp>
+#include "fem/integrator.hpp"
 #include "utils/communication.hpp"
 
 namespace palace::test
@@ -31,6 +34,24 @@ fs::path MakeUniqueTempDir(const std::string &prefix)
   buf.push_back('\0');
   return mkdtemp(buf.data()) ? fs::path(buf.data()) : fs::path();
 }
+
+// The quadrature settings which an IoData sets for the whole process, back to their
+// defaults for each test case: a test which sets only the order of its space does not
+// depend on the IoData of another, which runs before it in a random order.
+class QuadratureDefaults : public Catch::EventListenerBase
+{
+public:
+  using Catch::EventListenerBase::EventListenerBase;
+
+  void testCaseStarting(const Catch::TestCaseInfo &) override
+  {
+    fem::DefaultIntegrationOrder::q_order_jac = true;
+    fem::DefaultIntegrationOrder::q_order_extra_pk = 0;
+    fem::DefaultIntegrationOrder::q_order_extra_qk = 0;
+  }
+};
+
+CATCH_REGISTER_LISTENER(QuadratureDefaults)
 
 }  // namespace
 
