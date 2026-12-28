@@ -2036,6 +2036,89 @@ TEST_CASE(
       });
 }
 
+TEST_CASE(
+    "IdentificationV2 stations: a rank's dealt part that lacks runs names each run by "
+    "its index in the whole list",
+    "[identificationv2][Parallel]")
+{
+  // The box cut into slabs along x, one a rank; six runs, most of them short in x, so that
+  // a rank's part lacks the runs its slab cannot meet and its list's places differ from the
+  // whole list's: every vertex message names its run by the whole list's index, and the
+  // stations of every part are the whole list's, bit for bit.
+  const int P = Mpi::Size(MPI_COMM_WORLD);
+  const std::vector<std::vector<double>> groups = {{10, -5, 0}, {10, 5, 0}};
+  const std::vector<std::array<double, 4>> runs = {{1, 7, -6, 0}, {13, 19, -3, 2},
+                                                   {1, 19, 0, 0}, {12, 18, 3, 0},
+                                                   {2, 8, 6, 2},  {14, 19, -6, 2}};
+  std::vector<SectionStretch> stretches;
+  for (std::size_t k = 0; k < runs.size(); k++)
+  {
+    const auto &[x0, x1, y, z] = runs[k];
+    const std::vector<double> line = {x0, y, z, x1, y, z};
+    stretches.push_back(
+        Stretch(static_cast<int>(k), "sec", line, 0.5, x1 - x0 - 0.5, 1, 1, groups));
+  }
+  const double R = 1.0, tau = kInFaceToleranceOverR * R, ls = 1.0;
+  const BoxSpec box;
+  auto serial = Box(box, false);
+  std::vector<int> partition;
+  for (int e = 0; e < serial.GetNE(); e++)
+  {
+    mfem::Vector c(3);
+    serial.GetElementCenter(e, c);
+    partition.push_back(std::clamp(static_cast<int>(c(0) * P / 20.0), 0, P - 1));
+  }
+  mfem::ParMesh mesh(MPI_COMM_WORLD, serial, partition.data());
+  const int rank = Mpi::Rank(mesh.GetComm());
+  const auto blocks = OwnerBlocks(StretchWork(stretches, R), P);
+  const auto whole = StationsOnMesh(mesh, stretches, blocks, 2, ls, tau);
+  std::vector<ServedStretch> all;
+  for (std::size_t i = 0; i < stretches.size() && Mpi::Root(mesh.GetComm()); i++)
+  {
+    all.emplace_back().owner = static_cast<std::int64_t>(i);
+    all.back().builds = {"sec"}, all.back().stretch = stretches[i];
+  }
+  const auto dealt =
+      DealServedStretches(all, blocks, MeshVertexBox(mesh, ls), tau, mesh.GetComm());
+  std::vector<SectionStretch> local;
+  for (const auto &s : dealt.list)
+  {
+    local.push_back(s.stretch);
+  }
+  double held = static_cast<double>(dealt.list.size()), at_other_place = 0.0;
+  for (std::size_t k = 0; k < dealt.list.size(); k++)
+  {
+    at_other_place += (dealt.global[k] != static_cast<std::int64_t>(k)) ? 1.0 : 0.0;
+  }
+  Mpi::GlobalSum(1, &held, mesh.GetComm());
+  Mpi::GlobalSum(1, &at_other_place, mesh.GetComm());
+  if (P > 1)  // the fixture means what it says: parts lack runs, places differ
+  {
+    CHECK(held < static_cast<double>(P * stretches.size()));
+    CHECK(at_other_place > 0.0);
+  }
+  const auto part = StationsOnMesh(mesh, local, dealt.rank_of, 2, ls, tau, dealt.global);
+  std::size_t stations = 0;
+  for (std::size_t k = 0; k < dealt.list.size(); k++)
+  {
+    const auto &a = part[k], &b = whole[static_cast<std::size_t>(dealt.global[k])];
+    CAPTURE(rank, k, dealt.global[k]);
+    CHECK(a.breakpoints == b.breakpoints);
+    REQUIRE(a.stations.size() == b.stations.size());
+    stations += a.stations.size();
+    for (std::size_t j = 0; j < a.stations.size(); j++)
+    {
+      CHECK((a.stations[j].xi == b.stations[j].xi &&
+             a.stations[j].weight == b.stations[j].weight &&
+             a.stations[j].point == b.stations[j].point &&
+             a.stations[j].set == b.stations[j].set));
+    }
+  }
+  double total = static_cast<double>(stations);
+  Mpi::GlobalSum(1, &total, mesh.GetComm());
+  CHECK(total > 0.0);  // stations were formed (the runs meet the mesh's vertices)
+}
+
 TEST_CASE("IdentificationV2 stations: a vertex's message for a run its owner does not hold "
           "stops the run on every rank",
           "[identificationv2][Parallel]")
