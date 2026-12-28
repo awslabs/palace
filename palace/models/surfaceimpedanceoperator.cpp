@@ -22,8 +22,27 @@ namespace
 {
 
 std::unique_ptr<Operator> AssembleBdrMassMatrix(const FiniteElementSpace &fespace,
-                                                const MaterialPropertyCoefficient &fb)
+                                                const MaterialOperator &mat_op,
+                                                MaterialPropertyCoefficient &fb)
 {
+  // Leave out the boundary elements of the PML regions, as the total field energies do
+  // (DomainPostOperator).
+  if (mat_op.HasPML())
+  {
+    const auto pml_attributes = mat_op.GetPMLAttributes();
+    mfem::Array<int> bulk;
+    for (const auto &[attr, nbr_attrs] : fespace.GetMesh().GetCeedBdrAttributes())
+    {
+      for (const auto &[nbr_attr, ceed_attr] : nbr_attrs)
+      {
+        if (!std::ranges::binary_search(pml_attributes, nbr_attr))
+        {
+          bulk.Append(ceed_attr);
+        }
+      }
+    }
+    fb.RestrictCoefficient(bulk);
+  }
   BilinearForm m(fespace);
   m.SkipZeroCoefficientElements();
   if (!fb.empty())  // Can be empty on some processes only
@@ -246,7 +265,7 @@ SurfaceImpedanceOperator::GetCapacitanceMassMatrix(const FiniteElementSpace &fes
   }
   MaterialPropertyCoefficient fb(mat_op.MaxCeedBdrAttribute());
   AddMassBdrCoefficients(1.0, fb);
-  return AssembleBdrMassMatrix(fespace, fb);
+  return AssembleBdrMassMatrix(fespace, mat_op, fb);
 }
 
 std::unique_ptr<Operator> SurfaceImpedanceOperator::GetInverseInductanceMassMatrix(
@@ -258,7 +277,7 @@ std::unique_ptr<Operator> SurfaceImpedanceOperator::GetInverseInductanceMassMatr
   }
   MaterialPropertyCoefficient fb(mat_op.MaxCeedBdrAttribute());
   AddStiffnessBdrCoefficients(1.0, fb);
-  return AssembleBdrMassMatrix(fespace, fb);
+  return AssembleBdrMassMatrix(fespace, mat_op, fb);
 }
 
 }  // namespace palace

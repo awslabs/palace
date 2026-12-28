@@ -17,6 +17,7 @@
 #include "models/domainpostoperator.hpp"
 #include "models/materialoperator.hpp"
 #include "models/postoperator.hpp"
+#include "models/surfaceimpedanceoperator.hpp"
 #include "utils/communication.hpp"
 #include "utils/configfile.hpp"
 #include "utils/constants.hpp"
@@ -172,6 +173,18 @@ TEST_CASE("DomainPostOperator - PML Regions", "[domainpostoperator][pml][Serial]
   CHECK_THAT(dom_post_op.GetMagneticFieldEnergy(*B), WithinRel(0.5 * b2, 1.0e-12));
   CHECK_THAT(dom_post_op.GetDomainMagneticFieldEnergy(2, *B), WithinRel(0.5 * b2, 1.0e-12));
   CHECK_THAT(dom_post_op.GetPMLMagneticFieldEnergy(*B), WithinRel(0.5 * b2, 1.0e-12));
+
+  // An impedance boundary on the side x = 0 (boundary attribute 5), with E_t = (2, 0), of
+  // which the unit area next to the physical region stores 1/4 Cs |E_t|².
+  config::ImpedanceData impedance;
+  impedance.Cs = 3.0;
+  impedance.attributes = {5};
+  const SurfaceImpedanceOperator surf_z_op({impedance}, {}, Units(1.0, 1.0), mat_op,
+                                           palace_mesh);
+  const auto M_cap = surf_z_op.GetCapacitanceMassMatrix(nd_fespace);
+  REQUIRE(M_cap);
+  CHECK_THAT(DomainPostOperator::GetFieldEnergy(*M_cap, *E, dom_post_op.D),
+             WithinRel(0.25 * 3.0 * 1.25 * 4.0, 1.0e-12));
 }
 
 TEST_CASE("DomainPostOperator - Frequency-dependent electric energy",
