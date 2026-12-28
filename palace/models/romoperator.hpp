@@ -143,6 +143,9 @@ private:
   std::vector<double> z;
 
 public:
+  // Add the sample with coefficients c at a frequency which is not a support point yet. A
+  // sample whose snapshot is in the span of the previous ones adds the support point, but
+  // no direction to the snapshot matrix.
   void AddSolutionSample(double omega, const Eigen::VectorXcd &c);
   // Location of the maximum error in the range of the samples. With a communicator, the
   // search is split over its processes (same result).
@@ -328,7 +331,7 @@ protected:
   // region, so the plane waves with the same one share them.
   struct PlaneWaveTerm
   {
-    std::vector<int> excitations;       // Plane waves (excitation indices) of the term
+    std::vector<int> plane_waves;       // Indices of the plane waves of the term
     const Vector *tf_marker;            // True-dof marker of P_T (not owned)
     mfem::Array<int> tdofs, elements;   // Local layer true dofs and elements
     std::array<Eigen::MatrixXcd, 3> U;  // Rows of U_X on tdofs, for X = K, C, M

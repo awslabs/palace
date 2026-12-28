@@ -823,6 +823,10 @@ they inherit the error of the linear solver. If
 to `"AdaptiveTol"`, the interpolation can become ill-conditioned and *Palace* may warn
 about rank-deficient minimal rational interpolation matrices. In that case, tighten the
 linear solver tolerance, loosen the adaptive tolerance, or validate with a uniform solve.
+Near high-Q resonances, where the samples are dominated by the same few modes, the
+linearized state of a new sample can even be in the span of those of the previous samples,
+to round-off: the sample is then a support point of the interpolation, which does not
+suggest it again, but adds no direction to it.
 
 ## Other boundary conditions
 

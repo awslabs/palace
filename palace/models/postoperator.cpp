@@ -232,7 +232,7 @@ PostOperator<solver_t>::PostOperator(const config::ProblemData &problem,
         {
           phi += 2.0 * std::numbers::pi;
         }
-        farfield_back.emplace(idx, std::make_pair(theta, phi));
+        farfield_back.emplace(src.excitation, std::make_pair(theta, phi));
       }
     }
   }
@@ -2243,7 +2243,9 @@ void PostOperator<solver_t>::MeasureFloquetPortsPlaneWave() const
     // the sign of the polarization along the TE or TM unit vector of the port.
     MFEM_VERIFY(Es, "Missing scattered field for the Floquet port S-parameters!");
     const auto &floquet_port_op = fem_op->GetFloquetPortOp();
-    const auto &src = fem_op->GetPlaneWaveOp().GetSource(measurement_cache.ex_idx);
+    const auto &plane_wave_op = fem_op->GetPlaneWaveOp();
+    const int pw_idx = *plane_wave_op.GetExcitationPlaneWave(measurement_cache.ex_idx);
+    const auto &src = plane_wave_op.GetSource(pw_idx);
     const auto illuminated = floquet_port_op.GetIlluminatedPort(src.direction);
     if (!illuminated)
     {
@@ -2283,7 +2285,7 @@ void PostOperator<solver_t>::MeasureFloquetPortsPlaneWave() const
                              port_in.GetArea() / (2.0 * src.mu_r * src.c);
     MFEM_VERIFY(std::abs(power - power_inc) <= 0.1 * power_inc && std::abs(s) > 0.0,
                 "The incident wave of plane wave "
-                    << measurement_cache.ex_idx << " on Floquet port " << *illuminated
+                    << pw_idx << " on Floquet port " << *illuminated
                     << " carries the power " << power << " instead of " << power_inc
                     << ": its order must be an output order of the port (MaxOrder)!");
     const std::complex<double> a_inc = std::sqrt(power) * s / std::abs(s);
@@ -2313,15 +2315,18 @@ void PostOperator<solver_t>::MeasureFloquetPorts() const
       return;
     }
     // For the excitation of a single plane wave, the Floquet port S-parameters are
-    // normalized to the incident plane wave instead of an incident Floquet mode, and they
-    // are not defined when a plane wave is excited together with other sources.
-    const auto &ex = fem_op->GetPortExcitations().excitations.at(measurement_cache.ex_idx);
-    if (ex.IsPlaneWaveOnly())
+    // normalized to the incident plane wave instead of an incident Floquet mode.
+    if (fem_op->GetPortExcitations()
+            .excitations.at(measurement_cache.ex_idx)
+            .IsPlaneWaveOnly())
     {
       MeasureFloquetPortsPlaneWave();
       return;
     }
-    if (!ex.plane_wave.empty())
+    // Otherwise they are normalized to the incident Floquet mode of a port, so they are
+    // only computed when every excitation is a single port or a single plane wave (see
+    // PostOperatorCSV::InitializeFloquetPortS).
+    if (!fem_op->GetPortExcitations().HasFloquetPortSParameters())
     {
       return;
     }
@@ -2566,7 +2571,9 @@ void PostOperator<solver_t>::MeasureFarField() const
     {
       if (idx == measurement_cache.ex_idx)
       {
-        measurement_cache.farfield.E0 = fem_op->GetPlaneWaveOp().GetSource(idx).amplitude;
+        const auto &plane_wave_op = fem_op->GetPlaneWaveOp();
+        measurement_cache.farfield.E0 =
+            plane_wave_op.GetSource(*plane_wave_op.GetExcitationPlaneWave(idx)).amplitude;
         measurement_cache.farfield.thetaphi_back = thetaphi;
         measurement_cache.farfield.E_back = rE[i];
       }
@@ -3538,6 +3545,23 @@ std::optional<double> PostOperator<solver_t>::MeasureAndPrintAll(
   };
   std::set<int> filled_voltage_postpro;
 
+  // The current I = ∮ H · t dl needs Ht = μ⁻¹ Bt. The tangential values of the elements
+  // sharing an edge differ, so take their mean, which does not depend on the partitioning.
+  std::unique_ptr<GridFunction> Ht_inplane;
+  if (HasCurrent())
+  {
+    const auto &mat_op = fem_op->GetMaterialOp();
+    Ht_inplane = std::make_unique<GridFunction>(fem_op->GetNDSpace(), true);
+    ModeInPlaneHCoefficient ht_real_coeff(mat_op, E->Real(), E->Imag(), En->Real(),
+                                          En->Imag(), kn.real(), kn.imag(), omega, true);
+    ModeInPlaneHCoefficient ht_imag_coeff(mat_op, E->Real(), E->Imag(), En->Real(),
+                                          En->Imag(), kn.real(), kn.imag(), omega, false);
+    Ht_inplane->Real().ProjectDiscCoefficient(ht_real_coeff,
+                                              mfem::GridFunction::ARITHMETIC);
+    Ht_inplane->Imag().ProjectDiscCoefficient(ht_imag_coeff,
+                                              mfem::GridFunction::ARITHMETIC);
+  }
+
   // Compute impedance for each configured entry. P is the Poynting power of the
   // power-normalized mode (|P| ≈ 1), computed by the caller on the mode eigensolver.
   for (const auto &[idx, cfg] : impedance_postpro)
@@ -3567,7 +3591,7 @@ std::optional<double> PostOperator<solver_t>::MeasureAndPrintAll(
     if (cfg.has_current)
     {
       auto I = ComputeCurrent(cfg.current_path, cfg.has_current_path, cfg.current_marker,
-                              cfg.current_integrator.get(), *Bt_inplane);
+                              cfg.current_integrator.get(), *Ht_inplane);
       if (std::abs(I) > 1e-30)
       {
         result.Z_VI = V / I;

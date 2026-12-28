@@ -1133,6 +1133,26 @@ TEST_CASE("Quasi-Newton returns a degenerate eigenvalue as often as its multipli
   CHECK(std::abs(r.overlap(3, 4)) < 0.99);
 }
 
+// An initial guess whose eigenvector has zero mean is refined as given, without the phase
+// normalization of the other guesses. Dofs 1 and 2 have the same roots, and the guess of
+// the upper root with the difference of their eigenvectors converges to that root with
+// this eigenvector, half of ‖x‖² on each dof.
+TEST_CASE("Quasi-Newton refines an initial guess of zero mean", "[nleps][Serial][Parallel]")
+{
+  constexpr double tol = 1.0e-10;
+  const DiagonalLorentzProblem p(CoupledDofs({4.0, 4.0}));
+  RequireNotFirstDofs(p, 2);
+  const auto up4 = UpperRoot(p, 4.0);
+  const std::complex<double> off(1.0e-4, 1.0e-4);
+  const auto r = RunQuasiNewtonV(p, {{up4 + off, {{1, 1.0}, {2, -1.0}}}}, 1, 1.5, tol);
+  CAPTURE(r.out);
+  REQUIRE(r.eig.size() == 1);
+  CAPTURE(r.eig[0], up4);
+  CHECK(std::abs(r.eig[0] - up4) <= 1.0e-8 * std::abs(up4));
+  CHECK(r.residual[0] <= tol);
+  CHECK(std::abs(r.weight[0] - 0.5) <= 1.0e-12);
+}
+
 // The first MaxRestart convergences of a guess at or below the target, once deflated, are
 // followed by a new attempt without counting a restart, and the next ones count: the
 // eigenvalues below the target can be without number. Here the first guess is that of a

@@ -88,6 +88,7 @@ A plane wave is an excitation of
 [
     {
         "Index": 1,
+        "Excitation": 1,         // Excitation index
         "Attributes": [1, 2],    // Volume attributes of the total-field region T
         "Direction": "+Z",       // Propagation direction
         "Polarization": "+X",    // Polarization of the electric field
@@ -97,9 +98,13 @@ A plane wave is an excitation of
 ]
 ```
 
-`"Index"` is the excitation index: several plane waves with different indices (for example
-several directions of incidence) are solved one after the other, as port excitations are.
-The mesh needs:
+`"Index"` identifies the plane wave. `"Excitation"` is its excitation index, as for
+[ports](../guide/boundaries.md#Lumped-and-wave-port-excitation): several plane waves with
+different excitation indices (for example several directions of incidence) are solved one
+after the other, as port excitations are, and the ports of the same excitation index are
+excited with the plane wave (`"Excitation": true` is excitation index 1): their radiation
+is part of the scattered field, and *Palace* warns about them. An excitation can have only
+one plane wave. The mesh needs:
 
   - a total-field region ``T`` containing the scatterer, and every material other than the
     background, separated from the truncation of the domain (absorbing boundaries or PML
