@@ -2108,11 +2108,16 @@ void PostOperator<solver_t>::MeasureLumpedPorts(
       // Add contribution due to all inductive lumped boundaries in the model, as the
       // time-averaged stored energy for the peak phasor branch current:
       //                      E_ind = ∑_j 1/2 L_j <i_j(t)²> = ∑_j 1/4 L_j |I_mj|².
+      // The L and C of an inactive port, which only measures the field, are not in the
+      // model.
       if (std::abs(data.L) > 0.0)
       {
         vi.inductor_energy = 0.5 * electromagnetics::TimeAverageWeight(true) *
                              std::abs(data.L) * std::norm(vi.I_RLC[1]);
-        measurement_cache.lumped_port_inductor_energy += vi.inductor_energy;
+        if (data.active)
+        {
+          measurement_cache.lumped_port_inductor_energy += vi.inductor_energy;
+        }
       }
 
       // Add contribution due to all capacitive lumped boundaries in the model, as the
@@ -2122,7 +2127,10 @@ void PostOperator<solver_t>::MeasureLumpedPorts(
       {
         vi.capacitor_energy = 0.5 * electromagnetics::TimeAverageWeight(true) *
                               std::abs(data.C) * std::norm(vi.V);
-        measurement_cache.lumped_port_capacitor_energy += vi.capacitor_energy;
+        if (data.active)
+        {
+          measurement_cache.lumped_port_capacitor_energy += vi.capacitor_energy;
+        }
       }
     }
   }
