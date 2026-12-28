@@ -178,6 +178,12 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
 
 #### Bug Fixes
 
+  - Fixed the stored energies of lumped capacitors and inductors in transient simulations,
+    `E_cap` and `E_ind` in `domain-E.csv`, which were always zero. The inductor energy uses
+    the flux linkage of each inductive lumped port, integrated in time together with the
+    fields. With capacitive lumped ports, the transient interface participation ratios in
+    `surface-Q.csv` now include `E_cap` in their normalization, as in the frequency domain.
+    [PR 1367](https://github.com/awslabs/palace/pull/1367).
   - Fixed the current of the voltage-current impedance `Z_VI` (and so `L_VI` and `C_VI`) of
     boundary mode simulations in magnetic materials: the current is now the line integral of
     the in-plane magnetic field `H_t = μ⁻¹ B_t`, instead of `B_t`, which was only correct
