@@ -134,6 +134,12 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     one entry, so they cannot be empty. A `"VoltagePath"` needs at least two points, and a
     `"CurrentPath"` at least three. SchemaVer 7-0-0
     [PR 1370](https://github.com/awslabs/palace/pull/1370).
+  - A far-field surface (`Boundaries.Postprocessing.FarField`) on a periodic boundary (a
+    donor or receiver attribute of `Boundaries.Periodic`) is now an error: it cuts through
+    the periodic structure, and its integral is not a far field. So is an interior far-field
+    surface with a face on a plane through the center of its bounding box, such as a single
+    plane across a periodic cell: the side its faces are traced from is then undefined.
+    [PR 1295](https://github.com/awslabs/palace/pull/1295).
 
 #### Performance Improvements
 
@@ -342,6 +348,10 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     none of their unknowns, which can happen with `"Order": 1`
     ([#1317](https://github.com/awslabs/palace/issues/1317)).
     [PR 1382](https://github.com/awslabs/palace/pull/1382).
+  - Fixed far-field extraction with a Floquet wave vector
+    (`Boundaries.Periodic.FloquetWaveVector`): the Stratton-Chu integral took the periodic
+    envelopes of the fields, without their Floquet phase.
+    [PR 1295](https://github.com/awslabs/palace/pull/1295).
 
 #### Documentation
 
