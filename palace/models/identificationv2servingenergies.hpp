@@ -215,18 +215,39 @@ struct WalkedChunk
 };
 using ChunkConsumer = std::function<void(const WalkedChunk &)>;
 
+// THE RUN'S ROUNDS (on the root): placement k of the run, of rank owner[k], with its stored
+// triangles w[k], and cell[k] the rank holding the cell of its located centre (where its
+// walls' cells are; owner[k] where none is found), each to a round so that a rank's round
+// holds at most `budget` triangles (a placement above it alone, never cut) and the sum over
+// the rounds of the most triangles any rank's cells receive in the round stays near the
+// most they receive in all: the placements by triangles, largest first (then by rank, then
+// by k), each to the round where it raises that round's most the least (then where its
+// cell's rank holds the least with it, then the first), a new round only where its rank has
+// room in none. round[k]; `load` (when set): that sum and the most a rank's cells receive
+// in all, in triangles. A round's walk and line integrals end in collectives, so a round
+// costs its slowest rank: two placements whose cells one rank holds, in one round, cost
+// twice.
+std::vector<std::int64_t> ScheduleRounds(std::span<const int> owner,
+                                         std::span<const std::int64_t> w,
+                                         std::span<const int> cell, int ranks,
+                                         std::int64_t budget,
+                                         std::array<double, 2> *load = nullptr);
+
 // THE STORED MODELS OF A RANK'S BLOCK (contract 3.1, 5; design note 19.4, 19.5): each
 // placement taken (TakeStoredModel; a defect on any rank stops every rank, named); the
-// applied ones walked in chunks (LocatePlacedWalls, WalkPlacedWalls, ProjectPlacedWalls,
-// EvaluatePlacedVertices); DRIVE; per field part the groups (ReadGroupPotentials at
+// applied ones walked in the run's rounds (ScheduleRounds, by their centres located;
+// LocatePlacedWalls, WalkPlacedWalls, ProjectPlacedWalls, EvaluatePlacedVertices); DRIVE;
+// per field part the groups (ReadGroupPotentials at
 // `excitation`, the part's largest potential), the amplitudes (ProjectWallLoad) and the
 // energies (OwnedSlotEnergies on the sub-slots). One record a placement of `block`, in its
 // order. Scalar fields (none: the walk alone, for `consumer`). `rounds` (when set): the
-// walk calls every rank made (the rank with the most chunks) and the placements larger than
-// the triangle budget (each a chunk of its own), summed over the ranks. Collective.
+// walk calls every rank made (the run's rounds) and the placements larger than the triangle
+// budget (each a round of its own), summed over the ranks; the schedule's load
+// (ScheduleRounds). Collective.
 struct ChunkRounds
 {
   double rounds = 0.0, above = 0.0;
+  std::array<double, 2> load = {0.0, 0.0};
 };
 std::vector<PlacementServing>
 ServeStoredModels(mfem::ParMesh &mesh, std::vector<ServedPlacement> &block,
