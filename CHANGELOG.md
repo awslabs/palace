@@ -62,6 +62,17 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     and an optional `"Permittivity"` of the conductor on finite conductivity boundaries,
     which models superconducting films by their surface impedance. SchemaVer 6-7-0
     [PR 1309](https://github.com/awslabs/palace/pull/1309).
+  - Added shape and material sensitivities. With the `"Sensitivity"` section, *Palace*
+    writes the derivatives of the capacitance and inductance matrices (electrostatic and
+    magnetostatic simulations), and of the frequencies and quality factors of the eigenmodes,
+    with respect to design parameters, the material properties and the lumped port elements
+    to `sensitivity.json`, with no adjoint solve. The design parameters are given by a table
+    of their velocities at the nodes of the input mesh, for example from DeviceLayout.jl,
+    which *Palace* carries through its refinement of the mesh, so that the derivatives are
+    those of simulations on morphed input meshes, at fixed lumped port elements and source
+    currents. With `"Gradient"`, it also writes the gradients of the outputs with respect to
+    the positions of the mesh nodes, for any number of parameters. SchemaVer 7-1-0.
+    [PR 1127](https://github.com/awslabs/palace/pull/1127).
   - Added `config["Problem"]["OutputFormats"]["InteriorBoundaries"]`. With `"TwoSided"`, the
     ParaView boundary output writes each side of an interior boundary, such as a metal
     sheet, as its own cell with the fields of that side instead of their average, tagged by
@@ -127,6 +138,12 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     one entry, so they cannot be empty. A `"VoltagePath"` needs at least two points, and a
     `"CurrentPath"` at least three. SchemaVer 7-0-0
     [PR 1370](https://github.com/awslabs/palace/pull/1370).
+  - A far-field surface (`Boundaries.Postprocessing.FarField`) on a periodic boundary (a
+    donor or receiver attribute of `Boundaries.Periodic`) is now an error: it cuts through
+    the periodic structure, and its integral is not a far field. So is an interior far-field
+    surface with a face on a plane through the center of its bounding box, such as a single
+    plane across a periodic cell: the side its faces are traced from is then undefined.
+    [PR 1295](https://github.com/awslabs/palace/pull/1295).
 
 #### Performance Improvements
 
@@ -335,6 +352,10 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     none of their unknowns, which can happen with `"Order": 1`
     ([#1317](https://github.com/awslabs/palace/issues/1317)).
     [PR 1382](https://github.com/awslabs/palace/pull/1382).
+  - Fixed far-field extraction with a Floquet wave vector
+    (`Boundaries.Periodic.FloquetWaveVector`): the Stratton-Chu integral took the periodic
+    envelopes of the fields, without their Floquet phase.
+    [PR 1295](https://github.com/awslabs/palace/pull/1295).
 
 #### Documentation
 
