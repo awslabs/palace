@@ -586,7 +586,12 @@ TEST_CASE("IdentificationV2 serving THE BATCH'S CANDIDATE GRID: a process's own 
       const OwnedSample &q = res.samples[static_cast<std::size_t>(i)];
       const Point3 x = FromFace(res.frames[f0 + static_cast<std::size_t>(q.triangle)], q.x);
       CHECK(same(mine.Key(q.owner, x), all.Key(q.owner, x)));
-      label = (q.owner >= 0) ? q.owner : label;
+      // A label whose key reads the grid (a content owner's key reads none).
+      const bool reads =
+          q.owner >= 0 && static_cast<owners::Tier>(
+                              cells.geometry.tier[static_cast<std::size_t>(q.owner)]) !=
+                              owners::Tier::kContent;
+      label = reads ? q.owner : label;
     }
   }
   const PointOwner po = OwnerOfPoint(g, cells.grid, ports[0]);
@@ -609,6 +614,10 @@ TEST_CASE("IdentificationV2 serving THE BATCH'S CANDIDATE GRID: a process's own 
   {
     CHECK((a.sites[i].x == b.sites[i].x && a.sites[i].in == b.sites[i].in &&
            a.sites[i].out == b.sites[i].out && same(a.sites[i].key, b.sites[i].key)));
+  }
+  if (!root)
+  {
+    CHECK_THROWS_AS(cells.grid.Near(Point3{1.0e3, 0.0, 0.0}, 1.0), std::logic_error);
   }
   if (!root && label >= 0)
   {
