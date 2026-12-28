@@ -324,7 +324,7 @@ def depth_refusal(rec):
 
 
 def build_at_depth(mdir, R, kind, profile, levels, keep_meshes, zkeep_r, refused, cap_um=None, check_level=None,
-                   front_decided=None, wall_end_um=None, wall_row_um=None, far=None, first_try=False):
+                   front_decided=None, wall_end_um=None, wall_row_um=None, far=None, first_try=False, seed_decided=None):
     """the meshes of one cut model (MODEL_DIR/device.npz and row.json from devcut.cut) by the recipe at the depth ladder's rung
     ZKEEP_R (REFUSED: the rungs the graded sweep refused before it; devcut.build.build_model walks the ladder): the window
     builder's inputs at that rung, the base and the one retry, the levels asked and, for a cut of the junction-gap class, its gap
@@ -341,7 +341,11 @@ def build_at_depth(mdir, R, kind, profile, levels, keep_meshes, zkeep_r, refused
     level or the gap check leg), the window is cleared (every input and mesh of this build, as a new rung) and the model
     is built again, FRONT_DECIDED (that level's record, front_decided_by) given: a fresh worker, every join by the front.
     FIRST_TRY (build_model's net: the far form tried once): the base, each level and the gap check leg without their one
-    retry by rule; a join decided by the front is the model's own join, chosen by its mesh, and stays in it."""
+    retry by rule; a join decided by the front is the model's own join, chosen by its mesh, and stays in it.
+    THE SEED WAY, DECIDED HERE ALONE: where the front build (not the first try's: its crash takes the net,
+    as before) or a build at a seed ends by a join child's SIGSEGV in the cavity's mesher (the mark left: mesh.SeedDecided),
+    the window is cleared and the model built again, SEED_DECIDED ({seed, crashed}: seed_decided_by) given, with EVERY join
+    by the first way at mesh.SEED_WAY_SEEDS' next seed; anything else in a seed build ends as in the front build."""
     t0 = time.time()
     d = os.path.join(mdir, "mesh", "w0000")
     rec = {"model": os.path.abspath(mdir), "start": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), "kind": kind,
@@ -352,6 +356,8 @@ def build_at_depth(mdir, R, kind, profile, levels, keep_meshes, zkeep_r, refused
            "depth": {"z_keep_R": zkeep_r, "depth_um": max(3.0 * R, zkeep_r * R) + PAD_UM, "refused": list(refused)}}
     if front_decided is not None:   # P10BC-R185 (1): the level whose first way's crash decided the model's one way
         rec["front_decided_by"] = front_decided
+    if seed_decided is not None:   # the joins whose crashes decided the seed way, and this build's seed
+        rec["seed_decided_by"] = seed_decided
     try:
         recipe.check_profile(profile)
     except recipe.ProfileRefused as e:  # C3: refused by name, nothing meshed
@@ -391,9 +397,14 @@ def build_at_depth(mdir, R, kind, profile, levels, keep_meshes, zkeep_r, refused
         return rec
     os.makedirs(d, exist_ok=True)
     dev = gates.DeviceIndex(os.path.join(mdir, "device.npz"))
+    seed = None if seed_decided is None else seed_decided["seed"]   # this build's seed (None: none set)
+    nxt = () if front_decided is None or first_try else (mesh.SEED_WAY_SEEDS if seed is None else
+                                                         mesh.SEED_WAY_SEEDS[mesh.SEED_WAY_SEEDS.index(seed) + 1:])
     w = mesh.Worker(open(os.path.join(d, "worker.log"), "a", buffering=1), region_size_max_um=cap_um,
                     **({"wall_end_extent_um": wall_end_um} if wall_end_um is not None else {}),   # BF-R11, R14
                     **({"join_front": True} if front_decided is not None else {}),   # none when off: today's call
+                    **({"join_seed": seed} if seed is not None else {}),   # every join by the seed way
+                    **({"join_next_seeds": nxt} if nxt else {}),   # the seeds left (none in the first try)
                     **({"far": dict(far)} if far else {}))   # the far recipe (no "form": the class switch decides)
 
     def by_the_front(e):   # P10BC-R185 (1): the model built again in a cleared window, every join by the front
@@ -404,6 +415,17 @@ def build_at_depth(mdir, R, kind, profile, levels, keep_meshes, zkeep_r, refused
         clear_window(d)
         return build_at_depth(mdir, R, kind, profile, levels, keep_meshes, zkeep_r, refused, cap_um, check_level, decided,
                               wall_end_um, wall_row_um, far, first_try)   # a join by the front: the model's own, no retry
+
+    def by_the_seed(e):   # a marked crash of the front's or a seed's cavity mesher: built again at the next seed
+        if not nxt:   # join raises it only while a seed is left: anything else is the code's own fault
+            raise e
+        w.stop()
+        crashed = list((seed_decided or {}).get("crashed", [])) + [
+            dict(e.decision, first_pass=first_pass_joins(d), first_pass_wall_s=round(time.time() - t0, 2))]
+        clear_window(d)
+        return build_at_depth(mdir, R, kind, profile, levels, keep_meshes, zkeep_r, refused, cap_um, check_level,
+                              front_decided, wall_end_um, wall_row_um, far, first_try,
+                              {"seed": e.next_seed, "crashed": crashed})   # every join by the first way at that seed
     try:
         window_at(dev, mdir, d, R, zkeep_r, **({"first_row": wall_row_um} if wall_row_um is not None else {}))   # BF-R19 (1)
         rec["base"] = {k: v for k, v in mesh.base_and_retry(w, dev, d, R, **({"retry": False} if first_try else {})).items()
@@ -413,6 +435,8 @@ def build_at_depth(mdir, R, kind, profile, levels, keep_meshes, zkeep_r, refused
         rec["junction_gap_class"] = bool((rec["base"].get("junction_gap") or {}).get("class"))   # the sentence's, jgap
     except mesh.FrontDecided as e:   # the base or its retry
         return by_the_front(e)
+    except mesh.SeedDecided as e:   # the same, by the seed way
+        return by_the_seed(e)
     except records.GmshRefused as e:  # P10BC-R24: the worker's Gmsh refused by name, nothing meshed
         n = {"reason": "STAMP", "word": "GMSH", "kind": kind, "cause": "GMSH", "cause_chain": str(e), "sizes": []}
         rec["stamps"].update(gmsh=dict(w.gmsh), versions=records.lock_check(w.gmsh.get("GMSH_VERSION")))
@@ -446,6 +470,8 @@ def build_at_depth(mdir, R, kind, profile, levels, keep_meshes, zkeep_r, refused
                                     else {"tag": recipe.FAR_CHECK_TAG, "leg": None, "why": "built by today's far mesh"})
         except mesh.FrontDecided as e:   # a level, its retry, the check sample's third level, the gap check leg
             return by_the_front(e)
+        except mesh.SeedDecided as e:   # the same, by the seed way
+            return by_the_seed(e)
         except (OSError, MemoryError):   # review 3 MINOR-1: the host's (a full disk, memory): prepare.main names them
             w.stop()
             raise

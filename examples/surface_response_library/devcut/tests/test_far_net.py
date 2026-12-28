@@ -37,8 +37,10 @@ def planted(plan, cls=False, far=FAR, levels=("cr2",), front=False, ladder=recip
     junction-gap class; FRONT: the first base raises the front's decision. Returns (the record, [(what, form, detail)])."""
     calls = []
 
-    def worker(log, region_size_max_um=None, wall_end_extent_um=None, far=None, join_front=False):
-        calls.append(("worker", (far or {}).get("form"), (region_size_max_um, wall_end_extent_um, join_front)))
+    def worker(log, region_size_max_um=None, wall_end_extent_um=None, far=None, join_front=False, join_seed=None,
+               join_next_seeds=()):   # the seed way's two keywords, recorded fourth
+        calls.append(("worker", (far or {}).get("form"), (region_size_max_um, wall_end_extent_um, join_front),
+                      tuple(join_next_seeds)))
         return mock.MagicMock(gmsh={}, far=far, region_size_max_um=region_size_max_um,
                               wall_end_extent_um=wall_end_extent_um, join_front=join_front)
 
@@ -48,7 +50,7 @@ def planted(plan, cls=False, far=FAR, levels=("cr2",), front=False, ladder=recip
             # cases are of the net; the product's table: test_far_form_tables)
         form = None if w.far is None else w.far["form"]
         calls.append(("base", form, kw))
-        if front and sum(1 for c in calls if c[0] == "base") == 1:
+        if front and sum(1 for c in calls if c[0] == "base") == int(front):   # FRONT: the base call (1 = the first) raising
             raise mesh.FrontDecided("base", [-11, -11], [True, True])
         fails = plan[form]["base"]
         with open(os.path.join(d, "gates-base.json"), "w") as f:   # WALL-EXTENT: refused in plane (the cap ladder's reading)
@@ -147,6 +149,16 @@ class TheNet(unittest.TestCase):
         self.assertEqual([(c[1], c[2][2]) for c in calls if c[0] == "worker"], [(None, False), (None, True)])
         self.assertEqual([c[2] for c in calls if c[0] == "base"], [{"retry": False}, {"retry": False}])
         self.assertEqual((rec["far"]["built"], rec["far"]["net"], rec["front_decided_by"]["tag"]), ("law", False, "base"))
+
+    def test_the_seed_way_is_given_to_the_nets_front_build_never_to_the_first_trys(self):
+        """inside the far form's first try the front's build gets no seed left (a marked crash there takes the net
+        as before); the net's own front build (today's far mesh, its ladder) gets the seed way's two seeds."""
+        rec, calls = planted({"law": PASS}, front=True)
+        self.assertEqual([(c[2][2], c[3]) for c in calls if c[0] == "worker"], [(False, ()), (True, ())])
+        rec, calls = planted({"law": {"base": ["WALL-EXTENT"]}, "today": PASS}, front=2)
+        self.assertEqual([(c[1], c[2][2], c[3]) for c in calls if c[0] == "worker"][-2:],
+                         [("today", False, ()), ("today", True, mesh.SEED_WAY_SEEDS)])
+        self.assertEqual((rec["far"]["net"], rec["front_decided_by"]["tag"], "seed_decided_by" in rec), (True, "base", False))
 
     def test_a_depth_refusal_of_the_first_try_is_a_net_from_the_first_rung(self):
         rec, calls = planted({"law": {"base": "DEPTH"}, "today": PASS})
