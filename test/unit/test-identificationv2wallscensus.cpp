@@ -682,4 +682,18 @@ TEST_CASE(
   MPI_Comm_free(&pair);
 }
 
+TEST_CASE("IdentificationV2 walls census: A CURVED MESH READS NO KNOT FROM THE WALK (its "
+          "nodes of order 2: the locator's test there is not the barycentric one)",
+          "[identificationv2][Serial][Parallel]")
+{
+  mfem::Mesh serial =
+      mfem::Mesh::MakeCartesian3D(2, 2, 2, mfem::Element::TETRAHEDRON, 1.0, 1.0, 1.0);
+  serial.SetCurvature(2);
+  mfem::ParMesh mesh(MPI_COMM_WORLD, serial);
+  CHECK(std::isnan(WalkedKnotUnit(mesh)));
+  const auto counts = TakenAndDiffering(mesh, KnotsInLeaves(mesh, 40, 5));
+  CHECK(counts[0] == 0.0);
+  CHECK(counts[1] == 0.0);
+}
+
 }  // namespace palace
