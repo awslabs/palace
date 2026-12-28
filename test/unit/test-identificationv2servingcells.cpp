@@ -2022,13 +2022,15 @@ TEST_CASE("IdentificationV2 serving THE DEVICE CELLS A RANK'S RULES CAN REACH: t
           "them the whole lists' bit for bit, at every rank count",
           "[identificationv2][Serial][Parallel]")
 {
-  // The hand route (straight, bent, and straight with its chain noded every 0.25: fine
-  // claim-plane segments) on tetrahedra of [-1, 6] x [-0.75, 0.75]^2 (edge 0.25 = R / 2) in
+  // The hand route (straight, bent, straight with its chain noded every 0.25: fine
+  // claim-plane segments, and bent with a gap: an owner's span short of the convex kept
+  // node) on tetrahedra of [-1, 6] x [-0.75, 0.75]^2 (edge 0.25 = R / 2) in
   // slabs of x over the ranks: the last rank holds x > 4.5 (beyond the reach of the served
   // pieces of x < 3: its own slots are fewer than the root's), from 3 ranks on also the
   // first slab (its box spans the mesh); the chain runs to x = 12 (bent: up to y = 8), so
   // every rank's cut drops some. A cut piece or site is the whole list's (by value, in
-  // order); a part's cut cells with the whole cells' slots, records and scale build the
+  // order; a site with the whole site's key and adjacent pieces, the gap's too); a part's cut
+  // cells with the whole cells' slots, records and scale build the
   // whole cells' rules on every rank (every element, slot, point and weight; the near
   // segments by value) and set every record's cell energies bit for bit; the root's whole
   // cells shared give the same.
@@ -2074,9 +2076,16 @@ TEST_CASE("IdentificationV2 serving THE DEVICE CELLS A RANK'S RULES CAN REACH: t
       e(i, i) = 2.0;
     }
   };
-  for (const int form : {0, 1, 2})
+  for (const int form : {0, 1, 2, 3})
   {
-    auto in = DeviceRouteRoot(form == 1);
+    auto in = DeviceRouteRoot(form == 1 || form == 3);
+    if (form == 3)
+    {
+      // A gap: owner 1's span (h 0's) ends at x = 3.5, short of the convex kept node (4, 0),
+      // so the site's `in` segment does not reach its point (2 ranks: the last rank's reach
+      // holds the node, not the segment).
+      in.owners[1].spans[0].t1 = 3.5;
+    }
     if (form == 2)
     {
       KeptChain &c = in.chains[0];
@@ -2113,6 +2122,69 @@ TEST_CASE("IdentificationV2 serving THE DEVICE CELLS A RANK'S RULES CAN REACH: t
       }
     }
     CHECK(at == cut.pieces.size());
+    // The cut sites: a subsequence of the whole sites, each with the whole site's key and
+    // adjacent pieces (by value; -1 where the whole site has none).
+    const auto same_piece = [&](const DevicePieces &l, std::int64_t i,
+                                const DevicePieces &m, std::int64_t j)
+    {
+      if (i < 0 || j < 0)
+      {
+        return i < 0 && j < 0;
+      }
+      const DevicePiece &a = l.pieces[static_cast<std::size_t>(i)],
+                        &b = m.pieces[static_cast<std::size_t>(j)];
+      return a.segment == b.segment && a.owner == b.owner &&
+             same_point(a.first, b.first) && same_point(a.last, b.last);
+    };
+    const auto key_of = [](const SampleKey &k)
+    {
+      return std::tie(k.fixed, k.owner, k.run, k.slot_unit, k.run_unit, k.in_cover, k.wedge,
+                      k.clipped);
+    };
+    double scale = 1.0;  // the segments' ends and the nodes, as the cut's own reach
+    for (const OwnerSegment &s : geometry.g.segments)
+    {
+      for (int d = 0; d < 3; d++)
+      {
+        scale = std::max({scale, std::abs(s.a[d]), std::abs(s.b[d])});
+      }
+    }
+    for (const KeptChain &chain : geometry.g.chains)
+    {
+      for (const Point3 &x : chain.x)
+      {
+        scale = std::max({scale, std::abs(x[0]), std::abs(x[1]), std::abs(x[2])});
+      }
+    }
+    const cutcell::RulesReach reach =
+        cutcell::RulesReachOf(mesh, geometry.g.R, geometry.g.delta, scale);
+    double beyond = 0.0;  // kept sites whose `in` segment is beyond the reach
+    std::size_t site_at = 0;
+    for (const DeviceSite &s : whole.sites)
+    {
+      const DeviceSite *c = (site_at < cut.sites.size()) ? &cut.sites[site_at] : nullptr;
+      if (c != nullptr && same_point(c->x, s.x))
+      {
+        CHECK((key_of(c->key) == key_of(s.key) && same_piece(cut, c->in, whole, s.in) &&
+               same_piece(cut, c->out, whole, s.out)));
+        if (c->in >= 0)
+        {
+          const auto piece = static_cast<std::size_t>(c->in);
+          const OwnerSegment &g =
+              geometry.g.segments[static_cast<std::size_t>(cut.pieces[piece].segment)];
+          bool meets = true;
+          for (int d = 0; d < 3; d++)
+          {
+            meets = meets && reach.Meets(d, g.a[d], g.b[d]);
+          }
+          beyond += meets ? 0.0 : 1.0;
+        }
+        site_at++;
+      }
+    }
+    CHECK(site_at == cut.sites.size());
+    Mpi::GlobalSum(1, &beyond, world);
+    CHECK((form != 3 || size != 2 || beyond > 0.0));  // the gap is met at 2 ranks
     for (std::size_t f = 0; f < 2; f++)
     {
       const DeviceCells w = DeviceCellsAt(whole, classify, table, flags, f);
@@ -2130,7 +2202,9 @@ TEST_CASE("IdentificationV2 serving THE DEVICE CELLS A RANK'S RULES CAN REACH: t
       const auto rules_s = DeviceCellRules(fespace, shared, f);
       double built = static_cast<double>(rules_w.elements.size());
       Mpi::GlobalSum(1, &built, world);
-      CHECK(built > 0.0);  // some rank's elements own a served slot (a rank may own none)
+      // Some rank's elements own a served slot (a rank may own none; the gap form's records
+      // serve none: its cut sites are what it checks).
+      CHECK((form == 3 || built > 0.0));
       CHECK(SameRules(rules_w, w.segments, rules_c, c.segments));
       CHECK(SameRules(rules_w, w.segments, rules_s, shared.segments));
       std::vector<ServedRecord> e_w = root ? all : std::vector<ServedRecord>{}, e_s = e_w;
