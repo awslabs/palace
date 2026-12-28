@@ -24,6 +24,7 @@
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/matchers/catch_matchers_string.hpp>
 #include "models/identificationv2field.hpp"
+#include "models/identificationv2servingenergies.hpp"
 #include "models/identificationv2stations.hpp"
 #include "models/identificationv2walk.hpp"
 #include "utils/communication.hpp"
@@ -1868,4 +1869,202 @@ TEST_CASE("IdentificationV2 stations: the places the lookup did not read leave t
   auto bad = s2;
   bad.unread_places.pop_back();
   CHECK_THROWS_AS(UnreadPlacesAt(bad, 3.0), std::logic_error);
+}
+
+TEST_CASE(
+    "IdentificationV2 stations: the section runs dealt by the root against every pair",
+    "[identificationv2][Serial]")
+{
+  // Seven ranks' vertex boxes (one empty, one over everything) and 60 runs of three points:
+  // the root's parts by its grid against every (rank, run) pair tested alone, and the
+  // owner's count, exact, then one rank short and one over.
+  const int P = 7;
+  const double tau = 0.25, inf = std::numeric_limits<double>::infinity();
+  std::vector<double> boxes;
+  for (int r = 0; r < P; r++)
+  {
+    const double x = 3.0 * r;
+    const std::array<double, 6> b =
+        (r == 2)   ? std::array<double, 6>{inf, inf, inf, -inf, -inf, -inf}
+        : (r == 5) ? std::array<double, 6>{-1.0, -1.0, -1.0, 30.0, 30.0, 30.0}
+                   : std::array<double, 6>{x, 0.0, 0.0, x + 4.0, 10.0, 2.0};
+    boxes.insert(boxes.end(), b.begin(), b.end());
+  }
+  std::vector<ServedStretch> all(60);
+  std::vector<int> rank_of;
+  for (std::size_t i = 0; i < all.size(); i++)
+  {
+    const double x = 0.37 * double(i), y = std::fmod(1.3 * double(i), 11.0);
+    all[i].owner = static_cast<std::int64_t>(i);
+    all[i].stretch.polyline = {x, y, 1.0, x + 0.5, y + 0.2, 1.0, x + 0.9, y + 0.1, 1.0};
+    all[i].stretch.xi0 = 0.0, all[i].stretch.xi1 = 1.0;
+    rank_of.push_back(static_cast<int>((7 * i + i / 9) % P));
+  }
+  std::vector<std::vector<std::int64_t>> part(P);
+  std::vector<std::int64_t> dealt;
+  DealStretchParts(all, rank_of, boxes, tau, part, dealt);
+  std::int64_t near = 0;
+  for (int r = 0; r < P; r++)
+  {
+    std::vector<std::int64_t> pairs;  // every run tested alone against rank r's box
+    for (std::size_t i = 0; i < all.size(); i++)
+    {
+      const auto &p = all[i].stretch.polyline;
+      std::array<double, 3> lo = {inf, inf, inf}, hi = {-inf, -inf, -inf};
+      for (std::size_t k = 0; k < p.size(); k++)
+      {
+        lo[k % 3] = std::min(lo[k % 3], p[k] - tau),
+               hi[k % 3] = std::max(hi[k % 3], p[k] + tau);
+      }
+      const double *q = &boxes[6 * static_cast<std::size_t>(r)];
+      bool meets = true;
+      for (int c = 0; c < 3; c++)
+      {
+        meets = meets && q[3 + c] >= lo[c] && q[c] <= hi[c];
+      }
+      if (rank_of[i] == r || meets)
+      {
+        pairs.push_back(static_cast<std::int64_t>(i));
+      }
+      near += (rank_of[i] != r && meets) ? 1 : 0;
+    }
+    CAPTURE(r);
+    CHECK(part[static_cast<std::size_t>(r)] == pairs);
+  }
+  CHECK(std::accumulate(dealt.begin(), dealt.end(), std::int64_t{0}) == near);
+  CHECK(near > static_cast<std::int64_t>(all.size()));  // rank 5 meets every run
+  // The owner's count on rank 0's part: the root's counts, then one short, then one over.
+  DealtStretches mine;
+  std::vector<std::int64_t> went;
+  for (const auto i : part[0])
+  {
+    mine.list.push_back(all[static_cast<std::size_t>(i)]), mine.global.push_back(i);
+    mine.rank_of.push_back(rank_of[static_cast<std::size_t>(i)]);
+    went.push_back((mine.rank_of.back() == 0) ? dealt[static_cast<std::size_t>(i)] : 0);
+  }
+  CHECK(DealtRunsNotDealt(mine, went, boxes, tau, 0).empty());
+  const auto own =
+      std::find(mine.rank_of.begin(), mine.rank_of.end(), 0) - mine.rank_of.begin();
+  REQUIRE(static_cast<std::size_t>(own) < mine.list.size());
+  went[static_cast<std::size_t>(own)] -= 1;
+  CHECK_THAT(DealtRunsNotDealt(mine, went, boxes, tau, 0),
+             Catch::Matchers::ContainsSubstring("is needed by the vertices of"));
+  went[static_cast<std::size_t>(own)] += 2;
+  CHECK_FALSE(DealtRunsNotDealt(mine, went, boxes, tau, 0).empty());
+  went.pop_back();
+  CHECK_THAT(DealtRunsNotDealt(mine, went, boxes, tau, 0),
+             Catch::Matchers::ContainsSubstring("not one rank and one count a run"));
+}
+
+TEST_CASE(
+    "IdentificationV2 stations: a rank's dealt part of the runs gives the whole list's "
+    "stations",
+    "[identificationv2][Serial][Parallel]")
+{
+  // Nine runs across the box (along x and along y, at z = 0 and at a cell's face): each
+  // rank's own runs come whole and the others as their near form; the stations of a rank's
+  // part are the whole list's, bit for bit, on every partition (an empty root among them).
+  std::vector<SectionStretch> stretches;
+  const std::vector<std::vector<double>> groups = {{10, -5, 0}, {10, 5, 0}};
+  for (int k = 0; k < 9; k++)
+  {
+    const double c = -6.0 + 1.5 * k, z = (k % 3 == 0) ? 0.0 : 2.0;
+    const std::vector<double> line =
+        (k % 2 == 0) ? std::vector<double>{1.0, c, z, 19.0, c, z}
+                     : std::vector<double>{2.0 + 2 * k, -7.0, z, 2.0 + 2 * k, 7.0, z};
+    stretches.push_back(Stretch(k, "sec", line, 1.0, 13.0, 1, 1, groups));
+  }
+  const double R = 1.0, tau = kInFaceToleranceOverR * R, ls = 1.0;
+  const BoxSpec box;
+  ForEachPartition(
+      [&](bool renumbered) { return Box(box, renumbered); },
+      [&](mfem::ParMesh &mesh)
+      {
+        const int rank = Mpi::Rank(mesh.GetComm());
+        const auto blocks =
+            OwnerBlocks(StretchWork(stretches, R), Mpi::Size(mesh.GetComm()));
+        const auto whole = StationsOnMesh(mesh, stretches, blocks, 2, ls, tau);
+        std::vector<ServedStretch> all;
+        for (std::size_t i = 0; i < stretches.size() && Mpi::Root(mesh.GetComm()); i++)
+        {
+          all.emplace_back().owner = static_cast<std::int64_t>(i);
+          all.back().builds = {"sec"}, all.back().stretch = stretches[i];
+        }
+        const auto dealt =
+            DealServedStretches(all, blocks, MeshVertexBox(mesh, ls), tau, mesh.GetComm());
+        CHECK(std::is_sorted(dealt.global.begin(), dealt.global.end()));
+        std::vector<SectionStretch> local;
+        std::size_t own = 0;
+        for (std::size_t k = 0; k < dealt.list.size(); k++)
+        {
+          local.push_back(dealt.list[k].stretch);
+          const auto g = static_cast<std::size_t>(dealt.global[k]);
+          CHECK(dealt.rank_of[k] == blocks[g]);
+          if (dealt.rank_of[k] == rank)  // an own run: whole, the same bytes
+          {
+            own++;
+            std::vector<ServedStretch> mine = {dealt.list[k]}, theirs(1);
+            theirs[0].owner = static_cast<std::int64_t>(g), theirs[0].builds = {"sec"};
+            theirs[0].stretch = stretches[g];
+            CHECK(PackServedStretches(mine) == PackServedStretches(theirs));
+          }
+          else  // a near run: its polyline and span alone
+          {
+            CHECK(dealt.list[k].builds.empty());
+            CHECK(dealt.list[k].stretch.polyline == stretches[g].polyline);
+            CHECK(dealt.list[k].stretch.xi1 == stretches[g].xi1);
+          }
+        }
+        CHECK(own ==
+              static_cast<std::size_t>(std::count(blocks.begin(), blocks.end(), rank)));
+        const auto part =
+            StationsOnMesh(mesh, local, dealt.rank_of, 2, ls, tau, dealt.global);
+        for (std::size_t k = 0; k < dealt.list.size(); k++)
+        {
+          const auto &a = part[k], &b = whole[static_cast<std::size_t>(dealt.global[k])];
+          CAPTURE(k, dealt.global[k]);
+          CHECK(a.breakpoints == b.breakpoints);
+          REQUIRE(a.stations.size() == b.stations.size());
+          for (std::size_t j = 0; j < a.stations.size(); j++)
+          {
+            CHECK((a.stations[j].xi == b.stations[j].xi &&
+                   a.stations[j].weight == b.stations[j].weight &&
+                   a.stations[j].point == b.stations[j].point &&
+                   a.stations[j].set == b.stations[j].set));
+          }
+        }
+      });
+}
+
+TEST_CASE("IdentificationV2 stations: a vertex's message for a run its owner does not hold "
+          "stops the run on every rank",
+          "[identificationv2][Parallel]")
+{
+  // One run along the box's whole length at z = 0, owned by the root: every rank holds it
+  // but the root, whose list lacks it; the vertices of the other ranks on it name it to the
+  // root.
+  if (Mpi::Size(MPI_COMM_WORLD) < 2)
+  {
+    return;
+  }
+  const std::vector<double> line = {-1.0, 0.0, 0.0, 21.0, 0.0, 0.0};
+  const std::vector<SectionStretch> one = {Stretch(0, "sec", line, 0.0, 22.0, 1, 1, {})};
+  const double tau = kInFaceToleranceOverR * 1.0;
+  const BoxSpec box;
+  auto serial = Box(box, false);
+  std::vector<int> partition;  // the root's elements at x < 10, the others' beyond
+  for (int e = 0; e < serial.GetNE(); e++)
+  {
+    mfem::Vector c(3);
+    serial.GetElementCenter(e, c);
+    partition.push_back((c(0) < 10.0) ? 0 : 1 + e % (Mpi::Size(MPI_COMM_WORLD) - 1));
+  }
+  mfem::ParMesh mesh(MPI_COMM_WORLD, serial, partition.data());
+  const bool root = Mpi::Root(MPI_COMM_WORLD);
+  const std::vector<SectionStretch> list = root ? std::vector<SectionStretch>{} : one;
+  const std::vector<int> rank_of = root ? std::vector<int>{} : std::vector<int>{0};
+  const std::vector<std::int64_t> global =
+      root ? std::vector<std::int64_t>{} : std::vector<std::int64_t>{0};
+  CHECK_THROWS_AS(StationsOnMesh(mesh, list, rank_of, 2, 1.0, tau, global),
+                  std::logic_error);
 }

@@ -322,6 +322,43 @@ std::vector<ServedPlacement> UnpackServedPlacements(std::string_view bytes);
 std::string PackServedStretches(const std::vector<ServedStretch> &list);
 std::vector<ServedStretch> UnpackServedStretches(std::string_view bytes);
 
+// THE SECTION PASS'S RUNS DEALT TO THEIR RANKS: the root's whole list `all` (empty on
+// the other ranks) and each run's rank `rank_of` (the root's) dealt so that a rank holds
+// its own runs whole and, for the stations' vertex pass alone, the near form (the polyline
+// and the span on an empty run) of every other run whose StretchVertexBox at `tau` meets
+// the rank's MeshVertexBox `mine`, in the whole list's order, each with its index there
+// and its rank: no rank but the root holds the whole list. Each run is packed once on the
+// root, a rank's piece copies its bytes; the root sends in rounds of at most the packed
+// list's bytes beyond one piece. THE COUNT: each own run comes with the number of other
+// ranks it went to, and its owner counts the ranks whose vertex box meets the run's box
+// over every rank's box (no grid): a run needed and not dealt stops the run on every rank
+// by name, as does a piece that does not read. Collective.
+struct DealtStretches
+{
+  std::vector<ServedStretch> list;
+  std::vector<std::int64_t> global;  // each run's index in the whole list (increasing)
+  std::vector<int> rank_of;          // each run's rank
+  double near = 0.0;                 // this rank's near runs
+  double bytes = 0.0;                // this rank's piece's bytes
+  int rounds = 0;                    // the root's rounds of the deal
+};
+DealtStretches DealServedStretches(const std::vector<ServedStretch> &all,
+                                   const std::vector<int> &rank_of,
+                                   const std::array<double, 6> &mine, double tau,
+                                   MPI_Comm comm);
+// Its two parts. The root's: part[r] = the indices in `all` of rank r's runs (its own and
+// those whose box meets its vertex box boxes[6 r ..], P = part.size()), increasing;
+// dealt[i] = the other ranks run i goes to. The owner's count: the text naming the first
+// own run of `dealt` whose other ranks whose vertex box meets its box differ in number
+// from went[k] (the root's count), empty when none does.
+void DealStretchParts(const std::vector<ServedStretch> &all,
+                      const std::vector<int> &rank_of, const std::vector<double> &boxes,
+                      double tau, std::vector<std::vector<std::int64_t>> &part,
+                      std::vector<std::int64_t> &dealt);
+std::string DealtRunsNotDealt(const DealtStretches &dealt,
+                              std::span<const std::int64_t> went,
+                              std::span<const double> boxes, double tau, int rank);
+
 // THE SERVING RUN'S SETTINGS (W3d): the stored models' (t, um to the mesh's unit, the
 // walk, the chunk), the device field's order (the stations' Gauss order) and R (um): the
 // stretches' work (StretchWork), the stations' tau kInFaceToleranceOverR R and clip bar
