@@ -61,7 +61,8 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     conductivity `σ(ω) = σ₁ - iσ₂`, in driven, boundary mode, and eigenmode simulations,
     and an optional `"Permittivity"` of the conductor on finite conductivity boundaries,
     which models superconducting films by their surface impedance. SchemaVer 6-7-0
-    [PR 1309](https://github.com/awslabs/palace/pull/1309).
+    [PR 1309](https://github.com/awslabs/palace/pull/1309),
+    [PR 1371](https://github.com/awslabs/palace/pull/1371).
   - Added shape and material sensitivities. With the `"Sensitivity"` section, *Palace*
     writes the derivatives of the capacitance and inductance matrices (electrostatic and
     magnetostatic simulations), and of the frequencies and quality factors of the eigenmodes,

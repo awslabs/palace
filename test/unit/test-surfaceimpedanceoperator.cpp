@@ -305,7 +305,8 @@ TEST_CASE("SurfaceConductivityOperator conductor permittivity",
   SECTION("Inductive conductor")
   {
     // Half-spaces with ε∞ = 1 and iω/Z = k/μ. A lossless London conductor, σ = -iσ₂ with
-    // σ₂ = c/ω, has k² = μ(c - ω²) (the table interpolates ωσ₂ = c exactly). A Drude
+    // σ₂ = c/ω, has k² = μ(c - ω²), at a real ω and at the ω = -iν of the static anchor
+    // solves of circuit synthesis (the table interpolates ωσ₂ = c exactly). A Drude
     // conductor with ωₚ² = c has k² = μ(c iω/(iω + γ) - ω²), with Re k > 0 at |ω| below
     // the plasma frequency, and Im k > 0 above it.
     constexpr double c = 30.0, gamma = 0.05;
@@ -318,7 +319,10 @@ TEST_CASE("SurfaceConductivityOperator conductor permittivity",
     };
     data.permittivity = config::PermittivityModelData{
         1.0, {config::TabulatedConductivityData{{1.0, 2.0}, {0.0, 0.0}, {c, 0.5 * c}}}};
-    Check(1.5, mu * (c - 1.5 * 1.5));
+    for (std::complex<double> omega : {std::complex<double>(1.5, 0.0), {0.0, -1.5}})
+    {
+      Check(omega, mu * (c - omega * omega));
+    }
     data.permittivity =
         config::PermittivityModelData{1.0, {config::DrudeData{std::sqrt(c), gamma}}};
     for (std::complex<double> omega : {std::complex<double>(1.5, 0.2),
