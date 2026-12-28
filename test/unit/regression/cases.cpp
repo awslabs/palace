@@ -4710,7 +4710,8 @@ TEST_CASE("farfield_planewave_slab", "[Serial][Parallel][GPU][Regression]")
 {
   palace::test::RegressionOptions opts;
   opts.paraview_fields = false;
-  opts.unstored_files = {"domain-E.csv", "error-indicators.csv"};
+  opts.unstored_files = {"domain-E.csv", "error-indicators.csv", "port-floquet-S.csv"};
+  opts.required_unstored_files = {"port-floquet-S.csv"};  // Normalized to the plane wave
   opts.custom_checks["farfield-rE.csv"] =
       [](palace::Table &actual, palace::Table &, const std::filesystem::path &)
   {
