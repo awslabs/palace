@@ -48,6 +48,11 @@ std::int64_t SamplesUnconvergedOnRank()
   return samples_unconverged;
 }
 
+void RestoreSamplesAcceptedByImage(std::int64_t outside_by_design, std::int64_t unconverged)
+{
+  samples_outside_by_design = outside_by_design, samples_unconverged = unconverged;
+}
+
 SamplesAcceptedByImage NoteSamplesAcceptedByImage(MPI_Comm comm, nlohmann::json &metadata)
 {
   double sums[2] = {static_cast<double>(samples_outside_by_design),

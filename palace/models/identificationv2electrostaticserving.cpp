@@ -107,6 +107,7 @@ SolvedRun ElectrostaticSolvedRun(const IoData &iodata, const ResponseCorrection 
   run.joule = iodata.units.Dimensionalize<Units::ValueType::ENERGY>(1.0);
   run.options.developer = request.developer;
   run.options.run = StoreRunKind::kElectrostatic;
+  run.placing = PlacingSettingsOf(request);  // where the stored 3D models are placed
   const int dim = laplace_op.GetH1Space().GetParMesh().SpaceDimension();
   run.epsilon = [&mat_op, dim](int attribute, mfem::DenseMatrix &eps)
   {
@@ -274,6 +275,18 @@ V2ParticipationRows(const SourceRawEnergies &raw, const std::map<int, std::strin
     row.ma_library_unconverged =
         v2.type == ServedTypeOf(static_cast<int>(InterfaceDielectric::MA)) &&
         part.ma.beyond_entry[e] > 0.0;
+    if (part.placing.acted)  // the stored models placed by the solved field
+    {
+      row.placing_information = PlacingRowInformation(
+          part.placing.entry.at(e), part.placing.entry_thin_not_placed.at(e),
+          part.placing.entry_holds_not_placed.at(e) != 0, v2.corrected);
+      row.placing_type_information =
+          (part.placing.near_edge[v2.type] > 0.0)
+              ? PlacingRowInformation(
+                    part.placing.type[v2.type], part.placing.thin_not_placed[v2.type],
+                    part.placing.holds_not_placed[v2.type], part.totals.corrected[v2.type])
+              : std::string();
+    }
   }
   return rows;
 }
@@ -534,6 +547,11 @@ void ServedRootRows(const IoData &iodata, const ResponseCorrection &request,
     }
     out.metadata["Sources"].push_back(
         SourceMetadata(raw[k].source, part, static_cast<std::int64_t>(drive.size())));
+    if (part.placing.acted)  // the stored models placed by the solved field
+    {
+      out.metadata["Sources"].back()["Placing"] =
+          PlacingJson(part.placing, run.entries, part.totals.corrected, part.rows);
+    }
   }
   Mpi::Print(comm, "{}\n", words);
   out.metadata["Words"] = words;

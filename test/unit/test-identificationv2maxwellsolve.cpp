@@ -9,8 +9,11 @@
 #include <fstream>
 #include <memory>
 #include <optional>
+#include <set>
 #include <stdexcept>
 #include <string>
+#include <tuple>
+#include <utility>
 #include <vector>
 #include <mfem.hpp>
 #include <catch2/catch_test_macros.hpp>
@@ -24,6 +27,7 @@
 #include "models/identificationv2maxwellsolve.hpp"
 #include "models/identificationv2maxwelltotals.hpp"
 #include "models/identificationv2ownercellsmesh.hpp"
+#include "models/identificationv2servingplacing.hpp"
 #include "models/identificationv2servingsolve.hpp"
 #include "models/identificationv2walk.hpp"
 #include "models/identificationv2walkmeshtables.hpp"
@@ -136,11 +140,12 @@ std::vector<double> RawEntryOf(int F, std::size_t entries)
 }
 
 // THE ELECTROSTATIC SERVING AFTER THE SOLVE of the two potentials (W6a).
-ServedSolve ServeElectrostatic(HeldSeam &seam)
+ServedSolve ServeElectrostatic(HeldSeam &seam, const PlacingSettings &placing = {})
 {
   mfem::H1_FECollection fec(2, seam.mesh->Dimension());
   mfem::ParFiniteElementSpace fes(seam.mesh.get(), &fec);
-  const SolvedRun run = RunOf(seam, 1.0, 1.0, false);
+  SolvedRun run = RunOf(seam, 1.0, 1.0, false);
+  run.placing = placing;
   std::vector<std::unique_ptr<mfem::ParGridFunction>> phi;
   std::vector<SolvedPart> parts;
   for (int F = 0; F < 2; F++)
@@ -158,11 +163,13 @@ ServedSolve ServeElectrostatic(HeldSeam &seam)
 // (V_F linear: a constant field, projected exactly), both parts E_F (the whole field's
 // time-average weight 1/2 then gives F's own energies exactly); volts per mesh unit times
 // `volt`; the same raw energies and density at (volt, joule).
-MaxwellServedSolve ServeMaxwell(HeldSeam &seam, double volt, double joule)
+MaxwellServedSolve ServeMaxwell(HeldSeam &seam, double volt, double joule,
+                                const PlacingSettings &placing = {})
 {
   mfem::ND_FECollection nd(2, seam.mesh->Dimension());
   mfem::ParFiniteElementSpace fes(seam.mesh.get(), &nd);
-  const SolvedRun run = RunOf(seam, volt, joule, true);
+  SolvedRun run = RunOf(seam, volt, joule, true);
+  run.placing = placing;
   std::vector<std::unique_ptr<mfem::ParGridFunction>> E;
   std::vector<MaxwellSolvedField> fields;
   for (int F = 0; F < 2; F++)
@@ -463,7 +470,7 @@ TEST_CASE(
     "reading over its own wall scale by its OwnerList row, each field's served largest",
     "[identificationv2][Serial]")
 {
-  std::vector<ServedRecord> records(5);
+  std::vector<ServedRecord> records(6);
   for (int F = 0; F < 2; F++)
   {
     auto &a = records[2 * F].record;
@@ -476,6 +483,11 @@ TEST_CASE(
   auto &c = records[4].record;
   c.owner = 17, c.row = 4, c.field.field = 0, c.by = ServedBy::kStoredModel;
   c.served[0] = 0.5;
+  // An owner NOT PLACED at field 0 (raw, its word) on OwnerList row 17, whose stored model
+  // a batch placed for field 1: the row's field-0 read is not its own: NaN, as alone.
+  auto &d = records[5].record;
+  d.owner = 40, d.row = 17, d.field.field = 0, d.by = ServedBy::kRaw;
+  d.word = kNotPlacedWord, d.thin[0] = 0.25;
   const std::vector<double> own = {17, 0, 3.0e-3, 0.011, 0.25, 17, 1, 5.0e-3, 0.07, 0.5};
   records[0].record.served[0] = 1.0, records[1].record.served[0] = 2.0;  // WM-R63's share
   records[2].record.served[0] = 8.0, records[3].record.served[0] = 4.0;
@@ -500,6 +512,7 @@ TEST_CASE(
   CHECK((p[0].served[0] == 3.5 && p[0].served_beyond[0] == 0.0));
   CHECK((p[1].served[0] == 4.0 && p[1].served_beyond[0] == 4.0));
   CHECK((std::isnan(c.residual) && std::isnan(c.departure)));  // NaN, never 0
+  CHECK((std::isnan(d.residual) && std::isnan(d.departure)));  // not placed: NaN
   CHECK((p[0].unread == 1.0 && p[1].unread == 0.0));
   const std::vector<double> torn = {17, 0, 3.0e-3, 0.011};
   CHECK_THROWS_AS(MaxwellPremiseOf(torn, runs, records, 2), std::logic_error);
@@ -596,5 +609,95 @@ TEST_CASE_METHOD(
       CHECK(records_of(alone, F % 2) == records_of(batch, F));
       CHECK(alone.port_in_cell.at(F % 2) == batch.port_in_cell.at(F));
     }
+  }
+}
+
+TEST_CASE_METHOD(
+    palace::test::PerRankTempDir,
+    "IdentificationV2 Maxwell solve THE STORED MODELS PLACED BY THE SOLVED FIELD on a plan "
+    "without a 3D owner, the count lowered (the serving's argument) and the run's own: "
+    "nothing decided or printed, every record and total the full serving's in both routes",
+    "[identificationv2][Serial][Parallel]")
+{
+  const std::filesystem::path built = std::filesystem::path(PALACE_TEST_DATA_DIR) /
+                                      "identificationv2" / "p6" / "store-built";
+  HeldSeam es = SeamHeld("M1", temp_dir / "es", {built, StoreRunKind::kElectrostatic});
+  HeldSeam mx = SeamHeld("M1", temp_dir / "mx", {built, StoreRunKind::kMaxwell});
+  REQUIRE((es.route != nullptr && mx.route != nullptr));
+  const PlacingSettings acting = {StoredModelPlacing::kByEnergy, {0.5, 1024, 0}};
+  const PlacingSettings below = {StoredModelPlacing::kByEnergy, {}};  // the run's constants
+  const ServedSolve full = ServeElectrostatic(es), placed = ServeElectrostatic(es, acting);
+  const ServedSolve counted = ServeElectrostatic(es, below);
+  const MaxwellServedSolve mfull = ServeMaxwell(mx, 1.0, 1.0);
+  const MaxwellServedSolve mplaced = ServeMaxwell(mx, 1.0, 1.0, acting);
+  REQUIRE(counted.parts.size() == full.parts.size());
+  for (std::size_t F = 0; F < full.parts.size(); F++)  // fewer 3D owners than the count
+  {
+    CHECK(!counted.parts[F].placing.acted);
+    CHECK(counted.parts[F].totals.corrected == full.parts[F].totals.corrected);
+  }
+  // The seam's plan on M1 gives no 3D owner (the tree's store serves none there): the
+  // checks below read the fall-backs; with 3D owners they read the rule acting.
+  const auto owners3d = full.plan.owners[static_cast<std::size_t>(ServedBy::kStoredModel)];
+  CHECK(owners3d == 0);
+  const auto key = [](const ServedRecord &s)
+  { return std::tuple{s.record.owner, s.run, s.record.field.field}; };
+  for (const auto &[a, b] :
+       {std::pair{&full, &placed}, std::pair{&mfull.solve, &mplaced.solve}})
+  {
+    REQUIRE(b->parts.size() == a->parts.size());
+    std::size_t acted = 0;
+    for (std::size_t F = 0; F < a->parts.size(); F++)
+    {
+      CAPTURE(F);
+      const auto &x = a->parts[F], &y = b->parts[F];
+      acted += y.placing.acted ? 1 : 0;
+      std::set<std::int64_t> not_placed;  // the owners raw under the word at F
+      for (const ServedRecord &s : b->records)
+      {
+        if (s.record.field.field == static_cast<std::int32_t>(F) &&
+            s.record.word == kNotPlacedWord)
+        {
+          CHECK((s.run < 0 && s.record.by == ServedBy::kRaw));
+          not_placed.insert(s.record.owner);
+        }
+      }
+      CHECK(static_cast<std::int64_t>(not_placed.size()) == y.placing.not_placed);
+      CHECK((y.placing.acted ? y.placing.kept + y.placing.sampled + y.placing.not_placed
+                             : 0) == (y.placing.acted ? y.placing.owners : 0));
+      CHECK(y.totals.raw_by_word.count(kNotPlacedWord) == (y.placing.acted ? 1u : 0u));
+      // A booked owner's records bit for bit; full = placed + the gains not placed.
+      std::array<std::vector<double>, kServedTypes> sum;
+      for (std::size_t T = 0; T < kServedTypes; T++)
+      {
+        sum[T] = {y.totals.corrected[T]};
+      }
+      for (const ServedRecord &s : a->records)
+      {
+        if (s.record.field.field != static_cast<std::int32_t>(F))
+        {
+          continue;
+        }
+        if (not_placed.count(s.record.owner) == 0)
+        {
+          const auto t = std::find_if(b->records.begin(), b->records.end(),
+                                      [&](const auto &r) { return key(r) == key(s); });
+          REQUIRE(t != b->records.end());
+          CHECK((t->record.served == s.record.served && t->record.thin == s.record.thin));
+          continue;
+        }
+        for (std::size_t T = 0; T < kServedTypes && RecordServed(s.record); T++)
+        {
+          sum[T].push_back(s.holds[T] ? s.record.served[T] : 0.0);
+          sum[T].push_back(s.holds[T] ? -s.record.thin[T] : 0.0);
+        }
+      }
+      for (std::size_t T = 0; T < kServedTypes; T++)
+      {
+        const double scale = std::abs(x.totals.corrected[T]) + x.totals.near_edge[T];
+        CHECK(std::abs(owners::ExactSum(sum[T]) - x.totals.corrected[T]) <= 1e-13 * scale);
+      }
+    }
+    CHECK(acted == (Mpi::Root(MPI_COMM_WORLD) && owners3d > 0 ? a->parts.size() : 0u));
   }
 }

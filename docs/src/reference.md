@@ -3823,6 +3823,59 @@ run on a Version-4 library asking for a self-consistent correction (`CorrectionM
 `"SelfConsistent"` or `"Both"`) or a fixed-flux one stops by name; eigenmode and driven
 runs go on with adaptive mesh refinement (each level re-makes its route).
 
+THE STORED 3D MODELS PLACED BY THE SOLVED FIELD (`"StoredModelPlacing"` in the same block:
+`"All"`, the default, places every stored model; `"ByEnergy"`, asked by the key, places them
+as follows). After the solve and before any stored 3D model is
+placed, each field (each source of an electrostatic run) reads its own solved field over
+the whole region of every owner the plan gives a stored model (a 3D owner). It keeps the
+largest owners by their share of the thin near-edge energy, summed over the types, until
+those left out hold at most 1e-4 of each type's near-edge energy and of each box's; of
+those left out it places a sample drawn with probability proportional to that share (one
+sampled owner stands for 32 expected ones, a probability of at least 1/128; the draw a
+fixed hash of the owner's geometry, the same at any rank count). An owner neither kept nor
+sampled is not placed at that field: its region reads raw under `NOT-PLACED-LOW-ENERGY`,
+counted in `ByCause` `raw`, `RawByWord` and the coverage share that the summary word reads
+(no new bar). A field with fewer than 4,096 3D owners places every one (one log line).
+From the sample each field gives, per type and per target row (a box's row among them),
+the estimate D ± 5 s of what the owners not placed would have added (Horvitz-Thompson: D
+unbiased, s² an unbiased estimate of its variance). Were s the true spread, Chebyshev's
+inequality would put the missing part inside D ± 5 s with a probability of at least 96 %
+whatever the owners' terms; s is estimated from the same sampled owners, so the interval is
+an estimate whose reliability is MEASURED, not proved: on two full chips every total inside
+it (offline over redrawn samples 1,200 of 1,200 and 3,600 of 3,600; in chip runs 9 of 9, 12
+of 12 and 36 of 36); on small test windows 87 to 98 % inside over 1,000 redrawn samples,
+weaker where few owners are sampled; the expected sample is about the number of owners the
+line leaves out over 32, whatever the number of 3D owners. One draw serves every field (the
+hash reads the owner alone), so the fields' estimates are not independent: summing over
+fields (modes, frequencies, sources), add their spreads s, not in quadrature. In
+`palace.json` as
+`Placing` of the field or source (`Owners3D`, `Kept`, `Sampled`, `NotPlaced`; per type
+`NearEdge`, `ThinNotPlaced`, `Estimate`, `Spread`; per target entry `Entry`, `Boxed`,
+`ThinNotPlaced`, `Estimate`, `Spread`; for each, `EstimatedBySample` and
+`ThinNotPlacedShare`; in J), in the `information` of each row of
+`surface-participation.csv` (`3D models not placed: estimate D/U +- 5s/U of the value`) and
+on a log line after the field's totals. A row where an owner not placed holds the row's
+region (energy or area in the field's own reading, whatever its thin energy: a region of
+thin energy 0 can still be served, as MA's often is) but on which no sampled owner has a
+term is NOT ESTIMATED BY THE SAMPLE (its D = 0 would read as nothing lost): it prints that
+and its thin energy not placed as a share of the value (`Estimate` and `Spread` null), and
+the log line counts such target rows; that thin share is no bound of the loss, which is
+that thin energy's correction (larger or smaller than it). A batch
+places the union of its fields' owners; a field's outputs do not depend on its batch (the
+union is on the batch's log line alone).
+`"All"` places every stored model: run it to check the estimate on a new design. Known
+limits: a field whose every target entry is boxed places every model (no Type ranks the
+owners; said on the log); the Maxwell contact scale A_max is read over a field's booked
+owners, so where the
+full serving's largest amplitude sits on an owner not placed, a booked owner's refusal can
+differ from the full serving's; an adaptive run decides the booked set again at each level
+(an owner's draw, read from its geometry, stays the same while its key does), and the
+settled test reads a changed booked set as the served set moving. A COST: an electrostatic
+run serves the device cells of all its sources from one rule set only where they book the
+same owners; where the rule acts, each source books its own and its device cells take
+their own rules, a stage that grows with the sources of a batch and can cost more time than
+placing fewer stored models saves; `"All"` keeps the one rule set.
+
 ### Coverage of the response correction
 
 Every corrected run (both solve families) measures how much of the surface energy the

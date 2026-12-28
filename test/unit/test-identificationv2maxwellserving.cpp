@@ -1030,4 +1030,40 @@ TEST_CASE("IdentificationV2 Maxwell serving THE 3D OWNERS' RUNS ON EVERY RANK "
   }
 }
 
+TEST_CASE("IdentificationV2 Maxwell serving A_MAX OVER A FIELD'S BOOKED READS (the stored "
+          "models placed by the solved field): a read not booked at a field gives no A_max "
+          "there; every read without a table; a table not one a read and part refused",
+          "[identificationv2][Serial][Parallel]")
+{
+  MPI_Comm comm = MPI_COMM_WORLD;
+  const bool root = Mpi::Root(comm);
+  std::vector<MaxwellPlacementRead> reads(root ? 2 : 0);
+  for (std::size_t i = 0; i < reads.size(); i++)
+  {
+    reads[i].fields.resize(2);
+    for (std::size_t f = 0; f < 2; f++)
+    {
+      reads[i].fields[f].read.entry_amplitude =
+          (i == 0) ? 8.0 : 2.0 + static_cast<double>(f);
+      reads[i].fields[f].read.reading = 1.0;
+    }
+  }
+  // Read 0 (the largest amplitude) booked at field 1 alone (parts 2 and 3 of its four).
+  const std::vector<std::uint8_t> booked =
+      root ? std::vector<std::uint8_t>{0, 0, 1, 1, 1, 1, 1, 1}
+           : std::vector<std::uint8_t>{};
+  auto copy = reads;
+  CHECK(FinishMaxwellReads(copy, 2, comm, booked) == std::vector<double>{2.0, 8.0});
+  auto every = reads;
+  CHECK(FinishMaxwellReads(every, 2, comm) == std::vector<double>{8.0, 8.0});
+  if (root)  // a read's ratio over its field's A_max
+  {
+    CHECK((copy[1].fields[0].read.ratio == 0.5 && every[1].fields[0].read.ratio == 0.125));
+  }
+  const std::vector<std::uint8_t> short_table =
+      root ? std::vector<std::uint8_t>(7, 1) : std::vector<std::uint8_t>{};
+  auto again = reads;
+  CHECK_THROWS(FinishMaxwellReads(again, 2, comm, short_table));
+}
+
 }  // namespace palace::identv2
