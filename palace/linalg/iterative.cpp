@@ -83,17 +83,11 @@ std::complex<double> CgUpdateJacobi(std::complex<double> a, ComplexVector &r,
       [=](int i) { return std::array{RR[i] * ZR[i] + RI[i] * ZI[i]}; });
 }
 
+// Only checks the sign: the solvers stop, unconverged, for values which are not finite.
 template <typename T>
 inline void CheckDot(T dot, const char *msg)
 {
-  MFEM_ASSERT(std::isfinite(dot) && dot >= 0.0, msg << dot << "!");
-}
-
-template <typename T>
-inline void CheckDot(std::complex<T> dot, const char *msg)
-{
-  MFEM_ASSERT(std::isfinite(dot.real()) && std::isfinite(dot.imag()) && dot.real() >= 0.0,
-              msg << dot << "!");
+  MFEM_ASSERT(!(std::real(dot) < 0.0), msg << dot << "!");
 }
 
 template <typename T>
@@ -477,6 +471,23 @@ IterativeSolver<OperType>::IterativeSolver(MPI_Comm comm, int print)
 }
 
 template <OperatorType OperType>
+void IterativeSolver<OperType>::PrintSummary(const char *name, double eps) const
+{
+  const bool finite = std::isfinite(final_res) && std::isfinite(eps);
+  if (!print_opts.summary && (!print_opts.warnings || converged || (finite && eps == 0.0)))
+  {
+    return;
+  }
+  Mpi::Print(comm, "{}{} solver {} in {:d} iteration{}{}\n", std::string(tab_width, ' '),
+             name, converged ? "converged" : "did NOT converge", final_it,
+             (final_it == 1) ? "" : "s",
+             !finite        ? " (the residual norm is not finite)"
+             : final_it > 0 ? fmt::format(" (avg. reduction factor: {:.3e})",
+                                          std::pow(final_res / initial_res, 1.0 / final_it))
+                            : "");
+}
+
+template <OperatorType OperType>
 void CgSolver<OperType>::Mult(const VecType &b, VecType &x) const
 {
   // Set up workspace.
@@ -542,17 +553,19 @@ void CgSolver<OperType>::Mult(const VecType &b, VecType &x) const
     initial_res = res;
   }
   eps = std::max(rel_tol * initial_res, abs_tol);
-  converged = (res <= eps);
+  bool finite = std::isfinite(res) && std::isfinite(eps);
+  converged = finite && (res <= eps);
 
   // Begin iterations. x is updated with each search direction in the same pass as the next
-  // one is computed, and with the last one after the iterations.
+  // one is computed, and with the last one after the iterations. They stop when the
+  // operator or the preconditioner overflows.
   int it = 0;
   if (print_opts.iterations)
   {
     Mpi::Print(comm, "{}Residual norms for PCG solve\n",
                std::string(tab_width + int_width - 1, ' '));
   }
-  for (; it < max_it && !converged; it++)
+  for (; it < max_it && finite && !converged; it++)
   {
     if (print_opts.iterations)
     {
@@ -598,9 +611,10 @@ void CgSolver<OperType>::Mult(const VecType &b, VecType &x) const
     }
     CheckDot(beta, "PCG preconditioner is not positive definite: (Br, r) = ");
     res = std::sqrt(std::abs(beta));
-    converged = (res <= eps);
+    finite = std::isfinite(res);
+    converged = finite && (res <= eps);
   }
-  if (it > 0)
+  if (it > 0 && std::isfinite(std::abs(alpha)))
   {
     x.Add(alpha, p);
   }
@@ -609,22 +623,9 @@ void CgSolver<OperType>::Mult(const VecType &b, VecType &x) const
     Mpi::Print(comm, "{}{:{}d} KSP residual norm ||r||_B = {:.6e}\n",
                std::string(tab_width, ' '), it, int_width, res);
   }
-  if (print_opts.summary || (print_opts.warnings && eps > 0.0 && !converged))
-  {
-    Mpi::Print(comm, "{}PCG solver {} in {:d} iteration{}", std::string(tab_width, ' '),
-               converged ? "converged" : "did NOT converge", it, (it == 1) ? "" : "s");
-    if (it > 0)
-    {
-      Mpi::Print(comm, " (avg. reduction factor: {:.3e})\n",
-                 std::pow(res / initial_res, 1.0 / it));
-    }
-    else
-    {
-      Mpi::Print(comm, "\n");
-    }
-  }
   final_res = res;
   final_it = it;
+  this->PrintSummary("PCG", eps);
 }
 
 template <OperatorType OperType>
@@ -680,6 +681,15 @@ void GmresSolver<OperType>::Update(int j) const
     cs.resize(needed_size);
     sn.resize(needed_size);
   }
+}
+
+template <OperatorType OperType>
+typename GmresSolver<OperType>::RealType GmresSolver<OperType>::ResidualNorm(int j) const
+{
+  const std::size_t ld = max_dim + 1;
+  return std::isfinite(std::abs(H[j * ld + j]))
+             ? std::abs(s[j + 1])
+             : std::numeric_limits<RealType>::quiet_NaN();
 }
 
 template <OperatorType OperType>
@@ -855,10 +865,8 @@ void GmresSolver<OperType>::Mult(const VecType &b, VecType &x) const
     true_beta =
         CycleResidual(comm, pc_side, A, B, b, x, r, V[0], it == 0, this->initial_guess,
                       max_rel_correction <= 0.0, initial_res, this->use_timer);
-    CheckDot(true_beta, "GMRES residual norm is not valid: beta = ");
     if (it == 0)
     {
-      CheckDot(initial_res, "GMRES residual norm is not valid: initial_res = ");
       eps = std::max(rel_tol * initial_res, abs_tol);
     }
     else if (beta > 0.0 && std::abs(beta - true_beta) > 0.1 * true_beta &&
@@ -871,6 +879,10 @@ void GmresSolver<OperType>::Mult(const VecType &b, VecType &x) const
           std::string(tab_width, ' '), true_beta, beta, initial_res);
     }
     beta = true_beta;
+    if (!std::isfinite(beta) || !std::isfinite(eps))
+    {
+      break;  // The operator or the preconditioner overflows
+    }
     if (beta <= eps)
     {
       converged = true;
@@ -898,19 +910,23 @@ void GmresSolver<OperType>::Mult(const VecType &b, VecType &x) const
       ApplyBA(pc_side, A, B, V[j], w, r, this->use_timer);
       Arnoldi(j);
 
-      beta = std::abs(s[j + 1]);
-      CheckDot(beta, "GMRES residual norm is not valid: beta = ");
+      beta = ResidualNorm(j);
       converged = (beta <= eps);
       if (monitor_correction && restart == 0)
       {
         const RealType corr = CorrectionNorm(j);
         correction_exceeded = (corr > max_rel_correction * (x0_norm + corr));
       }
-      if (converged || correction_exceeded || j + 1 == max_dim || it + 1 == max_it)
+      if (converged || correction_exceeded || !std::isfinite(beta) || j + 1 == max_dim ||
+          it + 1 == max_it)
       {
         it++;
         break;
       }
+    }
+    if (!std::isfinite(beta))
+    {
+      break;  // Keep the iterate at the start of the cycle
     }
 
     // Reconstruct the solution (for restart or due to convergence or maximum iterations).
@@ -942,6 +958,8 @@ void GmresSolver<OperType>::Mult(const VecType &b, VecType &x) const
     Mpi::Print(comm, "{}{:{}d} (restart {:d}) KSP residual norm {:.6e}\n",
                std::string(tab_width, ' '), it, int_width, restart, beta);
   }
+  final_res = beta;
+  final_it = it;
   if (correction_exceeded)
   {
     if (print_opts.summary || print_opts.warnings)
@@ -953,23 +971,10 @@ void GmresSolver<OperType>::Mult(const VecType &b, VecType &x) const
           std::string(tab_width, ' '), it, (it == 1) ? "" : "s", max_rel_correction);
     }
   }
-  else if ((converged || print_unconverged) &&
-           (print_opts.summary || (print_opts.warnings && eps > 0.0 && !converged)))
+  else if (converged || print_unconverged)
   {
-    Mpi::Print(comm, "{}GMRES solver {} in {:d} iteration{}", std::string(tab_width, ' '),
-               converged ? "converged" : "did NOT converge", it, (it == 1) ? "" : "s");
-    if (it > 0)
-    {
-      Mpi::Print(comm, " (avg. reduction factor: {:.3e})\n",
-                 std::pow(beta / initial_res, 1.0 / it));
-    }
-    else
-    {
-      Mpi::Print(comm, "\n");
-    }
+    this->PrintSummary("GMRES", eps);
   }
-  final_res = beta;
-  final_it = it;
 }
 
 template <OperatorType OperType>
@@ -1022,10 +1027,8 @@ void FgmresSolver<OperType>::Mult(const VecType &b, VecType &x) const
     true_beta = CycleResidual(comm, PreconditionerSide::RIGHT, A, B, b, x, Z[0], V[0],
                               it == 0, this->initial_guess, max_rel_correction <= 0.0,
                               initial_res, this->use_timer);
-    CheckDot(true_beta, "FGMRES residual norm is not valid: beta = ");
     if (it == 0)
     {
-      CheckDot(initial_res, "FGMRES residual norm is not valid: initial_res = ");
       eps = std::max(rel_tol * initial_res, abs_tol);
     }
     else if (beta > 0.0 && std::abs(beta - true_beta) > 0.1 * true_beta &&
@@ -1038,6 +1041,10 @@ void FgmresSolver<OperType>::Mult(const VecType &b, VecType &x) const
           std::string(tab_width, ' '), true_beta, beta, initial_res);
     }
     beta = true_beta;
+    if (!std::isfinite(beta) || !std::isfinite(eps))
+    {
+      break;  // The operator or the preconditioner overflows
+    }
     if (beta <= eps)
     {
       converged = true;
@@ -1065,14 +1072,17 @@ void FgmresSolver<OperType>::Mult(const VecType &b, VecType &x) const
       ApplyBA(PreconditionerSide::RIGHT, A, B, V[j], w, Z[j], this->use_timer);
       this->Arnoldi(j);
 
-      beta = std::abs(s[j + 1]);
-      CheckDot(beta, "FGMRES residual norm is not valid: beta = ");
+      beta = this->ResidualNorm(j);
       converged = (beta <= eps);
-      if (converged || j + 1 == max_dim || it + 1 == max_it)
+      if (converged || !std::isfinite(beta) || j + 1 == max_dim || it + 1 == max_it)
       {
         it++;
         break;
       }
+    }
+    if (!std::isfinite(beta))
+    {
+      break;  // Keep the iterate at the start of the cycle
     }
 
     // Reconstruct the solution (for restart or due to convergence or maximum iterations).
@@ -1097,23 +1107,12 @@ void FgmresSolver<OperType>::Mult(const VecType &b, VecType &x) const
     Mpi::Print(comm, "{}{:{}d} (restart {:d}) KSP residual norm {:.6e}\n",
                std::string(tab_width, ' '), it, int_width, restart, beta);
   }
-  if ((converged || print_unconverged) &&
-      (print_opts.summary || (print_opts.warnings && eps > 0.0 && !converged)))
-  {
-    Mpi::Print(comm, "{}FGMRES solver {} in {:d} iteration{}", std::string(tab_width, ' '),
-               converged ? "converged" : "did NOT converge", it, (it == 1) ? "" : "s");
-    if (it > 0)
-    {
-      Mpi::Print(comm, " (avg. reduction factor: {:.3e})\n",
-                 std::pow(beta / initial_res, 1.0 / it));
-    }
-    else
-    {
-      Mpi::Print(comm, "\n");
-    }
-  }
   final_res = beta;
   final_it = it;
+  if (converged || print_unconverged)
+  {
+    this->PrintSummary("FGMRES", eps);
+  }
 }
 
 template class IterativeSolver<Operator>;

@@ -5,6 +5,7 @@
 #include <array>
 #include <cmath>
 #include <complex>
+#include <limits>
 #include <memory>
 #include <numbers>
 #include <string>
@@ -166,6 +167,30 @@ public:
     {
       y.SetSize(x.Size());
       y = 0.0;
+    }
+  }
+};
+
+// The identity, whose applications from the given one on scale their result.
+template <typename OperType>
+class OverflowTestSolver : public Solver<OperType>
+{
+  using VecType = typename Solver<OperType>::VecType;
+  const int first;
+  const double scale;
+  mutable int count = 0;
+
+public:
+  OverflowTestSolver(int first, double scale) : first(first), scale(scale) {}
+
+  void SetOperator(const OperType &op) override {}
+
+  void Mult(const VecType &x, VecType &y) const override
+  {
+    y = x;
+    if (++count >= first)
+    {
+      y *= scale;
     }
   }
 };
@@ -1525,6 +1550,78 @@ TEST_CASE("CgSolver local sizes", "[iterative][Serial][Parallel]")
       }
     }
   }
+}
+
+// With a preconditioner which overflows, the residual norm is infinite or NaN, or that of a
+// zero initial guess is, and with it the tolerance: the solve does not converge, stops, and
+// leaves a finite solution. The entries of the preconditioned vectors are infinite, or are
+// finite and only their norm overflows.
+TEST_CASE("Krylov solvers with a preconditioner which overflows",
+          "[iterative][Serial][Parallel][GPU]")
+{
+  constexpr int n = 50;
+  MPI_Comm comm = Mpi::World();
+  const double scale = GENERATE(std::numeric_limits<double>::infinity(), 1.0e300);
+  const int first = GENERATE(1, 2, 3, 5);
+  const bool initial_guess = GENERATE(false, true);
+  CAPTURE(scale, first, initial_guess);
+  auto Check = [&]<typename OperType, typename VecType>(IterativeSolver<OperType> &&ksp,
+                                                        const OperType &A, const VecType &b)
+  {
+    OverflowTestSolver<OperType> B(first, scale);
+    ksp.SetOperator(A);
+    ksp.SetPreconditioner(B);
+    ksp.SetInitialGuess(initial_guess);
+    ksp.SetRelTol(1.0e-10);
+    ksp.SetMaxIter(20);
+    VecType x(n);
+    x.UseDevice(true);
+    x = 1.0;
+    ksp.Mult(b, x);
+    CHECK(!ksp.GetConverged());
+    CHECK(std::isfinite(linalg::Norml2(comm, x)));
+  };
+  auto CheckAll = [&]<typename OperType, typename VecType>(const OperType &A,
+                                                           const VecType &b, bool spd)
+  {
+    if (spd && std::isinf(scale))  // The norm of CG, √(Br, r), does not overflow otherwise
+    {
+      INFO("CG");
+      Check(CgSolver<OperType>(comm, 0), A, b);
+    }
+    for (auto orthog :
+         {Orthogonalization::MGS, Orthogonalization::CGS, Orthogonalization::CGS2})
+    {
+      CAPTURE(static_cast<int>(orthog));
+      for (auto side : {PreconditionerSide::LEFT, PreconditionerSide::RIGHT})
+      {
+        CAPTURE(static_cast<int>(side));
+        GmresSolver<OperType> gmres(comm, 0);
+        gmres.SetOrthogonalization(orthog);
+        gmres.SetPreconditionerSide(side);
+        Check(std::move(gmres), A, b);
+      }
+      INFO("FGMRES");
+      FgmresSolver<OperType> fgmres(comm, 0);
+      fgmres.SetOrthogonalization(orthog);
+      Check(std::move(fgmres), A, b);
+    }
+  };
+
+  // For the skew-symmetric operator and a unit vector, the first diagonal entry of the
+  // Hessenberg matrix is zero, and the residual norm after the overflow is finite.
+  TridiagonalTestOperator A(n);
+  SkewTridiagonalTestOperator K(n, 0.5);
+  Vector b(n), e(n);
+  ComplexVector bc(n);
+  UseDevice(b, e, bc);
+  SetRandomTestVector(b, 0);
+  SetRandomTestVector(bc, 1);
+  e = 0.0;
+  e.HostReadWrite()[0] = 1.0;
+  CheckAll.template operator()<Operator>(A, b, true);
+  CheckAll.template operator()<Operator>(K, e, false);
+  CheckAll.template operator()<ComplexOperator>(ComplexWrapperOperator(&A, &K), bc, true);
 }
 
 // GMRES and FGMRES with each orthogonalization on real and complex nonsymmetric systems.

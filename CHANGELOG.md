@@ -178,6 +178,9 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
 
 #### Bug Fixes
 
+  - GMRES, FGMRES and CG no longer report convergence when the residual norm is infinite,
+    for example when an AMS coarse solve overflows. They returned a zero solution, and now
+    stop with a warning. [PR 1421](https://github.com/awslabs/palace/pull/1421).
   - Fixed the stored energies of lumped capacitors and inductors in transient simulations,
     `E_cap` and `E_ind` in `domain-E.csv`, which were always zero. The inductor energy uses
     the flux linkage of each inductive lumped port, integrated in time together with the
