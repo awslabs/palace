@@ -62,7 +62,8 @@ Planted ThreeOwners()
   {
     t.plan.placements.emplace_back().owner = o;
   }
-  t.route.handover.owner_runs_off = {0, 0, 1, 1}, t.route.handover.owner_runs = {0};
+  t.route.handover.Whole().owner_runs_off = {0, 0, 1, 1},
+  t.route.handover.Whole().owner_runs = {0};
   t.table.parts = 1, t.table.owner_record = {0, 1, -1}, t.table.run_record = {2};
   t.records.resize(3);
   OwnerRecord &a = t.records[0].record, &b = t.records[1].record, &r = t.records[2].record;
@@ -174,7 +175,8 @@ TEST_CASE(
                             ms = {1.0, 2.0, 3.0, 4.0, 5.0, 6.0};
   ServingRoute route;
   route.root = std::make_unique<WiringRoot>();
-  route.handover.owners.resize(n), route.handover.owner_runs_off.assign(n + 1, 0);
+  route.handover.Whole().owners.resize(n),
+      route.handover.Whole().owner_runs_off.assign(n + 1, 0);
   ServingPlan plan;
   plan.owner_by.assign(n, ServedBy::kStoredModel), plan.owner_word.assign(n, "");
   SurfaceCells cells;
