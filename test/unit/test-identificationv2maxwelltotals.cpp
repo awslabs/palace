@@ -14,6 +14,7 @@
 #include <string>
 #include <utility>
 #include <vector>
+#include <fmt/format.h>
 #include <mfem.hpp>
 #include <catch2/catch_message.hpp>
 #include <catch2/catch_test_macros.hpp>
@@ -475,4 +476,31 @@ TEST_CASE("IdentificationV2 Maxwell totals: MXT-8c the serving's totals on a who
     ConsistentTotalOf(0, no_kappa, E_raw, e);
     CHECK(std::abs(e.consistent_total - (E_raw + cd)) <= 1e-12 * E_raw);
   }
+}
+
+// The cut lists' line: rank r but the root keeps r + 1 pieces and r sites of the root's
+// whole 10 and 4 (hand-made lists); the line's words are the same on every rank and count
+// the ranks but the root (the least, the most, the sum), or the whole lists on one rank.
+TEST_CASE("IdentificationV2 the device pieces kept by the ranks but the root, in one line",
+          "[identificationv2][Serial][Parallel]")
+{
+  MPI_Comm comm = Mpi::World();
+  const int rank = Mpi::Rank(comm), size = Mpi::Size(comm);
+  DevicePieces pieces;
+  pieces.pieces.resize((rank == 0) ? 10 : static_cast<std::size_t>(rank + 1));
+  pieces.sites.resize((rank == 0) ? 4 : static_cast<std::size_t>(rank));
+  const std::string line = DevicePiecesKeptLine(comm, pieces);
+  if (size == 1)
+  {
+    CHECK(line == "Identification v2 serving, the device pieces: one rank, the whole lists "
+                  "(10 pieces, 4 sites)");
+    return;
+  }
+  const int n = size - 1;  // ranks 1 .. n keep 2 .. n + 1 pieces and 1 .. n sites
+  CHECK(line ==
+        fmt::format("Identification v2 serving, the device pieces kept by the {} "
+                    "ranks but the root (whose lists are whole): pieces 2 at least, "
+                    "{} at most, {} in all, of 10; sites 1 at least, {} at most, {} "
+                    "in all, of 4",
+                    n, n + 1, n * (n + 3) / 2, n, n * (n + 1) / 2));
 }

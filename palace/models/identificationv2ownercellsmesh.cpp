@@ -608,6 +608,55 @@ bool AnyRankFailed(MPI_Comm comm, const std::string &local_error, std::string &t
   return failed;
 }
 
+// THE CELLS THE OWNER CELLS' QUERIES READ ON THIS PROCESS: SubdivideElement queries
+// Near(cK, R + rK) at each flat triangle's centre and Near(c, R + delta) at a leaf's centre
+// (a point of that triangle): both points lie in the box of the element's corners within a
+// few ulp and both radii are at most R + max(rK_e, delta), rK_e the largest rK of its
+// triangles (the subdivision's own expressions): the blocks of that box and reach (their
+// one cell more a side holds a point's or a radius's round-off). An element that is not
+// flat, or whose triangles stop, makes no query.
+CellBlocks StageCellBlocks(const std::vector<TargetElement> &elements,
+                           const OwnerGeometry &g)
+{
+  CellBlocks blocks(g.R, CellBlocks::SideFor(g.R + g.delta, g.R));
+  for (const TargetElement &t : elements)
+  {
+    const TargetTriangles tt =
+        t.flat ? FlatTriangles(t.corners, 1, g.delta) : TargetTriangles{};
+    if (!t.flat || !tt.stop.ok || t.corners.empty())
+    {
+      continue;
+    }
+    double rK = 0.0;
+    for (const auto &T : tt.triangles)
+    {
+      const Point3 cK{(T[0][0] + T[1][0] + T[2][0]) / 3.0,
+                      (T[0][1] + T[1][1] + T[2][1]) / 3.0,
+                      (T[0][2] + T[1][2] + T[2][2]) / 3.0};
+      for (const auto &v : T)
+      {
+        const double dx = v[0] - cK[0], dy = v[1] - cK[1], dz = v[2] - cK[2];
+        rK = std::max(rK, std::sqrt(dx * dx + dy * dy + dz * dz));
+      }
+    }
+    Point3 lo = t.corners[0], hi = lo;
+    bool finite = true;
+    for (const Point3 &v : t.corners)
+    {
+      for (std::size_t d = 0; d < 3; d++)
+      {
+        lo[d] = std::min(lo[d], v[d]), hi[d] = std::max(hi[d], v[d]);
+        finite = finite && std::isfinite(v[d]);
+      }
+    }
+    if (finite && std::isfinite(rK))  // else no block: its query, if any, stops by name
+    {
+      blocks.Add(lo, hi, g.R + std::max(rK, g.delta));
+    }
+  }
+  return blocks;
+}
+
 }  // namespace
 
 OwnerCellsResult RunOwnerCells(MPI_Comm comm, const std::vector<TargetEntry> &entries,
@@ -619,7 +668,7 @@ OwnerCellsResult RunOwnerCells(MPI_Comm comm, const std::vector<TargetEntry> &en
   OwnerCellsResult res;
   OwnerCellsCounts &cn = res.counts;
   const OwnerGeometry &g = geometry.g;
-  const SegmentGrid grid(g.segments, g.R);
+  const SegmentGrid grid(g.segments, g.R, StageCellBlocks(elements, g));  // its own cells
   const auto n = static_cast<std::int32_t>(entries.size());
   std::vector<BoxCrossing> crossing(entries.size());
   std::vector<std::tuple<std::int32_t, std::int32_t, double>> booked;  // slot, label, area

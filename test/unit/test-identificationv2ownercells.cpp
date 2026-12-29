@@ -9,12 +9,14 @@
 
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <cmath>
 #include <cstdint>
 #include <limits>
 #include <numbers>
 #include <random>
 #include <span>
+#include <stdexcept>
 #include <string>
 #include <tuple>
 #include <utility>
@@ -601,4 +603,138 @@ TEST_CASE("IdentificationV2 P4 T-WALL: points on an owner wall and a medial wall
     CHECK(b->Id(OwnerOfPoint(b->g, grid, {2.0, 0.5, 0.0}).owner) == 1);
     CHECK(b->Id(OwnerOfPoint(b->g, grid, {2.0, 0.5 + 1e-3, 0.0}).owner) == 2);
   }
+}
+
+TEST_CASE("IdentificationV2 the candidate grid restricted to a process's cell blocks: the "
+          "whole grid's candidates inside, a stop outside",
+          "[identificationv2][Serial]")
+{
+  // Segments of a zigzag, a long diagonal (more than 64 cells: the distance rule), a short
+  // vertical one, one in the highest held cell row alone, and one whose whole range is
+  // above 64 cells but whose part in the held blocks' box is not (the rule is the whole
+  // range's); cell R = 1.9, queries of radius R + delta.
+  const double R = 1.9, delta = 0.05, r = R + delta;
+  std::vector<OwnerSegment> segs;
+  for (int i = 0; i < 24; i++)
+  {
+    OwnerSegment s;
+    s.a = {2.0 * i, (i % 2 == 0) ? 0.0 : 3.1, 0.0};
+    s.b = {2.0 * (i + 1), (i % 2 == 0) ? 3.1 : 0.0, 0.0};
+    segs.push_back(s);
+  }
+  segs.push_back({{-5.0, -7.0, -1.0}, {41.0, 29.0, 1.5}});
+  segs.push_back({{9.5, 1.0, -4.0}, {9.5, 1.0, 4.0}});
+  segs.push_back({{10.0, 7.0, 0.0}, {14.0, 7.0, 0.0}});
+  segs.push_back({{2.5, -100.0, -3.0}, {2.5, 100.0, 3.0}});
+  const auto top = static_cast<std::int32_t>(segs.size() - 2),
+             tall = static_cast<std::int32_t>(segs.size() - 1);
+  const SegmentGrid whole(segs, R);
+  const std::int64_t side = CellBlocks::SideFor(r, R);
+  CHECK(side == 4);  // floor(2 (R + delta) / R) + 2
+  // Two boxes far apart: a process whose points are in two places.
+  CellBlocks blocks(R, side);
+  const Point3 lo1{0.5, -0.5, 0.0}, hi1{4.5, 2.5, 0.0}, lo2{40.0, 0.0, 0.0},
+      hi2{43.0, 3.0, 0.0};
+  blocks.Add(lo1, hi1, r);
+  blocks.Add(lo2, hi2, r);
+  const SegmentGrid mine(segs, R, blocks);
+  std::mt19937_64 gen(7);
+  std::uniform_real_distribution<double> u(0.0, 1.0);
+  for (int k = 0; k < 400; k++)
+  {
+    const bool first = (k % 2 == 0);
+    const Point3 &lo = first ? lo1 : lo2, &hi = first ? hi1 : hi2;
+    const Point3 x{lo[0] + u(gen) * (hi[0] - lo[0]), lo[1] + u(gen) * (hi[1] - lo[1]), 0.0};
+    const double rk = (k % 3 == 0) ? r : u(gen) * r;
+    CHECK(mine.Near(x, rk) == whole.Near(x, rk));
+  }
+  // The boxes' corners exactly, and a point one ulp outside a corner: the margin cell.
+  for (const Point3 &x : {lo1, hi1, lo2, hi2})
+  {
+    CHECK(mine.Near(x, r) == whole.Near(x, r));
+  }
+  const Point3 off{std::nextafter(lo1[0], -1.0), std::nextafter(lo1[1], -1.0), 0.0};
+  CHECK(mine.Near(off, r) == whole.Near(off, r));
+  // Every query of the held blocks' whole box stops or reads the whole grid's list: the
+  // highest held cell row (the segment `top` there alone) and a cell where the distance
+  // rule leaves `tall` out among them.
+  const Point3 at_top{12.5, 5.0, 0.0}, above{2.5, 1.0, 4.5};
+  const auto top_list = whole.Near(at_top, r), above_list = whole.Near(above, r);
+  CHECK(std::find(top_list.begin(), top_list.end(), top) != top_list.end());
+  CHECK(std::find(above_list.begin(), above_list.end(), tall) == above_list.end());
+  CHECK(mine.Near(at_top, r) == top_list);
+  CHECK(mine.Near(above, r) == above_list);
+  int lists = 0, stops = 0;
+  for (int k = 0; k < 2000; k++)
+  {
+    const Point3 x{-7.6 + u(gen) * 60.8, -7.6 + u(gen) * 15.2, -7.6 + u(gen) * 15.2};
+    try
+    {
+      const auto found = mine.Near(x, r);
+      CHECK(found == whole.Near(x, r));
+      lists++;
+    }
+    catch (const std::logic_error &)
+    {
+      stops++;
+    }
+  }
+  CHECK((lists > 0 && stops > 0));
+  // Between the two boxes, and beyond the reach: a stop by name, never a shorter list.
+  for (const Point3 &x : {Point3{22.0, 1.5, 0.0}, Point3{4.5, 2.5, 6.0}})
+  {
+    try
+    {
+      (void)mine.Near(x, r);
+      FAIL("a query outside the blocks returned");
+    }
+    catch (const std::logic_error &e)
+    {
+      CHECK(std::string(e.what()).find("the candidate grid") != std::string::npos);
+    }
+  }
+  // A radius beyond the reach at a held point reads cells of blocks not held: a stop.
+  CHECK_THROWS_AS(mine.Near(hi1, 4.0 * r), std::logic_error);
+  // No block: every query stops; the refusals.
+  const SegmentGrid none(segs, R, CellBlocks(R, side));
+  CHECK_THROWS_AS(none.Near(lo1, r), std::logic_error);
+  CHECK_THROWS_AS(CellBlocks(R, 0), std::invalid_argument);
+  CHECK_THROWS_AS(CellBlocks(0.0, 4), std::invalid_argument);
+  CHECK_THROWS_AS(SegmentGrid(segs, R, CellBlocks(2.0 * R, side)), std::invalid_argument);
+  CellBlocks bad(R, side);
+  CHECK_THROWS_AS(bad.Add(lo1, {std::numeric_limits<double>::infinity(), 0.0, 0.0}, r),
+                  std::invalid_argument);
+}
+
+// PieceDirection is called or inlined by the owner rules of identificationv2ownercells.cpp
+// (PlusSideOwner's wall and wedge, KeptCandidates' dominated feet, WedgeOwner) as the
+// compiler chooses. That file is compiled with -ffp-contract=off (palace/CMakeLists.txt),
+// so that every copy is the written arithmetic: the out-of-line result equals the written
+// formula's unfused operations bit for bit, at piece vectors where a fused sum of squares
+// gives another length (counted: the case sees a fused copy).
+TEST_CASE("IdentificationV2 owner cells: PieceDirection is its written arithmetic, unfused",
+          "[identificationv2][Serial]")
+{
+  std::mt19937_64 gen(20261229);
+  std::uniform_real_distribution<double> u(-3.0, 3.0);
+  const auto bits = [](const Point3 &p)
+  { return std::bit_cast<std::array<std::uint64_t, 3>>(p); };
+  std::size_t fused_differs = 0;
+  for (int n = 0; n < 20000; n++)
+  {
+    KeptChain chain;
+    chain.x = {{u(gen), u(gen), u(gen)}, {u(gen), u(gen), u(gen)}};
+    const Point3 &a = chain.x[0], &b = chain.x[1];
+    const double d0 = b[0] - a[0], d1 = b[1] - a[1], d2 = b[2] - a[2];
+    // Each product rounded on its own (a fused multiply-add of an exact zero rounds once),
+    // then the two sums in the written order.
+    const double p0 = std::fma(d0, d0, 0.0), p1 = std::fma(d1, d1, 0.0),
+                 p2 = std::fma(d2, d2, 0.0);
+    const double L = std::sqrt((p0 + p1) + p2);
+    fused_differs += (L != std::sqrt(std::fma(d2, d2, std::fma(d1, d1, p0)))) ? 1 : 0;
+    CHECK(bits(PieceDirection(chain, 0, true)) == bits(Point3{d0 / L, d1 / L, d2 / L}));
+    CHECK(bits(PieceDirection(chain, 0, false)) == bits(Point3{-d0 / L, -d1 / L, -d2 / L}));
+  }
+  CAPTURE(fused_differs);
+  CHECK(fused_differs > 100);
 }

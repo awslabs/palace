@@ -5,6 +5,7 @@
 #define PALACE_MODELS_IDENTIFICATION_V2_MAXWELL_TOTALS_HPP
 
 #include <cstddef>
+#include <memory>
 #include <span>
 #include <vector>
 #include <mpi.h>
@@ -76,6 +77,14 @@ SurfaceDensity MaxwellFieldDensity(SurfaceDensity part_density);
 // referenced, not copied.
 cutcell::CellIntegrand MaxwellCellIntegrand(const mfem::ParGridFunction &E_re,
                                             const mfem::ParGridFunction &E_im);
+// The same integrand on a given table of the reference shapes: the integrands of fields on
+// one space may share ONE table (MaxwellCellShapes: its byte law is one integrand's, a
+// process), the shapes depending on the point alone: a shared table's entries are the bits
+// of a fresh evaluation for every field. A null table: std::invalid_argument.
+std::shared_ptr<cutcell::ReferenceValueTable> MaxwellCellShapes();
+cutcell::CellIntegrand
+MaxwellCellIntegrand(const mfem::ParGridFunction &E_re, const mfem::ParGridFunction &E_im,
+                     std::shared_ptr<cutcell::ReferenceValueTable> shapes);
 
 }  // namespace palace::identv2
 

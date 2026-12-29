@@ -179,9 +179,10 @@ MaxwellServedSolve ServeMaxwellSolvedRun(mfem::ParMesh &mesh, const ServingRoute
   StopOnAnyRank(comm, local_error);
   // THE CUT FIRST, in every run: the surface cells are cut before any stored model is
   // served (one order of the passes), and held through the stored models' stage.
-  const SurfaceCells cells =
-      CutSurfaceCells(comm, mesh, run.entries, run.density_degree, run.nm_per_unit,
-                      root ? route.cells_input.get() : nullptr);
+  const SurfaceCells cells = CutSurfaceCells(
+      comm, mesh, run.entries, run.density_degree, run.nm_per_unit,
+      root ? route.cells_input.get() : nullptr,
+      root ? nullptr : fields.front().re->ParFESpace()->GetParMesh(), port_points);
   const double tau = run.settings.models.walk.tau;
   // The part density in Palace's units times joule; the whole field's by MaxwellWhole.
   const SurfaceDensity part = [&](std::int32_t e, std::size_t f, int be, const Point3 &x)
@@ -260,8 +261,8 @@ MaxwellServedSolve ServeMaxwellSolvedRun(mfem::ParMesh &mesh, const ServingRoute
   for (std::size_t F = 0; F < n; F++)
   {
     const CellClassTable table = table_of(F);
-    const CellClassifier classify(cells.geometry, table, route.handover, route.owner_row,
-                                  to_um);
+    const CellClassifier classify(cells.geometry, cells.grid, table, route.handover,
+                                  route.owner_row, to_um);
     ledgers.push_back(field_ledger(F, classify));
     try
     {
@@ -308,8 +309,8 @@ MaxwellServedSolve ServeMaxwellSolvedRun(mfem::ParMesh &mesh, const ServingRoute
   std::vector<SampleKey> port_keys;
   {
     const CellClassTable table0 = table_of(0);
-    const CellClassifier classify0(cells.geometry, table0, route.handover, route.owner_row,
-                                   to_um);
+    const CellClassifier classify0(cells.geometry, cells.grid, table0, route.handover,
+                                   route.owner_row, to_um);
     try
     {
       pieces = DevicePiecesOf(
@@ -321,12 +322,12 @@ MaxwellServedSolve ServeMaxwellSolvedRun(mfem::ParMesh &mesh, const ServingRoute
       local_error = std::string("the device pieces: ") + e.what();
     }
     StopOnAnyRank(comm, local_error);
+    Mpi::Print(comm, "{}\n", DevicePiecesKeptLine(comm, pieces));
     try  // PORT-IN-CELL: a port face's point keyed once (P4's rule at a point)
     {
-      const owners::SegmentGrid grid(cells.geometry.g.segments, cells.geometry.g.R);
       for (const Point3 &x : port_points)
       {
-        const owners::PointOwner po = owners::OwnerOfPoint(cells.geometry.g, grid, x);
+        const owners::PointOwner po = owners::OwnerOfPoint(cells.geometry.g, cells.grid, x);
         port_keys.push_back(
             classify0.Key(owners::SampleLabelOf(cells.geometry, po.owner), x));
       }
@@ -351,7 +352,8 @@ MaxwellServedSolve ServeMaxwellSolvedRun(mfem::ParMesh &mesh, const ServingRoute
         std::string error;  // told on every rank before the collectives below
         try
         {
-          classify.emplace(cells.geometry, table, route.handover, route.owner_row, to_um);
+          classify.emplace(cells.geometry, cells.grid, table, route.handover,
+                           route.owner_row, to_um);
         }
         catch (const std::exception &e)
         {
@@ -439,14 +441,27 @@ MaxwellDeviceCellEnergies(MPI_Comm comm, std::span<const MaxwellSolvedField> fie
       throw std::invalid_argument("the device cells' energies: a field without both parts");
     }
   }
-  // The rules kept with the cells and the space of the field that formed them (WR-R34).
-  std::optional<cutcell::PartitionCellRules> rules;
-  DeviceCells first;
-  std::size_t rules_field = 0;
+  // A GROUP: the fields in a row whose cells are one geometry on one space (the root's
+  // whole cells decide); ONE build of the rules, never held, serves its energies (its
+  // fields' integrands share one table of reference shapes).
+  std::optional<DeviceCells> first;
+  std::vector<std::vector<std::int64_t>> group_record;
+  std::size_t f0 = 0;
   MaxwellDeviceCellCounts out;
   out.boundary_wedges.assign(fields.size(), 0);
   std::string local_error;
   const auto started = std::chrono::steady_clock::now();
+  const auto serve = [&](std::size_t end)  // the group's fields f0 to end - 1
+  {
+    const auto shapes = MaxwellCellShapes();
+    std::vector<cutcell::CellIntegrand> q;
+    for (std::size_t F = f0; F < end; F++)
+    {
+      q.push_back(MaxwellCellIntegrand(*fields[F].re, *fields[F].im, shapes));
+    }
+    DeviceCellEnergiesStreamed(*fields[f0].re->ParFESpace(), q, epsilon, *first,
+                               group_record, to_joule, f0, records);
+  };
   for (std::size_t F = 0; F < fields.size(); F++)
   {
     DeviceCells at;
@@ -462,20 +477,26 @@ MaxwellDeviceCellEnergies(MPI_Comm comm, std::span<const MaxwellSolvedField> fie
     ShareDeviceCellSlots(comm, at);
     out.boundary_wedges[F] = at.boundary_wedges;
     const mfem::ParFiniteElementSpace &fespace = *fields[F].re->ParFESpace();
-    bool same = rules.has_value() && SameCellGeometry(first, at) &&
-                &fespace == fields[rules_field].re->ParFESpace();
+    bool same = first.has_value() && SameCellGeometry(*first, at) &&
+                &fespace == fields[f0].re->ParFESpace();
     Mpi::Broadcast(1, &same, 0, comm);  // the root's whole cells decide
-    if (!same)
+    if (same)
     {
-      rules = DeviceCellRules(fespace, at, F);
-      rules_field = F, out.rule_builds++;
+      group_record.push_back(std::move(at.record));
+      continue;
     }
-    DeviceCellEnergies(*rules, fespace, MaxwellCellIntegrand(*fields[F].re, *fields[F].im),
-                       epsilon, at.record, to_joule, F, records);
-    if (!same)
+    if (first.has_value())
     {
-      first = std::move(at);
+      serve(F);  // the next field's cells are formed before the group's energies
     }
+    group_record.clear();
+    group_record.push_back(std::move(at.record));
+    first = std::move(at);
+    f0 = F, out.rule_builds++;
+  }
+  if (first.has_value())
+  {
+    serve(fields.size());
   }
   PrintServingStage(comm,
                     fmt::format("the device cells: {} fields on {} rules", fields.size(),

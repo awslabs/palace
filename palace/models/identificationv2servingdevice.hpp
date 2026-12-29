@@ -8,6 +8,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <span>
+#include <string>
 #include <vector>
 #include <mpi.h>
 #include "models/cutcellrule.hpp"
@@ -40,7 +41,9 @@ namespace palace::identv2
 // (S: the largest |coordinate| of the segments' ends and the chains' nodes), and the pieces
 // of a kept site's adjacent segments: every piece and site the cut-cell rules on cut_for's
 // local elements can reach, each as in the whole list and in its order (a site's in and
-// out name the cut list's pieces). Null: the whole lists.
+// out name the cut list's pieces). Null: the whole lists. Every key and a site's owner are
+// found on the classifier's candidate grid (CellClassifier::Grid): a key whose cells that
+// grid does not hold stops by name.
 struct DevicePiece
 {
   std::int64_t segment = -1;
@@ -66,6 +69,19 @@ DevicePieces DevicePiecesOf(const owners::BroadcastGeometry &geometry,
                             std::span<const std::int64_t> owner_row,
                             const CellClassifier &classify, double to_um,
                             const mfem::ParMesh *cut_for = nullptr);
+
+// THE CUT LISTS' LINE (collective; the same words on every rank; a log line only): the
+// device pieces and sites kept by the ranks but the root (whose lists are whole) against
+// the whole lists: the least, the most and the sum over those ranks; on one rank, the whole
+// lists' sizes.
+std::string DevicePiecesKeptLine(MPI_Comm comm, const DevicePieces &pieces);
+
+// THE CELL BLOCKS OF THE DEVICE PIECES' KEYS on this process (its share of the batch's
+// candidate grid): the box of each P4 segment DevicePiecesOf(.., cut_for) keeps (its
+// pieces' key points lie on it) and each kept site's point, widened by R + delta (a key's
+// query), added to `blocks`: the same cut as the pieces' (one function).
+void AddDeviceKeyBlocks(const owners::OwnerGeometry &g, const mfem::ParMesh &cut_for,
+                        owners::CellBlocks &blocks);
 
 // THE DEVICE CELLS OF FIELD PART f (W5b): the pieces as the cut-cell rule's segments, a
 // piece's slot by its class at f (Class): n + 1 + k where the class is a SERVED record k
@@ -162,6 +178,23 @@ void DeviceCellEnergies(const cutcell::PartitionCellRules &rules,
                         const cutcell::Permittivity &epsilon,
                         const std::vector<std::int64_t> &record, double to_joule,
                         std::size_t f, std::vector<ServedRecord> &records);
+
+// THE DEVICE CELLS' ENERGIES OF THE FIELDS OF ONE GEOMETRY, THE RULES NEVER HELD: the
+// fields f0, f0 + 1, .. (one integrand q[i] and one slot records list record[i] each:
+// DeviceCells::record of field f0 + i) whose cells are `cells` (SameCellGeometry) on one
+// space: what DeviceCellRules(fespace, cells, f0) once and DeviceCellEnergies(rules,
+// fespace, q[i], epsilon, record[i], to_joule, f0 + i, records) for each i set, BIT FOR
+// BIT, by cutcell::StreamPartitionCellEnergies (each element's rules built, read by every
+// field's sums and dropped), with the same stage lines in the same order (the build's
+// seconds without the energies'). Every field's refusals before the build; a throw of the
+// build or of an integrand on any rank is told on every rank before the reductions.
+// Memory: one element's rules, per field 48 B a slot this process meets and its records.
+// Collective.
+void DeviceCellEnergiesStreamed(
+    const mfem::ParFiniteElementSpace &fespace, std::span<const cutcell::CellIntegrand> q,
+    const cutcell::Permittivity &epsilon, const DeviceCells &cells,
+    std::span<const std::vector<std::int64_t>> record, double to_joule, std::size_t f0,
+    std::vector<ServedRecord> &records, bool axisymmetric = false);
 
 }  // namespace palace::identv2
 
