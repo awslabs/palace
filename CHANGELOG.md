@@ -178,6 +178,13 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
 
 #### Bug Fixes
 
+  - Fixed the Floquet port S-parameters for a `"FloquetWaveVector"` outside of the first
+    Brillouin zone of the cell, which is wrapped into it without
+    `"FloquetReferenceFrequency"`: the labels of the orders were off by twice the shift of
+    the wrapping, and a port excitation injected its incident wave with the propagation
+    constant and normalization of another order. For a TE wave at 30 degrees at 12 GHz on
+    the 4 cm cell of the dielectric grating example, the power of the orders summed to 3.1.
+    [PR 1412](https://github.com/awslabs/palace/pull/1412).
   - Fixed the stored energies of lumped capacitors and inductors in transient simulations,
     `E_cap` and `E_ind` in `domain-E.csv`, which were always zero. The inductor energy uses
     the flux linkage of each inductive lumped port, integrated in time together with the

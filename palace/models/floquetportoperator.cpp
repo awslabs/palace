@@ -371,27 +371,28 @@ void FloquetPortData::EnumerateOrders()
   // specular (0,0) and the BZ-shifted range. This ensures the user always sees their
   // requested diffraction orders, while also including modes near the BZ boundary that
   // are critical for the DtN correction when BZ wrapping is active.
-  int m_lo = std::min(-max_order_m, -max_order_m + bz_m);
-  int m_hi = std::max(max_order_m, max_order_m + bz_m);
-  int n_lo = std::min(-max_order_n, -max_order_n + bz_n);
-  int n_hi = std::max(max_order_n, max_order_n + bz_n);
+  int m_lo = std::min(-max_order_m, -max_order_m - bz_m);
+  int m_hi = std::max(max_order_m, max_order_m - bz_m);
+  int n_lo = std::min(-max_order_n, -max_order_n - bz_n);
+  int n_hi = std::max(max_order_n, max_order_n - bz_n);
   for (int m = m_lo; m <= m_hi; m++)
   {
     for (int n = n_lo; n <= n_hi; n++)
     {
-      // B_mn for the Fourier projection kernel: shifted by BZ offset so that
-      // exp(-j B_mn · r) extracts the correct coefficient from E_p (which was solved
-      // with the wrapped k_F). Physical mode labels (m, n) are preserved.
+      // B_mn for the Fourier projection kernel exp(-i B_mn · r), shifted by the BZ offset:
+      // the solution is the envelope E exp(+i k_F · r) of the wrapped k_F = k_F,unwrapped -
+      // G, G = bz_m b1 + bz_n b2, and order (m, n) has the transverse wave vector
+      // k_t = k_F,unwrapped + m b1 + n b2, so its envelope varies with B_mn = k_t - k_F =
+      // (m + bz_m) b1 + (n + bz_n) b2. Physical mode labels (m, n) are preserved.
       mfem::Vector B_mn(3);
       for (int i = 0; i < 3; i++)
       {
-        B_mn(i) = (m - bz_m) * b1(i) + (n - bz_n) * b2(i);
+        B_mn(i) = (m + bz_m) * b1(i) + (n + bz_n) * b2(i);
       }
 
       // Propagation direction k_hat for this order.
-      // k_t = B_mn - k_F (transverse wavevector relative to the periodic field)
-      // With BZ shift: k_t = (m-bz_m)*b1 + (n-bz_n)*b2 - k_F_wrapped
-      //              = m*b1 + n*b2 - k_F_unwrapped (same physical k_t)
+      // k_t = B_mn + k_F (transverse wavevector, with the wrapped k_F of the solution)
+      //     = m*b1 + n*b2 + k_F_unwrapped (same physical k_t)
       // gamma^2 = omega^2*mu*eps - |k_t|^2, computed in Initialize(omega).
 
       // Compute TE and TM polarization vectors from the transverse wavevector.
@@ -413,7 +414,7 @@ void FloquetPortData::EnumerateOrders()
       // BZ-shifted modes (±MaxOrder around BZ origin) are for the DtN correction.
       bool in_user_range = (std::abs(m) <= max_order_m && std::abs(n) <= max_order_n);
       bool in_dtn_range =
-          (std::abs(m - bz_m) <= max_order_m && std::abs(n - bz_n) <= max_order_n);
+          (std::abs(m + bz_m) <= max_order_m && std::abs(n + bz_n) <= max_order_n);
       FloquetModeUse use = FloquetModeUse::None;
       if (in_user_range && in_dtn_range)
       {
@@ -950,9 +951,10 @@ FloquetPortData::GetExcitationCoefficients(double omega) const
 
 bool FloquetPortData::AddExcitationVector(double omega, ComplexVector &RHS) const
 {
-  // f = Σ_p s_p × conj(v_p) for the (0,0) TE and TM modes: conj(v) appears because the
-  // bilinear form uses v^T (not v^H), and the incident field ê exp(+iB·r) projects to
-  // conj(v).
+  // f = Σ_p s_p × v_p for the (0,0) TE and TM modes: the incident field has the
+  // transverse dependence ê exp(-i B·r) of the (0,0) order, as the outgoing one, and
+  // enters the bilinear form as ∫ N · ê exp(-i B·r) dS = v. Without BZ wrapping, B = 0 and
+  // v is real.
   const auto it = std::ranges::find_if(orders, [](const FloquetOrder &order)
                                        { return order.m == 0 && order.n == 0; });
   if (it == orders.end())
@@ -966,12 +968,12 @@ bool FloquetPortData::AddExcitationVector(double omega, ComplexVector &RHS) cons
     {
       continue;
     }
-    // RHS += s × conj(v) = (s_r + i s_i)(v_r - i v_i)
+    // RHS += s × v = (s_r + i s_i)(v_r + i v_i)
     const auto &mode = it->v[p];
     RHS.Real().Add(s[p].real(), mode.Real());
-    RHS.Real().Add(s[p].imag(), mode.Imag());
+    RHS.Real().Add(-s[p].imag(), mode.Imag());
     RHS.Imag().Add(s[p].imag(), mode.Real());
-    RHS.Imag().Add(-s[p].real(), mode.Imag());
+    RHS.Imag().Add(s[p].real(), mode.Imag());
   }
   return true;
 }

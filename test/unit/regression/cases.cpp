@@ -4052,6 +4052,22 @@ TEST_CASE("dielectric_grating_adaptive", "[Serial][Parallel][GPU][Regression]")
                                   "adaptive", opts);
 }
 
+// The cell of dielectric_grating_uniform with a fixed Floquet wave vector at 30 degrees in
+// the x-z plane at 12 GHz, beyond the first Brillouin zone of the 4 cm period, which is
+// wrapped into it. The orders and the excitation of the Floquet ports must follow the
+// wrapping, in the HDM samples and in the PROM of the adaptive sweep: without it, the power
+// balance of the three propagating orders gives 3.1 at 12 GHz.
+TEST_CASE("dielectric_grating_wrapped", "[Serial][Parallel][GPU][Regression]")
+{
+  palace::test::RegressionOptions opts;
+  opts.rtol = std::numeric_limits<double>::infinity();
+  opts.atol = std::numeric_limits<double>::infinity();
+  opts.paraview_fields = false;
+  opts.custom_checks["port-floquet-S.csv"] = TestFloquetSParams(1.0e-3, 1.0e-4, true);
+  palace::test::RunRegressionCase("dielectric_grating", "dielectric_grating_wrapped.json",
+                                  "wrapped", opts);
+}
+
 // Mixed Floquet + lumped/wave port S-parameter tests: all port families share the unit
 // time-averaged incident power normalization, so cross-type S needs no bridge factor. Use
 // custom checks to verify power balance (sum |S|^2 = 1 for the lossless structure). Floquet

@@ -2069,8 +2069,8 @@ void RomOperator::SolvePROM(double omega, std::optional<int> only_excitation)
              sV_wp_full.at(port_idx);
       }
     }
-    // Floquet port excitation Σ_p s_p conj(v_p) over the (0,0) modes of the ports excited
-    // by this excitation index (see FloquetPortData::AddExcitationVector).
+    // Floquet port excitation Σ_p s_p v_p over the (0,0) modes of the ports excited by this
+    // excitation index (see FloquetPortData::AddExcitationVector).
     for (std::size_t l = 0; l < floquet_orders.size(); l++)
     {
       const auto &[port_idx, order] = floquet_orders[l];
@@ -2084,7 +2084,7 @@ void RomOperator::SolvePROM(double omega, std::optional<int> only_excitation)
       {
         if (s[is_te ? 0 : 1] != 0.0)
         {
-          b += s[is_te ? 0 : 1] * GetFloquetModeProjection(l, is_te).conjugate();
+          b += s[is_te ? 0 : 1] * GetFloquetModeProjection(l, is_te);
         }
       }
     }

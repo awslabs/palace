@@ -1,0 +1,84 @@
+{
+  "Problem":
+  {
+    "Type": "Driven",
+    "Verbose": 2,
+    "Output": "postpro/wrapped"
+  },
+  "Model":
+  {
+    "Mesh": "mesh/dielectric_grating.msh",
+    "L0": 1.0e-2
+  },
+  "Domains":
+  {
+    "Materials":
+    [
+      {
+        "Attributes": [1],
+        "Permeability": 1.0,
+        "Permittivity": 1.0
+      },
+      {
+        "Attributes": [2],
+        "Permeability": 1.0,
+        "Permittivity": 7.0
+      }
+    ]
+  },
+  "Boundaries":
+  {
+    "Periodic":
+    {
+      // 30 degrees in the x-z plane at 12 GHz, beyond the first Brillouin zone of the
+      // 4 cm period (pi / a = 0.785 rad/cm): without "FloquetReferenceFrequency", the wave
+      // vector is wrapped into it
+      "FloquetWaveVector": [1.2575070131710087, 0.0, 0.0],
+      "BoundaryPairs":
+      [
+        {
+          "DonorAttributes": [1],
+          "ReceiverAttributes": [2]
+        },
+        {
+          "DonorAttributes": [3],
+          "ReceiverAttributes": [4]
+        }
+      ]
+    },
+    "FloquetPort":
+    [
+      {
+        "Index": 1,
+        "Attributes": [5],
+        "Excitation": true,
+        "IncidentPolarization": "TE",
+        "MaxOrder": 2  // The orders (0, 0), (-1, 0) and (-2, 0) propagate
+      },
+      {
+        "Index": 2,
+        "Attributes": [6],
+        "MaxOrder": 2
+      }
+    ]
+  },
+  "Solver":
+  {
+    "Order": 2,
+    "Driven":
+    {
+      "MinFreq": 11.75,
+      "MaxFreq": 12.25,
+      "FreqStep": 0.25,
+      "AdaptiveTol": 1.0e-5
+    },
+    "Linear":
+    {
+      "Type": "Default",
+      "KSPType": "GMRES",
+      "Tol": 1.0e-8,
+      "MaxIts": 200,
+      "ComplexCoarseSolve": true
+    }
+  }
+}
