@@ -300,7 +300,10 @@ TEST_CASE("IdentificationV2 serving THE SAMPLES' CLASSES AND ENERGIES: the hand 
          t_world.run_raw_off == t_self.run_raw_off && t_world.run_raw == t_self.run_raw &&
          t_self.run_word.size() == 4));
   const std::vector<std::int64_t> owner_row = {1, 2, 3};
-  const CellClassifier k_world(c_world.geometry, t_world, held, owner_row, 1.0);
+  // The hand-over as the broadcast leaves it: the whole on the root, the index elsewhere.
+  const RouteHandOver held_world =
+      root ? RouteHandOver(h) : UnpackHandOverIndex(PackHandOverIndex(RouteHandOver(h)));
+  const CellClassifier k_world(c_world.geometry, t_world, held_world, owner_row, 1.0);
   const CellClassifier k_self(c_self.geometry, t_self, held, owner_row, 1.0);
   // Every sample's class (the whole's of entry 0) against the route's sentence.
   const auto &r = c_self.result;
@@ -488,7 +491,9 @@ TEST_CASE("IdentificationV2 serving THE CELLS CUT AGAIN on a mesh: its boundary 
     CHECK(mesh.GetBdrAttribute(be) == bottom);
   }
   const HandOver h = CellsHandOver();
-  const RouteHandOver held(h);
+  // The hand-over as the broadcast leaves it: the whole on the root, the index elsewhere.
+  const RouteHandOver held =
+      root ? RouteHandOver(h) : UnpackHandOverIndex(PackHandOverIndex(RouteHandOver(h)));
   CellClassTable t =
       root ? CellClassTableOf(h, CellsStations(h), CellsPlan(), CellsServed(), 2)
            : CellClassTable{};
@@ -1506,7 +1511,9 @@ TEST_CASE("IdentificationV2 serving THE DEVICE CELLS' ENERGIES: the hand route's
   const MPI_Comm world = Mpi::World();
   const bool root = Mpi::Root(world);
   const HandOver h = CellsHandOver();
-  const RouteHandOver held(h);
+  // The hand-over as the broadcast leaves it: the whole on the root, the index elsewhere.
+  const RouteHandOver held =
+      root ? RouteHandOver(h) : UnpackHandOverIndex(PackHandOverIndex(RouteHandOver(h)));
   const ServedEnergies served = DeviceRouteServed();
   CellClassTable table = root
                              ? CellClassTableOf(h, CellsStations(h), CellsPlan(), served, 2)
