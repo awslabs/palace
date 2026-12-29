@@ -12,7 +12,8 @@ steps, one step a call, every step's record in the model directory (the guide: t
     python -m devcut.build_library entry     --problem P.json --plan-row ROW --legs LEGS --basis B --target T
     python -m devcut.build_library recheck   --model DIR
     python -m devcut.build_library table     DIR [DIR ...] [--out MODELS.tsv]
-    python -m devcut.build_library samples   --plan-dir D --device [LABEL=]DEVICE.npz [...] [--solver X]   (devcut.samples)
+    python -m devcut.build_library samples   --plan-dir D --device [LABEL=]DEVICE.npz [...] [--solver X] [--workers W]
+                                             (devcut.samples)
     python -m devcut.build_library prepare   --plan-dir D --rank K --model-dir M --run-dir S [--solver X]  (devcut.prepare)
     python -m devcut.build_library index-template --out F [--test]                     (devcut.index_template)
 

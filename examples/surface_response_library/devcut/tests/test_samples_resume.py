@@ -1,0 +1,199 @@
+# Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
+# SPDX-License-Identifier: Apache-2.0
+"""THE SAMPLES STEP RESUMABLE AND PARALLEL (devcut.samples: make's units, its ResumeRecord, run_units, next_fits and forced_pass):
+on a synthetic plan with the cut and the forced builds stood in (each a function of its model alone, made in a random
+time so that workers finish in another order every run), the file is the same at 1, 2 and 3 workers, after a process
+group killed at a random point and started again (three kills, then the end), and only the units the record lacks are
+made again; a record of another binding is refused by name; an error is the one today's serial order meets first."""
+import json
+import os
+import random
+import signal
+import tempfile
+import time
+import unittest
+from multiprocessing import get_context
+from unittest import mock
+
+from devcut import samples
+from devcut.tests.test_samples import device, plan_dir
+
+KINDS = ("window-plain", "corner-compound", "corner-fillet", "window-plain", "corner-single-vertex")
+
+
+def cut_standin(dev, P, tmp, name):
+    """a model's cut facts from its name alone: a class by rank, a gap of many digits (the record's JSON form round trips)."""
+    k = int(name[1:])
+    time.sleep(random.random() * 0.004)
+    return {"cut": "OK" if k % 11 else "UNION", "class": k % 3 == 0, "gap_um": None if k % 5 == 0 else 0.1 + k / 7.0}
+
+
+def fit_standin(dev, P, tmp, name, count, table):
+    """a model's check_fit pair from its rank alone: legs that cannot run (a chain of candidates), refused builds, fits."""
+    k = int(name[1:])
+    time.sleep(random.random() * 0.004)
+    return ({"thick-order5": "SIZE"}, None) if k % 4 in (0, 1) else ({}, "BUILD:NO-MESH r%05d" % k) if k % 7 == 2 else ({}, None)
+
+
+def patches(cut=cut_standin, fit=fit_standin, every=None):
+    ps = [mock.patch.object(samples.localdev, "Device", lambda p: p),
+          mock.patch("devcut.build_library.read_problem", lambda p: {"page_kind": samples.entry.load(p)["kind"]}),
+          mock.patch.object(samples, "cut_facts", cut), mock.patch.object(samples, "check_fit", fit)]
+    return ps + ([mock.patch.object(samples, "RESUME_EVERY_S", every)] if every is not None else [])
+
+
+def run(D, dev, workers, **kw):
+    """samples.make under the stand-ins; returns the file's bytes."""
+    ps = patches(**kw)
+    for p in ps:
+        p.start()
+    try:
+        with open(os.devnull, "w") as quiet:
+            samples.make(D, [(None, dev)], "MUMPS", workers=workers, progress=samples.Progress(quiet))
+    finally:
+        for p in ps:
+            p.stop()
+    with open(os.path.join(D, samples.SAMPLES_FILE), "rb") as f:
+        return f.read()
+
+
+def killed_child(D, dev, workers):
+    """the step in a process group of its own (os.setsid), its record written after every unit, slowed down."""
+    os.setsid()
+
+    def slow(*a):
+        time.sleep(0.03)
+        return cut_standin(*a)
+    try:
+        run(D, dev, workers, cut=slow, every=0.0)
+    finally:
+        os._exit(0)
+
+
+class Resumable(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.dev = device(os.path.join(self.tmp.name, "d.npz"), "a" * 64)
+        self.n = 0
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def plan(self, n=60):
+        self.n += 1
+        return plan_dir(os.path.join(self.tmp.name, "p%d" % self.n), [KINDS[k % len(KINDS)] for k in range(n)])
+
+    def test_the_file_is_the_same_at_one_two_and_three_workers(self):
+        ref = run(self.plan(), self.dev, 1)
+        s = json.loads(ref)
+        self.assertTrue(any(m.get("check_pass", {}).get("word") == "REPLACES" for m in s["models"]))   # a chain was walked
+        for w in (2, 3, 3):
+            D = self.plan()
+            self.assertEqual(run(D, self.dev, w), ref, "workers %d" % w)
+            self.assertFalse(os.path.exists(os.path.join(D, samples.SAMPLES_FILE + samples.RESUME_SUFFIX)))
+
+    def test_three_kills_at_random_points_then_the_end_give_the_same_file(self):
+        ref, D = run(self.plan(90), self.dev, 1), self.plan(90)
+        rec = os.path.join(D, samples.SAMPLES_FILE + samples.RESUME_SUFFIX)
+        seen = []
+        for kill in range(3):
+            p = get_context("fork").Process(target=killed_child, args=(D, self.dev, 1 + kill % 3))
+            p.start()
+            time.sleep(0.1 + 0.2 * random.random())   # at most 10 + 20 + 30 of the 90 units
+            os.killpg(p.pid, signal.SIGKILL)
+            p.join()
+            self.assertFalse(os.path.exists(os.path.join(D, samples.SAMPLES_FILE)), "kill %d came after the end" % kill)
+            seen.append(len(samples.entry.load(rec)["cut"]) if os.path.exists(rec) else 0)
+        self.assertGreater(max(seen), 0)
+        self.assertEqual(seen, sorted(seen))                    # a restart keeps what its record holds
+        self.assertEqual(run(D, self.dev, 2), ref)
+        self.assertEqual(sorted(os.listdir(D)), ["build-list.tsv", "problems", "rows", samples.SAMPLES_FILE])  # nothing else
+
+    def test_a_restart_makes_only_the_units_its_record_lacks(self):
+        D, made, first = self.plan(30), [], [True]
+
+        def cut(dev, P, tmp, name):
+            made.append(name)
+            if name == "r00017" and first[0]:
+                raise samples.Refused("STOP: a refusal that ends the first call")
+            return cut_standin(dev, P, tmp, name)
+        with self.assertRaises(samples.Refused):
+            run(D, self.dev, 1, cut=cut)
+        self.assertEqual(len(made), 30)
+        made.clear()
+        ref, first[0] = run(self.plan(30), self.dev, 1), False
+        made.clear()
+        self.assertEqual(run(D, self.dev, 1, cut=cut), ref)
+        self.assertEqual(made, ["r00017"])
+
+    def test_a_record_of_another_binding_is_refused_by_name(self):
+        D = self.plan(12)
+
+        def cut(dev, P, tmp, name):
+            if name == "r00009":
+                raise samples.Refused("STOP: the first call ends")
+            return cut_standin(dev, P, tmp, name)
+        with self.assertRaises(samples.Refused):
+            run(D, self.dev, 1, cut=cut)
+        with open(os.path.join(D, "problems", "%064x.problem.json" % 3), "w") as f:
+            json.dump({"kind": "window-plain", "device": {"mesh_sha256": "a" * 64}, "moved": 1}, f)
+        with self.assertRaises(samples.Refused) as x:
+            run(D, self.dev, 1)
+        self.assertTrue(str(x.exception).startswith("SAMPLES-RESUME"), str(x.exception))
+
+    def test_the_error_word_is_the_lowest_rank_s_at_any_worker_count(self):
+        def cut(dev, P, tmp, name):
+            if name in ("r00007", "r00023"):
+                raise samples.Refused("CUTWORD: %s" % name)
+            return cut_standin(dev, P, tmp, name)
+        for w in (1, 3):
+            with self.subTest(workers=w), self.assertRaises(samples.Refused) as x:
+                run(self.plan(30), self.dev, w, cut=cut)
+            self.assertEqual(str(x.exception), "CUTWORD: r00007")
+
+    def test_the_last_line_is_the_end_line(self):
+        D, out = self.plan(10), []
+        ps = patches()
+        for p in ps:
+            p.start()
+        try:
+            with mock.patch("builtins.print", lambda *a, **k: out.append(" ".join(map(str, a)))):
+                rc = samples.main(["--plan-dir", D, "--device", self.dev, "--workers", "2"])
+        finally:
+            for p in ps:
+                p.stop()
+        self.assertEqual(rc, 0)
+        self.assertTrue(out[-2].startswith("SAMPLES OK "), out)
+        self.assertRegex(out[-1], r"^STEP samples END rc=0 done=10 total=10 wall=\d+$")
+
+
+class ForcedPass(unittest.TestCase):
+    def test_the_forced_pass_is_today_s_pass_forced_on_random_plans_with_errors(self):
+        """today's serial reading (the cut of every row, draw, pass_forced with check_fit read in its own order) against
+        make at 1 and 3 workers: the same models, or the same error word (the first FIT today's order meets that raises)."""
+        for seed in range(8):
+            rnd = random.Random(seed)
+            kinds = [rnd.choice(KINDS[:3]) for _ in range(40)]
+            word = {k: rnd.choice(["fit"] * 5 + ["unfit"] * 5 + ["error"]) for k in range(40)}
+
+            def fit(dev, P, tmp, name, count, table):
+                w = word[int(name[1:])]
+                if w == "error":
+                    raise samples.Refused("FAULT: %s's build at the samples step" % name)
+                return ({"thick-order5": "SIZE"}, None) if w == "unfit" else ({}, None)
+            today = samples.draw([dict(rank=k, name="r%05d" % k, kind=kinds[k], label=None, **cut_standin(None, None, None,
+                                                                                                       "r%05d" % k))
+                                  for k in range(40)])
+            try:
+                want = samples.pass_forced(today, lambda m: fit(None, None, None, m["name"], m["count"], None))
+            except samples.Refused as x:
+                want = str(x)
+            for w in (1, 3):
+                with tempfile.TemporaryDirectory() as t, self.subTest(seed=seed, workers=w):
+                    D = plan_dir(os.path.join(t, "p"), kinds)
+                    dev = device(os.path.join(t, "d.npz"), "a" * 64)
+                    try:
+                        got = json.loads(run(D, dev, w, fit=fit))["models"]
+                    except samples.Refused as x:
+                        got = str(x)
+                    self.assertEqual(got, json.loads(json.dumps(want)))
