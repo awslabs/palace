@@ -256,6 +256,7 @@ inline std::string GetLineComsol(std::ifstream &input)
   std::string str;
   std::getline(input, str);
   MFEM_VERIFY(input, "Unexpected read failure parsing mesh file!");
+  std::erase(str, '\r');
   const auto pos = str.find_first_of('#');
   if (pos != std::string::npos)
   {

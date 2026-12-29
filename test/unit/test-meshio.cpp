@@ -545,6 +545,18 @@ TEST_CASE_METHOD(palace::test::SharedTempDir, "COMSOL mesh files", "[meshio][Ser
     CHECK_NOTHROW(Convert(valid + (binary ? std::string("\0\0\0\0\0\0\0\0\1\0\0\0", 12)
                                           : "\n# Object\n\n0 0 1\n")));
   }
+  SECTION("Windows line endings")
+  {
+    if (!binary)
+    {
+      std::string windows;
+      for (char c : valid)
+      {
+        windows += (c == '\n') ? "\r\n\r\n" : std::string(1, c);  // With blank lines
+      }
+      CHECK(Convert(windows) == Convert(valid));
+    }
+  }
   SECTION("Missing values")
   {
     const auto message = ContainsSubstring("Unexpected read failure");
