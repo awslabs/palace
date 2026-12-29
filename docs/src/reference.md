@@ -3750,15 +3750,19 @@ cap, not physics; no output depends on it): the held fields' two vectors and one
 the stored models may take 1 / 12 of the headroom of the node with the least (its memory,
 or its scheduler's cgroup limit where one is set, less its ranks' resident memory, never
 above its available memory; one field a batch where nothing can be read); the run's log
-prints the law's numbers once. An eigenmode run's converged
-modes, a batch when it is full and the rest after its mode loop; a driven run's
+prints the law's numbers once, in the line `Identification v2 Maxwell batch law: ...` (the
+headroom, a field's bytes, a process's chunk, the fields a batch). An eigenmode run's
+converged modes, a batch when it is full and the rest after its mode loop; a driven run's
 post-processed fields (a uniform sweep's solved field a step, an adaptive sweep's field
 expanded at each output frequency, of every excitation; its reduced post-processing is
 not used on this route); what belongs to the mesh is still formed once a batch. The stored
 models are placed in rounds on each process (every route): a round holds at most 5 % of
-what its node's processes hold, over their number, at least 64 MiB, never more than 1 / 12
-of the node's headroom over them (a model larger than that is a round of its own); the
-served models' records are read once for all the run's batches. A run with
+what the node with the least holds (its processes' resident memory), over the most
+processes on a node, at least 64 MiB, never more than 1 / 12 of the least headroom over
+them (a model larger than that is a round of its own); the stored models' stage line says
+so (`chunks of at most N stored triangles a rank (the byte law: ...)` and `R rounds of the
+walk, A placements above a chunk`); the served models' records are read once for all
+the run's batches. A run with
 no converged mode serves nothing and says so.
 
 The stored models are electrostatic. A Maxwell field drives them through its potential on
