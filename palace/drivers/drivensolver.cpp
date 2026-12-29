@@ -493,14 +493,22 @@ ErrorIndicator DrivenSolver::SweepUniform(SpaceOperator &space_op) const
                            space_op.GetNDSpace().GetParMesh(), *v2_route,
                            *surface_participation, v2_record);
         }
-        v2_batch->Add(identv2::MaxwellPartsInVolts(
-                          E, space_op.GetNDSpace().Get(),
-                          iodata.units.Dimensionalize<Units::ValueType::VOLTAGE>(1.0)),
-                      identv2::MaxwellFieldRawOf(
-                          post_op.GetCachedMaxwellEnergies(), int(omega_i) + 1,
-                          iodata.units.Dimensionalize<Units::ValueType::FREQUENCY>(omega) /
-                              (2 * M_PI),
-                          int(excitation_idx)));
+        // A point "CorrectedFrequencies" does not name hands its raw energies alone.
+        auto raw = identv2::MaxwellFieldRawOf(
+            post_op.GetCachedMaxwellEnergies(), int(omega_i) + 1,
+            iodata.units.Dimensionalize<Units::ValueType::FREQUENCY>(omega) / (2 * M_PI),
+            int(excitation_idx));
+        if (!iodata.solver.surface_response_correction->CorrectsSample(omega_i))
+        {
+          v2_batch->AddNotCorrected(raw);
+        }
+        else
+        {
+          v2_batch->Add(identv2::MaxwellPartsInVolts(
+                            E, space_op.GetNDSpace().Get(),
+                            iodata.units.Dimensionalize<Units::ValueType::VOLTAGE>(1.0)),
+                        raw);
+        }
       }
 
       // Calculate and record the error indicators.
@@ -1135,14 +1143,20 @@ ErrorIndicator DrivenSolver::SweepAdaptive(SpaceOperator &space_op) const
                          space_op.GetNDSpace().GetParMesh(), *v2_route,
                          *surface_participation, v2_record);
       }
-      v2_batch->Add(
-          identv2::MaxwellPartsInVolts(
-              E, space_op.GetNDSpace().Get(),
-              iodata.units.Dimensionalize<Units::ValueType::VOLTAGE>(1.0)),
-          identv2::MaxwellFieldRawOf(
-              post_op.GetCachedMaxwellEnergies(), int(omega_i) + 1,
-              iodata.units.Dimensionalize<Units::ValueType::FREQUENCY>(omega) / (2 * M_PI),
-              excitation_idx));
+      // A point "CorrectedFrequencies" does not name hands its raw energies alone.
+      auto raw = identv2::MaxwellFieldRawOf(
+          post_op.GetCachedMaxwellEnergies(), int(omega_i) + 1,
+          iodata.units.Dimensionalize<Units::ValueType::FREQUENCY>(omega) / (2 * M_PI),
+          excitation_idx);
+      if (!iodata.solver.surface_response_correction->CorrectsSample(omega_i))
+      {
+        v2_batch->AddNotCorrected(raw);
+        return;
+      }
+      v2_batch->Add(identv2::MaxwellPartsInVolts(
+                        E, space_op.GetNDSpace().Get(),
+                        iodata.units.Dimensionalize<Units::ValueType::VOLTAGE>(1.0)),
+                    raw);
     }
   };
 
