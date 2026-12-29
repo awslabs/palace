@@ -23,7 +23,6 @@ progress line every minute on stderr; the last line STEP samples END rc=<n> done
 import copy
 import hashlib
 import json
-import multiprocessing
 import os
 import shutil
 import sys
@@ -34,6 +33,7 @@ import time
 import numpy as np
 
 from keys import stepend
+from keys.workers import Workers
 
 from . import build, buildlist, cut, entry, gates, jgap, localdev, recipe, window
 
@@ -319,17 +319,20 @@ def _unit(job):
 
 
 def run_units(jobs, record, pool, progress):
-    """JOBS (units not in RECORD) made on POOL's workers in any order, or in this process in rank order (POOL None), each
-    value put in the record as it comes; returns {rank: error} of the units that returned one (not recorded)."""
+    """JOBS (units not in RECORD) made on POOL's Workers in any order, or in this process in rank order (POOL None), each
+    value put in the record as it comes; returns {rank: error} of the units that returned one (not recorded). The record is
+    written at the end, however the units end (a worker's death, WorkerDied, keeps every unit made before it)."""
     errors = {}
-    for kind, rank, value, err in (pool.imap_unordered(_unit, jobs) if pool is not None else map(_unit, jobs)):
-        if err is None:
-            record.put(kind, rank, value)
-            progress.done += 1
-        else:
-            errors[rank] = err
-        progress.made += 1
-    record.flush()
+    try:
+        for kind, rank, value, err in (pool.run(jobs) if pool is not None else map(_unit, jobs)):
+            if err is None:
+                record.put(kind, rank, value)
+                progress.done += 1
+            else:
+                errors[rank] = err
+            progress.made += 1
+    finally:
+        record.flush()
     return errors
 
 
@@ -397,7 +400,7 @@ def make(D, given, solver=None, scratch=None, recipe_version=None, workers=1, pr
 
     def job(kind, k, count=False):
         return kind, k, row_of[k][0]["name"], dev_of[row_of[k][1]], os.path.join(D, row_of[k][0]["problem"]), tmp, count, solver
-    workers_pool = multiprocessing.get_context("fork").Pool(workers) if workers > 1 else None   # before any device load
+    workers_pool = Workers(workers, _unit) if workers > 1 else None   # forked before any device load or thread
     try:
         progress.start()
         progress.begin("cut", len(record.units["cut"]), len(rows))
@@ -413,7 +416,7 @@ def make(D, given, solver=None, scratch=None, recipe_version=None, workers=1, pr
         progress.line()
     finally:
         progress.stop.set()
-        workers_pool is None or workers_pool.terminate()
+        workers_pool is None or workers_pool.close()
         _DEVICES.clear()                             # this process's devices (W = 1) are this call's only
         shutil.rmtree(tmp, ignore_errors=True)
     pool = os.path.join(D, POOL_FILE)

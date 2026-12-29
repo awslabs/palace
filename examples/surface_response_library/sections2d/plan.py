@@ -40,6 +40,7 @@ import numpy as np
 from scipy.spatial import cKDTree
 
 from keys import pairs as PR
+from keys.workers import Workers
 
 from . import cover_ref as CR
 
@@ -299,19 +300,17 @@ def weight_pass(finder, w, served, r_R, nproc=1, resume=None, progress=None):
     todo, pool, tmp, hi_of = [j for j in jobs if keys.get(j[0]) is None], None, None, dict(jobs)
     progress and progress.begin("weights", len(jobs) - len(todo), len(jobs))
     if todo and nproc > 1:
-        from multiprocessing import get_context
-
         d = os.path.join(resume.path, "store") if resume is not None else tempfile.mkdtemp(prefix="plan-store-")
         tmp = None if resume is not None else d
-        pool = get_context("spawn").Pool(nproc, store_open, (write_store(d, finder, w, served, r_R),))
+        pool = Workers(nproc, _store_keys, "spawn", store_open, (write_store(d, finder, w, served, r_R),))
     try:
-        for lo, k in pool.imap_unordered(_store_keys, todo) if pool else ((j[0], np.array(_keys(j), np.int64)) for j in todo):
+        for lo, k in pool.run(todo) if pool else ((j[0], np.array(_keys(j), np.int64)) for j in todo):
             keys[lo] = k
             resume is None or resume.put_job(lo, hi_of[lo], k)
             if progress:
                 progress.done, progress.made = progress.done + 1, progress.made + 1
     finally:
-        pool is None or pool.terminate()
+        pool is None or pool.close()
         tmp is None or shutil.rmtree(tmp, ignore_errors=True)
     return np.concatenate([keys[lo] for lo, _ in jobs]).astype(np.int64) if jobs else np.zeros(0, np.int64)
 

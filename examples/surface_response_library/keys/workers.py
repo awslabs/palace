@@ -1,0 +1,85 @@
+# Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
+# SPDX-License-Identifier: Apache-2.0
+"""THE WORKER PROCESSES OF A STEP OF THE PLAN PHASE (devcut samples, sections2d.planfile's weight pass): N processes of
+their own, all started when the Workers are made (so before the step starts any thread of its own), each taking jobs from
+one queue and making FN(job); the results come back as they are made, in any order (the step keeps them by their key).
+CONTEXT 'fork': a worker inherits the caller's state as it was (its modules and loaded data); 'spawn': a worker starts
+clean and runs INIT(*INITARGS) first. A WORKER THAT DIES (a signal, the memory killer, a crash of the interpreter) ends the
+step by name, WorkerDied, within WATCH_S seconds: never a wait without end. An error FN raises comes back and is raised
+in the step (a result that cannot be sent back is raised as WorkerDied's sibling, WorkerError, by name)."""
+import multiprocessing
+import pickle
+import queue
+
+WATCH_S = 5.0  # how often the step looks at its workers while it waits for a result
+
+
+class WorkerDied(RuntimeError):
+    """a worker of the step ended while jobs were not made (WORKER-DIED)."""
+
+
+class WorkerError(RuntimeError):
+    """a worker's result or error that could not be sent back (WORKER-ERROR)."""
+
+
+def _serve(fn, tasks, results, init, initargs):
+    if init is not None:
+        init(*initargs)
+    for job in iter(tasks.get, None):
+        try:
+            out = (True, fn(job))
+        except BaseException as x:  # sent back and raised in the step
+            out = (False, x)
+        try:
+            data = pickle.dumps(out)
+        except Exception as x:
+            data = pickle.dumps((False, WorkerError("WORKER-ERROR: a worker's result could not be sent back: %r" % (x,))))
+        results.put(data)
+
+
+class Workers:
+    """N worker processes making FN (a module's function: CONTEXT 'spawn' sends it by name)."""
+
+    def __init__(self, n, fn, context="fork", init=None, initargs=()):
+        ctx = multiprocessing.get_context(context)
+        self.tasks, self.results = ctx.Queue(), ctx.Queue()
+        self.procs = [ctx.Process(target=_serve, args=(fn, self.tasks, self.results, init, initargs), daemon=True)
+                      for _ in range(n)]
+        for p in self.procs:
+            p.start()
+
+    def run(self, jobs):
+        """FN(job) of every job of JOBS, yielded as each is made."""
+        jobs = list(jobs)
+        for job in jobs:
+            self.tasks.put(job)
+        for _ in jobs:
+            while True:
+                try:
+                    ok, value = pickle.loads(self.results.get(timeout=WATCH_S))
+                    break
+                except queue.Empty:
+                    dead = [p for p in self.procs if not p.is_alive()]
+                    if dead:
+                        raise WorkerDied("WORKER-DIED: a worker of the step ended (exit code %s) with jobs not made"
+                                         % dead[0].exitcode)
+            if not ok:
+                raise value
+            yield value
+
+    def close(self):
+        """the workers stopped (those still busy killed) and waited for; jobs not taken are dropped (no wait at exit)."""
+        self.tasks.cancel_join_thread()
+        for p in self.procs:
+            if p.is_alive():
+                p.kill()
+        for p in self.procs:
+            p.join()
+        self.tasks.close()
+        self.results.close()
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        self.close()

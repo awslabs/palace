@@ -16,6 +16,7 @@ from multiprocessing import get_context
 from unittest import mock
 
 from devcut import samples
+from keys.workers import WorkerDied
 from devcut.tests.test_samples import device, plan_dir
 
 KINDS = ("window-plain", "corner-compound", "corner-fillet", "window-plain", "corner-single-vertex")
@@ -108,6 +109,20 @@ class Resumable(unittest.TestCase):
         self.assertEqual(seen, sorted(seen))                    # a restart keeps what its record holds
         self.assertEqual(run(D, self.dev, 2), ref)
         self.assertEqual(sorted(os.listdir(D)), ["build-list.tsv", "problems", "rows", samples.SAMPLES_FILE])  # nothing else
+
+    def test_a_worker_s_death_ends_the_step_by_name_its_units_kept_and_a_restart_gives_the_same_file(self):
+        ref, D, first = run(self.plan(30), self.dev, 1), self.plan(30), [True]
+
+        def cut(dev, P, tmp, name):
+            if name == "r00013" and first[0]:
+                os.kill(os.getpid(), signal.SIGKILL)       # the memory killer's way: no word, no exit code of its own
+            return cut_standin(dev, P, tmp, name)
+        with mock.patch("keys.workers.WATCH_S", 0.2), self.assertRaises(WorkerDied):
+            run(D, self.dev, 2, cut=cut)
+        kept = samples.entry.load(os.path.join(D, samples.SAMPLES_FILE + samples.RESUME_SUFFIX))["cut"]
+        self.assertNotIn("13", kept)
+        first[0] = False
+        self.assertEqual(run(D, self.dev, 3, cut=cut), ref)
 
     def test_a_restart_makes_only_the_units_its_record_lacks(self):
         D, made, first = self.plan(30), [], [True]
