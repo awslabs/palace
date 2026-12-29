@@ -957,3 +957,83 @@ TEST_CASE("IdentificationV2 owner cells: the split stage's side words read as ra
   CHECK(OwnerCellsLine(g_side, entries, raw)
             .find("raw owners 0 RAW-STATION-CHECK, 2 RAW-SIDE (") != std::string::npos);
 }
+
+TEST_CASE_METHOD(
+    test::PerRankTempDir,
+    "IdentificationV2 owner cells at the seam: triangles many R across read the "
+    "same files at every rank count",
+    "[identificationv2][Serial][Parallel]")
+{
+  // The stage queries Near(cK, R + rK) at a flat triangle's centre cK, rK its largest
+  // centre-to-corner distance. M1 magnified 5 times (R = 0.5 kept: the statement's radius)
+  // holds face triangles of legs 5, rK above 6 R: a block of the stage's grid is
+  // SideFor(R + delta, R) = 4 cells of R, so a reach of R + delta (held one cell more and
+  // rounded up to a block a side) would not hold such a query along the face's normal. The
+  // process's own blocks hold them by the reach R + max(rK, delta): the stage's files over
+  // the ranks of the run equal the one-rank reference's, as in the case of M1 above.
+  const double R = 0.5;
+  constexpr double k = 5.0;  // read by the captureless map mfem::Mesh::Transform takes
+  const auto magnify = [](const mfem::Vector &p, mfem::Vector &q)
+  {
+    q = p;
+    q *= k;
+  };
+  double rK = 0.0;
+  {
+    mfem::Mesh serial((FixtureDir("M1") / "mesh.msh2").string());
+    serial.Transform(magnify);
+    for (int be = 0; be < serial.GetNBE(); be++)
+    {
+      const int a = serial.GetBdrAttribute(be);
+      if (a < 10 || a > 12)
+      {
+        continue;
+      }
+      mfem::Array<int> v;
+      serial.GetBdrElementVertices(be, v);
+      std::array<double, 3> c{};
+      for (const int i : v)
+      {
+        for (int d = 0; d < 3; d++)
+        {
+          c[d] += serial.GetVertex(i)[d] / v.Size();
+        }
+      }
+      for (const int i : v)
+      {
+        const double *x = serial.GetVertex(i);
+        rK = std::max(rK, std::hypot(x[0] - c[0], x[1] - c[1], x[2] - c[2]));
+      }
+    }
+  }
+  REQUIRE(rK > 6.0 * R);
+  config::ElectrostaticSolverData::ResponseCorrectionData request;
+  request.identification_v2 = true;
+  const auto seam = [&](MPI_Comm comm, const std::string &out)
+  {
+    IoData iodata = FixtureIoData("M1", temp_dir / out);
+    AddTarget(iodata, 1, InterfaceDielectric::MA, {10, 11, 12});
+    AddTarget(iodata, 2, InterfaceDielectric::MS, {10, 11},
+              std::array{0.0, 0.0, 0.0, 2.5 * k, 5.0 * k, 5.0 * k});
+    mfem::Mesh serial(iodata.model.mesh);
+    serial.Transform(magnify);
+    mfem::ParMesh mesh(comm, serial);
+    RouteIdentification(request, iodata, mesh, {R});
+  };
+  seam(MPI_COMM_WORLD, "world");
+  seam(MPI_COMM_SELF, "self");
+  if (!Mpi::Root(MPI_COMM_WORLD))
+  {
+    return;
+  }
+  const fs::path world = OnePass(temp_dir / "world"), self = OnePass(temp_dir / "self");
+  const auto names = NamesIn(world);
+  for (const auto name : kOwnerCellsDumpFileNames)
+  {
+    CAPTURE(name);
+    REQUIRE(names.count(std::string(name)) == 1);
+    CHECK(BytesOf(world / name) == BytesOf(self / name));
+  }
+  CHECK(json::parse(BytesOf(world / "owner-cells.json"))["counts"]["target_elements"]
+            .get<std::int64_t>() > 0);
+}

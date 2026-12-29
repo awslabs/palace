@@ -121,12 +121,14 @@ MaxwellServedSolve ServeMaxwellSolvedRun(mfem::ParMesh &mesh, const ServingRoute
 
 // THE DEVICE CELLS' ENERGIES OF EVERY WHOLE FIELD (rulings WM-R20, WM-R21; the wiring's
 // WR-R34): field F's cells cells_of(F) (a throw on any rank told on every rank); the
-// cut-cell rules formed once a geometry (DeviceCellRules) and kept while a field's cells
-// are the same (SameCellGeometry) on the same Nedelec space, agreed over the ranks: one
-// build for every mode or driven sample of a mesh; each field's records set by
-// DeviceCellEnergies on the rules with MaxwellCellIntegrand of its real and imaginary
-// parts, bit for bit as on its own cells; a closing stage line (fields, rules). Returns per
-// field its cells' boundary wedges and the number of rule builds. Collective.
+// fields in a row whose cells are the same (SameCellGeometry) on the same Nedelec space,
+// agreed over the ranks, form a group served by ONE build of the cut-cell rules, never held
+// (DeviceCellEnergiesStreamed: an element's rules built, read by each field's sums with
+// MaxwellCellIntegrand of its real and imaginary parts on one shapes table, dropped): one
+// build for every mode or driven sample of a mesh whose cells stay; each field's records
+// bit for bit as on its own cells; the next field's cells are formed before a group's
+// energies (cells_of is called in the fields' order); a closing stage line (fields, rules).
+// Returns per field its cells' boundary wedges and the number of rule builds. Collective.
 struct MaxwellDeviceCellCounts
 {
   std::vector<std::int64_t> boundary_wedges;

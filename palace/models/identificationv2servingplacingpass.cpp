@@ -177,8 +177,8 @@ BatchPlacing PlaceBatchByEnergy(MPI_Comm comm, const ServingRoute &route,
   StopOnAnyRank(comm, error);
   key = ServedEnergies();  // released: the class table holds what the classes read
   BroadcastCellClassTable(comm, table);
-  const CellClassifier classify(cells.geometry, table, route.handover, route.owner_row,
-                                to_um);
+  const CellClassifier classify(cells.geometry, cells.grid, table, route.handover,
+                                route.owner_row, to_um);
   PrintServingStage(comm, "the stored models' key: its class table and classes", lap);
   for (std::size_t F = 0; F < fields; F++)
   {

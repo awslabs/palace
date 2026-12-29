@@ -492,6 +492,8 @@ def no_hand_table(mdirs, out=None):
     recs = [entry.load(os.path.join(m, "build.json")) for m in mdirs if os.path.isfile(os.path.join(m, "build.json"))]
     lines.append("depth %d of %d build records kept a deeper rung than the ladder's first (P10BC-R85 (1))" % (
         build.depth_ladder_count(recs), len(recs)))
+    lines.append("seed %d of %d build records were built by the seed way (every join by the first way at a seed)" % (
+        build.seed_way_count(recs), len(recs)))
     return lines
 
 

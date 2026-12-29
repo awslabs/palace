@@ -10,6 +10,7 @@
 #include <bit>
 #include <cmath>
 #include <cstdint>
+#include <stdexcept>
 #include <vector>
 #include <mfem.hpp>
 #include <catch2/catch_test_macros.hpp>
@@ -188,6 +189,56 @@ TEST_CASE("IdentificationV2 Maxwell cell energies equal GetVectorValue's through
       INFO("dim " << dim << " nodes " << nodes);
       CHECK(different == 0);
       CHECK(nonzero > 0);
+    }
+  }
+}
+
+TEST_CASE(
+    "IdentificationV2 Maxwell cell integrands of two fields on one shapes table equal "
+    "each one's own",
+    "[identificationv2][Serial][Parallel]")
+{
+  // Two fields' integrands on ONE table of reference shapes (MaxwellCellShapes), called in
+  // turn at every point of every element (as a group's sums call them), against each
+  // field's integrand on a table of its own: bit for bit; a null table refused.
+  for (const int dim : {2, 3})
+  {
+    for (const int nodes : {0, 2})
+    {
+      mfem::Mesh serial = IntegrandMesh(dim, nodes);
+      mfem::ParMesh mesh(Mpi::World(), serial);
+      mfem::ND_FECollection fec(2, dim);
+      mfem::ParFiniteElementSpace fespace(&mesh, &fec);
+      mfem::ParGridFunction a_re(&fespace), a_im(&fespace), b_re(&fespace), b_im(&fespace);
+      a_re.Randomize(1 + Mpi::Rank(Mpi::World()));
+      a_im.Randomize(11 + Mpi::Rank(Mpi::World()));
+      b_re.Randomize(21 + Mpi::Rank(Mpi::World()));
+      b_im.Randomize(31 + Mpi::Rank(Mpi::World()));
+      const auto table = identv2::MaxwellCellShapes();
+      const auto qa = identv2::MaxwellCellIntegrand(a_re, a_im, table);
+      const auto qb = identv2::MaxwellCellIntegrand(b_re, b_im, table);
+      const auto ra = identv2::MaxwellCellIntegrand(a_re, a_im);
+      const auto rb = identv2::MaxwellCellIntegrand(b_re, b_im);
+      const mfem::IntegrationRule &ir = mfem::IntRules.Get(mesh.GetElementGeometry(0), 6);
+      mfem::DenseMatrix eps(dim);
+      std::size_t points = 0, different = 0;
+      for (int el = 0; el < mesh.GetNE(); el++)
+      {
+        mfem::IsoparametricTransformation T;
+        mesh.GetElementTransformation(el, &T);
+        Epsilon(mesh.GetAttribute(el), eps);
+        for (int i = 0; i < ir.GetNPoints(); i++)
+        {
+          T.SetIntPoint(&ir.IntPoint(i));
+          const double x = qa(T, eps), y = qb(T, eps);
+          different += (Same(x, ra(T, eps)) && Same(y, rb(T, eps))) ? 0 : 1;
+          points++;
+        }
+      }
+      INFO("dim " << dim << " nodes " << nodes << " points " << points);
+      CHECK(different == 0);
+      CHECK_THROWS_AS(identv2::MaxwellCellIntegrand(a_re, a_im, nullptr),
+                      std::invalid_argument);
     }
   }
 }
