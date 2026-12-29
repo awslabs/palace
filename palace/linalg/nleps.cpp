@@ -563,11 +563,6 @@ int QuasiNewtonSolver::Solve()
     c *= 1.0 / norm_c;
     c2 *= 1.0 / norm_c;
 
-    // Normalize eigenvector estimate.
-    double norm_v = std::sqrt(std::abs(linalg::Dot(GetComm(), v, v)) + v2.squaredNorm());
-    v *= 1.0 / norm_v;
-    v2 *= 1.0 / norm_v;
-
     // Set the linear solver operators.
     opA2 = (*funcA2)(eig);
     opA = BuildOperatorWithA2({1.0 + 0.0i, eig, eig * eig}, {opK, opC, opM}, opA2.get());
@@ -600,6 +595,28 @@ int QuasiNewtonSolver::Solve()
       x2 = -(eig_opInv * Eigen::MatrixXcd::Identity(k, k) - H) * y;
       linalg::AXPY(1.0, MatVecMult(X, y), x1);
     };
+
+    // The guesses solve a linear eigenvalue problem, which can have false solutions near
+    // the target where its approximation of A2 has a root: gradient fields, with K v ≈ 0.
+    // From such a guess, the corrections lead to the gradient fields of T, at λ = 0 or a
+    // root of A2. Start instead from T⁻¹ K v, which is orthogonal to the gradient fields in
+    // T, and mostly made of the eigenvectors nearest λ.
+    opK->Mult(v, z);
+    opM->Mult(v, u);
+    opA->Mult(v, w0);
+    const double gradient_tol =
+        0.1 * std::norm(eig) * std::abs(linalg::Dot(GetComm(), u, v));
+    if (std::abs(linalg::Dot(GetComm(), z, v)) < gradient_tol &&
+        std::abs(linalg::Dot(GetComm(), w0, v)) > gradient_tol)
+    {
+      opInv->SetRelTol(ksp_rel_tol);
+      deflated_solve(z, Eigen::VectorXcd::Zero(k), v, v2);
+    }
+
+    // Normalize eigenvector estimate.
+    double norm_v = std::sqrt(std::abs(linalg::Dot(GetComm(), v, v)) + v2.squaredNorm());
+    v *= 1.0 / norm_v;
+    v2 *= 1.0 / norm_v;
 
     // Compute the left vector [w0, w2] of the eigenvalue correction and normalize it. It is
     // L⁻ᴴ [c, c2], with L the matrix of deflated_solve, for the correction to keep the

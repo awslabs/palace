@@ -1345,6 +1345,44 @@ TEST_CASE("Quasi-Newton bounds the convergences below the target of a guess",
   }
 }
 
+// The linear eigenvalue problem of the initial guesses can have gradient fields as false
+// solutions near the target. Dofs 1 to 8 have k = 0, as gradient fields: their roots are 0
+// and that of 1 + χ, at 1.22i. The guess is a sum of them with an entry of 1e-3 on dof 9.
+// With an estimate of 2i, which is not near these roots, the first attempt converges to the
+// upper root of dof 9, above the target 1.5i. With an estimate next to the root of 1 + χ,
+// above the target 1i, the guess is a true solution, and the first attempt converges to it.
+TEST_CASE("Quasi-Newton refines a guess which is a gradient field",
+          "[nleps][Serial][Parallel]")
+{
+  constexpr double tol = 1.0e-10;
+  std::vector<double> kc(8, 0.0);
+  kc.push_back(6.0);
+  const DiagonalLorentzProblem p(CoupledDofs(kc));
+  RequireNotFirstDofs(p, 9);
+  GuessVector gradient = {{9, 1.0e-3}};
+  for (int j = 1; j <= 8; j++)
+  {
+    gradient.push_back({j, 1.0});
+  }
+  const std::complex<double> off(1.0e-4, 1.0e-4), l0 = UpperRoot(p, 0.0),
+                                                  l9 = UpperRoot(p, 6.0);
+  const bool solution = GENERATE(false, true), symmetric = GENERATE(false, true);
+  const std::complex<double> guess = solution ? l0 + off : std::complex<double>(0.0, 2.0);
+  const auto r = RunQuasiNewtonV(p, {{guess, gradient}}, 1, solution ? 1.0 : 1.5, tol, 100,
+                                 0.0, 100, 10, 2, symmetric);
+  CAPTURE(r.out, solution, symmetric);
+  REQUIRE(r.eig.size() == 1);
+  const auto expected = solution ? l0 : l9;
+  CAPTURE(r.eig[0], expected);
+  CHECK(std::abs(r.eig[0] - expected) <= 1.0e-8 * std::abs(expected));
+  CHECK(r.residual[0] <= tol);
+  if (Mpi::Root(Mpi::World()))
+  {
+    const std::string converged = "Quasi-Newton converged in";
+    CHECK(r.out.find(converged) == r.out.rfind(converged));
+  }
+}
+
 // While no eigenvalue is found above the target, the convergences of the random guess below
 // it are not counted: the search would otherwise end with none. Here, with MaxRestart 0,
 // the only initial guess converges to the upper root of dof 1 at 2.368i, below the target
