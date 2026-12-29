@@ -1164,6 +1164,37 @@ void WavePortData::SetUpExcitationVoltagePath(const std::vector<mfem::Vector> &v
   }
 }
 
+int WavePortData::ReportModeFailure(std::complex<double> omega, int converged, int before,
+                                    bool fatal) const
+{
+  const auto comm = port_mesh->GetComm();
+  const auto *ksp = mode_solver->GetLinearSolver();
+  int counts[] = {converged, ksp ? ksp->NumReportableFailures() - before : 0};
+  Mpi::Broadcast(2, counts, port_root, comm);
+  converged = counts[0];
+  const int failed = counts[1];
+  if (!report_failure || (converged >= mode_idx && !failed))
+  {
+    return converged;
+  }
+  SolveFailure failure{converged, mode_idx, failed, fatal, mode_solver->GetEigenTolerance(),
+                       {}};
+  if (failed)
+  {
+    if (port_comm != MPI_COMM_NULL)
+    {
+      failure.last_linear_failure = ksp->GetLastFailure();
+    }
+    Mpi::Broadcast(4, failure.last_linear_failure.data(), port_root, comm);
+  }
+  report_failure(omega, failure);
+  if (fatal && converged < mode_idx)
+  {
+    Mpi::Barrier(comm);
+  }
+  return converged;
+}
+
 double WavePortData::ModeShift(std::complex<double> omega) const
 {
   // A dispersive material on the port exceeds its high-frequency permittivity below its
@@ -1198,29 +1229,7 @@ void WavePortData::Initialize(double omega)
     auto result = mode_solver->Solve(omega, sigma);
     if (report_failure)
     {
-      const auto comm = port_mesh->GetComm();
-      int counts[] = {result.num_converged,
-                      ksp ? ksp->NumReportableFailures() - before : 0};
-      Mpi::Broadcast(2, counts, port_root, comm);
-      if (counts[0] < mode_idx || counts[1] > 0)
-      {
-        SolveFailure failure{
-            counts[0], mode_idx, counts[1], mode_solver->GetEigenTolerance(), {}};
-        if (counts[1] > 0)
-        {
-          if (has_solver)
-          {
-            failure.last_linear_failure = ksp->GetLastFailure();
-          }
-          Mpi::Broadcast(4, failure.last_linear_failure.data(), port_root, comm);
-        }
-        report_failure(omega, failure);
-        if (counts[0] < mode_idx)
-        {
-          // Let the metadata writer finish before any solver rank aborts.
-          Mpi::Barrier(comm);
-        }
-      }
+      ReportModeFailure(omega, result.num_converged, before, true);
     }
     if (has_solver)
     {
@@ -1447,6 +1456,8 @@ WavePortData::ModeSolve WavePortData::SolveComplexMode(std::complex<double> omeg
   }
   const double sigma = ModeShift(omega);
   const bool has_solver = (port_comm != MPI_COMM_NULL);
+  const auto *ksp = mode_solver->GetLinearSolver();
+  const int before = ksp ? ksp->NumReportableFailures() : 0;
   const auto result = mode_solver->Solve(omega, sigma);
   // Agree on every rank whether the mode converged, before the eigenpair is read. Ranks
   // without the port solver return no modes and do not vote.
@@ -1454,8 +1465,7 @@ WavePortData::ModeSolve WavePortData::SolveComplexMode(std::complex<double> omeg
   mode.omega = omega;
   int converged = has_solver ? (result.num_converged >= mode_idx) : 1;
   Mpi::GlobalMin(1, &converged, port_mesh->GetComm());
-  mode.num_converged = has_solver ? result.num_converged : 0;
-  Mpi::Broadcast(1, &mode.num_converged, port_root, port_mesh->GetComm());
+  mode.num_converged = ReportModeFailure(omega, result.num_converged, before, false);
   if (!converged)
   {
     return mode;

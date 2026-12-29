@@ -142,6 +142,10 @@ private:
   // every mode. Real also at a complex ω.
   double ModeShift(std::complex<double> omega) const;
 
+  // Broadcast the port root's mode count and inner solve status together.
+  int ReportModeFailure(std::complex<double> omega, int converged, int before,
+                        bool fatal) const;
+
   // Submesh-specific material operator and boundary condition operators. Constructed on
   // the remapped submesh with rebuilt CEED data for correct attribute mapping.
   std::unique_ptr<MaterialOperator> port_mat_op;
@@ -228,11 +232,13 @@ public:
   struct SolveFailure
   {
     int converged_modes, requested_mode, failed_linear_solves;
+    bool fatal;
     double eigen_tol;
     std::array<double, 4> last_linear_failure;
   };
-  using FailureReporter = std::function<void(int, double, const SolveFailure &)>;
-  std::function<void(double, const SolveFailure &)> report_failure;
+  using FailureReporter =
+      std::function<void(int, std::complex<double>, const SolveFailure &)>;
+  std::function<void(std::complex<double>, const SolveFailure &)> report_failure;
   void Initialize(double omega);
 
   // Restrict a real-valued field on the parent ND space (given as a grid function on the
@@ -413,7 +419,8 @@ public:
   {
     for (auto &[idx, data] : ports)
     {
-      data.report_failure = [index = idx, report](double omega, const auto &failure)
+      data.report_failure =
+          [index = idx, report](std::complex<double> omega, const auto &failure)
       { report(index, omega, failure); };
     }
   }

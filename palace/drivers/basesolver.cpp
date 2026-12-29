@@ -3,7 +3,9 @@
 
 #include "basesolver.hpp"
 
+#include <algorithm>
 #include <array>
+#include <numbers>
 #include <utility>
 #include <mfem.hpp>
 #include <nlohmann/json.hpp>
@@ -16,6 +18,7 @@
 #include "models/materialoperator.hpp"
 #include "models/portexcitations.hpp"
 #include "models/postoperator.hpp"
+#include "models/spaceoperator.hpp"
 #include "models/surfacepostoperator.hpp"
 #include "utils/communication.hpp"
 #include "utils/dorfler.hpp"
@@ -30,6 +33,47 @@ namespace palace
 {
 
 using json = nlohmann::json;
+
+static json GroupFailures(const std::vector<json> &convergence_failures)
+{
+  json groups = json::array();
+  // Keep columns in solve order. Each check has the same fields for every row.
+  for (const auto &failure : convergence_failures)
+  {
+    const auto &check = failure.at("Check");
+    auto it = std::find_if(groups.begin(), groups.end(),
+                           [&](const auto &g) { return g.at("Check") == check; });
+    if (it == groups.end())
+    {
+      groups.push_back({{"Check", check}});
+      it = std::prev(groups.end());
+    }
+    for (const auto &[key, value] : failure.at("Output").items())
+    {
+      (*it)["Output"][key].push_back(value);
+    }
+    for (const auto &[key, value] : failure.items())
+    {
+      if (key != "Check" && key != "Output")
+      {
+        (*it)[key].push_back(value);
+      }
+    }
+  }
+  for (auto &group : groups)
+  {
+    if (group.contains("Tolerance"))
+    {
+      auto &tols = group["Tolerance"];
+      if (std::all_of(tols.begin(), tols.end(),
+                      [&](const auto &v) { return v == tols.front(); }))
+      {
+        tols = json(tols.front());
+      }
+    }
+  }
+  return groups;
+}
 
 fs::path SaveIteration(MPI_Comm comm, const fs::path &output_dir, int step, int width,
                        const fs::path &keep)
@@ -241,6 +285,7 @@ BaseSolver::BaseSolver(const IoData &iodata, bool root, int size, int num_thread
   if (root)
   {
     json meta;
+    meta["ConvergenceFailures"] = json::array();
     if (git_tag)
     {
       meta["GitTag"] = std::string(git_tag);
@@ -307,15 +352,8 @@ void BaseSolver::SolveEstimateMarkRefine(std::vector<std::unique_ptr<Mesh>> &mes
     {
       json meta = LoadMetadata(post_dir);
       previous_failures = !convergence_failures.empty();
-      if (previous_failures)
-      {
-        meta["ConvergenceFailures"] = std::move(convergence_failures);
-        WriteMetadata(post_dir, meta);
-      }
-      else if (meta.erase("ConvergenceFailures"))
-      {
-        WriteMetadata(post_dir, meta);
-      }
+      meta["ConvergenceFailures"] = GroupFailures(convergence_failures);
+      WriteMetadata(post_dir, meta);
       convergence_failures.clear();
     }
   };
@@ -519,9 +557,65 @@ json BaseSolver::LinearFailure(const char *check, json output,
                                const std::array<double, 4> &norms)
 {
   const auto &[res, ref, rel, abs] = norms;
-  return {{"Check", check},           {"Output", std::move(output)},
-          {"ResidualNorm", res},      {"ReferenceNorm", ref},
-          {"RelativeTolerance", rel}, {"AbsoluteTolerance", abs}};
+  // Use the solver's effective stopping threshold, including its absolute floor.
+  const double scale = ref > 0.0 ? ref : 1.0;
+  return {{"Check", check},
+          {"Output", std::move(output)},
+          {"Error", res / scale},
+          {"Tolerance", ref > 0.0 ? std::max(rel, abs / ref) : abs},
+          {"ReferenceNorm", ref}};
+}
+
+void BaseSolver::ReportWavePortFailures(SpaceOperator &space_op) const
+{
+  space_op.GetWavePortOp().SetFailureReporter(
+      [this](int port, std::complex<double> omega, const WavePortData::SolveFailure &f)
+      {
+        if (!root)
+        {
+          return;
+        }
+        const double unit_GHz =
+            iodata.units.Dimensionalize<Units::ValueType::FREQUENCY>(1.0) /
+            (2 * std::numbers::pi);
+        nlohmann::json output = {{"WavePort", port},
+                                 {"Mode", f.requested_mode},
+                                 {"FrequencyGHz", omega.real() * unit_GHz},
+                                 {"ImaginaryFrequencyGHz", omega.imag() * unit_GHz}};
+        nlohmann::json linear;
+        if (f.failed_linear_solves)
+        {
+          linear = LinearFailure("WavePortLinearSolve", output, f.last_linear_failure);
+          linear["FailedSolves"] = f.failed_linear_solves;
+        }
+        if (f.converged_modes < f.requested_mode && f.fatal)
+        {
+          nlohmann::json failure = {{"Check", "WavePortEigenmodeCount"},
+                                    {"Output", output},
+                                    {"Converged", f.converged_modes},
+                                    {"EigenTolerance", f.eigen_tol}};
+          if (!linear.is_null())
+          {
+            failure["InnerLinearFailure"] = std::move(linear);
+          }
+          SaveAbortedSolve(failure);
+        }
+        else
+        {
+          if (f.converged_modes < f.requested_mode)
+          {
+            output["Converged"] = f.converged_modes;
+            convergence_failures.push_back(
+                {{"Check", "WavePortEigenmodeCount"},
+                 {"Output", output},
+                 {"Reason", "Requested wave port mode did not converge"}});
+          }
+          if (!linear.is_null())
+          {
+            convergence_failures.push_back(std::move(linear));
+          }
+        }
+      });
 }
 
 void BaseSolver::SaveAbortedSolve(const json &failure) const

@@ -27,6 +27,7 @@ class FiniteElementSpaceHierarchy;
 class IoData;
 class Mesh;
 class Timer;
+class SpaceOperator;
 class PortExcitations;
 
 //
@@ -44,16 +45,18 @@ protected:
 
   // Collected only on root, and published with the outputs of the accepted AMR iteration.
   mutable std::vector<nlohmann::json> convergence_failures;
+  void ReportWavePortFailures(SpaceOperator &space_op) const;
   static nlohmann::json LinearFailure(const char *check, nlohmann::json output,
                                       const std::array<double, 4> &norms);
   template <typename SolverType>
-  void RecordLinearFailure(const SolverType &solver, nlohmann::json output) const
+  void RecordLinearFailure(const SolverType &solver, nlohmann::json output,
+                           const char *check = "LinearSolve") const
   {
     if (root && !solver.GetConverged() && !solver.GetCorrectionExceeded() &&
         (solver.GetRelTol() > 0.0 || solver.GetAbsTol() > 0.0))
     {
       convergence_failures.push_back(
-          LinearFailure("LinearSolve", std::move(output), solver.GetLastFailure()));
+          LinearFailure(check, std::move(output), solver.GetLastFailure()));
     }
   }
 

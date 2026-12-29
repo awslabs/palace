@@ -122,6 +122,7 @@ EigenSolver::Solve(const std::vector<std::unique_ptr<Mesh>> &mesh) const
   // computational range. The damping matrix may be nullptr.
   BlockTimer bt0(Timer::CONSTRUCT);
   SpaceOperator space_op(iodata, mesh);
+  ReportWavePortFailures(space_op);
   auto K = space_op.GetStiffnessMatrix<ComplexOperator>(Operator::DIAG_ONE);
   auto C = space_op.GetDampingMatrix<ComplexOperator>(Operator::DIAG_ZERO);
   const bool has_C = (C != nullptr);
@@ -902,6 +903,16 @@ EigenSolver::Solve(const std::vector<std::unique_ptr<Mesh>> &mesh) const
 
   BlockTimer bt2(Timer::POSTPRO);
   SaveMetadata(*ksp);
+  if (root && ksp->NumReportableFailures() > 0)
+  {
+    auto failure = LinearFailure(
+        "EigenmodeLinearSolve",
+        {{"TargetGHz", iodata.units.Dimensionalize<Units::ValueType::FREQUENCY>(target) /
+                           (2 * std::numbers::pi)}},
+        ksp->GetLastFailure());
+    failure["FailedSolves"] = ksp->NumReportableFailures();
+    convergence_failures.push_back(std::move(failure));
+  }
 
   // Calculate and record the error indicators, and postprocess the results.
   Mpi::Print("\nComputing solution error estimates and performing postprocessing\n");
@@ -922,7 +933,10 @@ EigenSolver::Solve(const std::vector<std::unique_ptr<Mesh>> &mesh) const
     }
     if (root)
     {
-      convergence_failures.push_back(std::move(failure));
+      convergence_failures.push_back(
+          {{"Check", "EigenmodeCount"},
+           {"Output", {{"Requested", num_requested}, {"Converged", num_report}}},
+           {"Reason", "Fewer eigenmodes converged than requested"}});
     }
     // Postprocess the converged modes rather than abort, for example when clusters of modes
     // (such as the modes of a PML) keep the eigenvalue solver from converging all of the
@@ -1026,7 +1040,7 @@ EigenSolver::Solve(const std::vector<std::unique_ptr<Mesh>> &mesh) const
           {
             convergence_failures.push_back({{"Check", "EigenvalueEnergyBalance"},
                                             {"Output", {{"Mode", i + 1}}},
-                                            {"RelativeError", error_eb},
+                                            {"Error", error_eb},
                                             {"Tolerance", tol_eb}});
           }
           modes_eb.push_back(i + 1);
@@ -1174,6 +1188,8 @@ EigenSolver::Solve(const std::vector<std::unique_ptr<Mesh>> &mesh) const
       // Calculate B field correction for Floquet BCs.
       // B = -1/(iω) ∇ x E + 1/ω kp x E.
       floquet_corr->AddMult(E, B, 1.0 / omega);
+      RecordLinearFailure(floquet_corr->GetLinearSolver(), {{"Mode", i + 1}},
+                          "FloquetCorrection");
     }
 
     auto total_domain_energy =

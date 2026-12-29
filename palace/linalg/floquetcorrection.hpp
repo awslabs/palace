@@ -51,6 +51,8 @@ public:
   FloquetCorrSolver(const MaterialOperator &mat_op, FiniteElementSpace &nd_fespace,
                     FiniteElementSpace &rt_fespace, double tol, int max_it, int print);
 
+  const auto &GetLinearSolver() const { return *ksp; }
+
   // Given a vector of Nedelec dofs for an arbitrary vector field, compute
   // the Raviart-Thomas space field y = [kp x] x, where [kp x] is a matrix
   // representing the action of the cross product with the Floquet wave vector.

@@ -22,8 +22,6 @@ class SpaceOperator;
 class DrivenSolver : public BaseSolver
 {
 private:
-  void ReportWavePortFailures(SpaceOperator &space_op, bool output_sweep) const;
-
   ErrorIndicator SweepUniform(SpaceOperator &space_op) const;
 
   ErrorIndicator SweepAdaptive(SpaceOperator &space_op) const;

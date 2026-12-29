@@ -47,6 +47,7 @@ DrivenSolver::Solve(const std::vector<std::unique_ptr<Mesh>> &mesh) const
   // Set up the spatial discretization and frequency sweep.
   BlockTimer bt0(Timer::CONSTRUCT);
   SpaceOperator space_op(iodata, mesh);
+  ReportWavePortFailures(space_op);
   const auto &port_excitations = space_op.GetPortExcitations();
   SaveMetadata(port_excitations);
 
@@ -97,49 +98,8 @@ bool DrivenSolver::AddMarkedElements(Mesh &mesh, mfem::Array<int> &marked_elemen
   return plane_wave_op.AddLayerToMarkedElements(mesh, marked_elements);
 }
 
-void DrivenSolver::ReportWavePortFailures(SpaceOperator &space_op, bool output_sweep) const
-{
-  space_op.GetWavePortOp().SetFailureReporter(
-      [this, output_sweep](int port, double omega, const WavePortData::SolveFailure &f)
-      {
-        if (!root)
-        {
-          return;
-        }
-        nlohmann::json output = {
-            {"WavePort", port},
-            {"Mode", f.requested_mode},
-            {"FrequencyGHz",
-             iodata.units.Dimensionalize<Units::ValueType::FREQUENCY>(omega) /
-                 (2 * std::numbers::pi)}};
-        nlohmann::json linear;
-        if (f.failed_linear_solves)
-        {
-          linear = LinearFailure("WavePortLinearSolve", output, f.last_linear_failure);
-          linear["FailedSolves"] = f.failed_linear_solves;
-        }
-        if (f.converged_modes < f.requested_mode)
-        {
-          nlohmann::json failure = {{"Check", "WavePortEigenmodeCount"},
-                                    {"Output", output},
-                                    {"Converged", f.converged_modes},
-                                    {"EigenTolerance", f.eigen_tol}};
-          if (!linear.is_null())
-          {
-            failure["InnerLinearFailure"] = std::move(linear);
-          }
-          SaveAbortedSolve(failure);
-        }
-        else if (output_sweep && !linear.is_null())
-        {
-          convergence_failures.push_back(std::move(linear));
-        }
-      });
-}
-
 ErrorIndicator DrivenSolver::SweepUniform(SpaceOperator &space_op) const
 {
-  ReportWavePortFailures(space_op, true);
   const auto &port_excitations = space_op.GetPortExcitations();
   const auto &omega_sample = iodata.solver.driven.sample_f;
 
@@ -183,7 +143,8 @@ ErrorIndicator DrivenSolver::SweepUniform(SpaceOperator &space_op) const
   }
 
   // Compute B = -1/(iω) ∇ x E on the true dofs.
-  auto CurlE = [&](const ComplexVector &E, ComplexVector &B, double omega)
+  auto CurlE = [&](const ComplexVector &E, ComplexVector &B, double omega,
+                   int excitation_idx, const char *field)
   {
     Curl.Mult(E.Real(), B.Real());
     Curl.Mult(E.Imag(), B.Imag());
@@ -194,6 +155,18 @@ ErrorIndicator DrivenSolver::SweepUniform(SpaceOperator &space_op) const
       // With k₀ = k_F_ref/ω_ref stored, k_F(ω)/ω = k_F_ref/ω_ref = k₀, so scale = 1.
       floquet_corr->AddMult(
           E, B, space_op.GetMaterialOp().HasFloquetFrequencyScaling() ? 1.0 : 1.0 / omega);
+      const auto &solver = floquet_corr->GetLinearSolver();
+      if (!solver.GetConverged())
+      {
+        RecordLinearFailure(
+            solver,
+            {{"Excitation", excitation_idx},
+             {"Field", field},
+             {"FrequencyGHz",
+              iodata.units.Dimensionalize<Units::ValueType::FREQUENCY>(omega) /
+                  (2 * std::numbers::pi)}},
+            "FloquetCorrection");
+      }
     }
   };
 
@@ -347,8 +320,8 @@ ErrorIndicator DrivenSolver::SweepUniform(SpaceOperator &space_op) const
       if (plane_wave_op.GetTotalAndScatteredField(excitation_idx, omega,
                                                   space_op.GetNDSpace(), E, E_t, E_s))
       {
-        CurlE(E_t, B_t, omega);
-        CurlE(E_s, B_s, omega);
+        CurlE(E_t, B_t, omega, excitation_idx, "Total");
+        CurlE(E_s, B_s, omega, excitation_idx, "Scattered");
         post_op.MeasureAndPrintAll(excitation_idx, int(omega_i), E_t, B_t, omega, &E_s,
                                    &B_s);
         Mpi::Print(" Updating solution error estimates\n");
@@ -357,7 +330,7 @@ ErrorIndicator DrivenSolver::SweepUniform(SpaceOperator &space_op) const
                                     omega, indicator);
         continue;
       }
-      CurlE(E, B, omega);
+      CurlE(E, B, omega, excitation_idx, "Solution");
       auto total_domain_energy =
           post_op.MeasureAndPrintAll(excitation_idx, int(omega_i), E, B, omega);
 
@@ -380,7 +353,6 @@ ErrorIndicator DrivenSolver::SweepUniform(SpaceOperator &space_op) const
 
 ErrorIndicator DrivenSolver::SweepAdaptive(SpaceOperator &space_op) const
 {
-  ReportWavePortFailures(space_op, false);
   const auto &port_excitations = space_op.GetPortExcitations();
   const auto &omega_sample = iodata.solver.driven.sample_f;
   // Initialize postprocessing for measurement and printers.
@@ -419,7 +391,8 @@ ErrorIndicator DrivenSolver::SweepAdaptive(SpaceOperator &space_op) const
   }
 
   // Compute B = -1/(iω) ∇ x E on the true dofs.
-  auto CurlE = [&](const ComplexVector &E, ComplexVector &B, double omega)
+  auto CurlE = [&](const ComplexVector &E, ComplexVector &B, double omega,
+                   int excitation_idx, const char *field)
   {
     Curl.Mult(E.Real(), B.Real());
     Curl.Mult(E.Imag(), B.Imag());
@@ -430,6 +403,18 @@ ErrorIndicator DrivenSolver::SweepAdaptive(SpaceOperator &space_op) const
       // With k₀ = k_F_ref/ω_ref stored, k_F(ω)/ω = k_F_ref/ω_ref = k₀, so scale = 1.
       floquet_corr->AddMult(
           E, B, space_op.GetMaterialOp().HasFloquetFrequencyScaling() ? 1.0 : 1.0 / omega);
+      const auto &solver = floquet_corr->GetLinearSolver();
+      if (!solver.GetConverged())
+      {
+        RecordLinearFailure(
+            solver,
+            {{"Excitation", excitation_idx},
+             {"Field", field},
+             {"FrequencyGHz",
+              iodata.units.Dimensionalize<Units::ValueType::FREQUENCY>(omega) /
+                  (2 * std::numbers::pi)}},
+            "FloquetCorrection");
+      }
     }
   };
 
@@ -461,6 +446,17 @@ ErrorIndicator DrivenSolver::SweepAdaptive(SpaceOperator &space_op) const
              omega_sample.size(), omega_sample.front() * unit_GHz,
              omega_sample.back() * unit_GHz);
   RomOperator prom_op(iodata, space_op, max_size_per_excitation);
+  if (root)
+  {
+    prom_op.SetSynthesisReporter(
+        [this](const std::string &term, double error, double tol)
+        {
+          convergence_failures.push_back({{"Check", "CircuitSynthesis"},
+                                          {"Output", {{"Term", term}}},
+                                          {"Error", error},
+                                          {"Tolerance", tol}});
+        });
+  }
   space_op.GetWavePortOp().SetSuppressOutput(true);
   space_op.GetWavePortOp().ConfigureReducedModelTraining(
       max_size_per_excitation, port_excitations.Size(),
@@ -498,7 +494,15 @@ ErrorIndicator DrivenSolver::SweepAdaptive(SpaceOperator &space_op) const
                      "sweep band, so its anchors are not quasistatic!\n",
                      nu_GHz.front());
       }
-      prom_op.AddLumpedPortAnchorModesForSynthesis(nu);
+      prom_op.AddLumpedPortAnchorModesForSynthesis(
+          nu,
+          [&](int port, double frequency)
+          {
+            RecordLinearFailure(
+                prom_op.GetLinearSolver(),
+                {{"Port", port}, {"ScreeningFrequencyGHz", frequency * unit_GHz}},
+                "CircuitAnchorLinearSolve");
+          });
     }
   }
 
@@ -512,6 +516,15 @@ ErrorIndicator DrivenSolver::SweepAdaptive(SpaceOperator &space_op) const
   std::size_t num_refined_samples = 0, num_unreproduced = 0;
   auto UpdatePROM = [&](int excitation_idx, double omega, std::size_t sample_idx)
   {
+    // Only the accepted sample contributes to the basis, not a rejected certification.
+    const auto &solver = prom_op.GetLinearSolver();
+    if (!solver.GetConverged())
+    {
+      RecordLinearFailure(
+          solver, {{"Excitation", excitation_idx}, {"FrequencyGHz", omega * unit_GHz}},
+          "AdaptiveSampleLinearSolve");
+    }
+    const int before = solver.NumReportableFailures();
     // Add the HDM solution to the PROM reduced basis, refined if the PROM does not
     // reproduce it (see RomOperator::AddSamplePROM). A certified solution, started from the
     // PROM solution, can be in the span of the basis to round-off (the linear solver barely
@@ -519,6 +532,15 @@ ErrorIndicator DrivenSolver::SweepAdaptive(SpaceOperator &space_op) const
     const auto update = prom_op.AddSamplePROM(
         excitation_idx, omega, E,
         fmt::format("sample_e{:d}_s{:d}", excitation_idx, sample_idx), offline_tol);
+    if (root && solver.NumReportableFailures() > before)
+    {
+      auto failure = LinearFailure(
+          "AdaptiveRefinementLinearSolve",
+          {{"Excitation", excitation_idx}, {"FrequencyGHz", omega * unit_GHz}},
+          solver.GetLastFailure());
+      failure["FailedSolves"] = solver.NumReportableFailures() - before;
+      convergence_failures.push_back(std::move(failure));
+    }
     if (update.num_refined > 0)
     {
       Mpi::Print(" Refined the sample at ω = {:.3e} GHz {:d} time{}: the PROM did not "
@@ -532,7 +554,7 @@ ErrorIndicator DrivenSolver::SweepAdaptive(SpaceOperator &space_op) const
       convergence_failures.push_back(
           {{"Check", "ReducedModelSample"},
            {"Output", {{"Excitation", excitation_idx}, {"FrequencyGHz", omega * unit_GHz}}},
-           {"RelativeError", update.reproduction_error},
+           {"Error", update.reproduction_error},
            {"Tolerance", offline_tol}});
     }
     num_unreproduced += !update.reproduced;
@@ -545,14 +567,14 @@ ErrorIndicator DrivenSolver::SweepAdaptive(SpaceOperator &space_op) const
     if (plane_wave_op.GetTotalAndScatteredField(excitation_idx, omega,
                                                 space_op.GetNDSpace(), E, E_t, E_s))
     {
-      CurlE(E_t, B_t, omega);
-      CurlE(E_s, B_s, omega);
+      CurlE(E_t, B_t, omega, excitation_idx, "Total");
+      CurlE(E_s, B_s, omega, excitation_idx, "Scattered");
       estimator.AddErrorIndicator(E_t, B_t, E_s, B_s,
                                   plane_wave_op.GetSource(excitation_idx).attr_marker,
                                   omega, indicator);
       return update.error;
     }
-    CurlE(E, B, omega);
+    CurlE(E, B, omega, excitation_idx, "Solution");
 
     // Measure domain energies for the error indicator only. Don't exchange face_nbr_data,
     // unless printing paraview fields.
@@ -697,7 +719,7 @@ ErrorIndicator DrivenSolver::SweepAdaptive(SpaceOperator &space_op) const
         convergence_failures.push_back(
             {{"Check", "AdaptiveSweep"},
              {"Output", {{"Excitation", excitation_idx}}},
-             {"LastErrorEstimate", max_errors.back()},
+             {"Error", max_errors.back()},
              {"Tolerance", offline_tol},
              {"ConsecutiveSamples", memory},
              {"RequiredConsecutiveSamples", convergence_memory}});
@@ -751,7 +773,6 @@ ErrorIndicator DrivenSolver::SweepAdaptive(SpaceOperator &space_op) const
   // for the online output sweep; failed residual checks transparently fall back to the
   // exact port eigensolver and enrich the basis.
   space_op.GetWavePortOp().EnableReducedModel(iodata.solver.driven.adaptive_tol);
-  ReportWavePortFailures(space_op, true);
   prom_op.PrepareOnlinePhase();
   post_op.ConfigureReducedPostprocessing(prom_op, iodata.solver.driven.adaptive_tol);
 
@@ -815,12 +836,12 @@ ErrorIndicator DrivenSolver::SweepAdaptive(SpaceOperator &space_op) const
     if (plane_wave_op.GetTotalAndScatteredField(excitation_idx, omega,
                                                 space_op.GetNDSpace(), E, E_t, E_s))
     {
-      CurlE(E_t, B_t, omega);
-      CurlE(E_s, B_s, omega);
+      CurlE(E_t, B_t, omega, excitation_idx, "Total");
+      CurlE(E_s, B_s, omega, excitation_idx, "Scattered");
       post_op.MeasureAndPrintAll(excitation_idx, int(omega_i), E_t, B_t, omega, &E_s, &B_s);
       return;
     }
-    CurlE(E, B, omega);
+    CurlE(E, B, omega, excitation_idx, "Solution");
     post_op.MeasureAndPrintAll(excitation_idx, int(omega_i), E, B, omega);
   };
 
