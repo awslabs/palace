@@ -17,6 +17,7 @@
 #include <array>
 #include <cmath>
 #include <cstdint>
+#include <limits>
 #include <map>
 #include <numbers>
 #include <random>
@@ -1004,6 +1005,55 @@ TEST_CASE("IdentificationV2 P4 4: the span assertion by its integers on check L1
   CHECK(whole > 100);
   CHECK(across > 1000);
   CHECK(stations > 50000);
+}
+
+TEST_CASE("IdentificationV2 P4 4: a box's labels are its own range of the ledger's keys",
+          "[identificationv2][identificationv2ownercells][Serial]")
+{
+  // Labels(box) reads the box's range of the ordered map alone: the labels a walk of every
+  // key gives (Rows: the keys in order), for boxes below, between, at and above the keys'
+  // boxes, negative boxes and labels, a label under several channels, the extreme keys, and
+  // a TIE of the box (never one of its labels).
+  CellLedger ledger(ScaleExponent(1.0), ScaleExponent(4.0));
+  std::mt19937 gen(20261229);
+  std::uniform_int_distribution<int> box(-1, 5), label(-7, 40), channel(-1, 2);
+  for (int k = 0; k < 4000; k++)
+  {
+    const int b = box(gen);
+    if (b != 2)  // a box between the others holds no key
+    {
+      ledger.AddTerm(b, label(gen), channel(gen), 0.125 * (k % 8));
+    }
+  }
+  constexpr std::int32_t lo = std::numeric_limits<std::int32_t>::min(),
+                         hi = std::numeric_limits<std::int32_t>::max();
+  ledger.AddTerm(hi, -3, 0, 1.0);
+  ledger.AddTerm(lo, lo, -1, 1.0);
+  std::array<std::int64_t, 9> tie{};
+  for (const auto &r : ledger.Rows())
+  {
+    tie = (r[0] == 0 && r[1] == 1 && r[3] == -1) ? r : tie;  // an area row of box 1
+  }
+  tie[0] = 1, tie[1] = 2, tie[2] = 1000, tie[3] = 1001;  // a TIE of box 2 alone
+  ledger.MergeRows(std::span(&tie, 1));
+  const auto rows = ledger.Rows();
+  for (const std::int32_t b : {lo, -2, -1, 0, 1, 2, 3, 4, 5, 6, hi})
+  {
+    std::vector<std::int32_t> walked;
+    for (const auto &r : rows)
+    {
+      if (r[0] == 0 && r[1] == b && (walked.empty() || walked.back() != r[2]))
+      {
+        walked.push_back(static_cast<std::int32_t>(r[2]));
+      }
+    }
+    CHECK(ledger.Labels(b) == walked);
+    CHECK((b == 2 || b == -2 || b == 6) == walked.empty());
+  }
+  CHECK(ledger.Labels(lo) == std::vector<std::int32_t>{lo});
+  CHECK(ledger.Labels(hi) == std::vector<std::int32_t>{-3});
+  CHECK(ledger.Labels(0).size() > 40);
+  CHECK(ledger.Labels(0).front() < 0);  // negative labels are read from the box's least key
 }
 
 }  // namespace palace::identv2::owners
