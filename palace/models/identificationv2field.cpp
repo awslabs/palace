@@ -2643,24 +2643,55 @@ std::vector<std::int64_t> PlacementWork(const fs::path &store, const StoreIndex 
                                         MPI_Comm comm)
 {
   std::vector<std::int64_t> work(placements.size(), 0);
+  // The root: the BUILT names as one set, each placement's first BUILT candidate and the
+  // distinct builds in the order first needed (one a line).
+  std::vector<std::int64_t> build_of(placements.size(), -1);  // -1: no BUILT candidate
+  std::string names;
+  std::int64_t distinct = 0;
   if (Mpi::Root(comm))
   {
-    std::map<std::string, std::int64_t> triangles;  // by build, each archive read once
-    const auto built = [&](const PlacementCandidate &c)
+    std::set<std::string_view> built;
+    for (const StoreIndexRow &r : index.rows)
     {
-      return std::any_of(index.rows.begin(), index.rows.end(), [&](const StoreIndexRow &r)
-                         { return r.name == c.build && r.state == "BUILT"; });
-    };
+      if (r.state == "BUILT")
+      {
+        built.insert(r.name);
+      }
+    }
+    std::map<std::string_view, std::int64_t> at;
     for (std::size_t p = 0; p < placements.size(); p++)
     {
       const auto &cs = placements[p].candidates;
-      const auto c = std::find_if(cs.begin(), cs.end(), built);
-      if (c != cs.end() && !triangles.contains(c->build))
+      const auto c = std::find_if(cs.begin(), cs.end(), [&](const PlacementCandidate &x)
+                                  { return built.contains(x.build); });
+      if (c != cs.end())
       {
-        triangles[c->build] = StoredTriangles(store / c->build / "entry.npz");
+        const auto [it, added] = at.emplace(c->build, distinct);
+        names += added ? c->build + '\n' : std::string();
+        distinct += added ? 1 : 0;
+        build_of[p] = it->second;
       }
-      work[p] = (c != cs.end()) ? triangles.at(c->build) : 0;
     }
+  }
+  // Every rank: the distinct builds' stored triangles, build i read by rank i mod the ranks
+  // (StoredTriangles never throws), one integer sum; the root's work, broadcast.
+  Mpi::Broadcast(1, &distinct, 0, comm);
+  auto n = static_cast<std::int64_t>(names.size());
+  Mpi::Broadcast(1, &n, 0, comm);
+  names.resize(static_cast<std::size_t>(n));
+  Mpi::BroadcastLarge(n, names.data(), 0, comm);
+  std::vector<std::int64_t> triangles(static_cast<std::size_t>(distinct), 0);
+  const auto P = static_cast<std::size_t>(Mpi::Size(comm));
+  const auto rank = static_cast<std::size_t>(Mpi::Rank(comm));
+  for (std::size_t i = 0, at = 0; i < triangles.size(); i++, at = names.find('\n', at) + 1)
+  {
+    const std::string build = names.substr(at, names.find('\n', at) - at);
+    triangles[i] = (i % P == rank) ? StoredTriangles(store / build / "entry.npz") : 0;
+  }
+  Mpi::GlobalSum(static_cast<int>(triangles.size()), triangles.data(), comm);
+  for (std::size_t p = 0; Mpi::Root(comm) && p < placements.size(); p++)
+  {
+    work[p] = (build_of[p] >= 0) ? triangles[static_cast<std::size_t>(build_of[p])] : 0;
   }
   Mpi::Broadcast(static_cast<int>(work.size()), work.data(), 0, comm);
   return work;

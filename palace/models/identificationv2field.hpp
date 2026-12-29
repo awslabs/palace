@@ -354,10 +354,12 @@ StoreIndex IndexRowsOfNames(const StoreIndex &index, const fs::path &store,
                             const std::vector<std::string> &names, MPI_Comm comm);
 
 // Each placement's work (gap of wording W4 of lane p7-4d): the stored triangle count (the
-// rows of T) of its first candidate whose index row is BUILT, read on the root from T's NPY
-// header and broadcast; 0 where none is, or its archive gives no T (it goes to the fallback
-// when read). The index holds no count (a gap of the page): the root reads each such
-// archive once. A property of the list and the store, never of a rank's reads. Collective.
+// rows of T) of its first candidate whose index row is BUILT, read from T's NPY header; 0
+// where none is, or its archive gives no T (it goes to the fallback when read). The index
+// holds no count (a gap of the page): each distinct such archive is read once, the i-th
+// (in the order the root's list first needs it) by rank i mod the ranks, the counts summed
+// over the ranks. A property of the list and the store, never of a rank's reads (the root's
+// list and index; the same integers on every rank). Collective.
 std::vector<std::int64_t> PlacementWork(const fs::path &store, const StoreIndex &index,
                                         const std::vector<Placement> &placements,
                                         MPI_Comm comm);

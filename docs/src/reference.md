@@ -3746,12 +3746,24 @@ participations are unchanged, and none of the corrections above is applied. Afte
 solve, the surface participations are corrected by post-processing alone, by the same
 route as an electrostatic run's: each near-edge owner is served by a stored model, by its
 section runs, or left raw and counted by a word. The fields are held in volts and served
-in batches of at most 16 (a memory cap, not physics: the held fields take 16 fields x 2
-vectors x the field's size; each batch prints its bytes): an eigenmode run's converged
-modes, a batch when 16 are held and the rest after its mode loop; a driven run's
+in batches of at most 16, their size set once at the first field by a byte law (a memory
+cap, not physics; no output depends on it): the held fields' two vectors and one round of
+the stored models may take 1 / 12 of the headroom of the node with the least (its memory,
+or its scheduler's cgroup limit where one is set, less its ranks' resident memory, never
+above its available memory; one field a batch where nothing can be read); the run's log
+prints the law's numbers once, in the line `Identification v2 Maxwell batch law: ...` (the
+headroom, a field's bytes, a process's chunk, the fields a batch). An eigenmode run's
+converged modes, a batch when it is full and the rest after its mode loop; a driven run's
 post-processed fields (a uniform sweep's solved field a step, an adaptive sweep's field
 expanded at each output frequency, of every excitation; its reduced post-processing is
-not used on this route); what belongs to the mesh is still formed once a batch. A run with
+not used on this route); what belongs to the mesh is still formed once a batch. The stored
+models are placed in rounds on each process (every route): a round holds at most 5 % of
+what the node with the least holds (its processes' resident memory), over the most
+processes on a node, at least 64 MiB, never more than 1 / 12 of the least headroom over
+them (a model larger than that is a round of its own); the stored models' stage line says
+so (`chunks of at most N stored triangles a rank (the byte law: ...)` and `R rounds of the
+walk, A placements above a chunk`); the served models' records are read once for all
+the run's batches. A run with
 no converged mode serves nothing and says so.
 
 The stored models are electrostatic. A Maxwell field drives them through its potential on

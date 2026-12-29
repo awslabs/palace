@@ -44,46 +44,6 @@ double Positive(double x, const char *what)
   return x;
 }
 
-// THE MA RECORDS OF THE SERVED BUILDS (the root's; W6a's reading in ServeSolvedRun): each
-// served record's build's entry read once, JSON only (MaRecordOf), by build name; with
-// `stored`, per record the stored entry that served it (StoredEntriesOf on the same index:
-// the per-owner file's entry columns, WR-R47 (2)).
-std::map<std::string, std::optional<MaRecord>>
-MaRecordsOf(const ServingRoute &route, const StoreReadOptions &options,
-            const ServedEnergies &served, std::vector<StoredEntryName> *stored = nullptr)
-{
-  std::map<std::string, std::optional<MaRecord>> ma;
-  StoreReadOptions json = options;
-  json.json_only = true;
-  const StoreIndex index = ReadStoreIndex(route.store, json);
-  for (const ServedRecord &k : served.records)
-  {
-    const std::string &name = RecordServed(k.record) ? ServedBuildOf(k, served) : "";
-    if (name.empty() || ma.count(name) > 0)
-    {
-      continue;
-    }
-    const auto row = std::find_if(index.rows.begin(), index.rows.end(),
-                                  [&](const StoreIndexRow &r) { return r.name == name; });
-    if (index.refusal || row == index.rows.end())
-    {
-      throw std::logic_error("a served build is not in the store's index: " + name);
-    }
-    const StoredBuild build = ReadStoredBuild(route.store, index, *row, false, json);
-    if (build.refusal)
-    {
-      throw std::logic_error("a served build's entry is refused at its second read: " +
-                             name);
-    }
-    ma.emplace(name, MaRecordOf(build.entry));
-  }
-  if (stored != nullptr)
-  {
-    *stored = StoredEntriesOf(served.records, served, index);
-  }
-  return ma;
-}
-
 // The feet of the run's reads that are no anchor (WM-R5), summed over ranks in double.
 std::pair<double, double> FeetCounts(const MaxwellServingState &state, MPI_Comm comm)
 {
@@ -133,7 +93,8 @@ MaxwellServedSolve ServeMaxwellSolvedRun(mfem::ParMesh &mesh, const ServingRoute
                                          std::span<const MaxwellSolvedField> fields,
                                          const SolvedRun &run, WalkMesh &walk,
                                          const MaxwellFeet &feet,
-                                         std::span<const Point3> port_points)
+                                         std::span<const Point3> port_points,
+                                         ServedBuildRecords *held)
 {
   MPI_Comm comm = mesh.GetComm();
   const bool root = Mpi::Root(comm);
@@ -378,17 +339,23 @@ MaxwellServedSolve ServeMaxwellSolvedRun(mfem::ParMesh &mesh, const ServingRoute
   double port_count = static_cast<double>(port_points.size());
   Mpi::GlobalSum(1, &port_count, comm);
   out.port_points = port_count;
-  // E_cons (E_raw = the field's time-averaged electric energy) and MA's numbers.
+  // E_cons (E_raw = the field's time-averaged electric energy) and MA's numbers (the served
+  // builds' entries read over the ranks, once a run: ReadServedBuildRecords).
+  ServedBuildRecords batch_records;
+  ServedBuildRecords &records = (held != nullptr) ? *held : batch_records;
+  ReadServedBuildRecords(comm, route, run.options, whole, records);
   try
   {
-    const auto ma = root ? MaRecordsOf(route, run.options, whole, &out.solve.stored_entry)
-                         : std::map<std::string, std::optional<MaRecord>>{};
+    if (root)
+    {
+      out.solve.stored_entry = StoredEntriesOf(whole.records, whole, records);
+    }
     for (std::size_t F = 0; root && F < n; F++)
     {
       ConsistentTotalOf(F, whole.records, joule * fields[F].raw_total,
                         out.solve.parts[F].totals);
       out.solve.parts[F].ma =
-          MaServedOf(F, whole.records, whole, ma, ledgers[F], cells.entries);
+          MaServedOf(F, whole.records, whole, records.ma, ledgers[F], cells.entries);
     }
   }
   catch (const std::exception &e)
