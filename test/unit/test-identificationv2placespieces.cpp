@@ -147,7 +147,7 @@ HeldLongRun(double hi,
   ServingRoute route;
   route.root = std::make_unique<WiringRoot>();
   route.root->R = 1.0, route.root->to_um = 1.0;
-  StationRun &run = route.handover.runs.emplace_back();
+  StationRun &run = route.handover.Whole().runs.emplace_back();
   run.stretch = 1, run.s_lo = 0.0, run.s_hi = hi;
   for (int k = 0; k < 10; k++)
   {
