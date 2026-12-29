@@ -77,8 +77,10 @@ TEST_CASE("UniformElementData geometry", "[lumped_port][Serial][Parallel]")
   // Make a parallel mesh from a Cartesian mesh. Boundary elements whose center satisfies
   // in_port make up the lumped element (attribute 2), then the vertices and the nodes of
   // the mesh, of the given order, are mapped. Palace gives every mesh nodes, so the
-  // geometry is computed as in a simulation.
-  auto PortMesh = [](mfem::Mesh smesh, auto in_port, auto map, int order = 1)
+  // geometry is computed as in a simulation. The mapped elements whose center satisfies
+  // in_refined are refined, without their neighbors.
+  auto PortMesh = [](mfem::Mesh smesh, auto in_port, auto map, int order = 1,
+                     const std::function<bool(const mfem::Vector &)> &in_refined = {})
   {
     mfem::Array<int> verts;
     mfem::Vector center(smesh.SpaceDimension());
@@ -104,6 +106,20 @@ TEST_CASE("UniformElementData geometry", "[lumped_port][Serial][Parallel]")
     for (int v = 0; v < smesh.GetNV(); v++)
     {
       map(smesh.GetVertex(v));
+    }
+    if (in_refined)
+    {
+      smesh.EnsureNCMesh(true);
+      mfem::Array<int> refined;
+      for (int i = 0; i < smesh.GetNE(); i++)
+      {
+        smesh.GetElementCenter(i, center);
+        if (in_refined(center))
+        {
+          refined.Append(i);
+        }
+      }
+      smesh.GeneralRefinement(refined);
     }
     return std::make_unique<mfem::ParMesh>(Mpi::World(), smesh);
   };
@@ -223,6 +239,23 @@ TEST_CASE("UniformElementData geometry", "[lumped_port][Serial][Parallel]")
     CHECK_THAT(data.GetGeometryWidth(), WithinRel(1.0, 1.0e-12));
   }
 
+  SECTION("Edges half way along the direction (#1417)")
+  {
+    // A mesh generator places the points half way along the sides of a port with an error
+    // of about 1e-12 of their length (here, that of Gmsh's built-in kernel). The edges
+    // between them must be counted once wherever the port is, also when only the elements
+    // on one side of them are refined.
+    const double y0 = GENERATE(-1.5, 0.0, 0.5);
+    const bool refine = GENERATE(false, true);
+    auto mesh = PortMesh(
+        mfem::Mesh::MakeCartesian3D(4, 2, 1, type), Bottom,
+        [y0](double *x) { x[1] += y0 + ((x[1] == 0.5) ? 2.0e-12 - 3.3e-12 * x[0] : 0.0); },
+        1, [y0, refine](const mfem::Vector &x) { return refine && x(1) < y0 + 0.5; });
+    UniformElementData data({0.0, 1.0, 0.0}, attr_list, *mesh);
+    CHECK_THAT(data.GetGeometryLength(), WithinRel(1.0, 1.0e-12));
+    CHECK_THAT(data.GetGeometryWidth(), WithinRel(1.0, 1.0e-12));
+  }
+
   SECTION("Planar L-shaped port")
   {
     auto mesh = PortMesh(
@@ -263,6 +296,16 @@ TEST_CASE("UniformElementData geometry", "[lumped_port][Serial][Parallel]")
         Bottom, Identity);
     UniformElementData data({1.0, 0.0, 0.0}, attr_list, *mesh);
     CHECK_THAT(data.GetGeometryLength(), WithinRel(4.0, 1.0e-12));
+    CHECK_THAT(data.GetGeometryWidth(), WithinRel(1.0, 1.0e-12));
+  }
+
+  SECTION("2D edge with a vertex half way along the direction (#1417)")
+  {
+    auto mesh =
+        PortMesh(mfem::Mesh::MakeCartesian2D(2, 1, mfem::Element::QUADRILATERAL), Bottom,
+                 [](double *x) { x[0] += (x[0] == 0.5) ? 0.5 - 1.3e-12 : 0.5; });
+    UniformElementData data({1.0, 0.0, 0.0}, attr_list, *mesh);
+    CHECK_THAT(data.GetGeometryLength(), WithinRel(1.0, 1.0e-12));
     CHECK_THAT(data.GetGeometryWidth(), WithinRel(1.0, 1.0e-12));
   }
 

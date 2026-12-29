@@ -1587,13 +1587,10 @@ double GetCrossSection(const mfem::ParMesh &mesh, const mfem::Array<int> &marker
                        const mfem::Vector &dir, double offset, mfem::Vector &centroid)
 {
   // Cut each refined element, with quadrilaterals split into triangles, along the line (in
-  // 2D, at the point) joining the crossings of its edges. Points within round-off of the
-  // plane, relative to the coordinates of the element, are moved onto it, so that all
-  // elements sharing a point agree on its side.
+  // 2D, at the point) joining the crossings of its edges.
   const int sdim = mesh.SpaceDimension();
   mfem::Vector unit_dir(dir);
   unit_dir /= unit_dir.Norml2();
-  constexpr double snap_tol = 1.0e-12;
   std::array<double, 4> sum = {};  // Measure, then its first moments
   std::vector<double> s;
   ForEachMarkedBdrElement(
@@ -1601,7 +1598,6 @@ double GetCrossSection(const mfem::ParMesh &mesh, const mfem::Array<int> &marker
       [&](const mfem::DenseMatrix &pointmat, const mfem::RefinedGeometry &RefG,
           mfem::Geometry::Type geom)
       {
-        double scale = std::abs(offset);
         s.resize(pointmat.Width());
         for (int j = 0; j < pointmat.Width(); j++)
         {
@@ -1609,14 +1605,6 @@ double GetCrossSection(const mfem::ParMesh &mesh, const mfem::Array<int> &marker
           for (int d = 0; d < sdim; d++)
           {
             s[j] += pointmat(d, j) * unit_dir(d);
-            scale = std::max(scale, std::abs(pointmat(d, j)));
-          }
-        }
-        for (auto &s_j : s)
-        {
-          if (std::abs(s_j) <= snap_tol * scale)
-          {
-            s_j = 0.0;
           }
         }
         auto Cut = [&](const int *v, int nv)

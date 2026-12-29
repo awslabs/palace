@@ -270,9 +270,8 @@ std::pair<double, double> GetProjectedInterval(const mfem::ParMesh &mesh,
 // x · dir / |dir| = offset. Returns its measure: the length of the cut through the surface
 // in 3D, or the number of points where the boundary crosses the line in 2D. The centroid
 // of the cross-section is returned in centroid, and is zero when the cross-section is
-// empty. Points with x · dir / |dir| >= offset are above the plane, and points within
-// round-off of the plane are on it, so a plane through an edge shared by two elements
-// cuts only one of them there.
+// empty. The plane must not run along an edge shared by two elements to within round-off:
+// they can then disagree on its side, and cut it twice or not at all.
 double GetCrossSection(const mfem::ParMesh &mesh, const mfem::Array<int> &marker,
                        const mfem::Vector &dir, double offset, mfem::Vector &centroid);
 
