@@ -8,6 +8,7 @@
 #include <cmath>
 #include <cstdint>
 #include <numeric>
+#include <fmt/ranges.h>
 #include "models/materialoperator.hpp"
 #include "utils/communication.hpp"
 #include "utils/geodata.hpp"
@@ -39,6 +40,11 @@ mfem::Vector FloquetPhase::GetWaveVector(double omega, int sign) const
   return k;
 }
 
+std::complex<double> EvalFloquetPhase(const mfem::Vector &k, const mfem::Vector &x)
+{
+  return (k.Size() > 0) ? std::polar(1.0, k * x) : 1.0;
+}
+
 std::complex<double> EvalFloquetPhase(const mfem::Vector &k, mfem::ElementTransformation &T,
                                       const mfem::IntegrationPoint &ip)
 {
@@ -49,7 +55,7 @@ std::complex<double> EvalFloquetPhase(const mfem::Vector &k, mfem::ElementTransf
   double x_data[3];
   mfem::Vector x(x_data, 3);
   T.Transform(ip, x);
-  return std::polar(1.0, k * x);
+  return EvalFloquetPhase(k, x);
 }
 
 bool HasComponent(const mfem::Vector &k, const std::vector<mfem::Vector> &directions)
@@ -201,6 +207,16 @@ PeriodicContinuation::GetDirections(const mfem::Array<int> &attr_list) const
     }
   }
   return directions;
+}
+
+void PeriodicContinuation::WarnCut(std::string_view kind, const std::vector<int> &indices)
+{
+  if (!indices.empty())
+  {
+    Mpi::Warning("Periodic boundaries cut the {} {} into separate parts: the phase of the "
+                 "component of the Floquet wave vector across the cut is not included!\n",
+                 kind, fmt::join(indices, ", "));
+  }
 }
 
 }  // namespace palace

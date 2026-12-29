@@ -182,13 +182,7 @@ void SurfaceCurrentOperator::SetUpFloquetPhase(const MaterialOperator &mat_op,
     }
     data.floquet_phase = FloquetPhase(mat_op, std::move(directions.all));
   }
-  if (!cut.empty())
-  {
-    Mpi::Warning("Periodic boundaries cut the surface currents {} into separate parts: the "
-                 "phase of the component of the Floquet wave vector across the cut is not "
-                 "included!\n",
-                 fmt::join(cut, ", "));
-  }
+  PeriodicContinuation::WarnCut("surface currents", cut);
 }
 
 void SurfaceCurrentOperator::AddExcitationBdrCoefficients(SumVectorCoefficient &fb,

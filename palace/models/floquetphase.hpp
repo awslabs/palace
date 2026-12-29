@@ -6,6 +6,7 @@
 
 #include <complex>
 #include <memory>
+#include <string_view>
 #include <utility>
 #include <vector>
 #include <mfem.hpp>
@@ -48,7 +49,8 @@ public:
   mfem::Vector GetWaveVector(double omega, int sign = 1) const;
 };
 
-// Return exp(i k·x) at an integration point, or 1 if k is empty.
+// Return exp(i k·x) at a point, or at an integration point, or 1 if k is empty.
+std::complex<double> EvalFloquetPhase(const mfem::Vector &k, const mfem::Vector &x);
 std::complex<double> EvalFloquetPhase(const mfem::Vector &k, mfem::ElementTransformation &T,
                                       const mfem::IntegrationPoint &ip);
 
@@ -100,6 +102,10 @@ public:
     std::vector<mfem::Vector> all, cut;
   };
   Directions GetDirections(const mfem::Array<int> &attr_list) const;  // Collective
+
+  // Warn about boundaries (of the given kind, with their indices) which are cut in a
+  // direction in which the Floquet wave vector has a component, if there are any.
+  static void WarnCut(std::string_view kind, const std::vector<int> &indices);
 };
 
 }  // namespace palace

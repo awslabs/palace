@@ -85,7 +85,8 @@ public:
   void AddMult(const ComplexVector &x, ComplexVector &y,
                const std::complex<double> a) const override
   {
-    // Unconjugated (complex-symmetric) contraction y += a Σ_k g_k s_k (s_kᵀx).
+    // Unconjugated contraction y += a Σ_k g_k s_k (w_kᵀx), complex-symmetric with w_k = s_k
+    // for the terms without a partner.
     update.AddMult(x, y, a);
   }
 };
@@ -1926,8 +1927,8 @@ std::complex<double> WavePortData::GetVoltage(GridFunction &E) const
   {
     // The voltage of the field F exp(-i k·x), where F is the solution.
     const auto k = floquet_phase.GetWaveVector(omega0);
-    auto Cos = [&](const mfem::Vector &x) { return std::cos(k * x); };
-    auto Sin = [&](const mfem::Vector &x) { return std::sin(k * x); };
+    auto Cos = [&k](const mfem::Vector &x) { return EvalFloquetPhase(k, x).real(); };
+    auto Sin = [&k](const mfem::Vector &x) { return EvalFloquetPhase(k, x).imag(); };
     std::complex<double> V(voltage_integrator->LocalIntegrate(port_E->Real(), Cos) +
                                voltage_integrator->LocalIntegrate(port_E->Imag(), Sin),
                            voltage_integrator->LocalIntegrate(port_E->Imag(), Cos) -
@@ -2088,7 +2089,7 @@ void WavePortOperator::SetUpBoundaryProperties(const config::BoundaryData &bound
     // The mode of a port which continues in the neighboring cells depends on the component
     // of the Floquet wave vector in this direction, which the mode solve does not include.
     const PeriodicContinuation continuation(h1_fespace);
-    std::vector<int> no_phase, no_component;
+    std::vector<int> no_phase, no_component, cut;
     for (auto &[idx, data] : ports)
     {
       if (data.second_order_farfield_edges)
@@ -2097,7 +2098,11 @@ void WavePortOperator::SetUpBoundaryProperties(const config::BoundaryData &bound
         continue;
       }
       auto directions = continuation.GetDirections(data.GetAttrList());
-      if (HasComponent(mat_op.GetWaveVector(), directions.all))
+      if (HasComponent(mat_op.GetWaveVector(), directions.cut))
+      {
+        cut.push_back(idx);
+      }
+      else if (HasComponent(mat_op.GetWaveVector(), directions.all))
       {
         no_component.push_back(idx);
       }
@@ -2111,6 +2116,7 @@ void WavePortOperator::SetUpBoundaryProperties(const config::BoundaryData &bound
           "boundaries!\n",
           fmt::join(no_phase, ", "));
     }
+    PeriodicContinuation::WarnCut("wave ports", cut);
     if (!no_component.empty())
     {
       Mpi::Warning(

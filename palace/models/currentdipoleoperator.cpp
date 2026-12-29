@@ -4,7 +4,6 @@
 #include "currentdipoleoperator.hpp"
 
 #include <algorithm>
-#include <cmath>
 #include "fem/coefficient.hpp"
 #include "utils/communication.hpp"
 #include "utils/geodata.hpp"
@@ -140,9 +139,10 @@ void CurrentDipoleOperator::AddExcitationDomainIntegrators(mfem::LinearForm &rhs
     if (dipole.floquet_phase)
     {
       MFEM_VERIFY(rhs_imag, "A current dipole with a Floquet phase is complex!");
-      const double kx = dipole.floquet_phase.GetWaveVector(omega) * dipole.center;
-      dipole.coef.SetScale(-dipole.moment * std::cos(kx));
-      dipole.coef_imag.SetScale(-dipole.moment * std::sin(kx));
+      const auto phase =
+          EvalFloquetPhase(dipole.floquet_phase.GetWaveVector(omega), dipole.center);
+      dipole.coef.SetScale(-dipole.moment * phase.real());
+      dipole.coef_imag.SetScale(-dipole.moment * phase.imag());
       rhs_imag->AddDomainIntegrator(new mfem::VectorFEDomainLFIntegrator(dipole.coef_imag));
     }
     rhs.AddDomainIntegrator(new mfem::VectorFEDomainLFIntegrator(dipole.coef));

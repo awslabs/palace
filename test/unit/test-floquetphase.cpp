@@ -31,8 +31,9 @@ namespace
 // mesh. The faces of the plane z = 0 in the strip 0.25 < y < 0.75, which goes through the
 // cell along x, have the attribute 7 in the first quarter of x, 9 in the last, and 8
 // between these. The other faces of this plane keep the attribute 1. The half y < 0.5 can
-// be refined, with hanging vertices on the periodic boundaries.
-std::vector<std::unique_ptr<Mesh>> MakeCell(bool refined = false)
+// be refined, with hanging vertices on the periodic boundaries. The oblique cell is sheared
+// along x, so that its second period is (0.5, 1).
+std::vector<std::unique_ptr<Mesh>> MakeCell(bool refined = false, bool oblique = false)
 {
   auto serial_mesh = mfem::Mesh::MakeCartesian3D(4, 4, 4, mfem::Element::HEXAHEDRON);
   for (int be = 0; be < serial_mesh.GetNBE(); be++)
@@ -50,8 +51,17 @@ std::vector<std::unique_ptr<Mesh>> MakeCell(bool refined = false)
     }
   }
   serial_mesh.SetAttributes();
-  const std::vector<mfem::Vector> translations = {mfem::Vector({1.0, 0.0, 0.0}),
-                                                  mfem::Vector({0.0, 1.0, 0.0})};
+  if (oblique)
+  {
+    serial_mesh.Transform(
+        [](const mfem::Vector &x, mfem::Vector &p)
+        {
+          p = x;
+          p(0) += 0.5 * x(1);
+        });
+  }
+  const std::vector<mfem::Vector> translations = {
+      mfem::Vector({1.0, 0.0, 0.0}), mfem::Vector({oblique ? 0.5 : 0.0, 1.0, 0.0})};
   auto periodic_mesh = mfem::Mesh::MakePeriodic(
       serial_mesh, serial_mesh.CreatePeriodicVertexMapping(translations));
   if (refined)
@@ -129,8 +139,9 @@ TEST_CASE("Directions in which a boundary continues in the neighboring cells",
 {
   const int order = GENERATE(1, 3);
   const bool refined = GENERATE(false, true);
-  CAPTURE(order, refined);
-  auto mesh = MakeCell(refined);
+  const bool oblique = GENERATE(false, true);
+  CAPTURE(order, refined, oblique);
+  auto mesh = MakeCell(refined, oblique);
   auto &pmesh = mesh.back()->Get();
   mfem::H1_FECollection fec(order, 3);
   mfem::ParFiniteElementSpace fespace(&pmesh, &fec);

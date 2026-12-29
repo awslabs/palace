@@ -157,7 +157,7 @@ file. These include:
     lossy dielectric the flux uses the complex permittivity, so take the real part), while
     inductance can be computed by dividing the computed magnetic flux by the excitation
     current. The resulting fluxes are written to `surface-F.csv` in the specified output
-    directory. With a Floquet wave vector, they are those of the
+    directory. With a Floquet wave vector, the electric and magnetic fluxes are those of the
     [periodic envelope](../reference.md#Floquet-periodic-boundary-conditions) of the fields.
   - [`config["Boundaries"]["Postprocessing"]["Dielectric"]`](../config/reference.md#config-boundaries-postprocessing-dielectric) :
     Postprocesses interface dielectric loss at surfaces of the model by specifying the

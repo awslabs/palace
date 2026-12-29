@@ -572,13 +572,7 @@ void LumpedPortOperator::SetUpFloquetPhase(const PeriodicContinuation &continuat
     }
     data.floquet_phase = FloquetPhase(data.mat_op, std::move(directions.all));
   }
-  if (!cut.empty())
-  {
-    Mpi::Warning(
-        "Periodic boundaries cut the lumped ports {} into separate parts: the phase of the "
-        "component of the Floquet wave vector across the cut is not included!\n",
-        fmt::join(cut, ", "));
-  }
+  PeriodicContinuation::WarnCut("lumped ports", cut);
 }
 
 void LumpedPortOperator::PrintBoundaryInfo(const Units &units, const mfem::ParMesh &mesh)
