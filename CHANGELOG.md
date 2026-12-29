@@ -145,6 +145,7 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     by its sides. Before, they followed the phase of the wave vector. The same holds for
     surface currents and current dipoles. The voltages in `port-V.csv` are those of the
     physical field instead of its periodic envelope.
+    [PR 1415](https://github.com/awslabs/palace/pull/1415).
 
 #### Performance Improvements
 
@@ -364,6 +365,7 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     simulations. They were applied to the periodic envelope of the field without the Floquet
     phase, so that ports lost power and phases between ports and sources were wrong
     ([#1406](https://github.com/awslabs/palace/issues/1406)).
+    [PR 1415](https://github.com/awslabs/palace/pull/1415).
   - Fixed far-field extraction with a Floquet wave vector
     (`Boundaries.Periodic.FloquetWaveVector`): the Stratton-Chu integral took the periodic
     envelopes of the fields, without their Floquet phase.
