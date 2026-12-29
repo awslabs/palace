@@ -798,9 +798,9 @@ class Palace(CMakePackage, CudaPackage, ROCmPackage):
             # the signs of their local degrees of freedom
             patch(
                 "https://raw.githubusercontent.com/awslabs/palace/"
-                "6f664180e7041e2fbc665c25915dc834c4288f03/extern/patch/mfem/"
+                "bc0479a9dd09de3b80e90490030f5537d950ba61/extern/patch/mfem/"
                 "mfem_pr5778.diff",
-                sha256="f331a60da3c314f75dba29f122f79f5de2a699c4357bf703d4f6036210e29d76",
+                sha256="75d98e93cb2a1ccb1ec47586610718240901f330ae0cb699e0c0f80f54db27e5",
                 when="@4.10:",
             ),
         ],

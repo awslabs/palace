@@ -1148,8 +1148,12 @@ TEST_CASE_METHOD(test::SharedTempDir, "Grid function output of a nonconforming m
   for (int i = 0; i < file_mesh.GetNE(); i++)
   {
     auto &T = *file_mesh.GetElementTransformation(i);
-    T.SetIntPoint(&mfem::Geometries.GetCenter(T.GetGeometryType()));
-    E_file.GetVectorValue(T, T.GetIntPoint(), e);
+    // Not the center, where the basis functions of the edges and faces of a hexahedron of
+    // order 2 vanish.
+    mfem::IntegrationPoint ip;
+    ip.Set3(0.15, 0.25, 0.35);
+    T.SetIntPoint(&ip);
+    E_file.GetVectorValue(T, ip, e);
     V_file.GetGradient(T, grad_v);
     nums[1] += e * e;
     e.Add(1.0 / mesh_unit, grad_v);

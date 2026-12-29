@@ -181,9 +181,10 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
   - Fixed the grid function output
     (`config["Problem"]["OutputFormats"]["GridFunction"]`) of the electric and magnetic
     fields on nonconforming meshes, for example after adaptive mesh refinement, in parallel:
-    some degrees of freedom shared between processes were written with the wrong sign. The
-    simulation results and the ParaView output were not affected. This adds an MFEM patch
-    for [mfem/mfem#5778](https://github.com/mfem/mfem/pull/5778).
+    some degrees of freedom shared between processes were written with the wrong sign. This
+    affects the files written by 0.19 and 0.20, but not the simulation results or the
+    ParaView output. This adds an MFEM patch for
+    [mfem/mfem#5778](https://github.com/mfem/mfem/pull/5778).
     [PR 1408](https://github.com/awslabs/palace/pull/1408).
   - Fixed the stored energies of lumped capacitors and inductors in transient simulations,
     `E_cap` and `E_ind` in `domain-E.csv`, which were always zero. The inductor energy uses
