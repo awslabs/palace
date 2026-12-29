@@ -398,7 +398,7 @@ void BroadcastCellClassTable(MPI_Comm comm, CellClassTable &table)
 
 CellClassifier::CellClassifier(const owners::BroadcastGeometry &geometry,
                                const owners::SegmentGrid &grid, const CellClassTable &table,
-                               const HandOver &handover,
+                               const RouteHandOver &handover,
                                std::span<const std::int64_t> owner_row, double to_um)
   : geometry(geometry), table(table), handover(handover), grid(grid), to_um(to_um)
 {
