@@ -623,7 +623,8 @@ RunCheckServing ServeRunChecks(MPI_Comm comm)
   StationRun key;
   key.claim_kind = 0, key.stretch = 7, key.s_lo = 0.0, key.s_hi = 20.0;
   route.handover.Whole().runs = {key};
-  out.handover = route.handover;
+  out.handover = Mpi::Root(comm) ? route.handover
+                                 : UnpackHandOverIndex(PackHandOverIndex(route.handover));
   ServingRunSettings settings = {MaxwellSettings(), 4, 1.9};
   auto serial = MaxwellBox(6);
   mfem::ParMesh mesh(comm, serial);
