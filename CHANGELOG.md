@@ -2575,8 +2575,9 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     rest (a resume record of another plan, device, solver, recipe or code is refused,
     `SAMPLES-RESUME`). `sections2d.planfile` keeps its weight pass's jobs and its greedy's state in
     `<out>.resume` (refused for other inputs, `PLAN-RESUME`); its `--nproc` workers are spawned and
-    read a store of the sections instead of a forked copy of the parent. Both print a progress line
-    every minute on stderr. Every step of the plan phase (`device`, `keys.poolpreflight`,
+    read a store of the sections instead of a forked copy of the parent. A worker that dies (a signal,
+    the memory killer) ends the step by name, `WORKER-DIED`, within seconds, the work made before it
+    kept for the restart. Both print a progress line every minute on stderr. Every step of the plan phase (`device`, `keys.poolpreflight`,
     `keys.plan3d`, `samples`, `sections2d.planfile`, `sections2d.buildlist`) ends with one line
     `STEP <name> END rc=<n> done=<k> total=<n> wall=<s>` after its own line. No Palace code or
     output changes.

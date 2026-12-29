@@ -336,6 +336,7 @@ needs it: about W times one device's memory) and keeps them by rank: samples.jso
 `samples` leaves D/samples.json.resume and a stopped `planfile` leaves PLAN.json.resume/: the same command started again
 makes only what they lack (a resume record of other inputs or code is refused by name: a person removes it); each is
 removed once its file is whole. Both print a progress line every minute on stderr (done of total, rate, expected end).
+A worker that dies (a signal, the memory killer) ends the step by name, WORKER-DIED, within seconds (`keys/workers.py`).
 
 THE ENTRY STEP'S TWO JSON FILES (the job driver writes them; until it is installed, write them by
 hand from `build-list.tsv` and the harness's run directories: the path with no job driver):
