@@ -375,9 +375,10 @@ void WriteMaxwellRunChecks(const std::string &path, std::span<const MaxwellRunCh
           "identification v2 Maxwell run checks: a row of field {} of {} sources", r.field,
           raw.size()));
     }
-    std::map<std::string, std::string> text = {
-        {"list", r.list},     {"key", r.key},       {"build", r.build}, {"cause", r.cause},
-        {"defect", r.defect}, {"groups", r.groups}, {"tied", r.tied}};
+    std::map<std::string, std::string> text = {{"list", r.list},     {"key", CsvKey(r.key)},
+                                               {"build", r.build},   {"cause", r.cause},
+                                               {"defect", r.defect}, {"groups", r.groups},
+                                               {"tied", r.tied}};
     for (auto &[name, cell] : text)
     {
       cell = cell.empty() ? std::string("-") : cell;  // an empty cell reads '-'

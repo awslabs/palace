@@ -90,6 +90,25 @@ std::string CaptureStdout(const fs::path &file, F &&run)
   return {std::istreambuf_iterator<char>(input), std::istreambuf_iterator<char>()};
 }
 
+// The key cells of an impedance feature table (DeviceKeyHash, ServedKeyHash; CsvKey):
+// each column holds keys, and every key is written sha256:<64 digits>, never a bare word
+// that a reader of the table takes for a number.
+void CheckImpedanceFeatureKeys(const fs::path &path)
+{
+  REQUIRE(fs::exists(path));
+  const Table rows = test::LoadCsv(path);
+  for (const std::string header : {"DeviceKeyHash", "ServedKeyHash"})
+  {
+    const auto &cells = test::ColumnByHeader(rows, header).text;
+    CHECK(std::count_if(cells.begin(), cells.end(), [](const std::string &cell)
+                        { return cell.starts_with("sha256:"); }) > 0);
+    for (const auto &cell : cells)
+    {
+      CHECK((cell.empty() || (cell.starts_with("sha256:") && cell.size() == 71)));
+    }
+  }
+}
+
 }  // namespace
 
 // t1 (STAGEA-NOTE s6): the film rule of decision 2006 and its overrides (ruling 2012).
@@ -1156,6 +1175,14 @@ TEST_CASE_METHOD(test::SurfaceResponseFiles,
                                       "film: an ASSUMPTION"));
     CHECK_THAT(log, !ContainsSubstring("two-dimensional boundary-mode runs"));
     CHECK_THAT(log, !ContainsSubstring("Impedance-metal rule (APPLY)"));
+    if (Mpi::Root(comm))
+    {
+      // The candidate's per-feature table writes its keys as sha256:<digits> (CsvKey).
+      CheckImpedanceFeatureKeys(
+          fs::path(run->iodata->problem.output) /
+          SurfaceResponseOperator::kImpedanceCandidateDiagnosticsDirectory /
+          "surface-response-impedance-features.csv");
+    }
   }
 
   SECTION("the negative laws: Rs only, Cs only, a Conductivity law: not served (nothing "
@@ -1668,6 +1695,10 @@ TEST_CASE_METHOD(test::SurfaceResponseFiles,
   }
   const auto ReadMetadata = [](const fs::path &dir)
   { return json::parse(std::ifstream(dir / "palace.json")); };
+  // The Apply rule's per-feature table writes its keys as sha256:<digits> (CsvKey).
+  CheckImpedanceFeatureKeys(served /
+                            SurfaceResponseOperator::kImpedanceApplyDiagnosticsDirectory /
+                            "surface-response-impedance-rule-features.csv");
   {
     // Lane v1wordscode: the served word is an information word; flags hold bad words only.
     // The Maxwell gates of the value reach the rows and the log: this coarse test device's
