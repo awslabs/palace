@@ -30,8 +30,10 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     overflows), quoted or not, and reads others as wrong numbers. Every other output is
     unchanged; `palace.json` and the records keep the bare digests. A reader that joins a
     table's key to them strips the prefix. `scripts/check-csv-text-cells` reports any
-    column of a run's CSV tables that mixes numbers and words or holds a word that begins
-    like a number.
+    column of a run's CSV tables that mixes numbers and words, holds a word that begins
+    like a number (a cell is a number only when it is finite with an exponent of at most
+    3 digits), or mixes words with the words pandas reads as missing or non-finite (`nan`,
+    `inf`, `NA`, `None`, ...); every line is read, a `#` line too.
 
   - THE STORED 3D MODELS OF IDENTIFICATION v2 PLACED BY THE SOLVED FIELD, ASKED BY THE KEY:
     with `"StoredModelPlacing": "ByEnergy"`, after the solve, each field (each source) keeps

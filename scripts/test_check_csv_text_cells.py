@@ -77,6 +77,36 @@ class CheckCsvTextCellsTest(unittest.TestCase):
             self.assertEqual(CHECK.main([self.dir.name]), 1)
         self.assertIn("2 tables read, 1 columns reported", printed.getvalue())
 
+    def test_digest_of_decimal_digits_and_an_e_is_reported_alone(self):
+        # Python's float reads it as inf: a strict reading refuses its 60-digit exponent.
+        out = self.reports([DIGEST_OF_PI], header="key")
+        self.assertEqual(len(out), 1)
+        self.assertIn("a word that begins like a number: '%s'" % DIGEST_OF_PI, out[0])
+
+    def test_overflowing_or_long_exponent_among_numbers_is_reported(self):
+        for word in ("1e2147483648", "1e4294967295", "1e999", "-2.5E+1000", "1e-1000",
+                     "0e123456789"):
+            with self.subTest(word=word):
+                out = self.reports(["1.0", word, "2.0"], header="value")
+                self.assertEqual(len(out), 1)
+                self.assertIn("a word that begins like a number: '%s'" % word, out[0])
+        self.assertEqual(self.reports(["1e308", "1e-400", "-1.5e+099"]), [])
+
+    def test_missing_and_non_finite_words_among_words_are_reported(self):
+        for word in ("nan", "inf", "-Infinity", "NA", "NULL", "None", "N/A", "#N/A", "<NA>"):
+            with self.subTest(word=word):
+                out = self.reports(["alpha", word, "beta"])
+                self.assertEqual(len(out), 1)
+                self.assertIn("missing or non-finite numbers (first: '%s')" % word, out[0])
+
+    def test_a_line_beginning_with_hash_is_read_as_a_row(self):
+        out = CHECK.check_table(self.table(["value", "1.0", "# a note", "2.0"]))
+        self.assertEqual(len(out), 1)
+        self.assertIn("2 cells read as numbers and 1 words (first: '# a note')", out[0])
+        out = CHECK.check_table(self.table(["# a note", "value", "1.0"]))
+        self.assertEqual(len(out), 1)
+        self.assertIn("column 0 '# a note'", out[0])
+
 
 if __name__ == "__main__":
     unittest.main()

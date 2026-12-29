@@ -11,13 +11,19 @@ column's type (pandas' read_csv, numpy's genfromtxt, Julia's CSV.jl, a spreadshe
 a column of numbers as numbers; a label in it that looks like a number is read as one
 (1e5, inf, 0x10), and a word that begins like a number with an exponent (a bare SHA-256
 digest such as 314e1592...) can crash pandas' parser or read as a wrong number. A column is
-reported when it holds cells that read as numbers AND words that do not, or when it holds a
-word that begins like a number with an exponent. Every cell is read stripped of spaces; a
-line that begins with '#' is a comment, not read.
+reported when it holds cells that read as numbers AND words that do not, when it holds a
+word that begins like a number with an exponent, or when it holds words AND cells that a
+reader takes for a missing or non-finite number. Every cell is read stripped of spaces;
+every line is read, a line that begins with '#' too (pandas' read_csv reads it as a row).
 
-THE FORMS ALLOWED IN ANY COLUMN (they are neither a number nor a word here): the empty cell,
-"-" (a text cell with no value), and the tokens the tables write for a non-finite number:
-"nan", "inf", "+inf", "-inf". A key or hash is written "sha256:<digits>" (a word).
+A CELL IS A NUMBER when it is a decimal number whose exponent has at most 3 digits and whose
+value is finite (or a hexadecimal integer): a finite-looking word that reads as inf
+(1e999) or has a longer exponent (1e2147483648, 314e1592...) is a word that begins like
+a number. THE MISSING AND NON-FINITE WORDS (PANDAS_MISSING and NON_FINITE_WORD below:
+nan, inf, +inf, -inf, Infinity, NA, NULL, None, N/A, ...) may stand in a column of
+numbers; in a column that holds other words they are reported. The empty cell and "-" (a
+text cell with no value) are allowed in any column. A key or hash is written
+"sha256:<digits>" (a word).
 
 Returns 0 when no column is reported, 1 otherwise (2 on a usage error).
 
@@ -27,30 +33,39 @@ Options:
 """
 
 import csv
+import math
 import os
 import re
 import sys
 
-ALLOWED = frozenset(("", "-", "nan", "inf", "+inf", "-inf"))
+ALLOWED = frozenset(("", "-"))
+# The words pandas' read_csv reads as missing by default (pandas 2.3.3, STR_NA_VALUES).
+PANDAS_MISSING = frozenset(("#N/A", "#N/A N/A", "#NA", "-1.#IND", "-1.#QNAN", "-NaN", "-nan",
+                            "1.#IND", "1.#QNAN", "<NA>", "N/A", "NA", "NULL", "NaN", "None",
+                            "n/a", "nan", "null"))
+# The words a reader takes for a non-finite number (any case: pandas reads iNf as inf).
+NON_FINITE_WORD = re.compile(r"^[+-]?(inf|infinity|nan)$", re.IGNORECASE)
 HEX_INTEGER = re.compile(r"^[+-]?0[xX][0-9a-fA-F]+$")
+DECIMAL = re.compile(r"^[+-]?(\d+\.?\d*|\.\d+)([eE][+-]?(\d+))?$")
 BEGINS_LIKE_A_NUMBER = re.compile(r"^[+-]?(\d+\.?\d*|\.\d+)[eE][+-]?\d")
 
 
 def is_number(cell):
-    """True when CELL reads as a number (a decimal or hexadecimal float or integer)."""
+    """True when CELL reads as a finite number: a decimal number whose exponent has at most
+    3 digits and whose value is finite, or a hexadecimal integer."""
     if HEX_INTEGER.match(cell):
         return True
-    try:
-        float(cell)
-    except ValueError:
+    match = DECIMAL.match(cell)
+    if match is None:
         return False
-    return True
+    exponent = match.group(3)
+    return (exponent is None or len(exponent) < 4) and math.isfinite(float(cell))
 
 
 def check_table(path):
     """The report lines of the CSV table at PATH (an empty list when it passes)."""
     with open(path, newline="", encoding="utf-8", errors="replace") as f:
-        rows = csv.reader(line for line in f if not line.startswith("#"))
+        rows = csv.reader(f)
         header = next(rows, None)
         if header is None:
             return []
@@ -58,10 +73,16 @@ def check_table(path):
         words = [None] * len(header)  # the first word of the column, and its count
         word_count = [0] * len(header)
         number_like = [None] * len(header)
+        missing = [None] * len(header)  # the first missing or non-finite word, and its count
+        missing_count = [0] * len(header)
         for row in rows:
             for j, raw in enumerate(row[: len(header)]):
                 cell = raw.strip()
                 if cell in ALLOWED:
+                    continue
+                if cell in PANDAS_MISSING or NON_FINITE_WORD.match(cell):
+                    missing_count[j] += 1
+                    missing[j] = cell if missing[j] is None else missing[j]
                     continue
                 if is_number(cell):
                     numbers[j] += 1
@@ -78,6 +99,11 @@ def check_table(path):
         elif numbers[j] and word_count[j]:
             out.append("%s: column %d '%s': %d cells read as numbers and %d words (first: '%s')"
                        % (path, j, name.strip(), numbers[j], word_count[j], words[j]))
+        elif missing_count[j] and word_count[j]:
+            out.append("%s: column %d '%s': %d cells read as missing or non-finite numbers "
+                       "(first: '%s') and %d words (first: '%s')"
+                       % (path, j, name.strip(), missing_count[j], missing[j], word_count[j],
+                          words[j]))
     return out
 
 
