@@ -114,7 +114,7 @@ std::string MaxwellRunGroups(std::span<const MaxwellRunPiece> pieces,
 // `whole` are read on the root only.
 std::vector<MaxwellRunCheck>
 MaxwellRunChecksOnRoot(MPI_Comm comm, const std::vector<MaxwellRunCheck> &rows,
-                       const HandOver &h, const LookupStations *stations,
+                       const RouteHandOver &h, const LookupStations *stations,
                        std::span<const ServedStretch> plan,
                        std::span<const ServedRecord> whole, double t_um);
 
