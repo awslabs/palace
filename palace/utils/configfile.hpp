@@ -1169,6 +1169,8 @@ public:
   // recovered fluxes, and interface dielectric energies sum the contributions of both faces
   // (when cracked, the faces are exterior boundaries anyway).
   std::vector<int> GetSheetAttributes() const;
+  // Donor and receiver attributes of all the periodic boundary pairs.
+  std::vector<int> GetPeriodicAttributes() const;
 
   // Return the boundary attributes of boundary conditions whose faces, where they meet a 2D
   // cross-section of the mesh (the face of a wave port, or the cross-section of a boundary
@@ -1619,6 +1621,23 @@ public:
 
   SolverData() = default;
   SolverData(const json &solver);
+};
+
+struct SensitivityData
+{
+public:
+  // Compute the derivatives with respect to the material properties, the lumped ports, and
+  // the design parameters of the table of their velocities at the input mesh's nodes.
+  bool enabled = false;
+  std::string velocities = "";
+
+  // Write the gradients of the outputs with respect to the positions of the mesh nodes.
+  bool gradient = false;
+
+  bool empty() const { return !enabled; }
+
+  SensitivityData() = default;
+  SensitivityData(const json &sensitivity);
 };
 
 // Calculate the number of steps from [start, end) in increments of delta > 0, for end >=
