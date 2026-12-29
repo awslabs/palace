@@ -1,0 +1,153 @@
+# Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
+# SPDX-License-Identifier: Apache-2.0
+"""THE SECTIONS PLAN RESUMABLE AND PARALLEL (sections2d.plan: ResumeRecord, the weight pass's jobs and its spawned workers'
+store, the greedy's saved state; sections2d.planfile's resume directory and END line), on synthetic sections: the plan is
+today's (nproc 1, no resume directory) at 1, 2 and 3 workers with and without one; a plan stopped inside its weight pass or
+its greedy and started again gives today's plan to its stats; the store's ball is the Finder's for every problem; another
+binding is refused by name; the command's file is the same after its process group is killed and the step started again."""
+import io
+import json
+import os
+import random
+import signal
+import tempfile
+import time
+import unittest
+from multiprocessing import get_context
+from unittest import mock
+
+import numpy as np
+
+from sections2d import plan as PL
+from sections2d import planfile as PF
+from sections2d.tests.test_cover_ref import T_R
+from sections2d.tests.test_plan import population
+from sections2d.tests.test_planfile import station_files
+
+
+class Stop(Exception):
+    """a stop planted inside the plan (as a kill would stop it)."""
+
+
+def plain(res):
+    """a plan's result without its run's own fields."""
+    return dict(res, record={k: v for k, v in res["record"].items() if k not in PF.RUN_FIELDS})
+
+
+class Resume(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.ms, self.sh, self.w = population(n=90, seed=11)
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def today(self):
+        return plain(PL.plan(self.ms, self.sh, self.w, T_R))
+
+    def test_the_plan_is_today_s_at_one_two_and_three_workers_with_and_without_a_resume_directory(self):
+        want = self.today()
+        self.assertGreater(want["record"]["stats"]["recomputed"], 0)
+        with mock.patch.object(PL, "WEIGHT_JOB", 7):   # many jobs
+            for nproc in (1, 2, 3):
+                for d in (None, os.path.join(self.tmp.name, "r%d" % nproc)):
+                    with self.subTest(nproc=nproc, resume=d is not None):
+                        self.assertEqual(plain(PL.plan(self.ms, self.sh, self.w, T_R, nproc=nproc, resume_dir=d)), want)
+
+    def test_the_store_s_ball_is_the_finder_s_for_every_problem(self):
+        f = PL.Finder(self.ms)
+        d = PL.write_store(os.path.join(self.tmp.name, "store"), f, np.asarray(self.w), np.zeros(len(self.w), bool), T_R)
+        PL.store_open(d)
+        for i in range(len(self.ms)):
+            self.assertEqual(PL._store_ball(i).tolist(), f.ball(i, T_R).tolist())
+        self.assertEqual(PL._store_keys((0, len(self.ms)))[1].tolist(),
+                         PL.weight_pass(f, np.asarray(self.w), np.zeros(len(self.w), bool), T_R).tolist())
+
+    def test_a_stop_in_the_weight_pass_or_in_the_greedy_then_a_restart_gives_today_s_plan(self):
+        want, ball0, pass0 = self.today(), PL.Finder.ball, PL.weight_pass
+        balls = want["record"]["stats"]["balls"]
+        self.assertGreater(balls, 6)
+        for where, after in (("weights", 40), ("greedy", 2), ("greedy", balls - 3)):
+            st = {"phase": None, "calls": 0, "stop": True}
+
+            def ball(f, i, r_R):
+                st["calls"] += 1
+                if st["stop"] and st["phase"] == where and st["calls"] > after:
+                    raise Stop(where)
+                return ball0(f, i, r_R)
+
+            def weight_pass(*a, **k):
+                st.update(phase="weights", calls=0)
+                out = pass0(*a, **k)
+                st.update(phase="greedy", calls=0)
+                return out
+            d = os.path.join(self.tmp.name, "%s-%d" % (where, after))
+            with self.subTest(where=where, after=after), mock.patch.object(PL, "WEIGHT_JOB", 5), \
+                    mock.patch.object(PL, "EVERY_S", 0.0), mock.patch.object(PL.Finder, "ball", ball), \
+                    mock.patch.object(PL, "weight_pass", weight_pass):
+                with self.assertRaises(Stop):
+                    PL.plan(self.ms, self.sh, self.w, T_R, resume_dir=d)
+                self.assertTrue(os.path.isfile(os.path.join(d, "greedy.npz" if where == "greedy" else "weights-0-5.npy")))
+                st["stop"] = False
+                self.assertEqual(plain(PL.plan(self.ms, self.sh, self.w, T_R, resume_dir=d)), want)
+
+    def test_a_resume_directory_of_other_inputs_is_refused_by_name(self):
+        d = os.path.join(self.tmp.name, "r")
+        PL.plan(self.ms, self.sh, self.w, T_R, resume_dir=d)
+        with self.assertRaises(ValueError) as x:
+            PL.plan(self.ms, self.sh, self.w + 1, T_R, resume_dir=d)
+        self.assertTrue(str(x.exception).startswith("PLAN-RESUME"), str(x.exception))
+
+
+
+def slowed_plan(ms, sh, w, d, nproc):
+    """plan.plan in a process group of its own, each plan distance of this process slowed, the greedy's state saved at
+    every choice."""
+    os.setsid()
+    real = PL.within
+    with mock.patch.object(PL, "within", lambda *a, **k: (time.sleep(0.002), real(*a, **k))[1]), \
+            mock.patch.object(PL, "EVERY_S", 0.0), mock.patch.object(PL, "WEIGHT_JOB", 5), \
+            mock.patch("sys.stderr", new_callable=io.StringIO):
+        PL.plan(ms, sh, w, T_R, nproc=nproc, resume_dir=d)
+    os._exit(0)
+
+
+class Killed(unittest.TestCase):
+    def test_three_kills_at_marks_of_the_resume_record_then_the_end_give_today_s_plan(self):
+        ms, sh, w = population(n=90, seed=11)
+        want = plain(PL.plan(ms, sh, w, T_R))
+        with tempfile.TemporaryDirectory() as tmp:
+            d = os.path.join(tmp, "PLAN.json" + PF.RESUME_SUFFIX)
+            greedy, seen = os.path.join(d, "greedy.npz"), {}
+            marks = [lambda: any(f.startswith("weights-") for f in os.listdir(d)), lambda: os.path.isfile(greedy),
+                     lambda: os.stat(greedy).st_mtime_ns != seen["greedy"]]   # the restarted greedy has gone on
+            for k, (mark, nproc) in enumerate(zip(marks, (1, 1, 2))):
+                seen["greedy"] = os.stat(greedy).st_mtime_ns if os.path.isfile(greedy) else None
+                p = get_context("fork").Process(target=slowed_plan, args=(ms, sh, w, d, nproc))
+                p.start()
+                t0 = time.time()
+                while time.time() - t0 < 30 and p.is_alive() and not (os.path.isdir(d) and mark()):
+                    time.sleep(0.002)
+                time.sleep(random.random() * 0.02)
+                self.assertTrue(p.is_alive(), "the plan ended before kill %d" % k)
+                os.killpg(p.pid, signal.SIGKILL)
+                p.join()
+            self.assertEqual(plain(PL.plan(ms, sh, w, T_R, nproc=3, resume_dir=d)), want)
+
+
+class Command(unittest.TestCase):
+    def test_the_file_its_end_line_and_no_resume_directory_left(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            st_dir, rec_dir = station_files(tmp)
+            args, out = ["--stations", st_dir, "--record", rec_dir, "--out"], os.path.join(tmp, "PLAN.json")
+            os.makedirs(out + PF.RESUME_SUFFIX)    # a stopped call's directory, nothing in it yet
+            said = io.StringIO()
+            with mock.patch("sys.stdout", said), mock.patch("sys.stderr", new_callable=io.StringIO):
+                self.assertEqual(PF.main(args + [out, "--nproc", "2"]), 0)
+            self.assertFalse(os.path.exists(out + PF.RESUME_SUFFIX))
+            lines, n = said.getvalue().splitlines(), json.load(open(out))["record"]["members"]
+            self.assertTrue(lines[-2].startswith("PLANFILE OK "), lines)
+            self.assertRegex(lines[-1], r"^STEP planfile END rc=0 done=%d total=%d wall=\d+$" % (n, n))
+            with mock.patch("sys.stdout", said), mock.patch("sys.stderr", new_callable=io.StringIO):
+                self.assertEqual(PF.main(args + [out]), 2)
+            self.assertRegex(said.getvalue().splitlines()[-1], r"^STEP planfile END rc=2 done=0 total=0 wall=\d+$")

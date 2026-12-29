@@ -25,7 +25,9 @@ one member (its weight the sum of the sets' integer quanta), the ranks are those
 inputs give equal bytes); each representative names 'serves' {label: quanta} and the file 'sets'. One set alone, in
 either form, writes the plan file of before byte for byte (no label is written).
 prints PLANFILE OK <out> reps=N problems=M sha256=<the file's sha256> wall=<s> peak_gb=<GB>
-(rc 0), or PLANFILE REFUSED-INPUT (why) (rc 2).
+(rc 0), or PLANFILE REFUSED-INPUT (why) (rc 2); then, the last line, STEP planfile END rc=<n>
+done=<members served> total=<members> wall=<s>. A stopped call leaves <out>.resume; the next call
+with the same inputs takes up its work (plan.ResumeRecord); a progress line every minute on stderr.
 """
 
 import argparse
@@ -33,6 +35,7 @@ import hashlib
 import json
 import os
 import resource
+import shutil
 import time
 
 import numpy as np
@@ -45,17 +48,18 @@ from . import stations as STN
 
 RADIUS_R = MATCHING_TOLERANCE_R - MATCHING_TOLERANCE_R / PLANNING_MARGIN  # t - t / 8
 RUN_FIELDS = ("wall_s", "peak_gb_self_child", "pid", "nproc")  # the run's own: printed, not written
+RESUME_SUFFIX = ".resume"  # <out>.resume: the plan's resume record (sections2d.plan.ResumeRecord) until the file is whole
 
 
-def plan_file(stations_dir, record_dir, nproc=1):
+def plan_file(stations_dir, record_dir, nproc=1, resume_dir=None, progress=None):
     """(PLAN.json's content, the plan's run fields) of one chip's station file and record: plan_sets of that one set
     (its bytes those of the plan file before pooling, P10BC-R142 (2)). The cover's weights are the SECTION stations'
     alone (claim kind T1, a section home's stretch: the plan of record, P10BC-R80 (4), R82 (1)): a 3D claim's stations
     are its model's to serve (the order of serving, P10BC-R15); a problem only 3D stations hold is not covered."""
-    return plan_sets([(None, stations_dir, record_dir)], nproc)
+    return plan_sets([(None, stations_dir, record_dir)], nproc, resume_dir, progress)
 
 
-def plan_sets(sets, nproc=1):
+def plan_sets(sets, nproc=1, resume_dir=None, progress=None):
     """(PLAN.json's content, the run fields) of SETS [(label, stations dir, record dir)] folded as one (buildlist.fold_sets:
     the sets in label order, a common problem one member weighing the sum of the sets' quanta, exact integers) and ONE
     plan.plan call on the members of positive weight. Two or more sets: each representative's 'serves' {label: the
@@ -63,7 +67,8 @@ def plan_sets(sets, nproc=1):
     F = BL.fold_sets(sets)
     w = sum(F["weight"].values())
     sel = np.flatnonzero(w > 0).tolist()
-    res = PL.plan([F["smps"][i] for i in sel], [F["shas"][i] for i in sel], w[sel], RADIUS_R, nproc=nproc)
+    res = PL.plan([F["smps"][i] for i in sel], [F["shas"][i] for i in sel], w[sel], RADIUS_R, nproc=nproc,
+                  resume_dir=resume_dir, progress=progress)   # RESUME_DIR: plan.ResumeRecord's (a restart's work kept)
     record = {k: v for k, v in res["record"].items() if k not in RUN_FIELDS}
     doc = dict(reps=res["reps"], record=record, radius_R=RADIUS_R, t_R=MATCHING_TOLERANCE_R)
     doc.update(problems=len(F["shas"]), problems_section=len(sel))
@@ -102,6 +107,17 @@ def main(argv=None):
     ap.add_argument("--out", required=True, help="PLAN.json (a new file)")
     ap.add_argument("--nproc", type=int, default=1, help="the plan's weight-pass workers")
     a = ap.parse_args(argv)
+    t0, state, rc = time.time(), {"done": 0, "total": 0}, 1
+    try:
+        rc = run_step(a, state)
+    finally:  # the step's last line, for a harness: rc 0 only with the plan file written whole
+        print("STEP planfile END rc=%d done=%d total=%d wall=%.0f" % (rc, state["done"], state["total"], time.time() - t0),
+              flush=True)
+    return rc
+
+
+def run_step(a, state):
+    """the command's work: PLAN.json from the sets of A, or a refusal by name (rc 2); STATE: members served of total."""
     try:
         sets = BL.sets_of(a)
     except ValueError as err:  # SET: or LABEL: (P10BC-R142 (2))
@@ -112,11 +128,13 @@ def main(argv=None):
         return 2
     t0 = time.time()
     try:
-        doc, run = plan_sets(sets, a.nproc)
+        doc, run = plan_sets(sets, a.nproc, a.out + RESUME_SUFFIX, PL.Progress())
     except (OSError, ValueError, STN.StationRefused) as err:
         print("PLANFILE REFUSED-INPUT (%s: %s)" % (type(err).__name__, err))
         return 2
     sha = write(a.out, doc)
+    shutil.rmtree(a.out + RESUME_SUFFIX, ignore_errors=True)  # the file is whole: the plan's resume record has served
+    state.update(done=doc["record"]["members"] - doc["record"]["unserved"], total=doc["record"]["members"])
     peak = max(resource.getrusage(w).ru_maxrss for w in (resource.RUSAGE_SELF, resource.RUSAGE_CHILDREN)) / 2**20
     print("PLANFILE OK %s reps=%d problems=%d sha256=%s wall=%.0fs peak_gb=%.2f"
           % (a.out, len(doc["reps"]), doc["record"]["members"], sha, time.time() - t0, peak))
