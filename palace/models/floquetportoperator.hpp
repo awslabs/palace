@@ -145,8 +145,9 @@ public:
                                        mfem::Vector &b1, mfem::Vector &b2);
   // The outgoing propagation constant γ = √(γ²) for e^{iωt − iγ n·r} at the port at a real
   // frequency: the principal root (Re{γ} ≥ 0, outgoing), which is the positive root for a
-  // lossless propagating order, decays for a passive lossy medium, and grows for a gain
-  // medium; −i|γ| (decaying) for a lossless evanescent order, on the branch cut.
+  // lossless propagating order and decays for a passive lossy medium. In a medium with a
+  // small gain, a propagating order grows and an evanescent one (Re{γ²} < 0) decays, as the
+  // root −i|γ| of a lossless evanescent order.
   static std::complex<double> OutgoingPropagationConstant(std::complex<double> gamma_sq);
 
   // DtN eigenvalue λ of a mode, TE: γ, TM: ω²με/γ, so that the mode's tangential
@@ -262,7 +263,8 @@ private:
 
   // The real power per unit amplitude of a mode at the current frequency, Re{λ} (up to the
   // factor |Γ| / (2ωμ)): positive for a mode which carries power, also in a lossy medium
-  // where Re{γ²} ≤ 0, and zero for a lossless evanescent mode and at cutoff.
+  // where Re{γ²} ≤ 0, zero for a lossless evanescent mode and at cutoff, and negative for
+  // an evanescent mode in a medium with gain.
   double ModalPower(const FloquetOrder &order, bool is_te) const;
 
   // Compute the full DtN coefficient g_full (NOT the correction g_full - g_uniform).

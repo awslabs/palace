@@ -256,6 +256,10 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     below cutoff, for example in total internal reflection. Such a port only terminates the
     model and needs no incident wave: it reports the orders which carry power, if any.
     [PR 1289](https://github.com/awslabs/palace/pull/1289).
+  - Fixed the evanescent orders of Floquet ports next to a material with gain, for example a
+    `"PoleResidue"` fit which is not exactly passive: they grew away from the port instead of
+    decaying, so that the smallest gain changed the S-parameters.
+    [PR 1424](https://github.com/awslabs/palace/pull/1424).
   - With a Floquet wave vector and `Solver.Linear.PCMatShifted`, the preconditioner matrix
     is now unsymmetric for the sparse direct solvers, which were told that it is symmetric
     positive definite: with MUMPS, the linear solver did not converge and gave wrong
