@@ -529,6 +529,22 @@ set_tests_properties(failfast-SpreadMpiErrorAbortsAllRanks PROPERTIES
   PROCESSORS ${PALACE_TESTS_PROCESSORS}
 )
 
+# The route hand-over (identification v2): a read of its whole on a rank that holds its index
+# must end the job with its line, the reader named, at 2 and at 4 ranks.
+foreach(np 2 4)
+  add_test(NAME failfast-HandOverWholeOffRootAbortsAllRanks-np${np}
+    COMMAND ${MPIEXEC_EXECUTABLE} ${MPIEXEC_NUMPROC_FLAG} ${np} ${MPIEXEC_PREFLAGS}
+            $<TARGET_FILE:unit-tests> ${MPIEXEC_POSTFLAGS}
+            "IdentificationV2 route hand-over: a read of the whole off the root ends the job"
+  )
+  set_tests_properties(failfast-HandOverWholeOffRootAbortsAllRanks-np${np} PROPERTIES
+    ENVIRONMENT "${PALACE_TESTS_OMP_ENV};PALACE_TEST_HANDOVER_WHOLE_OFF_ROOT=1"
+    PASS_REGULAR_EXPRESSION "IDENTIFICATION v2 STOP: the hand-over's whole .* read by .* on rank [1-9][0-9]*, which holds its index only: aborting all ranks"
+    TIMEOUT 120
+    PROCESSORS ${np}
+  )
+endforeach()
+
 # Options before the configuration file (review of the ninth sync, F5): the binary itself on
 # one process, with an option and then a small configuration; each form must end with code 0
 # and name the resolved configuration after the file (main.cpp reads argv[argc - 1], where

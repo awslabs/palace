@@ -1,17 +1,23 @@
 // Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
 // SPDX-License-Identifier: Apache-2.0
 
+#include <algorithm>
 #include <array>
 #include <cstdint>
+#include <cstdlib>
 #include <filesystem>
 #include <fstream>
+#include <functional>
 #include <iterator>
 #include <map>
 #include <memory>
+#include <stdexcept>
 #include <string>
+#include <string_view>
 #include <mfem.hpp>
 #include <catch2/catch_test_macros.hpp>
 #include <nlohmann/json.hpp>
+#include <catch2/matchers/catch_matchers_string.hpp>
 #include "fixtures.hpp"
 #include "models/identificationv2.hpp"
 #include "models/identificationv2handover.hpp"
@@ -91,6 +97,37 @@ std::filesystem::path PassOf(const std::filesystem::path &out)
   return passes.front();
 }
 
+// A hand-made hand-over: three owners, four runs of claim kinds 0, 1, 1, 0, owner 1 without
+// runs, owner 2 with runs 0 and 3; one owner's answer refused.
+HandOver HandMadeHandOver()
+{
+  HandOver h;
+  h.owners.resize(3);
+  h.owners[1].reason = LookupReason::kInputRefused;
+  for (const int kind : {0, 1, 1, 0})
+  {
+    StationRun &run = h.runs.emplace_back();
+    run.claim_kind = static_cast<std::uint8_t>(kind), run.stretch = kind + 2;
+    run.s_lo = 0.25 * kind, run.s_hi = 0.25 * kind + 1.0;
+  }
+  h.owner_runs_off = {0, 1, 1, 3}, h.owner_runs = {2, 0, 3};
+  h.summary = "a hand-made hand-over";
+  return h;
+}
+
+// Whether every rank's text is the root's.
+bool RootTextEverywhere(MPI_Comm comm, const std::string &mine)
+{
+  std::string root = mine;
+  auto n = static_cast<std::int64_t>(root.size());
+  MPI_Bcast(&n, 1, MPI_INT64_T, 0, comm);
+  root.resize(static_cast<std::size_t>(n));
+  MPI_Bcast(root.data(), static_cast<int>(n), MPI_CHAR, 0, comm);
+  int same = (root == mine) ? 1 : 0;
+  MPI_Allreduce(MPI_IN_PLACE, &same, 1, MPI_INT, MPI_MIN, comm);
+  return same == 1;
+}
+
 }  // namespace
 
 TEST_CASE("IdentificationV2 route hand-over: the index's packed form is the owners' count, "
@@ -155,6 +192,103 @@ TEST_CASE_METHOD(
     INFO(name);
     CHECK(BytesOf(dir / name) == bytes);
   }
+}
+
+TEST_CASE(
+    "IdentificationV2 route hand-over: the index form answers the whole form's counts, "
+    "claim kinds and owner-to-run index; a short or a long pack is refused",
+    "[identificationv2][Serial]")
+{
+  const RouteHandOver whole(HandMadeHandOver());
+  const std::string bytes = PackHandOverIndex(whole);
+  const RouteHandOver index = UnpackHandOverIndex(bytes);
+  CHECK(whole.HoldsWhole());
+  CHECK_FALSE(index.HoldsWhole());
+  CHECK(index.OwnerCount() == 3);
+  REQUIRE(index.RunCount() == whole.RunCount());
+  for (std::size_t r = 0; r < whole.RunCount(); r++)
+  {
+    CHECK(index.RunClaimKind(r) == whole.RunClaimKind(r));
+  }
+  CHECK(std::ranges::equal(index.OwnerRunsOff(), whole.OwnerRunsOff()));
+  CHECK(std::ranges::equal(index.OwnerRuns(), whole.OwnerRuns()));
+  CHECK(PackHandOverIndex(index) == bytes);
+  using Catch::Matchers::ContainsSubstring;
+  CHECK_THROWS_WITH(
+      UnpackHandOverIndex(std::string_view(bytes).substr(0, bytes.size() - 1)),
+      ContainsSubstring("truncated"));
+  CHECK_THROWS_WITH(UnpackHandOverIndex(bytes + "x"),
+                    ContainsSubstring("bytes after the hand-over's index"));
+  const RouteHandOver empty;  // the whole form of an empty hand-over
+  CHECK(empty.HoldsWhole());
+  CHECK((empty.OwnerCount() == 0 && empty.RunCount() == 0 && empty.Whole().runs.empty()));
+}
+
+TEST_CASE(
+    "IdentificationV2 route hand-over: the broadcast leaves the whole on the root and "
+    "the root's index on every other rank; its stops are told on every rank",
+    "[identificationv2][Serial][Parallel]")
+{
+  MPI_Comm comm = Mpi::World();
+  const bool root = Mpi::Root(comm);
+  const RouteHandOver held = BroadcastHandOver(comm, HandMadeHandOver, HandOverPolicy{});
+  CHECK(held.HoldsWhole() == root);
+  CHECK(PackHandOverIndex(held) == PackHandOverIndex(RouteHandOver(HandMadeHandOver())));
+  CHECK(RootTextEverywhere(comm, PackHandOverIndex(held)));
+  if (root)
+  {
+    CHECK(PackHandOver(held.Whole()) == PackHandOver(HandMadeHandOver()));
+  }
+  const auto text = [comm](const std::function<HandOver()> &work, const HandOverPolicy &p)
+  {
+    try
+    {
+      BroadcastHandOver(comm, work, p);
+    }
+    catch (const std::runtime_error &e)
+    {
+      return std::string(e.what());
+    }
+    return std::string();
+  };
+  HandOverPolicy closed;
+  closed.geometry = ResponseCorrection::GeometryFailurePolicy::FAIL_CLOSED;
+  const std::string geometry = text(
+      []()
+      {
+        HandOver h = HandMadeHandOver();
+        h.records.emplace_back();
+        return h;
+      },
+      closed);
+  const std::string thrown =
+      text([]() -> HandOver { throw std::logic_error("a planted failure"); }, {});
+  CHECK(!geometry.empty());
+  CHECK_THAT(thrown, Catch::Matchers::ContainsSubstring("a planted failure"));
+  CHECK(RootTextEverywhere(comm, geometry + "\n" + thrown));
+}
+
+// A read of the whole on a rank that holds the index ends the job with its line, the reader
+// named, never an empty answer. Run only by its ctest entries
+// failfast-HandOverWholeOffRootAbortsAllRanks-np2 and -np4
+// (PALACE_TEST_HANDOVER_WHOLE_OFF_ROOT=1, passing on the line within their timeouts); in a
+// sweep it is skipped.
+TEST_CASE("IdentificationV2 route hand-over: a read of the whole off the root ends the job",
+          "[identificationv2][Parallel]")
+{
+  const char *enabled = std::getenv("PALACE_TEST_HANDOVER_WHOLE_OFF_ROOT");
+  if (!enabled || std::string_view(enabled) != "1" || Mpi::Size(Mpi::World()) < 2)
+  {
+    SKIP("Set PALACE_TEST_HANDOVER_WHOLE_OFF_ROOT=1 on 2 or more ranks (the job must "
+         "abort)");
+  }
+  const RouteHandOver held = BroadcastHandOver(Mpi::World(), HandMadeHandOver, {});
+  if (!Mpi::Root(Mpi::World()))
+  {
+    CHECK(held.Whole().runs.size() == 4);  // the defect: it ends every rank
+  }
+  Mpi::Barrier(Mpi::World());
+  FAIL("A read of the whole off the root did not end the job!");
 }
 
 }  // namespace palace
