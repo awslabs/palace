@@ -3591,6 +3591,21 @@ TEST_CASE("rectangular_guide_driven_floquet_lumped", "[Serial][Parallel][GPU][Re
                                   "floquet_lumped", opts);
 }
 
+// The same in an adaptive sweep, where the source of the lumped port is assembled at each
+// frequency. The reference is the result of a uniform sweep without the wave vector.
+TEST_CASE("rectangular_guide_driven_floquet_lumped_adaptive",
+          "[Serial][Parallel][GPU][Regression]")
+{
+  palace::test::RegressionOptions opts;
+  opts.rtol = 1.0e-3;
+  opts.paraview_fields = false;
+  opts.unstored_files = {"domain-E.csv", "error-indicators.csv", "port-I.csv",
+                         "port-Z.csv"};
+  palace::test::RunRegressionCase("rectangular_guide",
+                                  "driven_floquet_lumped_adaptive.json",
+                                  "floquet_lumped_adaptive", opts);
+}
+
 // A uniform guide, W x H x L = 1 x 0.5 x 2 m, between PEC plates y = 0 and y = H, with
 // absorbing sides x = 0 and x = W of second order, between two wave ports, at 0.4 to 0.6
 // GHz: the port mode is that of test::ExactAbsorbingParallelPlateKn, and with the term of

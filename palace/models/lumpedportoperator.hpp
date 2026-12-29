@@ -12,6 +12,7 @@
 #include "fem/lumpedelement.hpp"
 #include "fem/output_functionals.hpp"
 #include "linalg/operator.hpp"
+#include "models/floquetphase.hpp"
 
 namespace palace
 {
@@ -28,7 +29,6 @@ namespace config
 {
 
 struct LumpedPortData;
-struct PeriodicBoundaryData;
 
 }  // namespace config
 
@@ -57,10 +57,9 @@ public:
   // per-port "SynthesisAnchor" config flag (default false).
   bool synthesis_anchor;
 
-  // The Floquet wave vector k at the current frequency (LumpedPortOperator::
-  // PrepareFrequency) of a port whose source and voltage are those of the electric field
-  // E = F exp(-i k·x), where F is the solution. Empty for all other ports.
-  mfem::Vector floquet_k;
+  // The Floquet phase of the source and the voltage of the port, if it has one (set by
+  // LumpedPortOperator::SetUpFloquetPhase).
+  FloquetPhase floquet_phase;
 
 private:
   // Complex weight a = A exp(i φ) on the unit-power incident wave of this port, from the
@@ -71,7 +70,7 @@ private:
 
 protected:
   // Linear forms for postprocessing integrated quantities on the port.
-  mutable std::unique_ptr<mfem::LinearForm> v, v_imag;
+  mutable std::unique_ptr<mfem::LinearForm> v;
 
   // libCEED surface functionals for port power, voltage, and S-parameter computation,
   // replacing host boundary LinearForm paths when supported.
@@ -81,6 +80,12 @@ protected:
   mutable std::unique_ptr<Operator> resistor_op;
 
   void InitializeLinearForms(mfem::ParFiniteElementSpace &nd_fespace) const;
+
+  // Assemble the linear form of the port voltage, with the real or imaginary part of the
+  // phase exp(i k·x) for a wave vector which is not empty.
+  std::unique_ptr<mfem::LinearForm>
+  AssembleVoltageForm(mfem::ParFiniteElementSpace &nd_fespace, const mfem::Vector &k = {},
+                      bool imag = false) const;
   SurfaceModeCoefficient GetModeCoefficient(const LumpedElementData &elem,
                                             double coeff) const;
 
@@ -189,8 +194,9 @@ public:
   // fields, complex time-averaged power 1/2 ∫ (E x H⋆) ⋅ n dS for complex peak phasors.
   std::complex<double> GetPower(GridFunction &E, GridFunction &B) const;
   std::complex<double> GetPowerLegacy(GridFunction &E, GridFunction &B) const;
-  std::complex<double> GetSParameter(GridFunction &E) const;
-  std::complex<double> GetVoltage(GridFunction &E) const;
+  // The angular frequency is only used for a Floquet phase which depends on it.
+  std::complex<double> GetSParameter(GridFunction &E, double omega = 0.0) const;
+  std::complex<double> GetVoltage(GridFunction &E, double omega = 0.0) const;
 
   // Add the sheet admittance 1 / R_s of each port element, scaled by coeff, to the boundary
   // coefficient. This term is zero for a port without resistance. It does not depend on
@@ -246,11 +252,9 @@ public:
   LumpedPortOperator(const IoData &iodata, const MaterialOperator &mat_op,
                      const mfem::ParMesh &mesh);
 
-  // Set the ports with the phase of the Floquet wave vector, and update it if it scales
-  // with frequency. The latter returns whether the excitation has changed.
-  void SetUpFloquetPhase(const config::PeriodicBoundaryData &periodic, bool uniform_sweep,
-                         mfem::ParFiniteElementSpace &h1_fespace);
-  bool PrepareFrequency(double omega);
+  // Give the ports the phase of the Floquet wave vector of the materials, except in the
+  // directions in which they continue in the neighboring cells.
+  void SetUpFloquetPhase(const PeriodicContinuation &continuation);
 
   // Access data structures for the lumped port with the given index.
   const LumpedPortData &GetPort(int idx) const;
@@ -265,8 +269,10 @@ public:
   std::map<int, std::complex<double>> GetPowers(GridFunction &E, GridFunction &B) const;
 
   // Compute port voltages, batching disjoint libCEED mode-overlap evaluations when
-  // possible while preserving per-port scalar outputs.
-  std::map<int, std::complex<double>> GetVoltages(GridFunction &E) const;
+  // possible while preserving per-port scalar outputs. The angular frequency is only used
+  // for a Floquet phase which depends on it.
+  std::map<int, std::complex<double>> GetVoltages(GridFunction &E,
+                                                  double omega = 0.0) const;
 
   // Returns array of lumped port attributes.
   mfem::Array<int> GetAttrList() const;
@@ -287,12 +293,13 @@ public:
   // excited port boundaries, -U_inc/(iω) for the real version (versus the full -U_inc for
   // the complex one). The incident field of each port includes its excitation weight, whose
   // real part is added to fbr, usable in the time domain, and whose imaginary part is added
-  // to fbi, for the frequency domain only. Both are frequency independent, except for the
-  // phases of a Floquet wave vector which scales with frequency (PrepareFrequency). Before
-  // the weight, time-harmonic excitations carry unit time-averaged incident power and time
-  // domain ones unit instantaneous power (see LumpedPortData::GetExcitationPower).
+  // to fbi, for the frequency domain only. Both are frequency independent, except for a
+  // Floquet phase which depends on the angular frequency. Before the weight, time-harmonic
+  // excitations carry unit time-averaged incident power and time domain ones unit
+  // instantaneous power (see LumpedPortData::GetExcitationPower).
   void AddExcitationBdrCoefficients(int excitation_idx, SumVectorCoefficient &fbr,
-                                    SumVectorCoefficient &fbi, bool time_harmonic);
+                                    SumVectorCoefficient &fbi, bool time_harmonic,
+                                    double omega = 0.0);
 };
 
 }  // namespace palace

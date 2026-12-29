@@ -3,6 +3,7 @@
 
 #include "surfacecurrentoperator.hpp"
 
+#include <fmt/ranges.h>
 #include "fem/coefficient.hpp"
 #include "utils/communication.hpp"
 #include "utils/geodata.hpp"
@@ -163,7 +164,36 @@ mfem::Array<int> SurfaceCurrentOperator::GetAttrList() const
   return attr_list;
 }
 
-void SurfaceCurrentOperator::AddExcitationBdrCoefficients(SumVectorCoefficient &fb)
+void SurfaceCurrentOperator::SetUpFloquetPhase(const MaterialOperator &mat_op,
+                                               const PeriodicContinuation &continuation)
+{
+  std::vector<int> cut;
+  for (auto &[idx, data] : sources)
+  {
+    mfem::Array<int> attr_list;
+    for (const auto &elem : data.elements)
+    {
+      attr_list.Append(elem.source->GetAttrList());
+    }
+    auto directions = continuation.GetDirections(attr_list);
+    if (HasComponent(mat_op.GetWaveVector(), directions.cut))
+    {
+      cut.push_back(idx);
+    }
+    data.floquet_phase = FloquetPhase(mat_op, std::move(directions.all));
+  }
+  if (!cut.empty())
+  {
+    Mpi::Warning("Periodic boundaries cut the surface currents {} into separate parts: the "
+                 "phase of the component of the Floquet wave vector across the cut is not "
+                 "included!\n",
+                 fmt::join(cut, ", "));
+  }
+}
+
+void SurfaceCurrentOperator::AddExcitationBdrCoefficients(SumVectorCoefficient &fb,
+                                                          SumVectorCoefficient &fbi,
+                                                          double omega)
 {
   // Construct the RHS source term for surface current boundaries, which looks like
   // -iω J_inc for a surface current boundary. The chosen surface current J_inc corresponds
@@ -172,7 +202,20 @@ void SurfaceCurrentOperator::AddExcitationBdrCoefficients(SumVectorCoefficient &
   // (t).
   for (const auto &[idx, data] : sources)
   {
-    AddExcitationBdrCoefficients(data, fb);
+    if (!data.floquet_phase)
+    {
+      AddExcitationBdrCoefficients(data, fb);
+      continue;
+    }
+    const auto k = data.floquet_phase.GetWaveVector(omega);
+    for (const auto &elem : data.elements)
+    {
+      const double Jinc = elem.current_fraction / elem.source->GetGeometryWidth();
+      fb.AddCoefficient(std::make_unique<FloquetPhaseCoefficient>(
+          elem.source->GetModeCoefficient(-Jinc), k, 1.0, false));
+      fbi.AddCoefficient(std::make_unique<FloquetPhaseCoefficient>(
+          elem.source->GetModeCoefficient(-Jinc), k, 1.0, true));
+    }
   }
 }
 

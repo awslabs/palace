@@ -24,39 +24,6 @@ namespace palace
 
 using namespace std::complex_literals;
 
-namespace
-{
-
-// The real or imaginary part of c exp(i k·x) times a mode coefficient.
-class FloquetModeCoefficient : public mfem::VectorCoefficient
-{
-private:
-  const std::unique_ptr<mfem::VectorCoefficient> mode;
-  const mfem::Vector k;
-  const std::complex<double> c;
-  const bool imag;
-
-public:
-  FloquetModeCoefficient(std::unique_ptr<mfem::VectorCoefficient> &&mode,
-                         const mfem::Vector &k, std::complex<double> c, bool imag)
-    : mfem::VectorCoefficient(k.Size()), mode(std::move(mode)), k(k), c(c), imag(imag)
-  {
-  }
-
-  void Eval(mfem::Vector &V, mfem::ElementTransformation &T,
-            const mfem::IntegrationPoint &ip) override
-  {
-    double x_data[3];
-    mfem::Vector x(x_data, vdim);
-    T.Transform(ip, x);
-    mode->Eval(V, T, ip);
-    const auto phase = c * std::polar(1.0, k * x);
-    V *= imag ? phase.imag() : phase.real();
-  }
-};
-
-}  // namespace
-
 LumpedPortData::LumpedPortData(const config::LumpedPortData &data,
                                const MaterialOperator &mat_op, const mfem::ParMesh &mesh)
   : mat_op(mat_op), excitation(data.excitation), active(data.active),
@@ -272,19 +239,24 @@ SurfaceModeCoefficient LumpedPortData::GetModeCoefficient(const LumpedElementDat
 
 void LumpedPortData::InitializeLinearForms(mfem::ParFiniteElementSpace &nd_fespace) const
 {
-  const auto &mesh = *nd_fespace.GetParMesh();
-  const bool floquet = floquet_k.Size() > 0;
-  mfem::Array<int> attr_marker;
-  if (!v || floquet)
+  if (!v)
   {
-    mfem::Array<int> attr_list;
-    for (const auto &elem : elems)
-    {
-      attr_list.Append(elem->GetAttrList());
-    }
-    int bdr_attr_max = mesh.bdr_attributes.Size() ? mesh.bdr_attributes.Max() : 0;
-    mesh::AttrToMarker(bdr_attr_max, attr_list, attr_marker);
+    v = AssembleVoltageForm(nd_fespace);
   }
+}
+
+std::unique_ptr<mfem::LinearForm>
+LumpedPortData::AssembleVoltageForm(mfem::ParFiniteElementSpace &nd_fespace,
+                                    const mfem::Vector &k, bool imag) const
+{
+  const auto &mesh = *nd_fespace.GetParMesh();
+  mfem::Array<int> attr_list;
+  for (const auto &elem : elems)
+  {
+    attr_list.Append(elem->GetAttrList());
+  }
+  int bdr_attr_max = mesh.bdr_attributes.Size() ? mesh.bdr_attributes.Max() : 0;
+  mfem::Array<int> attr_marker = mesh::AttrToMarker(bdr_attr_max, attr_list);
 
   // The voltage across a port is computed using the electric field solution.
   // We have:
@@ -293,33 +265,23 @@ void LumpedPortData::InitializeLinearForms(mfem::ParFiniteElementSpace &nd_fespa
   //             V = 1/(2π) ∫ E ⋅ r̂ / r dS        (for coaxial ports).
   // We compute the surface integral via an inner product between the linear form with the
   // averaging function as a vector coefficient and the solution expansion coefficients.
-  // With a Floquet wave vector, V = (v - i v_imag) ⋅ F with the averaging function times
-  // exp(i k·x).
-  for (const bool imag : {false, true})
+  SumVectorCoefficient fb(mesh.SpaceDimension());
+  for (const auto &elem : elems)
   {
-    auto &form = imag ? v_imag : v;
-    if (imag ? !floquet : (v && !floquet))
+    auto mode = elem->GetModeCoefficient(1.0 / (elem->GetGeometryWidth() * elems.size()));
+    if (k.Size() > 0)
     {
-      continue;
+      mode = std::make_unique<FloquetPhaseCoefficient>(std::move(mode), k, 1.0, imag);
     }
-    SumVectorCoefficient fb(mesh.SpaceDimension());
-    for (const auto &elem : elems)
-    {
-      auto mode = elem->GetModeCoefficient(1.0 / (elem->GetGeometryWidth() * elems.size()));
-      if (floquet)
-      {
-        mode =
-            std::make_unique<FloquetModeCoefficient>(std::move(mode), floquet_k, 1.0, imag);
-      }
-      fb.AddCoefficient(std::move(mode));
-    }
-    form = std::make_unique<mfem::LinearForm>(&nd_fespace);
-    form->AddBoundaryIntegrator(new VectorFEBoundaryLFIntegrator(fb), attr_marker);
-    form->UseFastAssembly(false);
-    form->UseDevice(false);
-    form->Assemble();
-    form->UseDevice(true);
+    fb.AddCoefficient(std::move(mode));
   }
+  auto form = std::make_unique<mfem::LinearForm>(&nd_fespace);
+  form->AddBoundaryIntegrator(new VectorFEBoundaryLFIntegrator(fb), attr_marker);
+  form->UseFastAssembly(false);
+  form->UseDevice(false);
+  form->Assemble();
+  form->UseDevice(true);
+  return form;
 }
 
 std::complex<double> LumpedPortData::GetPower(GridFunction &E, GridFunction &B) const
@@ -425,22 +387,37 @@ std::complex<double> LumpedPortData::GetPowerLegacy(GridFunction &E, GridFunctio
   }
 }
 
-std::complex<double> LumpedPortData::GetSParameter(GridFunction &E) const
+std::complex<double> LumpedPortData::GetSParameter(GridFunction &E, double omega) const
 {
   // The S-parameter is the port voltage normalized by the peak incident voltage of a unit
   // time-averaged power wave referenced to R_ref, V_ref = sqrt(2 R_ref). Equivalently, it
   // is the projection onto the incident mode, ∫ E ⋅ H_inc dS with H_inc = sqrt(2) / (W n
   // sqrt(R_ref)), divided by the full power overlap V_inc I_inc = 2 of that mode. For
   // purely reactive ports, use the same unit reference resistance as the excitation source.
-  return GetVoltage(E) / GetReferenceVoltage();
+  return GetVoltage(E, omega) / GetReferenceVoltage();
 }
 
-std::complex<double> LumpedPortData::GetVoltage(GridFunction &E) const
+std::complex<double> LumpedPortData::GetVoltage(GridFunction &E, double omega) const
 {
+  if (floquet_phase)
+  {
+    // The voltage of the physical field F exp(-i k·x), where F is the solution. The surface
+    // functionals below do not take a phase.
+    const auto k = floquet_phase.GetWaveVector(omega, -1);
+    const auto vr = AssembleVoltageForm(*E.ParFESpace(), k, false);
+    const auto vi = AssembleVoltageForm(*E.ParFESpace(), k, true);
+    std::complex<double> V((*vr) * E.Real(), (*vi) * E.Real());
+    if (E.HasImag())
+    {
+      V += std::complex<double>(-((*vi) * E.Imag()), (*vr) * E.Imag());
+    }
+    Mpi::GlobalSum(1, &V, E.GetComm());
+    return V;
+  }
+
   // Compute the average voltage across the port using the same mode-overlap machinery as
-  // S-parameters, with the voltage normalization coefficient, which has no Floquet phase.
-  const bool floquet = floquet_k.Size() > 0;
-  if (!v_func && !floquet)
+  // S-parameters, with the voltage normalization coefficient.
+  if (!v_func)
   {
     std::vector<SurfaceModeCoefficient> modes;
     modes.reserve(elems.size());
@@ -456,7 +433,7 @@ std::complex<double> LumpedPortData::GetVoltage(GridFunction &E) const
     return v_func->EvalModeOverlap(E);
   }
   const auto &mesh = *E.ParFESpace()->GetParMesh();
-  if (!floquet && mesh.Dimension() == 3 && mesh.SpaceDimension() == 3)
+  if (mesh.Dimension() == 3 && mesh.SpaceDimension() == 3)
   {
     MFEM_VERIFY(v_func && v_func->IsValid(),
                 "libCEED lumped-port voltage postprocessing could not assemble for a "
@@ -468,10 +445,6 @@ std::complex<double> LumpedPortData::GetVoltage(GridFunction &E) const
   if (E.HasImag())
   {
     dot.imag((*v) * E.Imag());
-  }
-  if (floquet)
-  {
-    dot -= 1i * std::complex<double>((*v_imag) * E.Real(), (*v_imag) * E.Imag());
   }
   Mpi::GlobalSum(1, &dot, E.GetComm());
   return dot;
@@ -582,26 +555,9 @@ void LumpedPortOperator::SetUpBoundaryProperties(
   }
 }
 
-void LumpedPortOperator::SetUpFloquetPhase(const config::PeriodicBoundaryData &periodic,
-                                           bool uniform_sweep,
-                                           mfem::ParFiniteElementSpace &h1_fespace)
+void LumpedPortOperator::SetUpFloquetPhase(const PeriodicContinuation &continuation)
 {
-  // A port which touches periodic boundaries continues in the neighboring cells, where its
-  // source has their phase: it is a source of the periodic part F of the field, without a
-  // phase. The nodes of a mesh which is periodic itself are discontinuous.
-  const auto &mesh = *h1_fespace.GetParMesh();
-  const int bdr_attr_max = mesh::GetMaxBdrAttribute(mesh);
-  mfem::Array<int> periodic_attr, periodic_tdofs, port_tdofs;
-  for (const auto &pair : periodic.boundary_pairs)
-  {
-    periodic_attr.Append(pair.donor_attributes.data(), pair.donor_attributes.size());
-    periodic_attr.Append(pair.receiver_attributes.data(), pair.receiver_attributes.size());
-  }
-  h1_fespace.GetEssentialTrueDofs(mesh::AttrToMarker(bdr_attr_max, periodic_attr, true),
-                                  periodic_tdofs);
-  const bool supported = uniform_sweep && !(periodic.boundary_pairs.empty() &&
-                                            mesh.GetNodes()->FESpace()->IsDGSpace());
-  std::vector<int> no_phase;
+  std::vector<int> cut;
   for (auto &[idx, data] : ports)
   {
     mfem::Array<int> attr_list;
@@ -609,41 +565,20 @@ void LumpedPortOperator::SetUpFloquetPhase(const config::PeriodicBoundaryData &p
     {
       attr_list.Append(elem->GetAttrList());
     }
-    h1_fespace.GetEssentialTrueDofs(mesh::AttrToMarker(bdr_attr_max, attr_list),
-                                    port_tdofs);
-    auto is_periodic = [&](int i) { return periodic_tdofs.FindSorted(i) >= 0; };
-    bool touches = std::ranges::any_of(port_tdofs, is_periodic);
-    Mpi::GlobalOr(1, &touches, mesh.GetComm());
-    if (!touches && supported)
+    auto directions = continuation.GetDirections(attr_list);
+    if (HasComponent(data.mat_op.GetWaveVector(), directions.cut))
     {
-      data.floquet_k = data.mat_op.GetWaveVector();
+      cut.push_back(idx);
     }
-    else if (!touches)
-    {
-      no_phase.push_back(idx);
-    }
+    data.floquet_phase = FloquetPhase(data.mat_op, std::move(directions.all));
   }
-  if (!no_phase.empty())
+  if (!cut.empty())
   {
-    Mpi::Warning("The lumped ports {} do not include the phase of the Floquet wave vector: "
-                 "it is only supported in uniform frequency sweeps, and on periodic meshes "
-                 "only with \"BoundaryPairs\"!\n",
-                 fmt::join(no_phase, ", "));
+    Mpi::Warning(
+        "Periodic boundaries cut the lumped ports {} into separate parts: the phase of the "
+        "component of the Floquet wave vector across the cut is not included!\n",
+        fmt::join(cut, ", "));
   }
-}
-
-bool LumpedPortOperator::PrepareFrequency(double omega)
-{
-  bool changed = false;
-  for (auto &[idx, data] : ports)
-  {
-    if (data.floquet_k.Size() > 0 && data.mat_op.HasFloquetFrequencyScaling())
-    {
-      data.floquet_k.Set(omega, data.mat_op.GetWaveVector());
-      changed = true;
-    }
-  }
-  return changed;
 }
 
 void LumpedPortOperator::PrintBoundaryInfo(const Units &units, const mfem::ParMesh &mesh)
@@ -877,7 +812,8 @@ std::map<int, std::complex<double>> LumpedPortOperator::GetPowers(GridFunction &
   return powers;
 }
 
-std::map<int, std::complex<double>> LumpedPortOperator::GetVoltages(GridFunction &E) const
+std::map<int, std::complex<double>> LumpedPortOperator::GetVoltages(GridFunction &E,
+                                                                    double omega) const
 {
   std::map<int, std::complex<double>> voltages;
   if (ports.empty())
@@ -908,7 +844,7 @@ std::map<int, std::complex<double>> LumpedPortOperator::GetVoltages(GridFunction
       for (const auto &[idx, data] : ports)
       {
         batched_voltage_bins.port_indices.push_back(idx);
-        can_batch = can_batch && data.floquet_k.Size() == 0;
+        can_batch = can_batch && !data.floquet_phase;
         for (const auto &elem : data.elems)
         {
           SurfaceModeCoefficient mode = data.GetModeCoefficient(
@@ -975,7 +911,7 @@ std::map<int, std::complex<double>> LumpedPortOperator::GetVoltages(GridFunction
 
   for (const auto &[idx, data] : ports)
   {
-    voltages.emplace(idx, data.GetVoltage(E));
+    voltages.emplace(idx, data.GetVoltage(E, omega));
   }
   return voltages;
 }
@@ -1135,7 +1071,7 @@ void LumpedPortOperator::AddMassBdrCoefficients(double coeff,
 void LumpedPortOperator::AddExcitationBdrCoefficients(int excitation_idx,
                                                       SumVectorCoefficient &fbr,
                                                       SumVectorCoefficient &fbi,
-                                                      bool time_harmonic)
+                                                      bool time_harmonic, double omega)
 {
   // Construct the RHS source term for lumped port boundaries, which looks like -U_inc =
   // +2 iω/R_ref E_inc for a port boundary with an incident field E_inc, where R_ref is the
@@ -1150,7 +1086,8 @@ void LumpedPortOperator::AddExcitationBdrCoefficients(int excitation_idx,
   // The incident field of each port is scaled by its complex excitation weight a = A e^{iφ}
   // (GetExcitationWeight()), with the real part of the weighted coefficient added to fbr
   // and the imaginary part added to fbi, so the incident power is |a|² times the unit
-  // power. The coefficients are frequency independent, except for a floquet_k which is not.
+  // power. The coefficients are frequency independent, except for a Floquet phase which
+  // depends on frequency.
   // Note: The RHS returned here does not yet have the factor of (iω) included. The real
   // part (fbr) works for time domain simulations requiring RHS -U_inc(t), while the
   // imaginary part (fbi) is only nonzero for a phase that is not a multiple of 180
@@ -1176,14 +1113,13 @@ void LumpedPortOperator::AddExcitationBdrCoefficients(int excitation_idx,
       const double Hinc =
           amplitude / std::sqrt(Rs * elem->GetGeometryWidth() * elem->GetGeometryLength() *
                                 data.elems.size());
-      if (data.floquet_k.Size() > 0)
+      if (data.floquet_phase)
       {
-        for (const bool imag : {false, true})
-        {
-          (imag ? fbi : fbr)
-              .AddCoefficient(std::make_unique<FloquetModeCoefficient>(
-                  elem->GetModeCoefficient(2.0 * Hinc), data.floquet_k, weight, imag));
-        }
+        const auto k = data.floquet_phase.GetWaveVector(omega);
+        fbr.AddCoefficient(std::make_unique<FloquetPhaseCoefficient>(
+            elem->GetModeCoefficient(2.0 * Hinc), k, weight, false));
+        fbi.AddCoefficient(std::make_unique<FloquetPhaseCoefficient>(
+            elem->GetModeCoefficient(2.0 * Hinc), k, weight, true));
         continue;
       }
       if (weight.real() != 0.0)

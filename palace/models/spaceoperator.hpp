@@ -251,14 +251,15 @@ private:
   }
 
   // Helper functions for excitation vector assembly. The first adds the real part of the
-  // frequency independent excitation to RHS1r, and its imaginary part (nonzero for a
-  // lumped port with a complex excitation weight) to RHS1i, which must be provided unless
-  // the excitation is real. Lumped port excitations carry unit time-averaged incident
-  // power in the time-harmonic RHS and unit instantaneous power in the time domain one,
-  // times the squared amplitude of the excitation weight (see LumpedPortOperator::
-  // AddExcitationBdrCoefficients). Impressed current sources carry unit current.
+  // excitation which is linear in frequency to RHS1r, and its imaginary part (nonzero for a
+  // lumped port with a complex excitation weight, or a Floquet phase) to RHS1i, which must
+  // be provided unless the excitation is real. Lumped port excitations carry unit
+  // time-averaged incident power in the time-harmonic RHS and unit instantaneous power in
+  // the time domain one, times the squared amplitude of the excitation weight (see
+  // LumpedPortOperator::AddExcitationBdrCoefficients). Impressed current sources carry
+  // unit current.
   bool AddExcitationVector1Internal(int excitation_idx, Vector &RHS1r, Vector *RHS1i,
-                                    bool time_harmonic);
+                                    bool time_harmonic, double omega = 0.0);
   bool AddExcitationVector2Internal(int excitation_idx, double omega, ComplexVector &RHS);
 
   // Print a summary of the PML regions.
@@ -700,13 +701,17 @@ public:
                                     const ComplexOperator &A, ComplexVector &RHS);
   const auto &GetPlaneWaveOp() const { return plane_wave_op; }
 
-  // Separate out RHS vector as RHS = iω RHS1 + RHS2(ω). RHS1 only depends on frequency
-  // through the phases of lumped ports (LumpedPortOperator::PrepareFrequency), and is
-  // complex with these or when a lumped port has a complex excitation weight. The return
-  // value indicates whether or not the excitation is nonzero (and thus is true most of the
-  // time).
+  // Separate out RHS vector as RHS = iω RHS1 + RHS2(ω). RHS1 does not depend on frequency,
+  // and is complex when a lumped port has a complex excitation weight, or with a Floquet
+  // phase. If the phase depends on frequency, RHS1 is zero, and RHS2 contains the sources
+  // which are otherwise in RHS1 (GetFloquetSourceVector). The return value indicates
+  // whether or not the excitation is nonzero (and thus is true most of the time).
   bool GetExcitationVector1(int excitation_idx, ComplexVector &RHS1);
   bool GetExcitationVector2(int excitation_idx, double omega, ComplexVector &RHS2);
+
+  // The sources whose Floquet phase depends on frequency, which are part of RHS2(ω).
+  // Without such a phase, returns false and leaves the vector as it is.
+  bool GetFloquetSourceVector(int excitation_idx, double omega, ComplexVector &RHS);
 
   // Fill vector corresponding to the tangential electric field E_t on a lumped port, with
   // overall normalization such that the reference impedance \vert Z_R \vert = 1 in internal

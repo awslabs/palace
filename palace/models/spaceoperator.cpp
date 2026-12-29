@@ -94,10 +94,15 @@ SpaceOperator::SpaceOperator(const config::SolverData &solver,
   // Floquet wave vectors.
   surface_terms.GetFarfieldOp().CheckFloquetPassivity(solver, problem_type, units,
                                                       *mesh.back());
-  if (mat_op.HasWaveVector() && problem_type == ProblemType::DRIVEN)
+
+  // Ports and current sources are defined for the physical field, while the solution is its
+  // envelope. Wave ports include the phase already.
+  if (mat_op.HasWaveVector())
   {
-    lumped_port_op.SetUpFloquetPhase(boundaries.periodic, solver.driven.adaptive_tol == 0.0,
-                                     GetH1Space().Get());
+    const PeriodicContinuation continuation(GetH1Space().Get());
+    lumped_port_op.SetUpFloquetPhase(continuation);
+    surf_j_op.SetUpFloquetPhase(mat_op, continuation);
+    current_dipole_op.SetUpFloquetPhase(mat_op);
   }
 
   // The incident field of a plane wave is that of the background material around its
@@ -3260,12 +3265,11 @@ bool SpaceOperator::GetExcitationVector(int excitation_idx, double omega,
                                         ComplexVector &RHS)
 {
   // Frequency domain excitation vector: RHS = iω RHS1 + RHS2(ω).
-  lumped_port_op.PrepareFrequency(omega);
   RHS.SetSize(GetNDSpace().GetTrueVSize());
   RHS.UseDevice(true);
   RHS = 0.0;
   bool nnz1 = AddExcitationVector1Internal(excitation_idx, RHS.Real(), &RHS.Imag(),
-                                           /*time_harmonic*/ true);
+                                           /*time_harmonic*/ true, omega);
   RHS *= 1i * omega;
   bool nnz2 = AddExcitationVector2Internal(excitation_idx, omega, RHS);
   linalg::SetSubVector(RHS, nd_dbc_tdof_lists.back(), 0.0);
@@ -3396,10 +3400,14 @@ bool SpaceOperator::GetExcitationVector1(int excitation_idx, ComplexVector &RHS1
 {
   // Assemble the frequency domain excitation term with linear frequency dependence
   // (coefficient iω, see GetExcitationVector above, is accounted for later). RHS1 is
-  // complex when a lumped port has a complex excitation weight.
+  // complex when a lumped port has a complex excitation weight, or with a Floquet phase.
   RHS1.SetSize(GetNDSpace().GetTrueVSize());
   RHS1.UseDevice(true);
   RHS1 = 0.0;
+  if (mat_op.HasFloquetFrequencyScaling() && mat_op.HasWaveVector())
+  {
+    return false;  // Part of RHS2
+  }
   bool nnz1 = AddExcitationVector1Internal(excitation_idx, RHS1.Real(), &RHS1.Imag(),
                                            /*time_harmonic*/ true);
   linalg::SetSubVector(RHS1, nd_dbc_tdof_lists.back(), 0.0);
@@ -3409,16 +3417,38 @@ bool SpaceOperator::GetExcitationVector1(int excitation_idx, ComplexVector &RHS1
 bool SpaceOperator::GetExcitationVector2(int excitation_idx, double omega,
                                          ComplexVector &RHS2)
 {
-  RHS2.SetSize(GetNDSpace().GetTrueVSize());
-  RHS2.UseDevice(true);
-  RHS2 = 0.0;
+  bool nnz1 = GetFloquetSourceVector(excitation_idx, omega, RHS2);
+  if (!nnz1)
+  {
+    RHS2.SetSize(GetNDSpace().GetTrueVSize());
+    RHS2.UseDevice(true);
+    RHS2 = 0.0;
+  }
   bool nnz2 = AddExcitationVector2Internal(excitation_idx, omega, RHS2);
   linalg::SetSubVector(RHS2, nd_dbc_tdof_lists.back(), 0.0);
-  return nnz2;
+  return nnz1 || nnz2;
+}
+
+bool SpaceOperator::GetFloquetSourceVector(int excitation_idx, double omega,
+                                           ComplexVector &RHS)
+{
+  if (!mat_op.HasFloquetFrequencyScaling() || !mat_op.HasWaveVector())
+  {
+    return false;  // Part of RHS1
+  }
+  RHS.SetSize(GetNDSpace().GetTrueVSize());
+  RHS.UseDevice(true);
+  RHS = 0.0;
+  bool nnz = AddExcitationVector1Internal(excitation_idx, RHS.Real(), &RHS.Imag(),
+                                          /*time_harmonic*/ true, omega);
+  RHS *= 1i * omega;
+  linalg::SetSubVector(RHS, nd_dbc_tdof_lists.back(), 0.0);
+  return nnz;
 }
 
 bool SpaceOperator::AddExcitationVector1Internal(int excitation_idx, Vector &RHS1r,
-                                                 Vector *RHS1i, bool time_harmonic)
+                                                 Vector *RHS1i, bool time_harmonic,
+                                                 double omega)
 {
   // Assemble the time domain excitation -g'(t) J or frequency domain excitation -iω J.
   // The g'(t) or iω factors are not accounted for here, they are accounted for in the time
@@ -3426,7 +3456,8 @@ bool SpaceOperator::AddExcitationVector1Internal(int excitation_idx, Vector &RHS
   // complex excitation weight of each port: the real part is added to RHS1r, and the
   // imaginary part (nonzero only for a complex excitation weight) is added to RHS1i. The
   // time domain excitation is real, so RHS1i is null in that case. Surface currents and
-  // current dipoles are real.
+  // current dipoles are real, except with a Floquet phase. The angular frequency is only
+  // used if this phase depends on it.
   MFEM_VERIFY(RHS1r.Size() == GetNDSpace().GetTrueVSize(),
               "Invalid T-vector size for AddExcitationVector1Internal!");
   MFEM_VERIFY(RHS1i == nullptr || RHS1i->Size() == GetNDSpace().GetTrueVSize(),
@@ -3434,14 +3465,17 @@ bool SpaceOperator::AddExcitationVector1Internal(int excitation_idx, Vector &RHS
 
   // Boundary sources
   SumVectorCoefficient fb(GetMesh().SpaceDimension()), fbi(GetMesh().SpaceDimension());
-  lumped_port_op.AddExcitationBdrCoefficients(excitation_idx, fb, fbi, time_harmonic);
-  surf_j_op.AddExcitationBdrCoefficients(fb);  // No excitation_idx — currently in all
+  lumped_port_op.AddExcitationBdrCoefficients(excitation_idx, fb, fbi, time_harmonic,
+                                              omega);
+  // No excitation_idx — currently in all
+  surf_j_op.AddExcitationBdrCoefficients(fb, fbi, omega);
 
   // Domain sources (current dipoles) - use integrator-based approach
   bool has_current_dipoles = !current_dipole_op.Empty();
 
   // The emptiness flags must agree on all ranks, since the assembly and the multiplication
   // by the prolongation matrix below are collective.
+  const bool complex_dipoles = current_dipole_op.HasFloquetPhase();
   int empty[3] = {(fb.empty()), (!has_current_dipoles), (fbi.empty())};
   Mpi::GlobalMin(3, empty, GetComm());
   if (empty[0] && empty[1] && empty[2])
@@ -3451,7 +3485,7 @@ bool SpaceOperator::AddExcitationVector1Internal(int excitation_idx, Vector &RHS
 
   // A complex excitation is not defined for a real (time domain) vector. This is checked
   // for the configuration, so it should not be reached.
-  MFEM_VERIFY(empty[2] || RHS1i != nullptr,
+  MFEM_VERIFY((empty[2] && !complex_dipoles) || RHS1i != nullptr,
               "A complex excitation weight (ExcitationPhase not a multiple of 180 "
               "degrees) is not supported for real (time domain) excitations!");
 
@@ -3465,6 +3499,11 @@ bool SpaceOperator::AddExcitationVector1Internal(int excitation_idx, Vector &RHS
   attr_list.Unique();
   auto marker = mesh::AttrToMarker(bdr_attr_max, attr_list);
 
+  std::optional<mfem::ParLinearForm> rhs1i;
+  if (!empty[2] || complex_dipoles)
+  {
+    rhs1i.emplace(&GetNDSpace().Get());
+  }
   if (!empty[0] || !empty[1])
   {
     mfem::ParLinearForm rhs1(&GetNDSpace().Get());
@@ -3478,7 +3517,8 @@ bool SpaceOperator::AddExcitationVector1Internal(int excitation_idx, Vector &RHS
     // Add domain integrators for current dipoles
     if (!empty[1])
     {
-      current_dipole_op.AddExcitationDomainIntegrators(rhs1);
+      current_dipole_op.AddExcitationDomainIntegrators(rhs1, rhs1i ? &*rhs1i : nullptr,
+                                                       omega);
     }
 
     rhs1.UseFastAssembly(false);
@@ -3488,16 +3528,18 @@ bool SpaceOperator::AddExcitationVector1Internal(int excitation_idx, Vector &RHS
     GetNDSpace().GetProlongationMatrix()->AddMultTranspose(rhs1, RHS1r);
   }
 
-  // Imaginary part of the lumped port boundary sources.
-  if (!empty[2])
+  // Imaginary part of the boundary sources, and of the current dipoles added above.
+  if (rhs1i)
   {
-    mfem::ParLinearForm rhs1i(&GetNDSpace().Get());
-    rhs1i.AddBoundaryIntegrator(new VectorFEBoundaryLFIntegrator(fbi), marker);
-    rhs1i.UseFastAssembly(false);
-    rhs1i.UseDevice(false);
-    rhs1i.Assemble();
-    rhs1i.UseDevice(true);
-    GetNDSpace().GetProlongationMatrix()->AddMultTranspose(rhs1i, *RHS1i);
+    if (!empty[2])
+    {
+      rhs1i->AddBoundaryIntegrator(new VectorFEBoundaryLFIntegrator(fbi), marker);
+    }
+    rhs1i->UseFastAssembly(false);
+    rhs1i->UseDevice(false);
+    rhs1i->Assemble();
+    rhs1i->UseDevice(true);
+    GetNDSpace().GetProlongationMatrix()->AddMultTranspose(*rhs1i, *RHS1i);
   }
   return true;
 }
