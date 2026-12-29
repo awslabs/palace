@@ -196,12 +196,12 @@ std::complex<double>
 SurfaceConductivityOperator::EvaluateScalar(std::size_t group_idx,
                                             std::complex<double> omega) const
 {
-  // Surface impedance Z = iωμ/k of the conductor, k² = iωμσ(ω) with Re k > 0: (1 + i)/(σδ)
-  // for a constant conductivity with skin depth δ, and Z coth(kh/2) for a thickness h
-  // (Ansys HFSS user manual, "Surface Impedance Boundary Condition for Metal Traces of
-  // Finite Thickness"). σ(ω) includes the displacement and polarization currents
-  // iω(ε∞ + χ(iω)) of a given permittivity. The BC coefficient iω/Z = (k/μ) tanh(kh/2) is
-  // analytic in ω, so a complex ω continues its real-ω value.
+  // Surface impedance Z = iωμ/k of the conductor, k² = iωμσ(ω), with Re k ≥ 0 at a real ω:
+  // (1 + i)/(σδ) for a constant conductivity with skin depth δ, and Z coth(kh/2) for a
+  // thickness h (Ansys HFSS user manual, "Surface Impedance Boundary Condition for Metal
+  // Traces of Finite Thickness"). σ(ω) includes the displacement and polarization currents
+  // iω(ε∞ + χ(iω)) of a given permittivity. The BC coefficient is iω/Z = (k/μ) tanh(kh/2),
+  // with k = √(iωμ) √σ and not √(iωμσ) (see permittivitymodel.hpp).
   MFEM_ASSERT(group_idx < boundaries.size(),
               "SurfaceConductivityOperator::EvaluateScalar: group_idx out of range!");
   const auto &bdr = boundaries[group_idx];
@@ -212,7 +212,7 @@ SurfaceConductivityOperator::EvaluateScalar(std::size_t group_idx,
     sigma += s * (bdr.permittivity->eps_inf +
                   permittivity::Susceptibility(bdr.permittivity->terms, s));
   }
-  const std::complex<double> k = std::sqrt(s * bdr.mu * sigma);
+  const std::complex<double> k = std::sqrt(s * bdr.mu) * std::sqrt(sigma);
   return (bdr.h > 0.0) ? k / bdr.mu * std::tanh(0.5 * k * bdr.h) : k / bdr.mu;
 }
 

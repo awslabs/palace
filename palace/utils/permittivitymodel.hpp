@@ -36,6 +36,15 @@ namespace palace::permittivity
 // second order in Im ω / Re ω, so to O(1/Q²) for a mode of quality factor Q, and less near
 // the gap of a Mattis-Bardeen superconductor, where σ changes on a scale of Re ω.
 //
+// The wave number of a medium with the admittivity y(s) = σ + s ε(s) is k = √(s μ) √y(s),
+// with principal roots. For a passive medium, Re y ≥ 0 at a real ω, which is off the branch
+// cut, and Re k ≥ 0: a decaying or outgoing wave. A lossless dielectric, k = iω√(με), is on
+// the branch cut of √(s μ y). At the complex ω of a damped mode, k is that of the larger
+// part of the Lorentzian line of the mode, with center Re ω and half width Im ω: a decaying
+// wave if most of the line is in a band with Re ε < 0, and an outgoing one otherwise. This
+// is exact for a lossless medium, up to the tail of the line at negative frequencies: arg y
+// is harmonic at Re s > 0, with the boundary values ±π/2, and y(s) = −y(−s̄)*.
+//
 // A PoleResidue term specifies a susceptibility, not a model of the polarization: the same
 // χ(s) has many realizations with different stored energies, and termwise energies depend
 // on how χ(s) is split into poles (a passive fit can have a negative residue). A material
