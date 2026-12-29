@@ -3824,6 +3824,17 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     element, never held, and their integrands share one table of reference shapes. The cost
     is time: the Maxwell cells' stage takes 8 to 15 percent longer (two matched pairs of
     desktop runs of 16 fields at 8 processes; 3 to 4 percent of the run).
+  - THE SERVING'S CELL LEDGERS AND CLASS TABLE MADE CHEAPER, WITH EVERY OUTPUT UNCHANGED:
+    the run holding a sample's foot is found in cells over its chain's arclength for a list
+    of 48 runs or more (the walk's run: the list's first, in its order, holding the foot);
+    the Maxwell serving keeps one class table a batch (formed and broadcast whole once; each
+    field's record columns set on the first process and broadcast alone); the cell ledgers'
+    keyed samples are kept through the key's pass and through the fields' ledgers, and a
+    field's terms formed by the key's pass are kept for its ledger (8 bytes a keyed sample a
+    field, from the pass through the stored models' stage; nothing when every stored model
+    is placed), each sample accepted by its image counted once as before; a cell ledger's
+    labels of a box are read from the box's own range. On two processes the device pieces'
+    line says "the one rank".
 
 #### Bug Fixes
 
