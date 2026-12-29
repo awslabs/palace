@@ -5,6 +5,7 @@
 #include <array>
 #include <cmath>
 #include <cstdint>
+#include <cstdlib>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
@@ -605,6 +606,40 @@ TEST_CASE("Coverage table rows", "[SurfaceResponseCoverage][Serial]")
   CHECK(parsed[2].find(fmt::format(",{:+.12e},+3.125000000000e-02",
                                    units.Dimensionalize<Units::ValueType::ENERGY>(0.5))) !=
         std::string::npos);
+}
+
+// A key cell is written "sha256:<digits>" (CsvKey), each part of a joined cell: no reader
+// takes it for a number. 314e1592... (hand-made) crashes pandas' read_csv when bare.
+TEST_CASE("Coverage by-key rows write their keys as words",
+          "[SurfaceResponseCoverage][Serial]")
+{
+  const std::string a = "314e159265358979323846264338327950288419716939937510582097494459",
+                    b = std::string(63, '0') + "1";
+  std::map<int, SurfacePostOperator::InterfaceCoveragePartition> partitions;
+  partitions[1] = InterfaceOne();
+  const std::map<int, CoverageKeyRecord> keys = {
+      {3, ClassifyCoverageKey(a, false, "", false)},
+      {5, ClassifyCoverageKey(b, false, "", true)},
+      {7, ClassifyCoverageKey(a, true, "ConductorRefused", false)}};
+  const auto measurement = ComputeCoverageMeasurement(
+      partitions, {{1, "SA"}}, {{1, 16.0}}, {{1, 13.5}}, keys, Models(),
+      CoverageThresholds{}, CoverageValidatedRegime{}, CoverageExcitationClass::DRIVEN);
+  std::ostringstream out;
+  WriteCoverageByKeyRows(out, "1,0", measurement, {1}, {}, Units(1.0, 1.0));
+  std::istringstream lines(out.str());
+  std::vector<std::string> cells;
+  for (std::string line; std::getline(lines, line);)
+  {
+    cells.push_back(line.substr(0, line.find(',', 6)).substr(6));  // after "1,0,0,"
+  }
+  CHECK(cells == std::vector<std::string>{"sha256:" + b, "sha256:" + b + "+sha256:" + a,
+                                          "sha256:" + a});
+  for (const auto &cell : cells)
+  {
+    char *end = nullptr;
+    std::strtod(cell.c_str(), &end);
+    CHECK(end == cell.c_str());  // not even a leading number
+  }
 }
 
 // Ruling 1694 (1) + review M-4 / m-6: the untargeted interfaces of a Type (their raw

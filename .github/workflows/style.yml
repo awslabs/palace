@@ -98,6 +98,9 @@ jobs:
       - name: Check the identification v2 switch
         run: ./scripts/check-identificationv2-switch palace
 
+      - name: Test the CSV text-cell check
+        run: python3 -m unittest discover -s scripts -p 'test_*.py' -v
+
       - name: Test CMake architecture helpers
         run: cmake -P cmake/tests/MultiArchitecture.cmake
 
