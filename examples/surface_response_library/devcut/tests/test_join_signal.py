@@ -124,12 +124,14 @@ class TestSignals(unittest.TestCase):
         self.assertEqual(build.signal_joins([{"tag": "base", "join": {"ok": True}}]), {})   # a record before R181
 
     def test_the_command_line_takes_the_front_token_anywhere_after_the_tag(self):
+        s2 = join.SEED_FLAG + "=2"   # the seed way's token SEED_FLAG=N, anywhere after the tag too
         for argv, want in ((["L", "D", "base"], ("L", "D", "base", False)), (["L", "D", "base", "1.9"], ("L", "D", "base",
                             "1.9", False)), (["L", "D", "base", "1.9", join.FRONT_FLAG], ("L", "D", "base", "1.9", True)),
                            (["L", "D", "base", join.FRONT_FLAG], ("L", "D", "base", True))):
-            with self.subTest(argv=argv), mock.patch.object(join, "main", side_effect=lambda *a, front_first: a + (
-                    front_first,)):
-                self.assertEqual(join.cli(argv), want)
+            for seed, extra in ((None, []), (2, [s2])):
+                with self.subTest(argv=argv + extra), mock.patch.object(join, "main", side_effect=lambda *a, front_first,
+                                                                          seed: a + (front_first, seed)):
+                    self.assertEqual(join.cli(argv[:3] + extra + argv[3:]), want + (seed,))
 
 
 if __name__ == "__main__":

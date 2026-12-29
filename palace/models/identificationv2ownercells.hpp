@@ -7,6 +7,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <optional>
 #include <span>
 #include <string>
 #include <string_view>
@@ -164,7 +165,10 @@ double ExactSum(std::span<const double> terms);
 Point3 PointAtArclength(const KeptChain &chain, std::size_t piece, double t);
 
 // The unit direction of kept piece k (x_{k+1} - x_k over its norm), reversed when read
-// backward (forward = false).
+// backward (forward = false). Its callers in identificationv2ownercells.cpp call it or hold
+// a copy as the compiler chooses; that file is compiled with -ffp-contract=off, so that
+// every copy is this written arithmetic (the unit case "IdentificationV2 owner cells:
+// PieceDirection is its written arithmetic, unfused").
 Point3 PieceDirection(const KeptChain &chain, std::size_t k, bool forward);
 
 // n or -n, whichever is lexicographically positive (InterfaceRegion's half-open rule, C13):
@@ -217,13 +221,49 @@ std::vector<OwnerSegment> BuildOwnerSegments(std::span<const OwnerRecord> owners
                                              std::span<const KeptChain> chains,
                                              const CanonicalOrder &order);
 
+// A SET OF CELL BLOCKS of the candidate grid below (the domain of a process's restricted
+// grid): a block is side x side x side cells of size `cell`, block b holding the cells k
+// with floor(k_d / side) = b_d. Add(lo, hi, reach) takes every block met by the cells
+// [floor((lo_d - reach) / cell) - 1, floor((hi_d + reach) / cell) + 1]: the cells Near(x,
+// r) reads for every x with lo <= x <= hi and every r <= reach (its own arithmetic,
+// monotone), and one cell more a side (a point a few ulp off the box moves a cell index by
+// at most one). std::invalid_argument for a side below 1 or a box that is not finite.
+class CellBlocks
+{
+public:
+  CellBlocks(double cell, std::int64_t side);
+  void Add(const Point3 &lo, const Point3 &hi, double reach);
+  // The block side of a set whose queries are Near(x, radius) on cells of size `cell`: the
+  // most cells such a query reads an axis (floor(2 radius / cell) + 2), so that a query of
+  // at most `radius` meets at most two blocks an axis. A larger query (the owner cells'
+  // stage's Near(c, R + rK) with rK above delta) meets more blocks an axis: a cost, never
+  // a value (Near checks every block it meets before it reads).
+  static std::int64_t SideFor(double radius, double cell);
+
+private:
+  friend class SegmentGrid;
+  void Compact();
+  std::array<std::int64_t, 3> BlockOf(const std::array<std::int64_t, 3> &k) const;
+  bool Holds(const std::array<std::int64_t, 3> &block) const;  // once compact
+  double h;
+  std::int64_t side;
+  std::vector<std::array<std::int64_t, 3>> blocks;  // sorted and unique up to `compact`
+  std::size_t compact = 0;
+};
+
 // The candidate grid (design note 4.1): a uniform grid of cell R with the origin 0 over the
 // owner segments' bounding boxes, the same on every rank. It only FINDS candidates: every
 // decision is an exact distance test, and a minimum over the found set reads no order.
+// A RESTRICTED grid (a process's own) holds the whole grid's entries of the cells of a set
+// of cell blocks (CellBlocks) and nothing else; its Near returns the whole grid's list, and
+// throws std::logic_error naming the point when the cells it would read leave the set
+// (never a shorter list).
 class SegmentGrid
 {
 public:
+  SegmentGrid();  // a restricted grid of no block: it holds nothing, every query stops
   SegmentGrid(std::span<const OwnerSegment> segments, double cell);
+  SegmentGrid(std::span<const OwnerSegment> segments, double cell, CellBlocks blocks);
   // The segments whose bounding box meets the box of the ball (x, radius), increasing.
   std::vector<std::int32_t> Near(const Point3 &x, double radius) const;
   // Whether the cell of point v is one Near(x, radius) reads (its own arithmetic): a point
@@ -231,9 +271,11 @@ public:
   bool Reads(const Point3 &x, double radius, const Point3 &v) const;
 
 private:
+  void Fill(std::span<const OwnerSegment> segments);
   void Range(const Point3 &x, double radius, std::array<std::int64_t, 3> &lo,
              std::array<std::int64_t, 3> &hi) const;
   double h;
+  std::optional<CellBlocks> only;  // a restricted grid's blocks; none: the whole grid
   std::vector<std::array<std::int64_t, 3>> key;
   std::vector<std::int32_t> seg;
 };
