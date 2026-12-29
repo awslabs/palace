@@ -604,6 +604,8 @@ TEST_CASE(
   CHECK(Digest(a, 0) != Digest(b, 0));
   CHECK(Digest(a, 1) == Digest(b, 1));
   ServingRoute one, two;
+  one.handover = RouteHandOver(HandOver());  // empty hand-overs, written explicitly
+  two.handover = RouteHandOver(HandOver());
   one.owner_row = {4, 7};
   two.owner_row = {4, 7};
   CHECK(RouteDigest(one) == RouteDigest(two));
