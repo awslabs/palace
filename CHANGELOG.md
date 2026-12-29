@@ -358,6 +358,10 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     (`Boundaries.Periodic.FloquetWaveVector`): the Stratton-Chu integral took the periodic
     envelopes of the fields, without their Floquet phase.
     [PR 1295](https://github.com/awslabs/palace/pull/1295).
+  - Fixed the COMSOL mesh reader (`.mphbin`, `.mphtxt`) for files whose counts or indices do
+    not match their data, and for truncated binary files, which could crash *Palace* or give
+    a wrong mesh. They are now rejected with an error.
+    [PR 1409](https://github.com/awslabs/palace/pull/1409).
 
 #### Documentation
 
