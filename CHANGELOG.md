@@ -3769,9 +3769,9 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     reports, with each piece of a wall's sub-segment, its leaf's longest edge and the part of
     the segment that lies inside the leaf farther from its faces than any other leaf's point
     test can reach (eight times the locator's barycentric tolerance times the mesh's largest
-    edge, on a mesh of straight tetrahedra: not a curved mesh, nor a periodic one, whose
-    nodes are not at its leaves' corners across the seam); a knot there is held by that leaf
-    alone and takes its edge; every other knot, and every knot on another mesh, is located
+    edge, on a mesh of straight tetrahedra: not a curved mesh, nor one whose node space is
+    discontinuous, as a periodic mesh's is); a knot there is held by that leaf alone and
+    takes its edge; every other knot, and every knot on another mesh, is located
     as before. A run's lower median is taken over both sets, so every output is the same to
     the bit where the locator's own rounding stays below its tolerance (leaves of aspect up
     to about 3e6);

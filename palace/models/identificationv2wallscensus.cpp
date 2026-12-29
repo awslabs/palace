@@ -100,38 +100,6 @@ bool FaceDistances(const mfem::Mesh &mesh, const int *v, int i,
   return toward != 0.0 && std::isfinite(s0) && std::isfinite(s1);
 }
 
-// Whether leaf `e`'s corners by GetVertex, which the locator reads, are its nodes' corners,
-// bit for bit: not so across the seam of a periodic mesh, whose nodes are discontinuous.
-bool CornersAreNodes(const mfem::Mesh &mesh, int e)
-{
-  const mfem::GridFunction &nodes = *mesh.GetNodes();
-  const mfem::FiniteElement &element = *nodes.FESpace()->GetFE(e);
-  const mfem::IntegrationRule &at = element.GetNodes(),
-                              &corners =
-                                  *mfem::Geometries.GetVertices(element.GetGeomType());
-  mfem::Array<int> vdofs;
-  nodes.FESpace()->GetElementVDofs(e, vdofs);
-  mfem::Vector values;
-  nodes.GetSubVector(vdofs, values);  // local order: every node's x, then y, then z
-  const int n = at.GetNPoints(), *v = mesh.GetElement(e)->GetVertices();
-  bool equal = true;
-  for (int k = 0; k < corners.GetNPoints() && equal; k++)
-  {
-    const mfem::IntegrationPoint &c = corners.IntPoint(k);
-    int j = 0;  // the node at corner k
-    while (j < n &&
-           (at.IntPoint(j).x != c.x || at.IntPoint(j).y != c.y || at.IntPoint(j).z != c.z))
-    {
-      j++;
-    }
-    for (int d = 0; d < mesh.SpaceDimension() && equal; d++)
-    {
-      equal = (j < n && values(j + d * n) == mesh.GetVertex(v[k])[d]);
-    }
-  }
-  return equal;
-}
-
 // One knot's value from its sub-segment's walked pieces: the edge of the piece whose safe
 // part holds the knot's parameter t, when its own point x lies within `departure` of the
 // item's line p0 + t (p1 - p0); NaN elsewhere.
@@ -414,20 +382,19 @@ void SetRowResolutionRecords(std::span<SurfaceParticipationRow> rows,
 double WalkedKnotUnit(mfem::ParMesh &mesh)
 {
   // The locator's barycentric test reads each leaf's corners by GetVertex; it holds on a
-  // straight tetrahedral mesh whose leaves tile by those corners: a mesh without nodes, or
-  // one whose order-1 nodes are at those corners (not a periodic mesh).
-  const bool nodes = mesh.GetNodes() != nullptr;
-  int tetrahedral =
-      (!nodes || mesh.GetNodes()->FESpace()->GetMaxElementOrder() == 1) ? 1 : 0;
+  // straight tetrahedral mesh whose GetVertex tetrahedra tile: one position a vertex, as a
+  // mesh without nodes or with a continuous node space has (a discontinuous one may
+  // identify vertices across a periodic seam).
+  const mfem::GridFunction *nodes = mesh.GetNodes();
+  const bool straight = !nodes || nodes->FESpace()->GetMaxElementOrder() == 1;
+  const bool continuous = !nodes || !nodes->FESpace()->IsDGSpace();
+  int tetrahedral = (straight && continuous) ? 1 : 0;
   double longest = 0.0;
   for (int e = 0; e < mesh.GetNE(); e++)
   {
-    if (tetrahedral == 1 &&
-        (mesh.GetElement(e)->GetGeometryType() != mfem::Geometry::TETRAHEDRON ||
-         (nodes && !CornersAreNodes(mesh, e))))
-    {
-      tetrahedral = 0;
-    }
+    tetrahedral = (mesh.GetElement(e)->GetGeometryType() == mfem::Geometry::TETRAHEDRON)
+                      ? tetrahedral
+                      : 0;
     longest = std::max(longest, ResolutionElementLongestEdge(mesh, e));
   }
   Mpi::GlobalMin(1, &tetrahedral, mesh.GetComm());
