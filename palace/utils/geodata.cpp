@@ -4392,7 +4392,18 @@ std::unique_ptr<mfem::Mesh> LoadMesh(const std::string &mesh_file, bool remove_c
   }
   if (remove_curvature)
   {
-    mesh->SetCurvature(-1);
+    // A periodic mesh's seam lives in its discontinuous nodes (its vertices are identified
+    // across the seam, so the vertices alone do not give the elements' geometry): a
+    // discontinuous node space is kept, straight (order 1); any other mesh loses its nodes.
+    const mfem::GridFunction *nodes = mesh->GetNodes();
+    if (nodes && nodes->FESpace()->IsDGSpace())
+    {
+      mesh->SetCurvature(1, true);
+    }
+    else
+    {
+      mesh->SetCurvature(-1);
+    }
   }
   else
   {
