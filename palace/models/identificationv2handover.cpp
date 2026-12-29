@@ -8,6 +8,8 @@
 #include <bit>
 #include <chrono>
 #include <climits>
+#include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <map>
 #include <numeric>
@@ -944,24 +946,90 @@ std::string PackHandOverIndex(const RouteHandOver &h)
   return std::move(w.out);
 }
 
-HandOver BroadcastHandOver(MPI_Comm comm, const std::function<HandOver()> &work,
-                           const HandOverPolicy &policy)
+RouteHandOver UnpackHandOverIndex(std::string_view bytes)
+{
+  Reader r{bytes};
+  RouteHandOver h;
+  h.whole_.reset();
+  h.owner_count_ = r.Get<std::uint64_t>();
+  h.claim_kind_ = r.Values<std::uint8_t>();
+  h.owner_runs_off_ = r.Values<std::int64_t>(), h.owner_runs_ = r.Values<std::int64_t>();
+  if (r.at != bytes.size())
+  {
+    throw std::runtime_error(std::string(kLookupSite) +
+                             ": bytes after the hand-over's index");
+  }
+  return h;
+}
+
+namespace
+{
+
+// A read of the whole on a rank that holds the index: a defect, never an empty answer.
+[[noreturn]] void WholeReadOnIndex(const std::source_location &reader)
+{
+  int rank = -1;
+  MPI_Comm_rank(MPI_COMM_WORLD, &rank);
+  std::fprintf(
+      stderr,
+      "IDENTIFICATION v2 STOP: the hand-over's whole (owners, runs, records, wedge "
+      "nodes, its pack) read by %s (%s:%u) on rank %d, which holds its index only: "
+      "aborting all ranks\n",
+      reader.function_name(), reader.file_name(), static_cast<unsigned>(reader.line()),
+      rank);
+  std::fflush(stderr);
+  MPI_Abort(MPI_COMM_WORLD, 1);
+  std::abort();
+}
+
+}  // namespace
+
+const HandOver &RouteHandOver::Whole(std::source_location reader) const
+{
+  if (!whole_)
+  {
+    WholeReadOnIndex(reader);
+  }
+  return *whole_;
+}
+
+HandOver &RouteHandOver::Whole(std::source_location reader)
+{
+  if (!whole_)
+  {
+    WholeReadOnIndex(reader);
+  }
+  return *whole_;
+}
+
+RouteHandOver BroadcastHandOver(MPI_Comm comm, const std::function<HandOver()> &work,
+                                const HandOverPolicy &policy)
 {
   int rank = 0;
   MPI_Comm_rank(comm, &rank);
   std::string bytes;
-  std::array<std::int64_t, 2> head = {0, 0};  // 0 a hand-over, 1 a stop; the byte count
+  RouteHandOver held;
+  std::array<std::int64_t, 2> head = {0, 0};  // 0 the index, 1 a stop; the byte count
   if (rank == 0)
   {
-    // Every stop the root can raise is told to every rank before any other collective.
+    // Every stop the root can raise is told to every rank before any other collective. The
+    // root holds its own packed bytes unpacked (the form every rank held before); every
+    // other rank is sent the index.
     try
     {
-      const auto h = work();
-      bytes = HandOverStop(h, policy);
-      head[0] = bytes.empty() ? 0 : 1;
-      if (bytes.empty())
       {
-        bytes = PackHandOver(h);
+        const auto h = work();
+        bytes = HandOverStop(h, policy);
+        head[0] = bytes.empty() ? 0 : 1;
+        if (bytes.empty())
+        {
+          bytes = PackHandOver(h);
+        }
+      }
+      if (head[0] == 0)
+      {
+        held = RouteHandOver(UnpackHandOver(bytes));
+        bytes = PackHandOverIndex(held);
       }
     }
     catch (const std::exception &e)
@@ -985,7 +1053,28 @@ HandOver BroadcastHandOver(MPI_Comm comm, const std::function<HandOver()> &work,
   {
     throw std::runtime_error(bytes);
   }
-  return UnpackHandOver(bytes);
+  // Every other rank reads its index; a failure there (a defect) is told on every rank.
+  std::string unread;
+  if (rank != 0)
+  {
+    try
+    {
+      held = UnpackHandOverIndex(bytes);
+    }
+    catch (const std::exception &e)
+    {
+      unread = e.what();
+    }
+  }
+  int failed = unread.empty() ? 0 : 1;
+  MPI_Allreduce(MPI_IN_PLACE, &failed, 1, MPI_INT, MPI_MAX, comm);
+  if (failed != 0)
+  {
+    throw std::runtime_error(std::string(kLookupSite) +
+                             ": the hand-over's index not read on " +
+                             (unread.empty() ? "another rank" : "this rank: " + unread));
+  }
+  return held;
 }
 
 namespace
