@@ -33,6 +33,8 @@ import time
 
 import numpy as np
 
+from keys import stepend
+
 from . import build, buildlist, cut, entry, gates, jgap, localdev, recipe, window
 
 SAMPLES_FILE, SAMPLES_VERSION, POOL_FILE = "samples.json", 1, "POOL.json"
@@ -526,6 +528,5 @@ def main(argv):
         print("SAMPLES REFUSED %s %s" % (a.plan_dir, str(x)[:600].replace("\n", " ")))
         rc = 2
     finally:   # the step's last line, for a harness (rc 0 only with the file written whole)
-        print("STEP samples END rc=%d done=%d total=%d wall=%.0f" % (rc, state["done"], state["total"], time.time() - t0),
-              flush=True)
+        stepend.print_end("samples", rc, state["done"], state["total"], t0)
     return rc

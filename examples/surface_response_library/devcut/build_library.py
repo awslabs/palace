@@ -17,7 +17,8 @@ steps, one step a call, every step's record in the model directory (the guide: t
     python -m devcut.build_library prepare   --plan-dir D --rank K --model-dir M --run-dir S [--solver X]  (devcut.prepare)
     python -m devcut.build_library index-template --out F [--test]                     (devcut.index_template)
 
-Each step prints one line '<STEP> <word> <model> <detail>': word OK, NUMBER (the model ends there, its cause recorded: a
+Each step prints one line '<STEP> <word> <model> <detail>' (the device step, of the plan phase, then keys.stepend's
+STEP device END line): word OK, NUMBER (the model ends there, its cause recorded: a
 result, exit 0) or REFUSED (an input the step refuses, exit 2; a step never overwrites its own output: a re-make is a new
 model directory). 'entry' is the entry writer's own interface (devcut.entry). Submit, store, proof and release are the
 job driver's: nothing here calls the cluster."""
@@ -26,8 +27,11 @@ import glob
 import json
 import os
 import sys
+import time
 
 import numpy as np
+
+from keys import stepend
 
 from . import build, buildlist, configure, cut, device, drive, entry, localdev, records, recipe, traces
 
@@ -561,7 +565,17 @@ def main(argv):
     if argv[:1] in (["samples"], ["prepare"], ["index-template"]):   # P10BC-R155: the rebuild's commands (their modules)
         from . import index_template, prepare, samples
         return {"samples": samples.main, "prepare": prepare.main, "index-template": index_template.main}[argv[0]](argv[1:])
-    a = parser().parse_args(argv)
+    a, t0, rc = parser().parse_args(argv), time.time(), 1
+    try:
+        rc = run_step(a)
+        return rc
+    finally:
+        if a.step == "device":   # the plan phase's step: its last line, for a harness (keys.stepend)
+            stepend.print_end("device", rc, int(rc == 0), 1, t0)
+
+
+def run_step(a):
+    """one step of the parsed arguments A: its line printed; 0, or 2 for an input it refuses."""
     try:
         step, word, model, detail = STEPS[a.step](a)
     except (StepRefused, entry.InputRefused, traces.RefusedInput, OSError, KeyError, ValueError) as x:

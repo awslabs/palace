@@ -40,6 +40,7 @@ import time
 
 import numpy as np
 
+from keys import stepend
 from keys.plan3d import MATCHING_TOLERANCE_R, PLANNING_MARGIN
 
 from . import buildlist as BL
@@ -111,8 +112,7 @@ def main(argv=None):
     try:
         rc = run_step(a, state)
     finally:  # the step's last line, for a harness: rc 0 only with the plan file written whole
-        print("STEP planfile END rc=%d done=%d total=%d wall=%.0f" % (rc, state["done"], state["total"], time.time() - t0),
-              flush=True)
+        stepend.print_end("planfile", rc, state["done"], state["total"], t0)
     return rc
 
 
