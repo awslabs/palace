@@ -110,8 +110,8 @@ std::string MaxwellRunGroups(std::span<const MaxwellRunPiece> pieces,
 // bit for bit: else a defect), its key from `h`, its groups against `stations`' problems
 // of the run (those of its claim kind and stretch within [s_lo, s_hi]), its thin energies
 // from `whole` (the whole-field records of the run at the field). A defect on the root
-// stops every rank, named. The rows on the root; empty elsewhere. `plan`, `stations` and
-// `whole` are read on the root only.
+// stops every rank, named. The rows on the root; empty elsewhere. `h` (its whole), `plan`,
+// `stations` and `whole` are read on the root only.
 std::vector<MaxwellRunCheck>
 MaxwellRunChecksOnRoot(MPI_Comm comm, const std::vector<MaxwellRunCheck> &rows,
                        const RouteHandOver &h, const LookupStations *stations,
