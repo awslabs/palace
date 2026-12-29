@@ -4,9 +4,13 @@
 #include "meshio.hpp"
 
 #include <array>
+#include <cstdint>
+#include <limits>
+#include <system_error>
 #include <unordered_map>
 #include <vector>
 #include <mfem.hpp>
+#include "utils/filesystem.hpp"
 
 #define GMSH_BIN  // Use binary Gmsh format
 
@@ -343,14 +347,54 @@ inline std::string ReadStringComsol(std::istream &input)
   return str;
 }
 
+template <typename T>
+inline void ReadComsolBinary(std::istream &input, T *data, int n = 1)
+{
+  input.read(reinterpret_cast<char *>(data), static_cast<std::streamsize>(n * sizeof(T)));
+  MFEM_VERIFY(input, "Unexpected read failure parsing mesh file!");
+}
+
 inline std::string ReadStringComsolBinary(std::istream &input)
 {
   int n;
-  input.read(reinterpret_cast<char *>(&n), sizeof(int));
-  std::vector<int> vstr(n);
-  input.read(reinterpret_cast<char *>(vstr.data()),
-             static_cast<std::streamsize>(n * sizeof(int)));
-  return std::string(vstr.begin(), vstr.end());
+  ReadComsolBinary(input, &n);
+  MFEM_VERIFY(n >= 0, "Invalid string length in COMSOL mesh file!");
+  std::string str;
+  for (int i = 0; i < n; i++)
+  {
+    int c;
+    ReadComsolBinary(input, &c);
+    str.push_back(static_cast<char>(c));
+  }
+  return str;
+}
+
+// Size of the array for num_values values of each of the count > 0 nodes or elements of a
+// mesh file. The array is indexed with int, and each value takes at least one byte of the
+// file.
+inline int ArraySizeComsol(int count, int num_values, std::uintmax_t file_size)
+{
+  const auto size = static_cast<std::uintmax_t>(count) * num_values;
+  MFEM_VERIFY(size <= file_size && size <= std::numeric_limits<int>::max(),
+              "Invalid number of nodes or elements in COMSOL mesh file (" << count << ")!");
+  return static_cast<int>(size);
+}
+
+// Convert a node index of a COMSOL element to a 1-based node tag.
+inline int NodeTagComsol(int node, int nodes_start, int num_nodes)
+{
+  MFEM_VERIFY(node >= nodes_start && node - nodes_start < num_nodes,
+              "COMSOL mesh element has a node which is not in the mesh (" << node << ")!");
+  return node - nodes_start + 1;
+}
+
+// Convert a geometry entity index of a COMSOL element to a 1-based geometry tag. geom_start
+// is 1 for 0-based indices and 0 for 1-based ones.
+inline int GeomTagComsol(int geom, int geom_start)
+{
+  MFEM_VERIFY(geom <= std::numeric_limits<int>::max() - geom_start,
+              "Invalid geometry tag in COMSOL mesh file (" << geom << ")!");
+  return geom + geom_start;
 }
 
 // Nastran has special floating point formats: "-7.-1" instead of "-7.E-01", "2.3+2"
@@ -566,6 +610,8 @@ void ConvertMeshComsol(const std::string &filename, std::ostream &buffer,
   {
     MFEM_ABORT("Unable to open mesh file \"" << filename << "\"!");
   }
+  std::error_code ec;  // A named pipe has no size, and gives the largest value
+  const auto file_size = fs::file_size(filename, ec);
 
   // Parse COMSOL header. COMSOL encodes strings as integer-string pairs where the integer
   // is the string length. It also allows for blank lines and other whitespace wherever in
@@ -615,8 +661,8 @@ void ConvertMeshComsol(const std::string &filename, std::ostream &buffer,
     }
     else
     {
-      input.read(reinterpret_cast<char *>(version), 2 * sizeof(int));
-      input.read(reinterpret_cast<char *>(&num_tags), sizeof(int));
+      ReadComsolBinary(input, version, 2);
+      ReadComsolBinary(input, &num_tags);
       {
         int i = 0;
         while (i < num_tags)
@@ -625,7 +671,7 @@ void ConvertMeshComsol(const std::string &filename, std::ostream &buffer,
           i++;
         }
       }
-      input.read(reinterpret_cast<char *>(&num_types), sizeof(int));
+      ReadComsolBinary(input, &num_types);
       {
         int i = 0;
         while (i < num_types)
@@ -665,7 +711,7 @@ void ConvertMeshComsol(const std::string &filename, std::ostream &buffer,
     }
     else
     {
-      input.read(reinterpret_cast<char *>(object), 3 * sizeof(int));
+      ReadComsolBinary(input, object, 3);
       object_class = ReadStringComsolBinary(input);
     }
     MFEM_VERIFY(object[0] == 0 && object[1] == 0 && object[2] == 1,
@@ -718,11 +764,11 @@ void ConvertMeshComsol(const std::string &filename, std::ostream &buffer,
     }
     else
     {
-      input.read(reinterpret_cast<char *>(&version), sizeof(int));
+      ReadComsolBinary(input, &version);
       label_str = ReadStringComsolBinary(input);
       tag_str = ReadStringComsolBinary(input);
-      input.read(reinterpret_cast<char *>(&sdim), sizeof(int));
-      input.read(reinterpret_cast<char *>(&num_ent), sizeof(int));
+      ReadComsolBinary(input, &sdim);
+      ReadComsolBinary(input, &num_ent);
     }
 
     // Parse over the entities in the selection.
@@ -742,7 +788,7 @@ void ConvertMeshComsol(const std::string &filename, std::ostream &buffer,
       while (i < num_ent)
       {
         int dummy;
-        input.read(reinterpret_cast<char *>(&dummy), sizeof(int));
+        ReadComsolBinary(input, &dummy);
         i++;
       }
     }
@@ -783,10 +829,10 @@ void ConvertMeshComsol(const std::string &filename, std::ostream &buffer,
     }
     else
     {
-      input.read(reinterpret_cast<char *>(&version), sizeof(int));
-      input.read(reinterpret_cast<char *>(&sdim), sizeof(int));
-      input.read(reinterpret_cast<char *>(&num_nodes), sizeof(int));
-      input.read(reinterpret_cast<char *>(&nodes_start), sizeof(int));
+      ReadComsolBinary(input, &version);
+      ReadComsolBinary(input, &sdim);
+      ReadComsolBinary(input, &num_nodes);
+      ReadComsolBinary(input, &nodes_start);
     }
     MFEM_VERIFY(version == 4, "Only COMSOL files with Mesh version 4 are supported!");
     MFEM_VERIFY(sdim == 2 || sdim == 3,
@@ -799,7 +845,7 @@ void ConvertMeshComsol(const std::string &filename, std::ostream &buffer,
   std::vector<double> node_coords;
   {
     // Gmsh nodes are always 3D, so initialize to 0.0 in case z-coordinate isn't set.
-    node_coords.resize(3 * num_nodes, 0.0);
+    node_coords.resize(ArraySizeComsol(num_nodes, 3, file_size), 0.0);
     int i = 0;
     if (!comsol_bin)
     {
@@ -813,6 +859,7 @@ void ConvertMeshComsol(const std::string &filename, std::ostream &buffer,
           {
             sline >> node_coords[3 * i + j];
           }
+          MFEM_VERIFY(sline, "Unexpected read failure parsing mesh file!");
           i++;
         }
       }
@@ -822,8 +869,7 @@ void ConvertMeshComsol(const std::string &filename, std::ostream &buffer,
       // Don't read as a single block in case sdim < 3.
       while (i < num_nodes)
       {
-        input.read(reinterpret_cast<char *>(node_coords.data() + 3 * i),
-                   static_cast<std::streamsize>(sdim * sizeof(double)));
+        ReadComsolBinary(input, node_coords.data() + 3 * i, sdim);
         i++;
       }
     }
@@ -850,7 +896,7 @@ void ConvertMeshComsol(const std::string &filename, std::ostream &buffer,
     }
     else
     {
-      input.read(reinterpret_cast<char *>(&num_elem_types), sizeof(int));
+      ReadComsolBinary(input, &num_elem_types);
     }
     MFEM_VERIFY(num_elem_types > 0, "COMSOL mesh file contains no elements!");
 
@@ -895,7 +941,8 @@ void ConvertMeshComsol(const std::string &filename, std::ostream &buffer,
             if (!skip_type)
             {
               data = &elem_nodes[elem_type];
-              data->resize(num_elem * (num_elem_nodes + 1));  // Node tags + geometry tag
+              // Node tags + geometry tag.
+              data->resize(ArraySizeComsol(num_elem, num_elem_nodes + 1, file_size));
             }
 
             // Parse all element nodes.
@@ -912,8 +959,11 @@ void ConvertMeshComsol(const std::string &filename, std::ostream &buffer,
                   {
                     // Permute and reset to 1-based node tags.
                     const int &p = ElemNodesComsol[elem_type - 1][j];
-                    isline >> (*data)[i * (num_elem_nodes + 1) + 1 + p];
-                    (*data)[i * (num_elem_nodes + 1) + 1 + p] += (1 - nodes_start);
+                    int node;
+                    isline >> node;
+                    MFEM_VERIFY(isline, "Unexpected read failure parsing mesh file!");
+                    (*data)[i * (num_elem_nodes + 1) + 1 + p] =
+                        NodeTagComsol(node, nodes_start, num_nodes);
                   }
                 }
                 i++;
@@ -950,8 +1000,10 @@ void ConvertMeshComsol(const std::string &filename, std::ostream &buffer,
                 if (!skip_type)
                 {
                   std::istringstream ssline(line);
-                  ssline >> (*data)[i * (num_elem_nodes + 1)];
-                  (*data)[i * (num_elem_nodes + 1)] += geom_start;
+                  int geom_tag;
+                  ssline >> geom_tag;
+                  MFEM_VERIFY(ssline, "Unexpected read failure parsing mesh file!");
+                  (*data)[i * (num_elem_nodes + 1)] = GeomTagComsol(geom_tag, geom_start);
                 }
                 i++;
               }
@@ -978,42 +1030,43 @@ void ConvertMeshComsol(const std::string &filename, std::ostream &buffer,
         skip_type = (elem_type == 0);
         MFEM_VERIFY(skip_type || !elem_nodes.contains(elem_type),
                     "Duplicate element types found in COMSOL mesh file!");
-        input.read(reinterpret_cast<char *>(&num_elem_nodes), sizeof(int));
+        ReadComsolBinary(input, &num_elem_nodes);
         MFEM_VERIFY(num_elem_nodes > 0,
                     "COMSOL element type " << elem_type << " has no nodes!");
         MFEM_VERIFY(skip_type || num_elem_nodes == ElemNumNodes[elem_type - 1],
                     "Mismatch between COMSOL and Gmsh element types!");
 
         // Parse all element nodes.
-        input.read(reinterpret_cast<char *>(&num_elem), sizeof(int));
+        ReadComsolBinary(input, &num_elem);
         MFEM_VERIFY(num_elem > 0,
                     "COMSOL mesh file has no elements of type " << elem_type << "!");
         std::vector<int> *data = nullptr;
         if (!skip_type)
         {
           data = &elem_nodes[elem_type];
-          data->resize(num_elem * (num_elem_nodes + 1));  // Node tags + geometry tag
+          // Node tags + geometry tag.
+          data->resize(ArraySizeComsol(num_elem, num_elem_nodes + 1, file_size));
         }
         int i = 0;
-        std::vector<int> nodes(num_elem_nodes);
+        std::vector<int> nodes(ArraySizeComsol(num_elem_nodes, 1, file_size));
         while (i < num_elem)
         {
-          input.read(reinterpret_cast<char *>(nodes.data()),
-                     static_cast<std::streamsize>(num_elem_nodes * sizeof(int)));
+          ReadComsolBinary(input, nodes.data(), num_elem_nodes);
           if (!skip_type)
           {
             for (int j = 0; j < num_elem_nodes; j++)
             {
               // Permute and reset to 1-based node tags.
               const int &p = ElemNodesComsol[elem_type - 1][j];
-              (*data)[i * (num_elem_nodes + 1) + 1 + p] = nodes[j] + (1 - nodes_start);
+              (*data)[i * (num_elem_nodes + 1) + 1 + p] =
+                  NodeTagComsol(nodes[j], nodes_start, num_nodes);
             }
           }
           i++;
         }
 
         // Parse element geometry tags.
-        input.read(reinterpret_cast<char *>(&num_elem_geom), sizeof(int));
+        ReadComsolBinary(input, &num_elem_geom);
         MFEM_VERIFY(num_elem_geom == num_elem,
                     "COMSOL mesh file should have geometry tags for all elements!");
 
@@ -1025,10 +1078,10 @@ void ConvertMeshComsol(const std::string &filename, std::ostream &buffer,
         int geom_tag;
         while (i < num_elem)
         {
-          input.read(reinterpret_cast<char *>(&geom_tag), sizeof(int));
+          ReadComsolBinary(input, &geom_tag);
           if (!skip_type)
           {
-            (*data)[i * (num_elem_nodes + 1)] = geom_tag + geom_start;
+            (*data)[i * (num_elem_nodes + 1)] = GeomTagComsol(geom_tag, geom_start);
           }
           i++;
         }

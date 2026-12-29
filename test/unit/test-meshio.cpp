@@ -4,9 +4,11 @@
 #include <algorithm>
 #include <array>
 #include <cstring>
+#include <filesystem>
 #include <fstream>
 #include <sstream>
 #include <string>
+#include <utility>
 #include <vector>
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
@@ -74,8 +76,7 @@ struct GmshElement
   std::vector<int> nodes;
 };
 
-// Parse the elements out of a Gmsh v2.2 buffer, for the element types the Nastran tests
-// use.
+// Parse the elements out of a Gmsh v2.2 buffer, for the element types the tests use.
 std::vector<GmshElement> ParseGmshElements(const std::string &gmsh)
 {
   auto NumNodes = [](int type)
@@ -84,6 +85,8 @@ std::vector<GmshElement> ParseGmshElements(const std::string &gmsh)
     {
       case 2:  // 3-node triangle
         return 3;
+      case 4:  // 4-node tetrahedron
+        return 4;
       case 9:  // 6-node triangle
         return 6;
       case 11:  // 10-node tetrahedron
@@ -222,6 +225,79 @@ constexpr const char *gmsh_bdf_large =
     "CTETRA  2       1       1       3       4       2       7       10      \n"
     "        8       5       6       9       \n"
     "ENDDATA\n";
+
+// A tetrahedron and its four boundary triangles as a COMSOL mesh file.
+struct ComsolMesh
+{
+  int num_nodes = 4, num_tri = 4, num_tet = 1, last_node = 3;
+
+  std::string Write(bool binary) const
+  {
+    std::ostringstream f;
+    auto Put = [&](auto... values)
+    {
+      if (binary)
+      {
+        (f.write(reinterpret_cast<const char *>(&values), sizeof(values)), ...);
+      }
+      else
+      {
+        ((f << values << ' '), ...);
+        f << '\n';
+      }
+    };
+    auto PutString = [&](const std::string &str)
+    {
+      if (binary)
+      {
+        Put(static_cast<int>(str.size()));
+        for (char c : str)
+        {
+          Put(static_cast<int>(c));
+        }
+      }
+      else
+      {
+        f << str.size() << ' ' << str << '\n';
+      }
+    };
+    Put(0, 1);  // File version
+    Put(1);
+    PutString("mesh1");
+    Put(1);
+    PutString("obj");
+    Put(0, 0, 1);  // Object version
+    PutString("Mesh");
+    Put(4);  // Mesh version
+    Put(3);  // Space dimension
+    Put(num_nodes);
+    Put(0);  // First node index
+    Put(0.0, 0.0, 0.0);
+    Put(1.0, 0.0, 0.0);
+    Put(0.0, 1.0, 0.0);
+    Put(0.0, 0.0, 1.0);
+    Put(2);  // Number of element types
+    PutString("tri");
+    Put(3);
+    Put(num_tri);
+    Put(0, 2, 1);
+    Put(0, 1, 3);
+    Put(1, 2, 3);
+    Put(0, 3, 2);
+    Put(num_tri);
+    Put(0);  // Geometry indices, 0-based for boundary elements
+    Put(1);
+    Put(2);
+    Put(3);
+    PutString("tet");
+    Put(4);
+    Put(num_tet);
+    Put(0, 1, 2, last_node);
+    Put(num_tet);
+    Put(1);
+    return f.str();
+  }
+};
 
 }  // namespace
 
@@ -400,4 +476,72 @@ TEST_CASE_METHOD(palace::test::SharedTempDir, "Nastran meshes exported by Gmsh",
   CHECK(elems[1].type == 11);  // 10-node tetrahedron
   CHECK(elems[1].geom == 1);
   CHECK(elems[1].nodes == std::vector<int>{1, 3, 4, 2, 7, 10, 8, 5, 9, 6});
+}
+
+// The converter sizes and fills its arrays with the counts and node indices of the file.
+TEST_CASE_METHOD(palace::test::SharedTempDir, "COMSOL mesh files", "[meshio][Serial]")
+{
+  const bool binary = GENERATE(true, false);
+  CAPTURE(binary);
+  auto Convert = [&](const std::string &file, std::uintmax_t file_size = 0)
+  {
+    const auto path = temp_dir / (binary ? "mesh.mphbin" : "mesh.mphtxt");
+    std::ofstream(path, std::ios::binary) << file;
+    if (file_size > 0)
+    {
+      std::filesystem::resize_file(path, file_size);
+    }
+    std::stringstream buffer;
+    mesh::ConvertMeshComsol(path.string(), buffer);
+    return buffer.str();
+  };
+  using Catch::Matchers::ContainsSubstring;
+  const auto valid = ComsolMesh{}.Write(binary);
+  SECTION("Valid")
+  {
+    const auto gmsh = Convert(valid);
+    const auto nodes = ParseGmshNodes(gmsh);
+    REQUIRE(nodes.size() == 4);
+    CHECK(nodes[1] == std::array<double, 3>{1.0, 0.0, 0.0});
+    auto elems = ParseGmshElements(gmsh);
+    REQUIRE(elems.size() == 5);
+    std::ranges::sort(elems, {}, [](const auto &e) { return std::pair(e.type, e.geom); });
+    CHECK(elems[0].geom == 1);
+    CHECK(elems[0].nodes == std::vector<int>{1, 3, 2});
+    CHECK(elems[4].geom == 1);
+    CHECK(elems[4].nodes == std::vector<int>{1, 2, 3, 4});
+  }
+  SECTION("Invalid counts")
+  {
+    const auto message = ContainsSubstring("Invalid number of nodes or elements");
+    CHECK_THROWS_WITH(Convert(ComsolMesh{.num_nodes = 1000000}.Write(binary)), message);
+    // The array sizes are 2 or 4 modulo 2^32, and the file is large enough for the counts.
+    const std::uintmax_t size = 8589934592;
+    CHECK_THROWS_WITH(Convert(ComsolMesh{.num_nodes = 1431655766}.Write(binary), size),
+                      message);
+    CHECK_THROWS_WITH(Convert(ComsolMesh{.num_tri = 1073741825}.Write(binary), size),
+                      message);
+    CHECK_THROWS_WITH(Convert(ComsolMesh{.num_tet = 858993460}.Write(binary), size),
+                      message);
+  }
+  SECTION("Node not in the mesh")
+  {
+    const auto message = ContainsSubstring("node which is not in the mesh");
+    CHECK_THROWS_WITH(Convert(ComsolMesh{.last_node = -1}.Write(binary)), message);
+    CHECK_THROWS_WITH(Convert(ComsolMesh{.last_node = 4}.Write(binary)), message);
+  }
+  SECTION("Missing values")
+  {
+    const auto message = ContainsSubstring("Unexpected read failure");
+    CHECK_THROWS_WITH(Convert(valid.substr(0, valid.size() - 4)), message);
+    if (!binary)
+    {
+      for (std::string line : {"1 0 0 \n", "0 1 2 3 \n"})
+      {
+        auto file = valid;
+        file.erase(file.find(line), 2);
+        CHECK_THROWS_WITH(Convert(file), message);
+      }
+    }
+  }
 }
