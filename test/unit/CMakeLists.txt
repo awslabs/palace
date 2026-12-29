@@ -158,6 +158,10 @@ add_executable(unit-tests
   ${CMAKE_CURRENT_SOURCE_DIR}/test-identificationv2find3dspread.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/test-identificationv2servingplacing.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/test-identificationv2servingplacingpass.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/test-identificationv2spreadpack.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/test-identificationv2edgesplits.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/test-identificationv2foldspread.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/test-identificationv2providerspread.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/test-identificationv2servingsolve.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/test-initialguess.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/test-interfaceownership.cpp
@@ -507,6 +511,20 @@ add_test(NAME failfast-AbnormalExitAbortsAllRanks
 set_tests_properties(failfast-AbnormalExitAbortsAllRanks PROPERTIES
   ENVIRONMENT "${PALACE_TESTS_OMP_ENV};PALACE_TEST_ABNORMAL_EXIT=1"
   PASS_REGULAR_EXPRESSION "Abnormal exit on MPI rank [0-9]+ before the end of the program: aborting all ranks"
+  TIMEOUT 120
+  PROCESSORS ${PALACE_TESTS_PROCESSORS}
+)
+
+# The spread's messages (identification v2): an MPI error returned in a block's messages
+# must abort the job with its line, not leave the root and a rank out of step.
+add_test(NAME failfast-SpreadMpiErrorAbortsAllRanks
+  COMMAND ${MPIEXEC_EXECUTABLE} ${MPIEXEC_NUMPROC_FLAG} ${PALACE_TESTS_NUMPROC} ${MPIEXEC_PREFLAGS}
+          $<TARGET_FILE:unit-tests> ${MPIEXEC_POSTFLAGS}
+          "IdentificationV2 spread: an MPI error in a block's messages ends the job"
+)
+set_tests_properties(failfast-SpreadMpiErrorAbortsAllRanks PROPERTIES
+  ENVIRONMENT "${PALACE_TESTS_OMP_ENV};PALACE_TEST_SPREAD_MPI_ERROR=1"
+  PASS_REGULAR_EXPRESSION "identification v2 spread: an MPI error in a block's head received"
   TIMEOUT 120
   PROCESSORS ${PALACE_TESTS_PROCESSORS}
 )
