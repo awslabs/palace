@@ -292,7 +292,8 @@ public:
                                              std::complex<double> s) const;
   // The scale r(s) = √(s ε_w(s))/√(s ε∞), with the wave permittivity ε_w, of the wave
   // number and admittance of a frequency-dependent material in an absorbing boundary
-  // condition: at a real ω, that of the outgoing or decaying wave, Re(s r) ≥ 0. √(ε_w/ε∞)
+  // condition: at a real ω, that of the outgoing or decaying wave, with Re(s r) ≥ 0 in a
+  // passive medium. √(ε_w/ε∞)
   // can have the other sign where Re ε_w < 0 (see permittivitymodel.hpp).
   std::complex<double> EvaluateFrequencyDependentWaveScale(std::size_t material_idx,
                                                            std::complex<double> s) const;

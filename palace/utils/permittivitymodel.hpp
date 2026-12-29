@@ -37,9 +37,9 @@ namespace palace::permittivity
 // the gap of a Mattis-Bardeen superconductor, where σ changes on a scale of Re ω. At a
 // real s = ν > 0, as in the static anchor solves of circuit synthesis, σ(s) is real and
 // positive, and is taken as σ₁(ν) + |σ₂(ν)|, exact for the two-fluid model of a constant σ₁
-// and London carriers, σ₂ ∝ 1/ω, and for a constant permittivity, σ₂ ∝ -ω. For a cold
-// Mattis-Bardeen superconductor, √σ is then within 1% of its exact value for ν below 0.15
-// of the gap frequency, and within 30% above it.
+// and London carriers, σ₂ ∝ 1/ω, and within a table for a constant permittivity, σ₂ ∝ -ω.
+// For a cold Mattis-Bardeen superconductor, √σ is then within 1% of its exact value for ν
+// below 0.15 of the gap frequency, and within 30% above it.
 //
 // The wave number of a medium with the admittivity y(s) = σ + s ε(s) is k = √(s μ) √y(s),
 // with principal roots. For a passive medium, Re y ≥ 0 at a real ω, which is off the branch

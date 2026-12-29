@@ -357,7 +357,8 @@ has, enters with $\nu^2\bm{M}$. A `"Conductivity"` term, which vanishes at DC fo
 normal conductor, enters at $s = \nu$ instead, where it is real and positive and a good conductor
 nearly PEC. The `"MattisBardeen"` and `"TabulatedConductivity"` terms of its conductor have the
 conductivity $\sigma_1(\nu) + |\sigma_2(\nu)|$ there, with constant $\sigma_1$ and $\omega\sigma_2$
-outside a table.
+outside a table. For a cold superconductor, $\sqrt{\sigma}$ is then within 1% of its exact value for
+$\nu$ below 0.15 of the gap frequency $2\Delta/h$, and up to 30% too small near the gap and above it.
 The frequency-dependent `"Permittivity"` terms of materials, the wave-port terms, and the
 second-order `"Absorbing"` term, a pole at $\omega = 0$ with no static limit, are left out.
 Leaving out a wave port is its DC limit for a TEM or quasi-TEM mode, but not for other modes, whose
@@ -438,7 +439,8 @@ the quasistatic anchor `anchor_<idx>_re` above, and each other frequency $\nu_k$
 order, adds the screened response $\bm{x}(\nu_k) = (\bm{K} + \nu_k^2\bm{M})^{-1}\bm{b}_p$ of
 the port as a further column, `anchor_<idx>_nu<k>_re` with $k = 1, 2, \ldots$: the response at
 $s = \nu_k$ of the lossless DC-limit model above, which is that of the device only when it has
-neither damping nor frequency-dependent terms other than `"Conductivity"` boundaries. When the
+neither damping nor frequency-dependent terms other than `"Conductivity"` boundaries, to the
+accuracy above of a superconductor. When the
 synthesized matrices are the Galerkin projection of these symmetric systems, as for the identity
 above, the synthesized circuit reproduces the screened response of the port, on the rows and
 columns of the basis of

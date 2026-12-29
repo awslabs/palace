@@ -196,7 +196,8 @@ std::complex<double>
 SurfaceConductivityOperator::EvaluateScalar(std::size_t group_idx,
                                             std::complex<double> omega) const
 {
-  // Surface impedance Z = iωμ/k of the conductor, k² = iωμσ(ω), with Re k ≥ 0 at a real ω:
+  // Surface impedance Z = iωμ/k of the conductor, k² = iωμσ(ω), with Re k ≥ 0 at a real ω
+  // for a passive one:
   // (1 + i)/(σδ) for a constant conductivity with skin depth δ, and Z coth(kh/2) for a
   // thickness h (Ansys HFSS user manual, "Surface Impedance Boundary Condition for Metal
   // Traces of Finite Thickness"). σ(ω) includes the displacement and polarization currents
