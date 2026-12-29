@@ -9,6 +9,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <functional>
+#include <span>
 #include <unordered_map>
 #include <utility>
 #include <vector>
@@ -85,7 +86,11 @@ public:
   void Nearest(const double *x, double &best, int &foot) const;
 
   // A ball (center c, radius r) proved wholly in the cell (+1), wholly out (-1), or
-  // undecided (0), by the 1-Lipschitz distances to the owned and the other slots.
+  // undecided (0), by the 1-Lipschitz distances to the owned and the other slots. The
+  // compiler may hold a copy of Distance in it (its choice moves with the rest of the
+  // file): such a copy's bits must be Distance's (the unit case "CutCellRule Classify
+  // equals Decide over Distance out of line at the boundary r" compares both forms to the
+  // bit).
   int Classify(const double *c, double r) const;
 
   // Classify's decision from the minimum distance at the ball's centre to the owned slot's
@@ -411,6 +416,52 @@ std::vector<std::array<double, 2>>
 ApplyPartitionCellRules(const PartitionCellRules &rules,
                         const mfem::ParFiniteElementSpace &fespace, const CellIntegrand &q,
                         const Permittivity &epsilon);
+
+// THE RULES AND THEIR ENERGIES TOGETHER, AN ELEMENT AT A TIME (no element's rules held):
+// for every integrand q[i], this process's part of ApplyPartitionCellRules(
+// BuildPartitionCellRules(fespace, segments, radius, tie_tolerance, slots, axisymmetric,
+// whole_scale), fespace, q[i], epsilon), BIT FOR BIT: the build's one loop hands each
+// element's rules to every integrand's compensated sums (the same element energies in the
+// same element, slot and level order, by the apply's own per-element body) and drops them.
+// The sums are held for the slots this process's elements meet: met[j] the j-th slot met
+// (its index in `slots`), local[i][j] integrand i's two levels there. Energies(i, comm):
+// integrand i's [slot][level] summed over the processes, the apply's own reduction on the
+// same numbers (collective). StreamPartitionCellEnergies itself is not collective: a throw
+// (the build's or an integrand's) is the caller's to tell before any reduction. `work`:
+// the build's counts, its seconds without the energies'; energy_seconds[i]: integrand i's.
+struct StreamedCellEnergies
+{
+  std::size_t slots = 0;
+  std::vector<std::size_t> met;
+  std::vector<std::vector<std::array<double, 2>>> local;
+  PartitionWork work;
+  std::vector<double> energy_seconds;
+  std::vector<std::array<double, 2>> Energies(std::size_t i, MPI_Comm comm) const;
+};
+StreamedCellEnergies
+StreamPartitionCellEnergies(const mfem::ParFiniteElementSpace &fespace,
+                            std::span<const CellIntegrand> q, const Permittivity &epsilon,
+                            const std::vector<Segment> &segments, double radius,
+                            double tie_tolerance, const std::vector<int> &slots,
+                            bool axisymmetric, std::array<double, 3> whole_scale);
+
+namespace internal
+{
+
+// For the unit cases only: each local element's ball (centre and radius) as the cut-cell
+// rules' build forms it (`built`: ElementBalls, where the compiler holds a copy of the
+// routine of an element's ball) and by that routine called out of line (`routine`): one a
+// local element, the two bit for bit equal.
+void ElementBallsTwoWays(const mfem::ParMesh &mesh,
+                         std::vector<std::array<double, 4>> &built,
+                         std::vector<std::array<double, 4>> &routine);
+
+// For the unit cases only: CellIndicator::Classify with every call in it inlined (a copy
+// holding Distance's and Decide's arithmetic), beside the product's Classify in whichever
+// form the compiler gives it.
+int ClassifyInlined(const CellIndicator &cell, const double *c, double r);
+
+}  // namespace internal
 
 }  // namespace palace::cutcell
 

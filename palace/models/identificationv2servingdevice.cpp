@@ -197,20 +197,21 @@ std::string DeviceCellRulesStage(MPI_Comm comm, std::size_t f,
 
 // The rules' build on every rank, or a stop told on every rank: cells cut for another mesh
 // than the space's (their pieces reach that mesh's elements only), or a refusal of the
-// build on any rank (a rank's list is its own share: its refusals are its own).
+// build on any rank (a rank's list is its own share: its refusals are its own). The build
+// returns the held rules or, streamed, the energies of its integrands.
 template <typename Build>
-cutcell::PartitionCellRules DeviceCellRulesBy(const mfem::ParFiniteElementSpace &fespace,
-                                              const DeviceCells &cells, const Build &build)
+auto DeviceCellRulesBy(const mfem::ParFiniteElementSpace &fespace, const DeviceCells &cells,
+                       const Build &build)
 {
   std::string error;
-  cutcell::PartitionCellRules rules;
+  decltype(build()) rules{};
   if (cells.cut_for != nullptr && cells.cut_for != fespace.GetParMesh())
   {
     error = "IDENTIFICATION v2 the device cells: cut for another mesh than the space's";
   }
   try
   {
-    rules = error.empty() ? build() : cutcell::PartitionCellRules{};
+    rules = error.empty() ? build() : decltype(build()){};
   }
   catch (const std::exception &e)
   {
@@ -332,6 +333,42 @@ void CutToReach(const cutcell::RulesReach &reach, const owners::OwnerGeometry &g
   }
 }
 
+// THE DEVICE'S CUT (one function for the pieces and for the candidate grid's blocks): the
+// sites and the P4 segments wanted (1) for the cut-cell rules on cut_for's local elements;
+// none: every site and segment.
+struct DeviceCut
+{
+  std::vector<DeviceSiteAt> sites;
+  std::vector<std::uint8_t> wanted;
+};
+DeviceCut DeviceCutOf(const owners::OwnerGeometry &g, const mfem::ParMesh *cut_for)
+{
+  // Per (chain, piece) its first and last P4 segment: the segments of the sites' pieces.
+  std::map<std::pair<std::int32_t, std::int32_t>, std::array<std::size_t, 2>> of_piece;
+  for (std::size_t s = 0; s < g.segments.size(); s++)
+  {
+    const owners::OwnerSegment &seg = g.segments[s];
+    const auto [it, fresh] =
+        of_piece.try_emplace({seg.chain, seg.piece}, std::array<std::size_t, 2>{s, s});
+    if (!fresh && seg.t0 < g.segments[it->second[0]].t0)
+    {
+      it->second[0] = s;
+    }
+    if (!fresh && seg.t1 > g.segments[it->second[1]].t1)
+    {
+      it->second[1] = s;
+    }
+  }
+  DeviceCut out;
+  out.sites = DeviceSitesAt(g, of_piece);
+  out.wanted.assign(g.segments.size(), 1);
+  if (cut_for != nullptr)
+  {
+    CutToReach(DeviceReach(g, *cut_for), g, out.sites, out.wanted);
+  }
+  return out;
+}
+
 }  // namespace
 
 DevicePieces DevicePiecesOf(const owners::BroadcastGeometry &geometry,
@@ -360,28 +397,7 @@ DevicePieces DevicePiecesOf(const owners::BroadcastGeometry &geometry,
   CoverCuts(geometry, table, owner_row, to_um, lambda);
   DevicePieces out;
   out.radius = g.R, out.tie_tolerance = g.delta, out.cut_for = cut_for;
-  // Per (chain, piece) its first and last P4 segment: the segments of the sites' pieces.
-  std::map<std::pair<std::int32_t, std::int32_t>, std::array<std::size_t, 2>> of_piece;
-  for (std::size_t s = 0; s < g.segments.size(); s++)
-  {
-    const owners::OwnerSegment &seg = g.segments[s];
-    const auto [it, fresh] =
-        of_piece.try_emplace({seg.chain, seg.piece}, std::array<std::size_t, 2>{s, s});
-    if (!fresh && seg.t0 < g.segments[it->second[0]].t0)
-    {
-      it->second[0] = s;
-    }
-    if (!fresh && seg.t1 > g.segments[it->second[1]].t1)
-    {
-      it->second[1] = s;
-    }
-  }
-  std::vector<DeviceSiteAt> sites = DeviceSitesAt(g, of_piece);
-  std::vector<std::uint8_t> wanted(g.segments.size(), 1);
-  if (cut_for != nullptr)
-  {
-    CutToReach(DeviceReach(g, *cut_for), g, sites, wanted);
-  }
+  auto [sites, wanted] = DeviceCutOf(g, cut_for);
   std::vector<std::int64_t> first_piece(g.segments.size(), -1),
       last_piece(g.segments.size(), -1);
   for (std::size_t s = 0; s < g.segments.size(); s++)
@@ -414,8 +430,8 @@ DevicePieces DevicePiecesOf(const owners::BroadcastGeometry &geometry,
     }
     last_piece[s] = static_cast<std::int64_t>(out.pieces.size()) - 1;
   }
-  // The sites' points, keys and adjacent pieces.
-  const owners::SegmentGrid grid(g.segments, g.R);
+  // The sites' points, keys and adjacent pieces (on the classifier's candidate grid).
+  const owners::SegmentGrid &grid = classify.Grid();
   for (const DeviceSiteAt &at : sites)
   {
     DeviceSite &site = out.sites.emplace_back();
@@ -426,6 +442,56 @@ DevicePieces DevicePiecesOf(const owners::BroadcastGeometry &geometry,
     site.out = (at.out < 0) ? -1 : first_piece[static_cast<std::size_t>(at.out)];
   }
   return out;
+}
+
+void AddDeviceKeyBlocks(const owners::OwnerGeometry &g, const mfem::ParMesh &cut_for,
+                        owners::CellBlocks &blocks)
+{
+  const DeviceCut cut = DeviceCutOf(g, &cut_for);
+  const double reach = g.R + g.delta;  // the keys' query: Near(x, R + delta)
+  for (std::size_t s = 0; s < g.segments.size(); s++)
+  {
+    if (cut.wanted[s] != 0)  // its pieces' key points lie on it
+    {
+      const owners::OwnerSegment &seg = g.segments[s];
+      blocks.Add({std::min(seg.a[0], seg.b[0]), std::min(seg.a[1], seg.b[1]),
+                  std::min(seg.a[2], seg.b[2])},
+                 {std::max(seg.a[0], seg.b[0]), std::max(seg.a[1], seg.b[1]),
+                  std::max(seg.a[2], seg.b[2])},
+                 reach);
+    }
+  }
+  for (const DeviceSiteAt &at : cut.sites)
+  {
+    const Point3 &x = g.chains[at.chain].x[at.node];
+    blocks.Add(x, x, reach);
+  }
+}
+
+std::string DevicePiecesKeptLine(MPI_Comm comm, const DevicePieces &pieces)
+{
+  const bool root = Mpi::Root(comm);
+  const auto p = static_cast<long long>(pieces.pieces.size()),
+             s = static_cast<long long>(pieces.sites.size());
+  constexpr long long none = std::numeric_limits<long long>::max();
+  long long least[2] = {root ? none : p, root ? none : s},
+            most[2] = {root ? 0 : p, root ? 0 : s};
+  long long sum[4] = {root ? 0 : p, root ? 0 : s, root ? p : 0, root ? s : 0};
+  Mpi::GlobalMin(2, least, comm);
+  Mpi::GlobalMax(2, most, comm);
+  Mpi::GlobalSum(4, sum, comm);
+  if (Mpi::Size(comm) == 1)
+  {
+    return fmt::format("Identification v2 serving, the device pieces: one rank, the whole "
+                       "lists ({} pieces, {} sites)",
+                       p, s);
+  }
+  return fmt::format(
+      "Identification v2 serving, the device pieces kept by the {} ranks but the root "
+      "(whose lists are whole): pieces {} at least, {} at most, {} in all, of {}; sites "
+      "{} at least, {} at most, {} in all, of {}",
+      Mpi::Size(comm) - 1, least[0], most[0], sum[0], sum[2], least[1], most[1], sum[1],
+      sum[3]);
 }
 
 DeviceCells DeviceCellsAt(const DevicePieces &pieces, const CellClassifier &classify,
@@ -630,6 +696,71 @@ cutcell::PartitionCellRules DeviceCellRules(const mfem::ParFiniteElementSpace &f
   return rules;
 }
 
+namespace
+{
+
+void EnergyScaleOrThrow(double to_joule)
+{
+  if (!std::isfinite(to_joule) || !(to_joule > 0.0))
+  {
+    throw std::invalid_argument(
+        fmt::format("IDENTIFICATION v2 the device cells: the energy scale {} J", to_joule));
+  }
+}
+
+// The root's refusal of part f's slot records (empty: none; another rank's: empty).
+std::string SlotRecordsRefusal(MPI_Comm comm, const std::vector<std::int64_t> &record,
+                               std::size_t slots, std::size_t f,
+                               const std::vector<ServedRecord> &records)
+{
+  if (!Mpi::Root(comm))
+  {
+    return {};
+  }
+  if (record.size() != slots)
+  {
+    return fmt::format("IDENTIFICATION v2 the device cells: part {} holds {} records for "
+                       "{} slots",
+                       f, record.size(), slots);
+  }
+  for (const std::int64_t k : record)
+  {
+    if (k < 0 || static_cast<std::size_t>(k) >= records.size() ||
+        records[static_cast<std::size_t>(k)].record.field.field !=
+            static_cast<std::int32_t>(f))
+    {
+      return fmt::format("IDENTIFICATION v2 the device cells: a slot's record {} is not "
+                         "one of the root's {} at part {}",
+                         k, records.size(), f);
+    }
+  }
+  return {};
+}
+
+// The root's records of a part from its slots' energies e ([slot][level], summed over the
+// processes).
+void SetDeviceCellRecords(const std::vector<std::array<double, 2>> &e,
+                          const std::vector<std::int64_t> &record, double to_joule,
+                          std::vector<ServedRecord> &records)
+{
+  std::map<std::int64_t, std::array<double, 2>> sum;  // per record its levels 2 and 3
+  for (std::size_t i = 0; i < record.size(); i++)
+  {
+    auto &s = sum[record[i]];
+    s[0] += e[i][0], s[1] += e[i][1];
+  }
+  for (const auto &[k, s] : sum)
+  {
+    ServedRecord &r = records[static_cast<std::size_t>(k)];
+    r.record.cell_device = to_joule * s[1];
+    r.record.cell_bar = to_joule * std::abs(s[1] - s[0]);
+    r.record.cell_device_d = (r.cell_word == kCellReadWord) ? r.record.cell_device : 0.0;
+    r.cell_device_evaluated = true;
+  }
+}
+
+}  // namespace
+
 void DeviceCellEnergies(const mfem::ParFiniteElementSpace &fespace,
                         const cutcell::CellIntegrand &q,
                         const cutcell::Permittivity &epsilon, const DeviceCells &cells,
@@ -648,51 +779,69 @@ void DeviceCellEnergies(const cutcell::PartitionCellRules &rules,
                         std::size_t f, std::vector<ServedRecord> &records)
 {
   const auto started = std::chrono::steady_clock::now();  // its stage line (WR-R25 (A))
-  if (!std::isfinite(to_joule) || !(to_joule > 0.0))
-  {
-    throw std::invalid_argument(
-        fmt::format("IDENTIFICATION v2 the device cells: the energy scale {} J", to_joule));
-  }
+  EnergyScaleOrThrow(to_joule);
   MPI_Comm comm = fespace.GetComm();
-  std::string error;
-  if (Mpi::Root(comm) && record.size() != rules.slots)
-  {
-    error = fmt::format("IDENTIFICATION v2 the device cells: part {} holds {} records for "
-                        "{} slots",
-                        f, record.size(), rules.slots);
-  }
-  for (std::size_t i = 0; i < record.size() && error.empty() && Mpi::Root(comm); i++)
-  {
-    const std::int64_t k = record[i];
-    if (k < 0 || static_cast<std::size_t>(k) >= records.size() ||
-        records[static_cast<std::size_t>(k)].record.field.field !=
-            static_cast<std::int32_t>(f))
-    {
-      error = fmt::format("IDENTIFICATION v2 the device cells: a slot's record {} is not "
-                          "one of the root's {} at part {}",
-                          k, records.size(), f);
-    }
-  }
-  StopOnAnyRank(comm, error);
+  StopOnAnyRank(comm, SlotRecordsRefusal(comm, record, rules.slots, f, records));
   const auto e = cutcell::ApplyPartitionCellRules(rules, fespace, q, epsilon);
   if (Mpi::Root(comm))
   {
-    std::map<std::int64_t, std::array<double, 2>> sum;  // per record its levels 2 and 3
-    for (std::size_t i = 0; i < record.size(); i++)
-    {
-      auto &s = sum[record[i]];
-      s[0] += e[i][0], s[1] += e[i][1];
-    }
-    for (const auto &[k, s] : sum)
-    {
-      ServedRecord &r = records[static_cast<std::size_t>(k)];
-      r.record.cell_device = to_joule * s[1];
-      r.record.cell_bar = to_joule * std::abs(s[1] - s[0]);
-      r.record.cell_device_d = (r.cell_word == kCellReadWord) ? r.record.cell_device : 0.0;
-      r.cell_device_evaluated = true;
-    }
+    SetDeviceCellRecords(e, record, to_joule, records);
   }
   PrintServingStage(comm, fmt::format("the device cells' energies, part {}", f), started);
+}
+
+void DeviceCellEnergiesStreamed(const mfem::ParFiniteElementSpace &fespace,
+                                std::span<const cutcell::CellIntegrand> q,
+                                const cutcell::Permittivity &epsilon,
+                                const DeviceCells &cells,
+                                std::span<const std::vector<std::int64_t>> record,
+                                double to_joule, std::size_t f0,
+                                std::vector<ServedRecord> &records, bool axisymmetric)
+{
+  const auto started = std::chrono::steady_clock::now();  // the rules' stage line
+  const auto seconds = [](double s)
+  {
+    return std::chrono::duration_cast<std::chrono::steady_clock::duration>(
+        std::chrono::duration<double>(s));
+  };
+  EnergyScaleOrThrow(to_joule);
+  if (record.size() != q.size())
+  {
+    throw std::invalid_argument("IDENTIFICATION v2 the device cells: one slot records "
+                                "list an integrand");
+  }
+  MPI_Comm comm = fespace.GetComm();
+  for (std::size_t i = 0; i < q.size(); i++)  // every field's refusal before the build
+  {
+    StopOnAnyRank(comm,
+                  SlotRecordsRefusal(comm, record[i], cells.slots.size(), f0 + i, records));
+  }
+  const auto streamed =
+      DeviceCellRulesBy(fespace, cells,
+                        [&]
+                        {
+                          return cutcell::StreamPartitionCellEnergies(
+                              fespace, q, epsilon, cells.segments, cells.radius,
+                              cells.tie_tolerance, cells.slots, axisymmetric, cells.scale);
+                        });
+  double energy = 0.0;  // the build's line: its own seconds, the energies' apart
+  for (const double s : streamed.energy_seconds)
+  {
+    energy += s;
+  }
+  PrintServingStage(comm, DeviceCellRulesStage(comm, f0, streamed.work),
+                    started + seconds(energy));
+  for (std::size_t i = 0; i < q.size(); i++)
+  {
+    const auto at = std::chrono::steady_clock::now();
+    const auto e = streamed.Energies(i, comm);
+    if (Mpi::Root(comm))
+    {
+      SetDeviceCellRecords(e, record[i], to_joule, records);
+    }
+    PrintServingStage(comm, fmt::format("the device cells' energies, part {}", f0 + i),
+                      at - seconds(streamed.energy_seconds[i]));
+  }
 }
 
 }  // namespace palace::identv2

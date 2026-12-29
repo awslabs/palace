@@ -3828,6 +3828,18 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     records and coordinate scale, so that every rule and every cell energy is the whole
     lists' to the bit. Two fields' cells share their rules where the first process finds its
     whole cells the same. A refusal of the rules' build on one process stops every process.
+  - THE SERVING'S CANDIDATE GRID FORMED ONCE, A PROCESS'S OWN, AND THE CUT-CELL RULES NEVER
+    HELD, WITH EVERY OUTPUT UNCHANGED: the grid that finds a point's candidate owners is
+    formed once a batch with the surface cells' cut (no longer by every classifier, the
+    device pieces and the port keys of every field), whole on the first process and, on
+    every other, holding only the cell blocks its keys read; the owner cells' stage reads a
+    grid of its own elements' blocks; a query outside a process's blocks stops every
+    process by name. The class table's run words stay on the first process, their one
+    reader. On the Maxwell route the fields of one cell geometry share one build of the
+    cut-cell rules whose rules are built, read by every field's sums and dropped element by
+    element, never held, and their integrands share one table of reference shapes. The cost
+    is time: the Maxwell cells' stage takes 8 to 15 percent longer (two matched pairs of
+    desktop runs of 16 fields at 8 processes; 3 to 4 percent of the run).
 
 #### Bug Fixes
 
