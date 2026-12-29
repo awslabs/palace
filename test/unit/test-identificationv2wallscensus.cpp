@@ -591,10 +591,12 @@ std::array<double, 3> TakenAndDiffering(mfem::ParMesh &mesh,
 
 }  // namespace
 
-TEST_CASE("IdentificationV2 walls census: A PERIODIC MESH READS NO KNOT FROM THE WALK (its "
-          "leaves across the seam have GetVertex corners off their nodes: every knot is "
-          "located as without the walk; the same box without the seam reads them)",
-          "[identificationv2][Serial][Parallel]")
+TEST_CASE(
+    "IdentificationV2 walls census: A PERIODIC MESH READS NO KNOT FROM THE WALK (its "
+    "node space is discontinuous: its leaves across the seam have GetVertex corners off "
+    "their nodes; every knot is located as without the walk; the same box without the "
+    "seam reads them)",
+    "[identificationv2][Serial][Parallel]")
 {
   // A box periodic in x, its interior vertices moved in x (leaves of different sizes).
   const int n = 4;
@@ -680,6 +682,46 @@ TEST_CASE(
   CHECK(counts[1] == 0.0);
   CHECK(counts[2] >= 4.0);  // the rule acts: c' holds the knots of its reach
   MPI_Comm_free(&pair);
+}
+
+TEST_CASE(
+    "IdentificationV2 walls census: A MESH WITH CONTINUOUS NODES A ROUNDING OFF ITS "
+    "VERTICES READS ITS KNOTS FROM THE WALK (order-1 nodes as a loaded mesh gets them, "
+    "each moved by one unit in the last place: knots read, none differs)",
+    "[identificationv2][Serial][Parallel]")
+{
+  mfem::Mesh serial =
+      mfem::Mesh::MakeCartesian3D(4, 4, 4, mfem::Element::TETRAHEDRON, 1.0, 1.0, 1.0);
+  for (int i = 0; i < serial.GetNV(); i++)
+  {
+    double *v = serial.GetVertex(i);
+    v[1] += (v[1] > 1.0e-9 && v[1] < 1.0 - 1.0e-9) ? 0.03 * std::sin(5.1 * i) : 0.0;
+  }
+  serial.EnsureNodes();
+  mfem::GridFunction &nodes = *serial.GetNodes();
+  for (int i = 0; i < nodes.Size(); i++)
+  {
+    nodes(i) = std::nextafter(nodes(i), 2.0);
+  }
+  mfem::ParMesh mesh(MPI_COMM_WORLD, serial);
+  CHECK(std::isfinite(WalkedKnotUnit(mesh)));
+  const auto counts = TakenAndDiffering(mesh, KnotsInLeaves(mesh, 40, 3));
+  CHECK(counts[0] > 0.0);
+  CHECK(counts[1] == 0.0);
+}
+
+TEST_CASE("IdentificationV2 walls census: A MESH WITH A DISCONTINUOUS NODE SPACE READS NO "
+          "KNOT FROM THE WALK (not periodic: a caution that costs time only)",
+          "[identificationv2][Serial][Parallel]")
+{
+  mfem::Mesh serial =
+      mfem::Mesh::MakeCartesian3D(2, 2, 2, mfem::Element::TETRAHEDRON, 1.0, 1.0, 1.0);
+  serial.SetCurvature(1, true);
+  mfem::ParMesh mesh(MPI_COMM_WORLD, serial);
+  CHECK(std::isnan(WalkedKnotUnit(mesh)));
+  const auto counts = TakenAndDiffering(mesh, KnotsInLeaves(mesh, 40, 5));
+  CHECK(counts[0] == 0.0);
+  CHECK(counts[1] == 0.0);
 }
 
 TEST_CASE("IdentificationV2 walls census: A CURVED MESH READS NO KNOT FROM THE WALK (its "
