@@ -596,7 +596,7 @@ struct RunCheckServing
   std::vector<MaxwellRunCheck> local;
   ServedEnergies whole;
   ServingPlan plan;
-  HandOver handover;
+  RouteHandOver handover;
   LookupStations stations;
   StoreIndexRow row;
 };
@@ -622,7 +622,7 @@ RunCheckServing ServeRunChecks(MPI_Comm comm)
   route.store = MaxwellStore();
   StationRun key;
   key.claim_kind = 0, key.stretch = 7, key.s_lo = 0.0, key.s_hi = 20.0;
-  route.handover.runs = {key};
+  route.handover.Whole().runs = {key};
   out.handover = route.handover;
   ServingRunSettings settings = {MaxwellSettings(), 4, 1.9};
   auto serial = MaxwellBox(6);
