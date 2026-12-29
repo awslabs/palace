@@ -3488,6 +3488,26 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     multiply, add or subtract, fused or not, lies on the path of the spread's kernels in
     the units compiled with the compiler's default contraction.
 
+  - THE REST OF THE MATCHING OVER THE WAITING PROCESSES, AND ITS FREED MEMORY GIVEN BACK
+    (identification v2): the fold decision's readings from each edge's flood on
+    (`FoldSectionsKernel`) and the provider map's uncertain corners
+    (`UncertainCornersKernel`, for chains read with the provider stage's own calls) are
+    answered by the waiting processes as the other stages' items are; the edge stage's
+    second and third subdivisions read their splits from the first (the third, the
+    surface's, only where no untagged face remains); every process, the root included,
+    builds the fillets' arc-length table at once before the edges' folds (the root built it
+    in the folds, then each other process at its first chain of the class statement while
+    the root waited: about 2 s of the wall at every process count); an exception of the
+    folds on the root is a stop told on every process; at the matching's end every process
+    gives its freed pages back to the system before the solves, and a line says how much.
+    Every output is unchanged, at every process count. The spread's packers take
+    arithmetic, enum, `std::array` and `std::pair` values only; an MPI error in its
+    messages ends the job with a line; and
+    `scripts/check-identificationv2-kernel-fp` follows every function a kernel reaches in
+    libpalace, taken addresses and pointers held in data included, failing on a
+    floating-point multiply, add or subtract in any unit whose last `-ffp-contract=` value
+    is not `off` or that is compiled with `-ffast-math` or a like flag.
+
   - A PRESCRIBED POTENTIAL'S TRACE FILE IS READ ONCE (decision 2595): the root process
     reads the file's bytes and broadcasts them, and every process parses the same bytes;
     before, every process opened and parsed the file of every source (on a library leg a
