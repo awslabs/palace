@@ -118,6 +118,14 @@ public:
   double TieArea(std::int32_t box, std::int32_t owner, std::int32_t other) const;
   // The labels with a sum in a box, in increasing order.
   std::vector<std::int32_t> Labels(std::int32_t box) const;
+  // A BOX'S SUMS IN KEY ORDER (N1b): every (label, channel: -1 the area) of the box with
+  // its value, increasing: the numbers Area and Energy return one key at a time.
+  struct BoxSum
+  {
+    std::int32_t label = 0, channel = 0;
+    double value = 0.0;
+  };
+  std::vector<BoxSum> BoxSums(std::int32_t box) const;
   // One term of (box, label, channel) (channel -1: an area, at the area scale), as Add's.
   void AddTerm(std::int32_t box, std::int32_t label, std::int32_t channel, double term);
   // THE ROWS (8.4 (2); the reduction over ranks): every accumulator as (0 a sum / 1 a TIE,

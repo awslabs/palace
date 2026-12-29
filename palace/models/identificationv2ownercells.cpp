@@ -486,7 +486,30 @@ std::vector<OwnerSegment> BuildOwnerSegments(std::span<const OwnerRecord> owners
   return out;
 }
 
+CellBox CellBoxOf(const Point3 &lo, const Point3 &hi, double reach, double cell)
+{
+  CellBox box;
+  for (std::size_t d = 0; d < 3; d++)
+  {
+    box.lo[d] = static_cast<std::int64_t>(std::floor((lo[d] - reach) / cell)) - 1;
+    box.hi[d] = static_cast<std::int64_t>(std::floor((hi[d] + reach) / cell)) + 1;
+  }
+  return box;
+}
+
 SegmentGrid::SegmentGrid(std::span<const OwnerSegment> segments, double cell) : h(cell)
+{
+  Fill(segments, nullptr);
+}
+
+SegmentGrid::SegmentGrid(std::span<const OwnerSegment> segments, double cell,
+                         const CellBox &box)
+  : h(cell), restricted(true), box(box)
+{
+  Fill(segments, &this->box);
+}
+
+void SegmentGrid::Fill(std::span<const OwnerSegment> segments, const CellBox *only)
 {
   std::vector<std::pair<std::array<std::int64_t, 3>, std::int32_t>> entries;
   for (std::size_t i = 0; i < segments.size(); i++)
@@ -499,6 +522,13 @@ SegmentGrid::SegmentGrid(std::span<const OwnerSegment> segments, double cell) : 
       hi[d] = static_cast<std::int64_t>(std::floor(std::max(s.a[d], s.b[d]) / h));
     }
     const bool all = (hi[0] - lo[0] + 1) * (hi[1] - lo[1] + 1) * (hi[2] - lo[2] + 1) <= 64;
+    // A restricted grid walks the segment's cells inside its box alone (`all` is the
+    // whole range's: the entries are the whole grid's).
+    for (std::size_t d = 0; only != nullptr && d < 3; d++)
+    {
+      lo[d] = std::max(lo[d], only->lo[d]);
+      hi[d] = std::min(hi[d], only->hi[d]);
+    }
     for (auto i0 = lo[0]; i0 <= hi[0]; i0++)
     {
       for (auto i1 = lo[1]; i1 <= hi[1]; i1++)
@@ -516,6 +546,8 @@ SegmentGrid::SegmentGrid(std::span<const OwnerSegment> segments, double cell) : 
     }
   }
   std::sort(entries.begin(), entries.end());
+  key.reserve(entries.size());
+  seg.reserve(entries.size());
   for (const auto &[k, i] : entries)
   {
     key.push_back(k);
@@ -552,6 +584,17 @@ std::vector<std::int32_t> SegmentGrid::Near(const Point3 &x, double radius) cons
 {
   std::array<std::int64_t, 3> lo{}, hi{};
   Range(x, radius, lo, hi);
+  for (std::size_t d = 0; restricted && d < 3; d++)
+  {
+    if (lo[d] < box.lo[d] || hi[d] > box.hi[d])
+    {
+      throw std::logic_error(
+          "IDENTIFICATION v2 the candidate grid: a query reads cells " +
+          std::to_string(lo[d]) + " to " + std::to_string(hi[d]) + " of axis " +
+          std::to_string(d) + " where the restricted grid holds " +
+          std::to_string(box.lo[d]) + " to " + std::to_string(box.hi[d]));
+    }
+  }
   std::vector<std::int32_t> found;
   for (auto i0 = lo[0]; i0 <= hi[0]; i0++)
   {

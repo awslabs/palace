@@ -22,6 +22,8 @@
 namespace palace::identv2
 {
 
+class RootSpread;
+
 //
 // THE CLASS STATEMENT OF IDENTIFICATION v2 (package P2, design note 3-4): the types that
 // cross between its two stages and to the value-provider map (P3), and the functions of the
@@ -354,7 +356,10 @@ ChainReading StageB(const Guard &guard, ReadingAtoms atoms, std::span<const doub
 
 // classify(chains) [10ah:1352-1363] (identificationv2read.cpp): the Guard set once from X
 // (sink: the test-only record; null in the product), StageA then StageB per chain.
-std::vector<ChainReading> Classify(const StatementInput &input, GuardSink *sink = nullptr);
+// spread (given, with no sink: the root's session, identificationv2spread.hpp): the chains
+// are read over the ranks (identificationv2readingpack.hpp), each reading the root's own.
+std::vector<ChainReading> Classify(const StatementInput &input, GuardSink *sink = nullptr,
+                                   const RootSpread *spread = nullptr);
 
 // read(res, q) [10ah:1247-1350] (identificationv2read.cpp).
 PointReading Read(const Guard &guard, const ChainReading &reading,
@@ -573,7 +578,8 @@ struct StatementStageInput
 };
 StatementStageInput StatementInputOf(const EdgeClassification &classification,
                                      const ChainSet &chains, double X, double R);
-StatementStageResult ClassifyStatementInput(StatementStageInput stage);
+StatementStageResult ClassifyStatementInput(StatementStageInput stage,
+                                            const RootSpread *spread = nullptr);
 
 // THE STATEMENT ON P1's CHAINS (ClassifyChains; design note 1.1 (c), 2.3, 8.1): each kept
 // chain scaled, put in its frame, its context the other planar chains' kept nodes of its

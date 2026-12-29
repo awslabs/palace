@@ -597,19 +597,39 @@ std::string TimedServingPlanLine(const ServingRoute &route)
                      seconds.count(), double(memory_reporting::GetPeakMemory()) / 1e9);
 }
 
+std::array<double, 2> ServingHeapBytes()
+{
+#if defined(__GLIBC__)
+  const struct mallinfo2 info = mallinfo2();
+  return {static_cast<double>(info.uordblks) + static_cast<double>(info.hblkhd),
+          static_cast<double>(info.fordblks)};
+#else
+  return {0.0, 0.0};
+#endif
+}
+
 std::string ServingMemoryWords(MPI_Comm comm)
 {
   const auto current = memory_reporting::GetCurrentMemoryStats(comm);
   const auto peak = memory_reporting::GetPeakMemoryStats(comm);
+  // The heap's own two numbers (log only): the largest rank's and the ranks' sum.
+  const auto heap = ServingHeapBytes();
+  std::array<double, 2> most = heap, sum = heap;
+  Mpi::GlobalMax(2, most.data(), comm);
+  Mpi::GlobalSum(2, sum.data(), comm);
   return fmt::format("over the ranks: current {:.3f} GB at most, {:.3f} GB in all; high "
-                     "water {:.3f} GB at most, {:.3f} GB in all",
+                     "water {:.3f} GB at most, {:.3f} GB in all; the heap in use {:.3f} "
+                     "GB at most, {:.3f} GB in all; the heap free {:.3f} GB at most, "
+                     "{:.3f} GB in all",
                      double(current.max) / 1e9, double(current.sum) / 1e9,
-                     double(peak.max) / 1e9, double(peak.sum) / 1e9);
+                     double(peak.max) / 1e9, double(peak.sum) / 1e9, most[0] / 1e9,
+                     sum[0] / 1e9, most[1] / 1e9, sum[1] / 1e9);
 }
 
 void PrintServingStage(MPI_Comm comm, std::string_view what,
                        std::chrono::steady_clock::time_point started)
 {
+  ServingOwnPeakSampleNow();  // PROTOTYPE (log; DESIGN-16): every stage line is a sample
   const std::chrono::duration<double> seconds = std::chrono::steady_clock::now() - started;
   const std::string memory = ServingMemoryWords(comm);
   Mpi::Print(comm,
@@ -621,6 +641,7 @@ void PrintServingStage(MPI_Comm comm, std::string_view what,
 
 double GiveBackFreedMemory(MPI_Comm comm)
 {
+  ServingOwnPeakSampleNow();  // PROTOTYPE (log; DESIGN-16): the size before the trim
   auto given = static_cast<double>(memory_reporting::GetCurrentMemory());
 #if defined(__GLIBC__)
   malloc_trim(0);

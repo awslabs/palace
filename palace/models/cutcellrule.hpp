@@ -7,6 +7,7 @@
 #include <array>
 #include <cstdint>
 #include <functional>
+#include <span>
 #include <utility>
 #include <vector>
 #include <mfem.hpp>
@@ -66,6 +67,11 @@ public:
   int Slot() const { return slot; }
   int Dimension() const { return dimension; }
   bool Empty() const { return segments.empty(); }
+  // The segments' count, a segment's slot and the tie tolerance (the multi-slot routine's
+  // one-pass minima and its sub-elements' lists read them).
+  std::size_t Size() const { return segments.size(); }
+  int SegmentSlot(std::size_t k) const { return segments[k].slot; }
+  double TieTolerance() const { return tie_tolerance; }
 
   // The indicator at a physical point.
   bool Contains(const double *x) const;
@@ -134,9 +140,13 @@ struct PartitionWork
 // THE ROUTINE FOR SEVERAL OWNED SLOTS AT ONCE (PRUNED; ruling WR-R33): rules[i] and the
 // return's [i] = BuildElementRules(T, the cell of `cell`'s segments owning slots[i], ...)
 // BIT FOR BIT (`cell`'s own slot is not read), the geometry formed once for every slot: the
-// root ball's near segments, each sub-element ball's minima per slot (SlotMinima), each
-// sampled point's nearest distance and foot (Nearest); a sub-element is refined while a
-// slot leaves it undecided and carries the slots it is undecided for. Slots distinct.
+// root ball's near segments, each sub-element ball's minima per slot (SlotMinima's, in one
+// pass over the segments within reach of the ball: the minimum a slot group, then the best
+// and the second best over the groups), each sampled point's nearest distance and foot
+// (Nearest's, over the sub-element's segments within reach); a sub-element is refined
+// while a slot leaves it undecided and carries the slots it is undecided for and the
+// segments within radius + 2 r + tie_tolerance of its ball (a segment beyond that reach
+// decides nothing inside the ball). Slots distinct.
 std::vector<bool> BuildSlotRules(mfem::ElementTransformation &T, const CellIndicator &cell,
                                  const std::vector<int> &slots, int rule_order,
                                  std::vector<ElementRules> &rules, PartitionWork &work);
@@ -237,7 +247,8 @@ PartitionCellRules BuildPartitionCellRules(const mfem::ParFiniteElementSpace &fe
                                            const std::vector<Segment> &segments,
                                            double radius, double tie_tolerance,
                                            const std::vector<int> &slots,
-                                           bool axisymmetric = false);
+                                           bool axisymmetric = false,
+                                           double whole_scale = 0.0);
 // THE RULES OF NEW CELLS FROM HELD RULES (ruling WR-R41 (2)): BuildPartitionCellRules of
 // the same arguments BIT FOR BIT (every element, slot index, point and weight), but an
 // element whose rule order and near segments are those `held` keeps at it (end points bit
@@ -250,11 +261,91 @@ PartitionCellRules RebuildPartitionCellRules(
     const mfem::ParFiniteElementSpace &fespace, const std::vector<Segment> &segments,
     double radius, double tie_tolerance, const std::vector<int> &slots,
     PartitionCellRules &&held, const std::vector<Segment> &held_segments,
-    const std::vector<int> &held_slots, bool axisymmetric = false);
+    const std::vector<int> &held_slots, bool axisymmetric = false,
+    double whole_scale = 0.0);
+// A SEGMENT LIST CUT TO A RANK (the builder reads of its segments only those within reach
+// of the rank's elements): `segments` may be any sub-list of a whole list, in the whole
+// list's order, that holds every segment whose box lies within ElementsReachOf(..).reach
+// of the box [lo, hi] in every coordinate, when whole_scale = SegmentsScale(the whole
+// list): the rules are then the whole list's BIT FOR BIT (the same reach, the same taken
+// segments, each element's near segments in the same order). whole_scale 0: `segments` is
+// the whole list. SegmentsScale: the largest absolute end coordinate of the segments (the
+// builder's own expressions; 0 for none). ElementsReachOf: the box of the local elements'
+// ball centres (lo > hi: no element) and the builder's reach of its largest ball with the
+// scale max(1, the centres', segments_scale): a segments_scale no smaller than the whole
+// list's gives a reach no smaller than the builder's.
+double SegmentsScale(const std::vector<Segment> &segments, int dim);
+struct ElementsReach
+{
+  std::array<double, 3> lo, hi;
+  double reach = 0.0;
+  int dim = 3;
+};
+ElementsReach ElementsReachOf(const mfem::ParMesh &mesh, double radius,
+                              double tie_tolerance, double segments_scale);
 std::vector<std::array<double, 2>>
 ApplyPartitionCellRules(const PartitionCellRules &rules,
                         const mfem::ParFiniteElementSpace &fespace, const CellIntegrand &q,
                         const Permittivity &epsilon);
+// THE RULES AND THEIR ENERGIES TOGETHER, AN ELEMENT AT A TIME (no element's rules held: a
+// memory law; no value depends on it): for every integrand q[i] this process's part of
+// ApplyPartitionCellRules(BuildPartitionCellRules(fespace, segments, radius, tie_tolerance,
+// slots, axisymmetric, whole_scale), fespace, q[i], epsilon), BIT FOR BIT: the build's one
+// loop hands each element's rules to the integrands' compensated sums (the same element
+// energies in the same element, slot and level order as the kept rules' apply, by its one
+// body; one set of sums an integrand) and drops them. The sums are held for the slots
+// this process's elements MEET (`met`: their indices in `slots`, in the order first met;
+// local[i][j] = integrand i's two levels at met[j]); a slot never met is the apply's 0.
+// Energies(i, slots, comm): integrand i's [slot][level] summed over the processes, the
+// apply's own reduction on the same numbers (collective). StreamPartitionCellEnergies is
+// NOT collective: a throw is the caller's to tell before any reduction. `work`: the
+// build's counts and its seconds without the energies'; `energy_seconds`: the energies'.
+struct StreamedCellEnergies
+{
+  std::vector<std::size_t> met;
+  std::vector<std::vector<std::array<double, 2>>> local;
+  PartitionWork work;
+  double energy_seconds = 0.0;
+  // The levelled form's: the elements this process gave to helping ranks, those it built
+  // for giving ranks, and the rounds (0: nothing was given anywhere).
+  std::int64_t given = 0, helped = 0;
+  int rounds = 0;
+  std::vector<std::array<double, 2>> Energies(std::size_t i, std::size_t slots,
+                                              MPI_Comm comm) const;
+};
+StreamedCellEnergies
+StreamPartitionCellEnergies(const mfem::ParFiniteElementSpace &fespace,
+                            std::span<const CellIntegrand> q, const Permittivity &epsilon,
+                            const std::vector<Segment> &segments, double radius,
+                            double tie_tolerance, const std::vector<int> &slots,
+                            bool axisymmetric = false, double whole_scale = 0.0);
+// THE SAME WITH THE BUILD LEVELLED OVER THE RANKS (collective): the rules sit where the
+// cells' segments are, not where the elements are. A rank's LOAD: the near segments summed
+// over its elements with an owned slot (the build's own grid search; no rule built); the
+// target: the mean a rank. A rank whose every element is a simplex with the mesh's
+// geometry element and whose load is above `above` targets (and `least` beyond the
+// target) keeps its first elements while they hold the target and GIVES the rest (a
+// suffix in element order), a slice of 2^21 near segments a round, dealt in equal loads
+// over its window of the ranks below the target: an element as its transformation's point
+// matrix, its rule order and its near segments and owned slots by value. A helping rank
+// builds the rules by the giving rank's own call (BuildSlotRules: one body) on a
+// transformation of the same geometry element and point matrix and the same numbers, and
+// sends the rules' points back; the giving rank reads them in its own element order:
+// every sum has the bits StreamPartitionCellEnergies gives it; no value depends on which
+// rank built a rule. The messages go point to point (the plan, the same on every rank
+// from one gather of the loads, tells every rank whom it hears from). A throw of a
+// rank's own work is raised AFTER the last message (every message of the plan is still
+// sent and received): the caller tells it on every rank.
+inline constexpr double kRuleLevelAbove = 1.5;
+inline constexpr std::int64_t kRuleLevelLeast = 4096;
+StreamedCellEnergies StreamPartitionCellEnergiesLevelled(
+    const mfem::ParFiniteElementSpace &fespace, std::span<const CellIntegrand> q,
+    const Permittivity &epsilon, const std::vector<Segment> &segments, double radius,
+    double tie_tolerance, const std::vector<int> &slots, bool axisymmetric = false,
+    double whole_scale = 0.0, double above = kRuleLevelAbove,
+    std::int64_t least = kRuleLevelLeast);
+// [slot][level] summed over the processes in place (ApplyPartitionCellRules's reduction).
+void SumPartitionCellEnergies(std::vector<std::array<double, 2>> &energies, MPI_Comm comm);
 
 }  // namespace palace::cutcell
 

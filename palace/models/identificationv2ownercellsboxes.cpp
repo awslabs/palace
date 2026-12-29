@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <cmath>
 #include <iterator>
+#include <limits>
 #include <numbers>
 #include <sstream>
 #include <string>
@@ -521,14 +522,32 @@ double CellLedger::TieArea(std::int32_t box, std::int32_t owner, std::int32_t ot
 
 std::vector<std::int32_t> CellLedger::Labels(std::int32_t box) const
 {
+  // The box's own range of the ordered map (its keys order by the box first): the keys a
+  // walk of the whole map accepts, in the same order.
   std::vector<std::int32_t> labels;
-  for (const auto &[k, acc] : sums)
+  const std::int32_t least = std::numeric_limits<std::int32_t>::min();
+  for (auto it = sums.lower_bound(Key{box, least, least});
+       it != sums.end() && std::get<0>(it->first) == box; ++it)
   {
-    (std::get<0>(k) == box && (labels.empty() || labels.back() != std::get<1>(k)))
-        ? labels.push_back(std::get<1>(k))
-        : void();
+    if (labels.empty() || labels.back() != std::get<1>(it->first))
+    {
+      labels.push_back(std::get<1>(it->first));
+    }
   }
   return labels;
+}
+
+std::vector<CellLedger::BoxSum> CellLedger::BoxSums(std::int32_t box) const
+{
+  // The box's own range of the ordered map (Labels' walk), each accumulator's Value().
+  std::vector<BoxSum> out;
+  const std::int32_t least = std::numeric_limits<std::int32_t>::min();
+  for (auto it = sums.lower_bound(Key{box, least, least});
+       it != sums.end() && std::get<0>(it->first) == box; ++it)
+  {
+    out.push_back({std::get<1>(it->first), std::get<2>(it->first), it->second.Value()});
+  }
+  return out;
 }
 
 void CellLedger::AddTerm(std::int32_t box, std::int32_t label, std::int32_t channel,

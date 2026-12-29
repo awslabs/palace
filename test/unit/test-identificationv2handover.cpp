@@ -504,14 +504,32 @@ TEST_CASE("IdentificationV2 handover: the broadcast, every rank the same answers
           "[identificationv2][handover][Serial][Parallel]")
 {
   MPI_Comm comm = Mpi::World();
+  const bool root = Mpi::Root(comm);
   const auto work = []() { return PlantedRun().Run(); };
   const auto h = BroadcastHandOver(comm, work, Policy(false, false));
-  const auto dump = Joined(HandOverDumpFiles(h));
-  CHECK(SameOnEveryRank(comm, dump));
-  // The same bytes as the lookup made on one process (each rank's own serial run).
-  CHECK(dump == Joined(HandOverDumpFiles(work())));
-  CHECK(h.records.size() == 1);  // RECORD_RAW: recorded, the run goes on
-  CHECK(h.owners.at(3).reason == LookupReason::kInputRefused);
+  const HandOver serial = work();  // the lookup made on one process (each rank's own run)
+  // The root holds the whole hand-over, every other rank its index form (the counts and
+  // an owner's runs: no answer, no record): the same index bytes on every rank, those of
+  // the serial lookup's hand-over made slim.
+  CHECK(h.index_only == !root);
+  const std::string index = PackIndexHandOver(root ? SlimHandOver(h) : h);
+  CHECK(SameOnEveryRank(comm, index));
+  CHECK(index == PackIndexHandOver(SlimHandOver(serial)));
+  CHECK(h.OwnerCount() == serial.owners.size());
+  CHECK(h.RunCount() == serial.runs.size());
+  if (root)
+  {
+    // The root's answers: the same bytes as the serial lookup's, by its dump.
+    CHECK(Joined(HandOverDumpFiles(h)) == Joined(HandOverDumpFiles(serial)));
+    CHECK(h.records.size() == 1);  // RECORD_RAW: recorded, the run goes on
+    CHECK(h.owners.at(3).reason == LookupReason::kInputRefused);
+  }
+  else
+  {
+    CHECK(h.owners.empty());
+    CHECK(h.runs.empty());
+    CHECK(h.records.empty());
+  }
 }
 
 namespace

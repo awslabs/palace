@@ -4281,6 +4281,18 @@
               "description": "The one developer switch of identification v2, the geometry identification being built to replace today's feature matching (developer documentation: surface-response roadmap). Needs `\"Developer\": true` in the same block (refused by name without it); not listed among the parked options (`DEVELOPER OPTIONS`, `SurfaceResponse.Developer`). With it on, the edge stage of package P1 runs at each three-dimensional identification pass: its `IDENTIFICATION v2:` lines, a dump under `postpro/diagnostics/identification-v2/iteration<k>/`, and four named stops of version 2 that end the run (a periodic mesh and quadrilateral metal, port or truncation faces refused; the crack displacement at a quarter of the weld tolerance; a metal-side flip at a removed node); the identification of record runs unchanged otherwise. With it off nothing of identification v2 runs.",
               "default": false
             },
+            "IdentificationV2Placing": {
+              "type": "string",
+              "enum": [
+                "All",
+                "ByEnergy",
+                "ByEnergyForced",
+                "ByEnergyRuns",
+                "ByEnergyRunsForced"
+              ],
+              "description": "PROTOTYPE ONLY (never product code; needs `IdentificationV2`: true): where identification v2 places the stored 3D models after the solve. `All`: every placement. `ByEnergy`: each field books the owners its solved field's thin near-edge energy keeps, and a sample by size of the others; an owner not booked stays raw under the word NOT-PLACED-LOW-ENERGY. `ByEnergyForced`: the same below the owner count too. `ByEnergyRuns`, `ByEnergyRunsForced`: an owner not booked takes its own station runs.",
+              "default": "All"
+            },
             "CorrectionMode": {
               "type": "string",
               "enum": [

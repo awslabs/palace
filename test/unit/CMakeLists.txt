@@ -134,6 +134,7 @@ add_executable(unit-tests
   ${CMAKE_CURRENT_SOURCE_DIR}/test-identificationv2cellread.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/test-identificationv2serving.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/test-identificationv2servingenergies.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/test-identificationv2servingplacing.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/test-identificationv2maxwelllines.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/test-identificationv2maxwellserving.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/test-identificationv2segmentflood.cpp
@@ -223,6 +224,9 @@ add_executable(unit-tests
   ${CMAKE_CURRENT_SOURCE_DIR}/test-tracetrianglesearch.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/test-interfacegram.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/test-responsetables.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/test-edgedistancetrim.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/test-edgedistanceweight.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/test-edgedistancebroadcast.cpp
 )
 
 if(PALACE_WITH_ENZYME)

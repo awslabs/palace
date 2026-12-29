@@ -21,6 +21,7 @@
 #include <numbers>
 #include <numeric>
 #include <random>
+#include <stdexcept>
 #include <string>
 #include <vector>
 #include <catch2/catch_message.hpp>
@@ -110,6 +111,46 @@ TEST_CASE("IdentificationV2 problems: the 2D pair set decided as pairs.py decide
   const auto rows = keysio::Pairs(z);
   REQUIRE(rows.a.size() > 140);
   CheckPairFile(P, rows, Causes2D);
+}
+
+TEST_CASE("IdentificationV2 problems: the 2D pair set decided from readings kept across "
+          "the pairs",
+          "[identificationv2][Serial]")
+{
+  // A lookup holds ONE reading a problem (SectionReading2D: what Within2D reads of the
+  // problem alone, made at first use) and tests it against many others: every stored
+  // cause again, from readings shared by all the pairs of a (role, t), in both orders.
+  const auto z = ReadPairFile("pairs2d.npz");
+  const auto P = keysio::Problems2D(z);
+  const auto rows = keysio::Pairs(z);
+  REQUIRE(rows.a.size() > 140);
+  REQUIRE(rows.cause.size() == 10 * rows.a.size());
+  std::size_t equal = 0, reversed = 0, cases = 0;
+  for (std::size_t r = 0; r < 2; r++)
+  {
+    for (std::size_t k = 0; k < kTolerancesR.size(); k++)
+    {
+      std::vector<SectionReading2D> readings;
+      readings.reserve(P.size());
+      for (const SectionProblem &p : P)
+      {
+        readings.emplace_back(p, kTolerancesR[k], kRoles[r]);
+      }
+      for (std::size_t i = 0; i < rows.a.size(); i++, cases++)
+      {
+        const auto &A = readings[rows.a[i]], &B = readings[rows.b[i]];
+        const std::uint8_t stored = rows.cause[10 * i + 5 * r + k];
+        equal += Within2DRead(A, B, false).cause == stored;
+        reversed += Within2DRead(B, A, false).cause ==
+                    Within2D(P[rows.b[i]], P[rows.a[i]], kTolerancesR[k], kRoles[r]).cause;
+      }
+    }
+  }
+  CHECK(equal == cases);
+  CHECK(reversed == cases);
+  // Two readings of different tolerances are not one decision's.
+  const SectionReading2D a(P[0], 0.02), b(P[0], 0.05);
+  CHECK_THROWS_AS(Within2DRead(a, b, true), std::logic_error);
 }
 
 TEST_CASE("IdentificationV2 problems: a chip-drawn pair set decided as pairs.py decides it "

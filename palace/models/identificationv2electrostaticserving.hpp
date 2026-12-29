@@ -5,16 +5,20 @@
 #define PALACE_MODELS_IDENTIFICATION_V2_ELECTROSTATIC_SERVING_HPP
 
 #include <array>
+#include <cstdint>
 #include <map>
 #include <set>
 #include <span>
 #include <string>
+#include <string_view>
 #include <vector>
+#include <fmt/format.h>
 #include "linalg/vector.hpp"
 #include "models/identificationv2handover.hpp"
 #include "models/identificationv2servingsolve.hpp"
 #include "models/surfaceparticipationtable.hpp"
 #include "models/surfaceresponsecoverage.hpp"
+#include "utils/tablecsv.hpp"
 
 namespace mfem
 {
@@ -64,6 +68,62 @@ double InterfaceDensityAt(mfem::Coefficient &coefficient, mfem::ParMesh &mesh,
 inline constexpr std::array<const char *, kServedByCount> kServedByNames = {
     "3D models", "section owners", "NOT-BUILT", "DRIVE",
     "SLOTS",     "CONDUCTORS",     "raw",       "UNANCHORED"};
+
+// A TABLE'S ROWS WRITTEN WITHOUT HOLDING THE TABLE (the serving's large diagnostic tables:
+// the per-owner and the per-run file of a chip are gigabytes of text): the columns are
+// declared on a palace::Table as for TableWithCSVFile (`columns`: no row) and THE FILE'S
+// BYTES ARE THOSE TableWithCSVFile(path).WriteFullTableTrunc() GIVES for the same cells:
+// the header line is the table's own (Table::format_header); each column's width,
+// precision and sign are read from its Column (Column::col_width and the options); a
+// column's format string is the one Column::format_row builds for every cell, built once;
+// a non-finite cell is written by format_row's rules (a bare "nan"; an integer column's
+// "inf" / "-inf"; a float column's infinity without its padding). (The cells go straight
+// into fmt's own buffer; a column whose sign is '+' or none is formatted by that same
+// specification with its width and precision as arguments, parsed at compile time: fmt's
+// output for the same resolved specification and value.) A row: every column's
+// cell set by its index (IndexOf its name), in any order, then EndRow writes them in the
+// columns' order (a cell not set, or set by the other kind than its column's, is a
+// std::logic_error). The rows go to the file in blocks of at most kBlockBytes through
+// WriteOutputFile (the first block replaces the file, the others are appended); Close
+// writes the rest (a table with no row: its header). On one process (the root).
+class ServedCsvRows
+{
+public:
+  static constexpr std::size_t kBlockBytes = std::size_t(4) << 20;
+  ServedCsvRows(std::string path, Table columns);
+  std::size_t IndexOf(std::string_view name) const;  // std::out_of_range: no such column
+  void Number(std::size_t column, double value);     // a float or an integer column's cell
+  void Text(std::size_t column, std::string_view value);  // a text column's cell
+  void EndRow();
+  void Close();
+  std::size_t Rows() const { return rows_; }
+
+private:
+  struct CellFormat
+  {
+    bool integer = false, text = false;
+    int width = 0, precision = 0;
+    // A float column's sign as format_row reads it: '+' and none are formatted by the same
+    // specification parsed at compile time; any other by the string format_row builds.
+    enum class Sign : std::uint8_t
+    {
+      kPlus,
+      kNone,
+      kOther
+    } sign = Sign::kOther;
+    std::string format;  // the number's format string (format_row's), empty for a text
+  };
+  std::string path_;
+  Table columns_;
+  std::vector<CellFormat> formats_;
+  std::vector<double> numbers_;
+  std::vector<std::string> texts_;
+  std::vector<char> set_;
+  fmt::memory_buffer block_;
+  std::size_t rows_ = 0;
+  bool started_ = false, closed_ = false;
+  void Flush();
+};
 
 // THE PER-OWNER FILE OF A MAXWELL RUN (lane idv2-wire-mx, named edit E-23; M2 m4):
 // WriteServedOwnersTable's file with, where `source_points` is not empty (one a source:

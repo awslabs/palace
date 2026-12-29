@@ -14,6 +14,8 @@
 #include <numeric>
 #include <set>
 #include <stdexcept>
+#include <string>
+#include <string_view>
 #include <utility>
 #include "utils/communication.hpp"
 
@@ -591,24 +593,54 @@ void AddRule(const SubElement &s, const mfem::IntegrationRule &ir, double scale,
   }
 }
 
+// A sampled point's list longer than this is read by the indicator's own search.
+constexpr std::size_t kSampledScan = 64;
+
 // AddRule's sampled form for the undecided slots `open` of one sub-element at once (ruling
-// WR-R33): each point's nearest distance and foot slot formed once (Nearest); the point
-// enters, at each level l with k = kLevels[l], the rule of the one open slot that is its
-// foot within the radius: what AddRule with that slot's cell adds there, point for point.
+// WR-R33): each point's nearest distance and foot slot formed once
+// (CellIndicator::Nearest's two steps over `list`, the segments of `near` within reach of
+// the sub-element's ball: a segment outside it is farther than radius + tie_tolerance from
+// every point of the ball, so neither the nearest distance within the radius nor its ties
+// read it); the point enters, at each level l with k = kLevels[l], the rule of the one open
+// slot that is its foot within the radius: what AddRule with that slot's cell adds there,
+// point for point.
 void AddSampledRules(const SubElement &s, const mfem::IntegrationRule &ir, double scale,
                      int k, ElementMap &map, const CellIndicator &near,
+                     const std::vector<std::uint32_t> &list, std::vector<double> &distance,
                      const std::vector<int> &slots, const std::vector<std::size_t> &open,
                      std::vector<ElementRules> &rules, PartitionWork &work)
 {
   const int dim = map.Dimension();
+  distance.resize(list.size());
   for (int i = 0; i < ir.GetNPoints(); i++)
   {
     const auto &ip = ir.IntPoint(i);
     const Point xi = RulePoint(s, ip, dim);
-    double x[3] = {}, best = 0.0;
-    int foot = 0;
+    double x[3] = {};
     map.Map(xi, x);
-    near.Nearest(x, best, foot);
+    double best = std::numeric_limits<double>::infinity();
+    int foot = std::numeric_limits<int>::max();
+    if (list.size() > kSampledScan)
+    {
+      // A long list: the indicator's own search over all its segments (its tree of the
+      // segments' boxes): the same nearest distance and foot.
+      near.Nearest(x, best, foot);
+    }
+    else
+    {
+      for (std::size_t n = 0; n < list.size(); n++)
+      {
+        distance[n] = near.Distance(x, list[n]);
+        best = std::min(best, distance[n]);
+      }
+      for (std::size_t n = 0; best <= near.Radius() && n < list.size(); n++)
+      {
+        if (distance[n] <= best + near.TieTolerance())
+        {
+          foot = std::min(foot, near.SegmentSlot(list[n]));
+        }
+      }
+    }
     work.points++;
     for (const std::size_t j : open)
     {
@@ -687,19 +719,30 @@ double ElementCellEnergy(mfem::ElementTransformation &T, const mfem::Integration
                          const mfem::DenseMatrix &eps, bool axisymmetric, mfem::Vector &x,
                          const CellIntegrand &q)
 {
-  double element = 0.0;
+  // AN AFFINE SIMPLEX'S WEIGHT ONCE A RULE: a first-order simplex transformation has one
+  // Jacobian at every point (its nodal shapes' reference gradients are constants formed
+  // from exact terms), so its weight is taken at the rule's first point; any other element
+  // is weighed at every point.
+  const auto geometry = T.GetGeometryType();
+  const bool affine = T.Order() <= 1 && (geometry == mfem::Geometry::TETRAHEDRON ||
+                                         geometry == mfem::Geometry::TRIANGLE);
+  double element = 0.0, weight = 0.0;
   for (int i = 0; i < rule.GetNPoints(); i++)
   {
     const auto &ip = rule.IntPoint(i);
     T.SetIntPoint(&ip);
     const double value = q(T, eps);
+    if (!affine || i == 0)
+    {
+      weight = T.Weight();
+    }
     if (axisymmetric)
     {
       T.Transform(ip, x);
-      element += 0.5 * ip.weight * T.Weight() * RevolutionMeasure(x) * value;
+      element += 0.5 * ip.weight * weight * RevolutionMeasure(x) * value;
       continue;
     }
-    element += 0.5 * ip.weight * T.Weight() * value;
+    element += 0.5 * ip.weight * weight * value;
   }
   return element;
 }
@@ -787,36 +830,142 @@ std::vector<bool> BuildSlotRules(mfem::ElementTransformation &T, const CellIndic
   {
     return built;
   }
-  // BuildElementRules' levels for every slot at once: a live sub-element with its open
-  // slots (undecided at every coarser level), met in the order of each slot's own pass.
-  std::vector<std::pair<SubElement, std::vector<std::size_t>>> live(1), next;
-  live[0].first = root;
+  const double inf = std::numeric_limits<double>::infinity();
+  // THE SLOT GROUPS of the near segments: a segment's group is its slot's rank among the
+  // distinct slots; a wanted slot's group (-1: no near segment of it).
+  std::vector<int> distinct(near.Size());
+  for (std::size_t k = 0; k < near.Size(); k++)
+  {
+    distinct[k] = near.SegmentSlot(k);
+  }
+  std::sort(distinct.begin(), distinct.end());
+  distinct.erase(std::unique(distinct.begin(), distinct.end()), distinct.end());
+  const auto group_of = [&distinct](int slot) -> std::int64_t
+  {
+    const auto it = std::lower_bound(distinct.begin(), distinct.end(), slot);
+    return (it != distinct.end() && *it == slot) ? it - distinct.begin() : -1;
+  };
+  std::vector<std::uint32_t> all(near.Size()), group(near.Size());
+  for (std::size_t k = 0; k < near.Size(); k++)
+  {
+    all[k] = static_cast<std::uint32_t>(k);
+    group[k] = static_cast<std::uint32_t>(group_of(near.SegmentSlot(k)));
+  }
+  std::vector<std::int64_t> slot_group(slots.size());
   for (std::size_t i = 0; i < slots.size(); i++)
   {
-    live[0].second.push_back(i);
+    slot_group[i] = group_of(slots[i]);
   }
-  std::vector<int> open_slots;
-  std::vector<double> owned, other;
+  std::vector<double> group_min(distinct.size(), inf);
+  std::vector<std::uint32_t> touched;
+  // BuildElementRules' levels for every slot at once: a live sub-element with its open
+  // slots (undecided at every coarser level), met in the order of each slot's own pass.
+  // THE SEGMENTS A SUB-ELEMENT READS (its `list`: -1 the element's near segments, else one
+  // of the level's lists, formed at the ball (c, r) of its parent): the segments within
+  // radius + 2 r + tie_tolerance of the parent ball's centre. A ball inside that reach
+  // (|c_s - c| + 2 r_s <= 2 r, less a margin for the coordinates' rounding) reads only
+  // such segments: a dropped one is farther than radius + 2 r_s + tie_tolerance from c_s,
+  // so its distance decides nothing (Decide: -1 or +1 without it as with it) and no point
+  // of the ball has it nearest within the radius or tied (CellIndicator::Near's argument,
+  // one level down); any other ball reads the element's list. Minima are exact, so a list
+  // in place of the element's changes no decision, point or weight.
+  struct Live
+  {
+    SubElement s;
+    std::vector<std::size_t> open;
+    std::int64_t list = -1;
+    std::array<double, 3> c = {};
+    double r = 0.0;
+  };
+  const auto size_of = [dim](const double *x)
+  {
+    double m = 0.0;
+    for (int d = 0; d < dim; d++)
+    {
+      m = std::max(m, std::abs(x[d]));
+    }
+    return m;
+  };
+  const double kListMargin = 1.0e-9;
+  std::vector<Live> live(1), next;
+  live[0].s = root;
+  for (std::size_t i = 0; i < slots.size(); i++)
+  {
+    live[0].open.push_back(i);
+  }
+  std::vector<std::vector<std::uint32_t>> lists, next_lists;
+  std::vector<std::uint32_t> kept;
+  std::vector<double> distance, point_distance;
   std::vector<SubElement> children;
   for (int k = 0; k <= kLevels[1]; k++)
   {
     const double scale = std::ldexp(1.0, -k * dim);
     next.clear();
-    for (const auto &[s, open] : live)
+    next_lists.clear();
+    for (const Live &at : live)
     {
+      const SubElement &s = at.s;
+      const std::vector<std::size_t> &open = at.open;
       double cs[3] = {}, rs = 0.0;
       map.Ball(s, cs, rs);
-      open_slots.clear();
-      for (const std::size_t i : open)
+      const std::vector<std::uint32_t> *read = &all;
+      if (at.list >= 0)
       {
-        open_slots.push_back(slots[i]);
+        double gap = 0.0;
+        for (int d = 0; d < dim; d++)
+        {
+          gap += (cs[d] - at.c[d]) * (cs[d] - at.c[d]);
+        }
+        const double margin = kListMargin * (size_of(cs) + size_of(at.c.data()) +
+                                             near.Radius() + near.TieTolerance() + at.r);
+        if (std::sqrt(gap) + 2.0 * rs + margin <= 2.0 * at.r)
+        {
+          read = &lists[static_cast<std::size_t>(at.list)];
+        }
       }
-      near.SlotMinima(cs, open_slots, owned, other);
+      // SlotMinima's minima over the list in one pass: the minimum a slot group, then the
+      // best and the second best over the groups (an open slot's `other` is the best of
+      // the groups that are not its own).
+      distance.resize(read->size());
+      touched.clear();
+      for (std::size_t n = 0; n < read->size(); n++)
+      {
+        const double d = near.Distance(cs, (*read)[n]);
+        distance[n] = d;
+        double &nearest = group_min[group[(*read)[n]]];
+        if (d < nearest)
+        {
+          if (nearest == inf)
+          {
+            touched.push_back(group[(*read)[n]]);
+          }
+          nearest = d;
+        }
+      }
+      double best = inf, second = inf;
+      std::int64_t best_group = -1;
+      for (const std::uint32_t g : touched)
+      {
+        const double m = group_min[g];
+        if (m < best)
+        {
+          second = best;
+          best = m;
+          best_group = g;
+        }
+        else if (m < second)
+        {
+          second = m;
+        }
+      }
       work.balls++;
       std::vector<std::size_t> undecided;
       for (std::size_t j = 0; j < open.size(); j++)
       {
-        const int inside = near.Decide(owned[j], other[j], rs);
+        const std::int64_t g = slot_group[open[j]];
+        const double owned = (g >= 0) ? group_min[static_cast<std::size_t>(g)] : inf;
+        const double other = (g >= 0 && g == best_group) ? second : best;
+        const int inside = near.Decide(owned, other, rs);
         for (int l = 0; l < 2 && inside > 0; l++)
         {
           if (k <= kLevels[l])
@@ -829,21 +978,52 @@ std::vector<bool> BuildSlotRules(mfem::ElementTransformation &T, const CellIndic
           undecided.push_back(open[j]);
         }
       }
-      if (!undecided.empty() && (k == kLevels[0] || k == kLevels[1]))
+      for (const std::uint32_t g : touched)
       {
-        AddSampledRules(s, ir, scale, k, map, near, slots, undecided, rules, work);
+        group_min[g] = inf;
       }
-      if (!undecided.empty() && k < kLevels[1])
+      if (undecided.empty())
       {
+        continue;
+      }
+      // The ball's own list (no cut for a ball below the coordinates' rounding).
+      const bool cut =
+          rs >= kListMargin * (size_of(cs) + near.Radius() + near.TieTolerance());
+      if (cut)
+      {
+        const double reach = near.Radius() + 2.0 * rs + near.TieTolerance();
+        kept.clear();
+        for (std::size_t n = 0; n < read->size(); n++)
+        {
+          if (distance[n] <= reach)
+          {
+            kept.push_back((*read)[n]);
+          }
+        }
+      }
+      if (k == kLevels[0] || k == kLevels[1])
+      {
+        AddSampledRules(s, ir, scale, k, map, near, cut ? kept : *read, point_distance,
+                        slots, undecided, rules, work);
+      }
+      if (k < kLevels[1])
+      {
+        std::int64_t list = -1;
+        if (cut && !(read == &all && kept.size() == all.size()))
+        {
+          next_lists.push_back(kept);
+          list = static_cast<std::int64_t>(next_lists.size()) - 1;
+        }
         children.clear();
         Refine(s, map, children);
         for (const auto &child : children)
         {
-          next.emplace_back(child, undecided);
+          next.push_back({child, undecided, list, {cs[0], cs[1], cs[2]}, rs});
         }
       }
     }
     std::swap(live, next);
+    std::swap(lists, next_lists);
   }
   for (std::size_t i = 0; i < slots.size(); i++)
   {
@@ -1146,47 +1326,41 @@ SegmentBins::SegmentBins(const std::vector<Segment> &segments,
 std::vector<std::size_t> SegmentBins::Near(const double *c, double reach) const
 {
   Key lo{}, hi{};
-  double count = 1.0;
   for (int d = 0; d < dim; d++)
   {
     lo[d] = static_cast<std::int64_t>(std::floor((c[d] - reach - h) / h));
     hi[d] = static_cast<std::int64_t>(std::floor((c[d] + reach + h) / h));
-    count *= static_cast<double>(hi[d] - lo[d] + 1);
   }
+  // EVERY REGISTRATION WHOSE CELL LIES IN THE BOX [lo, hi] (the set a reading of the box
+  // cell by cell finds), by one walk of the registrations, sorted by cell: a registration
+  // outside the box in a coordinate jumps to the first cell that can lie in it again, so
+  // the walk costs the cells that hold a segment near the box, not the box's volume.
   std::vector<std::size_t> found;
-  if (count > static_cast<double>(cells.size()))  // a ball wider than the grid holds
+  const auto from = [&](auto at, const Key &key)
+  { return std::lower_bound(at, cells.end(), std::make_pair(key, std::size_t{0})); };
+  for (auto it = from(cells.begin(), lo); it != cells.end() && it->first[0] <= hi[0];)
   {
-    for (const auto &[key, k] : cells)
+    const Key &key = it->first;
+    if (key[1] < lo[1])
     {
-      bool inside = true;
-      for (int d = 0; d < dim; d++)
-      {
-        inside = inside && key[d] >= lo[d] && key[d] <= hi[d];
-      }
-      if (inside)
-      {
-        found.push_back(k);
-      }
+      it = from(it, {key[0], lo[1], lo[2]});
     }
-  }
-  else  // every cell of the box by one index over the dimensions (2D and 3D alike)
-  {
-    const auto total = static_cast<std::int64_t>(count);
-    for (std::int64_t i = 0; i < total; i++)
+    else if (key[1] > hi[1])
     {
-      Key key{};
-      std::int64_t rest = i;
-      for (int d = 0; d < dim; d++)
-      {
-        const std::int64_t n = hi[d] - lo[d] + 1;
-        key[d] = lo[d] + rest % n, rest /= n;
-      }
-      auto it =
-          std::lower_bound(cells.begin(), cells.end(), std::make_pair(key, std::size_t{0}));
-      for (; it != cells.end() && it->first == key; ++it)
-      {
-        found.push_back(it->second);
-      }
+      it = from(it, {key[0] + 1, lo[1], lo[2]});
+    }
+    else if (key[2] < lo[2])
+    {
+      it = from(it, {key[0], key[1], lo[2]});
+    }
+    else if (key[2] > hi[2])
+    {
+      it = from(it, {key[0], key[1] + 1, lo[2]});
+    }
+    else
+    {
+      found.push_back(it->second);
+      ++it;
     }
   }
   std::sort(found.begin(), found.end());
@@ -1208,6 +1382,16 @@ std::vector<std::size_t> SegmentBins::Near(const double *c, double reach) const
 // near segments are this element's (end points bit for bit, in their order) and their slots
 // pair one to one, order kept, wanted with wanted: each held (index, rules) then moves to
 // (the paired slot's index in `wanted`, rules), in its order; else false, nothing moved.
+// An integration rule's points and order TAKEN from `from` without a copy: the point arrays
+// swapped (`to` is empty: a fresh rule), the order set; `from` is left empty. The same
+// points in the same storage; a rule's lazily gathered weights are formed again on request.
+void TakeRule(mfem::IntegrationRule &from, mfem::IntegrationRule &to)
+{
+  mfem::Array<mfem::IntegrationPoint> &a = from, &b = to;
+  a.Swap(b);
+  to.SetOrder(from.GetOrder());
+}
+
 bool KeepElementRules(PartitionCellRules::Element &held, int order,
                       const std::vector<Segment> &near,
                       const std::vector<Segment> &held_segments,
@@ -1242,9 +1426,18 @@ bool KeepElementRules(PartitionCellRules::Element &held, int order,
       return false;
     }
   }
+  // THE KEPT RULES ARE TAKEN, NOT COPIED: mfem::IntegrationRule has no move (its declared
+  // destructor suppresses it), so moving an ElementRules copied every point and a kept
+  // element's rules stood twice until the held rules were dropped.
+  slots.reserve(slots.size() + held.slots.size());
   for (auto &[k, rules] : held.slots)
   {
-    slots.emplace_back(wanted.at(to.at(held_slots[k])), std::move(rules));
+    auto &taken =
+        slots.emplace_back(wanted.at(to.at(held_slots[k])), ElementRules{}).second;
+    for (std::size_t l = 0; l < taken.level.size(); l++)
+    {
+      TakeRule(rules.level[l], taken.level[l]);
+    }
   }
   return true;
 }
@@ -1265,14 +1458,71 @@ PartitionCellEnergies(const mfem::ParFiniteElementSpace &fespace, const CellInte
 namespace
 {
 
+// Each local element's ball (the whole element's: centre and radius), the box of the
+// centres, the largest radius and the largest absolute centre coordinate (from 1): the
+// builder's own loop, also read by ElementsReachOf.
+void ElementBalls(const mfem::ParMesh &mesh, std::vector<std::array<double, 4>> &ball,
+                  std::array<double, 3> &lo, std::array<double, 3> &hi, double &r_max,
+                  double &scale)
+{
+  const int dim = mesh.SpaceDimension();
+  ball.assign(mesh.GetNE(), {});
+  mfem::IsoparametricTransformation T;
+  lo.fill(std::numeric_limits<double>::infinity()), hi.fill(-lo[0]);
+  r_max = 0.0, scale = 1.0;
+  for (int e = 0; e < mesh.GetNE(); e++)
+  {
+    mesh.GetElementTransformation(e, &T);
+    ElementMap map(T);
+    SubElement root = {};
+    for (int v = 1; v <= map.Dimension(); v++)
+    {
+      root[v][v - 1] = 1.0;
+    }
+    map.Ball(root, ball[e].data(), ball[e][3]);
+    r_max = std::max(r_max, ball[e][3]);
+    for (int d = 0; d < dim; d++)
+    {
+      lo[d] = std::min(lo[d], ball[e][d]), hi[d] = std::max(hi[d], ball[e][d]);
+      scale = std::max(scale, std::abs(ball[e][d]));
+    }
+  }
+}
+
 // BuildPartitionCellRules, an element's rules taken from `held` (when not null) where
 // KeepElementRules finds them this build's (ruling WR-R41 (2)).
+// THE ONE LOOP OF THE BUILD, WITH A SINK (the streamed form): where `sink` is given, each
+// element's rules are handed to it and dropped in place of being kept (the returned
+// rules hold no element; the work's counts are the build's): the same loop body, so an
+// element's rules are the kept build's bit for bit.
+using ElementSink = std::function<void(const PartitionCellRules::Element &)>;
+
+// THE LEVELLED FORM'S DUTIES OF THE ONE LOOP (each optional; none: the plain build).
+// `lists`: NO RULE IS BUILT: each element with an owned slot is recorded (its number, its
+// rule order base, its near segments' places in `segments` and its owned slots, as the
+// loop forms them). `give_from`: the elements from it on are NOT built here (they are
+// built by helping ranks from their recorded lists): the loop ends there; the work's
+// counts are those of the elements before it.
+struct GivenElement
+{
+  int element = 0, order = 0;
+  std::vector<std::uint32_t> near;
+  std::vector<int> owned;
+};
+struct LevelDuties
+{
+  std::vector<GivenElement> *lists = nullptr;
+  int give_from = std::numeric_limits<int>::max();
+};
+
 PartitionCellRules BuildRulesFrom(const mfem::ParFiniteElementSpace &fespace,
                                   const std::vector<Segment> &segments, double radius,
                                   double tie_tolerance, const std::vector<int> &slots,
                                   bool axisymmetric, PartitionCellRules *held,
                                   const std::vector<Segment> &held_segments,
-                                  const std::vector<int> &held_slots)
+                                  const std::vector<int> &held_slots, double whole_scale,
+                                  const ElementSink *sink = nullptr,
+                                  const LevelDuties *duties = nullptr)
 {
   std::map<int, std::size_t> wanted;
   if (!(radius > 0.0) || !std::isfinite(radius))
@@ -1296,28 +1546,11 @@ PartitionCellRules BuildRulesFrom(const mfem::ParFiniteElementSpace &fespace,
   const int dim = mesh.SpaceDimension();
   // Each local element's ball (the routine's own: the whole element's), their box and the
   // coordinates' scale: the grid holds only the segments within reach of that box.
-  std::vector<std::array<double, 4>> ball(mesh.GetNE());
-  mfem::IsoparametricTransformation T;
+  std::vector<std::array<double, 4>> ball;
+  mfem::IsoparametricTransformation T;  // the elements' loop below reads into it
   std::array<double, 3> lo, hi;
-  lo.fill(std::numeric_limits<double>::infinity()), hi.fill(-lo[0]);
   double r_max = 0.0, scale = 1.0;
-  for (int e = 0; e < mesh.GetNE(); e++)
-  {
-    mesh.GetElementTransformation(e, &T);
-    ElementMap map(T);
-    SubElement root = {};
-    for (int v = 1; v <= map.Dimension(); v++)
-    {
-      root[v][v - 1] = 1.0;
-    }
-    map.Ball(root, ball[e].data(), ball[e][3]);
-    r_max = std::max(r_max, ball[e][3]);
-    for (int d = 0; d < dim; d++)
-    {
-      lo[d] = std::min(lo[d], ball[e][d]), hi[d] = std::max(hi[d], ball[e][d]);
-      scale = std::max(scale, std::abs(ball[e][d]));
-    }
-  }
+  ElementBalls(mesh, ball, lo, hi, r_max, scale);
   for (const auto &s : segments)
   {
     for (int d = 0; d < dim; d++)
@@ -1326,6 +1559,9 @@ PartitionCellRules BuildRulesFrom(const mfem::ParFiniteElementSpace &fespace,
           std::max({scale, std::abs(s.first[d]), std::abs(s.first[d] + s.direction[d])});
     }
   }
+  // A caller's list cut to this rank: the whole list's scale (SegmentsScale), so that the
+  // reach is the whole list's to the bit (a maximum is exact); 0: this list is the whole.
+  scale = std::max(scale, whole_scale);
   const auto reach = [&](double r)
   {
     return (radius + 2.0 * r + tie_tolerance) * (1.0 + kReachMargin) +
@@ -1365,7 +1601,8 @@ PartitionCellRules BuildRulesFrom(const mfem::ParFiniteElementSpace &fespace,
   std::vector<ElementRules> rules;
   std::vector<int> owned_slots;
   const auto started = std::chrono::steady_clock::now();
-  for (int e = 0; e < mesh.GetNE(); e++)
+  const int element_end = duties ? std::min(mesh.GetNE(), duties->give_from) : mesh.GetNE();
+  for (int e = 0; e < element_end; e++)
   {
     std::vector<Segment> near;
     std::vector<std::uint32_t> index;
@@ -1389,14 +1626,27 @@ PartitionCellRules BuildRulesFrom(const mfem::ParFiniteElementSpace &fespace,
     {
       continue;
     }
+    if (duties != nullptr && duties->lists != nullptr)
+    {
+      duties->lists->push_back({e, order, std::move(index), {owned.begin(), owned.end()}});
+      continue;  // the levelled form's first pass: the lists alone
+    }
     owned_slots.assign(owned.begin(), owned.end());
     local.elements++;
     local.slot_elements += static_cast<std::int64_t>(owned_slots.size());
     local.near_segments += static_cast<std::int64_t>(near.size());
     PartitionCellRules::Element stored{e, {}, order, std::move(index)};
+    // A held element no later element reads is released at once (its rules taken by the
+    // element kept from it, or dead): the held rules never stand beside the new ones.
+    const auto drop = [](PartitionCellRules::Element &passed)
+    {
+      std::vector<std::pair<std::size_t, ElementRules>>().swap(passed.slots);
+      std::vector<std::uint32_t>().swap(passed.near);
+    };
     while (held != nullptr && next < held->elements.size() &&
            held->elements[next].element < e)
     {
+      drop(held->elements[next]);
       next++;
     }
     if (held != nullptr && next < held->elements.size() &&
@@ -1412,6 +1662,7 @@ PartitionCellRules BuildRulesFrom(const mfem::ParFiniteElementSpace &fespace,
       const CellIndicator cell(std::move(near), radius, tie_tolerance, owned_slots[0], dim);
       const auto built = BuildSlotRules(
           T, cell, owned_slots, CallerRuleOrder(order, T, axisymmetric), rules, local);
+      stored.slots.reserve(owned_slots.size());  // no rule copied again as the list grows
       for (std::size_t i = 0; i < owned_slots.size(); i++)
       {
         if (built[i])
@@ -1420,12 +1671,24 @@ PartitionCellRules BuildRulesFrom(const mfem::ParFiniteElementSpace &fespace,
         }
       }
     }
+    if (held != nullptr && next < held->elements.size() &&
+        held->elements[next].element == e)
+    {
+      drop(held->elements[next]);  // kept from (its rules taken) or built again
+    }
     for (const auto &[k, slot_rules] : stored.slots)
     {
       local.rule_points +=
           slot_rules.level[0].GetNPoints() + slot_rules.level[1].GetNPoints();
     }
-    out.elements.push_back(std::move(stored));
+    if (sink != nullptr)
+    {
+      (*sink)(stored);  // read and dropped: no element's rules are kept
+    }
+    else
+    {
+      out.elements.push_back(std::move(stored));
+    }
   }
   local.seconds =
       std::chrono::duration<double>(std::chrono::steady_clock::now() - started).count();
@@ -1437,22 +1700,90 @@ PartitionCellRules BuildRulesFrom(const mfem::ParFiniteElementSpace &fespace,
 PartitionCellRules BuildPartitionCellRules(const mfem::ParFiniteElementSpace &fespace,
                                            const std::vector<Segment> &segments,
                                            double radius, double tie_tolerance,
-                                           const std::vector<int> &slots, bool axisymmetric)
+                                           const std::vector<int> &slots, bool axisymmetric,
+                                           double whole_scale)
 {
   return BuildRulesFrom(fespace, segments, radius, tie_tolerance, slots, axisymmetric,
-                        nullptr, {}, {});
+                        nullptr, {}, {}, whole_scale);
 }
 
 PartitionCellRules RebuildPartitionCellRules(
     const mfem::ParFiniteElementSpace &fespace, const std::vector<Segment> &segments,
     double radius, double tie_tolerance, const std::vector<int> &slots,
     PartitionCellRules &&held, const std::vector<Segment> &held_segments,
-    const std::vector<int> &held_slots, bool axisymmetric)
+    const std::vector<int> &held_slots, bool axisymmetric, double whole_scale)
 {
-  PartitionCellRules out = BuildRulesFrom(fespace, segments, radius, tie_tolerance, slots,
-                                          axisymmetric, &held, held_segments, held_slots);
+  PartitionCellRules out =
+      BuildRulesFrom(fespace, segments, radius, tie_tolerance, slots, axisymmetric, &held,
+                     held_segments, held_slots, whole_scale);
   held = PartitionCellRules{};
   return out;
+}
+
+double SegmentsScale(const std::vector<Segment> &segments, int dim)
+{
+  double scale = 0.0;
+  for (const auto &s : segments)
+  {
+    for (int d = 0; d < dim; d++)
+    {
+      scale =
+          std::max({scale, std::abs(s.first[d]), std::abs(s.first[d] + s.direction[d])});
+    }
+  }
+  return scale;
+}
+
+ElementsReach ElementsReachOf(const mfem::ParMesh &mesh, double radius,
+                              double tie_tolerance, double segments_scale)
+{
+  ElementsReach out;
+  out.dim = mesh.SpaceDimension();
+  std::vector<std::array<double, 4>> ball;
+  double r_max = 0.0, scale = 1.0;
+  ElementBalls(mesh, ball, out.lo, out.hi, r_max, scale);
+  scale = std::max(scale, segments_scale);
+  out.reach = (radius + 2.0 * r_max + tie_tolerance) * (1.0 + kReachMargin) +
+              kCoordinateMargin * scale;
+  return out;
+}
+
+namespace
+{
+
+// ONE ELEMENT'S ENERGIES ADDED TO THE SLOTS' SUMS (ONE body for the kept rules' apply and
+// the streamed form, never inlined: a sum's terms have the same bits in both): the
+// element's transformation and permittivity, then per slot that meets it (in its stored
+// order) and level its rule's energy into sums[k] (`at` null: the slot's index) or
+// sums[at[k]] (the streamed form's sums of the slots met).
+[[gnu::noinline]] void
+AddElementEnergies(const PartitionCellRules::Element &element, mfem::ParMesh &mesh,
+                   bool axisymmetric, const CellIntegrand &q, const Permittivity &epsilon,
+                   mfem::IsoparametricTransformation &T, mfem::DenseMatrix &eps,
+                   mfem::Vector &x, std::array<CompensatedSum, 2> *sums,
+                   const std::int64_t *at)
+{
+  if (element.slots.empty())
+  {
+    return;  // near a wanted slot, met by none
+  }
+  mesh.GetElementTransformation(element.element, &T);
+  epsilon(mesh.GetAttribute(element.element), eps);
+  for (const auto &[k, slot_rules] : element.slots)
+  {
+    std::array<CompensatedSum, 2> &to = sums[at ? static_cast<std::size_t>(at[k]) : k];
+    for (int l = 0; l < 2; l++)
+    {
+      to[l].Add(ElementCellEnergy(T, slot_rules.level[l], eps, axisymmetric, x, q));
+    }
+  }
+}
+
+}  // namespace
+
+void SumPartitionCellEnergies(std::vector<std::array<double, 2>> &energies, MPI_Comm comm)
+{
+  Mpi::GlobalSum(static_cast<int>(2 * energies.size()), energies.data()->data(), comm);
 }
 
 std::vector<std::array<double, 2>>
@@ -1472,28 +1803,691 @@ ApplyPartitionCellRules(const PartitionCellRules &rules,
   mfem::Vector x(dim);
   for (const auto &element : rules.elements)
   {
-    if (element.slots.empty())
-    {
-      continue;  // near a wanted slot, met by none
-    }
-    mesh.GetElementTransformation(element.element, &T);
-    epsilon(mesh.GetAttribute(element.element), eps);
-    for (const auto &[k, slot_rules] : element.slots)
-    {
-      for (int l = 0; l < 2; l++)
-      {
-        totals[k][l].Add(
-            ElementCellEnergy(T, slot_rules.level[l], eps, rules.axisymmetric, x, q));
-      }
-    }
+    AddElementEnergies(element, mesh, rules.axisymmetric, q, epsilon, T, eps, x,
+                       totals.data(), nullptr);
   }
   std::vector<std::array<double, 2>> energies(rules.slots);
   for (std::size_t k = 0; k < rules.slots; k++)
   {
     energies[k] = {totals[k][0].Value(), totals[k][1].Value()};
   }
-  Mpi::GlobalSum(static_cast<int>(2 * rules.slots), energies.data()->data(),
-                 mesh.GetComm());
+  SumPartitionCellEnergies(energies, mesh.GetComm());
+  return energies;
+}
+
+namespace
+{
+
+// THE STREAMED FORM'S SUMS: every integrand's compensated sums of the slots this process's
+// elements meet (in the order first met); Add: an element's rules read by every
+// integrand (AddElementEnergies), then they may go.
+class StreamedSums
+{
+  mfem::ParMesh &mesh;
+  std::span<const CellIntegrand> q;
+  const Permittivity &epsilon;
+  bool axisymmetric;
+  std::vector<std::int64_t> met_at;
+  std::vector<std::size_t> met;
+  std::vector<std::vector<std::array<CompensatedSum, 2>>> totals;
+  mfem::IsoparametricTransformation T;
+  mfem::DenseMatrix eps;
+  mfem::Vector x;
+  double seconds = 0.0;
+
+public:
+  StreamedSums(mfem::ParMesh &mesh_, std::span<const CellIntegrand> q_,
+               const Permittivity &epsilon_, std::size_t slots, bool axisymmetric_)
+    : mesh(mesh_), q(q_), epsilon(epsilon_), axisymmetric(axisymmetric_), met_at(slots, -1),
+      totals(q_.size()), eps(mesh_.SpaceDimension()), x(mesh_.SpaceDimension())
+  {
+  }
+  void Add(const PartitionCellRules::Element &element)
+  {
+    const auto started = std::chrono::steady_clock::now();
+    for (const auto &[k, slot_rules] : element.slots)
+    {
+      if (met_at[k] < 0)
+      {
+        met_at[k] = static_cast<std::int64_t>(met.size());
+        met.push_back(k);
+        for (auto &sums : totals)
+        {
+          sums.emplace_back();
+        }
+      }
+    }
+    for (std::size_t i = 0; i < q.size(); i++)
+    {
+      AddElementEnergies(element, mesh, axisymmetric, q[i], epsilon, T, eps, x,
+                         totals[i].data(), met_at.data());
+    }
+    seconds +=
+        std::chrono::duration<double>(std::chrono::steady_clock::now() - started).count();
+  }
+  double Seconds() const { return seconds; }
+  // The slots met, each integrand's values at them and the energies' seconds, into `out`.
+  void Into(StreamedCellEnergies &out) const
+  {
+    out.met = met;
+    out.energy_seconds = seconds;
+    out.local.assign(q.size(), {});
+    for (std::size_t i = 0; i < q.size(); i++)
+    {
+      for (const auto &sums : totals[i])
+      {
+        out.local[i].push_back({sums[0].Value(), sums[1].Value()});
+      }
+    }
+  }
+};
+
+}  // namespace
+
+StreamedCellEnergies StreamPartitionCellEnergies(const mfem::ParFiniteElementSpace &fespace,
+                                                 std::span<const CellIntegrand> q,
+                                                 const Permittivity &epsilon,
+                                                 const std::vector<Segment> &segments,
+                                                 double radius, double tie_tolerance,
+                                                 const std::vector<int> &slots,
+                                                 bool axisymmetric, double whole_scale)
+{
+  StreamedCellEnergies out;
+  StreamedSums sums(*fespace.GetParMesh(), q, epsilon, slots.size(), axisymmetric);
+  const ElementSink sink = [&sums](const PartitionCellRules::Element &element)
+  { sums.Add(element); };
+  out.work = BuildRulesFrom(fespace, segments, radius, tie_tolerance, slots, axisymmetric,
+                            nullptr, {}, {}, whole_scale, &sink)
+                 .work;
+  sums.Into(out);
+  out.work.seconds -= out.energy_seconds;
+  return out;
+}
+
+namespace
+{
+
+// THE PLAN OF THE BUILD'S LEVELLING, the same on every rank from the ranks' loads (the law
+// of the stored models' line pieces, PlanLevelling of identificationv2maxwellserving.cpp):
+// the target a rank (the mean, rounded up); a rank that may give and holds more than
+// `above` targets, and at least `least` beyond the target, GIVES what it holds beyond
+// the target; a rank below the target HELPS; each giving rank's window of the helping
+// ranks is in proportion to what it gives (one rank at least; windows may share a rank).
+struct RuleLevelPlan
+{
+  std::int64_t target = 0;
+  std::vector<int> giving, helping;  // ranks, increasing
+  std::vector<int> first, count;     // per giving rank: its window of `helping`
+};
+RuleLevelPlan PlanRuleLevelling(std::span<const std::int64_t> load,
+                                std::span<const std::int64_t> may_give, double above,
+                                std::int64_t least)
+{
+  RuleLevelPlan plan;
+  const auto ranks = static_cast<std::int64_t>(load.size());
+  std::int64_t total = 0;
+  for (const auto l : load)
+  {
+    total += l;
+  }
+  plan.target = (total + ranks - 1) / ranks;
+  std::vector<std::int64_t> beyond;
+  std::int64_t all = 0;
+  for (std::int64_t r = 0; r < ranks; r++)
+  {
+    if (may_give[r] != 0 && load[r] > plan.target && load[r] - plan.target >= least &&
+        static_cast<double>(load[r]) > above * static_cast<double>(plan.target))
+    {
+      plan.giving.push_back(static_cast<int>(r));
+      beyond.push_back(load[r] - plan.target), all += beyond.back();
+    }
+    else if (load[r] < plan.target)
+    {
+      plan.helping.push_back(static_cast<int>(r));
+    }
+  }
+  if (plan.giving.empty() || plan.helping.empty())
+  {
+    return RuleLevelPlan{plan.target, {}, {}, {}, {}};
+  }
+  const auto H = static_cast<std::int64_t>(plan.helping.size());
+  std::int64_t before = 0;
+  for (const auto b : beyond)
+  {
+    const std::int64_t low = std::min(H - 1, (H * before) / all);
+    before += b;
+    const std::int64_t high = std::max(low + 1, std::min(H, (H * before) / all));
+    plan.first.push_back(static_cast<int>(low));
+    plan.count.push_back(static_cast<int>(high - low));
+  }
+  return plan;
+}
+
+constexpr int kRulePacketTag = 27411, kRuleAnswerTag = 27412;
+// A round's given load of a giving rank (near segments summed over its given elements): a
+// memory law of the packets and their answers, not physics.
+constexpr std::int64_t kRuleLevelRoundLoad = std::int64_t(1) << 21;
+
+// The geometry element of the mesh's transformation of a simplex: the nodal space's
+// element of that geometry, or (no nodes) mfem's first-order element of the type.
+const mfem::FiniteElement *GeometryElementOf(const mfem::ParMesh &mesh,
+                                             mfem::Geometry::Type geometry)
+{
+  if (mesh.GetNodes() != nullptr)
+  {
+    return mesh.GetNodalFESpace()->FEColl()->FiniteElementForGeometry(geometry);
+  }
+  return mfem::Mesh::GetTransformationFEforElementType(
+      geometry == mfem::Geometry::TETRAHEDRON ? mfem::Element::TETRAHEDRON
+                                              : mfem::Element::TRIANGLE);
+}
+
+// Whether this rank may give elements: each local element a simplex of the mesh's
+// dimension whose transformation's element is GeometryElementOf's (the same object on
+// every rank for a nodal space of one order): a helping rank then holds the element's
+// transformation from its point matrix alone.
+bool MayGiveElements(const mfem::ParMesh &mesh)
+{
+  const int dim = mesh.Dimension();
+  if (dim != mesh.SpaceDimension() || (dim != 2 && dim != 3))
+  {
+    return false;
+  }
+  const auto simplex = (dim == 3) ? mfem::Geometry::TETRAHEDRON : mfem::Geometry::TRIANGLE;
+  for (int e = 0; e < mesh.GetNE(); e++)
+  {
+    if (mesh.GetElementBaseGeometry(e) != simplex ||
+        (mesh.GetNodes() != nullptr &&
+         mesh.GetNodalFESpace()->GetFE(e) != GeometryElementOf(mesh, simplex)))
+    {
+      return false;
+    }
+  }
+  return true;
+}
+
+// A PACKET OF GIVEN ELEMENTS (doubles; every integer exact): {elements, table segments,
+// nodes an element}; the table: the packet's distinct near segments by value (slot, first,
+// direction: 7 each), in the order first met; then an element: its number, its rule order
+// base, its near segments' count and its owned slots' count, its point matrix (dim x
+// nodes, as the transformation holds it), its near segments as places in the table (in
+// their order) and its owned slots (increasing).
+std::vector<double> PackGivenElements(mfem::ParMesh &mesh,
+                                      const std::vector<Segment> &segments,
+                                      std::span<const GivenElement> given)
+{
+  const int dim = mesh.SpaceDimension();
+  const auto simplex = (dim == 3) ? mfem::Geometry::TETRAHEDRON : mfem::Geometry::TRIANGLE;
+  const mfem::FiniteElement *geometry = GeometryElementOf(mesh, simplex);
+  const int nodes = geometry->GetDof();
+  std::map<std::uint32_t, std::size_t> place;
+  std::vector<std::uint32_t> table;
+  for (const GivenElement &g : given)
+  {
+    for (const std::uint32_t k : g.near)
+    {
+      if (place.emplace(k, table.size()).second)
+      {
+        table.push_back(k);
+      }
+    }
+  }
+  std::vector<double> out = {static_cast<double>(given.size()),
+                             static_cast<double>(table.size()), static_cast<double>(nodes)};
+  for (const std::uint32_t k : table)
+  {
+    const Segment &s = segments.at(k);
+    out.insert(out.end(), {static_cast<double>(s.slot), s.first[0], s.first[1], s.first[2],
+                           s.direction[0], s.direction[1], s.direction[2]});
+  }
+  mfem::IsoparametricTransformation T;
+  for (const GivenElement &g : given)
+  {
+    mesh.GetElementTransformation(g.element, &T);
+    const mfem::DenseMatrix &points = T.GetPointMat();
+    if (T.GetFE() != geometry || points.Height() != dim || points.Width() != nodes)
+    {
+      throw std::logic_error("a given element's transformation is not the mesh's geometry "
+                             "element's");
+    }
+    out.insert(out.end(),
+               {static_cast<double>(g.element), static_cast<double>(g.order),
+                static_cast<double>(g.near.size()), static_cast<double>(g.owned.size())});
+    out.insert(out.end(), points.GetData(), points.GetData() + dim * nodes);
+    for (const std::uint32_t k : g.near)
+    {
+      out.push_back(static_cast<double>(place.at(k)));
+    }
+    for (const int slot : g.owned)
+    {
+      out.push_back(static_cast<double>(slot));
+    }
+  }
+  return out;
+}
+
+// A PACKET'S RULES, BUILT BY A HELPING RANK: per element a transformation of the mesh's
+// geometry element with the packet's point matrix and BuildSlotRules on the packet's near
+// segments and owned slots (the giving rank's own call: one body, the same numbers). THE
+// ANSWER (doubles): {elements}; then an element: its number, its owned slots' count; then
+// a slot: built (0 / 1), its two levels' point counts, each point x, y, z, weight, index.
+// `work`: the elements built here are counted here.
+std::vector<double> BuildGivenElements(const mfem::ParMesh &mesh,
+                                       std::span<const double> in, double radius,
+                                       double tie_tolerance, bool axisymmetric,
+                                       PartitionWork &work)
+{
+  const int dim = mesh.SpaceDimension();
+  const auto simplex = (dim == 3) ? mfem::Geometry::TETRAHEDRON : mfem::Geometry::TRIANGLE;
+  const mfem::FiniteElement *geometry = GeometryElementOf(mesh, simplex);
+  std::size_t at = 0;
+  const auto take = [&in, &at](std::size_t n)
+  {
+    if (n > in.size() - at)
+    {
+      throw std::logic_error("a packet of given elements is cut short");
+    }
+    const double *p = in.data() + at;
+    at += n;
+    return p;
+  };
+  const double *head = take(3);
+  const auto elements = static_cast<std::size_t>(head[0]),
+             segments = static_cast<std::size_t>(head[1]);
+  const int nodes = static_cast<int>(head[2]);
+  if (elements == 0 && in.size() == 3)
+  {
+    return {0.0};  // an empty packet (a helper with no element this round)
+  }
+  if (nodes != geometry->GetDof())
+  {
+    throw std::logic_error("a packet of given elements is not of this mesh's geometry "
+                           "element");
+  }
+  const double *table = take(7 * segments);
+  std::vector<double> out = {static_cast<double>(elements)};
+  mfem::IsoparametricTransformation T;
+  std::vector<ElementRules> rules;
+  for (std::size_t g = 0; g < elements; g++)
+  {
+    const double *about = take(4);
+    const int order = static_cast<int>(about[1]);
+    const auto near_count = static_cast<std::size_t>(about[2]),
+               owned_count = static_cast<std::size_t>(about[3]);
+    const double *points = take(static_cast<std::size_t>(dim * nodes));
+    const double *places = take(near_count), *slots = take(owned_count);
+    T.SetFE(geometry);
+    T.GetPointMat().SetSize(dim, nodes);
+    std::copy(points, points + dim * nodes, T.GetPointMat().GetData());
+    T.Attribute = 1, T.ElementNo = static_cast<int>(about[0]);
+    T.ElementType = mfem::ElementTransformation::ELEMENT;
+    T.mesh = nullptr;
+    T.Reset();
+    std::vector<Segment> near(near_count);
+    for (std::size_t k = 0; k < near_count; k++)
+    {
+      const auto place = static_cast<std::size_t>(places[k]);
+      if (place >= segments)
+      {
+        throw std::logic_error("a given element names no segment of its packet");
+      }
+      const double *v = table + 7 * place;
+      near[k] = {static_cast<int>(v[0]), {v[1], v[2], v[3]}, {v[4], v[5], v[6]}};
+    }
+    std::vector<int> owned(owned_count);
+    for (std::size_t i = 0; i < owned_count; i++)
+    {
+      owned[i] = static_cast<int>(slots[i]);
+    }
+    if (owned.empty())
+    {
+      throw std::logic_error("a given element owns no slot");
+    }
+    work.elements++;
+    work.slot_elements += static_cast<std::int64_t>(owned_count);
+    work.near_segments += static_cast<std::int64_t>(near_count);
+    const CellIndicator cell(std::move(near), radius, tie_tolerance, owned[0], dim);
+    const auto built = BuildSlotRules(T, cell, owned,
+                                      CallerRuleOrder(order, T, axisymmetric), rules, work);
+    out.insert(out.end(), {about[0], static_cast<double>(owned_count)});
+    for (std::size_t i = 0; i < owned_count; i++)
+    {
+      const auto &level = rules[i].level;
+      out.insert(out.end(), {built[i] ? 1.0 : 0.0,
+                             built[i] ? static_cast<double>(level[0].GetNPoints()) : 0.0,
+                             built[i] ? static_cast<double>(level[1].GetNPoints()) : 0.0});
+      for (int l = 0; l < 2 && built[i]; l++)
+      {
+        for (int k = 0; k < level[l].GetNPoints(); k++)
+        {
+          const mfem::IntegrationPoint &ip = level[l].IntPoint(k);
+          out.insert(out.end(),
+                     {ip.x, ip.y, ip.z, ip.weight, static_cast<double>(ip.index)});
+          work.rule_points++;
+        }
+      }
+    }
+  }
+  if (at != in.size())
+  {
+    throw std::logic_error("a packet of given elements runs past its elements");
+  }
+  return out;
+}
+
+// An answer read by the giving rank: each given element (`given`, in the packet's order)
+// with its rules as the build stores them (the built slots' places in the wanted list, in
+// the owned slots' order), handed to `sink`.
+void ReadGivenRules(std::span<const double> in, std::span<const GivenElement> given,
+                    const std::map<int, std::size_t> &wanted, const ElementSink &sink)
+{
+  std::size_t at = 0;
+  const auto take = [&in, &at](std::size_t n)
+  {
+    if (n > in.size() - at)
+    {
+      throw std::logic_error("an answer of given elements is cut short");
+    }
+    const double *p = in.data() + at;
+    at += n;
+    return p;
+  };
+  if (static_cast<std::size_t>(take(1)[0]) != given.size())
+  {
+    throw std::logic_error("an answer holds other elements than its packet");
+  }
+  for (const GivenElement &g : given)
+  {
+    const double *about = take(2);
+    if (static_cast<int>(about[0]) != g.element ||
+        static_cast<std::size_t>(about[1]) != g.owned.size())
+    {
+      throw std::logic_error("an answer's element is not the packet's");
+    }
+    PartitionCellRules::Element stored{g.element, {}, g.order, {}};
+    stored.slots.reserve(g.owned.size());
+    for (const int slot : g.owned)
+    {
+      const double *counts = take(3);
+      if (counts[0] == 0.0)
+      {
+        continue;
+      }
+      ElementRules rules;
+      for (int l = 0; l < 2; l++)
+      {
+        const int n = static_cast<int>(counts[1 + l]);
+        rules.level[l].SetSize(n);
+        const double *v = take(5 * static_cast<std::size_t>(n));
+        for (int k = 0; k < n; k++)
+        {
+          mfem::IntegrationPoint &ip = rules.level[l].IntPoint(k);
+          ip.x = v[5 * k], ip.y = v[5 * k + 1], ip.z = v[5 * k + 2];
+          ip.weight = v[5 * k + 3], ip.index = static_cast<int>(v[5 * k + 4]);
+        }
+      }
+      stored.slots.emplace_back(wanted.at(slot), std::move(rules));
+    }
+    sink(stored);
+  }
+  if (at != in.size())
+  {
+    throw std::logic_error("an answer of given elements runs past its elements");
+  }
+}
+
+}  // namespace
+
+StreamedCellEnergies StreamPartitionCellEnergiesLevelled(
+    const mfem::ParFiniteElementSpace &fespace, std::span<const CellIntegrand> q,
+    const Permittivity &epsilon, const std::vector<Segment> &segments, double radius,
+    double tie_tolerance, const std::vector<int> &slots, bool axisymmetric,
+    double whole_scale, double above, std::int64_t least)
+{
+  auto &mesh = *fespace.GetParMesh();
+  MPI_Comm comm = mesh.GetComm();
+  const int size = Mpi::Size(comm), me = Mpi::Rank(comm);
+  StreamedCellEnergies out;
+  StreamedSums sums(mesh, q, epsilon, slots.size(), axisymmetric);
+  const ElementSink sink = [&sums](const PartitionCellRules::Element &element)
+  { sums.Add(element); };
+  // This rank's defect: kept, every message of the plan still sent and received (a failed
+  // packet or answer goes empty), raised after the last one: the caller tells it on every
+  // rank.
+  std::string error;
+  const auto note = [&error](std::string_view what, const std::exception &e)
+  {
+    if (error.empty())
+    {
+      error = std::string(what) + ": " + e.what();
+    }
+  };
+  // THE LISTS (no rule built): every element with an owned slot, its near segments and
+  // owned slots; the load: its near segments.
+  std::vector<GivenElement> lists;
+  try
+  {
+    LevelDuties duties;
+    duties.lists = &lists;
+    BuildRulesFrom(fespace, segments, radius, tie_tolerance, slots, axisymmetric, nullptr,
+                   {}, {}, whole_scale, nullptr, &duties);
+  }
+  catch (const std::exception &e)
+  {
+    note("the elements' lists", e);
+    lists.clear();
+  }
+  std::int64_t mine[2] = {0, (error.empty() && MayGiveElements(mesh)) ? 1 : 0};
+  for (const GivenElement &g : lists)
+  {
+    mine[0] += static_cast<std::int64_t>(g.near.size());
+  }
+  std::vector<std::int64_t> all(2 * static_cast<std::size_t>(size)), load(size), may(size);
+  MPI_Allgather(mine, 2, MPI_INT64_T, all.data(), 2, MPI_INT64_T, comm);
+  for (int r = 0; r < size; r++)
+  {
+    load[r] = all[2 * static_cast<std::size_t>(r)];
+    may[r] = all[2 * static_cast<std::size_t>(r) + 1];
+  }
+  const RuleLevelPlan plan = PlanRuleLevelling(load, may, above, least);
+  // This rank's part: a giving rank's window; the giving ranks a helping rank hears from.
+  std::vector<int> window, givers;
+  for (std::size_t j = 0; j < plan.giving.size(); j++)
+  {
+    const auto first = plan.helping.begin() + plan.first[j];
+    if (plan.giving[j] == me)
+    {
+      window.assign(first, first + plan.count[j]);
+    }
+    else if (std::find(first, first + plan.count[j], me) != first + plan.count[j])
+    {
+      givers.push_back(plan.giving[j]);
+    }
+  }
+  // A giving rank keeps its first elements while they hold the target and gives the rest
+  // (a suffix in element order), a slice of kRuleLevelRoundLoad a round.
+  int give_from = std::numeric_limits<int>::max();
+  std::span<const GivenElement> given;
+  if (!window.empty())
+  {
+    std::size_t kept = 0;
+    for (std::int64_t held = 0;
+         kept < lists.size() &&
+         held + static_cast<std::int64_t>(lists[kept].near.size()) <= plan.target;
+         kept++)
+    {
+      held += static_cast<std::int64_t>(lists[kept].near.size());
+    }
+    given = std::span<const GivenElement>(lists).subspan(kept);
+    give_from = given.empty() ? give_from : given.front().element;
+  }
+  else
+  {
+    std::vector<GivenElement>().swap(lists);  // read: only a giving rank packs from them
+  }
+  std::vector<std::int64_t> before(given.size() + 1, 0);  // the given load before each
+  for (std::size_t k = 0; k < given.size(); k++)
+  {
+    before[k + 1] = before[k] + static_cast<std::int64_t>(given[k].near.size());
+  }
+  int rounds =
+      static_cast<int>((before.back() + kRuleLevelRoundLoad - 1) / kRuleLevelRoundLoad);
+  Mpi::GlobalMax(1, &rounds, comm);
+  out.given = static_cast<std::int64_t>(given.size()), out.rounds = rounds;
+  std::map<int, std::size_t> wanted;
+  for (std::size_t k = 0; k < slots.size(); k++)
+  {
+    wanted.emplace(slots[k], k);
+  }
+  const auto own_elements = [&]()
+  {
+    try
+    {
+      LevelDuties duties;
+      duties.give_from = give_from;
+      const double energies_before = sums.Seconds();
+      const PartitionWork work =
+          BuildRulesFrom(fespace, segments, radius, tie_tolerance, slots, axisymmetric,
+                         nullptr, {}, {}, whole_scale, &sink, &duties)
+              .work;
+      out.work.elements += work.elements, out.work.slot_elements += work.slot_elements;
+      out.work.near_segments += work.near_segments, out.work.balls += work.balls;
+      out.work.points += work.points, out.work.rule_points += work.rule_points;
+      out.work.seconds += work.seconds - (sums.Seconds() - energies_before);
+    }
+    catch (const std::exception &e)
+    {
+      note("the elements' rules and energies", e);
+    }
+  };
+  if (rounds == 0)
+  {
+    own_elements();  // nothing is given anywhere
+  }
+  const auto count_of = [&note](std::size_t doubles)
+  {
+    if (doubles > static_cast<std::size_t>(std::numeric_limits<int>::max()))
+    {
+      note("a message of given elements", std::length_error("more doubles than a message"));
+      return false;
+    }
+    return true;
+  };
+  for (int r = 0; r < rounds; r++)
+  {
+    // A GIVING RANK: the round's elements dealt over its window in equal loads, one
+    // packet a helping rank (an empty one where it has none), sent without waiting.
+    const auto slice = [&before, &given](std::int64_t low, std::int64_t high)
+    {
+      const auto a = std::lower_bound(before.begin(), before.end() - 1, low);
+      const auto b = std::lower_bound(before.begin(), before.end() - 1, high);
+      return given.subspan(static_cast<std::size_t>(a - before.begin()),
+                           static_cast<std::size_t>(b - a));
+    };
+    const std::int64_t round_low = std::min(before.back(), r * kRuleLevelRoundLoad),
+                       round_high = std::min(before.back(), (r + 1) * kRuleLevelRoundLoad);
+    const auto W = static_cast<std::int64_t>(window.size());
+    std::vector<std::span<const GivenElement>> parts(window.size());
+    std::vector<std::vector<double>> packets(window.size());
+    std::vector<MPI_Request> sent(window.size(), MPI_REQUEST_NULL);
+    for (std::int64_t h = 0; h < W; h++)
+    {
+      const std::int64_t low = round_low + ((round_high - round_low) * h) / W,
+                         high = round_low + ((round_high - round_low) * (h + 1)) / W;
+      parts[h] = slice(low, (h + 1 == W) ? round_high : high);
+      try
+      {
+        packets[h] = PackGivenElements(mesh, segments, parts[h]);
+      }
+      catch (const std::exception &e)
+      {
+        note("a packet of given elements", e);
+      }
+      if (packets[h].empty() || !count_of(packets[h].size()))
+      {
+        packets[h] = {0.0, 0.0, 0.0};  // an empty packet: the helper's answer is empty
+        parts[h] = {};
+      }
+      MPI_Isend(packets[h].data(), static_cast<int>(packets[h].size()), MPI_DOUBLE,
+                window[h], kRulePacketTag, comm, &sent[h]);
+    }
+    // A HELPING RANK: each giving rank's packet received, built, its answer sent without
+    // waiting (the giving rank reads it after its own first elements).
+    std::vector<std::vector<double>> answers(givers.size());
+    std::vector<MPI_Request> answered(givers.size(), MPI_REQUEST_NULL);
+    for (std::size_t g = 0; g < givers.size(); g++)
+    {
+      MPI_Status status;
+      int doubles = 0;
+      MPI_Probe(givers[g], kRulePacketTag, comm, &status);
+      MPI_Get_count(&status, MPI_DOUBLE, &doubles);
+      std::vector<double> packet(static_cast<std::size_t>(doubles));
+      MPI_Recv(packet.data(), doubles, MPI_DOUBLE, givers[g], kRulePacketTag, comm,
+               MPI_STATUS_IGNORE);
+      const auto started = std::chrono::steady_clock::now();
+      try
+      {
+        answers[g] =
+            BuildGivenElements(mesh, packet, radius, tie_tolerance, axisymmetric, out.work);
+        out.helped += static_cast<std::int64_t>(answers[g].at(0));
+      }
+      catch (const std::exception &e)
+      {
+        note("a packet's rules", e);
+        answers[g].clear();
+      }
+      out.work.seconds +=
+          std::chrono::duration<double>(std::chrono::steady_clock::now() - started).count();
+      if (answers[g].empty() || !count_of(answers[g].size()))
+      {
+        answers[g] = {-1.0};  // no answer: the giving rank tells it too
+      }
+      MPI_Isend(answers[g].data(), static_cast<int>(answers[g].size()), MPI_DOUBLE,
+                givers[g], kRuleAnswerTag, comm, &answered[g]);
+    }
+    if (r == 0)
+    {
+      own_elements();  // every rank's own (a giving rank's: its first elements)
+    }
+    // A GIVING RANK: the answers in the window's order (the given elements' order).
+    for (std::int64_t h = 0; h < W; h++)
+    {
+      MPI_Status status;
+      int doubles = 0;
+      MPI_Probe(window[h], kRuleAnswerTag, comm, &status);
+      MPI_Get_count(&status, MPI_DOUBLE, &doubles);
+      std::vector<double> answer(static_cast<std::size_t>(doubles));
+      MPI_Recv(answer.data(), doubles, MPI_DOUBLE, window[h], kRuleAnswerTag, comm,
+               MPI_STATUS_IGNORE);
+      try
+      {
+        ReadGivenRules(answer, parts[h], wanted, sink);
+      }
+      catch (const std::exception &e)
+      {
+        note("an answer of given elements", e);
+      }
+    }
+    MPI_Waitall(static_cast<int>(sent.size()), sent.data(), MPI_STATUSES_IGNORE);
+    MPI_Waitall(static_cast<int>(answered.size()), answered.data(), MPI_STATUSES_IGNORE);
+  }
+  sums.Into(out);
+  if (!error.empty())
+  {
+    throw std::runtime_error(error);
+  }
+  return out;
+}
+
+std::vector<std::array<double, 2>>
+StreamedCellEnergies::Energies(std::size_t i, std::size_t slots, MPI_Comm comm) const
+{
+  std::vector<std::array<double, 2>> energies(slots, {0.0, 0.0});
+  for (std::size_t j = 0; j < met.size(); j++)
+  {
+    energies.at(met[j]) = local.at(i)[j];
+  }
+  SumPartitionCellEnergies(energies, comm);
   return energies;
 }
 

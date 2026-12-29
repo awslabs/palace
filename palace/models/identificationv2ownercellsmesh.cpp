@@ -607,6 +607,48 @@ bool AnyRankFailed(MPI_Comm comm, const std::string &local_error, std::string &t
   return failed;
 }
 
+// THE CELLS THE STAGE'S QUERIES READ ON THIS RANK (PROTOTYPE, class one; ruling CP-R14;
+// the argument: lane cost-proto-m's OWNER-GRID-PROOF.md 4): SubdivideElement queries
+// Near(cK, R + rK) at a flat triangle's centre and Near(c, R + delta) at a leaf's centre,
+// a point of that triangle: both points lie in the box of the flat elements' corners
+// within a few ulp and both radii are at most R + max(rK_max, delta): CellBoxOf of that
+// box and reach (its one more cell a side holds a point's and a radius's round-off; a
+// query that left it would stop by name). No flat element: no query, no cell.
+CellBox StageCellBox(const std::vector<TargetElement> &elements, const OwnerGeometry &g)
+{
+  const double inf = std::numeric_limits<double>::infinity();
+  Point3 lo{inf, inf, inf}, hi{-inf, -inf, -inf};
+  double reach = g.delta;
+  bool any = false;
+  for (const TargetElement &t : elements)
+  {
+    if (!t.flat)
+    {
+      continue;
+    }
+    for (const Point3 &v : t.corners)
+    {
+      for (std::size_t d = 0; d < 3; d++)
+      {
+        lo[d] = std::min(lo[d], v[d]);
+        hi[d] = std::max(hi[d], v[d]);
+      }
+      any = true;
+    }
+    for (const auto &T : FlatTriangles(t.corners, 1, g.delta).triangles)
+    {
+      const Point3 cK{(T[0][0] + T[1][0] + T[2][0]) / 3.0,
+                      (T[0][1] + T[1][1] + T[2][1]) / 3.0,
+                      (T[0][2] + T[1][2] + T[2][2]) / 3.0};
+      for (const auto &v : T)
+      {
+        reach = std::max(reach, std::hypot(v[0] - cK[0], v[1] - cK[1], v[2] - cK[2]));
+      }
+    }
+  }
+  return any ? CellBoxOf(lo, hi, g.R + reach, g.R) : CellBox{};
+}
+
 }  // namespace
 
 OwnerCellsResult RunOwnerCells(MPI_Comm comm, const std::vector<TargetEntry> &entries,
@@ -618,7 +660,7 @@ OwnerCellsResult RunOwnerCells(MPI_Comm comm, const std::vector<TargetEntry> &en
   OwnerCellsResult res;
   OwnerCellsCounts &cn = res.counts;
   const OwnerGeometry &g = geometry.g;
-  const SegmentGrid grid(g.segments, g.R);
+  const SegmentGrid grid(g.segments, g.R, StageCellBox(elements, g));  // a rank's own
   const auto n = static_cast<std::int32_t>(entries.size());
   std::vector<BoxCrossing> crossing(entries.size());
   std::vector<std::tuple<std::int32_t, std::int32_t, double>> booked;  // slot, label, area

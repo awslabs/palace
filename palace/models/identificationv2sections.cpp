@@ -4,15 +4,20 @@
 #include "identificationv2sections.hpp"
 
 #include <algorithm>
+#include <array>
 #include <bit>
 #include <cmath>
 #include <limits>
 #include <map>
 #include <numeric>
 #include <optional>
+#include <stdexcept>
+#include <string>
 #include <tuple>
+#include <type_traits>
 #include <unordered_map>
 #include <utility>
+#include "models/identificationv2spread.hpp"
 
 namespace palace::identv2
 {
@@ -618,7 +623,156 @@ S2StationReading ReadItem(const ClaimGrid &g, const S2Segments &segs, double rea
   return ReadKernel(out, g.sample.q, ok, d, at, st_k, e, p);
 }
 
+// THE S2 READ OF ONE CLAIM AS AN ITEM OF THE ROOT'S SPREAD (identificationv2spread.hpp):
+// in, the read's parameters and reach, the claim's grid and each item's segments; out,
+// each item's reading. ReadItem runs on these numbers wherever the item is answered.
+static_assert(std::is_trivially_copyable_v<S2Params> &&
+              sizeof(S2Params) == 7 * sizeof(double));
+
+void PutSamples(SpreadWriter &w, const Samples &s)
+{
+  w.PutVector(s.q), w.PutVector(s.X), w.PutVector(s.F);
+}
+
+Samples GetSamples(SpreadReader &r)
+{
+  Samples s;
+  s.q = r.Vector<double>(), s.X = r.Vector<Point3>();
+  s.F = r.Vector<std::array<Point3, 3>>();
+  return s;
+}
+
+std::string PackS2Job(const ClaimGrid &g, const std::vector<S2Segments> &segs, double reach,
+                      const S2Params &p)
+{
+  SpreadWriter w;
+  w.Put(p), w.Put<double>(reach);
+  PutSamples(w, g.station), PutSamples(w, g.sample);
+  w.Put<std::uint64_t>(segs.size());
+  for (const S2Segments &s : segs)
+  {
+    w.PutVector(s.a), w.PutVector(s.b), w.PutVector(s.lo), w.PutVector(s.hi);
+  }
+  return std::move(w.out);
+}
+
+// The readings of a job's items, from the kernel's packed result.
+std::vector<S2StationReading> S2ReadingsOf(std::string_view result, std::size_t items)
+{
+  SpreadReader r{result};
+  if (r.Get<std::uint64_t>() != items)
+  {
+    throw std::runtime_error("the section test: an S2 job's readings are not one an item");
+  }
+  std::vector<S2StationReading> out(items);
+  for (S2StationReading &x : out)
+  {
+    x.station = r.Vector<double>(), x.gamma = r.Vector<double>();
+    x.verdict = r.Vector<char>(), x.band = r.Vector<std::uint8_t>();
+    x.d_s = r.Vector<std::array<double, 2>>(), x.ties = r.Get<std::int64_t>();
+  }
+  return out;
+}
+
+// The S2 reads of a batch of jobs: over the ranks by the root's spread, or here where none
+// is given; the same kernel either way.
+std::vector<std::string> RunS2Jobs(const RootSpread *spread,
+                                   const std::vector<std::string> &jobs)
+{
+  if (spread)
+  {
+    return spread->Run(SpreadKind::kS2ReadItems, jobs);
+  }
+  std::vector<std::string> out;
+  out.reserve(jobs.size());
+  for (const std::string &job : jobs)
+  {
+    out.push_back(S2ReadItemsKernel(job));
+  }
+  return out;
+}
+
+// A claim's S2 read in two steps (ReadClaimS2 below is one after the other): the items
+// that read, with their segments and the claim's grid, packed (no item: an empty job);
+// then the claim's reading from the items' readings, added in the items' order.
+struct ClaimS2Job
+{
+  std::vector<std::int32_t> id;
+  std::vector<std::uint8_t> kind;
+  std::string packed;
+};
+
+ClaimS2Job PrepareClaimS2(const OwnLine &own, std::int32_t chain, double t0, double t1,
+                          std::span<const std::int32_t> context, const S2Sources &src,
+                          double reach, const S2Params &p)
+{
+  const KeptPolyline &kept = *own.kept;
+  const double L = kept.s.back();
+  const bool whole = kept.loop && t1 - t0 >= L - p.tau_id;
+  const std::vector<double> origin =
+      whole ? ChainGrid(kept, t0, t0 + L, L) : std::vector<double>{};
+  const double lo = origin.empty() ? t0 : origin.front();
+  ClaimS2Job job;
+  std::vector<S2Segments> read;
+  for (const std::int32_t i : context)
+  {
+    const std::uint8_t k = src.kind[i];
+    if (k != kItemLine && k != kItemC && k != kItemF && k != kItemW && k != kItemDiel)
+    {
+      continue;
+    }
+    S2Segments segs = ItemSegmentsForClaim(src, i, chain, t0, t1, kept, p.D, p.tau_id);
+    if (!segs.a.empty())
+    {
+      job.id.push_back(i), job.kind.push_back(k);
+      read.push_back(std::move(segs));
+    }
+  }
+  if (!read.empty())
+  {
+    job.packed = PackS2Job(MakeClaimGrid(own, lo, t1, whole, p), read, reach, p);
+  }
+  return job;
+}
+
+S2ClaimReading FinishClaimS2(const ClaimS2Job &job, std::string_view result)
+{
+  S2ClaimReading out;
+  if (job.id.empty())
+  {
+    return out;
+  }
+  const auto readings = S2ReadingsOf(result, job.id.size());
+  for (std::size_t k = 0; k < job.id.size(); k++)
+  {
+    AddItemReading(out, readings[k], job.id[k], job.kind[k]);
+  }
+  return out;
+}
+
 }  // namespace
+
+std::string S2ReadItemsKernel(std::string_view item)
+{
+  SpreadReader r{item};
+  const S2Params p = r.Get<S2Params>();
+  const double reach = r.Get<double>();
+  ClaimGrid g;
+  g.station = GetSamples(r), g.sample = GetSamples(r);
+  const auto n = r.Get<std::uint64_t>();
+  SpreadWriter w;
+  w.Put<std::uint64_t>(n);
+  for (std::uint64_t k = 0; k < n; k++)
+  {
+    S2Segments s;
+    s.a = r.Vector<Point3>(), s.b = r.Vector<Point3>();
+    s.lo = r.Vector<double>(), s.hi = r.Vector<double>();
+    const S2StationReading x = ReadItem(g, s, reach, p);
+    w.PutVector(x.station), w.PutVector(x.gamma), w.PutVector(x.verdict);
+    w.PutVector(x.band), w.PutVector(x.d_s), w.Put<std::int64_t>(x.ties);
+  }
+  return std::move(w.out);
+}
 
 S2StationReading ReadStations(const OwnLine &own, const S2Segments &segs, double lo,
                               double hi, bool whole, double reach, const S2Params &p)
@@ -630,33 +784,8 @@ S2ClaimReading ReadClaimS2(const OwnLine &own, std::int32_t chain, double t0, do
                            std::span<const std::int32_t> context, const S2Sources &src,
                            double reach, const S2Params &p)
 {
-  const KeptPolyline &kept = *own.kept;
-  const double L = kept.s.back();
-  const bool whole = kept.loop && t1 - t0 >= L - p.tau_id;
-  const std::vector<double> origin =
-      whole ? ChainGrid(kept, t0, t0 + L, L) : std::vector<double>{};
-  const double lo = origin.empty() ? t0 : origin.front();
-  std::optional<ClaimGrid> grid;  // made at the first item read
-  S2ClaimReading out;
-  for (const std::int32_t i : context)
-  {
-    const std::uint8_t k = src.kind[i];
-    if (k != kItemLine && k != kItemC && k != kItemF && k != kItemW && k != kItemDiel)
-    {
-      continue;
-    }
-    const S2Segments segs =
-        ItemSegmentsForClaim(src, i, chain, t0, t1, kept, p.D, p.tau_id);
-    if (!segs.a.empty())
-    {
-      if (!grid)
-      {
-        grid = MakeClaimGrid(own, lo, t1, whole, p);
-      }
-      AddItemReading(out, ReadItem(*grid, segs, reach, p), i, k);
-    }
-  }
-  return out;
+  const ClaimS2Job job = PrepareClaimS2(own, chain, t0, t1, context, src, reach, p);
+  return FinishClaimS2(job, job.id.empty() ? std::string() : S2ReadItemsKernel(job.packed));
 }
 
 std::vector<TaperPiece> TaperPlan(const S2ClaimReading &r, double t0, double t1,
@@ -871,6 +1000,10 @@ namespace
 
 // One claim's pass of the section test: its reasons and, for a candidate read by S2, its
 // band, whether a station reads 'T', its plan and its records.
+// The packed bytes of the S2 jobs read together (a batch): the root holds no more of them
+// at a time, whatever the chip's size.
+constexpr std::size_t kS2BatchBytes = std::size_t(64) << 20;
+
 struct ClaimTest
 {
   std::uint16_t reasons = 0;
@@ -885,7 +1018,8 @@ SectionTest RunSectionTest(const ClaimSweep &w, const std::vector<GammaPiece> &p
                            const std::vector<KeptPolyline> &kept,
                            const std::vector<std::vector<Point3>> &n_metal,
                            const std::vector<std::vector<ChainRun>> &runs,
-                           const S2Sources &src, const ItemSet &items, const S2Params &p)
+                           const S2Sources &src, const ItemSet &items, const S2Params &p,
+                           const RootSpread *spread)
 {
   std::vector<OwnLine> own;
   std::vector<FaceGrid> grids;
@@ -895,6 +1029,46 @@ SectionTest RunSectionTest(const ClaimSweep &w, const std::vector<GammaPiece> &p
     grids.push_back(FaceGridOf(kept[c], p.R));
   }
   SectionTest out;
+  // The claims' S2 reads wait here, prepared, until a batch of them is read (over the
+  // ranks where the root's spread is given) and each claim's test completed, in the
+  // claims' order. A waiting claim's test and sweep stay where they are until then.
+  struct Pending
+  {
+    const ClaimSweep *x;
+    std::size_t c;
+    ClaimTest *t;
+    ClaimS2Job job;
+  };
+  std::vector<Pending> pending;
+  std::size_t pending_bytes = 0;
+  const auto flush = [&]()
+  {
+    std::vector<std::string> jobs;
+    for (Pending &q : pending)
+    {
+      if (!q.job.id.empty())
+      {
+        jobs.push_back(std::move(q.job.packed));
+      }
+    }
+    const std::vector<std::string> results = RunS2Jobs(spread, jobs);
+    std::size_t at = 0;
+    for (const Pending &q : pending)
+    {
+      S2ClaimReading r = FinishClaimS2(
+          q.job, q.job.id.empty() ? std::string_view() : std::string_view(results[at++]));
+      ClaimTest &t = *q.t;
+      t.band = std::any_of(r.band.begin(), r.band.end(), [](std::uint8_t b) { return b; });
+      t.taper =
+          std::any_of(r.taper.begin(), r.taper.end(), [](std::uint8_t b) { return b; });
+      t.plan =
+          t.taper ? TaperPlan(r, q.x->t0[q.c], q.x->t1[q.c], p) : std::vector<TaperPiece>{};
+      t.items = std::move(r.items);
+      out.candidates++;
+      out.ties += r.ties;
+    }
+    pending.clear(), pending_bytes = 0;
+  };
   const auto test = [&](const ClaimSweep &x, std::size_t c, ClaimTest &t, bool read_s2)
   {
     const std::span<const std::int32_t> ctx(
@@ -905,14 +1079,13 @@ SectionTest RunSectionTest(const ClaimSweep &w, const std::vector<GammaPiece> &p
                              x.t1[c], p);
     if (t.reasons == 0 && read_s2)
     {
-      S2ClaimReading r = ReadClaimS2(own[ch], ch, x.t0[c], x.t1[c], ctx, src, p.D, p);
-      t.band = std::any_of(r.band.begin(), r.band.end(), [](std::uint8_t b) { return b; });
-      t.taper =
-          std::any_of(r.taper.begin(), r.taper.end(), [](std::uint8_t b) { return b; });
-      t.plan = t.taper ? TaperPlan(r, x.t0[c], x.t1[c], p) : std::vector<TaperPiece>{};
-      t.items = std::move(r.items);
-      out.candidates++;
-      out.ties += r.ties;
+      pending.push_back(
+          {&x, c, &t, PrepareClaimS2(own[ch], ch, x.t0[c], x.t1[c], ctx, src, p.D, p)});
+      pending_bytes += pending.back().job.packed.size();
+      if (pending_bytes >= kS2BatchBytes)
+      {
+        flush();
+      }
     }
   };
   std::vector<ClaimTest> first(w.t0.size());
@@ -920,23 +1093,33 @@ SectionTest RunSectionTest(const ClaimSweep &w, const std::vector<GammaPiece> &p
   for (std::size_t c = 0; c < w.t0.size(); c++)
   {
     test(w, c, first[c], true);
+  }
+  flush();
+  for (std::size_t c = 0; c < w.t0.size(); c++)
+  {
     plans[c] = first[c].plan;
   }
   out.cut = CutTapers(w, pieces, kept, plans, p);
   // The second pass on the cut's parts: a TAPER piece its other reasons and its own (no
   // S2), a rest read by S2 for its band and records (its 'T' stations judge nothing).
+  std::vector<ClaimTest> second(out.cut.parent.size());
   for (std::size_t k = 0; k < out.cut.parent.size(); k++)
   {
     const std::int8_t piece = out.cut.piece[k];
-    ClaimTest t;
     if (piece == kCutNone)
     {
-      t = std::move(first[out.cut.parent[k]]);
+      second[k] = std::move(first[out.cut.parent[k]]);
     }
     else
     {
-      test(out.cut.claims, k, t, piece == kCutRest);
+      test(out.cut.claims, k, second[k], piece == kCutRest);
     }
+  }
+  flush();
+  for (std::size_t k = 0; k < out.cut.parent.size(); k++)
+  {
+    const std::int8_t piece = out.cut.piece[k];
+    ClaimTest &t = second[k];
     t.reasons |= (piece >= 0) ? static_cast<std::uint16_t>(1u << piece) : 0;
     const bool section = t.reasons == 0;
     out.reasons.push_back(t.reasons);
@@ -948,7 +1131,7 @@ SectionTest RunSectionTest(const ClaimSweep &w, const std::vector<GammaPiece> &p
                         (trunc_cond ? kClaimTruncCond : 0));
     out.items.push_back(section ? std::move(t.items) : std::vector<S2ItemRecord>{});
   }
-  ReadBandContents(out, pieces, own, src, p);
+  ReadBandContents(out, pieces, own, src, p, spread);
   FlagTaperNeighbours(out, pieces, p.D);
   return out;
 }
@@ -1084,7 +1267,7 @@ ClaimSegments ClaimSegmentsOf(const ClaimSweep &w, const std::vector<GammaPiece>
 
 void ReadBandContents(SectionTest &st, const std::vector<GammaPiece> &pieces,
                       const std::vector<OwnLine> &own, const S2Sources &src,
-                      const S2Params &p)
+                      const S2Params &p, const RootSpread *spread)
 {
   const ClaimSweep &w = st.cut.claims;
   const double reach = p.a_drive + 2.0 * std::sqrt(2.0) * kS2EllSR * p.R;
@@ -1109,6 +1292,39 @@ void ReadBandContents(SectionTest &st, const std::vector<GammaPiece> &pieces,
   }
   // Per section claim: the segments within reach of its sub-segments, per id (ascending).
   const ClaimSegments cs = ClaimSegmentsOf(w, pieces);
+  // The claims' reads wait here, prepared, until a batch of them is read (over the ranks
+  // where the root's spread is given) and each claim's band filled, in the claims' order.
+  std::vector<std::pair<std::size_t, ClaimS2Job>> pending;
+  std::size_t pending_bytes = 0;
+  const auto flush = [&]()
+  {
+    std::vector<std::string> jobs;
+    for (auto &[c, job] : pending)
+    {
+      jobs.push_back(std::move(job.packed));
+    }
+    const std::vector<std::string> results = RunS2Jobs(spread, jobs);
+    for (std::size_t k = 0; k < pending.size(); k++)
+    {
+      const std::size_t c = pending[k].first;
+      const ClaimS2Job &job = pending[k].second;
+      const auto readings = S2ReadingsOf(results[k], job.id.size());
+      S2ClaimReading r;
+      for (std::size_t j = 0; j < job.id.size(); j++)
+      {
+        AddItemReading(r, readings[j], job.id[j], job.kind[j]);
+        const S2ItemRecord &x = r.items.back();
+        const std::int32_t kind = ContentKind(x.kind, false);
+        if (x.seen && x.ok && kind >= 0)
+        {
+          st.band[c].invariant.push_back(
+              {Quantum(x.off[0], p.tau), Quantum(x.off[1], p.tau), kind});
+        }
+        st.band[c].varying += (x.seen && !(x.ok && kind >= 0)) ? 1 : 0;
+      }
+    }
+    pending.clear(), pending_bytes = 0;
+  };
   for (std::size_t c = 0; c < w.t0.size(); c++)
   {
     const std::int32_t *c0 = w.context_ids.data() + w.context_ptr[w.context[c]],
@@ -1155,20 +1371,22 @@ void ReadBandContents(SectionTest &st, const std::vector<GammaPiece> &pieces,
         whole ? ChainGrid(kept, w.t0[c], w.t0[c] + L, L) : std::vector<double>{};
     const ClaimGrid g = MakeClaimGrid(own[ch], origin.empty() ? w.t0[c] : origin.front(),
                                       w.t1[c], whole, p);
-    S2ClaimReading r;
-    for (const auto &[i, s] : parts)
+    ClaimS2Job job;
+    std::vector<S2Segments> read;
+    for (auto &[i, s] : parts)
     {
-      AddItemReading(r, ReadItem(g, s, p.a_drive, p), i, src.kind[i]);
-      const S2ItemRecord &x = r.items.back();
-      const std::int32_t kind = ContentKind(x.kind, false);
-      if (x.seen && x.ok && kind >= 0)
-      {
-        st.band[c].invariant.push_back(
-            {Quantum(x.off[0], p.tau), Quantum(x.off[1], p.tau), kind});
-      }
-      st.band[c].varying += (x.seen && !(x.ok && kind >= 0)) ? 1 : 0;
+      job.id.push_back(i), job.kind.push_back(src.kind[i]);
+      read.push_back(std::move(s));
+    }
+    job.packed = PackS2Job(g, read, p.a_drive, p);
+    pending_bytes += job.packed.size();
+    pending.emplace_back(c, std::move(job));
+    if (pending_bytes >= kS2BatchBytes)
+    {
+      flush();
     }
   }
+  flush();
 }
 
 void FlagTaperNeighbours(SectionTest &st, const std::vector<GammaPiece> &pieces, double D)

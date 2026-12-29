@@ -5,9 +5,11 @@
 #define PALACE_UTILS_EDGE_DISTANCE_HPP
 
 #include <array>
+#include <cstdint>
 #include <limits>
 #include <memory>
 #include <optional>
+#include <string>
 #include <vector>
 #include <mfem.hpp>
 #include "utils/geodata.hpp"
@@ -53,14 +55,28 @@ private:
     int left = -1;
     int right = -1;
 
-    bool IsLeaf() const { return left < 0; }
+    // A STUB (trimmed tree) keeps the box of a node no query of its rank can enter.
+    bool IsLeaf() const { return left == -1; }
+    bool IsStub() const { return left == -2; }
   };
 
+  // A trimmed tree (Trimmed) keeps the kept segments' data compactly in global order:
+  // global_ids[k] is the global index (the input position) of kept segment k.
   std::vector<mesh::BoundaryEdgeSegment> segments;
   std::vector<std::array<double, 3>> process_normals;
   std::vector<SegmentMetadata> metadata;
   std::vector<std::size_t> indices;
   std::vector<Node> nodes;
+  std::vector<std::size_t> global_ids;
+  std::size_t global_size = 0;
+  bool has_process_normals = false;
+  bool has_metadata = false;
+  int trim_rank = -1;
+  std::string trim_label;
+
+  EdgeDistanceTree() = default;
+  static std::size_t NodeCount(std::size_t count);
+  std::size_t Position(std::size_t index) const;
 
   static double DistanceSquaredToSegment(const mfem::Vector &point,
                                          const mesh::BoundaryEdgeSegment &segment);
@@ -75,30 +91,61 @@ public:
 
   double DistanceSquared(const mfem::Vector &point) const;
   NearestResult Nearest(const mfem::Vector &point) const;
+
+  // THE TRIM (used on the surface post set-up's ranks other than the root): a copy
+  // keeping the nodes a query from inside some box can enter, the box
+  // alone (a stub) of every other child of a kept node, and the kept leaves' segments by
+  // their global index. Its search does every operation of this tree's; a query that would
+  // enter a stub stops with an error (a defect of the reach) instead of answering.
+  struct QueryBox
+  {
+    std::array<double, 3> min;
+    std::array<double, 3> max;
+  };
+  // The SQUARE of a distance from the box within which lies every node that the search of a
+  // point of the box can enter: the largest, over the leaves that can be such a search's
+  // first leaf, of the least squared distance of the leaf's segments from the farthest
+  // corner. Kept squared, as the search compares (no square root rounded and squared again
+  // drops a node at exactly the reach). A whole tree only.
+  double TrimReachSquared(const QueryBox &box) const;
+  // Keep every node whose squared distance from boxes[i] is at most reaches_squared[i] for
+  // some i; `rank` and `label` name the tree in the stop's text.
+  std::shared_ptr<const EdgeDistanceTree>
+  Trimmed(const std::vector<QueryBox> &boxes, const std::vector<double> &reaches_squared,
+          int rank, std::string label) const;
   // Distance to ONE segment of the tree (the per-segment test of the sagitta-aware
   // exclusion, ExcludeCoincidentEdgeSegments).
   double DistanceSquaredToSegment(const mfem::Vector &point, std::size_t index) const
   {
-    return DistanceSquaredToSegment(point, segments[index]);
+    return DistanceSquaredToSegment(point, segments[Position(index)]);
   }
   double DistanceAlongEdgeToNonregularVertex(const mfem::Vector &point,
                                              std::size_t segment) const;
-  std::size_t Size() const { return segments.size(); }
+  // The global segment count (a trimmed tree keeps KeptSize() of them); every index of
+  // this interface is global.
+  std::size_t Size() const { return global_size; }
+  std::size_t KeptSize() const { return segments.size(); }
+  bool IsTrimmed() const { return trim_rank >= 0; }
+  std::size_t HeapBytes() const;
+  // A 64-bit digest (FNV-1a over the native bytes) of a whole tree's inputs in input order:
+  // every segment's ends, its process normal and the six fields of its metadata. A whole
+  // tree only: the check that a tree rebuilt on another rank is the root's.
+  std::uint64_t InputDigest() const;
   const mesh::BoundaryEdgeSegment &GetSegment(std::size_t index) const
   {
-    return segments[index];
+    return segments[Position(index)];
   }
-  bool HasProcessNormals() const { return process_normals.size() == segments.size(); }
+  bool HasProcessNormals() const { return has_process_normals; }
   const std::array<double, 3> &GetProcessNormal(std::size_t index) const
   {
     MFEM_ASSERT(HasProcessNormals(), "Edge-distance tree has no process normals!");
-    return process_normals[index];
+    return process_normals[Position(index)];
   }
-  bool HasMetadata() const { return metadata.size() == segments.size(); }
+  bool HasMetadata() const { return has_metadata; }
   const SegmentMetadata &GetMetadata(std::size_t index) const
   {
     MFEM_ASSERT(HasMetadata(), "Edge-distance tree has no metal-edge metadata!");
-    return metadata[index];
+    return metadata[Position(index)];
   }
 };
 

@@ -4,6 +4,8 @@
 #include "identificationv2maxwellruncheck.hpp"
 
 #include <algorithm>
+#include <array>
+#include <chrono>
 #include <cstring>
 #include <map>
 #include <set>
@@ -14,6 +16,7 @@
 #include <fmt/format.h>
 #include "models/identificationv2electrostaticserving.hpp"
 #include "models/identificationv2library.hpp"
+#include "models/identificationv2servingenergies.hpp"
 #include "utils/communication.hpp"
 #include "utils/tablecsv.hpp"
 
@@ -235,12 +238,20 @@ MaxwellRunChecksOnRoot(MPI_Comm comm, const std::vector<MaxwellRunCheck> &rows,
                        std::span<const ServedStretch> plan,
                        std::span<const ServedRecord> whole, double t_um)
 {
+  // Its parts by rank (log only): packed on every rank, gathered, the rows on the root.
+  const auto since = [](std::chrono::steady_clock::time_point t)
+  { return std::chrono::duration<double>(std::chrono::steady_clock::now() - t).count(); };
+  auto part_started = std::chrono::steady_clock::now();
   Writer w;
   for (const auto &row : rows)
   {
     PutRow(w, row);
   }
+  ServingPartAdd("the per-run rows packed", since(part_started));
+  part_started = std::chrono::steady_clock::now();
   const auto all = Mpi::GatherLarge(w.out, 0, comm);
+  ServingPartAdd("the per-run rows gathered", since(part_started));
+  part_started = std::chrono::steady_clock::now();
   std::vector<MaxwellRunCheck> out;
   std::string error;
   try
@@ -323,6 +334,7 @@ MaxwellRunChecksOnRoot(MPI_Comm comm, const std::vector<MaxwellRunCheck> &rows,
     error = std::string("the Maxwell run checks: ") + e.what() + "\n";
     out.clear();
   }
+  ServingPartAdd("the per-run rows formed (the root's)", since(part_started));
   StopOnAnyRank(comm, error);
   return out;
 }
@@ -330,8 +342,9 @@ MaxwellRunChecksOnRoot(MPI_Comm comm, const std::vector<MaxwellRunCheck> &rows,
 void WriteMaxwellRunChecks(const std::string &path, std::span<const MaxwellRunCheck> rows,
                            std::span<const SourceRawEnergies> raw)
 {
-  TableWithCSVFile file(path);
-  auto &table = file.table;
+  // The columns on a table as before; the rows through ServedCsvRows (the same bytes,
+  // never the whole table held).
+  Table table;
   table.insert(Column::Integer("source", "source"));
   table.insert(Column::Integer("run", "run"));
   table.insert(Column::Integer("claim", "claim kind"));
@@ -366,6 +379,30 @@ void WriteMaxwellRunChecks(const std::string &path, std::span<const MaxwellRunCh
     table.insert(fmt::format("thin_{}", kServedTypeNames[T]),
                  fmt::format("thin {} (J)", kServedTypeNames[T]));
   }
+  ServedCsvRows out(path, std::move(table));
+  // Each column's index, once (the names as declared above).
+  const auto at = [&out](std::string_view name) { return out.IndexOf(name); };
+  const std::array<std::size_t, 7> c_text = {at("list"),  at("key"),    at("build"),
+                                             at("cause"), at("defect"), at("groups"),
+                                             at("tied")};
+  const std::size_t c_source = at("source"), c_run = at("run"), c_claim = at("claim"),
+                    c_stretch = at("stretch"), c_s_lo = at("s_lo"), c_s_hi = at("s_hi"),
+                    c_reading = at("reading"), c_contact = at("contact"),
+                    c_wall_scale = at("wall_scale_V"), c_misclosure = at("misclosure_V"),
+                    c_misclosure_rel = at("misclosure_rel"),
+                    c_reading_own = at("reading_own"),
+                    c_misclosure_own = at("misclosure_own"),
+                    c_uncovered = at("uncovered_um"), c_foot = at("foot"),
+                    c_foot_group = at("foot_group"), c_foot_x = at("foot_x_um"),
+                    c_foot_y = at("foot_y_um");
+  const std::array<std::size_t, 4> c_paths = {at("foot_path1_re_V"), at("foot_path1_im_V"),
+                                              at("foot_path2_re_V"), at("foot_path2_im_V")};
+  std::array<std::size_t, kServedTypes> c_thin;
+  for (std::size_t T = 0; T < kServedTypes; T++)
+  {
+    c_thin[T] = at(fmt::format("thin_{}", kServedTypeNames[T]));
+  }
+  std::string cell;
   for (const auto &r : rows)
   {
     const auto f = static_cast<std::size_t>(r.field);
@@ -375,45 +412,44 @@ void WriteMaxwellRunChecks(const std::string &path, std::span<const MaxwellRunCh
           "identification v2 Maxwell run checks: a row of field {} of {} sources", r.field,
           raw.size()));
     }
-    std::map<std::string, std::string> text = {
-        {"list", r.list},     {"key", r.key},       {"build", r.build}, {"cause", r.cause},
-        {"defect", r.defect}, {"groups", r.groups}, {"tied", r.tied}};
-    for (auto &[name, cell] : text)
+    const std::array<const std::string *, 7> text = {
+        &r.list, &r.key, &r.build, &r.cause, &r.defect, &r.groups, &r.tied};
+    for (std::size_t i = 0; i < text.size(); i++)
     {
-      cell = cell.empty() ? std::string("-") : cell;  // an empty cell reads '-'
+      cell = text[i]->empty() ? std::string("-") : *text[i];  // an empty cell reads '-'
       // The table's text cells hold no comma (tablecsv.hpp): one is written ';' (M1
       // MINOR-5: no stop on the root after the solve).
       std::replace(cell.begin(), cell.end(), ',', ';');
-      table[name] << cell;
+      out.Text(c_text[i], cell);
     }
-    table["source"] << static_cast<double>(raw[f].source);
-    table["run"] << static_cast<double>(r.run);
-    table["claim"] << static_cast<double>(r.claim);
-    table["stretch"] << static_cast<double>(r.stretch);
-    table["s_lo"] << r.s_lo;
-    table["s_hi"] << r.s_hi;
-    table["reading"] << r.reading;
-    table["contact"] << r.contact;
-    table["wall_scale_V"] << r.wall_scale;
-    table["misclosure_V"] << r.misclosure;
-    table["misclosure_rel"] << r.misclosure_rel;
-    table["reading_own"] << r.reading_own;
-    table["misclosure_own"] << r.misclosure_own;
-    table["uncovered_um"] << r.uncovered;
-    table["foot"] << r.foot;
-    table["foot_group"] << static_cast<double>(r.foot_group);
-    table["foot_x_um"] << r.foot_point[0];
-    table["foot_y_um"] << r.foot_point[1];
-    table["foot_path1_re_V"] << r.foot_paths[0];
-    table["foot_path1_im_V"] << r.foot_paths[1];
-    table["foot_path2_re_V"] << r.foot_paths[2];
-    table["foot_path2_im_V"] << r.foot_paths[3];
+    out.Number(c_source, static_cast<double>(raw[f].source));
+    out.Number(c_run, static_cast<double>(r.run));
+    out.Number(c_claim, static_cast<double>(r.claim));
+    out.Number(c_stretch, static_cast<double>(r.stretch));
+    out.Number(c_s_lo, r.s_lo);
+    out.Number(c_s_hi, r.s_hi);
+    out.Number(c_reading, r.reading);
+    out.Number(c_contact, r.contact);
+    out.Number(c_wall_scale, r.wall_scale);
+    out.Number(c_misclosure, r.misclosure);
+    out.Number(c_misclosure_rel, r.misclosure_rel);
+    out.Number(c_reading_own, r.reading_own);
+    out.Number(c_misclosure_own, r.misclosure_own);
+    out.Number(c_uncovered, r.uncovered);
+    out.Number(c_foot, r.foot);
+    out.Number(c_foot_group, static_cast<double>(r.foot_group));
+    out.Number(c_foot_x, r.foot_point[0]);
+    out.Number(c_foot_y, r.foot_point[1]);
+    for (std::size_t i = 0; i < c_paths.size(); i++)
+    {
+      out.Number(c_paths[i], r.foot_paths[i]);
+    }
     for (std::size_t T = 0; T < kServedTypes; T++)
     {
-      table[fmt::format("thin_{}", kServedTypeNames[T])] << r.thin[T];
+      out.Number(c_thin[T], r.thin[T]);
     }
+    out.EndRow();
   }
-  file.WriteFullTableTrunc();
+  out.Close();
 }
-
 }  // namespace palace::identv2

@@ -763,8 +763,13 @@ TEST_CASE_METHOD(
   REQUIRE(route != nullptr);
   CHECK(route->store == v4.store);
   CHECK(route->run == StoreRunKind::kElectrostatic);
-  CHECK(route->owner_row.size() == route->handover.owners.size());
-  CHECK(route->handover_bytes == PackHandOver(route->handover).size());
+  // The root holds the whole hand-over, every other rank its index form (the owners' and
+  // the runs' counts, the runs of an owner: what its readers there ask of it).
+  const bool root = Mpi::Root(MPI_COMM_WORLD);
+  CHECK(route->handover.index_only == !root);
+  CHECK(route->owner_row.size() == route->handover.OwnerCount());
+  CHECK(route->handover_bytes == (root ? PackHandOver(route->handover).size()
+                                       : PackIndexHandOver(route->handover).size()));
   CHECK(!route->builds.empty());
   std::size_t candidates = 0;
   for (const auto &answer : route->handover.owners)
@@ -775,15 +780,18 @@ TEST_CASE_METHOD(
       candidates++;
     }
   }
-  // Every rank holds the same hand-over: its packed bytes are equal everywhere.
-  const std::string packed = PackHandOver(route->handover);
-  std::string root_packed = Mpi::Root(MPI_COMM_WORLD) ? packed : std::string();
+  // Every rank other than the root holds the same index form, the one of the root's whole
+  // hand-over: its packed bytes are equal everywhere (the root's whole form is read
+  // against the dump below, as before).
+  const std::string packed =
+      PackIndexHandOver(root ? SlimHandOver(route->handover) : route->handover);
+  std::string root_packed = root ? packed : std::string();
   int n = static_cast<int>(root_packed.size());
   Mpi::Broadcast(1, &n, 0, MPI_COMM_WORLD);
   root_packed.resize(static_cast<std::size_t>(n));
   Mpi::Broadcast(n, root_packed.data(), 0, MPI_COMM_WORLD);
   CHECK(packed == root_packed);
-  const bool root = Mpi::Root(MPI_COMM_WORLD);
+  CHECK(route->handover.owners.empty() == !root);  // the answers are the root's alone
   CHECK((route->cells_input != nullptr) == root);
   // Without a Version-4 library nothing is held (the record route's pass).
   std::shared_ptr<const ServingRoute> none;

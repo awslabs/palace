@@ -33,6 +33,7 @@
 #include "identificationv2statementio.hpp"
 #include "models/identificationv2armtable.hpp"
 #include "models/identificationv2provider.hpp"
+#include "models/identificationv2spread.hpp"
 #include "utils/npyarray.hpp"
 
 using namespace palace;
@@ -470,6 +471,8 @@ struct Tally
   long calls_missing = 0, sequence_unequal = 0;
   long real_chains = 0;  // chains run on P2's own calls (PALACE_IDV2_PROVIDER_CALLS=real)
   long stage_cases = 0, stage_layers_planned = 0;  // RunProviderStage's calls; layers right
+  // The stage with the root's spread: its uncertain rows compared, layers that differ.
+  long stage_spread_rows = 0, stage_spread_differ = 0;
   long stage_dump_columns = 0, stage_dump_differ = 0;  // its dump's per-point columns
   // commit 4: chains whose context fields are compared exactly, and those where commit 5's
   // offsets or mesh-dependent band act (compared one way); the grid form's pair sites: per
@@ -1968,6 +1971,39 @@ void CompareStageCase(Tally &t, const RecordColumns &r, std::size_t a, std::size
         {std::vector<double>(r.f.at("q").begin() + qa, r.f.at("q").begin() + qb), {}, {}});
   }
   const auto out = identv2::RunProviderStage(st, raw, points, table);
+  {
+    // The same stage with the root's spread (the uncertain corners in blocks through the
+    // packed forms and the kernel: UncertainCornersSpread): every layer's uncertain rows
+    // and every chain's reading the same.
+    // (a session of this rank alone: the case is not collective; a [Serial] case run on
+    // several ranks must not wait for another rank's answer)
+    identv2::RootSpread spread(MPI_COMM_SELF);
+    const auto over = identv2::RunProviderStage(st, raw, points, table, &spread);
+    spread.Finish();
+    // by the bytes: a point with no provider corner holds a NaN
+    const auto bits = [](const std::vector<double> &a, const std::vector<double> &b)
+    {
+      return a.size() == b.size() &&
+             std::memcmp(a.data(), b.data(), a.size() * sizeof(double)) == 0;
+    };
+    bool same = over.maps.layers.size() == out.maps.layers.size() &&
+                over.readings.size() == out.readings.size();
+    for (std::size_t k = 0; same && k < out.maps.layers.size(); k++)
+    {
+      const auto &u = out.maps.layers[k].corners.unc, &v = over.maps.layers[k].corners.unc;
+      same = bits(u.x, v.x) && bits(u.y, v.y) && bits(u.th, v.th) &&
+             bits(u.convex, v.convex) && bits(u.vertex, v.vertex) && bits(u.s, v.s) &&
+             bits(u.ra, v.ra) && u.chain == v.chain;
+      t.stage_spread_rows += static_cast<long>(u.Size());
+    }
+    for (std::size_t k = 0; same && k < out.readings.size(); k++)
+    {
+      same = over.readings[k].prov == out.readings[k].prov &&
+             bits(over.readings[k].prov_c, out.readings[k].prov_c) &&
+             over.readings[k].prov_hits == out.readings[k].prov_hits;
+    }
+    t.stage_spread_differ += same ? 0 : 1;
+  }
   t.stage_cases++,
       t.stage_layers_planned +=
       out.layers.chains.size() == std::set<int>(plane.begin(), plane.end()).size();
@@ -2065,6 +2101,8 @@ TEST_CASE("IdentificationV2 provider stage equals the pinned map on the recorded
     }
     CheckTally("stage " + set, t);
     CHECK((t.stage_cases > 0 && t.stage_layers_planned == t.stage_cases));
+    CAPTURE(t.stage_spread_rows);
+    CHECK(t.stage_spread_differ == 0);
     CHECK(t.status_chains == t.chains);
     CHECK((t.stage_dump_columns == 11 * t.stage_cases && t.stage_dump_differ == 0));
     if (set == "sample-att")  // ONE stage of every case (one X), each its own layer

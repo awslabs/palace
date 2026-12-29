@@ -16,6 +16,7 @@
 #include "models/identificationv2maxwellruncheck.hpp"
 #include "models/identificationv2maxwellsections.hpp"
 #include "models/identificationv2servingenergies.hpp"
+#include "models/identificationv2servingplacing.hpp"
 #include "models/identificationv2walk.hpp"
 
 namespace palace::identv2
@@ -51,6 +52,26 @@ std::vector<double> IntegrateLinePieces(WalkMesh &walk, std::span<const LinePiec
                                         std::span<const WalkVisit> visits,
                                         std::span<const MaxwellFieldParts> fields,
                                         double tau);
+
+// THE SAME VALUES WITH THE WORK LEVELLED OVER THE RANKS (collective): the line integrals
+// sit where the walls are, not where the elements are. From every rank's piece count: the
+// target is the mean a rank; a rank holding more than `above` targets whose cells are
+// first-order Nedelec tetrahedra integrates the target itself and GIVES the rest, at most
+// 2^19 pieces a round dealt over its window of the ranks below the target, each piece as
+// its cell's inverse Jacobian and local dofs (once a packet) and its points; a helping
+// rank runs the arithmetic the cell's rank runs (one body of code, never inlined) on the
+// same numbers and sends the values back: every value has the bits IntegrateLinePieces
+// gives it. THE ORDER: every packet goes out first (the giving ranks' rounds), then every
+// rank integrates its own pieces and the packets it got, then the values go back a round
+// at a time: a helping rank works beside the giving rank, not after it. A piece in any
+// other cell stays with its rank. A throw of a rank's own work is raised after the
+// rounds (the caller tells it on every rank).
+inline constexpr double kLineLevelAbove = 1.25;
+std::vector<double> IntegrateLinePiecesLevelled(WalkMesh &walk,
+                                                std::span<const LinePiece> pieces,
+                                                std::span<const WalkVisit> visits,
+                                                std::span<const MaxwellFieldParts> fields,
+                                                double tau, double above = kLineLevelAbove);
 
 // The same for pieces of any segments (commit MX2b: R2.3's feet): piece i's segment is
 // segment_of(i) (its ends p0, p1 are read); IntegrateLinePieces is this with its visits'
@@ -141,8 +162,13 @@ ReadMaxwellChunk(WalkMesh &walk, const std::vector<Placement> &placements,
 // last chunk): per field A_max = the largest entry amplitude A_e of the rank's reads, an
 // exact max over ranks; each read's spreads and ratio divided by it (A_max = 0: NO-READING,
 // has_reading false, the ratio and spreads 0). Returns A_max per field.
+// PROTOTYPE ONLY (form V3): `booked` (empty: every read at every field): per read i and
+// part at i * 2 * fields + part whether its owner is booked there (PlacingBooked::block):
+// A_max is over the booked reads of a field alone, so that a field's scale does not
+// depend on which other fields share its batch.
 std::vector<double> FinishMaxwellReads(std::vector<MaxwellPlacementRead> &reads,
-                                       std::size_t fields, MPI_Comm comm);
+                                       std::size_t fields, MPI_Comm comm,
+                                       std::span<const std::uint8_t> booked = {});
 
 // THE 3D READS' PREMISE NUMBERS ON THE ROOT (M1 MAJOR-2 step 1, ruling WM-R57; MINORS-OWED
 // 213; information, no bar): per read placement of the rank (owner >= 0) and field, in
@@ -150,8 +176,11 @@ std::vector<double> FinishMaxwellReads(std::vector<MaxwellPlacementRead> &reads,
 // both parts, P7M 2.9), its reading over its OWN wall scale (0 where that scale is 0) and
 // its Im share; gathered on the root in rank order (empty elsewhere). Collective.
 inline constexpr std::size_t kOwnReadingWidth = 5;
+// PROTOTYPE ONLY (form V3): `booked` as FinishMaxwellReads': a read not booked at a field
+// gives no numbers there.
 std::vector<double> MaxwellOwnReadingsOnRoot(std::span<const MaxwellPlacementRead> reads,
-                                             MPI_Comm comm);
+                                             MPI_Comm comm,
+                                             std::span<const std::uint8_t> booked = {});
 
 // THE MAXWELL READING'S BAR (contract 3.2; ruling P7M-R6): a placement whose reading at a
 // field exceeds 2 % of the run's A_max is CONDUCTORS at that field (both parts).
@@ -179,6 +208,9 @@ struct MaxwellServingState
   double t_um = 0.0;
   std::vector<std::array<double, 2>> contact_count, contact;
   double unread_rows = 0.0, unread_placements = 0.0;
+  // PROTOTYPE ONLY (form V3): the batch's placing (null: every placement at every part);
+  // ServeMaxwellEnergies hands it to ServeEnergies, which fills its `block`.
+  PlacingBooked *placing = nullptr;
 };
 
 // The consumer (collective on every call). On a chunk: ReadMaxwellChunk on its members;

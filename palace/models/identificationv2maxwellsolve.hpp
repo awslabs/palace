@@ -108,21 +108,27 @@ struct MaxwellServedSolve
 // whole field PORT-IN-CELL of the rank's `port_points` (mesh units): the point's class
 // (OwnerOfPoint's owner, SampleLabelOf, the classifier) naming a served record. Every
 // field has both parts on one Nedelec space (else std::invalid_argument). A defect on any
-// rank is told on every rank. Collective.
+// rank is told on every rank. Collective. `kept_plan`: the run's serving plan where the
+// caller formed it once and keeps it (the root's; PlanServing reads the held route alone,
+// so it is the plan this would form); nullptr: formed here.
 MaxwellServedSolve ServeMaxwellSolvedRun(mfem::ParMesh &mesh, const ServingRoute &route,
                                          std::span<const MaxwellSolvedField> fields,
                                          const SolvedRun &run, WalkMesh &walk,
                                          const MaxwellFeet &feet,
-                                         std::span<const Point3> port_points = {});
+                                         std::span<const Point3> port_points = {},
+                                         const ServingPlan *kept_plan = nullptr);
 
 // THE DEVICE CELLS' ENERGIES OF EVERY WHOLE FIELD (rulings WM-R20, WM-R21; the wiring's
 // WR-R34): field F's cells cells_of(F) (a throw on any rank told on every rank); the
-// cut-cell rules formed once a geometry (DeviceCellRules) and kept while a field's cells
-// are the same (SameCellGeometry) on the same Nedelec space, agreed over the ranks: one
-// build for every mode or driven sample of a mesh; each field's records set by
-// DeviceCellEnergies on the rules with MaxwellCellIntegrand of its real and imaginary
-// parts, bit for bit as on its own cells; a closing stage line (fields, rules). Returns per
-// field its cells' boundary wedges and the number of rule builds. Collective.
+// fields in a row whose cells are the same (SameCellGeometry) on the same Nedelec space,
+// agreed over the ranks, form a group served by ONE build of the cut-cell rules, never
+// held (DeviceCellEnergiesStreamed: an element's rules built, read by each field's sums
+// with MaxwellCellIntegrand of its real and imaginary parts, dropped): one build for every
+// mode or driven sample of a mesh whose cells stay; each field's records set bit for bit
+// as by DeviceCellEnergies on its own cells; the next field's cells are formed before a
+// group's energies (cells_of is called in the fields' order); a closing stage line
+// (fields, builds). Returns per field its cells' boundary wedges and the number of rule
+// builds. Collective.
 struct MaxwellDeviceCellCounts
 {
   std::vector<std::int64_t> boundary_wedges;

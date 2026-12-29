@@ -217,6 +217,16 @@ std::vector<OwnerSegment> BuildOwnerSegments(std::span<const OwnerRecord> owners
                                              std::span<const KeptChain> chains,
                                              const CanonicalOrder &order);
 
+// A BOX OF CELLS of the candidate grid below: lo <= k <= hi in every axis (none when hi <
+// lo in one). CellBoxOf: the cells Near(x, r) reads for every point x with lo <= x <= hi
+// in every coordinate and every r <= reach (Range's own arithmetic: monotone), and one
+// more cell a side (a point within a few ulp of the box moves a cell index by at most one).
+struct CellBox
+{
+  std::array<std::int64_t, 3> lo{0, 0, 0}, hi{-1, -1, -1};
+};
+CellBox CellBoxOf(const Point3 &lo, const Point3 &hi, double reach, double cell);
+
 // The candidate grid (design note 4.1): a uniform grid of cell R with the origin 0 over the
 // owner segments' bounding boxes, the same on every rank. It only FINDS candidates: every
 // decision is an exact distance test, and a minimum over the found set reads no order.
@@ -224,16 +234,26 @@ class SegmentGrid
 {
 public:
   SegmentGrid(std::span<const OwnerSegment> segments, double cell);
+  // THE RESTRICTED GRID (PROTOTYPE, class one; ruling CP-R14): the whole grid's entries
+  // whose cell lies in `box` (a segment's 64-cell rule counted on its WHOLE range), in the
+  // whole grid's order: Near(x, r) returns the whole grid's list when every cell it reads
+  // lies in the box, and throws std::logic_error when one does not (never a short list).
+  SegmentGrid(std::span<const OwnerSegment> segments, double cell, const CellBox &box);
   // The segments whose bounding box meets the box of the ball (x, radius), increasing.
   std::vector<std::int32_t> Near(const Point3 &x, double radius) const;
   // Whether the cell of point v is one Near(x, radius) reads (its own arithmetic): a point
   // whose cell it does not read lies beyond radius of x in some coordinate (P4-R45).
   bool Reads(const Point3 &x, double radius, const Point3 &v) const;
+  // The (cell, segment) entries held (log only).
+  std::size_t Entries() const { return seg.size(); }
 
 private:
+  void Fill(std::span<const OwnerSegment> segments, const CellBox *only);
   void Range(const Point3 &x, double radius, std::array<std::int64_t, 3> &lo,
              std::array<std::int64_t, 3> &hi) const;
   double h;
+  bool restricted = false;
+  CellBox box;
   std::vector<std::array<std::int64_t, 3>> key;
   std::vector<std::int32_t> seg;
 };

@@ -6,13 +6,17 @@
 
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <cmath>
 #include <cstddef>
 #include <functional>
 #include <limits>
 #include <numeric>
+#include <optional>
 #include <sstream>
+#include <stdexcept>
 #include <string>
+#include <unordered_map>
 #include <utility>
 #include <vector>
 #include <mfem.hpp>
@@ -937,6 +941,82 @@ public:
     }
     return extent;
   }
+
+  // The mean, over the local elements, of the largest side of an element's bounding box
+  // (+infinity with no local element): the size of this rank's own elements, from which the
+  // distributed locator takes the length of its cells (CellLength).
+  double MeanElementExtent() const
+  {
+    if (element_boxes.empty())
+    {
+      return mfem::infinity();
+    }
+    double sum = 0.0;
+    for (const auto &box : element_boxes)
+    {
+      double extent = 0.0;
+      for (int d = 0; d < dimension; d++)
+      {
+        extent = std::max(extent, box.max[d] - box.min[d]);
+      }
+      sum += extent;
+    }
+    return sum / static_cast<double>(element_boxes.size());
+  }
+
+  // The index of a coordinate's cell on a grid of cells of length h > 0: floor(x / h), kept
+  // a double (an integer value or an infinity: no cast, so any h serves), -0.0 made +0.0.
+  static double CellIndex(double x, double h) { return std::floor(x / h) + 0.0; }
+
+  // Whether a box widened by `tolerance` meets the cell `cell` (CellIndex an axis): on
+  // indices, with the widened bounds ElementBox::Contains compares a point with: a point p
+  // the box contains within the tolerance has min - tolerance <= p <= max + tolerance, and
+  // the subtraction's and the addition's results, the division by h > 0, its rounding and
+  // the floor are monotone: so the box meets p's cell, in floating point.
+  bool BoxMeetsCell(const ElementBox &box, const std::array<double, 3> &cell, double h,
+                    double tolerance) const
+  {
+    for (int d = 0; d < dimension; d++)
+    {
+      if (cell[d] < CellIndex(box.min[d] - tolerance, h) ||
+          cell[d] > CellIndex(box.max[d] + tolerance, h))
+      {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  // Whether one of the local ELEMENT boxes, widened by `tolerance`, meets the cell: every
+  // local element Find can return for a point of that cell is such an element (its box
+  // contains the point within the tolerance: FindCandidates), so a rank that answers no
+  // here finds no point of the cell. A descent of the tree; true at the first such element.
+  bool BoxesMeetCell(const std::array<double, 3> &cell, double h, double tolerance,
+                     int node_index = 0) const
+  {
+    if (nodes.empty())
+    {
+      return false;
+    }
+    const auto &node = nodes[node_index];
+    if (!BoxMeetsCell(node.box, cell, h, tolerance))
+    {
+      return false;
+    }
+    if (node.IsLeaf())
+    {
+      for (std::size_t i = node.begin; i < node.end; i++)
+      {
+        if (BoxMeetsCell(element_boxes[indices[i]], cell, h, tolerance))
+        {
+          return true;
+        }
+      }
+      return false;
+    }
+    return BoxesMeetCell(cell, h, tolerance, node.left) ||
+           BoxesMeetCell(cell, h, tolerance, node.right);
+  }
 };
 
 // The exchange helpers of the point locator and of the Maxwell line exchange (defined in
@@ -959,10 +1039,49 @@ bool ResponseExchangeSummaryEnabled(MPI_Comm comm);
 // answers and selection rules are unchanged. Collective (C10): the ROOT's value on every
 // rank, so that every rank walks the same rounds. No job of record sets it.
 int LocatorExchangeBlockQueries(MPI_Comm comm);
+// THE GROWING ROUNDS OF THE CANDIDATE EXCHANGE (DistributedPointLocator::Locate): the
+// bytes of queries (coordinates and answers) a rank may receive in a round grown beyond
+// the block above, and the largest block of local points a round.
+inline constexpr long long int kLocatorReceiveBarBytes = 64LL * 1024 * 1024;
+inline constexpr std::size_t kLocatorBlockMost = std::size_t(1) << 18;
 // Decision 1469 (1) (i): the census's RSS read around the FIRST all-pairs exchange of the
 // point locator (the per-peer MPI state); defined with ResponseMemoryCensus in
 // surfaceresponseoperator.cpp.
 void PrintResponseMemoryCensusOfRss(MPI_Comm comm, const std::string &instant);
+
+// THE CANDIDATE GRID OVER THE RANKS' ROUTING BOXES (DistributedPointLocator's exchange): a
+// uniform grid over the union of all ranks' boxes, each widened by `tolerance`; a cell
+// holds, increasing, the ranks one of whose widened boxes meets it. Candidates(point): the
+// ranks of the point's cell: a SUPERSET, in increasing rank, of the ranks one of whose
+// boxes contains the point within any tolerance <= `tolerance` (ElementBox::Contains);
+// none for a point outside the grid; EVERY rank for a point with a NaN coordinate or when
+// a box has a NaN bound (ElementBox::Contains rejects no NaN). It only FINDS candidates:
+// the caller's exact test decides, so the ranks it keeps and their order are those of a
+// scan of all ranks. `routing`: per rank `boxes` boxes of six values (min x, y, z, max x,
+// y, z; an unused box: min > max); the first `dimension` coordinates are read.
+class RoutingBoxGrid
+{
+public:
+  RoutingBoxGrid(const std::vector<double> &routing, int ranks, int boxes, int dimension,
+                 double tolerance);
+  double Tolerance() const { return tolerance; }
+  // The candidates of `point` as [first, last) of an int list the grid holds.
+  std::pair<const int *, const int *> Candidates(const std::array<double, 3> &point) const;
+  // Every rank, increasing (the scan of all ranks as the same kind of range).
+  std::pair<const int *, const int *> AllRanks() const
+  {
+    return {all_ranks.data(), all_ranks.data() + all_ranks.size()};
+  }
+
+private:
+  int CellOf(double x, int d) const;
+  int dimension;
+  double tolerance;
+  bool scan_all = false;
+  std::array<double, 3> lo{}, hi{}, inv{};
+  std::array<int, 3> n{1, 1, 1};
+  std::vector<int> offsets, cell_ranks, all_ranks;
+};
 
 // Point location in the distributed device mesh without a global search structure
 // (decision 346 (b)): FindPointsGSLIB's Setup builds a uniform global hash of the mesh
@@ -1004,14 +1123,80 @@ private:
   int size;
   // Round 3 M1: the local points a rank sends per exchange round.
   int block_queries;
+  long long int receive_bar_bytes;  // the growing rounds' bar (kLocatorReceiveBarBytes)
   ElementPointLocator local;
   std::vector<double> global_routing;
+  // The ranks a point's cell may meet (RoutingBoxGrid): RankContains decides among them.
+  std::optional<RoutingBoxGrid> routing_grid;
   double box_tolerance;
   // The margin by which a rank-local FindPointsGSLIB search may find a point outside the
   // rank's routing boxes: gslib expands every element bounding box by the relative slop
   // bb_t = 0.01 of its size and accepts a border point within sqrt(bdr_tol) = 1e-4 mesh
   // units (the maximum over the ranks).
   double fallback_margin;
+  // THE CANDIDATES BY CELL, ASKED ONCE A CELL (the caller asks for it: cell_length >= 0 at
+  // the constructor; negative: the candidates are the ranks of the routing boxes alone).
+  // The routing boxes are a poor cover of a rank's elements (on a flat, graded mesh the
+  // coarse regions' boxes lie over the whole fine layer): a point then goes to tens of
+  // ranks that hold no element near it. Here the FIRST point of a cell this rank does not
+  // know goes to every rank one of whose routing boxes meets the CELL (RankMeetsCell), and
+  // each of them answers besides whether one of its own element boxes meets the cell
+  // (ElementPointLocator::BoxesMeetCell); the rank keeps the cell's ranks that said yes,
+  // increasing, and sends every later point of the cell to those alone. A rank that can
+  // find a point has an element box that holds it; that box meets the point's cell and
+  // lies in one of the rank's routing boxes: the rank was asked about the cell and said
+  // yes: every finder stays a candidate, so the point's owner, element and reference
+  // coordinates are those of the routing boxes' form, whatever the length.
+  // CellLength: 4 x the least over the ranks of a rank's mean element-box extent
+  // (ElementPointLocator::MeanElementExtent): a few of the finest ranks' elements across,
+  // so that a cell near them holds many query points and meets few ranks; only the number
+  // of queries depends on it.
+  double cell_length = -1.0;
+  struct CellHash
+  {
+    std::size_t operator()(const std::array<double, 3> &cell) const
+    {
+      std::size_t h = 0;
+      for (const double c : cell)
+      {
+        h = h * 1099511628211ULL + std::hash<double>{}(c);
+      }
+      return h;
+    }
+  };
+  // A cell this rank asked about: the ranks, increasing, one of whose element boxes meets
+  // it (a fact of the boxes and the cell, whether or not the first point was found; none:
+  // no element box anywhere meets the cell); known once its first point's round is done.
+  // asked_in: the Locate call whose first point is learning it (a call that stopped
+  // before the cell was known leaves it to be learned again).
+  struct CellEntry
+  {
+    std::vector<int> ranks;
+    bool known = false;
+    long long asked_in = 0;
+  };
+  std::unordered_map<std::array<double, 3>, CellEntry, CellHash> cell_ranks;
+  long long locate_calls = 0;
+  // Per rank the cells its routing boxes can meet at box_tolerance: the least and the
+  // largest index an axis over its boxes (six values a rank, the cell indices that
+  // BoxMeetsCell compares a cell with). RankMeetsCell tests a rank's boxes only for a
+  // cell inside these bounds: the same answer without the boxes' divisions for most of
+  // the ranks a first point is tested against.
+  std::vector<double> rank_cells;
+  // A point's cell (false: a coordinate is not finite: the point has none).
+  bool CellOf(const std::array<double, 3> &point, std::array<double, 3> &cell) const
+  {
+    cell = {0.0, 0.0, 0.0};
+    for (int d = 0; d < dimension; d++)
+    {
+      if (!std::isfinite(point[d]))
+      {
+        return false;
+      }
+      cell[d] = ElementPointLocator::CellIndex(point[d], cell_length);
+    }
+    return true;
+  }
 
   bool RankContains(int candidate_rank, const std::array<double, 3> &point,
                     double tolerance) const
@@ -1026,6 +1211,43 @@ private:
         bounds.max[d] = global_routing[rank_offset + routing_box_values * box + 3 + d];
       }
       if (bounds.Contains(point, dimension, tolerance))
+      {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  // Whether one of a rank's routing boxes, widened by `tolerance`, meets a cell (the index
+  // test of ElementPointLocator::BoxMeetsCell): the ranks asked about a cell. Every element
+  // box of the rank lies in one of its routing boxes, so a rank with an element box that
+  // meets the cell is among them.
+  bool RankMeetsCell(int candidate_rank, const std::array<double, 3> &cell,
+                     double tolerance) const
+  {
+    if (tolerance == box_tolerance && !rank_cells.empty())
+    {
+      // outside the bounds of every box of the rank an axis: no box meets the cell
+      const double *bounds =
+          rank_cells.data() + 6 * static_cast<std::size_t>(candidate_rank);
+      for (int d = 0; d < dimension; d++)
+      {
+        if (cell[d] < bounds[d] || cell[d] > bounds[3 + d])
+        {
+          return false;
+        }
+      }
+    }
+    const int rank_offset = candidate_rank * routing_box_count * routing_box_values;
+    for (int box = 0; box < routing_box_count; box++)
+    {
+      ElementBox bounds;
+      for (int d = 0; d < 3; d++)
+      {
+        bounds.min[d] = global_routing[rank_offset + routing_box_values * box + d];
+        bounds.max[d] = global_routing[rank_offset + routing_box_values * box + 3 + d];
+      }
+      if (local.BoxMeetsCell(bounds, cell, cell_length, tolerance))
       {
         return true;
       }
@@ -1134,20 +1356,84 @@ private:
     std::vector<int> query_indices;  // the slice's point of each packed query
     std::vector<double> answers;     // answer_size values per packed query
     long long int received = 0;      // the queries this rank answered
+    // With a receive bar (Locate's growing rounds): the most queries any rank received
+    // (or would have), and whether the round was DECLINED on every rank before any
+    // coordinate moved because that number is beyond the bar.
+    long long int most_received = 0;
+    bool declined = false;
   };
+  // LOG-ONLY COUNTERS of this locator's candidate exchanges (a prototype's stage parts; no
+  // result reads them): this rank's seconds in the candidate scans (count and pack), in
+  // the three all-to-all calls (its wait for the other ranks inside) and in answering the
+  // queries it received; the exchange rounds; the queries it sent and received.
+  struct ExchangeStats
+  {
+    double scan = 0.0, calls = 0.0, answers = 0.0;
+    long long rounds = 0, sent = 0, received = 0;
+    // Locate's own: the points it was given; with the candidates by cell, the points that
+    // went to the routing boxes' candidates as a cell's first (or with no cell) and the
+    // cells learned; the most queries any rank received in one round (the same number on
+    // every rank).
+    long long points = 0, firsts = 0, cells = 0, most_received = 0;
+    // The three calls of a round apart (calls is their sum): the counts' Alltoall (the
+    // declined attempts' too), the coordinates' Alltoallv, the answers' Alltoallv; the
+    // attempts the counted receive bar declined; the ranks this rank sent queries to,
+    // added over the rounds; the most queries it sent one rank in a round.
+    double calls_counts = 0.0, calls_coordinates = 0.0, calls_answers = 0.0;
+    long long declined = 0, destinations = 0, largest_message = 0;
+  };
+  mutable ExchangeStats stats;
+
+  // The candidates by cell: cell_ranks_of: per point of the slice the ranks of its cell,
+  // increasing; those among them whose routing boxes contain the point are its candidates.
+  // first_cells: per point of the slice the cell it LEARNS (null: none): its candidates
+  // are then EVERY rank one of whose routing boxes meets the CELL (not the point alone: a
+  // rank may hold an element at the cell's other end), and each answers for the cell.
   template <typename Answer>
-  CandidateExchange Exchange(const std::array<double, 3> *points, std::size_t point_count,
-                             double tolerance, int answer_size, Answer &&answer) const
+  CandidateExchange
+  Exchange(const std::array<double, 3> *points, std::size_t point_count, double tolerance,
+           int answer_size, Answer &&answer, long long int receive_bar = -1,
+           const std::vector<int> *const *cell_ranks_of = nullptr,
+           const std::array<double, 3> *const *first_cells = nullptr) const
   {
     CandidateExchange exchange;
     exchange.send_counts.assign(size, 0);
+    const auto since = [](std::chrono::steady_clock::time_point t)
+    { return std::chrono::duration<double>(std::chrono::steady_clock::now() - t).count(); };
+    auto lap = std::chrono::steady_clock::now();
+    // The ranks tested a point: its cell's (a superset of those whose boxes contain it at
+    // this tolerance, increasing), else every rank: the ranks kept and their order are a
+    // scan of all ranks'.
+    const auto candidates = [&](std::size_t point)
+    {
+      if (cell_ranks_of)
+      {
+        const std::vector<int> &ranks = *cell_ranks_of[point];
+        return std::pair<const int *, const int *>(ranks.data(),
+                                                   ranks.data() + ranks.size());
+      }
+      if (first_cells && first_cells[point])
+      {
+        return routing_grid->AllRanks();
+      }
+      return (tolerance <= routing_grid->Tolerance())
+                 ? routing_grid->Candidates(points[point])
+                 : routing_grid->AllRanks();
+    };
+    const auto accepts = [&](int candidate_rank, std::size_t point)
+    {
+      return (first_cells && first_cells[point])
+                 ? RankMeetsCell(candidate_rank, *first_cells[point], tolerance)
+                 : RankContains(candidate_rank, points[point], tolerance);
+    };
     for (std::size_t point = 0; point < point_count; point++)
     {
-      for (int candidate_rank = 0; candidate_rank < size; candidate_rank++)
+      const auto [first, last] = candidates(point);
+      for (const int *c = first; c != last; ++c)
       {
-        if (RankContains(candidate_rank, points[point], tolerance))
+        if (accepts(*c, point))
         {
-          exchange.send_counts[candidate_rank]++;
+          exchange.send_counts[*c]++;
         }
       }
     }
@@ -1157,7 +1443,29 @@ private:
     {
       PrintResponseMemoryCensusOfRss(comm, "before the first point-locator Alltoall");
     }
+    stats.scan += since(lap), lap = std::chrono::steady_clock::now();
     Mpi::Alltoall(1, exchange.send_counts.data(), receive_counts.data(), comm);
+    {
+      const double seconds = since(lap);
+      stats.calls += seconds, stats.calls_counts += seconds;
+      lap = std::chrono::steady_clock::now();
+    }
+    if (receive_bar >= 0)  // the counted receive: one number on every rank
+    {
+      long long int most = 0;
+      for (const int count : receive_counts)
+      {
+        most += count;
+      }
+      Mpi::GlobalMax(1, &most, comm);
+      exchange.most_received = most;
+      if (receive_bar > 0 && most > receive_bar)
+      {
+        exchange.declined = true;  // on every rank: nothing was sent
+        stats.declined++;
+        return exchange;
+      }
+    }
     const int plan_scale = std::max(dimension, answer_size);
     VerifyIntCommunicationPlan(exchange.send_counts, plan_scale, "point-locator send");
     VerifyIntCommunicationPlan(receive_counts, plan_scale, "point-locator receive");
@@ -1171,9 +1479,11 @@ private:
     std::vector<int> cursor(exchange.send_offsets);
     for (std::size_t point = 0; point < point_count; point++)
     {
-      for (int candidate_rank = 0; candidate_rank < size; candidate_rank++)
+      const auto [first, last] = candidates(point);
+      for (const int *c = first; c != last; ++c)
       {
-        if (!RankContains(candidate_rank, points[point], tolerance))
+        const int candidate_rank = *c;
+        if (!accepts(candidate_rank, point))
         {
           continue;
         }
@@ -1194,13 +1504,29 @@ private:
     const auto receive_coordinate_offsets =
         ScaleCommunicationPlan(receive_offsets, dimension);
     std::vector<double> receive_coordinates(dimension * receive_total);
+    stats.scan += since(lap), lap = std::chrono::steady_clock::now();
     Mpi::Alltoallv(send_coordinates.data(), send_coordinate_counts.data(),
                    send_coordinate_offsets.data(), receive_coordinates.data(),
                    receive_coordinate_counts.data(), receive_coordinate_offsets.data(),
                    comm);
 
+    {
+      const double seconds = since(lap);
+      stats.calls += seconds, stats.calls_coordinates += seconds;
+      lap = std::chrono::steady_clock::now();
+    }
     std::vector<double> receive_answers(answer_size * receive_total);
-    answer(receive_coordinates, receive_total, receive_answers);
+    std::string failure;  // this rank's search threw: told on every rank below
+    try
+    {
+      answer(receive_coordinates, receive_total, receive_answers);
+    }
+    catch (const std::exception &e)
+    {
+      failure = e.what();
+      failure = failure.empty() ? "an exception with no words" : failure;
+    }
+    stats.answers += since(lap), lap = std::chrono::steady_clock::now();
 
     const auto send_answer_counts =
         ScaleCommunicationPlan(exchange.send_counts, answer_size);
@@ -1213,6 +1539,32 @@ private:
     Mpi::Alltoallv(receive_answers.data(), receive_answer_counts.data(),
                    receive_answer_offsets.data(), exchange.answers.data(),
                    send_answer_counts.data(), send_answer_offsets.data(), comm);
+    {
+      const double seconds = since(lap);
+      stats.calls += seconds, stats.calls_answers += seconds;
+    }
+    stats.rounds++, stats.sent += send_total, stats.received += receive_total;
+    for (const int count : exchange.send_counts)
+    {
+      stats.destinations += (count > 0) ? 1 : 0;
+      stats.largest_message = std::max<long long>(stats.largest_message, count);
+    }
+    {
+      // EVERY STOP ON EVERY RANK: the lowest rank whose search threw and its words (the
+      // exchange above ran to its end on every rank: nobody waits for an answer).
+      int failing = failure.empty() ? size : Mpi::Rank(comm);
+      Mpi::GlobalMin(1, &failing, comm);
+      if (failing < size)
+      {
+        int length = static_cast<int>(failure.size());
+        MPI_Bcast(&length, 1, MPI_INT, failing, comm);
+        failure.resize(static_cast<std::size_t>(length));
+        MPI_Bcast(failure.data(), length, MPI_CHAR, failing, comm);
+        throw std::runtime_error("point locator: the search of the queries received "
+                                 "failed on rank " +
+                                 std::to_string(failing) + ": " + failure);
+      }
+    }
     if (census)
     {
       PrintResponseMemoryCensusOfRss(comm, "after the first point-locator Alltoallv");
@@ -1221,11 +1573,18 @@ private:
   }
 
 public:
-  DistributedPointLocator(mfem::ParMesh &mesh_, int dimension_, int block_queries_ = 0)
+  // This locator's log-only exchange counters so far (ExchangeStats).
+  const ExchangeStats &Stats() const { return stats; }
+
+  // cell_length_: negative: the candidates by the routing boxes alone; 0: by cell, the
+  // length taken from the mesh (CellLength); positive: by cell at that length.
+  DistributedPointLocator(mfem::ParMesh &mesh_, int dimension_, int block_queries_ = 0,
+                          long long int receive_bar_bytes_ = kLocatorReceiveBarBytes,
+                          double cell_length_ = -1.0)
     : mesh(mesh_), dimension(dimension_), comm(mesh.GetComm()), size(Mpi::Size(comm)),
       block_queries(block_queries_ > 0 ? block_queries_
                                        : LocatorExchangeBlockQueries(mesh_.GetComm())),
-      local(mesh, dimension)
+      receive_bar_bytes(receive_bar_bytes_), local(mesh, dimension)
   {
     std::array<double, routing_box_count * routing_box_values> local_routing;
     for (int box = 0; box < routing_box_count; box++)
@@ -1257,6 +1616,48 @@ public:
 
     fallback_margin = 0.01 * local.MaxElementExtent() + 1.0e-4;
     Mpi::GlobalMax(1, &fallback_margin, comm);
+    // The candidate grid over every rank's routing boxes, at the larger of the two
+    // exchanges' tolerances (the candidate one and the fallback one).
+    routing_grid.emplace(global_routing, size, routing_box_count, dimension,
+                         box_tolerance + fallback_margin);
+    cell_length = cell_length_;
+    if (cell_length_ == 0.0)
+    {
+      double mean = local.MeanElementExtent();
+      Mpi::GlobalMin(1, &mean, comm);
+      cell_length = (std::isfinite(mean) && mean > 0.0) ? 4.0 * mean : 1.0;
+    }
+    if (cell_length > 0.0)
+    {
+      // rank_cells: an axis's least and largest cell index over the rank's routing boxes,
+      // from the expressions of BoxMeetsCell at box_tolerance (a bound that is not a
+      // number bounds nothing: no cell is excluded by it).
+      rank_cells.assign(6 * static_cast<std::size_t>(size), 0.0);
+      for (int r = 0; r < size; r++)
+      {
+        double *bounds = rank_cells.data() + 6 * static_cast<std::size_t>(r);
+        const double *boxes =
+            global_routing.data() + r * routing_box_count * routing_box_values;
+        for (int d = 0; d < 3; d++)
+        {
+          bounds[d] = mfem::infinity();
+          bounds[3 + d] = -mfem::infinity();
+        }
+        for (int box = 0; box < routing_box_count; box++)
+        {
+          for (int d = 0; d < dimension; d++)
+          {
+            const double low = ElementPointLocator::CellIndex(
+                boxes[routing_box_values * box + d] - box_tolerance, cell_length);
+            const double high = ElementPointLocator::CellIndex(
+                boxes[routing_box_values * box + 3 + d] + box_tolerance, cell_length);
+            bounds[d] = std::isnan(low) ? -mfem::infinity() : std::min(bounds[d], low);
+            bounds[3 + d] =
+                std::isnan(high) ? mfem::infinity() : std::max(bounds[3 + d], high);
+          }
+        }
+      }
+    }
   }
 
   // Locates the local list of points (byNODES: every x, then every y, then every z). With
@@ -1298,6 +1699,14 @@ public:
     // The answer of a candidate rank: the local element (-1 when not found), the reference
     // coordinates and the optional element value.
     const int answer_size = 1 + dimension + value_size;
+    // With the candidates by cell the points go in TWO PASSES of the rounds below: first
+    // the points that learn a cell (its first point here; a point with no cell) to the
+    // routing boxes' candidates, whose answers carry one more value (1 where the rank's
+    // element boxes meet the point's cell); then every other point to its cell's ranks.
+    // Each pass is the whole loop of rounds on every rank, whatever its own share.
+    const bool by_cell = cell_length > 0.0;
+    bool learning = false;
+    int answer_stride = answer_size;
     auto candidate_answer =
         [&](const std::vector<double> &coordinates, int count, std::vector<double> &answers)
     {
@@ -1311,7 +1720,15 @@ public:
         }
         int element = -1;
         mfem::IntegrationPoint reference;
-        double *answer = answers.data() + answer_size * i;
+        double *answer = answers.data() + answer_stride * i;
+        if (learning)
+        {
+          std::array<double, 3> cell;
+          answer[answer_size] = (CellOf(coordinate, cell) &&
+                                 local.BoxesMeetCell(cell, cell_length, box_tolerance))
+                                    ? 1.0
+                                    : 0.0;
+        }
         if (largest_value)
         {
           double value = 0.0;
@@ -1336,57 +1753,175 @@ public:
     // Round 3 M1 (decision 1501): the local points in rounds of at most block_queries (the
     // round count collective); every query of a point travels in its round, so the
     // selection below sees the same answers in the same candidate-rank order.
-    const long long int rounds = LocatorExchangeRounds(points.size(), block_queries, comm);
-    long long int received = 0;
-    for (long long int round = 0; round < rounds; round++)
+    // THE ROUNDS GROW UNDER A COUNTED RECEIVE BAR (the same contract; fewer all-to-all
+    // calls): the block starts at block_queries and doubles after a round in which no rank
+    // received more than half of the bar (receive_bar_bytes over a query's coordinates and
+    // answer); a grown round whose COUNT shows a receive beyond the bar is declined on
+    // every rank before any coordinate moves, and the block is halved (never below
+    // block_queries: decision 1501's own law). One number on every rank decides each step.
+    // THE PASSES: without cells one pass of every point; with them the points that learn a
+    // cell, then the others (pass_points: a pass's coordinates; pass_place: each one's
+    // place in the call's list; learns: the entry a first point fills; cell_of: the ranks a
+    // later point goes to). A cell first met in this call is learned by its first point
+    // and known to the points after it only in the second pass.
+    const int passes = by_cell ? 2 : 1;
+    locate_calls++;
+    std::array<std::vector<std::array<double, 3>>, 2> pass_points;
+    std::array<std::vector<int>, 2> pass_place;
+    std::vector<CellEntry *> learns;
+    std::vector<const std::array<double, 3> *> learns_cell;  // the entry's key (null: none)
+    std::vector<const std::vector<int> *> cell_of;
+    if (!by_cell)
     {
-      const std::size_t round_begin =
-          std::min(points.size(), static_cast<std::size_t>(round) *
-                                      static_cast<std::size_t>(block_queries));
-      const std::size_t round_end =
-          std::min(points.size(), round_begin + static_cast<std::size_t>(block_queries));
-      const auto exchange = Exchange(points.data() + round_begin, round_end - round_begin,
-                                     box_tolerance, answer_size, candidate_answer);
-      result.candidate_queries += static_cast<long long int>(exchange.query_indices.size());
-      received += exchange.received;
-      for (int candidate_rank = 0; candidate_rank < size; candidate_rank++)
+      pass_points[0] = points;
+      pass_place[0].resize(points.size());
+      std::iota(pass_place[0].begin(), pass_place[0].end(), 0);
+    }
+    else
+    {
+      for (int point = 0; point < point_count; point++)
       {
-        const int begin = exchange.send_offsets[candidate_rank];
-        const int end = begin + exchange.send_counts[candidate_rank];
-        for (int packed = begin; packed < end; packed++)
+        std::array<double, 3> cell;
+        CellEntry *entry = nullptr;
+        const std::array<double, 3> *key = nullptr;
+        bool first = true;
+        if (CellOf(points[point], cell))
         {
-          const double *answer = exchange.answers.data() + answer_size * packed;
-          const int element = static_cast<int>(answer[0]);
-          if (element < 0)
+          const auto at = cell_ranks.try_emplace(cell).first;
+          entry = &at->second, key = &at->first;
+          // not known and not being learned by an earlier point of THIS call
+          first = !entry->known && entry->asked_in != locate_calls;
+          if (first)
           {
-            continue;
+            entry->ranks.clear();
+            entry->asked_in = locate_calls;
           }
-          const int point = static_cast<int>(round_begin) + exchange.query_indices[packed];
-          // The lowest rank, then the lowest element; with `largest_value` the largest
-          // answer first (equal answers: that same order).
-          const bool earlier =
-              candidate_rank < result.owners[point] ||
-              (candidate_rank == result.owners[point] && element < result.elements[point]);
-          const bool replace =
-              largest_value
-                  ? (result.owners[point] == size ||
-                     answer[1 + dimension] > result.owner_values[point] ||
-                     (answer[1 + dimension] == result.owner_values[point] && earlier))
-                  : earlier;
-          if (!replace)
+        }
+        const int pass = first ? 0 : 1;
+        pass_points[pass].push_back(points[point]);
+        pass_place[pass].push_back(point);
+        if (first)
+        {
+          learns.push_back(entry);  // null: a point with no cell teaches nothing
+          learns_cell.push_back(key);
+          stats.cells += entry ? 1 : 0;
+        }
+        else
+        {
+          cell_of.push_back(&entry->ranks);
+        }
+      }
+      stats.firsts += static_cast<long long>(pass_points[0].size());
+    }
+    stats.points += point_count;
+    long long int rounds = 0, received = 0;
+    for (int pass = 0; pass < passes; pass++)
+    {
+      const std::vector<std::array<double, 3>> &list = pass_points[pass];
+      learning = by_cell && pass == 0;
+      answer_stride = answer_size + (learning ? 1 : 0);
+      const long long int bar_queries = std::max<long long int>(
+          1, receive_bar_bytes / (8LL * (dimension + answer_stride)));
+      std::size_t round_begin = 0, block = static_cast<std::size_t>(block_queries);
+      // THE SECOND PASS STARTS AT THE LARGEST LIST: its points go to their cells' few
+      // ranks, so the first round takes every rank's whole list (the largest over the
+      // ranks, at most kLocatorBlockMost) under the same counted bar: a round whose count
+      // shows a receive beyond the bar is declined and the block halved, as a grown round
+      // is. The rounds without cells and the first points' start at block_queries.
+      bool whole_lists_first = by_cell && pass == 1;
+      while (true)
+      {
+        long long int left = static_cast<long long int>(list.size() - round_begin);
+        Mpi::GlobalMax(1, &left, comm);
+        if (left == 0)
+        {
+          break;
+        }
+        if (whole_lists_first)
+        {
+          block =
+              std::max(block, std::min(kLocatorBlockMost, static_cast<std::size_t>(left)));
+          whole_lists_first = false;
+        }
+        const std::size_t round_end = std::min(list.size(), round_begin + block);
+        const bool grown = block > static_cast<std::size_t>(block_queries);
+        const auto exchange =
+            Exchange(list.data() + round_begin, round_end - round_begin, box_tolerance,
+                     answer_stride, candidate_answer, grown ? bar_queries : 0,
+                     (by_cell && pass == 1) ? cell_of.data() + round_begin : nullptr,
+                     learning ? learns_cell.data() + round_begin : nullptr);
+        if (exchange.declined)
+        {
+          block = std::max(static_cast<std::size_t>(block_queries), block / 2);
+          continue;
+        }
+        rounds++;
+        result.candidate_queries +=
+            static_cast<long long int>(exchange.query_indices.size());
+        received += exchange.received;
+        stats.most_received =
+            std::max<long long>(stats.most_received, exchange.most_received);
+        for (int candidate_rank = 0; candidate_rank < size; candidate_rank++)
+        {
+          const int begin = exchange.send_offsets[candidate_rank];
+          const int end = begin + exchange.send_counts[candidate_rank];
+          for (int packed = begin; packed < end; packed++)
           {
-            continue;
+            const double *answer = exchange.answers.data() + answer_stride * packed;
+            const std::size_t slot = round_begin + exchange.query_indices[packed];
+            if (learning && learns[slot] && answer[answer_size] != 0.0)
+            {
+              learns[slot]->ranks.push_back(candidate_rank);  // increasing: this loop's
+            }
+            const int element = static_cast<int>(answer[0]);
+            if (element < 0)
+            {
+              continue;
+            }
+            const int point = pass_place[pass][slot];
+            // The lowest rank, then the lowest element; with `largest_value` the largest
+            // answer first (equal answers: that same order).
+            const bool earlier = candidate_rank < result.owners[point] ||
+                                 (candidate_rank == result.owners[point] &&
+                                  element < result.elements[point]);
+            const bool replace =
+                largest_value
+                    ? (result.owners[point] == size ||
+                       answer[1 + dimension] > result.owner_values[point] ||
+                       (answer[1 + dimension] == result.owner_values[point] && earlier))
+                    : earlier;
+            if (!replace)
+            {
+              continue;
+            }
+            result.owners[point] = candidate_rank;
+            result.elements[point] = element;
+            std::copy_n(answer + 1, dimension,
+                        result.references.data() + dimension * point);
+            if (element_value)
+            {
+              result.owner_values[point] = answer[1 + dimension];
+            }
           }
-          result.owners[point] = candidate_rank;
-          result.elements[point] = element;
-          std::copy_n(answer + 1, dimension, result.references.data() + dimension * point);
-          if (element_value)
+        }
+        if (learning)  // the round's first points have their cells' ranks: known from here
+        {
+          for (std::size_t slot = round_begin; slot < round_end; slot++)
           {
-            result.owner_values[point] = answer[1 + dimension];
+            if (learns[slot])
+            {
+              learns[slot]->known = true;
+            }
           }
+        }
+        round_begin = round_end;
+        if (exchange.most_received <= bar_queries / 2 && block < kLocatorBlockMost)
+        {
+          block *= 2;
         }
       }
     }
+    learning = false, answer_stride = answer_size;
     if (ResponseExchangeSummaryEnabled(comm))
     {
       PrintCandidateExchangeSummary(rounds, received, result.candidate_queries,

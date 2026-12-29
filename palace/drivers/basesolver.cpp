@@ -4,6 +4,7 @@
 #include "basesolver.hpp"
 
 #include <array>
+#include <chrono>
 #include <cmath>
 #include <map>
 #include <set>
@@ -1314,6 +1315,7 @@ void BaseSolver::SaveSurfaceResponseMetadata(const std::string &key,
 void BaseSolver::SaveMaxwellServingRecord(const identv2::MaxwellRunRecord &record,
                                           MPI_Comm comm) const
 {
+  const auto started = std::chrono::steady_clock::now();  // its stage line (log only)
   std::string error;  // the root's: told on every rank (ruling WM-R66)
   try
   {
@@ -1336,6 +1338,11 @@ void BaseSolver::SaveMaxwellServingRecord(const identv2::MaxwellRunRecord &recor
     error = std::string("IDENTIFICATION v2 STOP in the Maxwell record: ") + e.what();
   }
   identv2::StopOnAnyRank(comm, error);
+  identv2::PrintServingStage(
+      comm,
+      "the run's record written by the root (its block of palace.json, the owners' "
+      "table, the per-run table)",
+      started);
 }
 
 std::shared_ptr<const identv2::ServingRoute>
