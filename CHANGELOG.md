@@ -3515,10 +3515,13 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     every other process that index alone (`RouteHandOver`, every member private: the index
     read through `OwnerCount`, `RunCount`, `RunClaimKind`, `OwnerRunsOff` and `OwnerRuns` on
     every process, the whole through `Whole()`, which on a process holding the index writes
-    a line naming its reader and ends the job); the broadcast sends the index. The
-    hand-over's dump arrays are made on the root alone, a failure there a stop told on
-    every process. The line reads "the hand-over holds N bytes on the root and its index M
-    bytes on every other rank". Every output is unchanged, at every process count.
+    a line naming its reader and ends the job); the broadcast sends the index. A route
+    hand-over made by default or moved from is unset: any read of it ends the job the same
+    way. An index of a wrong shape (its owner-to-run offsets or runs) is a stop named on
+    every process. The hand-over's dump arrays are made on the root alone, a failure there
+    a stop told on every process. The line reads "the hand-over holds N bytes on the root
+    and its index M bytes on every other rank". Every output is unchanged, at every process
+    count.
 
   - A PRESCRIBED POTENTIAL'S TRACE FILE IS READ ONCE (decision 2595): the root process
     reads the file's bytes and broadcasts them, and every process parses the same bytes;
