@@ -13,6 +13,7 @@
 #include <bit>
 #include <cmath>
 #include <cstdint>
+#include <limits>
 #include <numeric>
 #include <vector>
 #include <mfem.hpp>
@@ -472,6 +473,8 @@ TEST_CASE("CutCellRule work the kept vector shapes are MFEM's evaluations to the
   CHECK(shapes.Kept() + shapes.PastCap() > 0);
   CHECK(shapes.PastCap() > 0);
   CHECK(read == 4 * static_cast<std::size_t>(ir.GetNPoints()));
+  // A table of vector shapes holds no basis gradients: a request for them is refused.
+  CHECK_THROWS_AS(shapes.Get(nd1, ir.IntPoint(0)), mfem::ErrorException);
 }
 
 // One Jacobian at every point: true on first-order simplices without nodes and with
@@ -560,6 +563,100 @@ TEST_CASE("CutCellRule work an element's list of rules holds exactly its rules",
   Mpi::GlobalSum(2, counts, Mpi::World());
   CHECK(counts[0] > 0);  // elements with fewer rules than slots wanted
   CHECK(counts[1] > 0);  // and held rules taken
+}
+
+// A list cut to a process's reach: of DenseEdge's segments and two far ones (beyond every
+// element; they set the whole list's scale), those meeting RulesReachOf at the list's scale
+// in every coordinate, in their order, built at the whole list's SegmentsScale, give the
+// whole list's rules on every process: every element, rule order, slot, point and weight,
+// and the near segments by value. An empty box (no element) meets nothing.
+TEST_CASE("CutCellRule work a list cut to the reach of a process's rules builds the whole "
+          "list's rules to the bit",
+          "[CutCell][Serial][Parallel]")
+{
+  const double R = 0.06, tol = 1e-12;
+  const std::vector<int> slots = {0, 2, 4, 5};
+  const auto bits = [](double x) { return std::bit_cast<std::uint64_t>(x); };
+  for (const int dim : {2, 3})
+  {
+    mfem::Mesh serial = CoarseMesh(dim, 0);
+    serial.UniformRefinement();
+    mfem::ParMesh mesh(Mpi::World(), serial);
+    mfem::ND_FECollection fec(1, dim);
+    mfem::ParFiniteElementSpace fespace(&mesh, &fec);
+    std::vector<Segment> whole = DenseEdge(dim);
+    whole.insert(whole.begin(), Segment{4, {-30.0, 0.25, 0.0}, {0.0, 0.5, 0.0}});
+    whole.push_back(Segment{2, {40.0, 0.5, 0.0}, {0.5, 0.0, 0.0}});
+    double scale = 1.0;
+    for (const Segment &s : whole)
+    {
+      for (int d = 0; d < dim; d++)
+      {
+        scale =
+            std::max({scale, std::abs(s.first[d]), std::abs(s.first[d] + s.direction[d])});
+      }
+    }
+    const cutcell::RulesReach reach = cutcell::RulesReachOf(mesh, R, tol, scale);
+    std::vector<Segment> cut;
+    for (const Segment &s : whole)
+    {
+      bool meets = true;
+      for (int d = 0; d < dim; d++)
+      {
+        meets = meets && reach.Meets(d, s.first[d], s.first[d] + s.direction[d]);
+      }
+      if (meets)
+      {
+        cut.push_back(s);
+      }
+    }
+    CHECK(cut.size() + 2 <= whole.size());
+    const auto a = cutcell::BuildPartitionCellRules(fespace, whole, R, tol, slots);
+    const auto b = cutcell::BuildPartitionCellRules(fespace, cut, R, tol, slots, false,
+                                                    cutcell::SegmentsScale(whole));
+    // Each process's verdict over every process before the collective below: a fault on
+    // one fails every process here instead of leaving the others waiting.
+    bool same_count = a.elements.size() == b.elements.size();
+    Mpi::GlobalAnd(1, &same_count, Mpi::World());
+    REQUIRE(same_count);
+    double built = static_cast<double>(a.elements.size());
+    Mpi::GlobalSum(1, &built, Mpi::World());
+    CHECK(built > 0.0);  // some process's elements own a slot (a process may own none)
+    std::size_t different = 0;
+    for (std::size_t n = 0; n < a.elements.size(); n++)
+    {
+      const auto &x = a.elements[n], &y = b.elements[n];
+      different += (x.element == y.element && x.order == y.order &&
+                    x.near.size() == y.near.size() && x.slots.size() == y.slots.size())
+                       ? 0
+                       : 1;
+      for (std::size_t j = 0; j < std::min(x.near.size(), y.near.size()); j++)
+      {
+        const Segment &s = whole[x.near[j]], &t = cut[y.near[j]];
+        for (int d = 0; d < 3; d++)
+        {
+          different += (s.slot == t.slot && bits(s.first[d]) == bits(t.first[d]) &&
+                        bits(s.direction[d]) == bits(t.direction[d]))
+                           ? 0
+                           : 1;
+        }
+      }
+      for (std::size_t k = 0; k < std::min(x.slots.size(), y.slots.size()); k++)
+      {
+        different += (x.slots[k].first == y.slots[k].first) ? 0 : 1;
+        for (int l = 0; l < 2; l++)
+        {
+          different +=
+              RuleDifference(x.slots[k].second.level[l], y.slots[k].second.level[l]);
+        }
+      }
+    }
+    CHECK(different == 0);
+  }
+  cutcell::RulesReach none;
+  none.dim = 3, none.reach = 1e300;
+  none.lo.fill(std::numeric_limits<double>::infinity()), none.hi.fill(-none.lo[0]);
+  CHECK((!none.Meets(0, -1e308, 1e308) && !none.Meets(2, 0.0, 0.0)));
 }
 
 }  // namespace palace

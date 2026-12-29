@@ -312,8 +312,9 @@ MaxwellServedSolve ServeMaxwellSolvedRun(mfem::ParMesh &mesh, const ServingRoute
                                    to_um);
     try
     {
-      pieces = DevicePiecesOf(cells.geometry, table0, route.handover, route.owner_row,
-                              classify0, to_um);
+      pieces = DevicePiecesOf(
+          cells.geometry, table0, route.handover, route.owner_row, classify0, to_um,
+          root ? nullptr : fields.front().re->ParFESpace()->GetParMesh());
     }
     catch (const std::exception &e)
     {
@@ -458,11 +459,12 @@ MaxwellDeviceCellEnergies(MPI_Comm comm, std::span<const MaxwellSolvedField> fie
       local_error = std::string("the device cells: ") + e.what();
     }
     StopOnAnyRank(comm, local_error);
+    ShareDeviceCellSlots(comm, at);
     out.boundary_wedges[F] = at.boundary_wedges;
     const mfem::ParFiniteElementSpace &fespace = *fields[F].re->ParFESpace();
     bool same = rules.has_value() && SameCellGeometry(first, at) &&
                 &fespace == fields[rules_field].re->ParFESpace();
-    Mpi::GlobalAnd(1, &same, comm);
+    Mpi::Broadcast(1, &same, 0, comm);  // the root's whole cells decide
     if (!same)
     {
       rules = DeviceCellRules(fespace, at, F);

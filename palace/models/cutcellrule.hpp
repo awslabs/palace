@@ -4,6 +4,7 @@
 #ifndef PALACE_MODELS_CUT_CELL_RULE_HPP
 #define PALACE_MODELS_CUT_CELL_RULE_HPP
 
+#include <algorithm>
 #include <array>
 #include <cstddef>
 #include <cstdint>
@@ -218,7 +219,8 @@ public:
   // call (the same bits), counted.
   static ReferenceValueTable VectorShapes(std::size_t max_bytes);
 
-  // The values of fe at ip (valid until the next call evaluated past the cap).
+  // The values of fe at ip (valid until the next call evaluated past the cap); a table of
+  // vector shapes refuses it (MFEM_VERIFY), as a table of basis values refuses VectorShape.
   const Values &Get(const mfem::FiniteElement &fe, const mfem::IntegrationPoint &ip);
 
   // The reference vector shapes of fe at ip in a table of vector shapes (valid until the
@@ -352,16 +354,35 @@ struct PartitionCellRules
   std::vector<Element> elements;
   PartitionWork work;
 };
+// THE REACH OF A PROCESS'S RULES: the box [lo, hi] of its local elements' ball centres
+// (each the whole element's ball; lo > hi: no element) widened by `reach`. A segment from u
+// to v meets it in coordinate d unless it lies wholly below lo[d] - reach or wholly above
+// hi[d] + reach. BuildPartitionCellRules takes exactly its segments that meet its own reach
+// in every coordinate d < dim; RulesReachOf's is wider, so a list cut to it keeps them all.
+struct RulesReach
+{
+  int dim = 0;
+  std::array<double, 3> lo{}, hi{};
+  double reach = 0.0;
+  bool Meets(int d, double u, double v) const
+  {
+    return !(std::max(u, v) < lo[d] - reach || std::min(u, v) > hi[d] + reach);
+  }
+};
 // THE TWO HALVES OF PartitionCellEnergies (ruling WR-R34): the rules of the cells (its
 // arguments' refusals), then for any field of the same space 1/2 INTEGRAL over each wanted
 // slot's cell of q, summed over the processes ([slot][level]): Apply(Build(..), q) =
 // PartitionCellEnergies(.., q, ..) BIT FOR BIT. Apply: collective; std::invalid_argument
-// for a space on another mesh than the rules'.
+// for a space on another mesh than the rules'. A list cut from a whole list (the segments a
+// process's rules can reach, in the whole list's order) builds the whole list's rules bit
+// for bit when whole_scale is SegmentsScale of the whole list (the build's coordinate scale
+// is then the whole list's: a maximum); zeros: the list is the whole.
 PartitionCellRules BuildPartitionCellRules(const mfem::ParFiniteElementSpace &fespace,
                                            const std::vector<Segment> &segments,
                                            double radius, double tie_tolerance,
                                            const std::vector<int> &slots,
-                                           bool axisymmetric = false);
+                                           bool axisymmetric = false,
+                                           std::array<double, 3> whole_scale = {});
 // THE RULES OF NEW CELLS FROM HELD RULES (ruling WR-R41 (2)): BuildPartitionCellRules of
 // the same arguments BIT FOR BIT (every element, slot index, point and weight), but an
 // element whose rule order and near segments are those `held` keeps at it (end points bit
@@ -374,7 +395,18 @@ PartitionCellRules RebuildPartitionCellRules(
     const mfem::ParFiniteElementSpace &fespace, const std::vector<Segment> &segments,
     double radius, double tie_tolerance, const std::vector<int> &slots,
     PartitionCellRules &&held, const std::vector<Segment> &held_segments,
-    const std::vector<int> &held_slots, bool axisymmetric = false);
+    const std::vector<int> &held_slots, bool axisymmetric = false,
+    std::array<double, 3> whole_scale = {});
+// The largest |end coordinate| of the segments, per coordinate (the build's own
+// expressions: first and first + direction): the whole_scale of the lists cut from them.
+std::array<double, 3> SegmentsScale(const std::vector<Segment> &segments);
+// THE REACH A LIST IS CUT TO for the rules on the mesh's local elements: the build's box
+// and reach (of its largest ball) at the coordinate scale max(scale, 1, |centre
+// coordinates|), plus kCoordinateMargin times that scale: wider than the build's for every
+// list whose end coordinates lie within round-off (far below 1e-12 of the scale) of points
+// of segments or points with coordinates at most `scale` in absolute value.
+RulesReach RulesReachOf(const mfem::ParMesh &mesh, double radius, double tie_tolerance,
+                        double scale);
 std::vector<std::array<double, 2>>
 ApplyPartitionCellRules(const PartitionCellRules &rules,
                         const mfem::ParFiniteElementSpace &fespace, const CellIntegrand &q,

@@ -2546,6 +2546,26 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     not flat is no free plane, and a box holding it is built without it. Straight edges under a
     bridge are served as plain straight edges: the bridge lies above the sections' box and above
     the 3D box at the rungs 3 R and 3.5 R. No Palace code or output changes.
+  - A FRONT BUILD THAT CRASHES IS BUILT ONCE MORE AT A SEED (no model that builds changes): the
+    device-cut builder's two-plane join meshes its cavity by Gmsh's Delaunay and, where that way
+    crashes twice inside the cavity's mesher or its mesh is refused, builds the model again with
+    every join by the advancing front; a front build that died by a crash inside the cavity's mesher
+    (the cavity mark left) ended the model `JOIN-FAULT`. Where nothing but such crashes went wrong in
+    the build (its front decided by two such crashes of the first way, not by a refused cavity mesh,
+    and no check or gate of the build failed before the front's crash), the model is now built once
+    more in a fresh worker with every join by the first way at Gmsh's `Mesh.RandomSeed` 2 and, if
+    that build too ends by such a crash with nothing failed before it, at 3 (`mesh.SEED_WAY_SEEDS`:
+    the next two seeds after Gmsh's default; no other basis); then `JOIN-FAULT` as before. The seed
+    is set for the cavity's mesh generation alone; every check and gate is the front build's. A
+    build is never given another seed after any check or gate of it has failed; a seed re-makes only
+    a build whose every failure was a crash of the cavity mesher. Each rung of the depth, cap and
+    wall ladders is its own build (a rung's refusal moves the ladder as before). Not inside the far
+    form's first try (its crash takes the net as before).
+    `build.json` names the way and seed of every join (`join_seed`, null when none is set; `join_way`
+    `first-seed` with `seed_way_rc`) and the crashes that decided it (`seed_decided_by`;
+    `joined_after_signal` names the seed way, `first-seed`, never the front's 2); the set's table
+    counts the models built by the seed way beside its depth line; the recheck re-joins such a model
+    at its seed. No Palace code or output changes.
 
   - THE FAR RECIPE `p10b-recipe-13` (version-2 name `-14`) beside today's `p10b-recipe-11` / `-12`,
     which stays the default and whose meshes do not change: a plan builds it only when its
@@ -3800,6 +3820,14 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     the new route stages its modes in host memory and releases its eigensolver and
     operators before the serving, as it does when fields are written. A library file is
     read by one read of its size. Every output is the same to the bit.
+  - THE SERVING'S DEVICE CELLS A PROCESS'S OWN, WITH EVERY OUTPUT UNCHANGED: after the
+    solve, every process but the first forms the device's claim-plane pieces and each
+    field's cells only where the cut-cell rules of its own elements can reach them (the
+    rules' own reach of its elements' box, with a margin of round-off), instead of the whole
+    lists on every process; the first process keeps the whole lists and shares their slots,
+    records and coordinate scale, so that every rule and every cell energy is the whole
+    lists' to the bit. Two fields' cells share their rules where the first process finds its
+    whole cells the same. A refusal of the rules' build on one process stops every process.
 
 #### Bug Fixes
 
