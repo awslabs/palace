@@ -1,6 +1,6 @@
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
-  "$id": "urn:palace:schema:9-1-0",
+  "$id": "urn:palace:schema:9-2-0",
   "title": "Configuration File Schema",
   "description": "Palace configuration file schema for 3D electromagnetic simulations.",
   "type": "object",
@@ -4292,6 +4292,12 @@
               "enum": ["ByEnergy", "All"],
               "description": "Where identification v2 places its stored 3D models after the solve: `ByEnergy` (the default) keeps, a field at a time, the owners holding the largest shares of that field's own thin near-edge energy until those left out hold at most 1e-4 of each type's and each box's, places a hashed sample of the rest drawn by size, and prints the sample's estimate `D +- 5 s` of what the owners not placed would have added (an estimate, not a proved bound); an owner not placed reads raw under `NOT-PLACED-LOW-ENERGY`; a field with fewer than 4,096 such owners places every one. `All` places every stored model. Read on identification v2's route alone.",
               "default": "ByEnergy"
+            },
+            "CorrectedFrequencies": {
+              "type": "array",
+              "items": { "type": "number" },
+              "minItems": 1,
+              "description": "The points of a driven sweep (GHz) that identification v2 corrects after the solve, each an explicitly sampled frequency of `Solver.Driven.Samples` (matched and snapped as `Save` is; of an adaptive sweep, its post-processed points). Absent (the default): every post-processed point is corrected. The other points are not served: their rows of `surface-participation.csv` read raw with the reason `frequency not corrected (CorrectedFrequencies)` and their summary `DO-NOT-USE`, counted in `palace.json` (`NotCorrected`). A driven run on identification v2's route only; refused by name in the electrostatic block, on any other problem type and without `IdentificationV2`."
             },
             "CorrectionMode": {
               "type": "string",

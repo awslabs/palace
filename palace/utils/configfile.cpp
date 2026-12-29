@@ -2457,6 +2457,21 @@ ElectrostaticSolverData::ElectrostaticSolverData(const json &electrostatic,
           (*placing == "All") ? ResponseCorrectionData::StoredModelPlacing::ALL
                               : ResponseCorrectionData::StoredModelPlacing::BY_ENERGY;
     }
+    // The driven sweep's corrected points (identification v2's route; a driven run only:
+    // IoData refuses the other problem types): matched to the samples by SolverData.
+    if (auto freqs = correction.find("CorrectedFrequencies"); freqs != correction.end())
+    {
+      MFEM_VERIFY(block == ResponseCorrectionBlock::MAXWELL,
+                  "Response-correction \"CorrectedFrequencies\" names a driven sweep's "
+                  "frequencies: it is refused in the electrostatic block!");
+      MFEM_VERIFY(freqs->is_array() && !freqs->empty(),
+                  "Response-correction \"CorrectedFrequencies\" must be a non-empty list "
+                  "of sample frequencies (GHz)!");
+      MFEM_VERIFY(data.identification_v2,
+                  "Response-correction \"CorrectedFrequencies\" is read on identification "
+                  "v2's route alone: set \"IdentificationV2\": true or remove it!");
+      data.corrected_frequencies = freqs->get<std::vector<double>>();
+    }
     // The old route's keys given (presence, not value): refused by name at load where an
     // eigenmode or driven run holds identification v2's route (ruling WM-R58 m6).
     for (const char *key : {"Magnetic", "ConductorConsistency", "TraceCoupling",
@@ -3235,6 +3250,32 @@ SolverData::SolverData(const json &solver)
   }
 
   driven = ParseOptional<DrivenSolverData>(solver, "Driven");
+  // Identification v2's corrected driven points, matched and snapped to the sweep's
+  // samples as "Save" is, sorted, once; without a sweep, IoData refuses the key by name.
+  if (surface_response_correction &&
+      !surface_response_correction->corrected_frequencies.empty() &&
+      !driven.sample_f.empty())
+  {
+    constexpr double delta_eps = 1.0e-9;  // as the sweep's own frequency comparisons
+    auto &data = *surface_response_correction;
+    for (double f : data.corrected_frequencies)
+    {
+      auto it = FindNearestValue(driven.sample_f, f, delta_eps);
+      MFEM_VERIFY(it != driven.sample_f.end(),
+                  "Entry " << f
+                           << " in \"CorrectedFrequencies\" must be an explicitly "
+                              "sampled frequency!");
+      data.corrected_indices.push_back(std::distance(driven.sample_f.cbegin(), it));
+    }
+    std::ranges::sort(data.corrected_indices);
+    const auto repeated = std::ranges::unique(data.corrected_indices);
+    data.corrected_indices.erase(repeated.begin(), repeated.end());
+    data.corrected_frequencies.clear();
+    for (std::size_t index : data.corrected_indices)
+    {
+      data.corrected_frequencies.push_back(driven.sample_f[index]);
+    }
+  }
   eigenmode = ParseOptional<EigenSolverData>(solver, "Eigenmode");
   electrostatic = ParseOptional<ElectrostaticSolverData>(solver, "Electrostatic");
   // Diagnostics.UncoveredFeatureEnergy (decision 1567 (b)) is written by the Maxwell
