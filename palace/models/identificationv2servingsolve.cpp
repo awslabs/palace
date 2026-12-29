@@ -424,6 +424,7 @@ ServedSolve ServeSolvedRun(mfem::ParMesh &mesh, const ServingRoute &route,
     local_error = std::string("the device pieces: ") + e.what();
   }
   StopOnAnyRank(comm, local_error);
+  Mpi::Print(comm, "{}\n", DevicePiecesKeptLine(comm, pieces));
   const std::vector<std::uint8_t> record_served = RecordsServedOf(comm, served.records);
   // The device cells' rules once a geometry (WR-R34): a part whose cells are those of the
   // rules' part (SameCellGeometry, one space; agreed over the ranks) is applied to them.
