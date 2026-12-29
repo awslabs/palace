@@ -3903,8 +3903,9 @@ read); `palace.json`'s `SurfaceResponse.V2Serving` counts them (`NotCorrected`) 
 each in `Fields` with `Source`, `Frequency`, `Excitation`, `RawTotal` and `Corrected`
 false; the log names them once. A named point's outputs are those of a run that corrects
 every point; the run's once-counts (`Words`, `Records`, the feet) read the corrected fields.
-Refused by name on any other problem type, empty, in the electrostatic block and without
-`"IdentificationV2"`.
+Refused by name on any other problem type, empty and in the electrostatic block; refused at
+load, before the mesh, where the run holds no new route (the switch off, or a library that is
+not Version-4).
 
 ### Coverage of the response correction
 

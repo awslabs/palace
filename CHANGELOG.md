@@ -29,7 +29,7 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     `palace.json`'s `V2Serving` counts them (`NotCorrected`) and lists each in `Fields`
     with `Corrected: false`; the log names them. A named point's outputs are those of a
     run that corrects every point. Refused by name on any other problem type, empty, in
-    the electrostatic block and without `"IdentificationV2"`. SchemaVer 9-2-0
+    the electrostatic block, and at load where the run holds no new route. SchemaVer 9-2-0
 
   - THE STORED 3D MODELS OF IDENTIFICATION v2 PLACED BY THE SOLVED FIELD: after the solve,
     each field (each source) keeps the 3D owners holding the largest shares of its own thin

@@ -508,6 +508,16 @@ TEST_CASE("IdentificationV2 Maxwell run THE REFUSALS AT LOAD: the parked modes a
   // The route not held (a Version-3 library or the switch off: the library check's seam
   // says so): none.
   CHECK(MaxwellRouteRefusalAtLoad(iodata, request, false).empty());
+  // The driven points' key ("CorrectedFrequencies") where the route is not held: refused
+  // by name, whatever else; where it is held, this test's other refusal alone.
+  request.corrected_frequencies = {3.0};
+  iodata.problem.type = ProblemType::DRIVEN;
+  const std::string points = MaxwellRouteRefusalAtLoad(iodata, request, false);
+  CHECK((points.find("\"CorrectedFrequencies\" is read by the new identification alone") !=
+             std::string::npos &&
+         points.find("refused at load") != std::string::npos));
+  CHECK(MaxwellRouteRefusalAtLoad(iodata, request, true) == flux);
+  request.corrected_frequencies.clear();
   std::filesystem::remove_all(dir);
 }
 

@@ -170,6 +170,12 @@ ErrorIndicator DrivenSolver::SweepUniform(SpaceOperator &space_op) const
   // held; the operator's record saved and the operator dropped (the solves and outputs are
   // the raw run's); each post-processed field served alone after its outputs (QM5 (A)).
   const auto v2_route = TakeMaxwellServingRoute(response_correction);
+  // The driven points' key without the route (a backstop of the load check): every rank,
+  // before any solve.
+  MFEM_VERIFY(v2_route || !iodata.solver.surface_response_correction ||
+                  iodata.solver.surface_response_correction->corrected_frequencies.empty(),
+              "Response-correction \"CorrectedFrequencies\" is read on identification v2's "
+              "route alone: this run has no such route!");
   identv2::MaxwellRunRecord v2_record;
   std::optional<identv2::MaxwellFieldBatch> v2_batch;  // at most 16 fields held (M2)
   if (v2_route)
@@ -582,6 +588,10 @@ ErrorIndicator DrivenSolver::SweepAdaptive(SpaceOperator &space_op) const
   // IDENTIFICATION v2's ROUTE (MX5b; contract 5): as the uniform sweep's; each output
   // frequency's expanded field served alone after its outputs (QM5 (A)).
   const auto v2_route = TakeMaxwellServingRoute(response_correction);
+  MFEM_VERIFY(v2_route || !iodata.solver.surface_response_correction ||
+                  iodata.solver.surface_response_correction->corrected_frequencies.empty(),
+              "Response-correction \"CorrectedFrequencies\" is read on identification v2's "
+              "route alone: this run has no such route!");
   identv2::MaxwellRunRecord v2_record;
   std::optional<identv2::MaxwellFieldBatch> v2_batch;  // at most 16 fields held (M2)
   if (v2_route)

@@ -2458,7 +2458,8 @@ ElectrostaticSolverData::ElectrostaticSolverData(const json &electrostatic,
                               : ResponseCorrectionData::StoredModelPlacing::BY_ENERGY;
     }
     // The driven sweep's corrected points (identification v2's route; a driven run only:
-    // IoData refuses the other problem types): matched to the samples by SolverData.
+    // IoData refuses the other problem types; a run without the route is refused at load,
+    // identv2::MaxwellRouteRefusalAtLoad): matched to the samples by SolverData.
     if (auto freqs = correction.find("CorrectedFrequencies"); freqs != correction.end())
     {
       MFEM_VERIFY(block == ResponseCorrectionBlock::MAXWELL,
@@ -2467,9 +2468,6 @@ ElectrostaticSolverData::ElectrostaticSolverData(const json &electrostatic,
       MFEM_VERIFY(freqs->is_array() && !freqs->empty(),
                   "Response-correction \"CorrectedFrequencies\" must be a non-empty list "
                   "of sample frequencies (GHz)!");
-      MFEM_VERIFY(data.identification_v2,
-                  "Response-correction \"CorrectedFrequencies\" is read on identification "
-                  "v2's route alone: set \"IdentificationV2\": true or remove it!");
       data.corrected_frequencies = freqs->get<std::vector<double>>();
     }
     // The old route's keys given (presence, not value): refused by name at load where an

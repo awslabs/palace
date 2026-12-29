@@ -173,6 +173,12 @@ void AddFieldsInOrder(MaxwellRunRecord &record, std::span<const MaxwellFieldRaw>
 std::string MaxwellRouteRefusalAtLoad(const IoData &iodata,
                                       const ResponseCorrection &request, bool route_held)
 {
+  if (!request.corrected_frequencies.empty() && !route_held)  // the driven points' key
+  {
+    return "IDENTIFICATION v2: response-correction \"CorrectedFrequencies\" is read by the "
+           "new identification alone and this run does not use it (a Version-4 library "
+           "with its switch on): refused at load. Remove it.";
+  }
   if ((iodata.problem.type != ProblemType::EIGENMODE &&
        iodata.problem.type != ProblemType::DRIVEN) ||
       !route_held)
