@@ -158,7 +158,7 @@ double ChunkRankBytes(double headroom_bytes, double resident_bytes, long ranks)
 }
 
 // A defect raised on some ranks (an exception's text), told on every rank before the next
-// collective: every rank throws with the texts gathered on the root (elsewhere the site).
+// collective: every rank throws with the texts gathered on the root and sent to every rank.
 void StopOnAnyRank(MPI_Comm comm, const std::string &local_error)
 {
   bool failed = !local_error.empty();
@@ -168,7 +168,11 @@ void StopOnAnyRank(MPI_Comm comm, const std::string &local_error)
     return;
   }
   const std::vector<char> mine(local_error.begin(), local_error.end());
-  const auto all = Mpi::GatherLarge(mine, 0, comm);
+  auto all = Mpi::GatherLarge(mine, 0, comm);
+  auto bytes = static_cast<std::int64_t>(all.size());
+  Mpi::Broadcast(1, &bytes, 0, comm);
+  all.resize(static_cast<std::size_t>(bytes));
+  Mpi::BroadcastLarge(bytes, all.data(), 0, comm);
   throw std::runtime_error(std::string("IDENTIFICATION v2 STOP in ") + kEnergiesSite +
                            ": " + std::string(all.begin(), all.end()));
 }

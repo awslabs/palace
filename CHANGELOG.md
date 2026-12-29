@@ -3479,7 +3479,8 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     by the same headroom (one field a batch where nothing can be read); the served models'
     records (MA's and the stored entries') are read once a run over the processes, not on
     the root at every batch; a placement list's work is read over the processes. Every
-    output is unchanged, at every process count and batch.
+    output is unchanged, at every process count and batch. A stop of the serving names its
+    cause on every process, not on the root alone.
 
   - THE MATCHING BEFORE THE SOLVE SPREAD OVER THE WAITING PROCESSES (identification v2):
     while the root process runs the matching's stages, the other processes, which only
