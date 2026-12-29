@@ -205,6 +205,7 @@ public:
   std::int32_t Class(const SampleKey &key, std::size_t f) const;
   std::int64_t Unit(const SampleKey &key, std::size_t f) const;
   const owners::SegmentGrid &Grid() const { return grid; }
+  const CellClassTable &Table() const { return table; }
 
 private:
   // `list` names the runs for their cells: -1 the home runs of the foot's chain, else the
@@ -254,13 +255,56 @@ using SurfaceDensity =
 // rank is told on every rank (std::runtime_error, the same text). `density_part` (none:
 // nothing) is called on every rank before part f's first density, outside its terms: the
 // caller's collective work for that part (W6b: Palace's E of the part); its throw on any
-// rank is told on every rank as the density's. Collective.
+// rank is told on every rank as the density's. `keys` and `terms` (none: the call's own):
+// the keyed samples and the parts' terms kept from one call to the next (below).
+// Collective.
 using DensityPart = std::function<void(std::size_t f)>;
-std::vector<owners::CellLedger> ServingCellLedgers(MPI_Comm comm, const SurfaceCells &cells,
-                                                   const CellClassifier &classify,
-                                                   std::size_t parts,
-                                                   const SurfaceDensity &density,
-                                                   const DensityPart &density_part = {});
+// THE KEYED SAMPLES KEPT FROM ONE CALL TO THE NEXT (`keys`): a sample's key reads the cut,
+// the geometry, the grid, the hand-over and the members of the classifier's table that read
+// no record (CellClassifier::Key), and which samples are keyed reads the cut and the
+// entries: a call given formed keys keys nothing and books every term as the call that
+// formed them. They hold the table and the cells they were formed on: a call with another
+// table object or other cells is a std::logic_error told on every rank. The caller keeps
+// them while that table's members that read no record stay as they were (the batch's one
+// table: only its record columns change).
+struct LedgerKeyedSample
+{
+  std::size_t sample = 0;
+  std::int32_t entry = 0;
+  int be = -1;
+  Point3 x{};
+  SampleKey key;
+  std::int32_t type_whole = -1;  // its Type's whole slot where it stands for it
+  bool own = true;               // booked in its own slot (a boxed entry's whole: not)
+};
+struct LedgerKeys
+{
+  bool formed = false;
+  const CellClassTable *table = nullptr;  // the table and the cells they were formed on
+  const SurfaceCells *cells = nullptr;
+  std::vector<LedgerKeyedSample> keyed;
+  std::vector<std::pair<std::size_t, std::int32_t>> box_shares;  // (keyed, its share slot)
+  int e_area = 0;                                                // the ranks' area scale
+};
+// A PART'S TERMS KEPT (`terms`, by the call's part): its terms (weight x density at each
+// keyed sample, in their order) and this rank's samples accepted by their image while they
+// were formed (SamplesOutsideByDesignOnRank, SamplesUnconvergedOnRank). A part not formed
+// is formed by the call and left there; a formed part is read (no density_part, no density)
+// and its image counts added back to the rank's: the counts, terms and ledgers of a call
+// that formed them. Terms of another number of keyed samples: std::logic_error told on
+// every rank.
+struct LedgerPartTerms
+{
+  bool formed = false;
+  std::vector<double> term;
+  std::int64_t outside = 0, unconverged = 0;
+};
+using LedgerTerms = std::vector<LedgerPartTerms>;
+std::vector<owners::CellLedger>
+ServingCellLedgers(MPI_Comm comm, const SurfaceCells &cells, const CellClassifier &classify,
+                   std::size_t parts, const SurfaceDensity &density,
+                   const DensityPart &density_part = {}, LedgerKeys *keys = nullptr,
+                   LedgerTerms *terms = nullptr);
 // The ledgers' slot of THE TYPE'S WHOLE (WR-R37): 2 n + t for n target entries and an
 // entry's type t (TargetEntry::type, InterfaceDielectric as an integer); std::logic_error
 // for a type that is not one.

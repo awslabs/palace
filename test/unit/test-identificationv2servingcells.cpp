@@ -24,6 +24,7 @@
 #include <nlohmann/json.hpp>
 #include "models/identificationv2cellread.hpp"
 #include "models/identificationv2contactruns.hpp"
+#include "models/identificationv2elementimage.hpp"
 #include "models/identificationv2maxwellsolve.hpp"
 #include "models/identificationv2servingcells.hpp"
 #include "models/identificationv2servingdevice.hpp"
@@ -2895,4 +2896,93 @@ TEST_CASE(
   CHECK(TableDefectText([&] { SetCellClassTableField(plan, twice, 1, set); }) == copied);
   CellClassTable empty;
   CHECK_THROWS_AS(SetCellClassTableField(plan, served, 0, empty), std::logic_error);
+}
+
+TEST_CASE(
+    "IdentificationV2 serving THE LEDGERS' KEYS AND TERMS KEPT: a call that reads them "
+    "books the ledgers and the image counts of a call that forms them",
+    "[identificationv2][Serial]")
+{
+  // The hand route's cut on one rank, its class table at two parts. A density that counts a
+  // sample accepted by its image (outside by design where x < 1; unconverged where x > 5).
+  // Kept keys: a second call keys nothing and books the first's ledgers. Kept terms: a call
+  // forms a part's terms and counts; with the rank's counts put back (as the key's pass
+  // does), a call reading them evaluates no density, adds the counts back, and books the
+  // ledgers and leaves the counts of a call that forms them. Misuses stop.
+  const auto in = CellsRoot();
+  const auto entries = CellsEntries();
+  SurfaceCells cells;
+  cells.geometry = BroadcastOwnerGeometry(MPI_COMM_SELF, &in, 1.0);
+  cells.entries = entries;
+  for (const auto &t : CellsElements())
+  {
+    cells.boundary_elements.push_back(t.boundary_element);
+  }
+  cells.result = RunOwnerCells(MPI_COMM_SELF, entries, CellsElements(), cells.geometry,
+                               MfemPieceRules(2), {}, nullptr, &in);
+  const HandOver h = CellsHandOver();
+  const CellClassTable t =
+      CellClassTableOf(h, CellsStations(h), CellsPlan(), CellsServed(), 2);
+  const CellClassTable t2 = t;  // another table object of the same members
+  const std::vector<std::int64_t> owner_row = {1, 2, 3};
+  const SegmentGrid grid(cells.geometry.g.segments, cells.geometry.g.R);
+  const CellClassifier classify(cells.geometry, grid, t, h, owner_row, 1.0);
+  const CellClassifier other(cells.geometry, grid, t2, h, owner_row, 1.0);
+  long evaluated = 0;
+  const SurfaceDensity density = [&](std::int32_t, std::size_t f, int, const Point3 &x)
+  {
+    evaluated++;
+    (x[0] < 1.0)   ? CountSampleAcceptedByImage(mfem::InverseElementTransformation::Outside)
+    : (x[0] > 5.0) ? CountSampleAcceptedByImage(mfem::InverseElementTransformation::Unknown)
+                   : void();
+    return (1.0 + double(f)) * (1.0 + x[0] + 2.0 * x[1] * x[1]);
+  };
+  const auto rows = [](const std::vector<CellLedger> &l)
+  {
+    std::vector<std::array<std::int64_t, 9>> out;
+    for (const CellLedger &x : l)
+    {
+      const auto r = x.Rows();
+      out.insert(out.end(), r.begin(), r.end());
+    }
+    return out;
+  };
+  const auto counts = []
+  {
+    return std::array<std::int64_t, 2>{SamplesOutsideByDesignOnRank(),
+                                       SamplesUnconvergedOnRank()};
+  };
+  const auto c0 = counts();
+  const auto plain = rows(ServingCellLedgers(MPI_COMM_SELF, cells, classify, 2, density));
+  const auto c1 = counts();
+  CHECK((c1[0] > c0[0] && c1[1] > c0[1] && !plain.empty()));
+  // The keys kept: the forming call and the reading call book the plain call's ledgers.
+  LedgerKeys keys;
+  CHECK(rows(ServingCellLedgers(MPI_COMM_SELF, cells, classify, 2, density, {}, &keys)) ==
+        plain);
+  CHECK((keys.formed && !keys.keyed.empty()));
+  CHECK(rows(ServingCellLedgers(MPI_COMM_SELF, cells, classify, 2, density, {}, &keys)) ==
+        plain);
+  CHECK_THROWS_AS(ServingCellLedgers(MPI_COMM_SELF, cells, other, 2, density, {}, &keys),
+                  std::runtime_error);
+  // The terms kept: formed (with the counts of the call), the counts put back, then read.
+  LedgerTerms terms;
+  const auto before = counts();
+  CHECK(rows(ServingCellLedgers(MPI_COMM_SELF, cells, classify, 2, density, {}, nullptr,
+                                &terms)) == plain);
+  const auto formed = counts();
+  CHECK((terms.size() == 2 && terms[0].formed && terms[1].formed));
+  CHECK(terms[0].outside + terms[1].outside == formed[0] - before[0]);
+  CHECK(terms[0].unconverged + terms[1].unconverged == formed[1] - before[1]);
+  RestoreSamplesAcceptedByImage(before[0], before[1]);  // the key's pass puts its own back
+  const long evaluated_before = evaluated;
+  CHECK(rows(ServingCellLedgers(MPI_COMM_SELF, cells, classify, 2, density, {}, &keys,
+                                &terms)) == plain);
+  CHECK(evaluated == evaluated_before);  // no density read
+  CHECK(counts() == formed);             // the counts of a call that forms the terms
+  terms[1].term.pop_back();
+  CHECK_THROWS_AS(
+      ServingCellLedgers(MPI_COMM_SELF, cells, classify, 2, density, {}, nullptr, &terms),
+      std::runtime_error);
+  RestoreSamplesAcceptedByImage(c0[0], c0[1]);
 }

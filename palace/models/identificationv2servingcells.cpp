@@ -14,6 +14,7 @@
 #include <utility>
 #include <fmt/format.h>
 #include <mfem.hpp>
+#include "models/identificationv2elementimage.hpp"
 #include "models/identificationv2ownercellscut.hpp"
 #include "models/identificationv2servingdevice.hpp"
 #include "utils/communication.hpp"
@@ -1011,26 +1012,18 @@ std::array<std::int32_t, 4> WholeEntries(std::span<const owners::OwnedSample> sa
 }
 }  // namespace
 
-std::vector<owners::CellLedger> ServingCellLedgers(MPI_Comm comm, const SurfaceCells &cells,
-                                                   const CellClassifier &classify,
-                                                   std::size_t parts,
-                                                   const SurfaceDensity &density,
-                                                   const DensityPart &density_part)
+std::vector<owners::CellLedger>
+ServingCellLedgers(MPI_Comm comm, const SurfaceCells &cells, const CellClassifier &classify,
+                   std::size_t parts, const SurfaceDensity &density,
+                   const DensityPart &density_part, LedgerKeys *keys, LedgerTerms *terms)
 {
   const auto started = std::chrono::steady_clock::now();  // its stage line (WR-R25 (A))
   const owners::OwnerCellsResult &res = cells.result;
   const auto n = static_cast<std::int32_t>(cells.entries.size());
-  struct Keyed
-  {
-    std::size_t sample = 0;
-    std::int32_t entry = 0;
-    int be = -1;
-    Point3 x{};
-    SampleKey key;
-    std::int32_t type_whole = -1;  // its Type's whole slot where it stands for it (WR-R37)
-    bool own = true;               // booked in its own slot (a boxed entry's whole: not)
-  };
-  std::vector<Keyed> keyed;
+  LedgerKeys own_keys;  // a call that keeps none: its own
+  LedgerKeys &kept = keys ? *keys : own_keys;
+  const bool keyed_before = kept.formed;
+  std::vector<LedgerKeyedSample> &keyed = kept.keyed;
   std::vector<BoxTest> tests(cells.entries.size());  // the boxed entries' boxes (WR-R38)
   for (std::size_t b = 0; b < cells.entries.size(); b++)
   {
@@ -1042,17 +1035,26 @@ std::vector<owners::CellLedger> ServingCellLedgers(MPI_Comm comm, const SurfaceC
       tests[b].cells.push_back(owners::CellPlanes(box, c));
     }
   }
-  std::vector<std::pair<std::size_t, std::int32_t>> box_shares;  // (keyed, its share slot)
+  std::vector<std::pair<std::size_t, std::int32_t>> &box_shares = kept.box_shares;
   double largest_area = 0.0;
   std::string local_error;
-  try  // each sample's key once, whatever the part
+  try  // each sample's key once, whatever the part (none: kept from the call that formed
+       // them)
   {
+    if (keyed_before && (kept.table != &classify.Table() || kept.cells != &cells))
+    {
+      throw std::logic_error("the kept keys were formed on another class table or cut");
+    }
+    if (!keyed_before)
+    {
+      keyed.clear(), box_shares.clear();
+    }
     if (res.sample_off.size() != cells.boundary_elements.size() + 1 ||
         res.frame_off.size() != res.sample_off.size())
     {
       throw std::logic_error("the cut's elements are not the boundary elements'");
     }
-    for (std::size_t k = 0; k + 1 < res.sample_off.size(); k++)
+    for (std::size_t k = 0; !keyed_before && k + 1 < res.sample_off.size(); k++)
     {
       const auto f0 = static_cast<std::size_t>(res.frame_off[k]);
       const auto i0 = static_cast<std::size_t>(res.sample_off[k]),
@@ -1115,29 +1117,57 @@ std::vector<owners::CellLedger> ServingCellLedgers(MPI_Comm comm, const SurfaceC
     local_error = err.what();
   }
   StopOnAnyRank(comm, local_error);
-  Mpi::GlobalMax(1, &largest_area, comm);
-  const int e_area = owners::ScaleExponent(largest_area);  // one value on every rank
+  if (!keyed_before)  // the same on every rank: the keys are formed by one call of them all
+  {
+    Mpi::GlobalMax(1, &largest_area, comm);
+    kept.e_area = owners::ScaleExponent(largest_area);  // one value on every rank
+    kept.formed = true, kept.table = &classify.Table(), kept.cells = &cells;
+  }
+  const int e_area = kept.e_area;
   std::vector<owners::CellLedger> out;
   std::vector<double> term(keyed.size());
+  if (terms != nullptr && terms->size() < parts)
+  {
+    terms->resize(parts);
+  }
   for (std::size_t f = 0; f < parts; f++)
   {
+    LedgerPartTerms *const part = (terms != nullptr) ? &(*terms)[f] : nullptr;
+    const bool read = part != nullptr && part->formed;
     double largest = 0.0;
     try
     {
-      if (density_part)
+      if (density_part && !read)
       {
         density_part(f);  // on every rank, before any term of the part
       }
+      if (read && part->term.size() != keyed.size())
+      {
+        throw std::logic_error("the kept terms are another call's samples'");
+      }
+      const std::int64_t outside = SamplesOutsideByDesignOnRank(),
+                         unconverged = SamplesUnconvergedOnRank();
       for (std::size_t j = 0; j < keyed.size(); j++)
       {
-        const Keyed &s = keyed[j];
-        term[j] = res.samples[s.sample].weight * density(s.entry, f, s.be, s.x);
+        const LedgerKeyedSample &s = keyed[j];
+        term[j] = read ? part->term[j]
+                       : res.samples[s.sample].weight * density(s.entry, f, s.be, s.x);
         largest = std::max(largest, std::abs(term[j]));
         if (!std::isfinite(term[j]))
         {
           throw std::runtime_error(
               fmt::format("a density term at part {} is not finite", f));
         }
+      }
+      if (read)  // the counts of the call that formed them
+      {
+        RestoreSamplesAcceptedByImage(outside + part->outside,
+                                      unconverged + part->unconverged);
+      }
+      else if (part != nullptr)
+      {
+        *part = {true, term, SamplesOutsideByDesignOnRank() - outside,
+                 SamplesUnconvergedOnRank() - unconverged};
       }
     }
     catch (const std::exception &err)
