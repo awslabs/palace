@@ -950,7 +950,7 @@ RouteHandOver UnpackHandOverIndex(std::string_view bytes)
 {
   Reader r{bytes};
   RouteHandOver h;
-  h.whole_.reset();
+  h.index_ = true;
   h.owner_count_ = r.Get<std::uint64_t>();
   h.claim_kind_ = r.Values<std::uint8_t>();
   h.owner_runs_off_ = r.Values<std::int64_t>(), h.owner_runs_ = r.Values<std::int64_t>();
@@ -987,27 +987,62 @@ RouteHandOver UnpackHandOverIndex(std::string_view bytes)
 namespace
 {
 
-// A read of the whole on a rank that holds the index: a defect, never an empty answer.
-[[noreturn]] void WholeReadOnIndex(const std::source_location &reader)
+// A read the held form cannot answer (the whole on a rank that holds the index; any read of
+// an unset form): a defect, never an empty answer.
+[[noreturn]] void HandOverReadStop(const std::source_location &reader, const char *read,
+                                   const char *held)
 {
   int rank = -1;
   MPI_Comm_rank(MPI_COMM_WORLD, &rank);
-  std::fprintf(
-      stderr,
-      "IDENTIFICATION v2 STOP: the hand-over's whole (owners, runs, records, wedge "
-      "nodes, its pack) read by %s (%s:%u) on rank %d, which holds its index only: "
-      "aborting all ranks\n",
-      reader.function_name(), reader.file_name(), static_cast<unsigned>(reader.line()),
-      rank);
+  std::fprintf(stderr,
+               "IDENTIFICATION v2 STOP: %s read by %s (%s:%u) on rank %d, which holds %s: "
+               "aborting all ranks\n",
+               read, reader.function_name(), reader.file_name(),
+               static_cast<unsigned>(reader.line()), rank, held);
   std::fflush(stderr);
   MPI_Abort(MPI_COMM_WORLD, 1);
   std::abort();
 }
 
+[[noreturn]] void WholeReadOnIndex(const std::source_location &reader)
+{
+  HandOverReadStop(reader,
+                   "the hand-over's whole (owners, runs, records, wedge nodes, its pack)",
+                   "its index only");
+}
+
 }  // namespace
+
+void RouteHandOver::UnsetRead(const std::source_location &reader)
+{
+  HandOverReadStop(reader, "the hand-over", "it unset (made by default or moved from)");
+}
+
+RouteHandOver::RouteHandOver(RouteHandOver &&other) noexcept
+  : whole_(std::exchange(other.whole_, std::nullopt)),
+    index_(std::exchange(other.index_, false)), owner_count_(other.owner_count_),
+    claim_kind_(std::move(other.claim_kind_)),
+    owner_runs_off_(std::move(other.owner_runs_off_)),
+    owner_runs_(std::move(other.owner_runs_))
+{
+}
+
+RouteHandOver &RouteHandOver::operator=(RouteHandOver &&other) noexcept
+{
+  if (this != &other)
+  {
+    whole_ = std::exchange(other.whole_, std::nullopt);
+    index_ = std::exchange(other.index_, false), owner_count_ = other.owner_count_;
+    claim_kind_ = std::move(other.claim_kind_);
+    owner_runs_off_ = std::move(other.owner_runs_off_);
+    owner_runs_ = std::move(other.owner_runs_);
+  }
+  return *this;
+}
 
 const HandOver &RouteHandOver::Whole(std::source_location reader) const
 {
+  Held(reader);
   if (!whole_)
   {
     WholeReadOnIndex(reader);
@@ -1017,6 +1052,7 @@ const HandOver &RouteHandOver::Whole(std::source_location reader) const
 
 HandOver &RouteHandOver::Whole(std::source_location reader)
 {
+  Held(reader);
   if (!whole_)
   {
     WholeReadOnIndex(reader);

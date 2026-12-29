@@ -140,26 +140,52 @@ struct HandOver
 // OwnerRunsOff() and OwnerRuns() answer on every rank (the whole form from its HandOver);
 // Whole() is the one way to a HandOver. Whole() on the index form is a defect: it writes a
 // line naming its reader and calls MPI_Abort on the world, so that every rank ends at once
-// and no read answers from an empty hand-over.
+// and no read answers from an empty hand-over. A route hand-over made by default or moved
+// from is UNSET: any read of it (each member above and HoldsWhole()) is a defect that ends
+// the job the same way; an empty hand-over is written RouteHandOver(HandOver()).
 class RouteHandOver
 {
 public:
-  RouteHandOver() = default;  // the whole form of an empty hand-over
+  RouteHandOver() = default;  // unset
   explicit RouteHandOver(HandOver whole) : whole_(std::move(whole)) {}
-  bool HoldsWhole() const { return whole_.has_value(); }
-  std::size_t OwnerCount() const { return whole_ ? whole_->owners.size() : owner_count_; }
-  std::size_t RunCount() const { return whole_ ? whole_->runs.size() : claim_kind_.size(); }
-  std::uint8_t RunClaimKind(std::size_t r) const
+  RouteHandOver(const RouteHandOver &) = default;
+  RouteHandOver &operator=(const RouteHandOver &) = default;
+  RouteHandOver(RouteHandOver &&other) noexcept;             // leaves `other` unset
+  RouteHandOver &operator=(RouteHandOver &&other) noexcept;  // leaves `other` unset
+  bool HoldsWhole(std::source_location reader = std::source_location::current()) const
   {
+    Held(reader);
+    return whole_.has_value();
+  }
+  std::size_t
+  OwnerCount(std::source_location reader = std::source_location::current()) const
+  {
+    Held(reader);
+    return whole_ ? whole_->owners.size() : owner_count_;
+  }
+  std::size_t RunCount(std::source_location reader = std::source_location::current()) const
+  {
+    Held(reader);
+    return whole_ ? whole_->runs.size() : claim_kind_.size();
+  }
+  std::uint8_t
+  RunClaimKind(std::size_t r,
+               std::source_location reader = std::source_location::current()) const
+  {
+    Held(reader);
     return whole_ ? whole_->runs[r].claim_kind : claim_kind_[r];
   }
-  std::span<const std::int64_t> OwnerRunsOff() const
+  std::span<const std::int64_t>
+  OwnerRunsOff(std::source_location reader = std::source_location::current()) const
   {
+    Held(reader);
     return whole_ ? std::span<const std::int64_t>(whole_->owner_runs_off)
                   : std::span<const std::int64_t>(owner_runs_off_);
   }
-  std::span<const std::int64_t> OwnerRuns() const
+  std::span<const std::int64_t>
+  OwnerRuns(std::source_location reader = std::source_location::current()) const
   {
+    Held(reader);
     return whole_ ? std::span<const std::int64_t>(whole_->owner_runs)
                   : std::span<const std::int64_t>(owner_runs_);
   }
@@ -169,7 +195,17 @@ public:
 
 private:
   friend RouteHandOver UnpackHandOverIndex(std::string_view bytes);
-  std::optional<HandOver> whole_ = HandOver();
+  // A read of the unset form ends the job with the line naming its reader.
+  void Held(const std::source_location &reader) const
+  {
+    if (!whole_ && !index_)
+    {
+      UnsetRead(reader);
+    }
+  }
+  [[noreturn]] static void UnsetRead(const std::source_location &reader);
+  std::optional<HandOver> whole_;  // engaged: the whole form
+  bool index_ = false;             // the index form
   std::size_t owner_count_ = 0;
   std::vector<std::uint8_t> claim_kind_;
   std::vector<std::int64_t> owner_runs_off_, owner_runs_;

@@ -220,7 +220,7 @@ TEST_CASE(
       ContainsSubstring("truncated"));
   CHECK_THROWS_WITH(UnpackHandOverIndex(bytes + "x"),
                     ContainsSubstring("bytes after the hand-over's index"));
-  const RouteHandOver empty;  // the whole form of an empty hand-over
+  const RouteHandOver empty{HandOver()};  // the whole form of an empty hand-over
   CHECK(empty.HoldsWhole());
   CHECK((empty.OwnerCount() == 0 && empty.RunCount() == 0 && empty.Whole().runs.empty()));
 }
@@ -332,6 +332,36 @@ TEST_CASE("IdentificationV2 route hand-over: a read of the whole off the root en
   }
   Mpi::Barrier(Mpi::World());
   FAIL("A read of the whole off the root did not end the job!");
+}
+
+// A read of an unset route hand-over (made by default or moved from) ends the job with its
+// line, the reader named, never an empty answer. Run only by its ctest entries
+// failfast-HandOverUnsetReadAbortsAllRanks-default-np1 and -moved-np2
+// (PALACE_TEST_HANDOVER_UNSET_READ=default or moved, passing on the line within their
+// timeouts); in a sweep it is skipped.
+TEST_CASE("IdentificationV2 route hand-over: a read of an unset hand-over ends the job",
+          "[identificationv2][Serial][Parallel]")
+{
+  const char *form = std::getenv("PALACE_TEST_HANDOVER_UNSET_READ");
+  const std::string_view which = form ? form : "";
+  if (which != "default" && which != "moved")
+  {
+    SKIP("Set PALACE_TEST_HANDOVER_UNSET_READ=default or moved (the job must abort)");
+  }
+  RouteHandOver held = BroadcastHandOver(Mpi::World(), HandMadeHandOver, {});
+  if (which == "default")
+  {
+    const RouteHandOver unset;
+    CHECK(unset.OwnerCount() == 0);  // the defect: it ends every rank
+  }
+  else
+  {
+    const RouteHandOver taken = std::move(held);
+    CHECK(taken.RunCount() == 4);
+    CHECK(held.RunCount() == 4);  // the defect: it ends every rank
+  }
+  Mpi::Barrier(Mpi::World());
+  FAIL("A read of an unset hand-over did not end the job!");
 }
 
 }  // namespace palace
