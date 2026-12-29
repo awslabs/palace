@@ -1886,7 +1886,7 @@ public:
       ALL
     };
     static constexpr StoredModelPlacing kStoredModelPlacingDefault =
-        StoredModelPlacing::BY_ENERGY;
+        StoredModelPlacing::ALL;
     StoredModelPlacing stored_model_placing = kStoredModelPlacingDefault;
 
     // The old route's keys this block gives ("Magnetic", "ConductorConsistency",

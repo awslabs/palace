@@ -8,12 +8,14 @@
 #include <chrono>
 #include <cmath>
 #include <complex>
+#include <cstdint>
 #include <cstring>
 #include <fstream>
 #include <limits>
 #include <optional>
 #include <set>
 #include <sstream>
+#include <stdexcept>
 #include <string>
 #include <tuple>
 #include <unordered_map>
@@ -1276,7 +1278,6 @@ SurfacePostOperator::SurfacePostOperator(
       automatic_edge_distance_trees;
   std::map<AutomaticEdgeDistanceTreeKey, std::shared_ptr<const EdgeDistanceTree>>
       classified_edge_distance_trees;
-  std::set<const EdgeDistanceTree *> reused_trees;  // from the AMR cache (trimmed again)
   const SurfacePostGeometry *cached_automatic_geometry =
       automatic_geometry && *automatic_geometry ? automatic_geometry->get() : nullptr;
   std::shared_ptr<SurfacePostGeometry> new_automatic_geometry;
@@ -1289,6 +1290,7 @@ SurfacePostOperator::SurfacePostOperator(
   MetalEdgeGeometry metal_edges;
   MetalEdgeGeometry leaf_metal_edges;
   bool leaf_extraction = false;
+  bool perimeter_on_root = false;
   const bool use_automatic_edges = std::any_of(
       postpro.dielectric.begin(), postpro.dielectric.end(),
       [cached_automatic_geometry](const auto &entry)
@@ -1316,9 +1318,6 @@ SurfacePostOperator::SurfacePostOperator(
     // perimeter a root portion spanning refined sub-segments was credited on its midpoint's
     // sub-segment only). Without refinement-generated vertices the extraction is the leaf
     // perimeter's byte for byte.
-    MetalSurfaceExtraction retained_surface = JointNoiseExtractionFor(*boundaries);
-    retained_surface.root_level_perimeter = true;
-    metal_edges = ExtractMetalEdgeGeometry(mesh, *boundaries, retained_surface);
     // The LocalizeEdgeEnergy trees are rebuilt on every mesh from the LEAF perimeter (the
     // producing run's own form on its last cycle; OI-LOCALEDGE, decision 854): a second
     // extraction only where the two perimeters differ.
@@ -1331,6 +1330,13 @@ SurfacePostOperator::SurfacePostOperator(
                                                 data.localize_edge_energy &&
                                                 !data.edge_distances.empty();
                                        });
+    // Without such an entry no rank but the root reads the perimeter: the trees are built
+    // on the root and each rank receives its own part of them (TrimEdgeDistanceTrees).
+    perimeter_on_root = !localized;
+    MetalSurfaceExtraction retained_surface = JointNoiseExtractionFor(*boundaries);
+    retained_surface.root_level_perimeter = true;
+    retained_surface.perimeter_on_root = perimeter_on_root;
+    metal_edges = ExtractMetalEdgeGeometry(mesh, *boundaries, retained_surface);
     if (localized && !metal_edges.refinement_points.empty())
     {
       leaf_metal_edges =
@@ -1346,6 +1352,36 @@ SurfacePostOperator::SurfacePostOperator(
     int order;
   };
   std::map<OwnershipKey, OwnershipCoverage> ownership_coverage;
+  // The automatic trees are built after the entries' loop, once it is known which of them a
+  // LocalizeEdgeEnergy entry reads (whole on every rank, by the definition of its table);
+  // every other one is built on the root alone and its parts reach the other ranks
+  // (TrimEdgeDistanceTrees). In the order today's loop builds them (the same collectives).
+  struct DeferredTree
+  {
+    AutomaticEdgeDistanceTreeKey key;
+    bool classified, process_normals;
+  };
+  struct TreeReader
+  {
+    int idx;
+    AutomaticEdgeDistanceTreeKey key;
+    bool classified, localized;
+  };
+  std::vector<DeferredTree> deferred_trees;
+  std::vector<TreeReader> tree_readers;
+  const bool holds_perimeter = !perimeter_on_root || Mpi::Root(mesh.GetComm());
+  // The attribute-keyed trees a LocalizeEdgeEnergy entry reads: built on every rank.
+  std::set<EdgeDistanceTreeKey> whole_attribute_keys;
+  for (const auto &[idx, data] : postpro.dielectric)
+  {
+    (void)idx;
+    if (!data.automatic_edges && data.localize_edge_energy && !data.edge_distances.empty())
+    {
+      whole_attribute_keys.insert({data.edge_attributes, data.edge_exclude_attributes,
+                                   data.edge_frame_normal, data.edge_exclude_segments,
+                                   data.edge_exclude_segment_sagittas});
+    }
+  }
   for (const auto &[idx, data] : postpro.dielectric)
   {
     MFEM_VERIFY(data.ownership_data_file.empty() ||
@@ -1430,14 +1466,12 @@ SurfacePostOperator::SurfacePostOperator(
         if (cached_tree != cached_automatic_geometry->automatic_edge_distance_trees.end())
         {
           it->second.edge_distance_tree = cached_tree->second;
-          reused_trees.insert(cached_tree->second.get());
           const auto cached_classified =
               cached_automatic_geometry->classified_edge_distance_trees.find(idx);
           if (cached_classified !=
               cached_automatic_geometry->classified_edge_distance_trees.end())
           {
             it->second.classified_edge_distance_tree = cached_classified->second;
-            reused_trees.insert(cached_classified->second.get());
           }
           continue;
         }
@@ -1445,14 +1479,62 @@ SurfacePostOperator::SurfacePostOperator(
 
       const bool leaf = data.localize_edge_energy && leaf_extraction;
       const MetalEdgeGeometry &edges = leaf ? leaf_metal_edges : metal_edges;
-      auto segment_indices = GetInterfaceMetalEdgeSegmentIndices(edges, idx, data.type);
-      ExcludeMetalEdgeSegmentIndices(mesh, edges, data.edge_exclude_attributes,
-                                     segment_indices);
+      // The interface's segments of the perimeter and its exclusions, where the perimeter
+      // is held: on the root alone a stop is told on every rank before the next collective
+      // (the exclusion record is the root's: SaveMetadata writes it there).
+      const std::string perimeter_step =
+          "the metal perimeter of interface " + std::to_string(idx);
+      auto HeldStep = [&](std::string &stop, const auto &step)
+      {
+        try
+        {
+          if (holds_perimeter)
+          {
+            step();
+          }
+        }
+        catch (const std::exception &error)
+        {
+          if (!perimeter_on_root)
+          {
+            throw;  // every rank holds the perimeter: a stop is raised on every rank
+          }
+          stop = error.what();
+        }
+      };
+      auto InterfaceSegments = [&](bool physical_only, EdgeExclusionRecord *record)
+      {
+        std::vector<std::size_t> indices;
+        std::string stop;
+        HeldStep(stop,
+                 [&]
+                 {
+                   indices = GetInterfaceMetalEdgeSegmentIndices(edges, idx, data.type,
+                                                                 physical_only);
+                 });
+        if (perimeter_on_root)
+        {
+          StopEveryRankIfAny(mesh.GetComm(), perimeter_step, stop);
+        }
+        ExcludeMetalEdgeSegmentIndices(mesh, edges, data.edge_exclude_attributes, indices,
+                                       perimeter_on_root);  // tells its own stop
+        HeldStep(stop,
+                 [&]
+                 {
+                   ExcludeCoincidentMetalEdgeSegmentIndices(
+                       edges, data.edge_exclude_segments,
+                       data.edge_exclude_segment_sagittas,
+                       data.edge_exclude_segment_tolerance, mesh.SpaceDimension(), indices,
+                       record);
+                 });
+        if (perimeter_on_root)
+        {
+          StopEveryRankIfAny(mesh.GetComm(), perimeter_step, stop);
+        }
+        return indices;
+      };
       EdgeExclusionRecord exclusion_record;
-      ExcludeCoincidentMetalEdgeSegmentIndices(
-          edges, data.edge_exclude_segments, data.edge_exclude_segment_sagittas,
-          data.edge_exclude_segment_tolerance, mesh.SpaceDimension(), segment_indices,
-          &exclusion_record);
+      auto segment_indices = InterfaceSegments(true, &exclusion_record);
       if (!data.edge_exclude_segments.empty())
       {
         it->second.edge_exclusion = exclusion_record;
@@ -1460,27 +1542,11 @@ SurfacePostOperator::SurfacePostOperator(
       const AutomaticEdgeDistanceTreeKey tree_key{
           leaf, segment_indices, data.edge_frame_normal, data.edge_exclude_segments,
           data.edge_exclude_segment_sagittas};
-      auto tree_it = automatic_edge_distance_trees.find(tree_key);
-      if (tree_it == automatic_edge_distance_trees.end())
+      if (automatic_edge_distance_trees.try_emplace(tree_key, nullptr).second)
       {
-        std::vector<std::array<double, 3>> process_normals;
-        if (data.localize_edge_energy)
-        {
-          process_normals = BuildMetalEdgeProcessNormals(
-              mesh, edges, segment_indices, [this](int attribute)
-              { return this->mat_op.GetLightSpeedMax(attribute); }, data.edge_frame_normal);
-        }
-        tree_it =
-            automatic_edge_distance_trees
-                .try_emplace(tree_key, BuildEdgeDistanceTree(edges, segment_indices,
-                                                             std::move(process_normals)))
-                .first;
+        deferred_trees.push_back({tree_key, false, data.localize_edge_energy});
       }
-      it->second.edge_distance_tree = tree_it->second;
-      if (!data.localize_edge_energy && new_automatic_geometry)
-      {
-        new_automatic_geometry->automatic_edge_distance_trees.emplace(idx, tree_it->second);
-      }
+      tree_readers.push_back({idx, tree_key, false, data.localize_edge_energy});
       // The exclusion-energy export's CLASSIFIED tree (decision 1076): every segment of the
       // interface, physical or not, under the same exclusion rules; cached alike. Built
       // only when the export is requested (d1073 MINOR-5): every other table reads the
@@ -1489,33 +1555,17 @@ SurfacePostOperator::SurfacePostOperator(
       {
         continue;
       }
-      auto classified_indices =
-          GetInterfaceMetalEdgeSegmentIndices(edges, idx, data.type, false);
-      ExcludeMetalEdgeSegmentIndices(mesh, edges, data.edge_exclude_attributes,
-                                     classified_indices);
-      ExcludeCoincidentMetalEdgeSegmentIndices(
-          edges, data.edge_exclude_segments, data.edge_exclude_segment_sagittas,
-          data.edge_exclude_segment_tolerance, mesh.SpaceDimension(), classified_indices);
+      auto classified_indices = InterfaceSegments(false, nullptr);
       const AutomaticEdgeDistanceTreeKey classified_key{
           leaf, classified_indices, data.edge_frame_normal, data.edge_exclude_segments,
           data.edge_exclude_segment_sagittas};
-      auto classified_it = classified_edge_distance_trees.find(classified_key);
-      if (classified_it == classified_edge_distance_trees.end())
+      // No process normals (a truncation / fold segment has none to infer): the classified
+      // tree reads the plain distance, under LocalizeEdgeEnergy too.
+      if (classified_edge_distance_trees.try_emplace(classified_key, nullptr).second)
       {
-        // No process normals (a truncation / fold segment has none to infer): the
-        // classified tree reads the plain distance, under LocalizeEdgeEnergy too.
-        classified_it =
-            classified_edge_distance_trees
-                .try_emplace(classified_key,
-                             BuildEdgeDistanceTree(edges, classified_indices, {}, false))
-                .first;
+        deferred_trees.push_back({classified_key, true, false});
       }
-      it->second.classified_edge_distance_tree = classified_it->second;
-      if (!data.localize_edge_energy && new_automatic_geometry)
-      {
-        new_automatic_geometry->classified_edge_distance_trees.emplace(
-            idx, classified_it->second);
-      }
+      tree_readers.push_back({idx, classified_key, true, data.localize_edge_energy});
     }
     else
     {
@@ -1527,11 +1577,11 @@ SurfacePostOperator::SurfacePostOperator(
       {
         EdgeDistanceTreeEntry entry;
         EdgeExclusionRecord exclusion_record;
-        entry.tree =
-            BuildEdgeDistanceTree(mesh, data.edge_attributes, data.edge_exclude_attributes,
-                                  data.edge_frame_normal, data.edge_exclude_segments,
-                                  data.edge_exclude_segment_tolerance,
-                                  data.edge_exclude_segment_sagittas, &exclusion_record);
+        entry.tree = BuildEdgeDistanceTree(
+            mesh, data.edge_attributes, data.edge_exclude_attributes,
+            data.edge_frame_normal, data.edge_exclude_segments,
+            data.edge_exclude_segment_tolerance, data.edge_exclude_segment_sagittas,
+            &exclusion_record, !whole_attribute_keys.contains(tree_key));
         if (!data.edge_exclude_segments.empty())
         {
           entry.edge_exclusion = exclusion_record;
@@ -1542,13 +1592,80 @@ SurfacePostOperator::SurfacePostOperator(
       it->second.edge_exclusion = tree_it->second.edge_exclusion;
     }
   }
+  // The deferred automatic trees, in the order of their first reader: whole on every rank
+  // where a LocalizeEdgeEnergy entry reads one (its process normals are a collective), on
+  // the root alone otherwise (a stop there told on every rank).
+  auto BuildDeferredTree = [&](const DeferredTree &tree)
+  {
+    const MetalEdgeGeometry &edges = std::get<0>(tree.key) ? leaf_metal_edges : metal_edges;
+    const auto &indices = std::get<1>(tree.key);
+    auto &slot = (tree.classified ? classified_edge_distance_trees
+                                  : automatic_edge_distance_trees)[tree.key];
+    std::vector<std::array<double, 3>> process_normals;
+    if (tree.process_normals)
+    {
+      process_normals = BuildMetalEdgeProcessNormals(
+          mesh, edges, indices, [this](int attribute)
+          { return this->mat_op.GetLightSpeedMax(attribute); }, std::get<2>(tree.key));
+    }
+    slot =
+        BuildEdgeDistanceTree(edges, indices, std::move(process_normals), !tree.classified);
+  };
+  // The stop of a root-only build, told on every rank once after the loop: a rank without
+  // the perimeter forms fewer deferred trees (their keys hold empty segment lists).
+  std::string deferred_stop;
+  for (const auto &tree : deferred_trees)
+  {
+    const bool whole = std::any_of(tree_readers.begin(), tree_readers.end(),
+                                   [&tree](const TreeReader &reader)
+                                   {
+                                     return reader.localized &&
+                                            reader.classified == tree.classified &&
+                                            reader.key == tree.key;
+                                   });
+    if (whole)
+    {
+      BuildDeferredTree(tree);  // on every rank: a stop is raised on every rank
+      continue;
+    }
+    try
+    {
+      if (Mpi::Root(mesh.GetComm()) && deferred_stop.empty())
+      {
+        BuildDeferredTree(tree);  // no collective
+      }
+    }
+    catch (const std::exception &error)
+    {
+      deferred_stop = error.what();
+    }
+  }
+  StopEveryRankIfAny(mesh.GetComm(), "the edge-distance trees of the metal perimeter",
+                     deferred_stop);
+  // Every reader holds its tree (on another rank, nullptr for a tree of the root alone
+  // until TrimEdgeDistanceTrees gives it its part); the AMR cache likewise.
+  for (const auto &reader : tree_readers)
+  {
+    const auto &tree =
+        (reader.classified ? classified_edge_distance_trees : automatic_edge_distance_trees)
+            .at(reader.key);
+    auto &data = eps_surfs.at(reader.idx);
+    (reader.classified ? data.classified_edge_distance_tree : data.edge_distance_tree) =
+        tree;
+    if (!reader.localized && new_automatic_geometry)
+    {
+      (reader.classified ? new_automatic_geometry->classified_edge_distance_trees
+                         : new_automatic_geometry->automatic_edge_distance_trees)
+          .emplace(reader.idx, tree);
+    }
+  }
   for (const auto &[key, coverage] : ownership_coverage)
   {
     MFEM_VERIFY(
         coverage.configured == coverage.expected,
         "Incomplete interface ownership partition: every file slot must be configured!");
   }
-  TrimEdgeDistanceTrees(reused_trees, new_automatic_geometry.get());
+  TrimEdgeDistanceTrees(new_automatic_geometry.get());
   if (automatic_geometry && !*automatic_geometry && new_automatic_geometry &&
       !new_automatic_geometry->automatic_edge_distance_trees.empty())
   {
@@ -1661,93 +1778,322 @@ SurfacePostOperator::SurfacePostOperator(
 {
 }
 
-// The whole tree's inputs (segments, normals, metadata, in its input order) from the root,
-// rebuilt on every other rank (Build is deterministic: the root's tree, node for node) and
-// checked against the root's segment count and input digest; the root, which passes its
-// tree, gets nullptr. Collective.
-std::shared_ptr<const EdgeDistanceTree>
-BroadcastWholeEdgeDistanceTree(const EdgeDistanceTree *tree, MPI_Comm comm,
-                               const std::string &label)
+namespace
+{
+
+// The root's numbers on every rank (the numbering of the root's trees). Collective.
+std::vector<int> BroadcastRootNumbers(std::vector<int> numbers, MPI_Comm comm)
+{
+  long long int count = static_cast<long long int>(numbers.size());
+  Mpi::Broadcast(1, &count, 0, comm);
+  numbers.resize(static_cast<std::size_t>(count));
+  Mpi::Broadcast(static_cast<int>(count), numbers.data(), 0, comm);
+  return numbers;
+}
+
+// FNV-1a 64 over a packed tree's bytes: the check that the tree received is the tree sent.
+std::uint64_t PackedDigest(const std::vector<double> &reals,
+                           const std::vector<long long int> &ints)
+{
+  std::uint64_t digest = 14695981039346656037ULL;
+  auto Add = [&digest](const void *data, std::size_t bytes)
+  {
+    const auto *byte = static_cast<const unsigned char *>(data);
+    for (std::size_t i = 0; i < bytes; i++)
+    {
+      digest = (digest ^ byte[i]) * 1099511628211ULL;
+    }
+  };
+  Add(reals.data(), reals.size() * sizeof(double));
+  Add(ints.data(), ints.size() * sizeof(long long int));
+  return digest;
+}
+
+// A tree to rank `to`: its packed form, its digest and `whole_bytes` beside (a tree too
+// large for one message: a stop before anything is sent).
+void SendTree(const EdgeDistanceTree &tree, std::size_t whole_bytes, int to, MPI_Comm comm)
 {
   std::vector<double> reals;
   std::vector<long long int> ints;
-  for (std::size_t i = 0; tree && i < tree->Size(); i++)
+  tree.Pack(reals, ints);
+  MFEM_VERIFY(reals.size() < static_cast<std::size_t>(std::numeric_limits<int>::max()) &&
+                  ints.size() < static_cast<std::size_t>(std::numeric_limits<int>::max()),
+              "An edge-distance tree's part is too large for one message!");
+  const std::array<long long int, 4> head = {
+      static_cast<long long int>(reals.size()), static_cast<long long int>(ints.size()),
+      static_cast<long long int>(PackedDigest(reals, ints)),
+      static_cast<long long int>(whole_bytes)};
+  MPI_Send(head.data(), 4, mpi::DataType<long long int>(), to, 0, comm);
+  MPI_Send(reals.data(), static_cast<int>(reals.size()), mpi::DataType<double>(), to, 0,
+           comm);
+  MPI_Send(ints.data(), static_cast<int>(ints.size()), mpi::DataType<long long int>(), to,
+           0, comm);
+}
+
+// In place of a tree to rank `to`: its sender stopped (ReceiveTree throws there).
+void SendStop(int to, MPI_Comm comm)
+{
+  const std::array<long long int, 4> head = {-1, 0, 0, 0};
+  MPI_Send(head.data(), 4, mpi::DataType<long long int>(), to, 0, comm);
+}
+
+// The tree that rank `from` sends (SendTree), checked by its digest; `whole_bytes` set.
+std::shared_ptr<const EdgeDistanceTree>
+ReceiveTree(MPI_Comm comm, int from, const std::string &label, std::size_t &whole_bytes)
+{
+  std::array<long long int, 4> head{};
+  MPI_Recv(head.data(), 4, mpi::DataType<long long int>(), from, 0, comm,
+           MPI_STATUS_IGNORE);
+  if (head[0] < 0)
   {
-    const auto &segment = tree->GetSegment(i);
-    reals.insert(reals.end(), segment.p0.begin(), segment.p0.end());
-    reals.insert(reals.end(), segment.p1.begin(), segment.p1.end());
-    if (tree->HasProcessNormals())
+    throw std::runtime_error("The edge-distance tree of " + label + " for rank " +
+                             std::to_string(Mpi::Rank(comm)) + " was not sent: rank " +
+                             std::to_string(from) + ", which cuts it, stopped.");
+  }
+  std::vector<double> reals(static_cast<std::size_t>(head[0]));
+  std::vector<long long int> ints(static_cast<std::size_t>(head[1]));
+  MPI_Recv(reals.data(), static_cast<int>(head[0]), mpi::DataType<double>(), from, 0, comm,
+           MPI_STATUS_IGNORE);
+  MPI_Recv(ints.data(), static_cast<int>(head[1]), mpi::DataType<long long int>(), from, 0,
+           comm, MPI_STATUS_IGNORE);
+  MFEM_VERIFY(PackedDigest(reals, ints) == static_cast<std::uint64_t>(head[2]),
+              "The edge-distance tree of "
+                  << label << " received on rank " << Mpi::Rank(comm) << " from rank "
+                  << from
+                  << " is not the root's (its digest): a defect of the surface post "
+                     "set-up's transfer, not of the input: please report it!");
+  whole_bytes = static_cast<std::size_t>(head[3]);
+  return EdgeDistanceTree::Unpack(reals, ints);
+}
+
+// The 7 doubles of a rank's query boxes: a flag (any box), then their exact min and max.
+std::array<double, 7> BoundingBoxOf(const std::vector<EdgeDistanceTree::QueryBox> &boxes)
+{
+  std::array<double, 7> mine{};
+  for (const auto &box : boxes)
+  {
+    for (int d = 0; d < 3; d++)
     {
-      const auto &normal = tree->GetProcessNormal(i);
-      reals.insert(reals.end(), normal.begin(), normal.end());
+      mine[1 + d] = mine[0] ? std::min(mine[1 + d], box.min[d]) : box.min[d];
+      mine[4 + d] = mine[0] ? std::max(mine[4 + d], box.max[d]) : box.max[d];
     }
-    if (tree->HasMetadata())
+    mine[0] = 1.0;
+  }
+  return mine;
+}
+
+// Rank `rank`'s part of the whole tree `whole` for its 7 doubles `b` (BoundingBoxOf): the
+// tree cut at PartReachSquared of their box (Trimmed({}, {}) without one).
+std::shared_ptr<const EdgeDistanceTree> CutPart(const EdgeDistanceTree &whole,
+                                                const std::array<double, 7> &b, int rank,
+                                                const std::string &label)
+{
+  const EdgeDistanceTree::QueryBox box{{b[1], b[2], b[3]}, {b[4], b[5], b[6]}};
+  return (b[0] != 0.0) ? whole.Trimmed({box}, {whole.PartReachSquared(box)}, rank, label)
+                       : whole.Trimmed({}, {}, rank, label);
+}
+
+// The root's whole tree on every helper: packed, broadcast over `helpers` and unpacked on
+// each other helper, checked by its digest (an exact copy); `whole_bytes` its heap bytes on
+// the root. A stop is kept in `stop` (the root's: its head says so and nothing else is
+// sent). Collective over `helpers`; nullptr on the root.
+std::shared_ptr<const EdgeDistanceTree>
+CopyToHelpers(const EdgeDistanceTree *whole, const std::string &label, MPI_Comm helpers,
+              std::size_t &whole_bytes, std::string &stop)
+{
+  const bool root = Mpi::Root(helpers);
+  std::vector<double> reals;
+  std::vector<long long int> ints;
+  std::array<long long int, 5> head = {0, 0, 0, 0, 0};  // sizes, digest, heap bytes, sent
+  try
+  {
+    if (root)
     {
-      const auto &metadata = tree->GetMetadata(i);
-      ints.insert(ints.end(), {metadata.component, metadata.chain, metadata.vertex_types[0],
-                               metadata.vertex_types[1]});
-      reals.insert(reals.end(), metadata.vertex_distances.begin(),
-                   metadata.vertex_distances.end());
+      whole->Pack(reals, ints);
+      head = {static_cast<long long int>(reals.size()),
+              static_cast<long long int>(ints.size()),
+              static_cast<long long int>(PackedDigest(reals, ints)),
+              static_cast<long long int>(whole->HeapBytes()), 1};
     }
   }
-  const std::uint64_t digest = tree ? tree->InputDigest() : 0;
-  std::array<long long int, 6> sizes = {tree ? static_cast<long long int>(tree->Size()) : 0,
-                                        tree && tree->HasProcessNormals(),
-                                        tree && tree->HasMetadata(),
-                                        static_cast<long long int>(reals.size()),
-                                        static_cast<long long int>(ints.size()),
-                                        static_cast<long long int>(digest)};
-  Mpi::Broadcast(6, sizes.data(), 0, comm);
-  reals.resize(static_cast<std::size_t>(sizes[3]));
-  ints.resize(static_cast<std::size_t>(sizes[4]));
-  Mpi::BroadcastLarge(sizes[3], reals.data(), 0, comm);
-  Mpi::BroadcastLarge(sizes[4], ints.data(), 0, comm);
-  if (tree)
+  catch (const std::exception &error)
+  {
+    stop = error.what();
+  }
+  Mpi::Broadcast(5, head.data(), 0, helpers);
+  whole_bytes = static_cast<std::size_t>(head[3]);
+  if (!head[4])
+  {
+    stop = root ? stop : "the root's whole tree of " + label + " was not sent";
+    return nullptr;
+  }
+  reals.resize(static_cast<std::size_t>(head[0]));
+  ints.resize(static_cast<std::size_t>(head[1]));
+  Mpi::BroadcastLarge(head[0], reals.data(), 0, helpers);
+  Mpi::BroadcastLarge(head[1], ints.data(), 0, helpers);
+  if (root)
   {
     return nullptr;
   }
-  const auto count = static_cast<std::size_t>(sizes[0]);
-  std::vector<mesh::BoundaryEdgeSegment> segments(count);
-  std::vector<std::array<double, 3>> normals(sizes[1] ? count : 0);
-  std::vector<EdgeDistanceTree::SegmentMetadata> metadata(sizes[2] ? count : 0);
-  const double *real = reals.data();
-  for (std::size_t i = 0; i < count; i++)
+  try
   {
-    std::copy(real, real + 3, segments[i].p0.begin());
-    std::copy(real + 3, real + 6, segments[i].p1.begin());
-    real += 6;
-    if (!normals.empty())
-    {
-      std::copy(real, real + 3, normals[i].begin());
-      real += 3;
-    }
-    if (!metadata.empty())
-    {
-      const long long int *entry = ints.data() + 4 * i;
-      metadata[i].component = static_cast<int>(entry[0]);
-      metadata[i].chain = static_cast<int>(entry[1]);
-      metadata[i].vertex_types = {static_cast<int>(entry[2]), static_cast<int>(entry[3])};
-      std::copy(real, real + 2, metadata[i].vertex_distances.begin());
-      real += 2;
-    }
+    MFEM_VERIFY(PackedDigest(reals, ints) == static_cast<std::uint64_t>(head[2]),
+                "The edge-distance tree of "
+                    << label
+                    << " copied to a helper is not the root's (its digest): a defect of "
+                       "the surface post set-up's transfer, not of the input: please "
+                       "report it!");
+    return EdgeDistanceTree::Unpack(reals, ints);
   }
-  auto rebuilt = std::make_shared<EdgeDistanceTree>(std::move(segments), std::move(normals),
-                                                    std::move(metadata));
-  const auto root_digest = static_cast<std::uint64_t>(sizes[5]);
-  const auto rebuilt_digest = rebuilt->InputDigest();
-  MFEM_VERIFY(rebuilt->Size() == static_cast<std::size_t>(sizes[0]) &&
-                  rebuilt_digest == root_digest,
-              "The edge-distance tree of "
-                  << label << " rebuilt on rank " << Mpi::Rank(comm)
-                  << " is not the root's (" << rebuilt->Size() << " segments, input digest "
-                  << rebuilt_digest << "; the root's " << sizes[0] << ", " << root_digest
-                  << "): a defect of the broadcast of the surface post set-up, not of the "
-                     "input: please report it!");
-  return rebuilt;
+  catch (const std::exception &error)
+  {
+    stop = error.what();
+    return nullptr;
+  }
 }
 
-void SurfacePostOperator::TrimEdgeDistanceTrees(
-    const std::set<const EdgeDistanceTree *> &reused, SurfacePostGeometry *new_geometry)
+// A helper's service to the ranks of its group after it (up to `last`), in rank order:
+// each rank's 7 doubles received (BoundingBoxOf; with `wholes`, its wish in the first)
+// and its part of the whole tree `whole` sent to it alone (with `wholes`: the whole tree,
+// to each rank that wishes it). After a stop (kept in `stop`) a failure header goes in
+// place of every tree not yet sent: no rank waits.
+void ServeGroup(const EdgeDistanceTree *whole, bool wholes, int last,
+                std::size_t whole_bytes, const std::string &label, MPI_Comm comm,
+                std::string &stop)
+{
+  for (int rank = Mpi::Rank(comm) + 1; rank < last; rank++)
+  {
+    std::array<double, 7> b{};
+    MPI_Recv(b.data(), 7, mpi::DataType<double>(), rank, 0, comm, MPI_STATUS_IGNORE);
+    if (wholes && b[0] == 0.0)
+    {
+      continue;  // the rank keeps its trim
+    }
+    if (stop.empty())
+    {
+      try
+      {
+        SendTree(wholes ? *whole : *CutPart(*whole, b, rank, label), whole_bytes, rank,
+                 comm);
+        continue;
+      }
+      catch (const std::exception &error)
+      {
+        stop = error.what();
+      }
+    }
+    SendStop(rank, comm);
+  }
+}
+
+}  // namespace
+
+int EdgeDistanceTreeGroupSize(int ranks)
+{
+  constexpr int fewest_ranks_with_helpers = 16;
+  if (ranks < fewest_ranks_with_helpers)
+  {
+    return std::max(ranks, 1);
+  }
+  int k = 1;
+  while (static_cast<long long int>(k) * k < ranks)
+  {
+    k++;
+  }
+  return (ranks + k - 1) / k;
+}
+
+EdgeDistanceTreeShare
+ShareEdgeDistanceTree(const std::shared_ptr<const EdgeDistanceTree> &whole,
+                      const std::vector<EdgeDistanceTree::QueryBox> &boxes,
+                      const std::string &label, MPI_Comm comm, int group_size)
+{
+  MFEM_VERIFY(group_size >= 1, "An edge-distance tree's share needs a positive group!");
+  const int rank = Mpi::Rank(comm), size = Mpi::Size(comm);
+  const bool root = Mpi::Root(comm);
+  const int helper = group_size * (rank / group_size);
+  const int last = std::min(helper + group_size, size);
+  EdgeDistanceTreeShare share;
+  share.whole_bytes = root ? whole->HeapBytes() : 0;
+  std::string stop;
+  // (a) An exact copy of the root's tree on every other helper (the root alone: none).
+  std::shared_ptr<const EdgeDistanceTree> copy;
+  if (group_size < size)
+  {
+    MPI_Comm helpers = MPI_COMM_NULL;
+    MPI_Comm_split(comm, helper == rank ? 0 : MPI_UNDEFINED, rank, &helpers);
+    if (helpers != MPI_COMM_NULL)
+    {
+      copy = CopyToHelpers(whole.get(), label, helpers, share.whole_bytes, stop);
+      MPI_Comm_free(&helpers);
+    }
+  }
+  const EdgeDistanceTree *source = root ? whole.get() : copy.get();
+  // (b) The parts: a helper serves its group, every other rank receives its own; (c) the
+  // trims: every rank but the root makes today's reaches and trim on its part.
+  std::shared_ptr<const EdgeDistanceTree> trimmed;
+  try
+  {
+    std::shared_ptr<const EdgeDistanceTree> part;
+    const auto mine = BoundingBoxOf(boxes);
+    if (helper == rank)
+    {
+      ServeGroup(source, false, last, share.whole_bytes, label, comm, stop);
+      part = (root || !stop.empty()) ? nullptr : CutPart(*source, mine, rank, label);
+    }
+    else
+    {
+      MPI_Send(mine.data(), 7, mpi::DataType<double>(), helper, 0, comm);
+      part = ReceiveTree(comm, helper, label, share.whole_bytes);
+    }
+    if (part)
+    {
+      std::vector<double> reaches_squared;
+      reaches_squared.reserve(boxes.size());
+      for (const auto &box : boxes)
+      {
+        reaches_squared.push_back(part->TrimReachSquared(box));
+      }
+      trimmed = part->Trimmed(boxes, reaches_squared, rank, label);
+    }
+  }
+  catch (const std::exception &error)
+  {
+    if (stop.empty())
+    {
+      stop = error.what();
+    }
+  }
+  StopEveryRankIfAny(comm, "the edge-distance tree of " + label, stop);
+  // (d) A trim that is not smaller than the whole tree (nearly every node kept, its global
+  // indices and stubs beside): the rank keeps the whole tree, from its helper (a helper
+  // keeps its own copy); every copy is freed with the share.
+  share.whole = !root && trimmed->HeapBytes() >= share.whole_bytes;
+  share.tree = root ? whole : trimmed;
+  try
+  {
+    if (helper == rank)
+    {
+      ServeGroup(source, true, last, share.whole_bytes, label, comm, stop);
+      share.tree = share.whole ? copy : share.tree;
+    }
+    else
+    {
+      const std::array<double, 7> wish = {share.whole ? 1.0 : 0.0};
+      MPI_Send(wish.data(), 7, mpi::DataType<double>(), helper, 0, comm);
+      std::size_t bytes = 0;
+      share.tree = share.whole ? ReceiveTree(comm, helper, label, bytes) : share.tree;
+    }
+  }
+  catch (const std::exception &error)
+  {
+    stop = error.what();
+  }
+  StopEveryRankIfAny(comm, "the edge-distance tree of " + label, stop);
+  return share;
+}
+
+void SurfacePostOperator::TrimEdgeDistanceTrees(SurfacePostGeometry *new_geometry)
 {
   auto &mesh = *h1_fespace.GetParMesh();
   MPI_Comm comm = mesh.GetComm();
@@ -1763,20 +2109,40 @@ void SurfacePostOperator::TrimEdgeDistanceTrees(
     bool whole = false;
   };
   std::vector<TreeUse> uses;
+  // The use of each entry's two trees (physical, classified): the root's numbering by its
+  // trees, sent to every rank (another rank holds no tree of the root alone yet).
+  std::vector<int> numbers;
   for (const auto &[idx, data] : eps_surfs)
   {
     for (const auto *tree : {&data.edge_distance_tree, &data.classified_edge_distance_tree})
     {
-      if (!*tree)
+      auto use = std::find_if(uses.begin(), uses.end(),
+                              [tree](const TreeUse &u) { return u.tree == *tree; });
+      numbers.push_back(!*tree ? -1 : static_cast<int>(use - uses.begin()));
+      if (*tree && use == uses.end())
+      {
+        uses.push_back(TreeUse{*tree});
+      }
+    }
+  }
+  numbers = BroadcastRootNumbers(std::move(numbers), comm);
+  uses.clear();
+  std::size_t slot = 0;
+  for (const auto &[idx, data] : eps_surfs)
+  {
+    for (const auto *tree : {&data.edge_distance_tree, &data.classified_edge_distance_tree})
+    {
+      const int number = numbers[slot++];
+      if (number < 0)
       {
         continue;
       }
-      auto use = std::find_if(uses.begin(), uses.end(),
-                              [tree](const TreeUse &u) { return u.tree == *tree; });
-      if (use == uses.end())
+      if (static_cast<std::size_t>(number) >= uses.size())
       {
-        use = uses.insert(uses.end(), TreeUse{*tree});
+        uses.resize(number + 1);
       }
+      auto use = uses.begin() + number;
+      use->tree = use->tree ? use->tree : *tree;
       use->label += (use->label == "interfaces" ? " " : ", ") + std::to_string(idx);
       use->attributes.insert(data.attr_list.begin(), data.attr_list.end());
       use->whole = use->whole || data.localize_edge_energy;
@@ -1825,71 +2191,65 @@ void SurfacePostOperator::TrimEdgeDistanceTrees(
     }
     return boxes;
   };
-  // Every holder of `from` (the entries, the new AMR cache) holds `to` instead.
-  auto Replace = [this, new_geometry](const std::shared_ptr<const EdgeDistanceTree> &from,
-                                      const std::shared_ptr<const EdgeDistanceTree> &to)
+  // Every holder of use `number` (its entries' slots, the new AMR cache by entry) holds
+  // `to`.
+  auto Replace = [this, new_geometry,
+                  &numbers](int number, const std::shared_ptr<const EdgeDistanceTree> &to)
   {
-    for (auto &entry : eps_surfs)
+    std::size_t slot = 0;
+    for (auto &[idx, data] : eps_surfs)
     {
-      auto &data = entry.second;
-      for (auto *tree : {&data.edge_distance_tree, &data.classified_edge_distance_tree})
+      for (const bool classified : {false, true})
       {
-        *tree = (*tree == from) ? to : *tree;
-      }
-    }
-    if (!new_geometry)
-    {
-      return;
-    }
-    for (auto *trees : {&new_geometry->automatic_edge_distance_trees,
-                        &new_geometry->classified_edge_distance_trees})
-    {
-      for (auto &entry : *trees)
-      {
-        entry.second = (entry.second == from) ? to : entry.second;
+        if (numbers[slot++] != number)
+        {
+          continue;
+        }
+        (classified ? data.classified_edge_distance_tree : data.edge_distance_tree) = to;
+        if (!new_geometry)
+        {
+          continue;
+        }
+        auto &cache = classified ? new_geometry->classified_edge_distance_trees
+                                 : new_geometry->automatic_edge_distance_trees;
+        if (auto found = cache.find(idx); found != cache.end())
+        {
+          found->second = to;
+        }
       }
     }
   };
   std::size_t trees = 0, whole_trees = 0;
   double segments = 0.0, root_bytes = 0.0;
   std::array<double, 3> others{0.0, 0.0, 0.0};  // kept segments, bytes before, bytes after
-  for (const auto &use : uses)
+  for (std::size_t number = 0; number < uses.size(); number++)
   {
+    const auto &use = uses[number];
     if (use.whole)
     {
       whole_trees++;
       continue;
     }
     trees++;
-    segments += static_cast<double>(use.tree->Size());
-    // A tree of the AMR cache: the other ranks hold it trimmed for an older partition.
-    auto whole = use.tree;
-    if (reused.contains(use.tree.get()))
-    {
-      auto rebuilt =
-          BroadcastWholeEdgeDistanceTree(root ? use.tree.get() : nullptr, comm, use.label);
-      whole = root ? whole : rebuilt;
-    }
+    // The root keeps its whole tree; every other rank keeps of its part what its own
+    // boundary elements can query: today's reaches and trim, made on the part (the parts
+    // cut by the helpers, ShareEdgeDistanceTree; a stop told on every rank).
+    const auto boxes =
+        root ? std::vector<EdgeDistanceTree::QueryBox>{} : QueryBoxes(use.attributes);
+    const auto share =
+        ShareEdgeDistanceTree(root ? use.tree : nullptr, boxes, use.label, comm,
+                              EdgeDistanceTreeGroupSize(Mpi::Size(comm)));
     if (root)
     {
-      root_bytes += static_cast<double>(whole->HeapBytes());
+      segments += static_cast<double>(use.tree->Size());
+      root_bytes += static_cast<double>(use.tree->HeapBytes());
       continue;
     }
-    const auto boxes = QueryBoxes(use.attributes);
-    std::vector<double> reaches_squared;
-    reaches_squared.reserve(boxes.size());
-    for (const auto &box : boxes)
-    {
-      reaches_squared.push_back(whole->TrimReachSquared(box));
-    }
-    const auto trimmed = whole->Trimmed(boxes, reaches_squared, Mpi::Rank(comm), use.label);
-    // A copy that is not smaller than the whole tree (nearly every node kept, its global
-    // indices and stubs beside): the rank keeps the whole tree, which answers every query.
-    const auto &kept = (trimmed->HeapBytes() < whole->HeapBytes()) ? trimmed : whole;
-    others[0] += static_cast<double>(kept->KeptSize());
-    others[1] += static_cast<double>(whole->HeapBytes());
-    others[2] += static_cast<double>(kept->HeapBytes());
-    Replace(use.tree, kept);
+    others[0] += static_cast<double>(share.tree->KeptSize());
+    others[1] += static_cast<double>(share.whole_bytes);
+    others[2] +=
+        static_cast<double>(share.whole ? share.whole_bytes : share.tree->HeapBytes());
+    Replace(static_cast<int>(number), share.tree);
   }
   // The count line: trees and segments are global (the same at every rank count).
   Mpi::GlobalSum(3, others.data(), comm);

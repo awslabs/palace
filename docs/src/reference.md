@@ -3836,7 +3836,8 @@ run on a Version-4 library asking for a self-consistent correction (`CorrectionM
 runs go on with adaptive mesh refinement (each level re-makes its route).
 
 THE STORED 3D MODELS PLACED BY THE SOLVED FIELD (`"StoredModelPlacing"` in the same block:
-`"ByEnergy"`, the default, or `"All"`). After the solve and before any stored 3D model is
+`"All"`, the default, places every stored model; `"ByEnergy"`, asked by the key, places them
+as follows). After the solve and before any stored 3D model is
 placed, each field (each source of an electrostatic run) reads its own solved field over
 the whole region of every owner the plan gives a stored model (a 3D owner). It keeps the
 largest owners by their share of the thin near-edge energy, summed over the types, until
