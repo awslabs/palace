@@ -12,6 +12,7 @@
 #include <memory>
 #include <set>
 #include <span>
+#include <sstream>
 #include <stdexcept>
 #include <string>
 #include <utility>
@@ -877,6 +878,230 @@ TEST_CASE_METHOD(
     CHECK(!text("one-" + file).empty());
     CHECK(text("one-" + file) == text("sixteen-" + file));
     CHECK(text("one-" + file) == text("law-" + file));
+  }
+}
+
+// THE POINTS NOT CORRECTED ("CorrectedFrequencies"): the fixture above, five fields, the
+// second and fourth handed by their raw energies alone, at the cap 1, 2 and the byte law's
+// against the five served: the corrected fields' rows, Fields entries and per-owner rows
+// equal to the bit, every row in its field's place, the others' rows in the form of
+// kNotCorrectedCells with the reason and DO-NOT-USE, their p raw the served run's,
+// palace.json's NotCorrected 2 and their entries Corrected false; three served (the law
+// and the cap count corrected fields only). NotCorrectedRows' two forms by hand.
+TEST_CASE_METHOD(
+    palace::test::PerRankTempDir,
+    "IdentificationV2 Maxwell run THE POINTS NOT CORRECTED: five fields, the second and "
+    "fourth by their raw energies alone, at the cap 1, 2 and the byte law's",
+    "[identificationv2][Serial][Parallel]")
+{
+  const auto dir = std::filesystem::path(PALACE_TEST_DATA_DIR) / "identificationv2";
+  const nlohmann::json config =
+      nlohmann::json::parse(std::ifstream(dir / "metal" / "M1" / "config.json"));
+  IoData iodata(Units(1.0e-6, 3.8e-6));
+  iodata.model.L0 = config["Model"]["L0"].get<double>();
+  std::vector<config::MaterialData> materials;
+  for (const auto &m : config["Domains"]["Materials"])
+  {
+    auto &d = materials.emplace_back();
+    d.attributes = m["Attributes"].get<std::vector<int>>();
+    d.epsilon_r.s.fill(m["Permittivity"].get<double>());
+  }
+  iodata.domains.materials = materials;
+  iodata.boundaries = config::BoundaryData(config["Boundaries"]);
+  iodata.model.mesh = (dir / "metal" / "M1" / "mesh.msh2").string();
+  iodata.problem.output = temp_dir.string();
+  iodata.solver.order = 2;
+  config::InterfaceDielectricData data;
+  data.attributes = iodata.boundaries.pec.attributes;
+  data.type = InterfaceDielectric::MA;
+  data.t = 0.2;
+  data.epsilon_r = 2.0;
+  config::BoundaryPostData post;  // Palace's operator's entry: no edge distances
+  post.dielectric.emplace(1, data);
+  data.edge_distances = {1.9};  // the identification's target
+  iodata.boundaries.postpro.dielectric.emplace(1, data);
+  const auto built = dir / "p6" / "store-built";
+  config::ElectrostaticSolverData::ResponseCorrectionData request;
+  request.library = (built / "process-library.json").string();
+  request.developer = true;
+  request.target_interfaces = {1};
+  request.corrected_frequencies = {5.0, 5.5, 6.0};  // its log line (the driver chooses)
+  mfem::Mesh serial(iodata.model.mesh);
+  Mesh mesh(std::make_unique<mfem::ParMesh>(Mpi::World(), serial));
+  mfem::ParMesh &pmesh = mesh.Get();
+  config::PeriodicBoundaryData periodic;
+  MaterialOperator mat_op(materials, periodic, ProblemType::DRIVEN, mesh);
+  mfem::H1_FECollection h1(2, 3);
+  mfem::ND_FECollection nd(2, 3);
+  FiniteElementSpace h1_space(mesh, &h1), nd_space(mesh, &nd);
+  fem::DefaultIntegrationOrder::p_trial = 2;
+  SurfacePostOperator surf(post, ProblemType::DRIVEN, mat_op, h1_space, nd_space);
+  config::ElectrostaticSolverData::ResponseCorrectionData seam;
+  seam.identification_v2 = true;
+  seam.preflight_only = true;
+  const Version4Run mx_run{built, StoreRunKind::kMaxwell};
+  const std::array<double, 5> profile = {0.2, 0.05, 90.0, 0.0, 0.0};
+  const auto route =
+      RouteIdentification(seam, iodata, pmesh, {1.9 / 3.8, 1.9, profile, "um"}, &mx_run);
+  REQUIRE(route);
+  const double volt = iodata.units.Dimensionalize<Units::ValueType::VOLTAGE>(1.0);
+  const auto serve = [&](std::size_t cap, const std::string &tag, bool skip)
+  {
+    SurfaceParticipationTable table((temp_dir / (tag + "-table.csv")).string(), "Driven", 2,
+                                    BuiltInParticipationVerdictBars(), true);
+    MaxwellRunRecord record;
+    MaxwellFieldBatch batch(iodata, request, mat_op, surf, pmesh, *route, table, record,
+                            cap);
+    for (std::size_t F = 0; F < 5; F++)
+    {
+      const int k = static_cast<int>(F % 3);
+      mfem::VectorFunctionCoefficient pattern(
+          3,
+          [k](const mfem::Vector &x, mfem::Vector &e)
+          {
+            e.SetSize(3);
+            e(0) = (k == 0) ? 0.5 * x(1) : (k == 2) ? 1.0 : 0.0;
+            e(1) = (k == 0) ? 0.25 - x(0) : 0.0;
+            e(2) = (k == 0) ? 1.0 + x(0) : (k == 1) ? 1.0 : 0.0;
+          });
+      GridFunction E(nd_space, true);
+      E.Real().ProjectCoefficient(pattern);
+      E.Imag() = E.Real();
+      E.Imag() *= 0.5;
+      E.Real().ExchangeFaceNbrData();
+      E.Imag().ExchangeFaceNbrData();
+      MaxwellFieldRaw raw;
+      raw.energies.source = static_cast<int>(F) + 1;
+      raw.energies.interfaces[1] = {surf.GetInterfaceElectricFieldEnergy(1, E, 0.0), 0.0};
+      raw.energies.domain = 10.0 * raw.energies.interfaces[1].energy;
+      raw.frequency = 5.0 + 0.25 * static_cast<double>(F);
+      raw.excitation = 1;
+      if (skip && (F == 1 || F == 3))
+      {
+        batch.AddNotCorrected(raw);
+        CHECK((cap != 2 || batch.Served() == (F >= 2 ? 2u : 0u)));  // the cap: corrected
+        continue;
+      }
+      std::array<std::unique_ptr<mfem::ParGridFunction>, 2> parts;
+      for (int p = 0; p < 2; p++)
+      {
+        parts[p] = std::make_unique<mfem::ParGridFunction>(&nd_space.Get());
+        *parts[p] = (p == 0) ? E.Real() : E.Imag();
+        *parts[p] *= volt;
+      }
+      batch.Add(std::move(parts), raw);
+      CHECK((cap != 2 || !skip || batch.Served() == (F >= 2 ? 2u : 0u)));
+    }
+    batch.Finish();
+    CHECK(batch.Served() == (skip ? 3 : 5));
+    if (Mpi::Root(Mpi::World()))
+    {
+      WriteServedOwnersTable((temp_dir / (tag + "-owners.csv")).string(), record.owners,
+                             record.sources, record.source_points);
+      std::ofstream(temp_dir / (tag + "-meta.json")) << record.metadata.dump(1);
+    }
+    table.FinishLevel(1, 1000, true, Mpi::World());
+  };
+  serve(kMaxwellFieldsByLaw, "all", false);
+  serve(1, "one", true);
+  serve(2, "two", true);
+  serve(kMaxwellFieldsByLaw, "law", true);
+  if (Mpi::Root(Mpi::World()))
+  {
+    const auto text = [&](const std::string &name)
+    {
+      std::ifstream in(temp_dir / name);
+      return std::string(std::istreambuf_iterator<char>(in),
+                         std::istreambuf_iterator<char>());
+    };
+    const auto lines = [&](const std::string &name)
+    {
+      std::vector<std::string> out;
+      std::ifstream in(temp_dir / name);
+      for (std::string line; std::getline(in, line);)
+      {
+        out.push_back(line);
+      }
+      return out;
+    };
+    const auto cell = [](const std::string &line, std::size_t column)
+    {
+      std::stringstream s(line);
+      std::string value;
+      for (std::size_t c = 0; c <= column; c++)
+      {
+        std::getline(s, value, ',');
+      }
+      return value;
+    };
+    const auto point = [&](const std::string &line) { return std::stoi(cell(line, 3)); };
+    const auto all = lines("all-table.csv");
+    const auto all_meta = nlohmann::json::parse(text("all-meta.json"));
+    REQUIRE(all.size() > 1);
+    CHECK(!all_meta.contains("NotCorrected"));
+    for (const std::string tag : {"one", "two", "law"})
+    {
+      CAPTURE(tag);
+      const auto part = lines(tag + "-table.csv");
+      REQUIRE(part.size() == all.size());
+      CHECK(part[0] == all[0]);
+      for (std::size_t i = 1; i < all.size(); i++)
+      {
+        CAPTURE(i);
+        REQUIRE(point(part[i]) == point(all[i]));  // every row in its field's place
+        if (point(all[i]) % 2 == 1)
+        {
+          CHECK(part[i] == all[i]);  // a corrected point: to the bit
+          continue;
+        }
+        CHECK(part[i].find(kFrequencyNotCorrected) != std::string::npos);
+        CHECK(part[i].find("DO-NOT-USE") != std::string::npos);
+        CHECK(cell(part[i], 9) == cell(all[i], 9));  // its p raw: the served run's
+        const double p_corrected = std::stod(cell(part[i], 10));
+        CHECK((kNotCorrectedCells == NotCorrectedCells::RAW
+                   ? cell(part[i], 10) == cell(part[i], 9)
+                   : std::isnan(p_corrected)));
+      }
+      const auto meta = nlohmann::json::parse(text(tag + "-meta.json"));
+      CHECK(meta.at("NotCorrected") == 2);
+      REQUIRE(meta.at("Fields").size() == 5);
+      for (std::size_t F = 0; F < 5; F++)
+      {
+        CAPTURE(F);
+        const auto &entry = meta.at("Fields")[F];
+        CHECK(entry.at("Source") == static_cast<int>(F) + 1);
+        CHECK((F % 2 == 1 ? entry.at("Corrected") == false
+                          : entry == all_meta.at("Fields")[F]));
+      }
+      CHECK(text(tag + "-owners.csv") == text("all-owners.csv"));
+    }
+  }
+  // NotCorrectedRows' two forms by hand: a target entry and an interface outside them.
+  MaxwellFieldRaw raw;
+  raw.energies.source = 7, raw.energies.domain = 4.0;
+  raw.energies.interfaces[1] = {1.0, 0.01};
+  raw.energies.interfaces[2] = {0.5, 0.0};
+  raw.frequency = 6.5, raw.excitation = 2;
+  const std::map<int, std::string> types = {{1, "MA"}, {2, "SA"}};
+  std::vector<owners::TargetEntry> entries(1);
+  entries[0].index = 1;
+  for (const auto cells : {NotCorrectedCells::RAW, NotCorrectedCells::NOT_A_NUMBER})
+  {
+    const auto rows = NotCorrectedRows(raw, types, {}, entries, cells);
+    REQUIRE(rows.size() == 2);
+    CHECK(rows[0].point == 7);
+    CHECK(rows[0].frequency == 6.5);
+    CHECK(rows[0].p_raw == 0.25);
+    CHECK(rows[0].q_raw == 1.0 / (0.25 * 0.01));
+    CHECK(rows[0].reason == kFrequencyNotCorrected);
+    CHECK(rows[0].version4_route);
+    CHECK((cells == NotCorrectedCells::RAW
+               ? rows[0].p_corrected == 0.25 && rows[0].q_corrected == rows[0].q_raw &&
+                     rows[0].p_corrected_raw_total == 0.25
+               : std::isnan(rows[0].p_corrected) && std::isnan(rows[0].q_corrected) &&
+                     std::isnan(rows[0].p_corrected_raw_total)));
+    CHECK(rows[1].coverage == CoverageStatusName(CoverageStatus::NOT_TARGET));
+    CHECK(rows[1].reason != kFrequencyNotCorrected);
   }
 }
 
