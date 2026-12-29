@@ -2169,10 +2169,10 @@ double CellRuleReach(double radius, double r, double tie_tolerance, double scale
 }
 
 // BuildPartitionCellRules, an element's rules taken from `held` (when not null) where
-// KeepElementRules finds them this build's (ruling WR-R41 (2)). With a `sink`, each
-// element's rules are handed to it and dropped in place of being kept (the rules returned
-// hold no element; the work's counts are the build's): the same loop body, so an element's
-// rules are the kept build's bit for bit.
+// KeepElementRules finds them this build's (ruling WR-R41 (2)).
+// With a `sink`, each element's rules are handed to it and dropped in place of being kept
+// (the rules returned hold no element; the work's counts are the build's): the same loop
+// body, so an element's rules are the kept build's bit for bit.
 using ElementSink = std::function<void(const PartitionCellRules::Element &)>;
 PartitionCellRules BuildRulesFrom(const mfem::ParFiniteElementSpace &fespace,
                                   const std::vector<Segment> &segments, double radius,
