@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <fstream>
 #include <limits>
 #include <map>
 #include <memory>
@@ -14,6 +15,8 @@
 #include <mfem.hpp>
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
+#include <nlohmann/json.hpp>
+#include "fixtures.hpp"
 #include "models/identificationv2field.hpp"
 #include "models/identificationv2stations.hpp"
 #include "models/identificationv2walk.hpp"
@@ -22,6 +25,8 @@
 #include "models/surfaceresponseoperator.hpp"
 #include "models/surfaceresponseresolution.hpp"
 #include "utils/communication.hpp"
+#include "utils/geodata.hpp"
+#include "utils/iodata.hpp"
 #include "utils/labels.hpp"
 
 namespace palace
@@ -735,6 +740,160 @@ TEST_CASE("IdentificationV2 walls census: A CURVED MESH READS NO KNOT FROM THE W
   CHECK(std::isnan(WalkedKnotUnit(mesh)));
   const auto counts = TakenAndDiffering(mesh, KnotsInLeaves(mesh, 40, 5));
   CHECK(counts[0] == 0.0);
+  CHECK(counts[1] == 0.0);
+}
+
+namespace
+{
+
+// A 4 x 4 x 4 tetrahedral box, its interior vertices moved (leaves of different sizes).
+mfem::Mesh MovedBox()
+{
+  mfem::Mesh serial =
+      mfem::Mesh::MakeCartesian3D(4, 4, 4, mfem::Element::TETRAHEDRON, 1.0, 1.0, 1.0);
+  for (int i = 0; i < serial.GetNV(); i++)
+  {
+    double *v = serial.GetVertex(i);
+    const bool inside =
+        v[0] > 1.0e-9 && v[0] < 1.0 - 1.0e-9 && v[1] > 1.0e-9 && v[1] < 1.0 - 1.0e-9;
+    v[0] += inside ? 0.05 * std::sin(3.7 * i) : 0.0;
+    v[1] += inside ? 0.04 * std::cos(2.3 * i) : 0.0;
+  }
+  return serial;
+}
+
+// The moved box periodic in x and in y: its vertices identified across the two seams, its
+// nodes discontinuous (order 1).
+mfem::Mesh PeriodicBoxXY()
+{
+  mfem::Mesh serial = MovedBox();
+  mfem::Vector sx(3), sy(3);
+  sx = 0.0;
+  sy = 0.0;
+  sx(0) = 1.0;
+  sy(1) = 1.0;
+  return mfem::Mesh::MakePeriodic(serial, serial.CreatePeriodicVertexMapping({sx, sy}));
+}
+
+// The mesh written by the root to `path` (MFEM format with its nodes if any, 17 digits).
+void WriteMeshOnRoot(const mfem::Mesh &serial, const std::string &path)
+{
+  if (Mpi::Root(Mpi::World()))
+  {
+    std::ofstream file(path);
+    file.precision(17);
+    serial.Print(file);
+  }
+  Mpi::Barrier(Mpi::World());
+}
+
+// The mesh file read and partitioned by the configuration's load path (mesh::ReadMesh),
+// with Model.RemoveCurvature `remove_curvature`.
+std::unique_ptr<mfem::ParMesh> ReadMeshFile(const std::string &path, bool remove_curvature)
+{
+  const nlohmann::json config = {
+      {"Problem", {{"Type", "Eigenmode"}, {"Verbose", 0}, {"Output", "unused"}}},
+      {"Model", {{"Mesh", path}, {"RemoveCurvature", remove_curvature}}},
+      {"Domains", {{"Materials", {{{"Attributes", {1}}}}}}},
+      {"Boundaries", {{"PEC", {{"Attributes", {1}}}}}},
+      {"Solver", {{"Eigenmode", {{"Target", 1.0}}}}}};
+  IoData iodata(config, false);
+  return mesh::ReadMesh(iodata, Mpi::World());
+}
+
+// Over every rank: the largest longest edge of the leaves (by their node corners, or their
+// vertices without nodes) and the sum of their volumes.
+std::array<double, 2> LongestEdgeAndVolume(mfem::ParMesh &mesh)
+{
+  std::array<double, 2> value = {0.0, 0.0};
+  for (int e = 0; e < mesh.GetNE(); e++)
+  {
+    value[0] = std::max(value[0], ResolutionElementLongestEdge(mesh, e));
+    value[1] += mesh.GetElementVolume(e);
+  }
+  Mpi::GlobalMax(1, &value[0], mesh.GetComm());
+  Mpi::GlobalSum(1, &value[1], mesh.GetComm());
+  return value;
+}
+
+}  // namespace
+
+TEST_CASE_METHOD(
+    test::SharedTempDir,
+    "IdentificationV2 walls census: A PERIODIC MESH FILE READ WITH RemoveCurvature KEEPS "
+    "ITS SEAM (its discontinuous nodes kept straight: every leaf's node corners are its "
+    "geometry; the walk reads no knot, the census locates every knot; without the nodes "
+    "the seam's leaves span the box and the walk's knots get another edge)",
+    "[identificationv2][Serial][Parallel]")
+{
+  for (const int order : {1, 2})
+  {
+    CAPTURE(order);
+    mfem::Mesh periodic = PeriodicBoxXY();
+    periodic.SetCurvature(order, true);
+    const std::string path =
+        (temp_dir / ("periodic-p" + std::to_string(order) + ".mesh")).string();
+    WriteMeshOnRoot(periodic, path);
+    auto straight = ReadMeshFile(path, true);
+    auto as_read = ReadMeshFile(path, false);
+    const mfem::GridFunction *nodes = straight->GetNodes();
+    REQUIRE(nodes != nullptr);
+    CHECK(nodes->FESpace()->IsDGSpace());
+    CHECK(nodes->FESpace()->GetMaxElementOrder() == 1);
+    const auto kept = LongestEdgeAndVolume(*straight);
+    const auto read = LongestEdgeAndVolume(*as_read);
+    CHECK(kept[0] == Catch::Approx(read[0]).epsilon(1.0e-12));
+    CHECK(kept[1] == Catch::Approx(read[1]).epsilon(1.0e-12));
+    CHECK(std::isnan(WalkedKnotUnit(*straight)));
+    const auto counts = TakenAndDiffering(*straight, KnotsInLeaves(*straight, 40, 13));
+    CHECK(counts[0] == 0.0);
+    CHECK(counts[1] == 0.0);
+  }
+  mfem::Mesh seam_kept = PeriodicBoxXY();
+  mfem::ParMesh seamed(MPI_COMM_WORLD, seam_kept);
+  mfem::Mesh lost = PeriodicBoxXY();
+  lost.SetCurvature(-1);
+  mfem::ParMesh mesh(MPI_COMM_WORLD, lost);
+  const double seamed_edge = LongestEdgeAndVolume(seamed)[0];
+  const double lost_edge = LongestEdgeAndVolume(mesh)[0];
+  CHECK(lost_edge > seamed_edge);
+  CHECK(std::isfinite(WalkedKnotUnit(mesh)));
+  const auto counts = TakenAndDiffering(mesh, KnotsInLeaves(mesh, 40, 13));
+  CHECK(counts[1] > 0.0);
+}
+
+TEST_CASE_METHOD(
+    test::SharedTempDir,
+    "IdentificationV2 walls census: A MESH FILE WITHOUT A DISCONTINUOUS NODE SPACE READ "
+    "WITH RemoveCurvature LOSES ITS NODES (curved continuous nodes or none: no nodes, the "
+    "vertices those of the mesh written without nodes bit for bit; the walk reads)",
+    "[identificationv2][Serial][Parallel]")
+{
+  mfem::Mesh plain = MovedBox();
+  mfem::Mesh curved = MovedBox();
+  curved.SetCurvature(2);
+  const std::string plain_path = (temp_dir / "box.mesh").string();
+  const std::string curved_path = (temp_dir / "box-p2.mesh").string();
+  WriteMeshOnRoot(plain, plain_path);
+  WriteMeshOnRoot(curved, curved_path);
+  auto reference = ReadMeshFile(plain_path, true);
+  auto removed = ReadMeshFile(curved_path, true);
+  CHECK(reference->GetNodes() == nullptr);
+  CHECK(removed->GetNodes() == nullptr);
+  REQUIRE(removed->GetNV() == reference->GetNV());
+  int differ = 0;
+  for (int v = 0; v < reference->GetNV(); v++)
+  {
+    for (int d = 0; d < 3; d++)
+    {
+      differ += (removed->GetVertex(v)[d] != reference->GetVertex(v)[d]) ? 1 : 0;
+    }
+  }
+  Mpi::GlobalSum(1, &differ, reference->GetComm());
+  CHECK(differ == 0);
+  CHECK(std::isfinite(WalkedKnotUnit(*removed)));
+  const auto counts = TakenAndDiffering(*removed, KnotsInLeaves(*removed, 40, 13));
+  CHECK(counts[0] > 0.0);
   CHECK(counts[1] == 0.0);
 }
 
