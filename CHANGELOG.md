@@ -140,6 +140,11 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     surface with a face on a plane through the center of its bounding box, such as a single
     plane across a periodic cell: the side its faces are traced from is then undefined.
     [PR 1295](https://github.com/awslabs/palace/pull/1295).
+  - `config["Solver"]["Linear"]["PCMatShifted"]` now defaults to `true` for eigenmode
+    simulations using AMS with a nonzero Floquet wave vector, as for driven simulations using
+    AMS. Without it, the linear solves could converge to wrong solutions, and the eigenvalue
+    solver to wrong modes, but at small wave vectors it takes more iterations. SchemaVer 8-0-0
+    [PR 1421](https://github.com/awslabs/palace/pull/1421).
 
 #### Performance Improvements
 

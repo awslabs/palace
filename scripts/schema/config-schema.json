@@ -1,6 +1,6 @@
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
-  "$id": "urn:palace:schema:7-1-0",
+  "$id": "urn:palace:schema:8-0-0",
   "title": "Configuration File Schema",
   "description": "Palace configuration file schema for 3D electromagnetic simulations.",
   "type": "object",
@@ -3871,7 +3871,7 @@
         },
         "PCMatShifted": {
           "type": "boolean",
-          "description": "When `true`, builds the preconditioner using a positive-definite approximation by flipping the sign of the mass matrix contribution. Can improve performance at high frequencies relative to the lowest nonzero eigenfrequencies of the model. If omitted, Palace enables this for driven simulations using AMS and for boundary mode simulations with multigrid enabled, and disables it otherwise."
+          "description": "When `true`, builds the preconditioner using a positive-definite approximation by flipping the sign of the mass matrix contribution. Can improve performance at high frequencies relative to the lowest nonzero eigenfrequencies of the model. If omitted, Palace enables this for driven simulations using AMS, for eigenmode simulations using AMS with a nonzero [`\"FloquetWaveVector\"`](@ref config-boundaries-periodic-floquetwavevector), and for boundary mode simulations with multigrid enabled, and disables it otherwise."
         },
         "ComplexCoarseSolve": {
           "type": "boolean",

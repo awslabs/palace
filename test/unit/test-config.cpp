@@ -1605,6 +1605,41 @@ TEST_CASE("Config Linear PML preconditioner options", "[config][Serial]")
   CHECK(Resolve(true, json::object()).type == Resolve(false, json::object()).type);
 }
 
+TEST_CASE("Config Linear PCMatShifted default", "[config][Serial]")
+{
+  // The preconditioner matrix is shifted for AMS in driven simulations, and in eigenmode
+  // simulations with a Floquet wave vector.
+  auto Shifted = [](const std::string &type, bool floquet, json linear)
+  {
+    json boundaries = json::object();
+    if (floquet)
+    {
+      boundaries["Periodic"] = {
+          {"FloquetWaveVector", {0.0, 1.0, 0.0}},
+          {"BoundaryPairs", {{{"DonorAttributes", {1}}, {"ReceiverAttributes", {2}}}}}};
+    }
+    json config = {{"Problem", {{"Type", type}, {"Output", "test_output"}}},
+                   {"Model", {{"Mesh", "test.msh"}}},
+                   {"Domains", {{"Materials", {{{"Attributes", {1}}}}}}},
+                   {"Boundaries", boundaries},
+                   {"Solver",
+                    {{"Driven", {{"MinFreq", 1.0}, {"MaxFreq", 3.0}, {"FreqStep", 1.0}}},
+                     {"Eigenmode", {{"Target", 1.0}}},
+                     {"Linear", linear}}}};
+    return IoData(config, false).solver.linear.pc_mat_shifted == 1;
+  };
+  const json ams = {{"Type", "AMS"}};
+  for (bool floquet : {false, true})
+  {
+    CAPTURE(floquet);
+    CHECK(Shifted("Driven", floquet, ams));
+    CHECK(Shifted("Eigenmode", floquet, ams) == floquet);
+    CHECK_FALSE(Shifted("Driven", floquet, json::object()));
+    CHECK_FALSE(Shifted("Eigenmode", floquet, json::object()));
+    CHECK_FALSE(Shifted("Eigenmode", floquet, {{"Type", "AMS"}, {"PCMatShifted", false}}));
+  }
+}
+
 TEST_CASE("Config preconditioner matrix symmetry", "[config][Serial]")
 {
   auto Symmetry = [](json linear, bool floquet)
