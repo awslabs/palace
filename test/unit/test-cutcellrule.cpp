@@ -9,6 +9,7 @@
 #include <bit>
 #include <chrono>
 #include <cmath>
+#include <cstdint>
 #include <cstdlib>
 #include <cstring>
 #include <filesystem>
@@ -2740,6 +2741,77 @@ TEST_CASE("CutCellRule the nearest segment by the tree equals the scan of every 
   CHECK(differing == 0);
   CHECK(compared == 60 * 400);
   CHECK(tied > 1000);
+}
+
+// CellIndicator::Classify holds a copy of Distance that the compiler inlines
+// (cutcellrule.cpp is compiled with contraction into fused operations on): its class must
+// be Decide's over the minima of Distance called out of line, at radii r drawn at random
+// and at the boundary double of r (the first r whose class is 0), where one unit in the
+// last place of either minimum moves the class at more than half of the points (counted:
+// the case sees a copy whose bits differ).
+TEST_CASE("CutCellRule Classify equals Decide over Distance out of line at the boundary r",
+          "[CutCell][Serial]")
+{
+  constexpr double inf = std::numeric_limits<double>::infinity();
+  std::mt19937_64 gen(20261229);
+  std::uniform_real_distribution<double> u(-1.0, 1.0);
+  std::size_t compared = 0, boundaries = 0, sensitive = 0;
+  for (const int dimension : {2, 3})
+  {
+    const auto point = [&]
+    { return std::array<double, 3>{u(gen), u(gen), (dimension == 3) ? u(gen) : 0.0}; };
+    std::vector<Segment> segments;
+    for (int k = 0; k < 24; k++)
+    {
+      segments.push_back({k % 3, point(), point()});
+    }
+    const CellIndicator cell(segments, 0.6, 1e-9, 1, dimension);
+    for (int n = 0; n < 2000; n++)
+    {
+      const auto c = point();
+      double owned = inf, other = inf;
+      for (std::size_t k = 0; k < cell.Size(); k++)
+      {
+        double &m = (cell.SegmentSlot(k) == cell.Slot()) ? owned : other;
+        m = std::min(m, cell.Distance(c.data(), k));
+      }
+      for (const double r : {0.0, 0.25 * u(gen) + 0.25, 1e-3})
+      {
+        CHECK(cell.Classify(c.data(), r) == cell.Decide(owned, other, r));
+        compared++;
+      }
+      // The class is c0 on [0, r_b) and 0 from r_b on (each condition is monotone in r):
+      // r_b by bisection on the order of the doubles' bits.
+      const int c0 = cell.Decide(owned, other, 0.0);
+      if (c0 == 0)
+      {
+        continue;
+      }
+      std::uint64_t lo = 0, hi = std::bit_cast<std::uint64_t>(4.0);
+      REQUIRE(cell.Decide(owned, other, 4.0) == 0);
+      while (hi - lo > 1)
+      {
+        const std::uint64_t mid = lo + (hi - lo) / 2;
+        ((cell.Decide(owned, other, std::bit_cast<double>(mid)) == c0) ? lo : hi) = mid;
+      }
+      const double below = std::bit_cast<double>(lo), at = std::bit_cast<double>(hi);
+      CHECK(cell.Classify(c.data(), below) == c0);
+      CHECK(cell.Classify(c.data(), at) == 0);
+      boundaries++;
+      const auto moved = [&](double o, double t)
+      { return cell.Decide(o, t, below) != c0 || cell.Decide(o, t, at) != 0; };
+      sensitive += (moved(std::nextafter(owned, inf), other) ||
+                    moved(std::nextafter(owned, 0.0), other) ||
+                    moved(owned, std::nextafter(other, inf)) ||
+                    moved(owned, std::nextafter(other, 0.0)))
+                       ? 1
+                       : 0;
+    }
+  }
+  CAPTURE(boundaries, sensitive);
+  CHECK(compared == 2 * 2000 * 3);
+  CHECK(boundaries > 500);
+  CHECK(2 * sensitive > boundaries);
 }
 
 }  // namespace palace

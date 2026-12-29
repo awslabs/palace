@@ -86,7 +86,9 @@ public:
   void Nearest(const double *x, double &best, int &foot) const;
 
   // A ball (center c, radius r) proved wholly in the cell (+1), wholly out (-1), or
-  // undecided (0), by the 1-Lipschitz distances to the owned and the other slots.
+  // undecided (0), by the 1-Lipschitz distances to the owned and the other slots. The
+  // compiler inlines Distance into it: that copy's bits must stay Distance's (the unit case
+  // "CutCellRule Classify equals Decide over Distance out of line at the boundary r").
   int Classify(const double *c, double r) const;
 
   // Classify's decision from the minimum distance at the ball's centre to the owned slot's
