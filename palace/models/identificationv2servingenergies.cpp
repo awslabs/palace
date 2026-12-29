@@ -126,20 +126,20 @@ NodeHeadroom NodeHeadroomOf(std::span<const NodeMemory> nodes)
   {
     return {};
   }
-  constexpr double inf = std::numeric_limits<double>::infinity();
-  double least[4] = {inf, inf, inf, inf}, most[2] = {-inf, -inf};
-  for (const NodeMemory &m : nodes)
+  double least[4] = {}, most[2] = {};  // the first node's, then the least and the most
+  for (std::size_t k = 0; k < nodes.size(); k++)
   {
+    const NodeMemory &m = nodes[k];
     const double h = HeadroomBytes(m.total, m.resident, m.available);
     const double low[4] = {h, m.total, m.available, m.resident};
     const double high[2] = {m.resident, static_cast<double>(m.ranks)};
     for (int i = 0; i < 4; i++)
     {
-      least[i] = std::min(least[i], low[i]);
+      least[i] = (k == 0) ? low[i] : std::min(least[i], low[i]);
     }
     for (int i = 0; i < 2; i++)
     {
-      most[i] = std::max(most[i], high[i]);
+      most[i] = (k == 0) ? high[i] : std::max(most[i], high[i]);
     }
   }
   return {least[0], least[1], most[0], least[3], least[2], static_cast<long>(most[1])};
