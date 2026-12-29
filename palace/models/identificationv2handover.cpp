@@ -959,6 +959,28 @@ RouteHandOver UnpackHandOverIndex(std::string_view bytes)
     throw std::runtime_error(std::string(kLookupSite) +
                              ": bytes after the hand-over's index");
   }
+  // The index's shape, read through its own accessors (so that a read of the broadcast's
+  // index that could answer wrong is a stop the broadcast tells on every rank): the owners'
+  // count + 1 non-decreasing offsets from 0 to the owner runs' count, each owner run a run.
+  const auto off = h.OwnerRunsOff();
+  const auto runs = h.OwnerRuns();
+  bool shaped = off.size() == h.OwnerCount() + 1 && off.front() == 0 &&
+                off.back() == static_cast<std::int64_t>(runs.size());
+  for (std::size_t o = 1; shaped && o < off.size(); o++)
+  {
+    shaped = off[o - 1] <= off[o];
+  }
+  for (std::size_t k = 0; shaped && k < runs.size(); k++)
+  {
+    shaped = runs[k] >= 0 && runs[k] < static_cast<std::int64_t>(h.RunCount());
+  }
+  if (!shaped)
+  {
+    throw std::runtime_error(std::string(kLookupSite) +
+                             ": the hand-over's index is not an owner-to-run index of " +
+                             std::to_string(h.OwnerCount()) + " owners and " +
+                             std::to_string(h.RunCount()) + " runs");
+  }
   return h;
 }
 

@@ -14,6 +14,7 @@
 #include <stdexcept>
 #include <string>
 #include <string_view>
+#include <vector>
 #include <mfem.hpp>
 #include <catch2/catch_test_macros.hpp>
 #include <nlohmann/json.hpp>
@@ -266,6 +267,48 @@ TEST_CASE(
   CHECK(!geometry.empty());
   CHECK_THAT(thrown, Catch::Matchers::ContainsSubstring("a planted failure"));
   CHECK(RootTextEverywhere(comm, geometry + "\n" + thrown));
+}
+
+TEST_CASE("IdentificationV2 route hand-over: an index of a wrong shape is refused where it "
+          "is read, and the broadcast tells it on every rank",
+          "[identificationv2][Serial][Parallel]")
+{
+  // Each a defect of the root's whole that its pack keeps: well framed, wrong in shape.
+  const std::vector<std::function<void(HandOver &)>> defects = {
+      [](HandOver &h) { h.owner_runs_off = {0, 1, 3}; },        // an offset short
+      [](HandOver &h) { h.owner_runs_off = {0, 1, 1, 3, 3}; },  // an offset more
+      [](HandOver &h) { h.owner_runs_off = {1, 1, 1, 3}; },     // not from 0
+      [](HandOver &h) { h.owner_runs_off = {0, 2, 1, 3}; },     // decreasing
+      [](HandOver &h) { h.owner_runs_off = {0, 1, 1, 2}; },     // short of the owner runs
+      [](HandOver &h) { h.owner_runs = {2, 0, 4}; },            // a run beyond the runs
+      [](HandOver &h) { h.owner_runs = {2, -1, 3}; }};          // a run below 0
+  MPI_Comm comm = Mpi::World();
+  using Catch::Matchers::ContainsSubstring;
+  for (std::size_t d = 0; d < defects.size(); d++)
+  {
+    CAPTURE(d);
+    HandOver bad = HandMadeHandOver();
+    defects[d](bad);
+    CHECK_THROWS_WITH(
+        UnpackHandOverIndex(PackHandOverIndex(RouteHandOver(bad))),
+        ContainsSubstring("is not an owner-to-run index of 3 owners and 4 runs"));
+    std::string text;
+    try
+    {
+      BroadcastHandOver(comm, [&bad]() { return bad; }, HandOverPolicy{});
+    }
+    catch (const std::runtime_error &e)
+    {
+      text = e.what();
+    }
+    // One process holds the whole alone: no index is read. Else every rank stops, the root
+    // naming another rank, every other rank its own index's shape.
+    CHECK(text.empty() == (Mpi::Size(comm) == 1));
+    if (!Mpi::Root(comm))
+    {
+      CHECK_THAT(text, ContainsSubstring("is not an owner-to-run index"));
+    }
+  }
 }
 
 // A read of the whole on a rank that holds the index ends the job with its line, the reader
