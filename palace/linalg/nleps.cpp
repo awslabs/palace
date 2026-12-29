@@ -604,32 +604,31 @@ int QuasiNewtonSolver::Solve()
     // Compute the left vector [w0, w2] of the eigenvalue correction and normalize it. It is
     // L⁻ᴴ [c, c2], with L the matrix of deflated_solve, for the correction to keep the
     // product of [c, c2] and the eigenvector estimate: w2 = G⁻¹ (Xᴴ c - Sᴴ c2) and
-    // w0 = T⁻ᴴ (c - X w2), with T⁻ᴴ b = conj(T⁻¹ conj(b)) for a complex-symmetric T.
-    // Otherwise, L⁻¹ [c, c2] takes its place, which is the same for a Hermitian T without
-    // deflation. This is only a projection direction, so moderate accuracy suffices.
+    // w0 = T⁻ᴴ (c - X w2). T⁻ᴴ b is conj(T⁻¹ conj(b)) for a complex-symmetric T. Otherwise,
+    // T⁻¹ b takes its place, which is the same for a Hermitian T. This is only a projection
+    // direction, so moderate accuracy suffices.
     auto compute_w0 = [&]()
     {
+      z = c;
+      if (k > 0)
+      {
+        w2 = -(eig_opInv * Eigen::MatrixXcd::Identity(k, k) - H).adjoint() * c2;
+        for (int j = 0; j < k; j++)
+        {
+          w2(j) += linalg::Dot(GetComm(), c, X[j]);
+        }
+        w2 = G_lu.solve(w2).eval();
+        linalg::AXPY(-1.0, MatVecMult(X, w2), z);
+      }
       opInv->SetRelTol(std::max(ksp_rel_tol, inexact_tol));
       if (symmetric)
       {
-        z = c;
-        if (k > 0)
-        {
-          w2 = -(eig_opInv * Eigen::MatrixXcd::Identity(k, k) - H).adjoint() * c2;
-          for (int j = 0; j < k; j++)
-          {
-            w2(j) += linalg::Dot(GetComm(), c, X[j]);
-          }
-          w2 = G_lu.solve(w2).eval();
-          linalg::AXPY(-1.0, MatVecMult(X, w2), z);
-        }
         z.Conj();
-        opInv->Mult(z, w0);
-        w0.Conj();
       }
-      else
+      opInv->Mult(z, w0);
+      if (symmetric)
       {
-        deflated_solve(c, c2, w0, w2);
+        w0.Conj();
       }
       const double norm_w0 =
           std::sqrt(std::abs(linalg::Dot(GetComm(), w0, w0)) + w2.squaredNorm());
