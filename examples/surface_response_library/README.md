@@ -64,8 +64,19 @@ configuration. This directory holds the Python package `devcut/`:
     has ONE join way, the advancing front: `build.py` clears the window and builds the model
     again, every level, retry, check level and gap check leg joined by the front from the start
     (`join_way` 'front' in each join's record; `front_decided_by`, `joined_by_front` and
-    `joined_after_signal` in build.json; P10BC-R181, R185). Two SIGSEGV of which one left no
-    mark, every other death, and any refusal after a SIGSEGV or by the front, is JOIN-FAULT;
+    `joined_after_signal` in build.json; P10BC-R181, R185). Where the front's own child dies so
+    too (SIGSEGV, the mark left), the model takes a third way, the seed way: the window is cleared
+    and the model built again with every join by the first way at Gmsh's `Mesh.RandomSeed` 2, set
+    for the cavity's generation alone (then 3, only after seed 2's build ended so; then
+    JOIN-FAULT); `join_way` 'first-seed', `join_seed` on every join, `seed_decided_by` in
+    build.json. A build is never given another seed after any check or gate of it has failed; a
+    seed re-makes only a build whose every failure was a crash of the cavity mesher: the front
+    decided by two such crashes of the first way (not by a refused cavity mesh or boundary
+    recovery) and nothing of the build failed before the front's crash (each rung of a ladder is
+    its own build; the far form's first try takes no seed). A crash that does not repeat can make
+    the way (the front or a seed) differ between two builds of one plan; each stored model is
+    valid and records its way. Two SIGSEGV of which one left no mark, every other death, and any
+    refusal after a SIGSEGV, by the front or at a seed, is JOIN-FAULT;
     before each child the record and joined mesh of an earlier child are removed. A later Gmsh
     that meshes those cavities never reaches the front.
   - `gates.py`, `conductors.py`: the gates G1-G8 (G7 at 1.12 R; the 0.5-R figure printed only;
