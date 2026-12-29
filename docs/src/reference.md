@@ -3890,6 +3890,22 @@ same owners; where the rule acts, each source books its own and its device cells
 their own rules, a stage that grows with the sources of a batch and can cost more time than
 placing fewer stored models saves; `"All"` keeps the one rule set.
 
+THE DRIVEN POINTS CORRECTED (`"CorrectedFrequencies"` in the same block: a list in GHz).
+Absent, every post-processed point of a driven run is corrected. Given, it names the sample
+frequencies that are: each must be an explicitly sampled frequency of `"Samples"`,
+matched and snapped as `"Save"`'s entries are (of an adaptive sweep, the same: the points
+it post-processes; its reduced-order model is built as before). A point not named is not
+served (no cut, no ledger, no stored model for it; the batch law and its cap count the
+corrected fields only): its rows of `surface-participation.csv` keep their raw `p` and
+`Q`, their corrected columns read the raw values, their `reason` reads `frequency not
+corrected (CorrectedFrequencies)` and their summary `DO-NOT-USE` (its resolution is not
+read); `palace.json`'s `SurfaceResponse.V2Serving` counts them (`NotCorrected`) and lists
+each in `Fields` with `Source`, `Frequency`, `Excitation`, `RawTotal` and `Corrected`
+false; the log names them once. A named point's outputs are those of a run that corrects
+every point; the run's once-counts (`Words`, `Records`, the feet) read the corrected fields.
+Refused by name on any other problem type, empty, in the electrostatic block and without
+`"IdentificationV2"`.
+
 ### Coverage of the response correction
 
 Every corrected run (both solve families) measures how much of the surface energy the

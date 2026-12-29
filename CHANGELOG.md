@@ -19,6 +19,18 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
 
 #### Interface Changes
 
+  - THE DRIVEN POINTS IDENTIFICATION v2 CORRECTS, BY NAME: the new key
+    `"CorrectedFrequencies"` of `Solver.SurfaceResponseCorrection` lists the sample
+    frequencies (GHz) of a driven sweep corrected after the solve, matched as
+    `Solver.Driven.Save` is (of an adaptive sweep, its post-processed points); absent,
+    every post-processed point is corrected, as before. A point not named is not served:
+    its rows of `surface-participation.csv` keep their raw values, with the reason
+    `frequency not corrected (CorrectedFrequencies)` and the summary `DO-NOT-USE`;
+    `palace.json`'s `V2Serving` counts them (`NotCorrected`) and lists each in `Fields`
+    with `Corrected: false`; the log names them. A named point's outputs are those of a
+    run that corrects every point. Refused by name on any other problem type, empty, in
+    the electrostatic block and without `"IdentificationV2"`. SchemaVer 9-2-0
+
   - THE STORED 3D MODELS OF IDENTIFICATION v2 PLACED BY THE SOLVED FIELD: after the solve,
     each field (each source) keeps the 3D owners holding the largest shares of its own thin
     near-edge energy until those left out hold at most 1e-4 of each type's and each box's,
