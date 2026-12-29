@@ -443,6 +443,19 @@ StreamPartitionCellEnergies(const mfem::ParFiniteElementSpace &fespace,
                             double tie_tolerance, const std::vector<int> &slots,
                             bool axisymmetric, std::array<double, 3> whole_scale);
 
+namespace internal
+{
+
+// For the unit cases only: each local element's ball (centre and radius) as the cut-cell
+// rules' build forms it (`built`: ElementBalls, where the compiler holds a copy of the
+// routine of an element's ball) and by that routine called out of line (`routine`): one a
+// local element, the two bit for bit equal.
+void ElementBallsTwoWays(const mfem::ParMesh &mesh,
+                         std::vector<std::array<double, 4>> &built,
+                         std::vector<std::array<double, 4>> &routine);
+
+}  // namespace internal
+
 }  // namespace palace::cutcell
 
 #endif  // PALACE_MODELS_CUT_CELL_RULE_HPP

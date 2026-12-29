@@ -2814,4 +2814,49 @@ TEST_CASE("CutCellRule Classify equals Decide over Distance out of line at the b
   CHECK(2 * sensitive > boundaries);
 }
 
+// The element balls of the cut-cell rules' build (ElementBalls, where the compiler holds a
+// copy of ElementMap::Ball) against that routine called out of line, bit for bit, on
+// straight and curved (orders 2 and 3, nodes moved) elements in 2D and 3D, on every
+// process.
+TEST_CASE("CutCellRule the build's element balls are the ball routine's bits",
+          "[CutCell][Serial][Parallel]")
+{
+  for (const int dim : {2, 3})
+  {
+    for (const int order : {1, 2, 3})
+    {
+      mfem::Mesh serial =
+          (dim == 2)
+              ? mfem::Mesh::MakeCartesian2D(6, 5, mfem::Element::TRIANGLE, true, 1.3, 0.7)
+              : mfem::Mesh::MakeCartesian3D(4, 3, 3, mfem::Element::TETRAHEDRON, 1.3, 0.7,
+                                            0.9);
+      if (order > 1)
+      {
+        serial.SetCurvature(order);
+        serial.Transform(
+            [](const mfem::Vector &p, mfem::Vector &q)
+            {
+              q = p;
+              q(0) += 0.05 * std::sin(4.0 * p(1));
+              q(1) += 0.03 * std::cos(3.0 * p(0));
+            });
+      }
+      mfem::ParMesh mesh(Mpi::World(), serial);
+      std::vector<std::array<double, 4>> built, routine;
+      cutcell::internal::ElementBallsTwoWays(mesh, built, routine);
+      CAPTURE(dim, order);
+      REQUIRE(built.size() == static_cast<std::size_t>(mesh.GetNE()));
+      REQUIRE(routine.size() == built.size());
+      std::size_t differ = 0;
+      for (std::size_t e = 0; e < built.size(); e++)
+      {
+        differ += (std::memcmp(built[e].data(), routine[e].data(), sizeof(built[e])) == 0)
+                      ? 0
+                      : 1;
+      }
+      CHECK(differ == 0);
+    }
+  }
+}
+
 }  // namespace palace
