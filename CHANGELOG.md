@@ -146,7 +146,7 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
   - The eigenvalue solvers store the additional unknowns of frequency-dependent
     permittivities (`Drude`, `Debye`, `Lorentz` and `PoleResidue` terms) only in the region
     of the material, instead of in vectors of the size of the problem.
-    [PR NNNN](https://github.com/awslabs/palace/pull/NNNN).
+    [PR 1413](https://github.com/awslabs/palace/pull/1413).
   - At `Problem.Verbose: 0`, mesh reports show the global element count and omit the
     detailed quality statistics. [PR 1316](https://github.com/awslabs/palace/pull/1316).
   - Added STRUMPACK patches for
@@ -190,7 +190,7 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     changing `S11` of a layer with `tan δ = 0.2` by 3.4%. With a conductivity, the boundary
     condition depends on frequency: eigenmode simulations with a first-order boundary solve
     it as a linear problem with a rational approximation of the impedance.
-    [PR NNNN](https://github.com/awslabs/palace/pull/NNNN).
+    [PR 1413](https://github.com/awslabs/palace/pull/1413).
   - Fixed the stored energies of lumped capacitors and inductors in transient simulations,
     `E_cap` and `E_ind` in `domain-E.csv`, which were always zero. The inductor energy uses
     the flux linkage of each inductive lumped port, integrated in time together with the
