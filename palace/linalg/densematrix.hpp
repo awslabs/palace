@@ -5,6 +5,9 @@
 #ifndef PALACE_LINALG_DENSE_MATRIX_HPP
 #define PALACE_LINALG_DENSE_MATRIX_HPP
 
+#include <utility>
+#include <vector>
+
 namespace mfem
 {
 
@@ -28,6 +31,12 @@ mfem::DenseTensor MatrixSqrt(const mfem::DenseTensor &T);
 mfem::DenseMatrix MatrixPow(const mfem::DenseMatrix &M, double p);
 
 mfem::DenseTensor MatrixPow(const mfem::DenseTensor &T, double p);
+
+// The distinct eigenvalues of a symmetric 2x2 or 3x3 matrix, increasing, with the
+// projectors onto their eigenspaces (exactly the identity for a multiple of the identity).
+// Eigenvalues within 1e-10 times the largest one are the same.
+std::vector<std::pair<double, mfem::DenseMatrix>>
+EigenspaceProjectors(const mfem::DenseMatrix &M);
 
 double SingularValueMax(const mfem::DenseMatrix &M);
 

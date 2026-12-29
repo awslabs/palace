@@ -50,17 +50,19 @@ enum class ProblemType : char;
 // and config::BoundaryData::GetCrossSectionEdgeAttributes for the boundary edges of 2D
 // cross-sections.
 //
-// Next to a frequency-dependent material k, an absorbing boundary depends on frequency
-// through the scale r_k(ω) of its material (FarfieldBoundaryOperator::GetDispersiveScale).
-// Its first-order term is one of the frequency-dependent boundary mass terms, and its
-// second-order terms are added with those of the other absorbing boundaries
-// (AddExtraSystemBdrCoefficients), and in a 2D mode solve are second-order absorbing
-// boundary terms of their own (the SecondOrderFarfieldTerm methods). The real and imaginary
-// parts of their scales have no sign where r_k is not real (a lossy material, or a Drude
-// medium below its plasma frequency), so the real preconditioner of the 3D solve and both
-// preconditioners of a 2D mode solve take the magnitudes of these terms, and the coarse
-// level of the complex preconditioner of the 3D solve, where a real-valued coarse solve
-// flips the sign of the second-order curl-curl term, the magnitude of that term
+// Next to a dispersive material k, with a frequency-dependent permittivity, a conductivity,
+// or a loss tangent, the terms of an absorbing boundary have the scale r_k(ω) of its
+// material (FarfieldBoundaryOperator::GetDispersiveScale). Its first-order term is one of
+// the frequency-dependent boundary mass terms, or with only a loss tangent, where r_k is
+// constant, a damping term with a complex coefficient. Its second-order terms are added
+// with those of the other absorbing boundaries (AddExtraSystemBdrCoefficients), and in a 2D
+// mode solve are second-order absorbing boundary terms of their own (the
+// SecondOrderFarfieldTerm methods). The real and imaginary parts of their scales have no
+// sign where r_k is not real (a lossy material, or a Drude medium below its plasma
+// frequency), so the real preconditioner of the 3D solve and both preconditioners of a 2D
+// mode solve take the magnitudes of these terms, and the coarse level of the complex
+// preconditioner of the 3D solve, where a real-valued coarse solve flips the sign of the
+// second-order curl-curl term, the magnitude of that term
 // (AddFlippedPreconditionerBdrCoefficients); otherwise, the complex preconditioner of the
 // 3D solve has the terms of the system.
 //
@@ -105,9 +107,17 @@ public:
 
   // Add the stiffness (inductance), damping (resistance and first-order absorbing
   // boundaries), and mass (capacitance) terms to the boundary coefficient of a vector field
-  // (the tangential trace).
+  // (the tangential trace). The damping terms are split into real and imaginary parts: that
+  // of an absorbing boundary is complex next to a material with a loss tangent. The
+  // overload with one coefficient, for a real-valued preconditioner, adds their sum.
   void AddStiffnessBdrCoefficients(double coeff, MaterialPropertyCoefficient &fb);
-  void AddDampingBdrCoefficients(double coeff, MaterialPropertyCoefficient &fb);
+  void AddDampingBdrCoefficients(std::complex<double> coeff,
+                                 MaterialPropertyCoefficient &fbr,
+                                 MaterialPropertyCoefficient &fbi);
+  void AddDampingBdrCoefficients(double coeff, MaterialPropertyCoefficient &fb)
+  {
+    AddDampingBdrCoefficients(coeff, fb, fb);
+  }
   void AddMassBdrCoefficients(double coeff, MaterialPropertyCoefficient &fb);
 
   // Add the damping terms to the boundary coefficient of a scalar field (the out-of-plane
@@ -118,17 +128,23 @@ public:
   // changes a coefficient only where MaterialPropertyCoefficient::AddMaterialProperty finds
   // a stored coefficient equal to a new one to a relative 1e-9, which then takes the new
   // value for the boundaries of both.
-  void AddScalarDampingBdrCoefficients(double coeff, MaterialPropertyCoefficient &fb);
+  void AddScalarDampingBdrCoefficients(std::complex<double> coeff,
+                                       MaterialPropertyCoefficient &fbr,
+                                       MaterialPropertyCoefficient &fbi);
+  void AddScalarDampingBdrCoefficients(double coeff, MaterialPropertyCoefficient &fb)
+  {
+    AddScalarDampingBdrCoefficients(coeff, fb, fb);
+  }
 
   // Add the frequency-dependent boundary mass terms (finite conductivity and rational
   // impedance boundaries, and the first-order term of absorbing boundaries next to a
-  // frequency-dependent material) at the frequency ω, split into real and imaginary parts,
-  // to the boundary coefficient of a vector field (the tangential trace) or of a scalar
-  // field (the out-of-plane field component of a 2D mode solve), as the damping methods.
-  // These are the frequency-dependent terms of a 2D mode solve. They are the terms of the
-  // list below, each its unit coefficient times the real part of its scale at ω in fbr,
-  // then times the imaginary part in fbi. At a real frequency, a rational impedance
-  // boundary which is not passive warns once.
+  // material with a frequency-dependent r_k) at the frequency ω, split into real and
+  // imaginary parts, to the boundary coefficient of a vector field (the tangential trace)
+  // or of a scalar field (the out-of-plane field component of a 2D mode solve), as the
+  // damping methods. These are the frequency-dependent terms of a 2D mode solve. They are
+  // the terms of the list below, each its unit coefficient times the real part of its scale
+  // at ω in fbr, then times the imaginary part in fbi. At a real frequency, a rational
+  // impedance boundary which is not passive warns once.
   void AddExtraSystemBdrMassCoefficients(double omega, MaterialPropertyCoefficient &fbr,
                                          MaterialPropertyCoefficient &fbi);
   void AddScalarExtraSystemBdrMassCoefficients(double omega,
@@ -169,7 +185,7 @@ public:
   // rational impedance boundary whose Robin coefficient has a nonzero static limit
   // contributes (SurfaceRationalImpedanceOperator::GetStaticRobinCoefficient, for example
   // an inductive sheet, Zs ~ s·L): the scales of finite conductivity boundaries and of the
-  // absorbing boundaries next to a frequency-dependent material vanish as ω → 0, and the
+  // absorbing boundaries next to a dispersive material vanish as ω → 0, and the
   // second-order absorbing terms, whose pole at ω = 0 has no static limit, are left out.
   // No term is evaluated at ω = 0. For the screening s² = nu2 of the anchor solves, the
   // capacitive term nu2 q₂ of the polynomial part q₀ + q₁ s + q₂ s² of the Robin
@@ -202,21 +218,21 @@ public:
   // coarse-level solver is applied to the sum of its real and imaginary parts: the
   // coefficients which, added to the boundary curl-curl coefficients of
   // AddExtraSystemBdrCoefficients after their sign is flipped there, replace the terms next
-  // to frequency-dependent materials by their magnitudes on the imaginary part
+  // to dispersive materials by their magnitudes on the imaginary part
   // (FarfieldBoundaryOperator::AddFlippedPreconditionerBdrCoefficients).
   void AddFlippedPreconditionerBdrCoefficients(std::complex<double> omega,
                                                MaterialPropertyCoefficient &dfbr,
                                                MaterialPropertyCoefficient &dfbi) const;
 
-  // The frequency-dependent boundary mass terms one at a time, for the index
-  // 0 <= i < GetNumExtraSystemBdrMassTerms(): each a boundary mass with a unit coefficient
-  // which is scaled by a function of the (possibly complex) frequency ω. The terms are one
-  // for each surface conductivity group with nonzero conductivity, scaled by i ω / Z(ω),
-  // then one for each rational impedance boundary, scaled by i ω / Zs(iω), then one for
-  // the absorbing boundaries next to each frequency-dependent material k, scaled by
-  // i ω r_k(ω) (FarfieldBoundaryOperator::GetDispersiveScale). A term gives the unit
-  // coefficient of a vector field (the tangential trace, as AddDampingBdrCoefficients) and
-  // that of a scalar field (the out-of-plane field component of a 2D mode solve, as
+  // The frequency-dependent boundary mass terms one at a time, for the index 0 <= i <
+  // GetNumExtraSystemBdrMassTerms(): each a boundary mass with a unit coefficient which is
+  // scaled by a function of the (possibly complex) frequency ω. The terms are one for each
+  // surface conductivity group with nonzero conductivity, scaled by i ω / Z(ω), then one
+  // for each rational impedance boundary, scaled by i ω / Zs(iω), then one for the
+  // absorbing boundaries next to each dispersive material k with a frequency-dependent r_k,
+  // scaled by i ω r_k(ω) (FarfieldBoundaryOperator::GetDispersiveScale). A term gives the
+  // unit coefficient of a vector field (the tangential trace, as AddDampingBdrCoefficients)
+  // and that of a scalar field (the out-of-plane field component of a 2D mode solve, as
   // AddScalarDampingBdrCoefficients), times coeff; for finite conductivity and rational
   // impedance boundaries the two are the same, and for an absorbing boundary they are the
   // inverse impedance of the material at ε∞, as a tensor and as a scalar.
@@ -228,18 +244,24 @@ public:
   std::complex<double> GetExtraSystemBdrMassTermScale(int i,
                                                       std::complex<double> omega) const;
 
-  // The second-order absorbing boundary terms of a 2D mode solve one at a time, for
-  // the index 0 <= i < GetNumSecondOrderFarfieldTerms() (none without second-order
-  // absorbing boundaries): one for the absorbing boundaries next to no
-  // frequency-dependent material, then one for those next to each frequency-dependent
-  // material k (in the order of FarfieldBoundaryOperator::GetDispersiveMaterial). A
-  // term is the curl-curl coefficient of the absorbing boundary condition, μ⁻¹c₀,
-  // times coeff (see the CurlCurlBdrCoefficients methods of FarfieldBoundaryOperator),
-  // scaled by β(ω) = 1/(2iω), or 1/(2iω r_k(ω)) next to material k
-  // (FarfieldBoundaryOperator::GetDispersiveScale), at the (possibly complex)
-  // frequency ω: the coefficient β μ⁻¹c₀ of the boundary curl-curl term of the 3D
-  // solve (AddExtraSystemBdrCoefficients), without Floquet terms. A term can have no
-  // boundary elements on the mesh.
+  // The rational approximation of the scale of a term over a range of |ω| with a relative
+  // error of at most tol, for an absorbing boundary next to a material with a conductivity
+  // (FarfieldBoundaryOperator::GetDispersiveDampingPoles). None for the other terms.
+  std::optional<FarfieldBoundaryOperator::DampingPoles>
+  GetExtraSystemBdrMassTermPoles(int i, double omega_min, double omega_max,
+                                 double tol) const;
+
+  // The second-order absorbing boundary terms of a 2D mode solve one at a time, for the
+  // index 0 <= i < GetNumSecondOrderFarfieldTerms() (none without second-order absorbing
+  // boundaries): one for the absorbing boundaries next to lossless constant materials, then
+  // one for those next to each dispersive material k (in the order of
+  // FarfieldBoundaryOperator::GetDispersiveMaterial). A term is the curl-curl coefficient
+  // of the absorbing boundary condition, μ⁻¹c₀, times coeff (see the
+  // CurlCurlBdrCoefficients methods of FarfieldBoundaryOperator), scaled by β(ω) = 1/(2iω),
+  // or 1/(2iω r_k(ω)) next to material k (FarfieldBoundaryOperator::GetDispersiveScale), at
+  // the (possibly complex) frequency ω: the coefficient β μ⁻¹c₀ of the boundary curl-curl
+  // term of the 3D solve (AddExtraSystemBdrCoefficients), without Floquet terms. A term can
+  // have no boundary elements on the mesh.
   int GetNumSecondOrderFarfieldTerms() const;
   void AddSecondOrderFarfieldTermCoefficients(int i, MaterialPropertyCoefficient &fb,
                                               double coeff = 1.0) const;

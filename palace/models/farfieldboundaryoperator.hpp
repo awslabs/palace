@@ -5,6 +5,7 @@
 #define PALACE_MODELS_FARFIELD_BOUNDARY_OPERATOR_HPP
 
 #include <complex>
+#include <optional>
 #include <utility>
 #include <vector>
 #include <mfem.hpp>
@@ -25,6 +26,7 @@ struct SolverData;
 
 }  // namespace config
 
+enum class MaterialProperty : char;
 enum class ProblemType : char;
 
 //
@@ -42,14 +44,23 @@ private:
   // First- or second-order absorbing boundary condition.
   int order;
 
-  // libCEED boundary attributes of the absorbing boundaries next to no frequency-dependent
-  // material, and those next to each frequency-dependent material (index and attributes).
-  // The boundary condition uses the neighboring material's permittivity, so on the latter
-  // it depends on frequency through r(ω) = √(ε_w(iω)/ε∞), with the wave permittivity
-  // ε_w = ε + σ/s of the material
-  // (MaterialOperator::EvaluateFrequencyDependentWavePermittivity).
+  // libCEED boundary attributes of the absorbing boundaries next to lossless constant
+  // materials, and those next to every other material, called dispersive here: one with a
+  // frequency-dependent permittivity, a conductivity, or a loss tangent. The boundary
+  // condition uses the wave number and admittance of the material, which are those of the
+  // lossless material with the permittivity ε∞ times the scale r(ω) of its wave
+  // permittivity (MaterialOperator::EvaluateWaveScale), for each of its wave axes
+  // (MaterialOperator::WaveAxes): one entry for a scalar material. The entries with a
+  // constant r (a loss tangent) are last, and their first-order term is a damping term,
+  // with a complex coefficient.
+  struct DispersiveAttributes
+  {
+    std::size_t material, axes;
+    mfem::Array<int> attrs;
+  };
   mfem::Array<int> ceed_attr_other;
-  std::vector<std::pair<std::size_t, mfem::Array<int>>> ceed_attr_dispersive;
+  std::vector<DispersiveAttributes> ceed_attr_dispersive;
+  std::size_t num_dispersive_damping = 0;
 
   // Coefficient μ⁻¹c₀ of the second-order absorbing BC on the farfield attributes, as a map
   // from the libCEED boundary attributes to materials and the material properties, and with
@@ -63,6 +74,12 @@ private:
                                            const mfem::ParMesh &mesh);
 
   void SetUpCurlCurlCoefficients();
+
+  // The part of the coefficients of the absorbing boundaries next to dispersive material k
+  // on its wave axes: the inverse impedance on this process, and the fraction of the
+  // second-order coefficient μ⁻¹c₀.
+  mfem::DenseMatrix GetDispersiveInvImpedance(std::size_t k) const;
+  double GetDispersiveLightSpeedWeight(std::size_t k) const;
   void AddCurlCurlBdrCoefficients(const mfem::Array<int> &attrs, std::complex<double> a,
                                   std::complex<double> wave_vector_scale,
                                   MaterialPropertyCoefficient &dfr,
@@ -93,21 +110,27 @@ public:
                              const Units &units, const mfem::ParMesh &mesh) const;
 
   // Add contributions to system matrices from first- or second-order absorbing boundary
-  // condition. The damping and curl-curl coefficients cover the boundaries next to no
-  // frequency-dependent material; the extra system coefficients include the rest.
-  void AddDampingBdrCoefficients(double coeff, MaterialPropertyCoefficient &fb);
+  // condition. The damping coefficients are the real and imaginary parts of coeff times the
+  // inverse impedance, on the boundaries where it does not depend on frequency: it is
+  // complex next to a material with a loss tangent. The extra system coefficients include
+  // the rest.
+  void AddDampingBdrCoefficients(std::complex<double> coeff,
+                                 MaterialPropertyCoefficient &fbr,
+                                 MaterialPropertyCoefficient &fbi) const;
 
-  // Add coeff times the scalar inverse impedance of the domain material adjacent to each
-  // first-order absorbing boundary element next to no frequency-dependent material to fb,
-  // the boundary coefficient of a scalar field (the out-of-plane field component of a 2D
-  // mode solve). Assumes an isotropic material at the absorbing boundaries.
-  void AddScalarDampingBdrCoefficients(double coeff, MaterialPropertyCoefficient &fb) const;
+  // The damping coefficients with the scalar inverse impedance of the domain material
+  // adjacent to each absorbing boundary element, for the boundary coefficient of a scalar
+  // field (the out-of-plane field component of a 2D mode solve). Assumes an isotropic
+  // material at the absorbing boundaries.
+  void AddScalarDampingBdrCoefficients(std::complex<double> coeff,
+                                       MaterialPropertyCoefficient &fbr,
+                                       MaterialPropertyCoefficient &fbi) const;
 
   // Add the second-order absorbing BC term at the frequency ω (see
   // AddCurlCurlBdrCoefficients with a = β = 1/(2iω)) to the real and imaginary parts of the
-  // system matrix, also next to frequency-dependent materials. Without a Floquet wave
-  // vector, frbr, frbi, fpbr, fpbi are unchanged. The first-order term next to a
-  // frequency-dependent material is a frequency-dependent boundary mass term of
+  // system matrix, also next to dispersive materials. Without a Floquet wave vector, frbr,
+  // frbi, fpbr, fpbi are unchanged. The first-order term next to a dispersive material
+  // with a frequency-dependent scale is a frequency-dependent boundary mass term of
   // SurfaceTerms (from AddDispersiveDampingBdrCoefficients and GetDispersiveScale).
   void AddExtraSystemBdrCoefficients(double omega, MaterialPropertyCoefficient &dfbr,
                                      MaterialPropertyCoefficient &dfbi,
@@ -127,25 +150,28 @@ public:
                                      MaterialPropertyCoefficient *fpbr,
                                      MaterialPropertyCoefficient *fpbi);
 
-  // Absorbing boundaries next to frequency-dependent material k (of
-  // NumDispersiveMaterials, the material of index GetDispersiveMaterial(k) of the material
-  // operator): the first-order term is iω·r_k(ω) times the damping coefficient, and the
-  // second-order term i·(0.5/ω)/r_k(ω) times the curl-curl coefficient, both with the
-  // high-frequency permittivity.
+  // Absorbing boundaries next to dispersive material k (of NumDispersiveMaterials, the
+  // material of index GetDispersiveMaterial(k) of the material operator, which has one k
+  // for each of its wave axes): the first-order term is iω·r_k(ω) times the damping
+  // coefficient, and the second-order term i·(0.5/ω)/r_k(ω) times the curl-curl
+  // coefficient, both with the high-frequency permittivity. The first-order term is a term
+  // of the extra system matrix for the first NumDispersiveDampingTerms() of them, whose r_k
+  // depends on frequency, and of the damping matrix for the others.
   std::size_t NumDispersiveMaterials() const { return ceed_attr_dispersive.size(); }
+  std::size_t NumDispersiveDampingTerms() const { return num_dispersive_damping; }
   std::size_t GetDispersiveMaterial(std::size_t k) const
   {
-    return ceed_attr_dispersive.at(k).first;
+    return ceed_attr_dispersive.at(k).material;
   }
 
   // The second-order extra system terms for a real-valued preconditioner, in one
-  // coefficient each: the boundary curl-curl term next to constant materials as the
-  // negative sum of its real and imaginary parts, and the terms next to
-  // frequency-dependent materials by their magnitudes |0.5/(ω r_k(ω))|, which stay
-  // positive also where r_k is not real (lossy, or a Drude medium below its plasma
-  // frequency). The first-order terms next to frequency-dependent materials are added by
-  // SurfaceTerms (SurfaceTerms::AddRealPreconditionerExtraSystemBdrCoefficients). The
-  // system operator is unchanged.
+  // coefficient each: the boundary curl-curl term next to lossless constant materials as
+  // the negative sum of its real and imaginary parts, and the terms next to dispersive
+  // materials by their magnitudes |0.5/(ω r_k(ω))|, which stay positive also where r_k is
+  // not real (lossy, or a Drude medium below its plasma frequency). The first-order terms
+  // with a frequency-dependent r_k are added by SurfaceTerms
+  // (SurfaceTerms::AddRealPreconditionerExtraSystemBdrCoefficients). The system operator is
+  // unchanged.
   void AddPreconditionerBdrCoefficients(std::complex<double> omega,
                                         MaterialPropertyCoefficient &df,
                                         MaterialPropertyCoefficient &fr) const;
@@ -153,20 +179,41 @@ public:
   // applied to the sum of its real and imaginary parts (UseRealCoarseApproximation): added
   // to the curl-curl coefficients of AddExtraSystemBdrCoefficients after their sign is
   // flipped there (SpaceOperator::AssemblePreconditioner), these replace the terms next to
-  // frequency-dependent materials, 0.5/(iω r_k(ω)), by their magnitudes |0.5/(ω r_k(ω))|
-  // on the imaginary part, as in AddPreconditionerBdrCoefficients: flipped, they are
-  // negative where Re ε < 0 (a Drude medium below its plasma frequency, or a reststrahlen
-  // band). The other levels keep the terms of the system.
+  // dispersive materials, 0.5/(iω r_k(ω)), by their magnitudes |0.5/(ω r_k(ω))| on the
+  // imaginary part, as in AddPreconditionerBdrCoefficients: flipped, they are negative
+  // where Re ε < 0 (a Drude medium below its plasma frequency, or a reststrahlen band). The
+  // other levels keep the terms of the system.
   void AddFlippedPreconditionerBdrCoefficients(std::complex<double> omega,
                                                MaterialPropertyCoefficient &dfr,
                                                MaterialPropertyCoefficient &dfi) const;
   std::complex<double> GetDispersiveScale(std::size_t k, std::complex<double> omega) const;
+  // The relative derivative d ln r_k / d ln p of the scale with respect to a property p of
+  // a constant material.
+  std::complex<double> GetDispersiveScaleDerivative(std::size_t k,
+                                                    MaterialProperty property,
+                                                    std::complex<double> omega) const;
+  // A rational approximation of the scale s r_k of a first-order term next to a material
+  // with a conductivity, d s + Σⱼ cⱼ s/(s - pⱼ), for the eigensolvers which linearize it
+  // (EigenvalueSolver::AddPoleTerms). It is passive, with d, cⱼ > 0 and pⱼ < 0.
+  struct DampingPoles
+  {
+    double damping;
+    std::vector<std::complex<double>> poles, coeffs;
+
+    std::complex<double> Evaluate(std::complex<double> s) const;
+  };
+  // The approximation with a relative error of at most tol at s = iω, for a complex ω with
+  // a magnitude in the given range and a quality factor of at least 1. None if this takes
+  // too many poles, or if the frequency dependence of the material is not that of a
+  // conductivity only.
+  std::optional<DampingPoles> GetDispersiveDampingPoles(std::size_t k, double omega_min,
+                                                        double omega_max, double tol) const;
   void AddDispersiveDampingBdrCoefficients(std::size_t k, double coeff,
                                            MaterialPropertyCoefficient &fb) const;
   // Add coeff times the curl-curl coefficient μ⁻¹c₀ of the second-order absorbing BC, with
   // neither the scale a of the complex overloads nor the Floquet terms, on the absorbing
-  // boundaries next to no frequency-dependent material, or next to frequency-dependent
-  // material k, to df. No-op when order < 2.
+  // boundaries next to lossless constant materials, or next to dispersive material k, to
+  // df. No-op when order < 2.
   void AddCurlCurlBdrCoefficients(double coeff, MaterialPropertyCoefficient &df) const;
   void AddDispersiveCurlCurlBdrCoefficients(std::size_t k, double coeff,
                                             MaterialPropertyCoefficient &df) const;

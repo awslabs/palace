@@ -286,7 +286,7 @@ private:
   // The seed pencil in monomial form: the order-th coefficient operator is
   // Σₜ pencil_coeffs[order][t]·pencil_ops[order][t]. Terms 0..num_points-1 are the
   // Newton→monomial combination of the leading divided-difference operators, rebuilt by
-  // Interpolate(); AddFrozenPole appends one correction term per frozen pole.
+  // Interpolate(); RemoveTerm and AddFrozenPole append one correction term per call.
   // GetInterpolationOperator, Mult, and AddMult all read this single representation, so
   // they cannot disagree on the frozen corrections.
   std::vector<std::vector<std::complex<double>>> pencil_coeffs;
@@ -312,13 +312,18 @@ public:
   // Get the interpolation operator of specified order.
   std::unique_ptr<ComplexOperator> GetInterpolationOperator(int order) const override;
 
-  // Fold a frozen pole f(λ)·M into the interpolation: by linearity, remove its
-  // interpolated contribution (the scalar interpolant of f at the nodes, times the constant
-  // M) from every order, and re-add the pole frozen at lambda_target into the order-0
-  // coefficient. Takes ownership of M; a null M is a no-op. Must be called after
-  // Interpolate(); may be called multiple times to freeze independent terms. The
-  // corrections are folded into the shared pencil representation, so subsequent
-  // GetInterpolationOperator, Mult, and AddMult calls all include them.
+  // Remove the contribution of a term f(λ)·M of A2 from the interpolation, by linearity:
+  // the scalar interpolant of f at the nodes, times the constant M (not owned), at every
+  // order. Must be called after Interpolate(). The corrections are folded into the shared
+  // pencil representation, so subsequent GetInterpolationOperator, Mult, and AddMult calls
+  // all include them.
+  void RemoveTerm(const ComplexOperator &M,
+                  const std::function<std::complex<double>(std::complex<double>)> &f);
+
+  // Fold a frozen pole f(λ)·M into the interpolation: remove its interpolated contribution
+  // (RemoveTerm), and re-add the pole frozen at lambda_target into the order-0 coefficient.
+  // Takes ownership of M; a null M is a no-op. May be called multiple times to freeze
+  // independent terms.
   void AddFrozenPole(std::unique_ptr<ComplexOperator> M,
                      const std::function<std::complex<double>(std::complex<double>)> &f,
                      std::complex<double> lambda_target);

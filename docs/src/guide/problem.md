@@ -82,12 +82,19 @@ reduce [`config["Solver"]["Linear"]["Tol"]`](../config/reference.md#config-solve
 too. With `"NonlinearType": "SLP"`, or with SLEPc and `"PEPLinear": false`, the nonlinear
 eigensolver described next is used instead.
 
+A first-order absorbing boundary next to a material with a `Conductivity` is solved in the
+same way, with a rational approximation of its impedance. For modes from `Target` to
+`TargetUpper` with a quality factor of at least 1, the relative error of the impedance is at
+most `Tol`. It increases slowly outside this range, and *Palace* warns when it changes the
+frequency of a mode by more than 10 times `Tol`.
+
 Other frequency-dependent terms are not solved in this way: wave ports, second-order
 absorbing boundaries, finite conductivity and rational impedance boundaries, absorbing
 boundaries next to a frequency-dependent material, and `DjordjevicSarkar` terms.
 With any of them, for constant and frequency-dependent materials alike, the nonlinear
 eigensolver of `"NonlinearType"` is used. With `"Hybrid"`, its starting values come from the
-same linearization of the pole terms of the materials, with only the other
+same linearization of the pole terms of the materials and of the absorbing boundaries next
+to a `Conductivity`, with only the other
 frequency-dependent terms interpolated between `Target` and `TargetUpper`. The iteration
 from a starting value converges to a mode which need not be the one the starting value
 approximates. The starting values are refined in turn until the requested number of modes is

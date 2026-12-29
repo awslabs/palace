@@ -205,7 +205,7 @@ protected:
   //     SpaceOperator::GetFarfieldBoundaryCurlCurlMatrix).
   //   - The frequency-dependent boundary mass terms of SurfaceTerms, per term i (one per
   //     finite conductivity group, then one per rational impedance boundary, then one for
-  //     the absorbing boundaries next to each frequency-dependent material, with
+  //     the absorbing boundaries next to each dispersive material, with
   //     f = ω r_k(ω)): f = scale_i(ω)/i (SurfaceTerms::GetExtraSystemBdrMassTermScale).
   //   - Floquet port Robin BC, per port: f = γ₀,ₚ(ω), the specular (0,0) propagation
   //     constant, complex in a lossy frequency-dependent port medium.
@@ -213,7 +213,7 @@ protected:
   //     g_m(s) = s²χ_m(s) for the nonlinear part of its susceptibility, and the unit
   //     volume mass B_m of the material (SpaceOperator::
   //     GetFrequencyDependentPermittivityMassMatrix).
-  //   - The second-order terms of the absorbing boundaries next to frequency-dependent
+  //   - The second-order terms of the absorbing boundaries next to dispersive
   //     material k of the farfield operator, with r_k(ω) its wave permittivity scale
   //     (FarfieldBoundaryOperator::GetDispersiveScale): the curl-curl form with
   //     f = 0.5/(ω r_k), and with a frequency-scaled Floquet wave vector the rotated trace

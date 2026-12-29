@@ -1338,11 +1338,11 @@ SpaceOperator::GetDampingMatrix(Operator::DiagonalPolicy diag_policy)
   PrintHeader(GetH1Space(), GetNDSpace(), GetRTSpace(), print_hdr);
   CheckPMLOperatorType<OperType>(mat_op);
   MaterialPropertyCoefficient f(mat_op.MaxCeedAttribute()),
-      fb(mat_op.MaxCeedBdrAttribute());
+      fbr(mat_op.MaxCeedBdrAttribute()), fbi(mat_op.MaxCeedBdrAttribute());
   MaterialPropertyCoefficient fp(mat_op.MaxCeedAttribute()),
       frb(mat_op.MaxCeedBdrAttribute());
   AddDampingCoefficients(1.0, f);
-  AddDampingBdrCoefficients(1.0, fb);
+  AddDampingBdrCoefficients(1.0, fbr, fbi);
   if (mat_op.HasFloquetFrequencyScaling())
   {
     AddImagPeriodicCoefficients(1.0, fp);
@@ -1352,7 +1352,8 @@ SpaceOperator::GetDampingMatrix(Operator::DiagonalPolicy diag_policy)
   std::vector<PMLIntegrator> pml_re, pml_im;
   AppendPMLPencil(pml_re, &pml_im, nullptr, nullptr, mat_op, PMLFilter::STATIC, 0.0,
                   {.a1 = 1.0});
-  int empty[2] = {AreExactlyZero(f, fb, fp, frb) && pml_re.empty(), pml_im.empty()};
+  int empty[2] = {AreExactlyZero(f, fbr, fp, frb) && pml_re.empty(),
+                  fbi.IsExactlyZero() && pml_im.empty()};
   Mpi::GlobalMin(2, empty, GetComm());
   if (empty[0] && empty[1])
   {
@@ -1362,13 +1363,13 @@ SpaceOperator::GetDampingMatrix(Operator::DiagonalPolicy diag_policy)
   std::unique_ptr<Operator> cr, ci;
   if (!empty[0])
   {
-    cr = AssembleOperator(GetNDSpace(), nullptr, &f, nullptr, &fb, &fp, &frb, nullptr,
+    cr = AssembleOperator(GetNDSpace(), nullptr, &f, nullptr, &fbr, &fp, &frb, nullptr,
                           skip_zeros, false, &pml_re);
   }
   if (!empty[1])
   {
-    ci = AssembleOperator(GetNDSpace(), nullptr, nullptr, nullptr, nullptr, nullptr,
-                          nullptr, nullptr, skip_zeros, false, &pml_im);
+    ci = AssembleOperator(GetNDSpace(), nullptr, nullptr, nullptr, &fbi, nullptr, nullptr,
+                          nullptr, skip_zeros, false, &pml_im);
   }
   if constexpr (std::is_same_v<OperType, ComplexOperator>)
   {
@@ -2102,8 +2103,7 @@ SpaceOperator::GetSystemShapeDerivative(std::complex<double> a0, std::complex<do
   AddStiffnessBdrCoefficients(a0.imag(), fbi);
   AddDampingCoefficients(a1.real(), fr);
   AddDampingCoefficients(a1.imag(), fi);
-  AddDampingBdrCoefficients(a1.real(), fbr);
-  AddDampingBdrCoefficients(a1.imag(), fbi);
+  AddDampingBdrCoefficients(a1, fbr, fbi);
   AddRealMassCoefficients(a2.real(), fr);
   AddRealMassCoefficients(a2.imag(), fi);
   AddRealMassBdrCoefficients(a2.real(), fbr);
@@ -2220,25 +2220,32 @@ std::unique_ptr<ComplexOperator> SpaceOperator::GetSystemMaterialDerivative(
     AddComplexCoefficient(fr, fi, Material(mat_op.GetPermittivityImag()),
                           eps_imag * 1i * a2);
   }
-  MaterialPropertyCoefficient fb1(mat_op.MaxCeedBdrAttribute()),
-      dfb2r(mat_op.MaxCeedBdrAttribute()), dfb2i(mat_op.MaxCeedBdrAttribute()),
-      frb2r(mat_op.MaxCeedBdrAttribute()), frb2i(mat_op.MaxCeedBdrAttribute());
-  auto &farfield_op = surface_terms.GetFarfieldOp();
-  farfield_op.AddDampingBdrCoefficients(1.0, fb1);
-  if (omega)
+  // Next to a lossy material, the first- and second-order farfield terms also have the
+  // factors r and 1/r, with the scale r of its wave number, which depends on ε, tan δ and
+  // σ.
+  const auto &farfield_op = surface_terms.GetFarfieldOp();
+  const auto w = omega.value_or(1.0);
+  const std::complex<double> b1 = omega ? 1i * w : 0.0, b2 = omega ? 0.5 / (1i * w) : 0.0;
+  farfield_op.AddDampingBdrCoefficients(farfield1 * a1, fbr, fbi);
+  farfield_op.AddCurlCurlBdrCoefficients((farfield2 * b2).real(), dfbr);
+  farfield_op.AddCurlCurlBdrCoefficients((farfield2 * b2).imag(), dfbi);
+  for (std::size_t k = 0; k < farfield_op.NumDispersiveMaterials(); k++)
   {
-    farfield_op.AddExtraSystemBdrCoefficients(*omega, dfb2r, dfb2i, frb2r, frb2i, nullptr,
-                                              nullptr);
+    const auto r = farfield_op.GetDispersiveScale(k, w);
+    const auto dr = farfield_op.GetDispersiveScaleDerivative(k, property, w);
+    const auto c1 = (k < farfield_op.NumDispersiveDampingTerms())
+                        ? b1 * r * (farfield1 + dr)
+                        : a1 * r * dr;
+    const auto c2 = b2 / r * (farfield2 - dr);
+    farfield_op.AddDispersiveDampingBdrCoefficients(k, c1.real(), fbr);
+    farfield_op.AddDispersiveDampingBdrCoefficients(k, c1.imag(), fbi);
+    farfield_op.AddDispersiveCurlCurlBdrCoefficients(k, c2.real(), dfbr);
+    farfield_op.AddDispersiveCurlCurlBdrCoefficients(k, c2.imag(), dfbi);
   }
-  MFEM_VERIFY(frb2r.IsExactlyZero() && frb2i.IsExactlyZero(),
-              "Material derivatives do not support Floquet absorbing boundary terms!");
-  for (auto *Q : {&fb1, &dfb2r, &dfb2i})
+  for (auto *Q : {&fbr, &fbi, &dfbr, &dfbi})
   {
     RestrictToAttributes(*Q, bdr_attr);
   }
-  AddComplexCoefficient(fbr, fbi, fb1, farfield1 * a1);
-  AddComplexCoefficient(dfbr, dfbi, dfb2r, farfield2);
-  AddComplexCoefficient(dfbr, dfbi, dfb2i, farfield2 * 1i);
 
   int empty[2] = {AreExactlyZero(dfr, fr, dfbr, fbr), AreExactlyZero(dfi, fi, dfbi, fbi)};
   Mpi::GlobalMin(2, empty, GetComm());
@@ -2456,8 +2463,7 @@ void SpaceOperator::AssemblePreconditioner(
   AddStiffnessBdrCoefficients(a0.imag(), fbi);
   AddDampingCoefficients(a1.real(), fr);
   AddDampingCoefficients(a1.imag(), fi);
-  AddDampingBdrCoefficients(a1.real(), fbr);
-  AddDampingBdrCoefficients(a1.imag(), fbi);
+  AddDampingBdrCoefficients(a1, fbr, fbi);
   AddRealMassCoefficients(pc_mat_shifted ? std::abs(a2.real()) : a2.real(), fr);
   AddRealMassCoefficients(a2.imag(), fi);
   AddRealMassBdrCoefficients(pc_mat_shifted ? std::abs(a2.real()) : a2.real(), fbr);
@@ -2622,7 +2628,7 @@ void SpaceOperator::AssemblePreconditioner(
   AddStiffnessCoefficients(a0.real(), dfr, fr);
   AddStiffnessBdrCoefficients(a0.real(), fbr);
   AddDampingCoefficients(a1.imag(), fr);
-  AddDampingBdrCoefficients(a1.imag(), fbr);
+  AddDampingBdrCoefficients(a1.imag(), fbr, fbr);
   const double a2_pc = pc_mat_shifted ? std::abs(a2.real()) : a2.real();
   AddAbsMassCoefficients(a2_pc, fr);
   AddRealMassBdrCoefficients(a2_pc, fbr);
@@ -2680,7 +2686,7 @@ void SpaceOperator::AssemblePreconditioner(
   AddStiffnessCoefficients(a0, dfr, fr);
   AddStiffnessBdrCoefficients(a0, fbr);
   AddDampingCoefficients(a1, fr);
-  AddDampingBdrCoefficients(a1, fbr);
+  AddDampingBdrCoefficients(a1, fbr, fbr);
   const double a2_pc = pc_mat_shifted ? std::abs(a2) : a2;
   AddAbsMassCoefficients(a2_pc, fr);
   AddRealMassBdrCoefficients(a2_pc, fbr);
@@ -3036,12 +3042,15 @@ void SpaceOperator::AddDampingCoefficients(double coeff, MaterialPropertyCoeffic
   }
 }
 
-void SpaceOperator::AddDampingBdrCoefficients(double coeff, MaterialPropertyCoefficient &fb)
+void SpaceOperator::AddDampingBdrCoefficients(std::complex<double> coeff,
+                                              MaterialPropertyCoefficient &fbr,
+                                              MaterialPropertyCoefficient &fbi)
 {
   // Robin BC contributions due to surface impedance, lumped ports, and absorbing
   // boundaries (resistance).
-  surface_terms.AddDampingBdrCoefficients(coeff, fb);
-  lumped_port_op.AddDampingBdrCoefficients(coeff, fb);
+  surface_terms.AddDampingBdrCoefficients(coeff, fbr, fbi);
+  lumped_port_op.AddDampingBdrCoefficients(coeff.real(), fbr);
+  lumped_port_op.AddDampingBdrCoefficients(coeff.imag(), fbi);
 }
 
 void SpaceOperator::AddRealMassCoefficients(double coeff, MaterialPropertyCoefficient &f)

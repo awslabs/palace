@@ -66,7 +66,8 @@ of the driven solver as well as the following additional files:
     ``\mathrm{Im}~\widehat{\bm{C}}``. Each matrix is only printed when the *Palace* simulation contains a
     non-zero contribution to that matrix. A [material loss
     tangent](../config/reference.md#config-domains-materials) contributes to
-    ``\mathrm{Im}~\widehat{\bm{C}}``, but these imaginary parts can also arise from the dispersion fit of
+    ``\mathrm{Im}~\widehat{\bm{C}}``, and next to an `Absorbing` boundary to
+    ``\mathrm{Im}~\widehat{\bm{R}}^{-1}``, but these imaginary parts can also arise from the dispersion fit of
     a frequency-dependent boundary condition: as described in [Synthesizing Frequency-Dependent
     Boundary Conditions](#Synthesizing-Frequency-Dependent-Boundary-Conditions) below, the constant
     term of a real fit contributes to ``\mathrm{Im}~\widehat{\bm{L}}^{-1}`` and its quadratic term to
@@ -567,13 +568,16 @@ dispersion differs per boundary type:
     lossy dielectric, ``k_n`` is complex and its imaginary part, the attenuation of the mode, is
     fit along with its real part (unless it is below the fit tolerance), so the synthesized port
     load carries the attenuation of the port line like the driven solver.
-  - **Second-order absorbing (farfield) boundary.** For a constant adjacent material,
-    ``f(\omega) = 0.5/\omega``, which is exactly
-    a single pole at ``\omega = 0`` with residue ``0.5``. This is injected analytically — no fit is
-    needed. The projected boundary form carries the negative sign of the second-order
-    coefficient. Next to a frequency-dependent material, the first- and second-order
-    scalars ``\omega r(\omega)`` and ``0.5/(\omega r(\omega))`` are fitted instead, with
-    ``r = \sqrt{\epsilon_\mathrm{wave}/\epsilon_\infty}``; this response is generally not rational.
+  - **Absorbing (farfield) boundary.** The second-order term next to a lossless constant
+    material has ``f(\omega) = 0.5/\omega``, which is exactly a single pole at ``\omega = 0`` with
+    residue ``0.5``. This is injected analytically — no fit is needed. The projected boundary form
+    carries the negative sign of the second-order coefficient. Next to a material with a
+    `Conductivity` or a frequency-dependent permittivity, the first- and second-order scalars
+    ``\omega r(\omega)`` and ``0.5/(\omega r(\omega))`` are fitted instead, with
+    ``r = \sqrt{\epsilon_\mathrm{wave}/\epsilon_\infty}``, where ``\epsilon_\mathrm{wave}`` includes
+    ``\sigma/(i\omega\epsilon_0)``; this response is generally not rational. With a loss tangent,
+    ``r`` is a complex constant: the first-order term needs no fit, and the second-order one is a
+    single pole.
   - **Surface conductivity.** The boundary term is ``(i\omega / Z(\omega))\,\bm{M}_b`` with the
     skin-depth surface impedance ``Z(\omega)`` (and an optional finite-thickness correction). The
     leading ``i`` is carried by the (purely imaginary) projected boundary mass, so the scalar that is

@@ -77,12 +77,12 @@ public:
   // The edges of the cross-section on second-order absorbing boundaries, for each element
   // of the port submesh: its local edges there, the coefficient μ⁻¹c of the absorbing
   // boundary for the material of the element (with its high-frequency permittivity), and
-  // its frequency-dependent permittivity model, if any (see GetModeEdgeIntegrator).
+  // this material (see GetModeEdgeIntegrator).
   struct FarfieldEdges
   {
     std::vector<int> edges;
     double coeff = 0.0;
-    int material = -1;
+    std::size_t material = 0;
   };
   std::unordered_map<int, FarfieldEdges> farfield_edges;
 

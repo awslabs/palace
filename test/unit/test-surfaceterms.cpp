@@ -1,6 +1,7 @@
 // Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
 // SPDX-License-Identifier: Apache-2.0
 
+#include <array>
 #include <cmath>
 #include <complex>
 #include <memory>
@@ -459,6 +460,170 @@ TEST_CASE("SurfaceTerms absorbing boundary next to a frequency-dependent materia
          empty = Coefficient();
     terms.AddRealPreconditionerExtraSystemBdrCoefficients(omega, dfb, fb, frb);
     CheckPreconditioner(empty, fb);
+  }
+}
+
+TEST_CASE("SurfaceTerms absorbing boundary next to an anisotropic lossy material",
+          "[surfaceterms][Serial][Parallel]")
+{
+  // The absorbing boundary of a unit cube of a material with principal axes vₐ oblique to
+  // the coordinate axes, and with a loss tangent or a conductivity which differs between
+  // them. Its first-order term is iω Σₐ √(ε_w,ₐ/μₐ) vₐvₐᵀ, with the wave permittivity
+  // ε_w,ₐ = εₐ (1 - i tan δₐ) + σₐ/(iω): with a loss tangent, a damping term, and with a
+  // conductivity, one frequency-dependent term for each value of σₐ/εₐ. The coefficient of
+  // the second-order term is β times the xx component of Σₐ μₐ⁻¹ (μₐ ε_w,ₐ)^(-1/2) vₐvₐᵀ.
+  auto serial_mesh = std::make_unique<mfem::Mesh>(
+      mfem::Mesh::MakeCartesian3D(2, 2, 2, mfem::Element::TETRAHEDRON));
+  REQUIRE(Mpi::Size(Mpi::World()) <= serial_mesh->GetNE());
+  Mesh mesh(std::make_unique<mfem::ParMesh>(Mpi::World(), *serial_mesh));
+  config::MaterialData material;
+  material.attributes = {1};
+  material.mu_r.s = {1.1, 1.1, 1.3};
+  material.epsilon_r.s = {9.0, 9.0, 11.0};
+  const bool conductive = GENERATE(false, true), distinct = GENERATE(false, true);
+  CAPTURE(conductive, distinct);
+  (conductive ? material.sigma.s : material.tandelta.s) = {0.9, distinct ? 0.4 : 0.9, 0.2};
+  const std::array<std::array<double, 3>, 3> axes = {
+      {{0.6, 0.64, 0.48}, {-0.8, 0.48, 0.36}, {0.0, -0.6, 0.8}}};
+  for (auto *data :
+       {&material.mu_r, &material.epsilon_r, &material.tandelta, &material.sigma})
+  {
+    data->v = axes;
+  }
+  config::PeriodicBoundaryData periodic;
+  MaterialOperator mat_op({material}, periodic, ProblemType::DRIVEN, mesh);
+  config::BoundaryData boundaries;
+  boundaries.farfield.attributes = {1, 2, 3, 4, 5, 6};
+  boundaries.farfield.order = 2;
+  SurfaceTerms terms(boundaries, ProblemType::DRIVEN, Units(1.0, 1.0), mat_op, mesh.Get());
+  const int num_axes = distinct ? 3 : 2;
+  CHECK(terms.GetNumExtraSystemBdrMassTerms() == (conductive ? num_axes : 0));
+  CHECK(terms.GetNumSecondOrderFarfieldTerms() == 1 + num_axes);
+
+  constexpr std::complex<double> i(0.0, 1.0);
+  const double omega = 1.7;
+  auto Coefficient = [&mat_op]()
+  { return MaterialPropertyCoefficient(mat_op.MaxCeedBdrAttribute()); };
+  auto fbr = Coefficient(), fbi = Coefficient();
+  terms.AddDampingBdrCoefficients(i * omega, fbr, fbi);
+  terms.AddExtraSystemBdrMassCoefficients(omega, fbr, fbi);
+  std::vector<MaterialPropertyCoefficient> second_order;
+  for (int k = 0; k < terms.GetNumSecondOrderFarfieldTerms(); k++)
+  {
+    terms.AddSecondOrderFarfieldTermCoefficients(k,
+                                                 second_order.emplace_back(Coefficient()));
+  }
+  auto Entry = [](const MaterialPropertyCoefficient &fb, int ceed_attr, int row, int col)
+  {
+    const int k = fb.GetAttributeToMaterial()[ceed_attr - 1];
+    return (k < 0) ? 0.0 : fb.GetMaterialProperties()(row, col, k);
+  };
+  for (auto attr : mesh.GetCeedBdrAttributes(boundaries.farfield.attributes))
+  {
+    for (int row = 0; row < 3; row++)
+    {
+      for (int col = 0; col < 3; col++)
+      {
+        std::complex<double> ref = 0.0;
+        for (int a = 0; a < 3; a++)
+        {
+          const auto eps = material.epsilon_r.s[a] * (1.0 - i * material.tandelta.s[a]) +
+                           material.sigma.s[a] / (i * omega);
+          ref +=
+              i * omega * std::sqrt(eps / material.mu_r.s[a]) * axes[a][row] * axes[a][col];
+        }
+        CAPTURE(attr, row, col, ref);
+        CHECK(std::abs(std::complex<double>(Entry(fbr, attr, row, col),
+                                            Entry(fbi, attr, row, col)) -
+                       ref) <= 1.0e-12 * omega * std::sqrt(11.0));
+      }
+    }
+    std::complex<double> ref = 0.0, value = 0.0;
+    for (int a = 0; a < 3; a++)
+    {
+      const double mu = material.mu_r.s[a];
+      const auto eps = material.epsilon_r.s[a] * (1.0 - i * material.tandelta.s[a]) +
+                       material.sigma.s[a] / (i * omega);
+      ref += axes[a][0] * axes[a][0] / (2.0 * i * omega * mu * std::sqrt(mu * eps));
+    }
+    for (int k = 0; k < terms.GetNumSecondOrderFarfieldTerms(); k++)
+    {
+      value += terms.GetSecondOrderFarfieldTermScale(k, omega) *
+               Entry(second_order[k], attr, 0, 0);
+    }
+    CAPTURE(attr, ref, value);
+    CHECK(std::abs(value - ref) <= 1.0e-12 * std::abs(ref));
+  }
+}
+
+TEST_CASE("SurfaceTerms rational approximation of absorbing boundaries",
+          "[surfaceterms][Serial]")
+{
+  // The first-order term next to a conductive material has the scale s √(1 + σ/(ε s)), with
+  // a branch cut for -σ/ε < s < 0, where the poles of its approximation are, which is
+  // passive. The error is within the tolerance for all |s| in the range and quality factors
+  // of at least 1, from a weakly conductive dielectric to a metal.
+  auto serial_mesh = mfem::Mesh::MakeCartesian3D(1, 1, 1, mfem::Element::HEXAHEDRON);
+  Mesh mesh(std::make_unique<mfem::ParMesh>(MPI_COMM_SELF, serial_mesh));
+  constexpr double eps = 4.0, omega_min = 1.5;
+  config::MaterialData material;
+  material.attributes = {1};
+  material.epsilon_r.s.fill(eps);
+  config::PeriodicBoundaryData periodic;
+  config::BoundaryData boundaries;
+  boundaries.farfield.attributes = {1};
+  boundaries.farfield.order = 1;
+  SECTION("Next to a conductive material")
+  {
+    const double sigma = GENERATE(1.0e-3, 1.0, 30.0, 1.0e9);
+    const double omega_max = GENERATE(2.0, 4.5, 60.0);
+    const double tol = GENERATE(1.0e-3, 1.0e-6, 1.0e-12);
+    CAPTURE(sigma, omega_max, tol);
+    material.sigma.s.fill(sigma);
+    MaterialOperator mat_op({material}, periodic, ProblemType::EIGENMODE, mesh);
+    SurfaceTerms terms(boundaries, ProblemType::EIGENMODE, Units(1.0, 1.0), mat_op,
+                       mesh.Get());
+    REQUIRE(terms.GetNumExtraSystemBdrMassTerms() == 1);
+    const auto approx = terms.GetExtraSystemBdrMassTermPoles(0, omega_min, omega_max, tol);
+    REQUIRE(approx);
+    CHECK(approx->damping > 0.0);
+    for (std::size_t j = 0; j < approx->poles.size(); j++)
+    {
+      const auto pole = approx->poles[j], coeff = approx->coeffs[j];
+      CHECK((pole.imag() == 0.0 && coeff.imag() == 0.0));
+      CHECK(pole.real() < 0.0);
+      CHECK(pole.real() > -sigma / eps);
+      CHECK(coeff.real() > 0.0);
+    }
+    for (double omega_abs : {omega_min, std::sqrt(omega_min * omega_max), omega_max})
+    {
+      for (double Q : {1.0, 3.0, 1.0e6})
+      {
+        const auto omega = std::polar(omega_abs, std::asin(0.5 / Q));
+        const auto scale = terms.GetExtraSystemBdrMassTermScale(0, omega);
+        CAPTURE(omega, scale);
+        CHECK(std::abs(approx->Evaluate(std::complex<double>(0.0, 1.0) * omega) - scale) <=
+              (tol + 1.0e-13) * std::abs(scale));
+      }
+    }
+  }
+  SECTION("Over a range which takes too many poles")
+  {
+    material.sigma.s.fill(1.0e9);
+    MaterialOperator mat_op({material}, periodic, ProblemType::EIGENMODE, mesh);
+    SurfaceTerms terms(boundaries, ProblemType::EIGENMODE, Units(1.0, 1.0), mat_op,
+                       mesh.Get());
+    CHECK(!terms.GetExtraSystemBdrMassTermPoles(0, omega_min, 1.0e6 * omega_min, 1.0e-12));
+  }
+  SECTION("Next to a frequency-dependent permittivity")
+  {
+    material.sigma.s.fill(1.0);
+    material.permittivity_terms.push_back(config::LorentzData{0.7, 3.0, 0.1});
+    MaterialOperator mat_op({material}, periodic, ProblemType::EIGENMODE, mesh);
+    SurfaceTerms terms(boundaries, ProblemType::EIGENMODE, Units(1.0, 1.0), mat_op,
+                       mesh.Get());
+    REQUIRE(terms.GetNumExtraSystemBdrMassTerms() == 1);
+    CHECK(!terms.GetExtraSystemBdrMassTermPoles(0, omega_min, 2.0 * omega_min, 1.0e-3));
   }
 }
 

@@ -189,7 +189,7 @@ struct EigenProblem
     element.direction = {0.0, 1.0, 0.0};
     element.attributes = {3};
     iodata.boundaries.farfield.order = 2;
-    iodata.boundaries.farfield.attributes = {6};
+    iodata.boundaries.farfield.attributes = {1, 6};
     auto &conductivity = iodata.boundaries.conductivity.emplace_back();
     conductivity.attributes = {5};
     conductivity.sigma = 1.0e3;

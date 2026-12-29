@@ -182,6 +182,15 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
 
 #### Bug Fixes
 
+  - Fixed the absorbing boundary condition next to a material with a loss tangent or a
+    conductivity in driven, eigenmode and boundary mode simulations, which ignored these
+    losses: its impedance and wavenumber now use the complex permittivity
+    `ε (1 - i tan δ) + σ/(iω)`, along each principal axis of the material. The boundary
+    reflected about `tan δ / 4` of the amplitude of a wave at normal incidence, for example
+    changing `S11` of a layer with `tan δ = 0.2` by 3.4%. With a conductivity, the boundary
+    condition depends on frequency: eigenmode simulations with a first-order boundary solve
+    it as a linear problem with a rational approximation of the impedance.
+    [PR NNNN](https://github.com/awslabs/palace/pull/NNNN).
   - Fixed the stored energies of lumped capacitors and inductors in transient simulations,
     `E_cap` and `E_ind` in `domain-E.csv`, which were always zero. The inductor energy uses
     the flux linkage of each inductive lumped port, integrated in time together with the
