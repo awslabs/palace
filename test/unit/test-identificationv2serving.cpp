@@ -165,6 +165,7 @@ Planted PlantedRoute()
   w.handed.not_handed[static_cast<std::size_t>(NotHanded::kDomain)] = 1;
   w.handed.not_handed[static_cast<std::size_t>(NotHanded::kMetalSideUndecided)] = 1;
   w.handed.not_handed[static_cast<std::size_t>(NotHanded::kContent)] = 1;
+  r.handover = RouteHandOver(HandOver());  // an empty hand-over, written explicitly
   HandOver &h = r.handover.Whole();
   LookupAnswer served = Answer(LookupReason::kServed, {0, 1});
   served.candidates[0].reading = {1, 0}, served.candidates[1].reading = {0, 1};
@@ -503,6 +504,7 @@ TEST_CASE("IdentificationV2 serving THE PLAN'S LEDGERS refuse what does not clos
   // THE FIRST RUN (an empty index: nothing handed, nothing served): every count 0.
   ServingRoute empty;
   empty.root = std::make_unique<WiringRoot>();
+  empty.handover = RouteHandOver(HandOver());  // an empty hand-over, written explicitly
   empty.handover.Whole().owner_runs_off = {0};
   const auto plan = PlanServing(empty);
   CHECK((plan.placements.empty() && plan.stretches.empty() && plan.owner_by.empty()));
