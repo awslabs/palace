@@ -126,12 +126,14 @@ def run_step(a, state):
     if os.path.exists(a.out):
         print("PLANFILE REFUSED-INPUT (OUT: %s exists: a plan file is written once)" % a.out)
         return 2
-    t0 = time.time()
+    t0, progress = time.time(), PL.Progress()
     try:
-        doc, run = plan_sets(sets, a.nproc, a.out + RESUME_SUFFIX, PL.Progress())
+        doc, run = plan_sets(sets, a.nproc, a.out + RESUME_SUFFIX, progress)
     except (OSError, ValueError, STN.StationRefused) as err:
         print("PLANFILE REFUSED-INPUT (%s: %s)" % (type(err).__name__, err))
         return 2
+    finally:
+        progress.stop is None or progress.stop.set()   # the progress line's thread ends with the plan
     sha = write(a.out, doc)
     shutil.rmtree(a.out + RESUME_SUFFIX, ignore_errors=True)  # the file is whole: the plan's resume record has served
     state.update(done=doc["record"]["members"] - doc["record"]["unserved"], total=doc["record"]["members"])

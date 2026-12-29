@@ -453,6 +453,7 @@ def plan(smps, shas, weight, radius_R, seeds=(), exclude=(), nproc=1, role=CR.RO
         wl, sha, lambda i: finder.ball(i, radius_R), keys, served, rep_of, candidate, resume=resume, progress=progress
     )
     reps += chosen
+    progress and progress.line()  # the greedy's last line
     T.append(time.time())
     out_rep = [None if rep_of[lm[i]] < 0 else sha[rep_of[lm[i]]] for i in range(len(smps))]
     rank = {sha[r]: n for n, r in enumerate(reps)}
