@@ -91,7 +91,20 @@ struct NodeHeadroom
          available = 0.0;
   long ranks = 1;
 };
-NodeHeadroom GetNodeHeadroom(MPI_Comm comm);
+// `own`: this rank's own reading in bytes {total, available, resident} (a test's entry
+// point; null: read here).
+NodeHeadroom GetNodeHeadroom(MPI_Comm comm, const std::array<double, 3> *own = nullptr);
+// One node's memory in bytes as GetNodeHeadroom combines it: the total and available one
+// of its ranks read (0: not read), its ranks' resident memory summed and their number.
+struct NodeMemory
+{
+  double total = 0.0, available = 0.0, resident = 0.0;
+  long ranks = 1;
+};
+// THE COMBINATION OF THE NODES' READINGS (GetNodeHeadroom's arithmetic, pure): `bytes` the
+// least HeadroomBytes(total, resident, available) over the nodes; the least total,
+// available and resident; the most resident and ranks. No node: the default (unknown).
+NodeHeadroom NodeHeadroomOf(std::span<const NodeMemory> nodes);
 // THE SHARE: what the laws count (a batch's held fields with one round of the stored
 // models; a rank's chunk) may take kHeadroomShare of the headroom. Derived from counts:
 // with one field held a batch counted 7.01 GiB a node on a chip of 3,840 ranks while the

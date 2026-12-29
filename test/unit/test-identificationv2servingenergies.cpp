@@ -1701,4 +1701,67 @@ TEST_CASE("IdentificationV2 serving THE CHUNK'S BYTE LAW: the triangle budget co
   CHECK((node.bytes < 0.0 || node.bytes <= node.total));
 }
 
+// THE NODES' READINGS COMBINED (NodeHeadroomOf, pure; GetNodeHeadroom over the ranks): a
+// headroom read wrong passes every output (the law's numbers are memory caps), so the
+// combination is held to known answers and the ranks' reduction to the hand one.
+TEST_CASE("IdentificationV2 serving THE NODES' HEADROOM: NodeHeadroomOf by known answer, "
+          "GetNodeHeadroom over the ranks equal to the hand reduction of their readings",
+          "[identificationv2][Serial][Parallel]")
+{
+  const auto same = [](const NodeHeadroom &a, const std::array<double, 6> &b)
+  {
+    return a.bytes == b[0] && a.total == b[1] && a.available == b[2] &&
+           a.resident_least == b[3] && a.resident_most == b[4] &&
+           static_cast<double>(a.ranks) == b[5];
+  };
+  const NodeMemory a = {100.0, 50.0, 30.0, 4}, b = {200.0, 120.0, 20.0, 8};
+  // One node: min(100 - 30, 50); two nodes of different readings, in either order.
+  CHECK(same(NodeHeadroomOf({&a, 1}), {50.0, 100.0, 50.0, 30.0, 30.0, 4.0}));
+  const std::vector<NodeMemory> ab = {a, b}, ba = {b, a};
+  CHECK(same(NodeHeadroomOf(ab), {50.0, 100.0, 50.0, 20.0, 30.0, 8.0}));
+  CHECK(same(NodeHeadroomOf(ba), {50.0, 100.0, 50.0, 20.0, 30.0, 8.0}));
+  // The available memory not read: the total less the resident (70 and 180: the least).
+  const std::vector<NodeMemory> no_available = {{100.0, 0.0, 30.0, 4},
+                                                {200.0, 0.0, 20.0, 8}};
+  CHECK(same(NodeHeadroomOf(no_available), {70.0, 100.0, 0.0, 20.0, 30.0, 8.0}));
+  // A total of 0 (nothing read) on one node: the refusal value -1 (unknown); no node: the
+  // default.
+  const std::vector<NodeMemory> unread = {a, {0.0, 50.0, 30.0, 2}};
+  CHECK(same(NodeHeadroomOf(unread), {-1.0, 0.0, 50.0, 30.0, 30.0, 4.0}));
+  CHECK(same(NodeHeadroomOf({}), {-1.0, 0.0, 0.0, 0.0, 0.0, 1.0}));
+  // Over the ranks: each rank's own reading (planted: they differ by rank, every other rank
+  // reads no available memory) against the hand reduction over the nodes of this run.
+  MPI_Comm comm = MPI_COMM_WORLD, node;
+  const int rank = Mpi::Rank(comm), P = Mpi::Size(comm);
+  MPI_Comm_split_type(comm, MPI_COMM_TYPE_SHARED, 0, MPI_INFO_NULL, &node);
+  int first = rank;  // a node's name: its lowest rank
+  Mpi::GlobalMin(1, &first, node);
+  MPI_Comm_free(&node);
+  const std::array<double, 3> own = {1000.0 + 10.0 * rank,
+                                     (rank % 2) ? 0.0 : 900.0 - 50.0 * rank, 5.0 + rank};
+  const std::array<double, 4> mine = {static_cast<double>(first), own[0], own[1], own[2]};
+  std::vector<double> all(4 * static_cast<std::size_t>(P));
+  MPI_Allgather(mine.data(), 4, MPI_DOUBLE, all.data(), 4, MPI_DOUBLE, comm);
+  constexpr double inf = std::numeric_limits<double>::infinity();
+  std::array<double, 6> hand = {inf, inf, inf, inf, -inf, -inf};
+  for (int i = 0; i < P; i++)
+  {
+    double resident = 0.0, ranks = 0.0;  // rank i's node: its ranks' sum and number
+    for (int j = 0; j < P; j++)
+    {
+      resident += (all[4 * j] == all[4 * i]) ? all[4 * j + 3] : 0.0;
+      ranks += (all[4 * j] == all[4 * i]) ? 1.0 : 0.0;
+    }
+    hand[0] = std::min(hand[0], HeadroomBytes(all[4 * i + 1], resident, all[4 * i + 2]));
+    hand[1] = std::min(hand[1], all[4 * i + 1]);
+    hand[2] = std::min(hand[2], all[4 * i + 2]);
+    hand[3] = std::min(hand[3], resident);
+    hand[4] = std::max(hand[4], resident);
+    hand[5] = std::max(hand[5], ranks);
+  }
+  CAPTURE(rank, P, hand[0], hand[3], hand[5]);
+  CHECK(same(GetNodeHeadroom(comm, &own), hand));
+  CHECK(static_cast<double>(GetNodeHeadroom(comm).ranks) == hand[5]);  // its own reading
+}
+
 }  // namespace palace::identv2

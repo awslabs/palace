@@ -101,18 +101,47 @@ std::array<double, 2> ReadNodeMemory()
 
 }  // namespace
 
-NodeHeadroom GetNodeHeadroom(MPI_Comm comm)
+NodeHeadroom GetNodeHeadroom(MPI_Comm comm, const std::array<double, 3> *own)
 {
-  const auto [total, available] = ReadNodeMemory();
+  const auto [total, available] =
+      own ? std::array<double, 2>{(*own)[0], (*own)[1]} : ReadNodeMemory();
   MPI_Comm node;  // a node's ranks (the processes that share its memory)
   MPI_Comm_split_type(comm, MPI_COMM_TYPE_SHARED, 0, MPI_INFO_NULL, &node);
-  double sums[2] = {static_cast<double>(memory_reporting::GetCurrentMemory()), 1.0};
+  double sums[2] = {
+      own ? (*own)[2] : static_cast<double>(memory_reporting::GetCurrentMemory()), 1.0};
   Mpi::GlobalSum(2, sums, node);
   MPI_Comm_free(&node);
-  double least[4] = {HeadroomBytes(total, sums[0], available), total, available, sums[0]};
-  double most[2] = {sums[0], sums[1]};
+  const NodeMemory reading = {total, available, sums[0], static_cast<long>(sums[1])};
+  const NodeHeadroom mine = NodeHeadroomOf({&reading, 1});
+  double least[4] = {mine.bytes, mine.total, mine.available, mine.resident_least};
+  double most[2] = {mine.resident_most, static_cast<double>(mine.ranks)};
   Mpi::GlobalMin(4, least, comm);
   Mpi::GlobalMax(2, most, comm);
+  return {least[0], least[1], most[0], least[3], least[2], static_cast<long>(most[1])};
+}
+
+NodeHeadroom NodeHeadroomOf(std::span<const NodeMemory> nodes)
+{
+  if (nodes.empty())
+  {
+    return {};
+  }
+  constexpr double inf = std::numeric_limits<double>::infinity();
+  double least[4] = {inf, inf, inf, inf}, most[2] = {-inf, -inf};
+  for (const NodeMemory &m : nodes)
+  {
+    const double h = HeadroomBytes(m.total, m.resident, m.available);
+    const double low[4] = {h, m.total, m.available, m.resident};
+    const double high[2] = {m.resident, static_cast<double>(m.ranks)};
+    for (int i = 0; i < 4; i++)
+    {
+      least[i] = std::min(least[i], low[i]);
+    }
+    for (int i = 0; i < 2; i++)
+    {
+      most[i] = std::max(most[i], high[i]);
+    }
+  }
   return {least[0], least[1], most[0], least[3], least[2], static_cast<long>(most[1])};
 }
 
