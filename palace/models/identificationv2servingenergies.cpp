@@ -158,23 +158,27 @@ double ChunkRankBytes(double headroom_bytes, double resident_bytes, long ranks)
 }
 
 // A defect raised on some ranks (an exception's text), told on every rank before the next
-// collective: every rank throws with the texts gathered on the root and sent to every rank.
+// collective: the root throws with the texts gathered on it, every other rank with the text
+// of the lowest rank that has one (sent from it): each names a cause in one text.
 void StopOnAnyRank(MPI_Comm comm, const std::string &local_error)
 {
-  bool failed = !local_error.empty();
-  Mpi::GlobalOr(1, &failed, comm);
-  if (!failed)
+  const int P = Mpi::Size(comm);
+  int first = local_error.empty() ? P : Mpi::Rank(comm);  // the lowest rank with a text
+  Mpi::GlobalMin(1, &first, comm);
+  if (first == P)
   {
     return;
   }
   const std::vector<char> mine(local_error.begin(), local_error.end());
-  auto all = Mpi::GatherLarge(mine, 0, comm);
-  auto bytes = static_cast<std::int64_t>(all.size());
-  Mpi::Broadcast(1, &bytes, 0, comm);
-  all.resize(static_cast<std::size_t>(bytes));
-  Mpi::BroadcastLarge(bytes, all.data(), 0, comm);
+  const auto all = Mpi::GatherLarge(mine, 0, comm);
+  std::string told = (Mpi::Rank(comm) == first) ? local_error : std::string();
+  auto bytes = static_cast<std::int64_t>(told.size());
+  Mpi::Broadcast(1, &bytes, first, comm);
+  told.resize(static_cast<std::size_t>(bytes));
+  Mpi::BroadcastLarge(bytes, told.data(), first, comm);
+  const std::string text = Mpi::Root(comm) ? std::string(all.begin(), all.end()) : told;
   throw std::runtime_error(std::string("IDENTIFICATION v2 STOP in ") + kEnergiesSite +
-                           ": " + std::string(all.begin(), all.end()));
+                           ": " + text);
 }
 
 double OwnedCellEnergy(const StoredCell &cell, std::span<const double> a,

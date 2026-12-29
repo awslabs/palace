@@ -14,6 +14,7 @@
 #include "fixtures.hpp"
 #include "models/identificationv2field.hpp"
 #include "models/identificationv2serving.hpp"
+#include "models/identificationv2servingenergies.hpp"
 #include "models/identificationv2servingsolve.hpp"
 #include "utils/communication.hpp"
 
@@ -210,4 +211,20 @@ TEST_CASE_METHOD(
   CHECK(stop.find("a served build's entry is refused at its second read: " + kBuilds[1]) !=
         std::string::npos);
   CHECK(stop.find(kBuilds[0]) == std::string::npos);  // the builds read are not named
+  CHECK(stop.find("second read") == stop.rfind("second read"));  // one text, every rank
+  // A defect raised on every rank: the root holds every rank's text as gathered, every
+  // other rank the lowest rank's alone (a message bounded by one text at any rank count).
+  const int rank = Mpi::Rank(MPI_COMM_WORLD), P = Mpi::Size(MPI_COMM_WORLD);
+  std::string each;
+  try
+  {
+    StopOnAnyRank(MPI_COMM_WORLD, "the defect of rank " + std::to_string(rank) + ";");
+  }
+  catch (const std::runtime_error &e)
+  {
+    each = e.what();
+  }
+  CAPTURE(rank, each);
+  CHECK(std::count(each.begin(), each.end(), ';') == (rank == 0 ? P : 1));
+  CHECK(each.find("the defect of rank 0;") != std::string::npos);
 }

@@ -324,8 +324,9 @@ std::vector<ServedRecord> GatherServedRecords(const std::vector<ServedRecord> &r
                                               MPI_Comm comm);
 
 // A defect raised on some ranks (an exception's text), told on every rank before the next
-// collective: every rank throws std::runtime_error with the texts gathered on the root
-// and sent to every rank (each rank names the cause).
+// collective: the root throws std::runtime_error with the texts gathered on it, every other
+// rank with the text of the lowest rank that has one (each rank names a cause; a message
+// other than the root's holds one text, whatever the number of ranks with a defect).
 void StopOnAnyRank(MPI_Comm comm, const std::string &local_error);
 
 // THE PLAN'S PIECES IN BYTES (the driver's blocks to the ranks, W3d): every field of each,
