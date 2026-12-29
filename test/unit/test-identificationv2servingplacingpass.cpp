@@ -12,6 +12,7 @@
 #include <catch2/catch_test_macros.hpp>
 #include <nlohmann/json.hpp>
 #include "models/identificationv2elementimage.hpp"
+#include "models/identificationv2handover.hpp"
 #include "models/identificationv2resolution.hpp"
 #include "models/identificationv2servingplacingpass.hpp"
 #include "utils/communication.hpp"
@@ -62,6 +63,7 @@ Planted ThreeOwners()
   {
     t.plan.placements.emplace_back().owner = o;
   }
+  t.route.handover = RouteHandOver(HandOver());  // an empty hand-over, written explicitly
   t.route.handover.Whole().owner_runs_off = {0, 0, 1, 1},
   t.route.handover.Whole().owner_runs = {0};
   t.table.parts = 1, t.table.owner_record = {0, 1, -1}, t.table.run_record = {2};
@@ -175,8 +177,12 @@ TEST_CASE(
                             ms = {1.0, 2.0, 3.0, 4.0, 5.0, 6.0};
   ServingRoute route;
   route.root = std::make_unique<WiringRoot>();
-  route.handover.Whole().owners.resize(n),
-      route.handover.Whole().owner_runs_off.assign(n + 1, 0);
+  HandOver planted;
+  planted.owners.resize(n), planted.owner_runs_off.assign(n + 1, 0);
+  // The route's hand-over as the broadcast leaves it: the whole on the root, its index on
+  // every other rank.
+  route.handover =
+      BroadcastHandOver(comm, [&planted]() { return planted; }, HandOverPolicy{});
   ServingPlan plan;
   plan.owner_by.assign(n, ServedBy::kStoredModel), plan.owner_word.assign(n, "");
   SurfaceCells cells;
@@ -303,6 +309,24 @@ TEST_CASE(
     CHECK(b.fields[0].state != b.fields[1].state);
   }
   CHECK(b.on == ((root ? any_not_placed : b.on)));
+  // Each field's summary on every rank: on the root, at a field that left owners out, read
+  // from the whole; on every other rank, which holds the index, none (the fields are the
+  // root's).
+  CellClassTable no_records;
+  no_records.parts = 1, no_records.owner_record.assign(n, -1);
+  std::size_t acted = 0;
+  for (std::size_t F = 0; F < 2; F++)
+  {
+    CAPTURE(F);
+    const FieldPlacingSummary summary =
+        PlacingSummaryOf(b, F, route, root ? plan : ServingPlan(), no_records, 0,
+                         owners::CellLedger(s, s), cells.entries, {}, V2Rows{});
+    CHECK(summary.acted == (root && b.fields.at(F).not_placed > 0));
+    CHECK((!summary.acted ||
+           (summary.owners == 6 && summary.not_placed == b.fields.at(F).not_placed)));
+    acted += summary.acted ? 1 : 0;
+  }
+  CHECK((root ? acted >= 1 : acted == 0));
   // "All", or fewer 3D owners than the count: no table, no decision.
   for (const PlacingSettings &whole :
        {PlacingSettings{StoredModelPlacing::kAll, {0.3, 1024, 0}},
@@ -312,11 +336,16 @@ TEST_CASE(
                                               cells, whole, 2, 2, 1.0, ledger_of);
     CHECK((!w.on && w.fields.empty() && w.booked.booked.empty() && w.owners == 6));
   }
-  // A count equal to the owners: the rule acts (the same decisions as count 0).
-  const PlacingSettings at_count = {StoredModelPlacing::kByEnergy, {0.3, 1024, 6}};
-  const BatchPlacing c = PlaceBatchByEnergy(comm, route, root ? plan : ServingPlan(), cells,
-                                            at_count, 2, 2, 1.0, ledger_of);
-  CHECK((c.on && c.booked.booked == b.booked.booked && c.fields.size() == b.fields.size()));
+  // A count below or equal to the owners: the rule acts (the same decisions as count 0).
+  for (const std::int64_t count : {5, 6})
+  {
+    CAPTURE(count);
+    const PlacingSettings at_count = {StoredModelPlacing::kByEnergy, {0.3, 1024, count}};
+    const BatchPlacing c = PlaceBatchByEnergy(comm, route, root ? plan : ServingPlan(),
+                                              cells, at_count, 2, 2, 1.0, ledger_of);
+    CHECK(
+        (c.on && c.booked.booked == b.booked.booked && c.fields.size() == b.fields.size()));
+  }
   // A placement whose OwnerList row the owner geometry does not hold: told on every rank.
   route.owner_row[2] = 999;
   CHECK_THROWS(PlaceBatchByEnergy(comm, route, root ? plan : ServingPlan(), cells, settings,
