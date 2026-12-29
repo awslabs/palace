@@ -10,6 +10,7 @@
 #include <map>
 #include <span>
 #include <string>
+#include <utility>
 #include <vector>
 #include <mpi.h>
 #include "models/identificationv2ownercellsboxes.hpp"
@@ -115,6 +116,45 @@ struct SampleKey
   bool in_cover = false, wedge = false, clipped = false;
 };
 
+// THE RUN HOLDING A FOOT, BY CELLS. The runs of ONE chain in a list, in the list's order:
+// run p spans [lo[p], hi[p]] of the chain's arclength and is closed at its end where
+// closed[p] != 0. Walk(s): the list's order, first the runs that hold s with the end open,
+// then the closed runs that hold it with the end closed (Holds: the one predicate; on a
+// closed chain the offset from lo folded into [0, length)); the position of the first, -1:
+// none. First(s) == Walk(s) for every s: each run is registered, in the list's order, in
+// every cell of the chain's arclength its span can touch (an open chain: the cell index is
+// a non-decreasing function of s and a run takes cell(lo) to cell(hi); a closed chain: the
+// arc from lo - m to hi + m, m = 1e-9 of the length, far above the fold's rounding (a few
+// ulp of eight lengths), and one more cell at each end), so every run that holds s is among
+// its cell's candidates, which are asked Holds in the same two passes. A list the cells
+// cannot place (a bound not finite or, on a closed chain, beyond four lengths; a closed
+// chain without a positive finite length; more than 32 registrations a run and 1024; more
+// than 2^24 runs) is walked, as is a foot beyond four lengths of a closed chain.
+// std::logic_error: not one span and one flag a run.
+class RunCells
+{
+public:
+  RunCells(std::vector<double> lo, std::vector<double> hi, std::vector<std::uint8_t> closed,
+           bool chain_closed, double length);
+  static bool Holds(double s, double lo, double hi, bool chain_closed, double length,
+                    bool closed_end);
+  std::int64_t Walk(double s) const;
+  std::int64_t First(double s) const;
+  bool Walked() const { return walk; }
+
+private:
+  std::size_t Cell(double x) const;  // x - start >= 0 (an open chain), x in [0, length)
+  std::vector<double> lo, hi;
+  std::vector<std::uint8_t> closed;
+  bool chain_closed = false, walk = true;
+  double length = 0.0, start = 0.0, stop = 0.0, width = 0.0;
+  std::size_t cells = 0;
+  std::vector<std::int32_t> off, at;  // a cell's candidates: positions, in the list's order
+};
+// The classifier's lists of at least this many runs answer by their cells (shorter ones are
+// walked: the same run either way; the count weighs a list's cells against its walk).
+inline constexpr std::size_t kRunCellsLeast = 48;
+
 // THE CLASSIFIER (W4b). Key(c, x): P4's label c of a sample (its owner as the cut decided
 // it, never decided again) and its physical point x (mesh units): c < 0 kept; tier 4
 // CONTENT; the foot on owner c (FootOnOwner; none: NO-FOOT); tier 1 (a section home):
@@ -130,12 +170,13 @@ struct SampleKey
 // s_hi; a raw sub-interval [d0, d1] of offsets from s_lo holds it when d0 <= d < d1, the
 // span's last closed. Unit(key, f): the unit of Class(key, f) (W4d): an IN record's
 // slot_unit, a run's record's run_unit; -1 for every other class. A run's sub-interval
-// [e_i, e_(i+1)) holds the foot's offset as a raw one does (the last closed). It keeps
-// references to its arguments. It never reads an owner's canonical key end (direction and
-// metal side) apart: that end flips with a last-bit move of p_min (MINORS 144); the case A
-// STORED MODEL'S UNITS IN A BOX flips it and reads every class and energy bit for bit.
-// `grid`: the candidate grid the feet are found on (the batch's: SurfaceCells::grid), the
-// caller's, alive as long as this.
+// [e_i, e_(i+1)) holds the foot's offset as a raw one does (the last closed). A list of
+// kRunCellsLeast runs or more finds that run by its RunCells (First: the walk's run). It
+// keeps references to its arguments. It never reads an owner's canonical key end (direction
+// and metal side) apart: that end flips with a last-bit move of p_min (MINORS 144); the
+// case A STORED MODEL'S UNITS IN A BOX flips it and reads every class and energy bit for
+// bit. `grid`: the candidate grid the feet are found on (the batch's: SurfaceCells::grid),
+// the caller's, alive as long as this.
 class CellClassifier
 {
 public:
@@ -148,8 +189,10 @@ public:
   const owners::SegmentGrid &Grid() const { return grid; }
 
 private:
-  std::int64_t RunHolding(std::span<const std::int64_t> runs,
-                          const owners::Foot &foot) const;
+  // `list` names the runs for their cells: -1 the home runs of the foot's chain, else the
+  // handed owner whose runs they are.
+  std::int64_t RunHolding(std::span<const std::int64_t> runs, const owners::Foot &foot,
+                          std::int64_t list) const;
   double RunOffset(std::int64_t r, const owners::Foot &foot) const;
   bool InRawInterval(std::int64_t r, const owners::Foot &foot) const;
   std::int64_t RunUnit(std::int64_t r, const owners::Foot &foot) const;
@@ -160,6 +203,15 @@ private:
   const owners::SegmentGrid &grid;
   std::map<std::int64_t, std::int64_t> owner_of_row;
   std::map<std::int32_t, std::vector<std::int64_t>> home_runs;  // chain -> its runs
+  // A list's runs on one chain and their cells, by (list, chain), formed at the list's
+  // first foot of that chain (Key's reader: one thread) and kept while this lives.
+  struct RunList
+  {
+    std::vector<std::int64_t> run;
+    RunCells cells;
+  };
+  mutable std::map<std::pair<std::int64_t, std::int32_t>, RunList> run_lists;
+  RunList RunListOf(std::span<const std::int64_t> runs, std::int32_t chain) const;
   double to_um;
 };
 

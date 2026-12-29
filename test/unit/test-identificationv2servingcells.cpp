@@ -2542,3 +2542,242 @@ TEST_CASE("IdentificationV2 serving THE ROOT'S CELLS DECIDE A REBUILD: two field
            bits(b.cell_device_d) == bits(a.cell_device_d)));
   }
 }
+
+TEST_CASE(
+    "IdentificationV2 serving THE RUN HOLDING A FOOT BY CELLS: a list's cells give the "
+    "walk's run for every foot",
+    "[identificationv2][Serial]")
+{
+  // 1,200 lists on open and closed chains (one or two runs; tiling runs; shuffled runs;
+  // runs of many cells; empty and reversed spans; spans across a closed chain's start; a
+  // bound not finite or beyond four lengths): First(s) == Walk(s) at random feet, at every
+  // bound and its neighbours one ulp away and one length away, and at 0, L, +-4 L, the
+  // infinities and NaN. A fixed sequence (no library generator: the same lists on every
+  // platform).
+  std::uint64_t state = 20261229;
+  const auto U = [&state]()
+  {
+    state = state * 6364136223846793005ULL + 1442695040888963407ULL;
+    return static_cast<double>(state >> 11) / 9007199254740992.0;
+  };
+  const double inf = std::numeric_limits<double>::infinity();
+  long asked = 0, differ = 0, celled = 0, held = 0;
+  for (int trial = 0; trial < 1200; trial++)
+  {
+    const bool closed_chain = (trial % 2) == 0;
+    const double L = (trial % 7 == 0) ? 1.0 : 10.0 + 1e4 * U();
+    const int kind = trial % 12;
+    const std::size_t n = (kind == 0)   ? 1
+                          : (kind == 1) ? 2
+                                        : 48 + static_cast<std::size_t>(1500 * U() * U());
+    std::vector<double> lo(n), hi(n);
+    std::vector<std::uint8_t> cl(n);
+    double at = (kind == 9) ? -0.3 * L : 0.0;
+    const double step = L / static_cast<double>(n);
+    for (std::size_t p = 0; p < n; p++)
+    {
+      if (kind == 2)
+      {
+        lo[p] = at, hi[p] = at + step, at = hi[p];
+      }
+      else if (kind == 3 || kind == 9)
+      {
+        lo[p] = at, hi[p] = at + step * (0.2 + 1.6 * U()), at = hi[p];
+      }
+      else if (kind == 4)
+      {
+        lo[p] = L * U(), hi[p] = lo[p] + 5.0 * step * U();
+      }
+      else if (kind == 5)
+      {
+        lo[p] = L * U(), hi[p] = lo[p] + ((p % 3 == 0) ? 0.0 : (p % 3 == 1) ? -step : step);
+      }
+      else if (kind == 6)
+      {
+        lo[p] = L * U();
+        hi[p] = lo[p] + ((p % 97 == 0) ? L : (p % 31 == 0) ? 0.7 * L : step);
+      }
+      else if (kind == 7)
+      {
+        lo[p] = L * (0.9 + 0.1 * U()), hi[p] = lo[p] + 0.3 * L * U();
+      }
+      else if (kind == 8)
+      {
+        lo[p] = L * U();
+        hi[p] = (p == n / 2) ? ((trial % 24 < 12) ? inf : 9.0 * L) : lo[p] + step;
+      }
+      else
+      {
+        lo[p] = at + step * U(), hi[p] = lo[p] + 0.3 * step * U(), at += step;
+      }
+      cl[p] = (U() < 0.5) ? 1 : 0;
+    }
+    if (kind == 3 || kind == 10)
+    {
+      for (std::size_t p = n; p > 1; p--)
+      {
+        const auto q = static_cast<std::size_t>(U() * static_cast<double>(p));
+        std::swap(lo[p - 1], lo[q]), std::swap(hi[p - 1], hi[q]),
+            std::swap(cl[p - 1], cl[q]);
+      }
+    }
+    const RunCells cells(lo, hi, cl, closed_chain, L);
+    celled += cells.Walked() ? 0 : 1;
+    std::vector<double> feet;
+    for (int k = 0; k < 200; k++)
+    {
+      feet.push_back(L * (-0.2 + 1.4 * U()));
+    }
+    for (std::size_t p = 0; p < n; p += std::max<std::size_t>(1, n / 30))
+    {
+      for (const double b : {lo[p], hi[p]})
+      {
+        for (const double x :
+             {b, std::nextafter(b, -inf), std::nextafter(b, inf), b + L, b - L,
+              std::nextafter(b + L, inf), std::nextafter(b - L, -inf)})
+        {
+          feet.push_back(x);
+        }
+      }
+    }
+    for (const double x : {0.0, L, -L, 2 * L, 3.99 * L, 4.01 * L, -4.01 * L,
+                           std::nextafter(L, 0.0), std::nextafter(0.0, -1.0), inf, -inf,
+                           std::numeric_limits<double>::quiet_NaN(), 1e300, -1e300})
+    {
+      feet.push_back(x);
+    }
+    for (const double s : feet)
+    {
+      const auto a = cells.Walk(s), b = cells.First(s);
+      asked++, held += (a >= 0) ? 1 : 0, differ += (a != b) ? 1 : 0;
+    }
+  }
+  CAPTURE(asked, held, celled);
+  CHECK(differ == 0);
+  CHECK((asked > 500000 && held > 200000 && celled > 600));  // the cells were asked
+  CHECK_THROWS_AS(RunCells({0.0}, {1.0, 2.0}, {0}, false, 1.0), std::logic_error);
+}
+
+TEST_CASE(
+    "IdentificationV2 serving THE RUN HOLDING A FOOT BY CELLS: a classifier's long lists "
+    "key the walk's run",
+    "[identificationv2][Serial]")
+{
+  // The hand route's chain (straight along x: a foot's s is its x) with the home's [0, 2]
+  // cut into 70 tiles with gaps and 12 extra runs of their own stretches mixed in by run
+  // number; h 0's [2, 4] cut into 64 tiles listed shuffled with 12 extra runs among them,
+  // and its list led by 6 runs of another chain over the whole [2, 4]; h 1 keeps 3 runs (a
+  // walked list). At every midpoint between two bounds the key's run is the first of the
+  // list, in its order, on the foot's chain holding the foot: the oracle reads the
+  // hand-over.
+  const auto in = CellsRoot();
+  const auto geometry = BroadcastOwnerGeometry(MPI_COMM_SELF, &in, 1.0);
+  const SegmentGrid grid(geometry.g.segments, geometry.g.R);
+  std::uint64_t state = 20261230;
+  const auto U = [&state]()
+  {
+    state = state * 6364136223846793005ULL + 1442695040888963407ULL;
+    return static_cast<double>(state >> 11) / 9007199254740992.0;
+  };
+  HandOver h;
+  h.owners.resize(3);
+  HandedStations hs;
+  const auto add =
+      [&](std::uint8_t kind, std::int32_t stretch, double a, double b, int chain)
+  {
+    StationRun &run = h.runs.emplace_back();
+    run.claim_kind = kind, run.stretch = stretch, run.s_lo = a, run.s_hi = b;
+    run.answer.reason = LookupReason::kServed;
+    hs.stations.claim_kind.push_back(kind), hs.stations.stretch.push_back(stretch);
+    hs.stations.s_lo.push_back(a), hs.stations.s_hi.push_back(b), hs.chain.push_back(chain);
+    return static_cast<std::int64_t>(h.runs.size() - 1);
+  };
+  std::vector<double> bounds;
+  std::vector<std::int64_t> h0;
+  for (int p = 0, extra = 0; p < 70; p++)  // the home: tiles of stretches of ten, gaps
+  {
+    const double a = 2.0 * p / 70.0, b = a + (2.0 / 70.0) * (0.6 + 0.4 * U());
+    add(0, 100 + p / 10, a, b, 0), bounds.push_back(a), bounds.push_back(b);
+    if (p % 6 == 3 && extra++ < 12)
+    {
+      const double c = 2.0 * U(), d = c + 0.1 * U();
+      add(0, 200 + p, c, d, 0), bounds.push_back(c), bounds.push_back(d);
+    }
+  }
+  for (int i = 0; i < 6; i++)
+  {
+    h0.push_back(add(1, 400 + i, 2.0, 4.0, 1));  // another chain: never this foot's run
+  }
+  std::vector<std::int64_t> tiles;
+  for (int p = 0; p < 64; p++)
+  {
+    const double a = 2.0 + 2.0 * p / 64.0, b = a + (2.0 / 64.0) * (0.6 + 0.4 * U());
+    tiles.push_back(add(1, 300 + p / 8, a, b, 0)), bounds.push_back(a), bounds.push_back(b);
+  }
+  for (int i = 0; i < 12; i++)
+  {
+    const double c = 2.0 + 2.0 * U(), d = c + 0.1 * U();
+    tiles.push_back(add(1, 500 + i, c, d, 0)), bounds.push_back(c), bounds.push_back(d);
+  }
+  for (std::size_t p = tiles.size(); p > 1; p--)
+  {
+    std::swap(tiles[p - 1], tiles[static_cast<std::size_t>(U() * static_cast<double>(p))]);
+  }
+  h0.insert(h0.end(), tiles.begin(), tiles.end());
+  std::vector<std::int64_t> h1;
+  for (int p = 0; p < 3; p++)
+  {
+    const double a = 4.0 + 0.6 * p, b = a + 0.5;
+    h1.push_back(add(1, 600, a, b, 0)), bounds.push_back(a), bounds.push_back(b);
+  }
+  h.owner_runs = h0;
+  h.owner_runs.insert(h.owner_runs.end(), h1.begin(), h1.end());
+  h.owner_runs_off = {0, static_cast<std::int64_t>(h0.size()),
+                      static_cast<std::int64_t>(h0.size() + h1.size()),
+                      static_cast<std::int64_t>(h0.size() + h1.size())};
+  ServingPlan plan;
+  plan.owner_by.assign(3, ServedBy::kSectionNotBuilt), plan.owner_word.assign(3, "");
+  const CellClassTable t = CellClassTableOf(h, hs, plan, ServedEnergies{}, 1);
+  const std::vector<std::int64_t> owner_row = {1, 2, 3};
+  const CellClassifier classify(geometry, grid, t, h, owner_row, 1.0);
+  const auto oracle = [&](std::span<const std::int64_t> list, double s)
+  {
+    for (const std::int64_t r : list)
+    {
+      const StationRun &run = h.runs[static_cast<std::size_t>(r)];
+      if (t.run_chain[static_cast<std::size_t>(r)] == 0 && run.s_lo <= s && s < run.s_hi)
+      {
+        return r;
+      }
+    }
+    return std::int64_t{-1};
+  };
+  std::vector<std::int64_t> home;
+  for (std::size_t r = 0; r < h.runs.size(); r++)
+  {
+    (h.runs[r].claim_kind == 0) ? home.push_back(static_cast<std::int64_t>(r)) : void();
+  }
+  std::sort(bounds.begin(), bounds.end());
+  long checked = 0, wrong = 0, held = 0;
+  for (std::size_t i = 0; i + 1 < bounds.size(); i++)
+  {
+    const double x = 0.5 * (bounds[i] + bounds[i + 1]);
+    if (!(bounds[i + 1] - bounds[i] > 1e-6) || x < 0.01 || x > 5.99 ||
+        std::abs(x - 2.0) < 1e-3 || std::abs(x - 4.0) < 1e-3)
+    {
+      continue;
+    }
+    const Point3 p = {x, 0.1, 0.0};
+    const PointOwner po = OwnerOfPoint(geometry.g, grid, p);
+    const SampleKey key = classify.Key(SampleLabelOf(geometry, po.owner), p);
+    const std::int64_t want = oracle((x < 2.0)   ? std::span<const std::int64_t>(home)
+                                     : (x < 4.0) ? std::span<const std::int64_t>(h0)
+                                                 : std::span<const std::int64_t>(h1),
+                                     x);
+    checked++, held += (want >= 0) ? 1 : 0, wrong += (key.run != want) ? 1 : 0;
+  }
+  CAPTURE(checked, held);
+  CHECK(wrong == 0);
+  CHECK((checked > 250 && held > 120 && home.size() >= kRunCellsLeast &&
+         h0.size() >= kRunCellsLeast && h1.size() < kRunCellsLeast));
+}

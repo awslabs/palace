@@ -438,24 +438,190 @@ CellClassifier::CellClassifier(const owners::BroadcastGeometry &geometry,
   }
 }
 
+bool RunCells::Holds(double s, double lo, double hi, bool chain_closed, double length,
+                     bool closed_end)
+{
+  if (!chain_closed)
+  {
+    return s >= lo && (s < hi || (closed_end && s == hi));
+  }
+  const double d = owners::NonNegativeRemainder(s - lo, length), w = hi - lo;
+  return d < w || (closed_end && d == w);
+}
+
+RunCells::RunCells(std::vector<double> lo_, std::vector<double> hi_,
+                   std::vector<std::uint8_t> closed_, bool chain_closed_, double length_)
+  : lo(std::move(lo_)), hi(std::move(hi_)), closed(std::move(closed_)),
+    chain_closed(chain_closed_), length(length_)
+{
+  const std::size_t n = lo.size();
+  if (hi.size() != n || closed.size() != n)
+  {
+    throw std::logic_error("IDENTIFICATION v2 the runs' cells: not one span and one flag "
+                           "a run");
+  }
+  if (n == 0 || n > (std::size_t(1) << 24) ||
+      (chain_closed && !(std::isfinite(length) && length > 0.0)))
+  {
+    return;  // walked
+  }
+  const double inf = std::numeric_limits<double>::infinity();
+  double least = inf, most = -inf;
+  std::size_t placed = 0;  // the runs that can hold a foot
+  for (std::size_t p = 0; p < n; p++)
+  {
+    if (!std::isfinite(lo[p]) || !std::isfinite(hi[p]) ||
+        (chain_closed &&
+         (std::abs(lo[p]) > 4.0 * length || std::abs(hi[p]) > 4.0 * length)))
+    {
+      return;  // walked
+    }
+    if (hi[p] - lo[p] >= 0.0)  // else it holds no foot (an open chain: lo <= s <= hi; a
+    {                          // closed one: the folded offset is never below zero)
+      least = std::min(least, lo[p]), most = std::max(most, hi[p]);
+      placed++;
+    }
+  }
+  cells = std::max<std::size_t>(placed, 1);
+  start = chain_closed ? 0.0 : least, stop = chain_closed ? length : most;
+  width = (placed == 0) ? 0.0 : (stop - start) / static_cast<double>(cells);
+  if (!(std::isfinite(width) && width > 0.0))
+  {
+    cells = 1, width = 0.0;  // one cell holds every run
+  }
+  // A run's cells: [first, first + count) (a closed chain: on the circle).
+  const double margin = 1e-9 * length;
+  const auto span = [&](std::size_t p, std::size_t &first, std::size_t &count)
+  {
+    first = 0, count = (hi[p] - lo[p] >= 0.0) ? 1 : 0;
+    if (count == 0 || cells == 1)
+    {
+      return;
+    }
+    if (!chain_closed)
+    {
+      first = Cell(lo[p]), count = Cell(hi[p]) - first + 1;  // Cell: non-decreasing
+      return;
+    }
+    const double reach = ((hi[p] - lo[p]) + 2.0 * margin) / width;  // in cells
+    const bool all = !(reach < static_cast<double>(cells) - 4.0);
+    first = all ? 0
+                : (Cell(owners::NonNegativeRemainder(lo[p] - margin, length)) + cells - 1) %
+                      cells;
+    count = all ? cells : static_cast<std::size_t>(std::floor(reach)) + 4;  // + its ends
+  };
+  std::size_t all = 0;  // the registrations: bounded before any cell is touched
+  for (std::size_t p = 0, first = 0, count = 0; p < n; p++)
+  {
+    span(p, first, count);
+    all += count;
+    if (all > 32 * n + 1024)
+    {
+      return;  // walked
+    }
+  }
+  off.assign(cells + 1, 0);
+  for (std::size_t p = 0, first = 0, count = 0; p < n; p++)
+  {
+    span(p, first, count);
+    for (std::size_t j = 0; j < count; j++)
+    {
+      off[(first + j) % cells + 1]++;
+    }
+  }
+  for (std::size_t c = 0; c < cells; c++)
+  {
+    off[c + 1] += off[c];
+  }
+  at.assign(all, 0);
+  std::vector<std::int32_t> next(off.begin(), off.end() - 1);
+  for (std::size_t p = 0, first = 0, count = 0; p < n; p++)  // the list's order in a cell
+  {
+    span(p, first, count);
+    for (std::size_t j = 0; j < count; j++)
+    {
+      at[static_cast<std::size_t>(next[(first + j) % cells]++)] =
+          static_cast<std::int32_t>(p);
+    }
+  }
+  walk = false;
+}
+
+std::size_t RunCells::Cell(double x) const
+{
+  if (cells == 1)
+  {
+    return 0;
+  }
+  const double c = std::floor((x - start) / width);
+  return (c >= static_cast<double>(cells)) ? cells - 1
+                                           : static_cast<std::size_t>(std::max(c, 0.0));
+}
+
+std::int64_t RunCells::Walk(double s) const
+{
+  for (const bool closed_end : {false, true})
+  {
+    for (std::size_t p = 0; p < lo.size(); p++)
+    {
+      if ((!closed_end || closed[p] != 0) &&
+          Holds(s, lo[p], hi[p], chain_closed, length, closed_end))
+      {
+        return static_cast<std::int64_t>(p);
+      }
+    }
+  }
+  return -1;
+}
+
+std::int64_t RunCells::First(double s) const
+{
+  if (walk || (chain_closed && !(std::abs(s) <= 4.0 * length)))
+  {
+    return Walk(s);
+  }
+  if (!chain_closed && !(s >= start && s <= stop))  // every holder lies in [start, stop]
+  {
+    return -1;
+  }
+  const std::size_t c = Cell(chain_closed ? owners::NonNegativeRemainder(s, length) : s);
+  for (const bool closed_end : {false, true})
+  {
+    for (auto i = off[c]; i < off[c + 1]; i++)
+    {
+      const auto p = static_cast<std::size_t>(at[static_cast<std::size_t>(i)]);
+      if ((!closed_end || closed[p] != 0) &&
+          Holds(s, lo[p], hi[p], chain_closed, length, closed_end))
+      {
+        return static_cast<std::int64_t>(p);
+      }
+    }
+  }
+  return -1;
+}
+
 std::int64_t CellClassifier::RunHolding(std::span<const std::int64_t> runs,
-                                        const owners::Foot &foot) const
+                                        const owners::Foot &foot, std::int64_t list) const
 {
   if (foot.chain < 0 || static_cast<std::size_t>(foot.chain) >= geometry.g.chains.size())
   {
     return -1;
   }
   const owners::KeptChain &chain = geometry.g.chains[static_cast<std::size_t>(foot.chain)];
+  if (runs.size() >= kRunCellsLeast)  // the list's runs on the foot's chain, by their cells
+  {
+    const std::pair<std::int64_t, std::int32_t> name{list, foot.chain};
+    auto it = run_lists.find(name);
+    it = (it != run_lists.end())
+             ? it
+             : run_lists.emplace(name, RunListOf(runs, foot.chain)).first;
+    const std::int64_t p = it->second.cells.First(foot.s);
+    return (p < 0) ? -1 : it->second.run[static_cast<std::size_t>(p)];
+  }
   const auto holds = [&](std::size_t ru, bool closed_end)
   {
-    const double s_lo = table.run_s[2 * ru], s_hi = table.run_s[2 * ru + 1];
-    if (!chain.closed)
-    {
-      return foot.s >= s_lo && (foot.s < s_hi || (closed_end && foot.s == s_hi));
-    }
-    const double d = owners::NonNegativeRemainder(foot.s - s_lo, chain.length),
-                 w = s_hi - s_lo;
-    return d < w || (closed_end && d == w);
+    return RunCells::Holds(foot.s, table.run_s[2 * ru], table.run_s[2 * ru + 1],
+                           chain.closed, chain.length, closed_end);
   };
   for (const bool closed_end : {false, true})
   {
@@ -470,6 +636,27 @@ std::int64_t CellClassifier::RunHolding(std::span<const std::int64_t> runs,
     }
   }
   return -1;
+}
+
+CellClassifier::RunList CellClassifier::RunListOf(std::span<const std::int64_t> runs,
+                                                  std::int32_t c) const
+{
+  RunList out{{}, RunCells({}, {}, {}, false, 0.0)};
+  std::vector<double> lo, hi;
+  std::vector<std::uint8_t> closed;
+  for (const std::int64_t r : runs)  // the list's order: Walk's
+  {
+    const auto ru = static_cast<std::size_t>(r);
+    if (table.run_chain[ru] == c)
+    {
+      out.run.push_back(r), lo.push_back(table.run_s[2 * ru]);
+      hi.push_back(table.run_s[2 * ru + 1]), closed.push_back(table.run_closed[ru]);
+    }
+  }
+  const owners::KeptChain &chain = geometry.g.chains[static_cast<std::size_t>(c)];
+  out.cells =
+      RunCells(std::move(lo), std::move(hi), std::move(closed), chain.closed, chain.length);
+  return out;
 }
 
 SampleKey CellClassifier::Key(std::int32_t label, const Point3 &x) const
@@ -503,7 +690,7 @@ SampleKey CellClassifier::Key(std::int32_t label, const Point3 &x) const
   {
     const auto it = home_runs.find(foot.chain);
     const bool wedge = owners::WedgeFoot(foot);
-    key.run = (wedge || it == home_runs.end()) ? -1 : RunHolding(it->second, foot);
+    key.run = (wedge || it == home_runs.end()) ? -1 : RunHolding(it->second, foot, -1);
     key.clipped = key.run >= 0 && InRawInterval(key.run, foot);
     key.run_unit = (key.run >= 0) ? RunUnit(key.run, foot) : -1;
     key.fixed = wedge ? owners::kPartWedge : kClassNoRun;
@@ -533,7 +720,8 @@ SampleKey CellClassifier::Key(std::int32_t label, const Point3 &x) const
   key.wedge = owners::WedgeFoot(foot);
   const auto b = static_cast<std::size_t>(handover.owner_runs_off[h]),
              e = static_cast<std::size_t>(handover.owner_runs_off[h + 1]);
-  key.run = RunHolding(std::span(handover.owner_runs).subspan(b, e - b), foot);
+  key.run = RunHolding(std::span(handover.owner_runs).subspan(b, e - b), foot,
+                       static_cast<std::int64_t>(h));
   key.clipped = key.run >= 0 && InRawInterval(key.run, foot);
   key.run_unit = (key.run >= 0) ? RunUnit(key.run, foot) : -1;
   return key;
