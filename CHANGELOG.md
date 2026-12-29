@@ -362,6 +362,12 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     not match their data, and for truncated binary files, which could crash *Palace* or give
     a wrong mesh. They are now rejected with an error.
     [PR 1409](https://github.com/awslabs/palace/pull/1409).
+  - Fixed uniform lumped ports and surface current sources near the origin of the mesh,
+    whose width could be wrong when mesh edges lie half way along them: these edges were
+    counted twice or not at all, because of the small errors of the mesh generator in their
+    position. *Palace* then aborted, for example with "has a mean length ... which differs
+    from its extent", or used a width off by up to 5%, without a warning below 1%.
+    [PR 1422](https://github.com/awslabs/palace/pull/1422).
 
 #### Documentation
 
