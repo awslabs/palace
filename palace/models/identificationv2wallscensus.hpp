@@ -114,8 +114,9 @@ inline constexpr std::size_t kWalkedKnotPieceValues = 3;
 
 // e L_max on `mesh` (L_max: the largest ResolutionElementLongestEdge over every rank); NaN
 // unless every leaf of every rank is a straight tetrahedron and the mesh has no nodes or a
-// continuous node space (NaN on a periodic mesh, whose nodes are discontinuous).
-// Collective.
+// continuous node space (NaN on a periodic mesh, whose nodes are discontinuous: a mesh made
+// periodic by its configuration or read from a periodic mesh file, with or without
+// Model.RemoveCurvature, which keeps such nodes straight). Collective.
 double WalkedKnotUnit(mfem::ParMesh &mesh);
 
 // A walked piece's report, on the rank holding leaf `cell`: the leaf's longest edge, then

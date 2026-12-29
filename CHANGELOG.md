@@ -3796,7 +3796,10 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     the bit where the locator's own rounding stays below its tolerance (leaves of aspect up
     to about 3e6);
     the log adds one line with the counts of the knots read, the knots located and the
-    wall vertices located.
+    wall vertices located. A periodic mesh file read with `"RemoveCurvature": true` keeps
+    its seam: its discontinuous nodes are kept, straight (order 1), instead of removed with
+    the seam they hold, which left the elements across the seam with the wrong geometry;
+    every other mesh is read as before.
 
 #### Bug Fixes
 
