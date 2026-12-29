@@ -392,7 +392,8 @@ inline int NodeTagComsol(int node, int nodes_start, int num_nodes)
 // is 1 for 0-based indices and 0 for 1-based ones.
 inline int GeomTagComsol(int geom, int geom_start)
 {
-  MFEM_VERIFY(geom <= std::numeric_limits<int>::max() - geom_start,
+  MFEM_VERIFY(geom >= 1 - geom_start &&
+                  geom <= std::numeric_limits<int>::max() - geom_start,
               "Invalid geometry tag in COMSOL mesh file (" << geom << ")!");
   return geom + geom_start;
 }
@@ -1097,6 +1098,25 @@ void ConvertMeshComsol(const std::string &filename, std::ostream &buffer,
         skip_type = false;
       }
     }
+
+    // Another element type would start with the length of its name. The next object of the
+    // file, if any, starts with a zero.
+    int next = 0;
+    if (!comsol_bin)
+    {
+      std::string line;
+      while (line.empty() && input.peek() != std::ifstream::traits_type::eof())
+      {
+        line = GetLineComsol(input);
+      }
+      std::istringstream(line) >> next;
+    }
+    else
+    {
+      input.read(reinterpret_cast<char *>(&next), sizeof(int));
+    }
+    MFEM_VERIFY(next == 0, "COMSOL mesh file has more element types than expected ("
+                               << num_elem_types << ")!");
   }
 
   // Finalize input, write the Gmsh mesh.

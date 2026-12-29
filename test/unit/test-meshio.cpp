@@ -229,7 +229,8 @@ constexpr const char *gmsh_bdf_large =
 // A tetrahedron and its four boundary triangles as a COMSOL mesh file.
 struct ComsolMesh
 {
-  int num_nodes = 4, num_tri = 4, num_tet = 1, last_node = 3;
+  int num_nodes = 4, num_types = 2, num_tri = 4, num_tet = 1, last_node = 3;
+  int tri_geom = 0, tet_geom = 1;  // Lowest geometry indices, 0-based for boundary elements
 
   std::string Write(bool binary) const
   {
@@ -276,7 +277,7 @@ struct ComsolMesh
     Put(1.0, 0.0, 0.0);
     Put(0.0, 1.0, 0.0);
     Put(0.0, 0.0, 1.0);
-    Put(2);  // Number of element types
+    Put(num_types);
     PutString("tri");
     Put(3);
     Put(num_tri);
@@ -285,7 +286,7 @@ struct ComsolMesh
     Put(1, 2, 3);
     Put(0, 3, 2);
     Put(num_tri);
-    Put(0);  // Geometry indices, 0-based for boundary elements
+    Put(tri_geom);
     Put(1);
     Put(2);
     Put(3);
@@ -294,7 +295,7 @@ struct ComsolMesh
     Put(num_tet);
     Put(0, 1, 2, last_node);
     Put(num_tet);
-    Put(1);
+    Put(tet_geom);
     return f.str();
   }
 };
@@ -529,6 +530,20 @@ TEST_CASE_METHOD(palace::test::SharedTempDir, "COMSOL mesh files", "[meshio][Ser
     const auto message = ContainsSubstring("node which is not in the mesh");
     CHECK_THROWS_WITH(Convert(ComsolMesh{.last_node = -1}.Write(binary)), message);
     CHECK_THROWS_WITH(Convert(ComsolMesh{.last_node = 4}.Write(binary)), message);
+  }
+  SECTION("Invalid geometry index")
+  {
+    const auto message = ContainsSubstring("Invalid geometry tag");
+    CHECK_THROWS_WITH(Convert(ComsolMesh{.tri_geom = -1}.Write(binary)), message);
+    CHECK_THROWS_WITH(Convert(ComsolMesh{.tet_geom = 0}.Write(binary)), message);
+  }
+  SECTION("Content after the mesh")
+  {
+    CHECK_THROWS_WITH(Convert(ComsolMesh{.num_types = 1}.Write(binary)),
+                      ContainsSubstring("more element types"));
+    // The next object
+    CHECK_NOTHROW(Convert(valid + (binary ? std::string("\0\0\0\0\0\0\0\0\1\0\0\0", 12)
+                                          : "\n# Object\n\n0 0 1\n")));
   }
   SECTION("Missing values")
   {
