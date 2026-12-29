@@ -3762,7 +3762,9 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     process by name. The class table's run words stay on the first process, their one
     reader. On the Maxwell route the fields of one cell geometry share one build of the
     cut-cell rules whose rules are built, read by every field's sums and dropped element by
-    element, never held, and their integrands share one table of reference shapes.
+    element, never held, and their integrands share one table of reference shapes. The cost
+    is time: the Maxwell cells' stage takes 8 to 15 percent longer (two matched pairs of
+    desktop runs of 16 fields at 8 processes; 3 to 4 percent of the run).
 
 #### Bug Fixes
 
