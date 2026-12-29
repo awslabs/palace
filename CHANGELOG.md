@@ -358,6 +358,15 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     (`Boundaries.Periodic.FloquetWaveVector`): the Stratton-Chu integral took the periodic
     envelopes of the fields, without their Floquet phase.
     [PR 1295](https://github.com/awslabs/palace/pull/1295).
+  - Added an MFEM patch for [mfem/mfem#5862](https://github.com/mfem/mfem/pull/5862), which
+    rejects periodic meshes on which identifying the periodic boundaries merges different
+    edges into one. MFEM identifies each edge by its two vertices, so that the edges from a
+    vertex to two periodic copies of another vertex became one edge: in 3D, the finite
+    element spaces were wrong without an error. For example, on Gmsh meshes of a vacuum cell
+    over a ground plane with a coarse layer, the phase of the reflection of a plane wave was
+    off by 138° ([#1368](https://github.com/awslabs/palace/issues/1368)). Such meshes are
+    now an error, which gives the position of the edges.
+    [PR 1411](https://github.com/awslabs/palace/pull/1411).
 
 #### Documentation
 

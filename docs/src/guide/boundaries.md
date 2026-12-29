@@ -633,6 +633,13 @@ and requires that the surface meshes on the donor and receiver boundaries be ide
 translation or rotation. Periodicity in *Palace* is also supported through meshes generated
 incorporating periodicity as part of the meshing process.
 
+A mesh is made periodic by identifying the vertices of the donor and receiver boundaries,
+and an edge of the mesh is given by its two vertices. Two different edges which join a
+vertex to the donor and the receiver copies of another vertex would then be one edge, which
+would make the finite element spaces wrong. *Palace* stops with an error, which gives the
+position of such edges, for a mesh which has them. They come from elements which span half
+of the period or more next to a periodic boundary: refine the mesh there.
+
 *Palace* also supports Floquet periodic boundary conditions, where a phase shift is imposed
 between the fields on the donor and receiver boundaries. The phase shift is
 ``e^{-i \bm{k}_p \cdot (\bm{x}_{\textrm{receiver}}-\bm{x}_{\textrm{donor}})}``, where
