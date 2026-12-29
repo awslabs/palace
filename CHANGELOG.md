@@ -3784,6 +3784,14 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     the new route stages its modes in host memory and releases its eigensolver and
     operators before the serving, as it does when fields are written. A library file is
     read by one read of its size. Every output is the same to the bit.
+  - THE SERVING'S DEVICE CELLS A PROCESS'S OWN, WITH EVERY OUTPUT UNCHANGED: after the
+    solve, every process but the first forms the device's claim-plane pieces and each
+    field's cells only where the cut-cell rules of its own elements can reach them (the
+    rules' own reach of its elements' box, with a margin of round-off), instead of the whole
+    lists on every process; the first process keeps the whole lists and shares their slots,
+    records and coordinate scale, so that every rule and every cell energy is the whole
+    lists' to the bit. Two fields' cells share their rules where the first process finds its
+    whole cells the same. A refusal of the rules' build on one process stops every process.
 
 #### Bug Fixes
 

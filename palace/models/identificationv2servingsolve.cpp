@@ -417,7 +417,7 @@ ServedSolve ServeSolvedRun(mfem::ParMesh &mesh, const ServingRoute &route,
   try
   {
     pieces = DevicePiecesOf(cells.geometry, table, route.handover, route.owner_row,
-                            classify, to_um);
+                            classify, to_um, root ? nullptr : &mesh);
   }
   catch (const std::exception &e)
   {
@@ -443,6 +443,7 @@ ServedSolve ServeSolvedRun(mfem::ParMesh &mesh, const ServingRoute &route,
       local_error = std::string("the device cells: ") + e.what();
     }
     StopOnAnyRank(comm, local_error);
+    ShareDeviceCellSlots(comm, at);
     if (root)
     {
       out.parts[f].boundary_wedges = at.boundary_wedges;
@@ -455,7 +456,7 @@ ServedSolve ServeSolvedRun(mfem::ParMesh &mesh, const ServingRoute &route,
     const auto &fespace = *parts[f].potential->ParFESpace();
     bool same = rules.has_value() && SameCellGeometry(first, at) &&
                 &fespace == parts[rules_part].potential->ParFESpace();
-    Mpi::GlobalAnd(1, &same, comm);
+    Mpi::Broadcast(1, &same, 0, comm);  // the root's whole cells decide
     if (!same)
     {
       // Other cells on the held rules' space: an element whose near segments and owned
