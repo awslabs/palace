@@ -280,6 +280,11 @@ struct MetalSurfaceExtraction
   // only the LocalizeEdgeEnergy trees keep the leaf perimeter. Without
   // refinement-generated vertices the extraction is unchanged.
   bool root_level_perimeter = false;
+
+  // Keep the compact perimeter on the root alone (the surface post set-up, when no
+  // LocalizeEdgeEnergy entry reads it on every rank): another rank's result then holds no
+  // segments, vertices or chains; its fallbacks and retained facets are as without it.
+  bool perimeter_on_root = false;
 };
 
 // The extraction options with the geometric joint noise rule at matching radius R (mesh
@@ -314,6 +319,12 @@ MetalBoundaryConditionsByAttribute(const config::BoundaryData &boundaries);
 MetalEdgeGeometry ExtractMetalEdgeGeometry(const mfem::ParMesh &mesh,
                                            const config::BoundaryData &boundaries,
                                            MetalSurfaceExtraction surface = {});
+
+// A stop raised on some ranks of a collective set-up step (an exception's text), told on
+// every rank before the next collective: every rank throws std::runtime_error naming the
+// step, with the texts of the ranks that stopped. Collective.
+void StopEveryRankIfAny(MPI_Comm comm, const std::string &step,
+                        const std::string &local_error);
 
 // Infer a process normal for selected physical metal-edge segments from their supporting
 // metal faces. The material score must increase from the process/substrate side toward
