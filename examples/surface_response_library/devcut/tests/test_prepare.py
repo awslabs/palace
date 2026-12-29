@@ -424,7 +424,10 @@ JOIN_CHILD = {"join": "import os; os._exit(137)",   # the join's process killed 
 # invalid / refused / check: the join's own record of an invalid cavity, of Delaunay's refusal of its boundary recovery, of
 # a failed check); every other join passes
 JOIN_ACTS = {"joinwayinvalid": {("first", "base"): "invalid", ("front", "cr2"): "segv"},
-             "joinwayrefused": {("first", "base"): "refused", ("front", "cr2"): "segv"}}
+             "joinwayrefused": {("first", "base"): "refused", ("front", "cr2"): "segv"},
+             "joinwayabort": {("first", "cr2"): "segv", ("front", "cr2"): "abrt"},
+             "joinwayseed2check": {("first", "cr2"): "segv", ("front", "cr2"): "segv", ("seed2", "cr2"): "check"},
+             "joinwayseed2retry": {("first", "cr2"): "segv", ("front", "cr2"): "segv", ("seed2", recipe.RETRY_TAG): "segv"}}
 ACT_ERRORS = {"invalid": mesh.CAVITY_INVALID + "'x')", "refused": mesh.DELAUNAY_REFUSED + "'x')",
               "check": "JoinError('tetrahedra cross z_m = 1')"}
 JOIN_ACT = JOIN_CALL + (
@@ -668,6 +671,33 @@ class MesherFaultsThroughPrepare(PlanFixture):
         self.assertEqual((got, n, "seed_decided_by" in b, b["front_decided_by"]["first_pass_failed"]),
                          (["call-0-base-first", "call-1-%s-first" % recipe.RETRY_TAG, "call-2-cr2-first", "call-3-cr2-first",
                            "call-4-base-front", "call-5-cr2-front"], 2, False, "base"))
+        self.assertIn("JOIN-FAULT", str(b["cause"]))
+
+    def test_a_gate_or_a_join_check_failing_inside_the_seed_2_build_is_its_outcome_and_never_seed_3(self):
+        """inside the build at seed 2: cr2's gate refuses its mesh (G4, no retry): NOT-BUILT by its word; cr2's join refuses
+        by its own check: JOIN-FAULT; the base fails G4 and its one retry's join then dies in the cavity's mesher (the mark
+        left): JOIN-FAULT. In none a seed-3 child (a build is never given another seed after any check or gate of it has
+        failed)."""
+        def gate(d, tag, dev, R):   # the seed-2 build's mesh refused: cr2 (joinwayseed2) or the base (joinwayseed2retry)
+            bad = {"joinwayseed2": "cr2", "joinwayseed2retry": "base"}.get(os.environ["STANDIN_MODE"])
+            if tag == bad and open(os.path.join(d, "thick-%s.msh2" % tag)).read() == "seed2":
+                g = {"id": "w", "tag": tag, "pass": False, "failed": ["G4"], "G8": {"thick_tets": 1}}
+                se.dump(os.path.join(d, "gates-%s.json" % tag), g)
+                return g
+            return passing_gates(d, tag, dev, R)
+        for mode, word in (("joinwayseed2", "cr2:G4"), ("joinwayseed2check", "JOIN-FAULT"), ("joinwayseed2retry", "JOIN-FAULT")):
+            with self.subTest(mode=mode):
+                b, got, n = self.build_by_ways(mode, gate)
+                self.assertEqual(([c for c in got if c.endswith("seed3")], n, b["built"], b["seed_decided_by"]["seed"]),
+                                 ([], 3, False, 2))
+                self.assertIn(word, str(b["cause"]))
+
+    def test_a_marked_death_of_the_front_that_is_not_a_segmentation_fault_is_join_fault_and_never_a_seed(self):
+        """the front's cr2 child dies by SIGABRT after it left the cavity's mark: only a SIGSEGV inside the cavity's mesher
+        is the seed way's crash: JOIN-FAULT as before, no seed child, no seed_decided_by."""
+        b, got, n = self.build_by_ways("joinwayabort")
+        self.assertEqual((got, n, "seed_decided_by" in b), (["call-0-base-first", "call-1-cr2-first", "call-2-cr2-first",
+                                                            "call-3-base-front", "call-4-cr2-front"], 2, False))
         self.assertIn("JOIN-FAULT", str(b["cause"]))
 
     def test_a_gate_failure_after_the_front_is_never_retried_with_another_seed(self):
