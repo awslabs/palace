@@ -322,6 +322,7 @@ MaxwellServedSolve ServeMaxwellSolvedRun(mfem::ParMesh &mesh, const ServingRoute
       local_error = std::string("the device pieces: ") + e.what();
     }
     StopOnAnyRank(comm, local_error);
+    Mpi::Print(comm, "{}\n", DevicePiecesKeptLine(comm, pieces));
     try  // PORT-IN-CELL: a port face's point keyed once (P4's rule at a point)
     {
       for (const Point3 &x : port_points)
