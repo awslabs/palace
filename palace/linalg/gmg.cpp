@@ -185,6 +185,8 @@ void GeometricMultigridSolver<OperType>::SetOperator(const OperType &op)
                   "auxiliary space operators for multigrid smoothing!");
       dist_smoother->SetMasks(mg_op->GetSmootherMask(l),
                               mg_op->GetAuxiliarySmootherMask(l));
+      dist_smoother->SetGradientShift(mg_op->GetGradientShift(l),
+                                      mg_op->GetGradientShiftScale());
       dist_smoother->SetOperators(mg_op->GetOperatorAtLevel(l),
                                   mg_op->GetAuxiliaryOperatorAtLevel(l));
     }

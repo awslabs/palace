@@ -27,6 +27,10 @@ namespace palace
 // Reference: Hiptmair, Multigrid method for Maxwell's equations, SIAM J. Numer. Anal.
 //            (1998).
 //
+// The auxiliary space correction acts along the kernel of the curl. For the shifted curl
+// (∇ - ik) × of the periodic field with a Floquet wave vector k, these are the gradients
+// (∇ - ik) φ instead of ∇φ. Their discrete counterpart is G - i s Π (see SetGradientShift).
+//
 template <OperatorType OperType>
 class DistRelaxationSmoother : public Solver<OperType>
 {
@@ -36,8 +40,10 @@ private:
   // Number of smoother iterations.
   const int pc_it;
 
-  // Discrete gradient matrix (not owned).
-  const Operator *G;
+  // Discrete gradient matrix, and the optional interpolation Π and scale s of its shift
+  // G - i s Π, for complex-valued operators (not owned).
+  const Operator *G, *G_shift;
+  double shift_scale;
 
   // System matrix and its projection GᵀAG (not owned).
   const OperType *A, *A_G;
@@ -49,6 +55,10 @@ private:
 
   // Temporary vectors for smoother application.
   mutable VecType x_G, y_G, r_G, r;
+
+  // Apply the discrete gradient (with its shift): x_G = Gᴴ r and y = y + G y_G.
+  void RestrictToAuxiliary(const VecType &r, VecType &x_G) const;
+  void AddFromAuxiliary(const VecType &y_G, VecType &y) const;
 
 public:
   DistRelaxationSmoother(MPI_Comm comm, const Operator &G, int smooth_it,
@@ -62,6 +72,9 @@ public:
   }
 
   void SetOperators(const OperType &op, const OperType &op_G);
+
+  // Set the shift of the discrete gradient (none for a null Π).
+  void SetGradientShift(const Operator *Pi, double scale);
 
   // Change the order of the Chebyshev smoothers of both spaces.
   void SetOrder(int cheby_order);

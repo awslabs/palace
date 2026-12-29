@@ -183,6 +183,12 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
 
 #### Bug Fixes
 
+  - Fixed the multigrid preconditioner with a Floquet wave vector, with which the linear
+    solver converged slowly at oblique incidence, and often not at all beyond 45°. The
+    auxiliary space smoothers now correct along the gradients of the phase-shifted fields,
+    and a real-valued coarse solve leaves out the Floquet terms. An empty cell at order 3
+    and 60° converges in 7 iterations, and did not in 200 before.
+    [PR 1421](https://github.com/awslabs/palace/pull/1421).
   - GMRES, FGMRES and CG no longer report convergence when the residual norm is infinite,
     for example when an AMS coarse solve overflows. They returned a zero solution, and now
     stop with a warning. [PR 1421](https://github.com/awslabs/palace/pull/1421).

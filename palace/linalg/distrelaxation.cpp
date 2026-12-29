@@ -14,8 +14,8 @@ template <OperatorType OperType>
 DistRelaxationSmoother<OperType>::DistRelaxationSmoother(
     MPI_Comm comm, const Operator &G, int smooth_it, int cheby_smooth_it, int cheby_order,
     double cheby_sf_max, double cheby_sf_min, bool cheby_4th_kind)
-  : Solver<OperType>(), pc_it(smooth_it), G(&G), A(nullptr), A_G(nullptr),
-    dbc_tdof_list_G(nullptr)
+  : Solver<OperType>(), pc_it(smooth_it), G(&G), G_shift(nullptr), shift_scale(0.0),
+    A(nullptr), A_G(nullptr), dbc_tdof_list_G(nullptr)
 {
   // Initialize smoothers.
   if (cheby_4th_kind)
@@ -65,6 +65,16 @@ void DistRelaxationSmoother<OperType>::SetOperators(const OperType &op,
 
   this->height = op.Height();
   this->width = op.Width();
+}
+
+template <OperatorType OperType>
+void DistRelaxationSmoother<OperType>::SetGradientShift(const Operator *Pi, double scale)
+{
+  MFEM_VERIFY(!Pi || (std::is_same_v<OperType, ComplexOperator> &&
+                      Pi->Height() == G->Height() && Pi->Width() == G->Width()),
+              "Invalid shift of the discrete gradient for DistRelaxationSmoother!");
+  G_shift = Pi;
+  shift_scale = scale;
 }
 
 template <OperatorType OperType>
@@ -126,6 +136,36 @@ inline void RealMultTranspose(const Operator &op, const ComplexVector &x, Comple
 }  // namespace
 
 template <OperatorType OperType>
+void DistRelaxationSmoother<OperType>::RestrictToAuxiliary(const VecType &r,
+                                                           VecType &x_G) const
+{
+  RealMultTranspose(*G, r, x_G);
+  if constexpr (std::is_same_v<OperType, ComplexOperator>)
+  {
+    if (G_shift)
+    {
+      G_shift->AddMultTranspose(r.Imag(), x_G.Real(), -shift_scale);
+      G_shift->AddMultTranspose(r.Real(), x_G.Imag(), shift_scale);
+    }
+  }
+}
+
+template <OperatorType OperType>
+void DistRelaxationSmoother<OperType>::AddFromAuxiliary(const VecType &y_G,
+                                                        VecType &y) const
+{
+  RealAddMult(*G, y_G, y);
+  if constexpr (std::is_same_v<OperType, ComplexOperator>)
+  {
+    if (G_shift)
+    {
+      G_shift->AddMult(y_G.Imag(), y.Real(), shift_scale);
+      G_shift->AddMult(y_G.Real(), y.Imag(), -shift_scale);
+    }
+  }
+}
+
+template <OperatorType OperType>
 void DistRelaxationSmoother<OperType>::Mult2(const VecType &x, VecType &y, VecType &r) const
 {
   MultExceptLastAuxiliary2(x, y, r);
@@ -155,16 +195,16 @@ template <OperatorType OperType>
 void DistRelaxationSmoother<OperType>::MultAuxiliary2(const VecType &x, VecType &y,
                                                       VecType &r) const
 {
-  // y = y + G B_G Gᵀ (x - A y)
+  // y = y + G B_G Gᴴ (x - A y)
   A->Mult(y, r);
   linalg::AXPBY(1.0, x, -1.0, r);
-  RealMultTranspose(*G, r, x_G);
+  RestrictToAuxiliary(r, x_G);
   if (dbc_tdof_list_G)
   {
     linalg::SetSubVector(x_G, *dbc_tdof_list_G, 0.0);
   }
   B_G->Mult2(x_G, y_G, r_G);
-  RealAddMult(*G, y_G, y);
+  AddFromAuxiliary(y_G, y);
 }
 
 template <OperatorType OperType>
@@ -175,24 +215,24 @@ void DistRelaxationSmoother<OperType>::MultTranspose2(const VecType &x, VecType 
   B->SetInitialGuess(true);
   for (int it = 0; it < pc_it; it++)
   {
-    // y = y + G B_Gᵀ Gᵀ (x - A y)
+    // y = y + G B_Gᵀ Gᴴ (x - A y)
     if (this->initial_guess || it > 0)
     {
       A->Mult(y, r);
       linalg::AXPBY(1.0, x, -1.0, r);
-      RealMultTranspose(*G, r, x_G);
+      RestrictToAuxiliary(r, x_G);
     }
     else
     {
       y = 0.0;
-      RealMultTranspose(*G, x, x_G);
+      RestrictToAuxiliary(x, x_G);
     }
     if (dbc_tdof_list_G)
     {
       linalg::SetSubVector(x_G, *dbc_tdof_list_G, 0.0);
     }
     B_G->MultTranspose2(x_G, y_G, r_G);
-    RealAddMult(*G, y_G, y);
+    AddFromAuxiliary(y_G, y);
 
     // y = y + Bᵀ (x - A y)
     B->MultTranspose2(x, y, r);

@@ -1,14 +1,20 @@
 // Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
 // SPDX-License-Identifier: Apache-2.0
 
+#include <algorithm>
+#include <array>
 #include <cmath>
 #include <complex>
+#include <functional>
 #include <memory>
+#include <numbers>
 #include <tuple>
 #include <type_traits>
+#include <utility>
 #include <vector>
 #include <mfem.hpp>
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 #include "fem/mesh.hpp"
 #include "linalg/distrelaxation.hpp"
 #include "linalg/gmg.hpp"
@@ -88,11 +94,24 @@ struct ShiftedMaxwellProblem
 
   ShiftedMaxwellProblem(MultigridCycle cycle, int smooth_order = -1, int smooth_it = 1,
                         int order = 2, double target = 3.0)
+    : ShiftedMaxwellProblem(target,
+                            [=](IoData &iodata)
+                            {
+                              iodata.solver.order = order;
+                              iodata.solver.linear.mg_cycle = cycle;
+                              iodata.solver.linear.mg_smooth_order = smooth_order;
+                              iodata.solver.linear.mg_smooth_it = smooth_it;
+                            })
+  {
+  }
+
+  ShiftedMaxwellProblem(double target, const std::function<void(IoData &)> &configure,
+                        int n = 4, mfem::Element::Type type = mfem::Element::HEXAHEDRON)
     : units(1.0, 1.0), iodata(units)
   {
     using namespace std::complex_literals;
     auto smesh = std::make_unique<mfem::Mesh>(
-        mfem::Mesh::MakeCartesian3D(4, 4, 4, mfem::Element::HEXAHEDRON, 1.0, 1.0, 1.0));
+        mfem::Mesh::MakeCartesian3D(n, n, n, type, 1.0, 1.0, 1.0));
     iodata.model.Lc = 1.0;
     iodata.problem.type = ProblemType::EIGENMODE;
     iodata.domains.materials.emplace_back().attributes = {1};
@@ -100,12 +119,10 @@ struct ShiftedMaxwellProblem
     {
       iodata.boundaries.pec.attributes.push_back(smesh->bdr_attributes[i]);
     }
-    iodata.solver.order = order;
+    iodata.solver.order = 2;
     iodata.solver.linear.krylov_solver = KrylovSolver::GMRES;
-    iodata.solver.linear.mg_cycle = cycle;
-    iodata.solver.linear.mg_smooth_order = smooth_order;
-    iodata.solver.linear.mg_smooth_it = smooth_it;
     iodata.solver.linear.tol = 1.0e-10;
+    configure(iodata);
     iodata.NondimensionalizeInputs(smesh);
     iodata.CheckConfiguration();
     mesh.push_back(
@@ -300,6 +317,142 @@ TEST_CASE("Geometric multigrid one-sided V-cycles with distributive relaxation",
     A.Mult(u, r);
     r -= x;
     CHECK(linalg::Norml2(comm, r) <= 1.0e-8 * linalg::Norml2(comm, x));
+  }
+}
+
+TEST_CASE("Geometric multigrid with a Floquet wave vector", "[gmg][Serial][Parallel][GPU]")
+{
+  // The Floquet terms of a wave vector k are a gauge transformation of the fields of a PEC
+  // cavity, so the iterations should depend little on k. At |k| = ω, the auxiliary space
+  // correction along ∇φ with the Floquet mass term is singular, and beyond √2 ω the one
+  // without that term amplifies the error. The sparse direct and AMS coarse solves are
+  // real-valued. The solutions are checked too: with a nearly singular preconditioner, the
+  // stopping test of GMRES passes for wrong ones.
+  using namespace std::complex_literals;
+  MPI_Comm comm = Mpi::World();
+  constexpr double target = 1.0;
+  const auto type = GENERATE(LinearSolver::DEFAULT, LinearSolver::AMS);
+  const auto k_max_it =
+      GENERATE(std::pair{0.0, 12}, std::pair{1.0, 16}, std::pair{2.0, 45});
+  CAPTURE(type, k_max_it.first);
+  ShiftedMaxwellProblem problem(
+      target,
+      [&](IoData &iodata)
+      {
+        const double k = k_max_it.first / std::sqrt(1.34);
+        iodata.boundaries.periodic.wave_vector = {k, 0.5 * k, 0.3 * k};
+        iodata.solver.order = 3;
+        iodata.solver.linear.type = type;
+        iodata.solver.linear.pc_mat_shifted = 0;
+        iodata.solver.linear.mg_cycle = MultigridCycle::SYMMETRIC;
+      },
+      2, mfem::Element::TETRAHEDRON);
+  auto &nd_spaces = problem.space_op->GetNDSpaces();
+  auto &h1_spaces = problem.space_op->GetH1Spaces();
+  ComplexKspSolver ksp(problem.iodata, nd_spaces, &h1_spaces);
+  ksp.SetOperators(*problem.A, *problem.P);
+  ComplexVector b(problem.A->Height()), x(problem.A->Height()), r(problem.A->Height());
+  for (auto *v : {&b, &x, &r})
+  {
+    v->UseDevice(true);
+  }
+  linalg::SetRandom(comm, b, 1);
+  x = 0.0;
+  ksp.Mult(b, x);
+  CHECK(ksp.GetConverged());
+  CHECK(ksp.NumTotalMultIterations() <= k_max_it.second);
+  problem.A->Mult(x, r);
+  CHECK(RelativeDifference(comm, r, b) <= 1.0e-7);
+}
+
+TEST_CASE("Shifted gradients of a Floquet wave vector", "[gmg][Serial][Parallel][GPU]")
+{
+  using namespace std::complex_literals;
+  MPI_Comm comm = Mpi::World();
+  SECTION("Kernel of the curl terms")
+  {
+    // On the gradients (∇ - ik) φ of the auxiliary space smoothers, all of the curl terms
+    // of the stiffness matrix vanish up to the interpolation error of k φ. On ∇φ, the
+    // Floquet mass term remains (and with the opposite sign of k, four times that term).
+    ShiftedMaxwellProblem problem(
+        3.0,
+        [](IoData &iodata)
+        {
+          iodata.boundaries.periodic.wave_vector = {1.0, 2.0, -1.5};
+          iodata.solver.order = 3;
+        },
+        3, mfem::Element::TETRAHEDRON);
+    const auto &P = dynamic_cast<const ComplexMultigridOperator &>(*problem.P);
+    const Operator *Pi = P.GetGradientShift(P.GetNumLevels() - 1);
+    REQUIRE(Pi);
+    mfem::FunctionCoefficient phi_func(
+        [](const mfem::Vector &x)
+        {
+          return std::sin(std::numbers::pi * x(0)) * std::sin(std::numbers::pi * x(1)) *
+                 std::sin(std::numbers::pi * x(2));
+        });
+    auto &h1_fespace = problem.space_op->GetH1Space();
+    mfem::ParGridFunction phi_gf(&h1_fespace.Get());
+    phi_gf.ProjectCoefficient(phi_func);
+    Vector phi(h1_fespace.GetTrueVSize());
+    phi.UseDevice(true);
+    phi_gf.ParallelProject(phi);
+    ComplexVector y(problem.K->Height()), Ky(problem.K->Height());
+    y.UseDevice(true);
+    Ky.UseDevice(true);
+    auto Energy = [&]()
+    {
+      problem.K->Mult(y, Ky);
+      return std::real(linalg::Dot(comm, y, Ky));
+    };
+    problem.space_op->GetGradMatrix().Mult(phi, y.Real());
+    y.Imag() = 0.0;
+    const double energy = Energy();
+    Pi->Mult(phi, y.Imag());
+    y.Imag() *= -P.GetGradientShiftScale();
+    const double shifted_energy = Energy();
+    CHECK(energy > 1.0);
+    CHECK(shifted_energy <= 0.01 * energy);
+  }
+  SECTION("Frequency-dependent wave vector")
+  {
+    // The wave vector k = ω k₀ gives the preconditioner of the constant one at ω.
+    constexpr double target = 2.0;
+    auto Configure = [](double scale)
+    {
+      return [=](IoData &iodata)
+      {
+        iodata.problem.type = ProblemType::DRIVEN;
+        iodata.domains.current_dipole[1].center = {0.4, 0.5, 0.6};
+        iodata.domains.current_dipole[1].direction = {0.0, 0.0, 1.0};
+        iodata.domains.current_dipole[1].moment = 1.0;
+        iodata.boundaries.periodic.wave_vector = {scale * 0.8, scale * 1.2, -scale * 0.6};
+        if (scale != 1.0)
+        {
+          const Units units(iodata.model.L0, iodata.model.Lc * iodata.model.L0);
+          iodata.boundaries.periodic.floquet_reference_freq =
+              units.Dimensionalize<Units::ValueType::FREQUENCY>(scale * target) /
+              (2.0 * std::numbers::pi);
+        }
+      };
+    };
+    ComplexVector x, y[2];
+    for (int i = 0; i < 2; i++)
+    {
+      ShiftedMaxwellProblem problem(target, Configure((i == 0) ? 1.0 : 0.5), 2,
+                                    mfem::Element::TETRAHEDRON);
+      InspectableKspSolver<ComplexOperator> ksp(problem.iodata,
+                                                problem.space_op->GetNDSpaces(),
+                                                &problem.space_op->GetH1Spaces());
+      ksp.SetOperators(*problem.A, *problem.P);
+      x.SetSize(problem.A->Height());
+      x.UseDevice(true);
+      y[i].SetSize(problem.A->Height());
+      y[i].UseDevice(true);
+      linalg::SetRandom(comm, x, 1);
+      ksp.GetPreconditioner().Mult(x, y[i]);
+    }
+    CHECK(RelativeDifference(comm, y[1], y[0]) <= 1.0e-9);
   }
 }
 

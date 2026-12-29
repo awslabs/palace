@@ -84,6 +84,24 @@ private:
   std::vector<std::vector<int>> pml_smoother_masks, pml_aux_smoother_masks;
   void SelectPMLTrueDofs(std::complex<double> omega);
 
+  // With a Floquet wave vector k, the curl terms vanish on the gradients (∇ - ik) φ instead
+  // of ∇φ. The auxiliary space smoothers of a complex-valued preconditioner matrix correct
+  // along these gradients (see GetWaveVectorInterpolators), and the operators of the
+  // auxiliary spaces and of a real-valued coarse solve leave out all of the Floquet terms
+  // (see AssemblePreconditioner). A shifted matrix keeps ∇φ and the Floquet terms: its mass
+  // terms do not cancel, and with an AMS coarse solve it converges more slowly with the
+  // gradients (∇ - ik) φ.
+  bool UseShiftedGradients() const
+  {
+    return mat_op.HasWaveVector() && !pc_mat_real && !pc_mat_shifted;
+  }
+
+  // Interpolation of k φ in the Nedelec space at each multigrid level above the coarsest,
+  // for the Floquet wave vector k (k₀ = k / ω with frequency scaling) and the functions φ
+  // of the H1 space, constructed for the first preconditioner.
+  std::vector<std::unique_ptr<Operator>> wave_vector_interp;
+  std::vector<const Operator *> GetWaveVectorInterpolators();
+
   // Helper variables for log file printing.
   bool print_hdr, print_prec_hdr;
 
