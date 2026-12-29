@@ -593,7 +593,7 @@ TEST_CASE(
   ServingRoute route;  // run 0 of owner 3's record; no handed owner (tier 0)
   route.root = std::make_unique<WiringRoot>();
   route.root->R = 1.0, route.root->to_um = 1.0;
-  route.handover.runs.emplace_back();
+  route.handover.Whole().runs.emplace_back();
   const auto Digest = [&](const ServedSolve &solve, std::int32_t field)
   { return ServedSetRecordOf(route, solve, field, MPI_COMM_SELF)->digest; };
   CHECK(Digest(a, 0) == Digest(b, 0));
@@ -634,7 +634,7 @@ ServingRoute RouteOf(std::vector<std::array<double, 3>> runs)
   {
     StationRun run;
     run.stretch = static_cast<std::int32_t>(stretch), run.s_lo = lo, run.s_hi = hi;
-    route.handover.runs.push_back(run);
+    route.handover.Whole().runs.push_back(run);
   }
   return route;
 }
@@ -644,10 +644,10 @@ ServingRoute RouteOf(std::vector<std::array<double, 3>> runs)
 ServedSolve SolveOf(const ServingRoute &route, ServedBy by, const char *word)
 {
   ServedSolve solve;
-  for (std::size_t k = 0; k <= route.handover.runs.size(); k++)
+  for (std::size_t k = 0; k <= route.handover.Whole().runs.size(); k++)
   {
     ServedRecord served;
-    const bool owner = k == route.handover.runs.size();
+    const bool owner = k == route.handover.Whole().runs.size();
     served.record.owner = owner ? 7 : -1, served.record.row = owner ? 17 : -1;
     served.record.by = owner ? by : ServedBy::kSectionOwner;
     served.record.word = owner ? word : "";
@@ -916,12 +916,12 @@ std::shared_ptr<const ServedSetRecord> SetOf(const std::vector<S> &runs,
   {
     StationRun run;
     run.stretch = s.stretch, run.s_lo = s.lo, run.s_hi = s.hi;
-    route.handover.runs.push_back(run);
+    route.handover.Whole().runs.push_back(run);
     ServedRecord r;
     r.record.field.field = 0, r.record.by = ServedBy::kSectionOwner;
     r.record.served = {s.served, s.served, s.served},
     r.record.thin = {s.thin, s.thin, s.thin};
-    r.run = static_cast<std::int64_t>(route.handover.runs.size()) - 1;
+    r.run = static_cast<std::int64_t>(route.handover.Whole().runs.size()) - 1;
     solve.records.push_back(r);
   }
   for (const auto &o : owners)
@@ -1346,7 +1346,7 @@ LongRun(double hi, bool pieces, double thin = 5e-3, ServedBy by = ServedBy::kSec
   {
     run.places_s.push_back(10.0 * double(k));
   }
-  route.handover.runs.push_back(run);
+  route.handover.Whole().runs.push_back(run);
   ServedSolve solve;
   ServedRecord r;
   r.record.field.field = 0, r.record.by = by, r.run = 0;
@@ -1492,7 +1492,7 @@ std::shared_ptr<const ServedSetRecord> SplitRuns(const std::vector<SplitRun> &ru
   for (std::size_t i = 0; i < runs.size(); i++)
   {
     const SplitRun &x = runs[i];
-    StationRun &run = route.handover.runs.emplace_back();
+    StationRun &run = route.handover.Whole().runs.emplace_back();
     run.stretch = 1, run.s_lo = x.s[0], run.s_hi = x.s[1], run.places_s = x.starts;
     ServedRecord &r = solve.records.emplace_back();
     r.record.field.field = 0, r.record.by = ServedBy::kSectionOwner;
