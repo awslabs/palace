@@ -1509,36 +1509,34 @@ BoundaryPostData::BoundaryPostData(const json &postpro)
       ParseOptionalMap<ModeImpedanceData>(postpro, "Impedance", "\"Impedance\" boundary");
   voltage = ParseOptionalMap<ModeVoltageData>(postpro, "Voltage", "\"Voltage\" boundary");
   farfield = ParseOptional<FarFieldPostData>(postpro, "FarField");
-
-  // Store all unique postprocessing boundary attributes.
-  for (const auto &[idx, data] : flux)
-  {
-    attributes.insert(attributes.end(), data.attributes.begin(), data.attributes.end());
-  }
-  for (const auto &[idx, data] : dielectric)
-  {
-    attributes.insert(attributes.end(), data.attributes.begin(), data.attributes.end());
-  }
-  for (const auto &[idx, data] : impedance)
-  {
-    attributes.insert(attributes.end(), data.voltage_attributes.begin(),
-                      data.voltage_attributes.end());
-    attributes.insert(attributes.end(), data.current_attributes.begin(),
-                      data.current_attributes.end());
-  }
-  for (const auto &[idx, data] : voltage)
-  {
-    attributes.insert(attributes.end(), data.voltage_attributes.begin(),
-                      data.voltage_attributes.end());
-  }
-
-  attributes.insert(attributes.end(), farfield.attributes.begin(),
-                    farfield.attributes.end());
-
-  std::ranges::sort(attributes);
-  attributes.erase(std::ranges::unique(attributes).begin(), attributes.end());
-  attributes.shrink_to_fit();
 }
+
+namespace
+{
+
+// Largest number in the lists "Attributes", "FilmAttributes", "DonorAttributes", and so on,
+// at any depth of the JSON object or array, or 0 without any.
+int GetMaxAttribute(const json &config)
+{
+  int attr_max = 0;
+  for (const auto &[key, value] : config.items())
+  {
+    if (key.ends_with("Attributes"))
+    {
+      for (const int attr : value)
+      {
+        attr_max = std::max(attr_max, attr);
+      }
+    }
+    else if (value.is_structured())
+    {
+      attr_max = std::max(attr_max, GetMaxAttribute(value));
+    }
+  }
+  return attr_max;
+}
+
+}  // namespace
 
 BoundaryData::BoundaryData(const json &boundaries,
                            const std::map<int, PlaneWaveData> &plane_wave)
@@ -1644,6 +1642,7 @@ BoundaryData::BoundaryData(const json &boundaries,
   std::ranges::sort(attributes);
   attributes.erase(std::ranges::unique(attributes).begin(), attributes.end());
   attributes.shrink_to_fit();
+  max_attribute = GetMaxAttribute(boundaries);
 }
 
 std::vector<int> BoundaryData::GetPeriodicAttributes() const

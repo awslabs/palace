@@ -27,6 +27,7 @@
 #include "linalg/operator.hpp"
 #include "linalg/vector.hpp"
 #include "models/floquetportoperator.hpp"
+#include "models/materialoperator.hpp"
 #include "models/spaceoperator.hpp"
 #include "utils/communication.hpp"
 #include "utils/configfile.hpp"
@@ -430,6 +431,26 @@ TEST_CASE_METHOD(test::SharedTempDir,
   {
     CHECK_NOTHROW(SpaceOperator(iodata, mesh));
   }
+}
+
+TEST_CASE("Floquet port rejects an attribute missing from the mesh",
+          "[floquetport][Serial][Parallel]")
+{
+  // The boundary attributes of the box are 1 to 6.
+  IoData iodata{Units(1.0, 1.0)};
+  iodata.problem.type = ProblemType::DRIVEN;
+  iodata.domains.materials.emplace_back().attributes = {1};
+  auto serial = mfem::Mesh::MakeCartesian3D(2, 2, 2, mfem::Element::HEXAHEDRON);
+  Mesh mesh(std::make_unique<mfem::ParMesh>(Mpi::World(), serial));
+  MaterialOperator mat_op(iodata, mesh);
+  mfem::ND_FECollection fec(1, 3);
+  mfem::ParFiniteElementSpace nd_fespace(&mesh.Get(), &fec);
+  std::map<int, config::FloquetPortData> ports;
+  ports[1].attributes = {1, 7};
+  CHECK_THROWS_WITH(FloquetPortOperator(ports, iodata.boundaries.periodic,
+                                        iodata.problem.type, iodata.units, mat_op,
+                                        nd_fespace),
+                    ContainsSubstring("Unknown Floquet port boundary attribute 7!"));
 }
 
 }  // namespace palace

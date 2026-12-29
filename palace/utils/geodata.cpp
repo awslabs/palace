@@ -4587,17 +4587,11 @@ void ExtrudePML(std::unique_ptr<mfem::Mesh> &orig_mesh, config::DomainData &doma
   // attribute of the mesh, of the configuration, and of the configured back attributes.
   // Both are above the attributes of the configuration, which need not be in the mesh, so
   // that no entry for another attribute applies to the layer.
-  int attr_max = mesh.attributes.Max(), back_max = mesh.bdr_attributes.Max();
+  int attr_max = mesh.attributes.Max();
+  int back_max = std::max(mesh.bdr_attributes.Max(), boundaries.max_attribute);
   for (const int attr : domains.attributes)
   {
     attr_max = std::max(attr_max, attr);
-  }
-  for (const auto *attributes : {&boundaries.attributes, &boundaries.postpro.attributes})
-  {
-    for (const int attr : *attributes)
-    {
-      back_max = std::max(back_max, attr);
-    }
   }
   for (const int i : entries)
   {
@@ -5903,8 +5897,16 @@ int AddInterfaceBdrElements(IoData &iodata, std::unique_ptr<mfem::Mesh> &orig_me
     const mfem::Table &elem_to_face =
         (orig_mesh->Dimension() == 2 ? orig_mesh->ElementToEdgeTable()
                                      : orig_mesh->ElementToFaceTable());
+
+    // The new attributes are above those of the mesh and of the configuration, which need
+    // not be in the mesh, so that no entry of the configuration applies to them.
     int bdr_attr_max =
-        orig_mesh->bdr_attributes.Size() ? orig_mesh->bdr_attributes.Max() : 0;
+        std::max(orig_mesh->bdr_attributes.Size() ? orig_mesh->bdr_attributes.Max() : 0,
+                 iodata.boundaries.max_attribute);
+    if (const auto &attrs = iodata.solver.boundary_mode.attributes; !attrs.empty())
+    {
+      bdr_attr_max = std::max(bdr_attr_max, attrs.back());  // Sorted
+    }
     for (int f = 0; f < orig_mesh->GetNumFaces(); f++)
     {
       if (new_face_bdr_elem[f] > 0)

@@ -372,6 +372,12 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     not match their data, and for truncated binary files, which could crash *Palace* or give
     a wrong mesh. They are now rejected with an error.
     [PR 1409](https://github.com/awslabs/palace/pull/1409).
+  - Fixed boundary conditions, ports, and terminals applied to the wrong faces when the
+    configuration names a boundary attribute which is not in the mesh, or only on elements
+    without a material, which *Palace* removes. It could be the same number as an attribute
+    which *Palace* gives to the boundary elements it adds on faces without one. These
+    attributes, and the default `"BackAttribute"` of an extruded PML, are now larger than all
+    those of the configuration. [PR 1432](https://github.com/awslabs/palace/pull/1432).
 
 #### Documentation
 

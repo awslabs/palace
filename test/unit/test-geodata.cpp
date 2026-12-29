@@ -1246,6 +1246,52 @@ TEST_CASE_METHOD(palace::test::SharedTempDir, "CrackQuadrilateralCorners",
   CHECK(n_merged == 0);
 }
 
+TEST_CASE_METHOD(palace::test::SharedTempDir,
+                 "Attributes of added boundary elements are not in the configuration",
+                 "[geodata][Serial][Parallel]")
+{
+  // Two cubes with the domain attributes 1 and 2, where only one face, of the first cube,
+  // has a boundary element, with the attribute 3.
+  const auto mesh_path = temp_dir / "two-cubes.mesh";
+  if (Mpi::Root(Mpi::World()))
+  {
+    std::ofstream fo(mesh_path);
+    fo << "MFEM mesh v1.0\n\ndimension\n3\n\nelements\n2\n"
+          "1 5 0 1 4 3 6 7 10 9\n2 5 1 2 5 4 7 8 11 10\n\n"
+          "boundary\n1\n3 3 0 3 9 6\n\nvertices\n12\n3\n"
+          "0 0 0\n1 0 0\n2 0 0\n0 1 0\n1 1 0\n2 1 0\n"
+          "0 0 1\n1 0 1\n2 0 1\n0 1 1\n1 1 1\n2 1 1\n";
+  }
+  Mpi::Barrier(Mpi::World());
+
+  // The attributes of the elements added on the exterior of each cube and on the interface
+  // are 2, 5, and 8 above the largest one of the mesh and of the configuration: 5, 8, and
+  // 11 when the configuration has none above those of the mesh.
+  auto BdrAttributes = [&](const json &boundaries, const json &solver = json::object())
+  {
+    const json config = {{"Problem", {{"Type", "Eigenmode"}, {"Verbose", 0}}},
+                         {"Model", {{"Mesh", mesh_path.string()}}},
+                         {"Domains", {{"Materials", {{{"Attributes", {1, 2}}}}}}},
+                         {"Boundaries", boundaries},
+                         {"Solver", solver}};
+    IoData iodata(config, false);
+    const auto mesh = mesh::ReadMesh(iodata, Mpi::World());
+    return std::vector<int>(mesh->bdr_attributes.begin(), mesh->bdr_attributes.end());
+  };
+  const json pec = {{"PEC", {{"Attributes", {3}}}}};
+  CHECK(BdrAttributes(json::object()) == std::vector<int>{3, 5, 8, 11});
+  CHECK(BdrAttributes(pec) == std::vector<int>{3, 5, 8, 11});
+
+  // An attribute of the configuration which is not in the mesh is not given to them.
+  CHECK(BdrAttributes({{"PEC", {{"Attributes", {3, 5}}}}}) ==
+        std::vector<int>{3, 7, 10, 13});
+  CHECK(BdrAttributes({{"PEC", {{"Attributes", {3}}}},
+                       {"Terminal", {{{"Index", 1}, {"Attributes", {8}}}}}}) ==
+        std::vector<int>{3, 10, 13, 16});
+  CHECK(BdrAttributes(pec, {{"BoundaryMode", {{"Freq", 1.0}, {"Attributes", {11, 3}}}}}) ==
+        std::vector<int>{3, 13, 16, 19});
+}
+
 TEST_CASE("Mesh with fewer elements than processes", "[geodata][Serial][Parallel]")
 {
   // A mesh of a single hexahedron: on more processes, the others have no elements. The
