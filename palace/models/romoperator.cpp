@@ -1093,7 +1093,11 @@ void RomOperator::AddWavePortModalCorrection(double omega)
     V_wp_dim = V.size();
   }
   wave_port_op.PrepareFrequency(omega);
-  Eigen::MatrixXcd sV(n, 2 * wave_port_op.Size());
+  // With a Floquet phase, the modes as sources (u) differ from those as projections.
+  const bool floquet = std::ranges::any_of(wave_port_op, [](const auto &port)
+                                           { return bool(port.second.floquet_phase); });
+  const auto np = static_cast<Eigen::Index>(2 * wave_port_op.Size());
+  Eigen::MatrixXcd sV(n, floquet ? 2 * np : np);
   for (Eigen::Index p = 0; const auto &[port_idx, port_data] : wave_port_op)
   {
     const auto &vp = V_wp.at(port_idx);
@@ -1102,6 +1106,12 @@ void RomOperator::AddWavePortModalCorrection(double omega)
       const auto pairing = port_data.LocalModePairing(vp[j]);
       sV(j, 2 * p) = pairing.full;
       sV(j, 2 * p + 1) = pairing.scalar;
+      if (floquet)
+      {
+        const auto source = port_data.LocalModePairing(vp[j], /*source*/ true);
+        sV(j, np + 2 * p) = source.full;
+        sV(j, np + 2 * p + 1) = source.scalar;
+      }
     }
     p++;
   }
@@ -1110,7 +1120,10 @@ void RomOperator::AddWavePortModalCorrection(double omega)
   for (Eigen::Index p = 0; const auto &[port_idx, port_data] : wave_port_op)
   {
     const auto s_full = sV.col(2 * p), s_scalar = sV.col(2 * p + 1);
+    const auto u_full = sV.col(2 * p + (floquet ? np : 0));
+    const auto u_scalar = sV.col(2 * p + 1 + (floquet ? np : 0));
     sV_wp_full[port_idx] = s_full;
+    uV_wp_full[port_idx] = u_full;
     p++;
     if (!port_data.active)
     {
@@ -1131,9 +1144,9 @@ void RomOperator::AddWavePortModalCorrection(double omega)
       continue;
     }
     Wr.noalias() += (std::complex<double>(0.0, -omega) / port_data.modal_reaction) *
-                    s_full * s_full.transpose();
+                    u_full * s_full.transpose();
     Wr.noalias() += (std::complex<double>(0.0, omega) / port_data.modal_reaction_scalar) *
-                    s_scalar * s_scalar.transpose();
+                    u_scalar * s_scalar.transpose();
   }
   if (wp_pairing_error < 0.0 && n > 0)
   {
@@ -1152,6 +1165,12 @@ void RomOperator::CheckWavePortModePairings(double omega, const Eigen::MatrixXcd
            omega, space_op.GetNDSpace(), space_op.GetNDDbcTDofLists().back()))
   {
     const Eigen::VectorXcd sV = ProjectVectors(comm, V, {term.s.get()}).col(0);
+    if (term.w)
+    {
+      const Eigen::VectorXcd wV = ProjectVectors(comm, V, {term.w.get()}).col(0);
+      Wr_hdm.noalias() += term.g * sV * wV.transpose();
+      continue;
+    }
     Wr_hdm.noalias() += term.g * sV * sV.transpose();
   }
   double err = (Wr - Wr_hdm).cwiseAbs().maxCoeff();
@@ -1162,7 +1181,7 @@ void RomOperator::CheckWavePortModePairings(double omega, const Eigen::MatrixXcd
     {
       const auto s = space_op.GetWavePortModeVector(port_idx, omega);
       const Eigen::VectorXcd sV = ProjectVectors(comm, V, {s.get()}).col(0);
-      const auto &sV_port = sV_wp_full.at(port_idx);
+      const auto &sV_port = uV_wp_full.at(port_idx);
       err = std::max(err, (sV_port - sV).cwiseAbs().maxCoeff());
       ref = std::max({ref, sV_port.cwiseAbs().maxCoeff(), sV.cwiseAbs().maxCoeff()});
     }
@@ -1855,6 +1874,7 @@ void RomOperator::TruncatePROM(std::size_t n)
   Ar.resize(0, 0);
   Y.resize(0, 0);
   sV_wp_full.clear();
+  uV_wp_full.clear();
 }
 
 RomOperator::SampleUpdate RomOperator::AddSamplePROM(int excitation_idx, double omega,
@@ -1975,9 +1995,10 @@ void RomOperator::SolvePROM(double omega, std::optional<int> only_excitation)
   // the matrix Aᵣ(ω) = Kᵣ + iω Cᵣ - ω² Mᵣ + Vᴴ (A2(ω) + F(ω)) V and source vectors
   // RHSᵣ(ω) = iω RHS1ᵣ + Vᴴ RHS2(ω), all from reduced quantities (no HDM-size work), except
   // for the incident field of plane waves, which is interpolated on the layer of elements
-  // around their total-field region. It is factored once and solved for every excitation.
-  // The PROM is solved on every process so the matrix-vector product for vector expansion
-  // does not require communication.
+  // around their total-field region, and for lumped ports and current sources with a
+  // Floquet phase which depends on frequency. It is factored once and solved for every
+  // excitation. The PROM is solved on every process so the matrix-vector product for vector
+  // expansion does not require communication.
   const auto &excitations = space_op.GetPortExcitations();
   Y.resize(V.size(), excitations.Size());
   if (V.empty())
@@ -2019,7 +2040,8 @@ void RomOperator::SolvePROM(double omega, std::optional<int> only_excitation)
   }
 
   // Add the low-rank wave-port modal correction Wᵣ(ω) = Σ_k g_k(ω) (Vᵀs_k)(Vᵀs_k)ᵀ, the
-  // Galerkin projection of the complex-symmetric W = Σ_k g_k s_k s_kᵀ that the uniform
+  // Galerkin projection of the complex-symmetric W = Σ_k g_k s_k s_kᵀ (or g_k s_k w_kᵀ with
+  // a Floquet phase, see WavePortOperator::ModalCorrectionTerm) that the uniform
   // path applies via GetExtraSystemOperator (V is real, so Vᴴ = Vᵀ). Reassembled per ω
   // since the modal fields and reactions change with frequency, but independent of the
   // excitation so it is shared by every excitation at this ω. Without it Aᵣ carries only

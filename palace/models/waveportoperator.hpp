@@ -20,6 +20,7 @@
 #include "linalg/ksp.hpp"
 #include "linalg/operator.hpp"
 #include "linalg/vector.hpp"
+#include "models/floquetphase.hpp"
 #include "models/modeeigensolver.hpp"
 #include "utils/configfile.hpp"
 #include "utils/labels.hpp"
@@ -74,9 +75,9 @@ public:
   // and the port boundary condition its term along them (GetModeEdgeIntegrator).
   bool second_order_farfield_edges = false;
 
-  // Whether the mode has the phase of the Floquet wave vector as a source and projection of
-  // the solution, which is the periodic part of the field (set by WavePortOperator).
-  bool floquet_phase = false;
+  // The Floquet phase of the mode as a source and projection of the solution, if it has one
+  // (set by WavePortOperator).
+  FloquetPhase floquet_phase;
 
   // The edges of the cross-section on second-order absorbing boundaries, for each element
   // of the port submesh: its local edges there, the coefficient μ⁻¹c of the absorbing
@@ -192,6 +193,10 @@ private:
   std::unique_ptr<mfem::LinearForm> port_sr, port_si;
   std::unique_ptr<mfem::LinearForm> port_sr_scalar, port_si_scalar;
 
+  // With a Floquet phase, the forms above have that of a projection, and these the opposite
+  // one of a source.
+  std::unique_ptr<mfem::LinearForm> port_ur, port_ui, port_ur_scalar, port_ui_scalar;
+
   // libCEED surface functional for port power computation, replacing per-call boundary
   // LinearForm assembly in the legacy path when supported.
   mutable std::unique_ptr<SurfaceFunctional> power_func;
@@ -249,7 +254,8 @@ public:
   {
     std::complex<double> full, scalar;
   };
-  ModePairing LocalModePairing(const mfem::Vector &e_port) const;
+  // With a Floquet phase, the mode is taken as a projection, or as a source if requested.
+  ModePairing LocalModePairing(const mfem::Vector &e_port, bool source = false) const;
 
   // Tighten the cross-section EVP tolerances for wave-port circuit synthesis, so kₙ(ω) and
   // M(ω) are not sampled below the port-mode accuracy floor (which would make the synthesis
@@ -293,11 +299,12 @@ public:
   // For a converged complex-ω mode: the raw unconjugated reactions R_full, R_scalar of its
   // field and, if both are nonzero, its full and scalar-admittance n×H vectors on the
   // parent ND space (W = (−iω/R) s sᵀ does not depend on the EVP scale/phase of the mode).
+  // With a Floquet phase, also the vectors w of W = (−iω/R) s wᵀ (ModalCorrectionTerm).
   // The field exists only within the call. Collective.
   struct ModalShape
   {
     std::complex<double> R_full = 0.0, R_scalar = 0.0;
-    std::unique_ptr<ComplexVector> s_full, s_scalar;
+    std::unique_ptr<ComplexVector> s_full, s_scalar, w_full, w_scalar;
   };
   ModalShape AssembleModalShape(const ModeSolve &mode, FiniteElementSpace &nd_fespace,
                                 const mfem::Array<int> &nd_dbc_tdof_list);
@@ -513,15 +520,15 @@ public:
   // the PROM / adaptive sweep can build the Galerkin projection Wᵣ = Σ_k g_k
   // (Vᵀs_k)(Vᵀs_k)ᵀ directly instead of applying the matrix-free operator. `s` lives on the
   // parent ND true-dof space with essential dofs eliminated; `g = ±iω/R`; `port` is the
-  // index of the wave port the term belongs to. With the phase of a Floquet wave vector,
-  // the term is g·s·wᵀ, and `partner` is the index of the term with the vector w, whose g
-  // is 0.
+  // index of the wave port the term belongs to. With a Floquet phase, the term is
+  // g·s·wᵀ, where s has the phase of a source and w that of a projection, and otherwise w
+  // is null.
   struct ModalCorrectionTerm
   {
     std::unique_ptr<ComplexVector> s;
     std::complex<double> g;
     int port;
-    int partner = -1;
+    std::unique_ptr<ComplexVector> w = nullptr;
   };
 
   // Assemble the rank-1 terms of the modal correction W = Σ_ports (W_full − W_scalar) over
@@ -581,7 +588,7 @@ public:
   struct ModalCorrectionSample
   {
     bool active = false;
-    std::unique_ptr<ComplexVector> s_full, s_scalar;
+    std::unique_ptr<ComplexVector> s_full, s_scalar, w_full, w_scalar;
     std::complex<double> g_full = 0.0, g_scalar = 0.0;
   };
   std::vector<int>

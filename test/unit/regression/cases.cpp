@@ -3496,6 +3496,20 @@ TEST_CASE("cylinder_driven_wave_tm_floquet", "[Serial][Parallel][GPU][Regression
                                   "driven_wave_tm_floquet", opts);
 }
 
+// The same guide in an adaptive sweep, whose reduced model has the modal correction g u wᵀ
+// with the phase of the wave vector.
+TEST_CASE("cylinder_driven_wave_tm_floquet_adaptive", "[Serial][Parallel][GPU][Regression]")
+{
+  palace::test::RegressionOptions opts;
+  opts.paraview_fields = false;
+  opts.unstored_files = {"domain-E.csv", "error-indicators.csv"};
+  opts.custom_checks["port-S.csv"] = TestWavePortMatchedGuide(
+      [](double k) { return std::sqrt(2.08 * k * k - std::pow(2.404826 / 2.74e-2, 2)); },
+      5.48e-2, -50.0, 2.0e-2);
+  palace::test::RunRegressionCase("cylinder", "driven_wave_tm_floquet_adaptive.json",
+                                  "driven_wave_tm_floquet_adaptive", opts);
+}
+
 // A uniform PEC guide, W x H x L = 1 x 0.4 x 1 m, at 0.5 GHz, between two wave ports, with
 // μ = diag(μx, μy, μz) = diag(2, 3, 1): the port mode with E along y has kₙ² = μx (k² -
 // (π/W)²/μz), the propagation constant of μy without the rotation of μ⁻¹ in the plane of
@@ -3967,6 +3981,23 @@ TEST_CASE("iris_filter_wave_eigen", "[Serial][Parallel][Regression]")
   opts.skip_rowcount = true;
   opts.paraview_fields = false;
   palace::test::RunRegressionCase("iris_filter", "wave_eigen.json", "wave_eigen", opts);
+}
+
+// The same guide with a Floquet wave vector, which is only a change of gauge without
+// periodic boundaries, so that the reference is that of iris_filter_wave_eigen. Without the
+// phase of the wave vector in the modal correction at complex frequency, Q is 21.8 instead
+// of 22.4.
+TEST_CASE("iris_filter_wave_eigen_floquet", "[Serial][Parallel][Regression]")
+{
+  palace::test::RegressionOptions opts;
+  opts.rtol = 1.0e-3;
+  opts.atol = 1.0e-16;
+  opts.excluded_columns = eigen_excluded;
+  opts.unstored_files = {"domain-E.csv", "error-indicators.csv"};
+  opts.skip_rowcount = true;
+  opts.paraview_fields = false;
+  palace::test::RunRegressionCase("iris_filter", "wave_eigen_floquet.json",
+                                  "wave_eigen_floquet", opts);
 }
 
 // Circuit synthesis of the two-port iris-coupled slab-loaded guide (hybrid/LSM port, W
