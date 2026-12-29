@@ -339,8 +339,8 @@ ServedSolve ServeSolvedRun(mfem::ParMesh &mesh, const ServingRoute &route,
   CellClassTable table;
   try
   {
-    table = root ? CellClassTableOf(route.handover, route.root->stations, plan, served,
-                                    parts.size())
+    table = root ? CellClassTableOf(route.handover.Whole(), route.root->stations, plan,
+                                    served, parts.size())
                  : CellClassTable{};
   }
   catch (const std::exception &e)
