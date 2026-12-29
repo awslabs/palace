@@ -763,7 +763,8 @@ mfem::Mesh MovedBox()
 }
 
 // The moved box periodic in x and in y: its vertices identified across the two seams, its
-// nodes discontinuous (order 1).
+// nodes discontinuous (order 1), the boundary elements of the seams' faces (now interior)
+// removed.
 mfem::Mesh PeriodicBoxXY()
 {
   mfem::Mesh serial = MovedBox();
@@ -772,7 +773,10 @@ mfem::Mesh PeriodicBoxXY()
   sy = 0.0;
   sx(0) = 1.0;
   sy(1) = 1.0;
-  return mfem::Mesh::MakePeriodic(serial, serial.CreatePeriodicVertexMapping({sx, sy}));
+  mfem::Mesh periodic =
+      mfem::Mesh::MakePeriodic(serial, serial.CreatePeriodicVertexMapping({sx, sy}));
+  periodic.RemoveInternalBoundaries();
+  return periodic;
 }
 
 // The mesh written by the root to `path` (MFEM format with its nodes if any, 17 digits).
@@ -865,8 +869,9 @@ TEST_CASE_METHOD(
 TEST_CASE_METHOD(
     test::SharedTempDir,
     "IdentificationV2 walls census: A MESH FILE WITHOUT A DISCONTINUOUS NODE SPACE READ "
-    "WITH RemoveCurvature LOSES ITS NODES (curved continuous nodes or none: no nodes, the "
-    "vertices those of the mesh written without nodes bit for bit; the walk reads)",
+    "WITH RemoveCurvature LOSES ITS NODES (curved continuous nodes or none: no nodes; the "
+    "vertices those of the mesh written without nodes, to the rounding of the vertices the "
+    "reader takes from curved nodes; the walk reads)",
     "[identificationv2][Serial][Parallel]")
 {
   mfem::Mesh plain = MovedBox();
@@ -881,16 +886,19 @@ TEST_CASE_METHOD(
   CHECK(reference->GetNodes() == nullptr);
   CHECK(removed->GetNodes() == nullptr);
   REQUIRE(removed->GetNV() == reference->GetNV());
-  int differ = 0;
+  const auto edge_volume = LongestEdgeAndVolume(*reference);
+  double off = 0.0;
   for (int v = 0; v < reference->GetNV(); v++)
   {
     for (int d = 0; d < 3; d++)
     {
-      differ += (removed->GetVertex(v)[d] != reference->GetVertex(v)[d]) ? 1 : 0;
+      off = std::max(off, std::abs(removed->GetVertex(v)[d] - reference->GetVertex(v)[d]));
     }
   }
-  Mpi::GlobalSum(1, &differ, reference->GetComm());
-  CHECK(differ == 0);
+  Mpi::GlobalMax(1, &off, reference->GetComm());
+  CHECK(off <= 1.0e-12 * edge_volume[0]);
+  CHECK(LongestEdgeAndVolume(*removed)[1] ==
+        Catch::Approx(edge_volume[1]).epsilon(1.0e-12));
   CHECK(std::isfinite(WalkedKnotUnit(*removed)));
   const auto counts = TakenAndDiffering(*removed, KnotsInLeaves(*removed, 40, 13));
   CHECK(counts[0] > 0.0);
