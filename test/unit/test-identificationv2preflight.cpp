@@ -766,13 +766,15 @@ TEST_CASE_METHOD(
   REQUIRE(route != nullptr);
   CHECK(route->store == v4.store);
   CHECK(route->run == StoreRunKind::kElectrostatic);
-  CHECK(route->owner_row.size() == route->handover.owners.size());
-  CHECK(route->handover_bytes == PackHandOver(route->handover).size());
+  CHECK(route->owner_row.size() == route->handover.OwnerCount());
+  CHECK((!Mpi::Root(MPI_COMM_WORLD) ||
+         route->handover_bytes == PackHandOver(route->handover.Whole()).size()));
   // The build names on the root alone (ruling WR-R75, MAJOR-3): empty elsewhere.
   const bool on_root = Mpi::Root(MPI_COMM_WORLD);
   CHECK(route->builds.empty() == !on_root);
   std::size_t candidates = 0;
-  for (const auto &answer : route->handover.owners)
+  for (const auto &answer :
+       on_root ? route->handover.Whole().owners : std::vector<LookupAnswer>())
   {
     for (const auto &c : answer.candidates)
     {
@@ -780,8 +782,9 @@ TEST_CASE_METHOD(
       candidates++;
     }
   }
-  // Every rank holds the same hand-over: its packed bytes are equal everywhere.
-  const std::string packed = PackHandOver(route->handover);
+  // Every rank holds the same index of the hand-over: its packed bytes are equal
+  // everywhere.
+  const std::string packed = PackHandOverIndex(route->handover);
   std::string root_packed = Mpi::Root(MPI_COMM_WORLD) ? packed : std::string();
   int n = static_cast<int>(root_packed.size());
   Mpi::Broadcast(1, &n, 0, MPI_COMM_WORLD);
@@ -803,8 +806,8 @@ TEST_CASE_METHOD(
   CHECK(route->root->handed.owner_row == route->owner_row);
   // The held hand-over is the one dumped: every file of the dump, byte for byte.
   const auto dump = OnePassOf(temp_dir / "held") / "handover";
-  auto files = HandOverDumpFiles(route->handover);
-  files.merge(WiringDumpFiles(route->handover, route->root->handed));
+  auto files = HandOverDumpFiles(route->handover.Whole());
+  files.merge(WiringDumpFiles(route->handover.Whole(), route->root->handed));
   CHECK(files.size() > 2);
   for (const auto &[name, bytes] : files)
   {
@@ -1296,8 +1299,8 @@ TEST_CASE_METHOD(
     Mpi::Print(MPI_COMM_WORLD,
                "W6a {}: {} owners and {} runs handed; {} records, {} served at the two "
                "parts; N_SA {:.6e} J, raw by word {}\n",
-               store.filename().string(), seam.route->handover.owners.size(),
-               seam.route->handover.runs.size(), one.records.size(), served,
+               store.filename().string(), seam.route->handover.OwnerCount(),
+               seam.route->handover.RunCount(), one.records.size(), served,
                one.parts.empty() ? 0.0 : one.parts[0].totals.near_edge[0],
                one.parts.empty() ? 0 : one.parts[0].totals.raw_by_word.size());
   }
