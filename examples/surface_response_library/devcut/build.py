@@ -518,9 +518,10 @@ def build_at_depth(mdir, R, kind, profile, levels, keep_meshes, zkeep_r, refused
         rec["joined_by_front"] = front   # (and P10BC-R185 (1): every join of a model whose first way crashed twice)
     crashed = front_decided and not {"first_way_invalid", "first_way_delaunay_refusal"} & set(front_decided)   # BF-R1,
     # BF-R5: a front decided by the mesh (an invalid cavity mesh, Delaunay's refusal) is no signal
-    signals = dict(signal_joins(tried), **({front_decided["tag"]: 2} if crashed else {}))
+    by_way = 2 if seed_decided is None else "first-seed"   # the way that made the joins: the front, or the seed way's word
+    signals = dict(signal_joins(tried), **({front_decided["tag"]: by_way} if crashed else {}))
     if signals:  # P10BC-R181: the levels whose join's first way died by SIGSEGV: {tag: 1 (then clean) or 2 (the front)}
-        rec["joined_after_signal"] = signals
+        rec["joined_after_signal"] = signals   # or 'first-seed' (the seed way: every join by the first way at a seed)
     records.write_json(os.path.join(mdir, "build.json"), rec)
     return rec
 
@@ -742,6 +743,12 @@ def front_join_count(recs):
     """P10BC-R51: how many build records of a build set were joined (at any attempt or level) by the advancing front; the
     set builder prints it beside its other counts."""
     return sum(1 for b in recs if b.get("joined_by_front"))
+
+
+def seed_way_count(recs):
+    """how many build records of a build set were BUILT by the seed way (seed_decided_by: every join by the first way at a
+    seed); the set builder prints it beside the depth line."""
+    return sum(1 for b in recs if b.get("built") and b.get("seed_decided_by"))
 
 
 def signal_joins(tried):

@@ -537,8 +537,9 @@ class MesherFaultsThroughPrepare(PlanFixture):
         refuses by its own check: JOIN-FAULT, no seed; or dies by SIGSEGV in the cavity too, and so does every
         join at seeds 2 and 3 (two builds more, every join by the first way at the seed): JOIN-FAULT. Exit 3, never
         a NOT-BUILT line; build.json says so."""
-        for mode, n_want, way, seed, tail in (("joinsegvcheck", 2, "front", None, []),
-                                             ("joinsegv3", 4, "first-seed", 3, ["call-3-base-seed2", "call-4-base-seed3"])):
+        for mode, n_want, way, seed, tail, mark in (("joinsegvcheck", 2, "front", None, [], 2),
+                                                   ("joinsegv3", 4, "first-seed", 3, ["call-3-base-seed2", "call-4-base-seed3"],
+                                                    "first-seed")):
             with self.subTest(mode=mode):
                 rc, out, M, n = self.run_standin(mode)
                 self.assertEqual((rc, out[-1].split()[:4], n), (3, ["PREPARE", "FAULT", mode, "JOIN-FAULT"], n_want), out[-3:])
@@ -547,7 +548,7 @@ class MesherFaultsThroughPrepare(PlanFixture):
                 b = entry_load(os.path.join(M, "build.json"))
                 j = b["base"]["attempts"][0]["join"]
                 self.assertEqual((j["join_way"], j["join_seed"], j["first_way_rc"], b["joined_after_signal"],
-                                  b["number"]["cause_chain"]), (way, seed, [], {"base": 2}, "r:JOIN-FAULT"))
+                                  b["number"]["cause_chain"]), (way, seed, [], {"base": mark}, "r:JOIN-FAULT"))   # the seed way named
                 self.assertEqual({k: b["front_decided_by"][k] for k in ("tag", "first_way_rc", "first_way_cavity_mark",
                                   "first_pass")}, {"tag": "base", "first_way_rc": [-11, -11],
                                                    "first_way_cavity_mark": [True, True], "first_pass": {}})
@@ -622,6 +623,8 @@ class MesherFaultsThroughPrepare(PlanFixture):
                                  {"thick-base.msh2": True, "thick-cr2.msh2": True})
 
     def test_a_seed_2_build_dying_in_the_cavity_is_built_once_more_at_seed_3(self):
+                self.assertEqual((b["joined_after_signal"], build.seed_way_count([b, {"built": True}, dict(b, built=False)])),
+                                 ({b["front_decided_by"]["tag"]: "first-seed"}, 1))   # the seed way named, never the front's 2
         b, got, n = self.build_by_ways("joinwayseed3")
         self.assertEqual((got[-3:], n, b["cause"], b["seed_decided_by"]["seed"]),
                          (["call-5-base-seed2", "call-6-base-seed3", "call-7-cr2-seed3"], 4, None, 3))

@@ -2532,8 +2532,10 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     wall ladders is its own build (a rung's refusal moves the ladder as before). Not inside the far
     form's first try (its crash takes the net as before).
     `build.json` names the way and seed of every join (`join_seed`, null when none is set; `join_way`
-    `first-seed` with `seed_way_rc`) and the crashes that decided it (`seed_decided_by`); the recheck
-    re-joins such a model at its seed. No Palace code or output changes.
+    `first-seed` with `seed_way_rc`) and the crashes that decided it (`seed_decided_by`;
+    `joined_after_signal` names the seed way, `first-seed`, never the front's 2); the set's table
+    counts the models built by the seed way beside its depth line; the recheck re-joins such a model
+    at its seed. No Palace code or output changes.
 
   - THE FAR RECIPE `p10b-recipe-13` (version-2 name `-14`) beside today's `p10b-recipe-11` / `-12`,
     which stays the default and whose meshes do not change: a plan builds it only when its
