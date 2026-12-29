@@ -95,10 +95,25 @@ SharpGroup GetSharpGroup(SpreadReader &in)
   return g;
 }
 
+void Put(SpreadWriter &w, const Core &c)
+{
+  const auto &[a, b, cmax] = c;
+  w.Put(a), w.Put(b), w.Put(cmax);
+}
+
+Core GetCore(SpreadReader &in)
+{
+  Core c;
+  auto &[a, b, cmax] = c;
+  a = in.Get<double>(), b = in.Get<double>(), cmax = in.Get<double>();
+  return c;
+}
+
 void Put(SpreadWriter &w, const ConcRun &r)
 {
   const auto &[cores, full, i0, i1, gaps_c, F_cores, F_gaps, jn_in, jn_out] = r;
-  w.PutVector(cores), w.Put(full), w.Put(i0), w.Put(i1);
+  PutEach(w, cores, [](SpreadWriter &to, const Core &c) { Put(to, c); });
+  w.Put(full), w.Put(i0), w.Put(i1);
   w.PutVector(gaps_c), w.PutVector(F_cores), w.PutVector(F_gaps);
   w.Put(jn_in), w.Put(jn_out);
 }
@@ -107,7 +122,7 @@ ConcRun GetConcRun(SpreadReader &in)
 {
   ConcRun r;
   auto &[cores, full, i0, i1, gaps_c, F_cores, F_gaps, jn_in, jn_out] = r;
-  cores = in.Vector<Core>();
+  cores = GetEach<Core>(in, GetCore);
   full = in.Get<bool>(), i0 = in.Get<std::size_t>(), i1 = in.Get<std::size_t>();
   gaps_c = in.Vector<double>(), F_cores = in.Vector<double>();
   F_gaps = in.Vector<double>();
