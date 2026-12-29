@@ -66,9 +66,8 @@ eigenvalue problem is nonlinear in the frequency. When the `Drude`, `Debye`, `Lo
 [`config["Solver"]["Eigenmode"]["NonlinearType"]`](../config/reference.md#config-solver-eigenmode)
 solves it as a linear eigenvalue problem, with SLEPc or ARPACK. The linearization that is
 used for problems with losses gets one more unknown for each pole of a material, on the
-region of that material [[13]](../reference.md#References). Each of these unknowns is
-stored as a vector of the size of the whole problem, however small the material: each pole
-adds the memory of one such vector to every basis vector of the eigenvalue solver. With
+region of that material [[13]](../reference.md#References), which adds to the size of every
+basis vector of the eigenvalue solver. With
 SLEPc, the modes are then those nearest above `Target`, as for constant materials, on both
 sides of a material resonance and where they accumulate at it. ARPACK selects the
 eigenvalues ``\theta = 1/(\lambda-\sigma)`` of the shift-and-invert problem

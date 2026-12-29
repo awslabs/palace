@@ -719,17 +719,18 @@ ArpackPEPSolver::ArpackPEPSolver(MPI_Comm comm, int print)
   normK = normC = normM = 0.0;
 }
 
-void ArpackPEPSolver::AddPoleTerms(const ComplexOperator &B,
+void ArpackPEPSolver::AddPoleTerms(const ComplexOperator &B, int m,
                                    const std::vector<std::complex<double>> &poles,
                                    const std::vector<std::complex<double>> &coeffs)
 {
   MFEM_VERIFY(!opK, "The rational terms of ArpackPEPSolver must be added before its "
                     "problem (SetOperators)!");
-  rational.Add(B, poles, coeffs);
-  for (std::size_t j = 0; j < poles.size(); j++)
+  rational.Add(B, m, poles, coeffs);
+  while (xa.size() < rational.NumPoles())
   {
-    xa.emplace_back(B.Height()).UseDevice(true);
-    ya.emplace_back(B.Height()).UseDevice(true);
+    const int size = rational.BlockSize(xa.size());
+    xa.emplace_back(size).UseDevice(true);
+    ya.emplace_back(size).UseDevice(true);
   }
 }
 
@@ -790,15 +791,16 @@ int ArpackPEPSolver::Solve()
   // terms.
   CheckParameters();
   rational.CheckShift(sinvert, sigma);
-  const int nb = 2 + static_cast<int>(xa.size());
-  HYPRE_BigInt N = linalg::GlobalSize(comm, z1);
-  if (ncv > nb * N)
+  const std::size_t nl = 2 * static_cast<std::size_t>(n) + rational.BlockSize();
+  HYPRE_BigInt N = nl;
+  Mpi::GlobalSum(1, &N, comm);
+  if (ncv > N)
   {
-    ncv = mfem::internal::to_int(nb * N);
+    ncv = mfem::internal::to_int(N);
   }
   if (arpack_it <= 0)
   {
-    arpack_it = std::max(300, mfem::internal::to_int(2 * nb * N / ncv));
+    arpack_it = std::max(300, mfem::internal::to_int(2 * N / ncv));
   }
 
   // Initialize if user did not provide an initial space.
@@ -811,7 +813,6 @@ int ArpackPEPSolver::Solve()
   {
     std::fill(r.get(), r.get() + n, 0.0);
   }
-  const std::size_t nl = static_cast<std::size_t>(nb) * n;
   auto s = std::make_unique<std::complex<double>[]>(nl);
   std::copy(r.get(), r.get() + n, s.get());
   std::fill(s.get() + n, s.get() + nl, 0.0);
@@ -831,7 +832,8 @@ int ArpackPEPSolver::Solve()
   }
 
   // Solve the linearized eigenvalue problem.
-  int num_conv = SolveInternal(nb * n, s.get(), W.get(), eig.get(), perm.get());
+  int num_conv =
+      SolveInternal(mfem::internal::to_int(nl), s.get(), W.get(), eig.get(), perm.get());
 
   // Extract the eigenvector from the linearized problem and compute the eigenpair
   // residuals: || T(λ) x ||₂ for eigenvalue λ. For the linearized problem, select the most
@@ -861,13 +863,17 @@ void ArpackPEPSolver::ApplyOp(const std::complex<double> *px,
   // aⱼ = λ² / (γ (λ - pⱼ)) x to the vector [x; λ / γ x]. Eliminating these blocks leaves
   // the solve with T(σ) = P(σ) + Σⱼ cⱼ σ² / (σ - pⱼ) Bⱼ and adds to its right-hand side
   //               Σⱼ cⱼ / (σ - pⱼ) Bⱼ (σ x₁ + γ x₂ - γ aⱼ) ,
-  // and the auxiliary blocks of the result are (σ y₂ + γ x₂ - γ aⱼ) / (σ - pⱼ).
+  // and the auxiliary blocks of the result are (σ y₂ + γ x₂ - γ aⱼ) / (σ - pⱼ). This is
+  // for m = 2, and for m = 1, aⱼ = λ / (λ - pⱼ) x adds
+  //               Σⱼ cⱼ / (σ - pⱼ) Bⱼ (x₁ - aⱼ) ,
+  // and the result has (σ y₁ + γ x₁ - γ aⱼ) / (σ - pⱼ).
   // The input pointers are always to host memory (ARPACK runs on host).
   x1.Set(px, n, false);
   x2.Set(px + n, n, false);
-  for (std::size_t k = 0; k < xa.size(); k++)
+  for (const auto *pa = px + 2 * n; auto &a : xa)
   {
-    xa[k].Set(px + (2 + k) * n, n, false);
+    a.Set(pa, a.Size(), false);
+    pa += a.Size();
   }
   if (!sinvert)
   {
@@ -908,11 +914,14 @@ void ArpackPEPSolver::ApplyOp(const std::complex<double> *px,
       const auto s = sigma;
       const auto g = gamma;
       rational.AddMult(
-          y2, [s](std::complex<double> c, std::complex<double> p) { return c / (s - p); },
-          z1);
+          y2, [s](int m, std::complex<double> c, std::complex<double> p)
+          { return (m == 2) ? c / (s - p) : 0.0; }, z1);
       rational.AddMult(
-          xa, [s, g](std::complex<double> c, std::complex<double> p)
-          { return -g * c / (s - p); }, z1);
+          x1, [s](int m, std::complex<double> c, std::complex<double> p)
+          { return (m == 1) ? c / (s - p) : 0.0; }, z1);
+      rational.AddMult(
+          xa, [s, g](int m, std::complex<double> c, std::complex<double> p)
+          { return -((m == 1) ? 1.0 : g) * c / (s - p); }, z1);
     }
     opInv->Mult(z1, y1);
     y1 *= -gamma;
@@ -930,19 +939,29 @@ void ArpackPEPSolver::ApplyOp(const std::complex<double> *px,
       opProj->Mult(y2);
       // Mpi::Print(" Before projection: {:e}\n", linalg::Norml2(comm, y2));
     }
-    for (std::size_t k = 0; k < xa.size(); k++)
+    if (!xa.empty())
     {
-      const std::complex<double> d = sigma - rational.Pole(k);
-      ya[k].AXPBYPCZ(sigma / d, y2, gamma / d, x2, 0.0);
-      ya[k].AXPY(-gamma / d, xa[k]);
+      for (int m : {1, 2})
+      {
+        z1.AXPBYPCZ(sigma, (m == 1) ? y1 : y2, gamma, (m == 1) ? x1 : x2, 0.0);
+        for (std::size_t k = 0; k < xa.size(); k++)
+        {
+          if (rational.Power(k) == m)
+          {
+            const std::complex<double> d = sigma - rational.Pole(k);
+            rational.Restrict(z1, k, ya[k]);
+            ya[k].AXPBY(-gamma / d, xa[k], 1.0 / d);
+          }
+        }
+      }
     }
-    rational.Mask(ya);
   }
   y1.Get(py, n, false);
   y2.Get(py + n, n, false);
-  for (std::size_t k = 0; k < ya.size(); k++)
+  for (auto *pa = py + 2 * n; const auto &a : ya)
   {
-    ya[k].Get(py + (2 + k) * n, n, false);
+    a.Get(pa, a.Size(), false);
+    pa += a.Size();
   }
 }
 
@@ -960,20 +979,16 @@ void ArpackPEPSolver::ApplyOpB(const std::complex<double> *px,
   y2 *= delta * gamma * gamma;
   y1.Get(py, n, false);
   y2.Get(py + n, n, false);
-  for (std::size_t k = 0; k < xa.size(); k++)
-  {
-    // The auxiliary blocks use the (scaled) Euclidean inner product.
-    ya[k].Set(px + (2 + k) * n, n, false);
-    ya[k] *= delta * gamma * gamma;
-    ya[k].Get(py + (2 + k) * n, n, false);
-  }
+  // The auxiliary blocks use the (scaled) Euclidean inner product.
+  std::transform(px + 2 * n, px + 2 * n + rational.BlockSize(), py + 2 * n,
+                 [this](std::complex<double> v) { return delta * gamma * gamma * v; });
 }
 
 double ArpackPEPSolver::GetResidualNorm(std::complex<double> l, const ComplexVector &x,
                                         ComplexVector &r) const
 {
   // Compute the i-th eigenpair residual: || T(λ) x ||₂ = || (K + λ C + λ² M) x ||₂ for
-  // eigenvalue λ, with every rational term (Σⱼ cⱼ λ² / (λ - pⱼ)) B x.
+  // eigenvalue λ, with every rational term (Σⱼ cⱼ λᵐ / (λ - pⱼ)) B x.
   opK->Mult(x, r);
   if (opC)
   {
@@ -981,8 +996,8 @@ double ArpackPEPSolver::GetResidualNorm(std::complex<double> l, const ComplexVec
   }
   opM->AddMult(x, r, l * l);
   rational.AddMult(
-      x, [l](std::complex<double> c, std::complex<double> p)
-      { return c * l * l / (l - p); }, r);
+      x, [l](int m, std::complex<double> c, std::complex<double> p)
+      { return c * (m == 1 ? l : l * l) / (l - p); }, r);
   return linalg::Norml2(comm, r);
 }
 

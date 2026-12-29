@@ -70,21 +70,24 @@ inline PetscErrorCode FromPetscVec(Vec x, palace::ComplexVector &y1,
                                    palace::ComplexVector &y2,
                                    std::vector<palace::ComplexVector> *ya = nullptr)
 {
-  // Blocks [y1; y2; ya...] of equal size.
-  PetscInt n;
+  // Blocks [y1; y2; ya...].
+  PetscInt n, offset = 0;
   const PetscScalar *px;
   PetscMemType mtype;
   PetscCall(VecGetLocalSize(x, &n));
-  const PetscInt nb = 2 + (ya ? static_cast<PetscInt>(ya->size()) : 0);
-  MFEM_ASSERT(y1.Size() == n / nb && y2.Size() == n / nb,
-              "Invalid size mismatch for PETSc vector conversion!");
   PetscCall(VecGetArrayReadAndMemType(x, &px, &mtype));
-  y1.Set(px, n / nb, PetscMemTypeDevice(mtype));
-  y2.Set(px + n / nb, n / nb, PetscMemTypeDevice(mtype));
-  for (PetscInt j = 2; j < nb; j++)
+  auto SetBlock = [&](palace::ComplexVector &y)
   {
-    (*ya)[j - 2].Set(px + j * (n / nb), n / nb, PetscMemTypeDevice(mtype));
+    y.Set(px + offset, y.Size(), PetscMemTypeDevice(mtype));
+    offset += y.Size();
+  };
+  SetBlock(y1);
+  SetBlock(y2);
+  if (ya)
+  {
+    std::ranges::for_each(*ya, SetBlock);
   }
+  MFEM_ASSERT(offset == n, "Invalid size mismatch for PETSc vector conversion!");
   PetscCall(VecRestoreArrayReadAndMemType(x, &px));
   return PETSC_SUCCESS;
 }
@@ -108,22 +111,25 @@ inline PetscErrorCode ToPetscVec(const palace::ComplexVector &x1,
                                  const palace::ComplexVector &x2, Vec y,
                                  const std::vector<palace::ComplexVector> *xa = nullptr)
 {
-  // Blocks [x1; x2; xa...] of equal size. Every block is written: with write access, the
-  // values not written are undefined.
-  PetscInt n;
+  // Blocks [x1; x2; xa...]. Every block is written: with write access, the values not
+  // written are undefined.
+  PetscInt n, offset = 0;
   PetscScalar *py;
   PetscMemType mtype;
   PetscCall(VecGetLocalSize(y, &n));
-  const PetscInt nb = 2 + (xa ? static_cast<PetscInt>(xa->size()) : 0);
-  MFEM_ASSERT(x1.Size() == n / nb && x2.Size() == n / nb,
-              "Invalid size mismatch for PETSc vector conversion!");
   PetscCall(VecGetArrayWriteAndMemType(y, &py, &mtype));
-  x1.Get(py, n / nb, PetscMemTypeDevice(mtype));
-  x2.Get(py + n / nb, n / nb, PetscMemTypeDevice(mtype));
-  for (PetscInt j = 2; j < nb; j++)
+  auto GetBlock = [&](const palace::ComplexVector &x)
   {
-    (*xa)[j - 2].Get(py + j * (n / nb), n / nb, PetscMemTypeDevice(mtype));
+    x.Get(py + offset, x.Size(), PetscMemTypeDevice(mtype));
+    offset += x.Size();
+  };
+  GetBlock(x1);
+  GetBlock(x2);
+  if (xa)
+  {
+    std::ranges::for_each(*xa, GetBlock);
   }
+  MFEM_ASSERT(offset == n, "Invalid size mismatch for PETSc vector conversion!");
   PetscCall(VecRestoreArrayWriteAndMemType(y, &py));
   return PETSC_SUCCESS;
 }
@@ -871,17 +877,18 @@ SlepcPEPLinearSolver::SlepcPEPLinearSolver(MPI_Comm comm, int print,
   y2.UseDevice(true);
 }
 
-void SlepcPEPLinearSolver::AddPoleTerms(const ComplexOperator &B,
+void SlepcPEPLinearSolver::AddPoleTerms(const ComplexOperator &B, int m,
                                         const std::vector<std::complex<double>> &poles,
                                         const std::vector<std::complex<double>> &coeffs)
 {
   MFEM_VERIFY(!opK, "The rational terms of SlepcPEPLinearSolver must be added before its "
                     "problem (SetOperators)!");
-  rational.Add(B, poles, coeffs);
-  for (std::size_t j = 0; j < poles.size(); j++)
+  rational.Add(B, m, poles, coeffs);
+  while (xa.size() < rational.NumPoles())
   {
-    xa.emplace_back(B.Height()).UseDevice(true);
-    ya.emplace_back(B.Height()).UseDevice(true);
+    const int size = rational.BlockSize(xa.size());
+    xa.emplace_back(size).UseDevice(true);
+    ya.emplace_back(size).UseDevice(true);
   }
 }
 
@@ -911,7 +918,7 @@ void SlepcPEPLinearSolver::SetOperatorsImpl(const ComplexOperator &K,
   opM = &M;
   if (first)
   {
-    const PetscInt n = (2 + static_cast<PetscInt>(xa.size())) * opK->Height();
+    const PetscInt n = 2 * static_cast<PetscInt>(opK->Height()) + rational.BlockSize();
     PalacePetscCall(
         MatCreateShell(GetComm(), n, n, PETSC_DECIDE, PETSC_DECIDE, (void *)this, &A0));
     PalacePetscCall(
@@ -960,7 +967,7 @@ void SlepcPEPLinearSolver::SetBMat(const Operator &B)
 {
   SlepcEigenvalueSolver::SetBMat(B);
 
-  const PetscInt n = (2 + static_cast<PetscInt>(xa.size())) * B.Height();
+  const PetscInt n = 2 * static_cast<PetscInt>(B.Height()) + rational.BlockSize();
   PalacePetscCall(
       MatCreateShell(GetComm(), n, n, PETSC_DECIDE, PETSC_DECIDE, (void *)this, &B0));
   PalacePetscCall(
@@ -1031,7 +1038,7 @@ void SlepcPEPLinearSolver::GetEigenvector(int i, ComplexVector &x) const
       v0,
       "Must call SetOperators before using GetEigenvector for SLEPc eigenvalue solver!");
   PalacePetscCall(EPSGetEigenvector(eps, i, v0, nullptr));
-  PalacePetscCall(FromPetscVec(v0, x, 0, 2 + static_cast<int>(xa.size())));
+  PalacePetscCall(FromPetscVec(v0, x, x2, &xa));
   if (xscale.get()[i] > 0.0)
   {
     x *= xscale.get()[i];
@@ -1042,7 +1049,7 @@ PetscReal SlepcPEPLinearSolver::GetResidualNorm(PetscScalar l, const ComplexVect
                                                 ComplexVector &r) const
 {
   // Compute the i-th eigenpair residual: || T(λ) x ||₂ = || (K + λ C + λ² M) x ||₂ for
-  // eigenvalue λ, with every rational term (Σⱼ cⱼ λ² / (λ - pⱼ)) B x.
+  // eigenvalue λ, with every rational term (Σⱼ cⱼ λᵐ / (λ - pⱼ)) B x.
   opK->Mult(x, r);
   if (opC)
   {
@@ -1050,8 +1057,8 @@ PetscReal SlepcPEPLinearSolver::GetResidualNorm(PetscScalar l, const ComplexVect
   }
   opM->AddMult(x, r, l * l);
   rational.AddMult(
-      x, [l](std::complex<double> c, std::complex<double> p)
-      { return c * l * l / (l - p); }, r);
+      x, [l](int m, std::complex<double> c, std::complex<double> p)
+      { return c * (m == 1 ? l : l * l) / (l - p); }, r);
   return linalg::Norml2(GetComm(), r);
 }
 
@@ -1916,10 +1923,11 @@ PetscErrorCode __mat_apply_PEPLinear_L0(Mat A, Vec x, Vec y)
 {
   // Apply the linearized operator L₀ = [  0  I ]
   //                                    [ -K -C ] ,
-  // or with rational terms (auxiliary blocks uⱼ = wⱼ / γ, scaled poles qⱼ = pⱼ / γ):
-  //                               L₀ = [  0  I   0     ]
-  //                                    [ -K -C  -cⱼ Bⱼ ]
-  //                                    [  0  0   qⱼ I  ] .
+  // or with rational terms (scaled poles qⱼ = pⱼ / γ), for m = 2 (auxiliary blocks
+  // uⱼ = wⱼ / γ), and for m = 1 (uⱼ = wⱼ):
+  //                L₀ = [  0  I   0     ]          [  0  I   0         ]
+  //                     [ -K -C  -cⱼ Bⱼ ] ,        [ -K -C  -cⱼ / γ Bⱼ ]
+  //                     [  0  0   qⱼ I  ]          [  0  I   qⱼ I      ] .
   PetscFunctionBeginUser;
   palace::slepc::SlepcPEPLinearSolver *ctx;
   PetscCall(MatShellGetContext(A, (void **)&ctx));
@@ -1935,15 +1943,17 @@ PetscErrorCode __mat_apply_PEPLinear_L0(Mat A, Vec x, Vec y)
     ctx->y2 = 0.0;
   }
   ctx->rational.AddMult(
-      ctx->xa, [](std::complex<double> c, std::complex<double>) { return c; }, ctx->y2);
+      ctx->xa, [ctx](int m, std::complex<double> c, std::complex<double>)
+      { return (m == 1) ? c / ctx->gamma : c; }, ctx->y2);
   ctx->y2 *= ctx->gamma;
   ctx->opK->AddMult(ctx->x1, ctx->y2, std::complex<double>(1.0, 0.0));
   ctx->y2 *= -ctx->delta;
   for (std::size_t k = 0; k < ctx->xa.size(); k++)
   {
-    ctx->ya[k].AXPBY(ctx->rational.Pole(k) / ctx->gamma, ctx->xa[k], 0.0);
+    ctx->rational.Restrict(ctx->x2, k, ctx->ya[k]);
+    ctx->ya[k].AXPBY(ctx->rational.Pole(k) / ctx->gamma, ctx->xa[k],
+                     (ctx->rational.Power(k) == 1) ? 1.0 : 0.0);
   }
-  ctx->rational.Mask(ctx->ya);
   PetscCall(ToPetscVec(ctx->y1, ctx->y2, y, &ctx->ya));
 
   PetscFunctionReturn(PETSC_SUCCESS);
@@ -1955,7 +1965,8 @@ PetscErrorCode __mat_apply_PEPLinear_L1(Mat A, Vec x, Vec y)
   //                                    [ 0  M ] ,
   // or with rational terms:       L₁ = [ I  0  0 ]
   //                                    [ 0  M  0 ]
-  //                                    [ 0 -I  I ] .
+  //                                    [ 0 -I  I ] ,
+  // without the -I for m = 1.
   PetscFunctionBeginUser;
   palace::slepc::SlepcPEPLinearSolver *ctx;
   PetscCall(MatShellGetContext(A, (void **)&ctx));
@@ -1967,9 +1978,9 @@ PetscErrorCode __mat_apply_PEPLinear_L1(Mat A, Vec x, Vec y)
   ctx->y2 *= ctx->delta * ctx->gamma * ctx->gamma;
   for (std::size_t k = 0; k < ctx->xa.size(); k++)
   {
-    ctx->ya[k].AXPBYPCZ(1.0, ctx->xa[k], -1.0, ctx->x2, 0.0);
+    ctx->rational.Restrict(ctx->x2, k, ctx->ya[k]);
+    ctx->ya[k].AXPBY(1.0, ctx->xa[k], (ctx->rational.Power(k) == 1) ? 0.0 : -1.0);
   }
-  ctx->rational.Mask(ctx->ya);
   PetscCall(ToPetscVec(ctx->y1, ctx->y2, y, &ctx->ya));
 
   PetscFunctionReturn(PETSC_SUCCESS);
@@ -2008,10 +2019,11 @@ PetscErrorCode __pc_apply_PEPLinear(PC pc, Vec x, Vec y)
   //                    [ -K -C ] ,       [ 0  M ] .
   // Enforces the divergence-free constraint using the supplied projector.
   // With rational terms, block elimination of the auxiliary rows (right-hand sides bⱼ)
-  // leaves one solve with T(σ) = K + σ C + σ² M + Σⱼ cⱼ σ² / (σ - pⱼ) Bⱼ, the operator of
+  // leaves one solve with T(σ) = K + σ C + σ² M + Σⱼ cⱼ σᵐ / (σ - pⱼ) Bⱼ, the operator of
   // the linear solver, for the second block y₂:
-  //   T(σ) y₂ = K x₁ - σ / (δ γ) x₂ + Σⱼ cⱼ σ γ / (σ - pⱼ) Bⱼ bⱼ ,
-  //   y₁ = γ / σ (y₂ - x₁) ,   uⱼ = (σ y₂ - γ bⱼ) / (σ - pⱼ) .
+  //   T(σ) y₂ = K x₁ - σ / (δ γ) x₂ + Σⱼ cⱼ σ γᵐ⁻¹ / (σ - pⱼ) Bⱼ bⱼ ,
+  //   y₁ = γ / σ (y₂ - x₁) ,   uⱼ = (σ y₂ - γ bⱼ) / (σ - pⱼ) ,
+  // with γ (y₂ - bⱼ) / (σ - pⱼ) instead for m = 1.
   PetscFunctionBeginUser;
   palace::slepc::SlepcPEPLinearSolver *ctx;
   PetscCall(PCShellGetContext(pc, (void **)&ctx));
@@ -2044,8 +2056,9 @@ PetscErrorCode __pc_apply_PEPLinear(PC pc, Vec x, Vec y)
     ctx->y1.AXPBY(-ctx->sigma / (ctx->delta * ctx->gamma), ctx->x2, 0.0);  // Temporarily
     ctx->opK->AddMult(ctx->x1, ctx->y1, std::complex<double>(1.0, 0.0));
     ctx->rational.AddMult(
-        ctx->xa, [ctx](std::complex<double> c, std::complex<double> p)
-        { return c * ctx->sigma * ctx->gamma / (ctx->sigma - p); }, ctx->y1);
+        ctx->xa, [ctx](int m, std::complex<double> c, std::complex<double> p)
+        { return c * ctx->sigma * (m == 1 ? 1.0 : ctx->gamma) / (ctx->sigma - p); },
+        ctx->y1);
     ctx->opInv->Mult(ctx->y1, ctx->y2);
     if (ctx->opProj)
     {
@@ -2056,9 +2069,10 @@ PetscErrorCode __pc_apply_PEPLinear(PC pc, Vec x, Vec y)
     for (std::size_t k = 0; k < ctx->xa.size(); k++)
     {
       const std::complex<double> d = ctx->sigma - ctx->rational.Pole(k);
-      ctx->ya[k].AXPBYPCZ(ctx->sigma / d, ctx->y2, -ctx->gamma / d, ctx->xa[k], 0.0);
+      ctx->rational.Restrict(ctx->y2, k, ctx->ya[k]);
+      ctx->ya[k].AXPBY(-ctx->gamma / d, ctx->xa[k],
+                       ((ctx->rational.Power(k) == 1) ? ctx->gamma : ctx->sigma) / d);
     }
-    ctx->rational.Mask(ctx->ya);
 
     ctx->y1.AXPBYPCZ(ctx->gamma / ctx->sigma, ctx->y2, -ctx->gamma / ctx->sigma, ctx->x1,
                      0.0);

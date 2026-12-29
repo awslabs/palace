@@ -47,35 +47,40 @@ struct PoleTerms
 }  // namespace nleps
 
 //
-// Rational terms (Σⱼ cⱼ λ² / (λ - pⱼ)) B of a quadratic eigenvalue problem, for the
-// eigensolvers which linearize the problem: a term is exact with one auxiliary block
-// λ² / (λ - pⱼ) x for each pole (Su and Bai, Solving rational eigenvalue problems via
+// Rational terms (Σⱼ cⱼ λᵐ / (λ - pⱼ)) B of a quadratic eigenvalue problem, m = 1 or 2, for
+// the eigensolvers which linearize the problem: a term is exact with one auxiliary block
+// λᵐ / (λ - pⱼ) x for each pole (Su and Bai, Solving rational eigenvalue problems via
 // linearization, SIAM J. Matrix Anal. Appl. 2011), so that a problem whose only
-// nonlinearity is rational is a linear eigenvalue problem. The auxiliary unknown of a pole
-// exists only on the true dofs where its B has a nonzero row: a full-size block would give
-// the linearization the eigenvalue pⱼ once for each true dof outside the support of B,
-// with a zero x, which is not an eigenvalue of the problem.
+// nonlinearity is rational is a linear eigenvalue problem. The auxiliary block of a pole
+// has only the true dofs where its B has a nonzero row: a full-size block would give the
+// linearization the eigenvalue pⱼ once for each true dof outside the support of B, with a
+// zero x, which is not an eigenvalue of the problem, and its size matters, as every vector
+// of the Krylov subspace has all of the blocks. A term with poles near zero should have
+// m = 1: λ² / (λ - pⱼ) is then close to λ, and when such terms cancel, the errors of the
+// linear solves are amplified and give spurious eigenvalues.
 //
 class RationalTerms
 {
 private:
-  // The matrices B (not owned) with the masks of their supports (1 on the true dofs where
-  // B has a nonzero row, 0 elsewhere), and for each pole its term and its coefficient.
+  // The matrices B (not owned) with their supports (the true dofs where B has a nonzero
+  // row) and their powers m, and for each pole its term and its coefficient.
   std::vector<const ComplexOperator *> ops;
-  std::vector<Vector> masks;
+  std::vector<mfem::Array<int>> supports;
+  std::vector<int> powers;
   std::vector<std::size_t> terms;
   std::vector<std::complex<double>> poles, coeffs;
 
-  // Workspace vector.
-  mutable ComplexVector z;
+  // Workspace vectors, on all true dofs and on a support.
+  mutable ComplexVector z, zs;
 
 public:
   // Add a term. Its poles are nonzero (a zero pole is a term c λ B) and distinct.
-  void Add(const ComplexOperator &B, const std::vector<std::complex<double>> &p,
+  void Add(const ComplexOperator &B, int m, const std::vector<std::complex<double>> &p,
            const std::vector<std::complex<double>> &c)
   {
     MFEM_VERIFY(!p.empty() && p.size() == c.size(),
                 "A rational term of an eigenvalue problem needs one coefficient per pole!");
+    MFEM_VERIFY(m == 1 || m == 2, "Invalid power of a rational eigenvalue problem term!");
     for (std::size_t j = 0; j < p.size(); j++)
     {
       MFEM_VERIFY(p[j] != 0.0, "A rational term of an eigenvalue problem has a zero pole!");
@@ -88,6 +93,7 @@ public:
       terms.push_back(ops.size());
     }
     ops.push_back(&B);
+    powers.push_back(m);
     poles.insert(poles.end(), p.begin(), p.end());
     coeffs.insert(coeffs.end(), c.begin(), c.end());
 
@@ -95,19 +101,33 @@ public:
     // on every true dof it acts on, and essential dofs are eliminated with a zero diagonal.
     ComplexVector diag(B.Height());
     B.AssembleDiagonal(diag);
-    auto &mask = masks.emplace_back(B.Height());
-    mask.UseDevice(true);
+    auto &support = supports.emplace_back();
     const auto *dr = diag.Real().HostRead();
     const auto *di = diag.Imag().HostRead();
-    auto *m = mask.HostWrite();
     for (int i = 0; i < B.Height(); i++)
     {
-      m[i] = (dr[i] != 0.0 || di[i] != 0.0) ? 1.0 : 0.0;
+      if (dr[i] != 0.0 || di[i] != 0.0)
+      {
+        support.Append(i);
+      }
     }
   }
 
   std::size_t NumPoles() const { return poles.size(); }
   std::complex<double> Pole(std::size_t k) const { return poles[k]; }
+  int Power(std::size_t k) const { return powers[terms[k]]; }
+
+  // The size of the auxiliary block of pole k on this process, and that of all of them.
+  int BlockSize(std::size_t k) const { return supports[terms[k]].Size(); }
+  int BlockSize() const
+  {
+    int size = 0;
+    for (std::size_t k = 0; k < poles.size(); k++)
+    {
+      size += BlockSize(k);
+    }
+    return size;
+  }
 
   // The linearization requires a shift-and-invert spectral transformation, with a shift
   // which is not a pole.
@@ -121,25 +141,30 @@ public:
     }
   }
 
-  // y += Σₜ Bₜ (Σⱼ f(cₜⱼ, pₜⱼ) aₜⱼ) for the auxiliary blocks a.
+  // y += Σₜ Bₜ (Σⱼ f(mₜ, cₜⱼ, pₜⱼ) aₜⱼ) for the auxiliary blocks a.
   template <typename Function>
   void AddMult(const std::vector<ComplexVector> &a, Function &&f, ComplexVector &y) const
   {
     std::size_t k = 0;
     for (std::size_t t = 0; t < ops.size(); t++)
     {
+      zs.SetSize(supports[t].Size());
+      zs.UseDevice(true);
+      zs = 0.0;
+      for (; k < poles.size() && terms[k] == t; k++)
+      {
+        zs.AXPY(f(powers[t], coeffs[k], poles[k]), a[k]);
+      }
       z.SetSize(ops[t]->Height());
       z.UseDevice(true);
       z = 0.0;
-      for (; k < poles.size() && terms[k] == t; k++)
-      {
-        z.AXPY(f(coeffs[k], poles[k]), a[k]);
-      }
+      z.Real().SetSubVector(supports[t], zs.Real());
+      z.Imag().SetSubVector(supports[t], zs.Imag());
       ops[t]->AddMult(z, y, std::complex<double>(1.0, 0.0));
     }
   }
 
-  // y += Σₜ (Σⱼ f(cₜⱼ, pₜⱼ)) Bₜ x.
+  // y += Σₜ (Σⱼ f(mₜ, cₜⱼ, pₜⱼ)) Bₜ x.
   template <typename Function>
   void AddMult(const ComplexVector &x, Function &&f, ComplexVector &y) const
   {
@@ -149,20 +174,20 @@ public:
       std::complex<double> s = 0.0;
       for (; k < poles.size() && terms[k] == t; k++)
       {
-        s += f(coeffs[k], poles[k]);
+        s += f(powers[t], coeffs[k], poles[k]);
       }
-      ops[t]->AddMult(x, y, s);
+      if (s != 0.0)
+      {
+        ops[t]->AddMult(x, y, s);
+      }
     }
   }
 
-  // Restrict the auxiliary blocks to the supports of the B of their terms.
-  void Mask(std::vector<ComplexVector> &a) const
+  // The restriction of x to the auxiliary block a of pole k.
+  void Restrict(const ComplexVector &x, std::size_t k, ComplexVector &a) const
   {
-    for (std::size_t k = 0; k < poles.size(); k++)
-    {
-      a[k].Real() *= masks[terms[k]];
-      a[k].Imag() *= masks[terms[k]];
-    }
+    x.Real().GetSubVector(supports[terms[k]], a.Real());
+    x.Imag().GetSubVector(supports[terms[k]], a.Imag());
   }
 };
 
@@ -226,11 +251,11 @@ public:
     MFEM_ABORT("SetOperators not defined!");
   }
 
-  // Add the rational term (Σⱼ cⱼ λ² / (λ - pⱼ)) B to the quadratic eigenvalue problem, for
-  // the solvers which linearize it (see RationalTerms). Must be called on every process
-  // before SetOperators. The linear solver (SetLinearSolver) must then solve with T(σ),
-  // which includes every rational term at the shift σ.
-  virtual void AddPoleTerms(const ComplexOperator &B,
+  // Add the rational term (Σⱼ cⱼ λᵐ / (λ - pⱼ)) B, m = 1 or 2, to the quadratic eigenvalue
+  // problem, for the solvers which linearize it (see RationalTerms). Must be called on
+  // every process before SetOperators. The linear solver (SetLinearSolver) must then solve
+  // with T(σ), which includes every rational term at the shift σ.
+  virtual void AddPoleTerms(const ComplexOperator &B, int m,
                             const std::vector<std::complex<double>> &poles,
                             const std::vector<std::complex<double>> &coeffs)
   {

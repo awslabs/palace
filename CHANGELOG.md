@@ -143,6 +143,10 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
 
 #### Performance Improvements
 
+  - The eigenvalue solvers store the additional unknowns of frequency-dependent
+    permittivities (`Drude`, `Debye`, `Lorentz` and `PoleResidue` terms) only in the region
+    of the material, instead of in vectors of the size of the problem.
+    [PR NNNN](https://github.com/awslabs/palace/pull/NNNN).
   - At `Problem.Verbose: 0`, mesh reports show the global element count and omit the
     detailed quality statistics. [PR 1316](https://github.com/awslabs/palace/pull/1316).
   - Added STRUMPACK patches for

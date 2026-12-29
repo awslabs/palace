@@ -571,7 +571,7 @@ EigenSolver::Solve(const std::vector<std::unique_ptr<Mesh>> &mesh) const
     std::size_t num_poles = 0;
     for (std::size_t t = 0; t < pole_ops.size(); t++)
     {
-      eigen->AddPoleTerms(*pole_ops[t], pole_p[t], pole_c[t]);
+      eigen->AddPoleTerms(*pole_ops[t], 2, pole_p[t], pole_c[t]);
       num_poles += pole_p[t].size();
     }
     if (exact_poles)
