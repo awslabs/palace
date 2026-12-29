@@ -793,6 +793,15 @@ class Palace(CMakePackage, CudaPackage, ROCmPackage):
                 sha256="45e0b4c05d5dee5b6246c207073249dfcd7e8b40a31c9abc843cccbef05ca1e3",
                 when="@4.10:",
             ),
+            # https://github.com/mfem/mfem/pull/5862 (narrow to @4.10.0 once merged upstream
+            # and Lookahead flags it): Mesh::MakePeriodic and the Gmsh reader reject periodic
+            # vertex identifications which merge different edges into one
+            patch(
+                "https://github.com/mfem/mfem/commit/"
+                "c2912ff37feb5db585a425e599f255911c517c3a.diff?full_index=1",
+                sha256="4b2582b1c856cb165294981b843b98b89105ad7290fe2c98c144e6a45c0b0dbd",
+                when="@4.10:",
+            ),
         ],
     )
 

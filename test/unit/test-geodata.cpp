@@ -13,6 +13,7 @@
 #include <nlohmann/json.hpp>
 #include <catch2/generators/catch_generators_all.hpp>
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
+#include <catch2/matchers/catch_matchers_string.hpp>
 
 #include "fixtures.hpp"
 #include "test-helpers.hpp"
@@ -841,6 +842,64 @@ TEST_CASE("PeriodicGmsh", "[geodata][Serial]")
   REQUIRE(mesh::DeterminePeriodicVertexMapping(
               mesh, boundary_torus.periodic.boundary_pairs.front())
               .empty());
+}
+
+TEST_CASE("PeriodicMergedEdges", "[geodata][Serial]")
+{
+  // MFEM identifies each edge of a mesh by its two vertices. With two tetrahedra across the
+  // period, identifying the periodic boundaries would make the edges from a vertex in the
+  // middle to two periodic copies of another vertex one edge, and the finite element spaces
+  // wrong (issue 1368). Mesh::MakePeriodic and the Gmsh reader reject such identifications
+  // (mfem/mfem#5862). With three tetrahedra across, the identification merges no edges.
+  for (int nx : {2, 3})
+  {
+    CAPTURE(nx);
+    const auto mesh = mfem::Mesh::MakeCartesian3D(nx, 3, 3, mfem::Element::TETRAHEDRON);
+    const auto v2v = mesh.CreatePeriodicVertexMapping({mfem::Vector({1.0, 0.0, 0.0})});
+
+    // The same mesh and identification, as a Gmsh mesh with periodic nodes.
+    std::ostringstream msh;
+    msh.precision(17);
+    msh << "$MeshFormat\n2.2 0 8\n$EndMeshFormat\n$Nodes\n" << mesh.GetNV() << '\n';
+    for (int v = 0; v < mesh.GetNV(); v++)
+    {
+      const double *x = mesh.GetVertex(v);
+      msh << v + 1 << ' ' << x[0] << ' ' << x[1] << ' ' << x[2] << '\n';
+    }
+    msh << "$EndNodes\n$Elements\n" << mesh.GetNE() << '\n';
+    for (int e = 0; e < mesh.GetNE(); e++)
+    {
+      const int *v = mesh.GetElement(e)->GetVertices();
+      msh << e + 1 << " 4 2 1 1 " << v[0] + 1 << ' ' << v[1] + 1 << ' ' << v[2] + 1 << ' '
+          << v[3] + 1 << '\n';
+    }
+    std::ostringstream pairs;
+    int num_pairs = 0;
+    for (int v = 0; v < mesh.GetNV(); v++)
+    {
+      if (v2v[v] != v)
+      {
+        pairs << v + 1 << ' ' << v2v[v] + 1 << '\n';
+        num_pairs++;
+      }
+    }
+    msh << "$EndElements\n$Periodic\n1\n2 1 2\n"
+        << num_pairs << '\n'
+        << pairs.str() << "$EndPeriodic\n";
+    std::istringstream fi(msh.str());
+
+    if (nx == 2)
+    {
+      CHECK_THROWS_WITH(mfem::Mesh::MakePeriodic(mesh, v2v),
+                        ContainsSubstring("merges different edges"));
+      CHECK_THROWS_WITH(mfem::Mesh(fi), ContainsSubstring("merges different edges"));
+    }
+    else
+    {
+      CHECK_NOTHROW(mfem::Mesh::MakePeriodic(mesh, v2v));
+      CHECK_NOTHROW(mfem::Mesh(fi));
+    }
+  }
 }
 
 TEST_CASE_METHOD(palace::test::SharedTempDir, "Interior boundary mesh cracking",

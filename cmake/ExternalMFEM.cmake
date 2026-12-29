@@ -607,6 +607,16 @@ download_patch(MFEM_PATCH_FILES "${MFEM_PATCH_DIR}"
   45e0b4c05d5dee5b6246c207073249dfcd7e8b40a31c9abc843cccbef05ca1e3
 )
 
+# https://github.com/mfem/mfem/pull/5862
+# Mesh::MakePeriodic and the Gmsh reader reject periodic vertex identifications which merge
+# different edges into one, such as the two edges from a vertex to two periodic copies of
+# another vertex. The commit of the code, without its CHANGELOG.
+download_patch(MFEM_PATCH_FILES "${MFEM_PATCH_DIR}"
+  mfem_pr5862.diff
+  "https://github.com/mfem/mfem/commit/c2912ff37feb5db585a425e599f255911c517c3a.diff?full_index=1"
+  4b2582b1c856cb165294981b843b98b89105ad7290fe2c98c144e6a45c0b0dbd
+)
+
 include(ExternalProject)
 ExternalProject_Add(mfem
   DEPENDS           ${MFEM_DEPENDENCIES}
