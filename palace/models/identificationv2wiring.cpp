@@ -1725,16 +1725,28 @@ WiredLookup WireLookup(MPI_Comm comm, const ResponseCorrection &request,
       Mpi::Root(comm) ? static_cast<std::int64_t>(PackHandOver(h).size()) : 0;
   MPI_Bcast(&bytes, 1, MPI_INT64_T, 0, comm);
   out.handover_bytes = static_cast<std::size_t>(bytes);
-  auto files = HandOverDumpFiles(h);
   EnsureDirectory(dir / "handover", comm);
+  // The dump's arrays are made on the root alone (it writes them); a stop there is told on
+  // every rank.
+  std::string dump_stop;
   if (Mpi::Root(comm))
   {
-    files.merge(WiringDumpFiles(h, handed));
-    WriteEdgeStageDump(dir / "handover", files);
-    const double seconds =
-        std::chrono::duration<double>(std::chrono::steady_clock::now() - started).count();
-    Mpi::Print(comm, "{}", WiringLine(handed, stations, h, files.size(), seconds));
+    try
+    {
+      auto files = HandOverDumpFiles(h);
+      files.merge(WiringDumpFiles(h, handed));
+      WriteEdgeStageDump(dir / "handover", files);
+      const double seconds =
+          std::chrono::duration<double>(std::chrono::steady_clock::now() - started).count();
+      Mpi::Print(comm, "{}", WiringLine(handed, stations, h, files.size(), seconds));
+    }
+    catch (const std::exception &e)
+    {
+      dump_stop =
+          std::string("IDENTIFICATION v2 STOP in the hand-over's dump: ") + e.what();
+    }
   }
+  StopOnRootText(comm, dump_stop);
   return out;
 }
 
