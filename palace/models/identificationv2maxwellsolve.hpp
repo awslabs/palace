@@ -123,7 +123,7 @@ MaxwellServedSolve ServeMaxwellSolvedRun(mfem::ParMesh &mesh, const ServingRoute
 // WR-R34): field F's cells cells_of(F) (a throw on any rank told on every rank); the
 // fields in a row whose cells are the same (SameCellGeometry) on the same Nedelec space,
 // agreed over the ranks, form a group served by ONE build of the cut-cell rules, never held
-// (DeviceCellEnergiesStreamed: an element's rules built, read by each field's sums with
+// (DeviceCellEnergiesStreamed: a block's rules built, read by each field's sums with
 // MaxwellCellIntegrand of its real and imaginary parts on one shapes table, dropped): one
 // build for every mode or driven sample of a mesh whose cells stay; each field's records
 // bit for bit as on its own cells; the next field's cells are formed before a group's
