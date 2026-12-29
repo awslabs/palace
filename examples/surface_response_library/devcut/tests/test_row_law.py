@@ -54,6 +54,7 @@ class KeywordWorker:
     region_size_max_um = None   # P10BC-R100: no cap rung (mesh.Worker's default)
     wall_end_extent_um = None   # BF-R11, R14: no wall-end bound (mesh.Worker's default)
     far = None   # the far recipe: none (mesh.Worker's default)
+    join_next_seeds, first_failure, gated = (), None, mesh.Worker.gated   # the seed way's rule (mesh.Worker's defaults)
 
     def __init__(self):
         self.calls = []

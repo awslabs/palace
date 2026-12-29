@@ -46,16 +46,19 @@ DELAUNAY_REFUSED = "DelaunayRefused("   # BF-R5 (MINOR-3): the record of a first
 # (Gmsh 4.15.2's Netgen optimizer dies on some cavities' zero-volume slivers); R185: only where both deaths left the cavity
 # mark, and then the model's every join is by the front (FrontDecided)
 JOIN_CRASH_RC = -signal.SIGSEGV
-# THE SEED WAY'S SEEDS, in this order: the next two after Gmsh's default Mesh.RandomSeed (1); no other basis
+# THE SEED WAY'S SEEDS, in this order: the next two after Gmsh's default Mesh.RandomSeed (1); no other basis. ITS RULE: a
+# build is never given another seed after any check or gate of it has failed; a seed re-makes only a build whose every
+# failure was a crash of the cavity mesher (Worker.gated; devcut.build.seed_way_open)
 SEED_WAY_SEEDS = (2, 3)
 
 
 class SeedDecided(Exception):
     """THE SEED WAY, A THIRD MODEL-WIDE WAY: a join child of the model's front build (or of its build at a
     seed) died by SIGSEGV inside the cavity's volume mesh generation (it left the cavity mark): the model is to be built
-    once more with EVERY join by the first way at the seed NEXT_SEED. Raised by join ONLY after such a crash, never after a
-    failed check or gate: a model that fails a check or a gate is not retried with another seed (that would be fishing
-    for a pass). Decided by devcut.build.build_at_depth (DECISION: the tag, the way that crashed, its seed, the code)."""
+    once more with EVERY join by the first way at the seed NEXT_SEED. Raised by join ONLY after such a crash and only
+    while the build holds a seed (Worker.join_next_seeds): a build is never given another seed after any check or gate
+    of it has failed (Worker.gated; that would be fishing for a pass). Decided by devcut.build.build_at_depth (DECISION:
+    the tag, the way that crashed, its seed, the code)."""
 
     def __init__(self, tag, way, seed, rc, next_seed):
         super().__init__("the join of %s by the %s died by SIGSEGV in the cavity's mesher: every join by the first way at "
@@ -94,11 +97,22 @@ class Worker:
         None: no 16th token, today's line. FAR (the far recipe): {"recipe", "ends": MODEL/slot-ends.json,
         "form"}: the 17th and 18th tokens of every job (far_form; the cure's ends); None: today's recipe, today's lines.
         JOIN_SEED: every join of the build is by the seed way at that seed (join's SEED); JOIN_NEXT_SEEDS: the
-        seeds left after a marked crash of this build's front or seed way (join's NEXT_SEEDS; (): JOIN-FAULT as before)."""
+        seeds left after a marked crash of this build's front or seed way (join's NEXT_SEEDS; (): JOIN-FAULT as before),
+        taken away at the build's first failure (gated). FIRST_FAILURE: the tag of the build's first attempt, level or leg
+        that did not pass (None: none yet)."""
         self.log, self.p, self.gmsh = log, None, {}
         self.region_size_max_um, self.join_front = region_size_max_um, join_front
-        self.join_seed, self.join_next_seeds = join_seed, tuple(join_next_seeds)
+        self.join_seed, self.join_next_seeds, self.first_failure = join_seed, tuple(join_next_seeds), None
         self.wall_end_extent_um, self.far = wall_end_extent_um, far
+
+    def gated(self, tag, gates):
+        """THE SEED WAY'S RULE: a build is never given another seed after any check or gate of it has failed. An attempt, a
+        level or a leg of this build that did not pass (GATES: its record's; a failed join check, the mesher's failure, a
+        fault or a gate alike) takes the build's seeds away (a later marked crash: JOIN-FAULT as before); the first such
+        tag is the build's FIRST_FAILURE."""
+        if not gates["pass"]:
+            self.join_next_seeds = ()
+            self.first_failure = tag if self.first_failure is None else self.first_failure
 
     def start(self):
         env = dict(os.environ, **SINGLE_THREAD)
@@ -377,6 +391,7 @@ def attempt(w, dev, d, tag, numbers, R, timeout=JOB_TIMEOUT_S, row_law="today", 
         if gap_field is not None and rec["mesh"]["thick"]["ok"]:  # JG-R15 / H2: the ray-independent count N2 of every
             rec["gap_counts"] = jgap.gap_counts(d, tag)   # B8 gap, beside G4; BF-R12: on a thick mesh the mesher's record holds
     rec["gate_wall_s"] = round(time.time() - t1, 2)
+    w.gated(tag, rec["gates"])   # the seed way's rule: a failed attempt takes the build's seeds away
     return rec
 
 

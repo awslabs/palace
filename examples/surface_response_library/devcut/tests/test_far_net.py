@@ -42,7 +42,7 @@ def planted(plan, cls=False, far=FAR, levels=("cr2",), front=False, ladder=recip
         calls.append(("worker", (far or {}).get("form"), (region_size_max_um, wall_end_extent_um, join_front),
                       tuple(join_next_seeds)))
         return mock.MagicMock(gmsh={}, far=far, region_size_max_um=region_size_max_um,
-                              wall_end_extent_um=wall_end_extent_um, join_front=join_front)
+                              wall_end_extent_um=wall_end_extent_um, join_front=join_front, first_failure=None)
 
     def base(w, dev, d, R, **kw):
         if w.far is not None and w.far.get("form") is None:   # the class switch, as base_and_retry decides it, by the
