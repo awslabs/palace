@@ -24,7 +24,8 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     frequencies (GHz) of a driven sweep corrected after the solve, matched as
     `Solver.Driven.Save` is (of an adaptive sweep, its post-processed points); absent,
     every post-processed point is corrected, as before. A point not named is not served:
-    its rows of `surface-participation.csv` keep their raw values, with the reason
+    its rows of `surface-participation.csv` keep their raw `p` and `Q` and read NaN in
+    their corrected columns, with the reason
     `frequency not corrected (CorrectedFrequencies)` and the summary `DO-NOT-USE`;
     `palace.json`'s `V2Serving` counts them (`NotCorrected`) and lists each in `Fields`
     with `Corrected: false`; the log names them. A named point's outputs are those of a

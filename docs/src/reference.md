@@ -3897,7 +3897,7 @@ matched and snapped as `"Save"`'s entries are (of an adaptive sweep, the same: t
 it post-processes; its reduced-order model is built as before). A point not named is not
 served (no cut, no ledger, no stored model for it; the batch law and its cap count the
 corrected fields only): its rows of `surface-participation.csv` keep their raw `p` and
-`Q`, their corrected columns read the raw values, their `reason` reads `frequency not
+`Q`, their corrected columns read NaN, their `reason` reads `frequency not
 corrected (CorrectedFrequencies)` and their summary `DO-NOT-USE` (its resolution is not
 read); `palace.json`'s `SurfaceResponse.V2Serving` counts them (`NotCorrected`) and lists
 each in `Fields` with `Source`, `Frequency`, `Excitation`, `RawTotal` and `Corrected`
