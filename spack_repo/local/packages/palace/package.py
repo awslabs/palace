@@ -793,6 +793,16 @@ class Palace(CMakePackage, CudaPackage, ROCmPackage):
                 sha256="45e0b4c05d5dee5b6246c207073249dfcd7e8b40a31c9abc843cccbef05ca1e3",
                 when="@4.10:",
             ),
+            # https://github.com/mfem/mfem/pull/5778 (narrow to @4.10.0 once merged upstream
+            # and Lookahead flags it): grid functions on nonconforming meshes are saved with
+            # the signs of their local degrees of freedom
+            patch(
+                "https://raw.githubusercontent.com/awslabs/palace/"
+                "6f664180e7041e2fbc665c25915dc834c4288f03/extern/patch/mfem/"
+                "mfem_pr5778.diff",
+                sha256="f331a60da3c314f75dba29f122f79f5de2a699c4357bf703d4f6036210e29d76",
+                when="@4.10:",
+            ),
         ],
     )
 

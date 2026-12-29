@@ -1078,6 +1078,88 @@ TEST_CASE_METHOD(test::SharedTempDir, "Field export",
   }
 }
 
+// The grid function files of E and V of an electrostatic solution on a nonconforming mesh,
+// read back with the mesh file of each process, satisfy E = -∇V. This fails if the values
+// on the edges and faces shared between processes do not have the signs of the local mesh.
+TEST_CASE_METHOD(test::SharedTempDir, "Grid function output of a nonconforming mesh",
+                 "[postoperator][gridfunction][Serial][Parallel]")
+{
+  const auto type = GENERATE(mfem::Element::TETRAHEDRON, mfem::Element::HEXAHEDRON);
+  CAPTURE(type);
+  Units units(0.496, 1.453);
+  IoData iodata = IoData(units);
+  iodata.domains.materials.emplace_back().attributes = {1};
+  iodata.boundaries.pec.attributes = {1};
+  iodata.problem.type = ProblemType::ELECTROSTATIC;
+  iodata.problem.output_formats.gridfunction = true;
+  iodata.problem.output_formats.paraview = false;
+  iodata.problem.output = temp_dir.string();
+  iodata.solver.order = 2;
+  iodata.solver.electrostatic.n_post = 1;
+  iodata.CheckConfiguration();
+
+  auto comm = Mpi::World();
+  auto serial_mesh =
+      std::make_unique<mfem::Mesh>(mfem::Mesh::MakeCartesian3D(3, 3, 3, type));
+  iodata.model.Lc = mesh::ComputeReferenceLength(serial_mesh, comm);
+  iodata.NondimensionalizeInputs(serial_mesh);
+  serial_mesh->EnsureNCMesh(true);
+  auto par_mesh = std::make_unique<mfem::ParMesh>(comm, *serial_mesh);
+  mfem::Array<int> refine;
+  for (int i = 0; i < par_mesh->GetNE(); i += 5)
+  {
+    refine.Append(i);
+  }
+  par_mesh->GeneralRefinement(refine, 1);
+  REQUIRE(par_mesh->Nonconforming());
+  std::vector<std::unique_ptr<Mesh>> mesh;
+  mesh.push_back(std::make_unique<Mesh>(std::move(par_mesh)));
+
+  LaplaceOperator laplace_op(iodata, mesh);
+  PostOperator<ProblemType::ELECTROSTATIC> post_op(iodata, laplace_op);
+  const auto &Grad = laplace_op.GetGradMatrix();
+  Vector V(Grad.Width()), E(Grad.Height());
+  mfem::FunctionCoefficient potential([](const mfem::Vector &x)
+                                      { return x(0) * x(1) + 2.0 * x(1) * x(2) - x(0); });
+  mfem::ParGridFunction V_gf(&laplace_op.GetH1Space().Get());
+  V_gf.ProjectCoefficient(potential);
+  V_gf.GetTrueDofs(V);
+  Grad.Mult(V, E);
+  E *= -1.0;
+  post_op.MeasureAndPrintAll(0, V, E, 0);
+  post_op.MeasureFinalize(ErrorIndicator());
+
+  const int rank = Mpi::Rank(comm);
+  const auto dir = temp_dir / "gridfunction" / "electrostatic";
+  mfem::Mesh file_mesh((dir / fmt::format("mesh.{:06d}", rank)).string(), 1, 0);
+  auto read = [&](const std::string &name)
+  {
+    std::ifstream file(dir / fmt::format("{}_{:06d}.gf.{:06d}", name, 0, rank));
+    REQUIRE(file.good());
+    return mfem::GridFunction(&file_mesh, file);
+  };
+  const auto E_file = read("E"), V_file = read("V");
+
+  // V in V and E in V/m, with the mesh coordinates in the input length unit.
+  const double mesh_unit = iodata.units.Dimensionalize<Units::ValueType::LENGTH>(1.0) /
+                           iodata.units.GetMeshLengthRelativeScale();
+  double nums[2] = {0.0, 0.0};
+  mfem::Vector e(3), grad_v(3);
+  for (int i = 0; i < file_mesh.GetNE(); i++)
+  {
+    auto &T = *file_mesh.GetElementTransformation(i);
+    T.SetIntPoint(&mfem::Geometries.GetCenter(T.GetGeometryType()));
+    E_file.GetVectorValue(T, T.GetIntPoint(), e);
+    V_file.GetGradient(T, grad_v);
+    nums[1] += e * e;
+    e.Add(1.0 / mesh_unit, grad_v);
+    nums[0] += e * e;
+  }
+  Mpi::GlobalSum(2, nums, comm);
+  REQUIRE(nums[1] > 0.0);
+  CHECK(std::sqrt(nums[0] / nums[1]) < 1.0e-4);
+}
+
 TEST_CASE_METHOD(test::SharedTempDir, "Error indicator output without elements",
                  "[postoperator][Serial][Parallel]")
 {

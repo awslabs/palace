@@ -607,6 +607,17 @@ download_patch(MFEM_PATCH_FILES "${MFEM_PATCH_DIR}"
   45e0b4c05d5dee5b6246c207073249dfcd7e8b40a31c9abc843cccbef05ca1e3
 )
 
+# https://github.com/mfem/mfem/pull/5778
+# Nedelec and Raviart-Thomas fields on nonconforming meshes are saved, and averaged over the
+# processes by the projections of ParGridFunction, with the signs of their local degrees of
+# freedom, for MFEM 4.10. Applied after the patches above: its test is listed next to that of
+# mfem#5754.
+download_patch(MFEM_PATCH_FILES "${MFEM_PATCH_DIR}"
+  mfem_pr5778.diff
+  "https://raw.githubusercontent.com/awslabs/palace/6f664180e7041e2fbc665c25915dc834c4288f03/extern/patch/mfem/mfem_pr5778.diff"
+  f331a60da3c314f75dba29f122f79f5de2a699c4357bf703d4f6036210e29d76
+)
+
 include(ExternalProject)
 ExternalProject_Add(mfem
   DEPENDS           ${MFEM_DEPENDENCIES}
