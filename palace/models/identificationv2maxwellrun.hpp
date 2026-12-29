@@ -196,8 +196,9 @@ MaxwellPartsInVolts(const ComplexVector &E, mfem::ParFiniteElementSpace &nd, dou
 // (WriteServedOwnersTable's). AddMaxwellBatch, on the root only: `raw` the batch's, one a
 // whole field of `served` (std::logic_error otherwise); with `corrected` (one flag a field
 // of `raw`; empty: every one), a field flagged 0 is a point not corrected: its Fields
-// entry (Source, Frequency, Excitation, RawTotal, Corrected false) in its place, counted
-// in NotCorrected, and neither a source nor a record; the others are `served`'s fields.
+// entry (Source, Frequency, Excitation, RawTotal in J by `joule`, Palace's energy unit,
+// which such a batch must give: std::logic_error otherwise; Corrected false) in its place,
+// counted in NotCorrected, and neither a source nor a record; the others are `served`'s.
 struct MaxwellRunRecord
 {
   nlohmann::json metadata;
@@ -208,7 +209,7 @@ struct MaxwellRunRecord
 };
 void AddMaxwellBatch(MaxwellRunRecord &record, const MaxwellServing &served,
                      std::span<const MaxwellFieldRaw> raw,
-                     std::span<const char> corrected = {});
+                     std::span<const char> corrected = {}, double joule = 0.0);
 
 // ONE FIELD'S RAW ENERGIES FROM POSTOPERATOR'S CACHED RECORD (GetCachedMaxwellEnergies:
 // its domain, the interfaces' energies and loss tangents) at the table's point, the

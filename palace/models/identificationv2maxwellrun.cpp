@@ -138,14 +138,15 @@ nlohmann::json FieldMetadata(const MaxwellFieldRaw &raw, const ServedPartResult 
 }
 
 // The Fields entry of a driven point not corrected ("CorrectedFrequencies"): its point,
-// frequency, excitation and raw total, and Corrected false (no serving numbers).
-nlohmann::json NotCorrectedFieldMetadata(const MaxwellFieldRaw &raw)
+// frequency, excitation and raw total in J (`joule`: Palace's energy unit, as a served
+// field's RawTotal), and Corrected false (no serving numbers).
+nlohmann::json NotCorrectedFieldMetadata(const MaxwellFieldRaw &raw, double joule)
 {
   nlohmann::json s;
   s["Source"] = raw.energies.source;
   s["Frequency"] = raw.frequency;
   s["Excitation"] = raw.excitation;
-  s["RawTotal"] = raw.energies.domain;
+  s["RawTotal"] = joule * raw.energies.domain;
   s["Corrected"] = false;
   return s;
 }
@@ -153,7 +154,8 @@ nlohmann::json NotCorrectedFieldMetadata(const MaxwellFieldRaw &raw)
 // The batch's Fields entries into `record` in the fields' order: a corrected field's the
 // next of `served_fields` (null: none served), a point not corrected its own, counted.
 void AddFieldsInOrder(MaxwellRunRecord &record, std::span<const MaxwellFieldRaw> raw,
-                      std::span<const char> corrected, const nlohmann::json *served_fields)
+                      std::span<const char> corrected, const nlohmann::json *served_fields,
+                      double joule)
 {
   std::size_t next = 0;
   for (std::size_t F = 0; F < raw.size(); F++)
@@ -163,7 +165,7 @@ void AddFieldsInOrder(MaxwellRunRecord &record, std::span<const MaxwellFieldRaw>
       record.metadata["Fields"].push_back(served_fields->at(next++));
       continue;
     }
-    record.metadata["Fields"].push_back(NotCorrectedFieldMetadata(raw[F]));
+    record.metadata["Fields"].push_back(NotCorrectedFieldMetadata(raw[F], joule));
     record.metadata["NotCorrected"] = record.metadata.value("NotCorrected", 0) + 1;
   }
 }
@@ -750,13 +752,19 @@ MaxwellPartsInVolts(const ComplexVector &E, mfem::ParFiniteElementSpace &nd, dou
 
 void AddMaxwellBatch(MaxwellRunRecord &record, const MaxwellServing &served,
                      std::span<const MaxwellFieldRaw> batch_raw,
-                     std::span<const char> corrected)
+                     std::span<const char> corrected, double joule)
 {
   if (!corrected.empty() && corrected.size() != batch_raw.size())
   {
     throw std::logic_error(
         fmt::format("identification v2 serving: {} flags for a batch of {} fields",
                     corrected.size(), batch_raw.size()));
+  }
+  if (std::find(corrected.begin(), corrected.end(), 0) != corrected.end() &&
+      !(joule > 0.0 && std::isfinite(joule)))
+  {
+    throw std::logic_error("identification v2 serving: a point not corrected and no "
+                           "energy unit for its raw total");
   }
   std::vector<MaxwellFieldRaw> raw;  // the served (corrected) fields', in order
   for (std::size_t F = 0; F < batch_raw.size(); F++)
@@ -768,7 +776,7 @@ void AddMaxwellBatch(MaxwellRunRecord &record, const MaxwellServing &served,
   }
   if (raw.empty())  // points not corrected alone: no serving ran for them
   {
-    AddFieldsInOrder(record, batch_raw, corrected, nullptr);
+    AddFieldsInOrder(record, batch_raw, corrected, nullptr, joule);
     return;
   }
   const auto fields = served.metadata.find("Fields");
@@ -819,7 +827,7 @@ void AddMaxwellBatch(MaxwellRunRecord &record, const MaxwellServing &served,
   {
     throw std::logic_error("identification v2 serving: a batch of other boxes' columns");
   }
-  AddFieldsInOrder(record, batch_raw, corrected, &*fields);
+  AddFieldsInOrder(record, batch_raw, corrected, &*fields, joule);
   for (const std::size_t k : order)
   {
     ServedRecord r = held[k];
@@ -927,7 +935,8 @@ void ServeMaxwellBatch(const IoData &iodata, const ResponseCorrection &request,
             "identification v2 serving: a batch's rows not one a measured "
             "interface of its fields");
       }
-      AddMaxwellBatch(record, served, raw, corrected);
+      AddMaxwellBatch(record, served, raw, corrected,
+                      iodata.units.Dimensionalize<Units::ValueType::ENERGY>(1.0));
     }
   }
   catch (const std::exception &e)

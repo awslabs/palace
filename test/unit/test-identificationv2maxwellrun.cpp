@@ -1082,6 +1082,14 @@ TEST_CASE_METHOD(
         CHECK(entry.at("Source") == static_cast<int>(F) + 1);
         CHECK((F % 2 == 1 ? entry.at("Corrected") == false
                           : entry == all_meta.at("Fields")[F]));
+        if (F % 2 == 1)  // a point not corrected: the served run's point and raw total in J
+        {
+          for (const char *key : {"Source", "Frequency", "Excitation", "RawTotal"})
+          {
+            CAPTURE(key);
+            CHECK(entry.at(key) == all_meta.at("Fields")[F].at(key));
+          }
+        }
       }
       CHECK(text(tag + "-owners.csv") == text("all-owners.csv"));
     }
@@ -1211,6 +1219,13 @@ TEST_CASE(
   served.metadata["MaLibraryConvergenceBar"] = 0.01;
   std::vector<MaxwellFieldRaw> raw(2);
   AddMaxwellBatch(record, served, raw);
+  {  // a point not corrected needs the energy unit of its raw total: none given, a named
+     // stop
+    MaxwellRunRecord unit_less;
+    const std::vector<char> flags = {0,
+                                     0};  // points not corrected alone: nothing else throws
+    CHECK_THROWS_AS(AddMaxwellBatch(unit_less, served, raw, flags), std::logic_error);
+  }
   REQUIRE(record.owners.records.size() == 4u);
   const int order[4] = {0, 2, 1, 3};
   for (int k = 0; k < 4; k++)
