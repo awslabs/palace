@@ -2546,15 +2546,13 @@ void ElementBallsTwoWays(const mfem::ParMesh &mesh,
                          std::vector<std::array<double, 4>> &built,
                          std::vector<std::array<double, 4>> &routine)
 {
-  // Both through volatile pointers: the out-of-line bodies the build calls, never a copy
-  // inlined into this function.
-  void (*volatile balls)(const mfem::ParMesh &, std::vector<std::array<double, 4>> &,
-                         RulesReach &, double &, double &) = &ElementBalls;
+  // ElementBalls called as the build calls it; the routine through a volatile pointer: its
+  // out-of-line body, never a copy inlined into this function.
   void (ElementMap::*volatile ball)(const SubElement &, double *, double &) =
       &ElementMap::Ball;
   RulesReach box;
   double r_max = 0.0, scale = 1.0;
-  balls(mesh, built, box, r_max, scale);
+  ElementBalls(mesh, built, box, r_max, scale);
   routine.assign(mesh.GetNE(), {});
   mfem::IsoparametricTransformation T;
   for (int e = 0; e < mesh.GetNE(); e++)
