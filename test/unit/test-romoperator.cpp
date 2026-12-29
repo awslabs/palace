@@ -6911,6 +6911,56 @@ TEST_CASE_METHOD(palace::test::PerRankTempDir,
   CHECK(d_pec < 1.0e-4);
 }
 
+// The terms of the free carriers of a material enter the anchor solves at the screening
+// frequency s = ν with s σ(s) = 1/λ², as the equivalent LondonDepth, which is part of the
+// stiffness matrix. A table with σ₁ = σ₂ = 1/(ωμ₀λ₀²) has 1/λ² = 2/λ₀², and a Drude term
+// with ω_p = c₀/λ₀ and γ = ν has 1/λ² = ω_p² ν / (c₀² (ν + γ)) = 1/(2λ₀²).
+TEST_CASE_METHOD(palace::test::PerRankTempDir,
+                 "RomOperator-Synthesis-AnchorBulkSuperconductor", "[romoperator][Serial]")
+{
+  constexpr double lambda0 = 0.3e-3, nu = 0.2;  // [m], [GHz]
+  auto Config = [this](const char *key, const json &value)
+  {
+    auto setup_json = AnchorCubeConfig(temp_dir, json::object());
+    setup_json["Domains"]["Materials"][0][key] = value;
+    return setup_json;
+  };
+  auto Dispersive = [&Config](const json &term)
+  {
+    return Config("Permittivity",
+                  {{"HighFrequencyLimit", 1.0}, {"Terms", json::array({term})}});
+  };
+  json table = {{"Type", "TabulatedConductivity"},
+                {"Frequency", json::array()},
+                {"Sigma1", json::array()},
+                {"Sigma2", json::array()}};
+  for (int k = 0; k <= 80; k++)
+  {
+    // From ν / 10 to 1000 ν, with a point at ν.
+    const double f = 0.1 * nu * std::pow(10.0, k / 20.0);
+    const double sigma = 1.0 / (2.0 * std::numbers::pi * 1.0e9 * f *
+                                electromagnetics::mu0_ * lambda0 * lambda0);
+    table["Frequency"].push_back(f);
+    table["Sigma1"].push_back(sigma);
+    table["Sigma2"].push_back(sigma);
+  }
+  const json drude = {{"Type", "Drude"},
+                      {"PlasmaFrequency",
+                       1.0e-9 * electromagnetics::c0_ / (2.0 * std::numbers::pi * lambda0)},
+                      {"CollisionFrequency", nu}};
+  const double lambda = lambda0 / 1.0e-3;  // In units of L0
+  const auto v_table = ComputeAnchorColumn(Dispersive(table));
+  const auto v_drude = ComputeAnchorColumn(Dispersive(drude));
+  const auto v_london_table =
+      ComputeAnchorColumn(Config("LondonDepth", lambda / std::numbers::sqrt2));
+  const auto v_london_drude =
+      ComputeAnchorColumn(Config("LondonDepth", lambda * std::numbers::sqrt2));
+  const auto v_dielectric = ComputeAnchorColumn(Config("Permittivity", 1.0));
+  CHECK(RelativeDifference(v_london_table, v_table) < 1.0e-8);
+  CHECK(RelativeDifference(v_london_drude, v_drude) < 1.0e-8);
+  CHECK(RelativeDifference(v_london_drude, v_dielectric) > 1.0e-2);
+}
+
 // An inductive rational surface impedance carries DC current, so it must enter the anchor
 // solve through its DC Robin term 1/Ls: a RationalImpedance sheet must give the same anchor
 // as the equivalent Impedance sheet, whose 1/Ls term is part of the stiffness matrix.

@@ -707,9 +707,11 @@ public:
   // system stiffness, K plus the DC limit of the frequency-dependent terms
   // (SpaceOperator::GetExtraSystemMatrix(QuasistaticLimit, ...)): the Robin term of an
   // inductive rational surface impedance, with the capacitive terms of the rational surface
-  // impedances and the surface conductivity terms at the screening frequency s = ν, while
-  // the frequency-dependent permittivity terms vanish at DC like the damping matrix, and
-  // the wave-port terms and the second-order farfield pole at ω = 0 are omitted. When no
+  // impedances, the surface conductivity terms, and the terms of the free carriers of
+  // materials (Drude, MattisBardeen, TabulatedConductivity) at the screening frequency
+  // s = ν, while the other frequency-dependent permittivity terms vanish at DC like the
+  // damping matrix, and the wave-port terms and the second-order farfield pole at ω = 0 are
+  // omitted. When no
   // port inductance is negative, the positive screening term makes the system symmetric
   // positive definite, so the solve cannot resonate with band or near-degenerate basis
   // modes; a negative port inductance makes it indefinite, and singular when ν² = −ω_m² for
@@ -720,11 +722,11 @@ public:
   //
   // On the rows and columns of the basis, the exported column satisfies the screened
   // identity (Re L⁻¹ + ν² Re C) v = s e_p when the anchor system projects onto these rows
-  // and columns of Re L⁻¹ + ν² Re C (not exactly with surface conductivity, which the
-  // synthesized matrices have as a fit over the sweep band), and the unscreened L-column
-  // identity Re L⁻¹ v = s e_p up to O((ν/ω)²). The static response of the port in the
-  // reduced model is accurate to O(ν⁴) all the same: the Galerkin error of its quadratic
-  // form is the square of the O(ν²) field error.
+  // and columns of Re L⁻¹ + ν² Re C (not exactly with surface conductivity or free
+  // carriers with loss, which the synthesized matrices have with auxiliary states), and the
+  // unscreened L-column identity Re L⁻¹ v = s e_p up to O((ν/ω)²). The static response of
+  // the port in the reduced model is accurate to O(ν⁴) all the same: the Galerkin error of
+  // its quadratic form is the square of the O(ν²) field error.
   //
   // With several screening frequencies, in ascending order, the lowest gives the
   // quasistatic anchor above ("anchor_<idx>") and each other frequency ν_k adds the
