@@ -427,17 +427,13 @@ void CheckAppendIndex(Column &idx_col, double idx_value, std::size_t m_idx_row)
 
 std::vector<std::size_t> _impl::table_expected_filling(std::size_t m_idx_row,
                                                        std::size_t ex_idx_i,
-                                                       std::size_t nr_rows,
                                                        std::size_t nr_col_blocks)
 {
-  // Expected column group filling pattern. Include leading index (freq, ...)
-  std::vector<std::size_t> filling_pattern(nr_col_blocks + 1, 0);
-  filling_pattern.at(0) = (ex_idx_i == 0) ? m_idx_row : nr_rows;  // index column
-  for (std::size_t i = 1; i < ex_idx_i + 1; i++)
-  {
-    filling_pattern.at(i) = nr_rows;
-  }
-  filling_pattern.at(ex_idx_i + 1) = m_idx_row;
+  // Expected column group filling pattern. Include leading index (freq, ...). All
+  // excitations have the rows before the current one. The leading index and the excitations
+  // before the current one also have the current row.
+  std::vector<std::size_t> filling_pattern(nr_col_blocks + 1, m_idx_row);
+  std::fill_n(filling_pattern.begin(), (ex_idx_i > 0) ? ex_idx_i + 1 : 0, m_idx_row + 1);
   return filling_pattern;
 }
 
@@ -527,13 +523,13 @@ void PostOperatorCSV<solver_t>::MoveTableValidateReload(
     // values, the row counts read back from disk, are validated here.
     expected_ex_idx_nrows.assign(base_ex_idx_nrows.size(),
                                  *rows_per_measurement *
-                                     (ex_idx_i * nr_expected_measurement_rows + row_i));
+                                     (row_i * ex_idx_v_all.size() + ex_idx_i));
     filling_desc = "per measurement";
   }
   else
   {
-    expected_ex_idx_nrows = _impl::table_expected_filling(
-        row_i, ex_idx_i, nr_expected_measurement_rows, ex_idx_v_all.size());
+    expected_ex_idx_nrows =
+        _impl::table_expected_filling(row_i, ex_idx_i, ex_idx_v_all.size());
   }
 
   // Copy over other options from reference table, since we don't recover them on load.
@@ -2222,8 +2218,9 @@ PostOperatorCSV<solver_t>::PostOperatorCSV(const config::ProblemData &problem,
     defer_table_writes = (solver.driven.adaptive_tol > 0.0);
     last_deferred_flush = std::chrono::steady_clock::now();
 
-    row_i = std::size_t(solver.driven.restart - 1) % nr_expected_measurement_rows;
-    ex_idx_i = std::size_t(solver.driven.restart - 1) / nr_expected_measurement_rows;
+    // The uniform sweep solves all excitations at each frequency before the next one.
+    row_i = std::size_t(solver.driven.restart - 1) / ex_idx_v_all.size();
+    ex_idx_i = std::size_t(solver.driven.restart - 1) % ex_idx_v_all.size();
     m_ex_idx = ex_idx_v_all.at(ex_idx_i);
   }
 

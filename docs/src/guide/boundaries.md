@@ -796,8 +796,9 @@ scattering matrix with plane waves, so the excitation indices of the ports are t
 given: they are not promoted to the port `"Index"`, and need not match it.
 
 For frequency domain driven simulations only, it is possible to specify multiple excitations in the
-same simulation using different positive integers ("multi-excitation"). These excitations are
-simulated consecutively during the Palace run. The results are printed to shared csv files. When
+same simulation using different positive integers ("multi-excitation"). A uniform sweep solves
+all excitations at each frequency before the next one, and an adaptive sweep treats the
+excitations one after the other. The results are printed to shared csv files. When
 there are multiple excitations, the columns of the csv files are post-indexed by the excitation
 index (e.g. `Φ_elec[1][5] (C)` denoting the flux through surface 1 of excitation 5). The far-field
 file (`farfield-rE.csv`) is the exception: it has one row per (frequency, angle) pair so the

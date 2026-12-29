@@ -140,6 +140,11 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     surface with a face on a plane through the center of its bounding box, such as a single
     plane across a periodic cell: the side its faces are traced from is then undefined.
     [PR 1295](https://github.com/awslabs/palace/pull/1295).
+  - Uniform driven sweeps with several excitations now solve all excitations at each
+    frequency before the next one. `config["Solver"]["Driven"]["Restart"]` and the solve
+    numbers in the log count the solves in this order, and the rows of `farfield-rE.csv` and
+    `farfield-rcs.csv` follow it. SchemaVer 8-0-0
+    [PR 1397](https://github.com/awslabs/palace/pull/1397).
 
 #### Performance Improvements
 
@@ -175,6 +180,9 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
   - Uniform driven frequency sweeps assemble the frequency-independent lumped port and
     surface current excitation once per excitation, on the excited boundary attributes
     only. [PR 1373](https://github.com/awslabs/palace/pull/1373).
+  - Uniform driven sweeps with several excitations assemble the system matrix and the
+    preconditioner, and solve for the wave port modes, once per frequency instead of once
+    per excitation and frequency. [PR 1397](https://github.com/awslabs/palace/pull/1397).
 
 #### Bug Fixes
 

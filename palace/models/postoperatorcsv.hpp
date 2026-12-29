@@ -282,7 +282,6 @@ namespace _impl
 // Filling pattern of rows of column groups — needed to validate reload position of
 // previous data. Make it public in an _impl namespace for testing.
 std::vector<std::size_t> table_expected_filling(std::size_t m_idx_row, std::size_t ex_idx_i,
-                                                std::size_t nr_rows,
                                                 std::size_t nr_col_blocks);
 
 }  // namespace _impl
