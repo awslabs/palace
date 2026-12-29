@@ -1,0 +1,106 @@
+#!/usr/bin/env python3
+
+# Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
+# SPDX-License-Identifier: Apache-2.0
+
+"""Usage: check-csv-text-cells [-h] RUN_DIR [RUN_DIR ...]
+
+Check that no column of the CSV tables under each RUN_DIR (every *.csv, subdirectories
+included) holds a word that a reader can take for a number. A reader that infers a
+column's type (pandas' read_csv, numpy's genfromtxt, Julia's CSV.jl, a spreadsheet) reads
+a column of numbers as numbers; a label in it that looks like a number is read as one
+(1e5, inf, 0x10), and a word that begins like a number with an exponent (a bare SHA-256
+digest such as 314e1592...) can crash pandas' parser or read as a wrong number. A column is
+reported when it holds cells that read as numbers AND words that do not, or when it holds a
+word that begins like a number with an exponent. Every cell is read stripped of spaces; a
+line that begins with '#' is a comment, not read.
+
+THE FORMS ALLOWED IN ANY COLUMN (they are neither a number nor a word here): the empty cell,
+"-" (a text cell with no value), and the tokens the tables write for a non-finite number:
+"nan", "inf", "+inf", "-inf". A key or hash is written "sha256:<digits>" (a word).
+
+Returns 0 when no column is reported, 1 otherwise (2 on a usage error).
+
+Options:
+  -h, --help     Show this help message and exit
+  RUN_DIR        A run's output directory (or one of its subdirectories)
+"""
+
+import csv
+import os
+import re
+import sys
+
+ALLOWED = frozenset(("", "-", "nan", "inf", "+inf", "-inf"))
+HEX_INTEGER = re.compile(r"^[+-]?0[xX][0-9a-fA-F]+$")
+BEGINS_LIKE_A_NUMBER = re.compile(r"^[+-]?(\d+\.?\d*|\.\d+)[eE][+-]?\d")
+
+
+def is_number(cell):
+    """True when CELL reads as a number (a decimal or hexadecimal float or integer)."""
+    if HEX_INTEGER.match(cell):
+        return True
+    try:
+        float(cell)
+    except ValueError:
+        return False
+    return True
+
+
+def check_table(path):
+    """The report lines of the CSV table at PATH (an empty list when it passes)."""
+    with open(path, newline="", encoding="utf-8", errors="replace") as f:
+        rows = csv.reader(line for line in f if not line.startswith("#"))
+        header = next(rows, None)
+        if header is None:
+            return []
+        numbers = [0] * len(header)
+        words = [None] * len(header)  # the first word of the column, and its count
+        word_count = [0] * len(header)
+        number_like = [None] * len(header)
+        for row in rows:
+            for j, raw in enumerate(row[: len(header)]):
+                cell = raw.strip()
+                if cell in ALLOWED:
+                    continue
+                if is_number(cell):
+                    numbers[j] += 1
+                    continue
+                word_count[j] += 1
+                words[j] = cell if words[j] is None else words[j]
+                if number_like[j] is None and BEGINS_LIKE_A_NUMBER.match(cell):
+                    number_like[j] = cell
+    out = []
+    for j, name in enumerate(header):
+        if number_like[j] is not None:
+            out.append("%s: column %d '%s': a word that begins like a number: '%s'"
+                       % (path, j, name.strip(), number_like[j]))
+        elif numbers[j] and word_count[j]:
+            out.append("%s: column %d '%s': %d cells read as numbers and %d words (first: '%s')"
+                       % (path, j, name.strip(), numbers[j], word_count[j], words[j]))
+    return out
+
+
+def main(argv):
+    if not argv or argv[0] in ("-h", "--help"):
+        print(__doc__)
+        return 0 if argv else 2
+    reports, tables = [], 0
+    for run_dir in argv:
+        if not os.path.isdir(run_dir):
+            print("Error: not a directory: %s" % run_dir)
+            return 2
+        for root, dirs, files in os.walk(run_dir):
+            dirs.sort()
+            for name in sorted(files):
+                if name.endswith(".csv"):
+                    tables += 1
+                    reports += check_table(os.path.join(root, name))
+    for line in reports:
+        print(line)
+    print("%d tables read, %d columns reported" % (tables, len(reports)))
+    return 1 if reports else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

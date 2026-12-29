@@ -19,6 +19,20 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
 
 #### Interface Changes
 
+  - KEYS AND HASHES IN THE CSV OUTPUT TABLES WRITTEN AS WORDS: every cell of a key or hash
+    column writes a full SHA-256 digest as `sha256:` followed by its 64 hexadecimal digits
+    (several keys of one cell joined by `+`, each so; `-`, `MIXED` and the other words as
+    before): `key hash` of `surface-response-uncovered-energy-by-key.csv`, `stored key` of
+    `surface-response-owners.csv`, `key` of `surface-response-maxwell-runs.csv`, and
+    `DeviceKeyHash` / `ServedKeyHash` of `surface-response-impedance-features.csv` and
+    `surface-response-impedance-rule-features.csv`. A bare digest can read as a number:
+    pandas' `read_csv` crashes on one such as `314e1592...` (digits, `e`, an exponent that
+    overflows), quoted or not, and reads others as wrong numbers. Every other output is
+    unchanged; `palace.json` and the records keep the bare digests. A reader that joins a
+    table's key to them strips the prefix. `scripts/check-csv-text-cells` reports any
+    column of a run's CSV tables that mixes numbers and words or holds a word that begins
+    like a number.
+
   - THE STORED 3D MODELS OF IDENTIFICATION v2 PLACED BY THE SOLVED FIELD, ASKED BY THE KEY:
     with `"StoredModelPlacing": "ByEnergy"`, after the solve, each field (each source) keeps
     the 3D owners holding the largest shares of its own thin near-edge energy until those

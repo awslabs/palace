@@ -1416,7 +1416,8 @@ file): one row a served or raw record of each source, keyed by `owner h (hand-ov
 index)` (the identification's hand-over), `owner c (canonical index)` (the axis of the
 owner cells' arrays; -1 for a section home's run, keyed by its `run`), the `OwnerList
 row`, the `run`; `served by` and `word`; the stored entry that served it by `stored list`
-(`Entries3D` or `Sections`), `stored key` and `stored build` (`-`: not served); per Type
+(`Entries3D` or `Sections`), `stored key` (written `sha256:<digits>`) and `stored build`
+(`-`: not served); per Type
 `served` and `thin` (J); the cell form's energies and word; and per boxed target entry its
 `thin in box` and `served in box` (J), so that a boxed row reads by hand as its raw energy
 minus the records' thin energy in the box plus their served energy in it. Per Type
@@ -3126,7 +3127,7 @@ Beside them a CANDIDATE is written, marked `CANDIDATE: NOT OF RECORD`:
 `surface-response-impedance-candidate.csv` (per mode or frequency and interface: the
 participation of record, the coverage status the record printed for it, and the
 candidate's), `surface-response-impedance-features.csv` (per
-candidate feature: device law, law status, both key hashes) and
+candidate feature: device law, law status, both key hashes, written `sha256:<digits>`) and
 `surface-response-impedance-law.csv` (per corrected patch and source: the on-metal law reading
 L of the conductor-consistency probes) and the candidate's conductor-consistency records
 `surface-response-impedance-conductor-consistency-records.json`, always in the diagnostics
@@ -3202,7 +3203,7 @@ conductor) and `ServedImpedanceLength` (the k features' length in metres). The r
 "k of n feature(s) on impedance sheets are corrected by perfect-conductor models (m Missing,
 as for a perfect conductor)", and its coverage banner adds that line when k > 0; and
 `surface-response-impedance-rule-features.csv` (per feature: device law, law status, both key
-hashes, the model that corrects it or `-`) is written in the diagnostics directory
+hashes (`sha256:<digits>`), the model that corrects it or `-`) is written in the diagnostics directory
 (`Diagnostics.Directory`, or `impedance-rule` when it is unset). A preflight's manifest of
 record is the served identification, with an `ImpedanceMetalRule` block. Under `"Apply"` an
 override (a developer option) may un-serve any metal and may serve only what the rule
@@ -3985,7 +3986,9 @@ value does not exist):
     sets a status). A `Type` whose interfaces are all
     untargeted has a `NOT-TARGET` row: ``W = 0``, shares and factor `nan`.
   - `surface-response-uncovered-energy-by-key.csv`: one row per Missing-class key (the
-    identification's feature `Hash`): `class` (`Missing`, `Unboxable`, `PlacementRejected`),
+    identification's feature `Hash`, written `sha256:` and its 64 hexadecimal digits, keys
+    joined by `+`; every key or hash cell of an output table is written so, since a bare
+    digest can read as a number): `class` (`Missing`, `Unboxable`, `PlacementRejected`),
     `reason` (the placement rejection's class), `method gap` (1 for Unboxable and
     placement-rejected keys), `features`, `portions`, `length (m)`, then per target
     interface `raw within-R energy[k] (J)` and `raw share of W[k]`. Where portions of
