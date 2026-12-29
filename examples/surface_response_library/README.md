@@ -313,11 +313,11 @@ reads only what its row names; `python -m` from `examples/surface_response_libra
 | 1 | `keys.poolpreflight --set LABEL DIR [--set ...] --out PRE` | each chip's product preflight | PRE: one preflight of the chips + POOL.json |
 | 2 | `keys.plan3d --preflight PRE --out D [--store S]` | PRE (a store's seeds) | D: problems/, rows/ (each naming its representative's `owner`), build-list.tsv, plan-record.json, plan-run.json, POOL.json copied |
 | 3 | `devcut.build_library device --mesh CHIP.msh2 --config CHIP.json --out DEV.npz` | a chip's thin mesh and configuration | DEV.npz, once a chip |
-| 4 | `devcut.build_library samples --plan-dir D --device [LABEL=]DEV [...] [--solver X]` | D; each set's device, bound by its mesh digest | D/samples.json, once: each model's set, class and gap (its cut, no mesh); the count, gap and check samples |
+| 4 | `devcut.build_library samples --plan-dir D --device [LABEL=]DEV [...] [--solver X] [--workers W]` | D; each set's device, bound by its mesh digest | D/samples.json, once: each model's set, class and gap (its cut, no mesh); the count, gap and check samples |
 | 5 | `devcut.build_library index-template --out F [--test]` | the code's stamps: the recipe, the profile, limit/, the rule version | F: the store's empty index (the driver's index_template) |
 | 6 | `devcut.build_library prepare --plan-dir D --rank K --model-dir M --run-dir S [--solver X]` | D: rank K's row, samples.json, the device | M (new): the builds, configurations, traces; M/build-list.tsv (21 columns) or M/not-built.tsv (one row) |
 | 7 | the job driver | every M's rows; BUILD.json (plan_dir D, index_template F) | the legs' runs; `devcut.build_library entry` a model, into the store |
-| 8 | `sections2d.planfile --set LABEL STATIONS RECORD [--set ...] --out PLAN.json` | each chip's section stations and records | the pooled section plan |
+| 8 | `sections2d.planfile --set LABEL STATIONS RECORD [--set ...] --out PLAN.json [--nproc N]` | each chip's section stations and records | the pooled section plan |
 | 9 | `sections2d.buildlist --set ... --plan PLAN.json --out SECTIONS.tsv` | the same sets; the plan | the section list (its entry column names the version) |
 | 10 | `sections2d.node_build ROW.json --store S --work W --launcher L --palace P --image NAME:SHA256 --np 4` | one list row | the section's entry in the store |
 
@@ -328,6 +328,14 @@ build image runs STRUMPACK: give `--solver STRUMPACK` to `samples` and to `prepa
 last line, exit 0: `PREPARED <model> rows=<n>` or `NOT-BUILT <model> <CAUSE> <DETAIL>` (the closed lists: `prepare
 --causes`); a refused input (an existing M, the samples of another plan or solver) exits 2, a fault of the environment
 (the mesher gone, a timeout, an exception in a build) exits 3 or 1: never a NOT-BUILT line, never a stored entry.
+
+THE PLAN PHASE'S STEPS (rows 1-4, 8, 9) end with one line a launcher reads, `STEP <name> END rc=<n> done=<k> total=<n>
+wall=<s>` (`keys/stepend.py`), after their own line; rc 0 only with their files written whole. `samples --workers W`
+makes each model's cut and each forced sample's builds in W worker processes (each loads a set's device when it first
+needs it: about W times one device's memory) and keeps them by rank: samples.json is the same for any W. A stopped
+`samples` leaves D/samples.json.resume and a stopped `planfile` leaves PLAN.json.resume/: the same command started again
+makes only what they lack (a resume record of other inputs or code is refused by name: a person removes it); each is
+removed once its file is whole. Both print a progress line every minute on stderr (done of total, rate, expected end).
 
 THE ENTRY STEP'S TWO JSON FILES (the job driver writes them; until it is installed, write them by
 hand from `build-list.tsv` and the harness's run directories: the path with no job driver):

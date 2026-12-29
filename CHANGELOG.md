@@ -2566,6 +2566,20 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     `joined_after_signal` names the seed way, `first-seed`, never the front's 2); the set's table
     counts the models built by the seed way beside its depth line; the recheck re-joins such a model
     at its seed. No Palace code or output changes.
+  - THE PLAN STEPS OF A LIBRARY BUILD RESUMABLE, PARALLEL AND TELLING (every output file is byte-equal
+    to before for the same inputs): `devcut.build_library samples` takes `--workers W`: each model's
+    cut and each forced sample's builds are units of its row and device alone, made by W forked
+    workers (each loading a set's device when it first needs one) and kept by rank, so `samples.json`
+    is the same for any W and any order of completion; the units made are kept in
+    `samples.json.resume` until the file is written, so a stopped step started again makes only the
+    rest (a resume record of another plan, device, solver, recipe or code is refused,
+    `SAMPLES-RESUME`). `sections2d.planfile` keeps its weight pass's jobs and its greedy's state in
+    `<out>.resume` (refused for other inputs, `PLAN-RESUME`); its `--nproc` workers are spawned and
+    read a store of the sections instead of a forked copy of the parent. Both print a progress line
+    every minute on stderr. Every step of the plan phase (`device`, `keys.poolpreflight`,
+    `keys.plan3d`, `samples`, `sections2d.planfile`, `sections2d.buildlist`) ends with one line
+    `STEP <name> END rc=<n> done=<k> total=<n> wall=<s>` after its own line. No Palace code or
+    output changes.
 
   - THE FAR RECIPE `p10b-recipe-13` (version-2 name `-14`) beside today's `p10b-recipe-11` / `-12`,
     which stays the default and whose meshes do not change: a plan builds it only when its

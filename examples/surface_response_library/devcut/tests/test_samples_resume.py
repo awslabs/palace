@@ -166,6 +166,27 @@ class Resumable(unittest.TestCase):
         self.assertTrue(out[-2].startswith("SAMPLES OK "), out)
         self.assertRegex(out[-1], r"^STEP samples END rc=0 done=10 total=10 wall=\d+$")
 
+    def test_a_refused_step_ends_rc_2_with_the_models_cut_and_its_resume_record_kept(self):
+        D, out = self.plan(10), []
+
+        def cut(dev, P, tmp, name):
+            if name == "r00004":
+                raise samples.Refused("CUTWORD: r00004")
+            return cut_standin(dev, P, tmp, name)
+        ps = patches(cut=cut)
+        for p in ps:
+            p.start()
+        try:
+            with mock.patch("builtins.print", lambda *a, **k: out.append(" ".join(map(str, a)))):
+                rc = samples.main(["--plan-dir", D, "--device", self.dev])
+        finally:
+            for p in ps:
+                p.stop()
+        self.assertEqual(rc, 2)
+        self.assertTrue(out[-2].startswith("SAMPLES REFUSED %s CUTWORD: r00004" % D), out)
+        self.assertRegex(out[-1], r"^STEP samples END rc=2 done=9 total=10 wall=\d+$")
+        self.assertEqual(sorted(os.listdir(D)), ["build-list.tsv", "problems", "rows", samples.SAMPLES_FILE + samples.RESUME_SUFFIX])
+
 
 class ForcedPass(unittest.TestCase):
     def test_the_forced_pass_is_today_s_pass_forced_on_random_plans_with_errors(self):
