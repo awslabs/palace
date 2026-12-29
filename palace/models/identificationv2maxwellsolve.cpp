@@ -168,19 +168,34 @@ MaxwellServedSolve ServeMaxwellSolvedRun(mfem::ParMesh &mesh, const ServingRoute
     };
   }
   const SurfaceDensity whole_density = MaxwellFieldDensity(part);
-  // A whole field's ledger over `classify` (its two parts formed first): the key's, the
-  // final.
+  // A whole field's ledger over `classify` (its two parts formed first): the key's pass's
+  // (its one classifier: its keys kept through the pass; each field's terms kept for its
+  // final ledger) and the final (the batch's one table: its keys kept through the fields; a
+  // field's terms of the pass read there and dropped).
+  LedgerKeys pass_keys, final_keys;
+  std::vector<LedgerTerms> field_terms(fields.size());
+  bool in_pass = true;
   const auto field_ledger = [&](std::size_t F, const CellClassifier &classify)
   {
     const SurfaceDensity density = [&](std::int32_t e, std::size_t, int be, const Point3 &x)
     { return whole_density(e, F, be, x); };
     const DensityPart field_part =
         whole_part ? DensityPart([&](std::size_t) { whole_part(F); }) : DensityPart();
-    return std::move(
-        ServingCellLedgers(comm, cells, classify, 1, density, field_part).at(0));
+    LedgerTerms *const terms =
+        (in_pass || !field_terms.at(F).empty()) ? &field_terms[F] : nullptr;
+    owners::CellLedger ledger =
+        std::move(ServingCellLedgers(comm, cells, classify, 1, density, field_part,
+                                     in_pass ? &pass_keys : &final_keys, terms)
+                      .at(0));
+    if (!in_pass)
+    {
+      field_terms[F] = LedgerTerms{};  // read: dropped
+    }
+    return ledger;
   };
   BatchPlacing placing = PlaceBatchByEnergy(comm, route, plan, cells, run.placing,
                                             fields.size(), 2, to_um, field_ledger);
+  in_pass = false, pass_keys = LedgerKeys{};  // the pass's end: its keys released
   MaxwellServingState state = {walk, parts, tau, &feet, {}, {}, {}};
   state.placing = placing.on ? &placing.booked : nullptr;
   MaxwellServedEnergies mx =
@@ -270,6 +285,7 @@ MaxwellServedSolve ServeMaxwellSolvedRun(mfem::ParMesh &mesh, const ServingRoute
     }
     StopOnAnyRank(comm, local_error);
   }
+  final_keys = LedgerKeys{};  // every field's ledger formed: the keys released
   try  // THE BOXES' COLUMNS (WR-R31's addition; ruling WM-R27): MaxwellBoxColumns.
   {
     if (root)
