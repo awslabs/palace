@@ -3988,7 +3988,9 @@ value does not exist):
   - `surface-response-uncovered-energy-by-key.csv`: one row per Missing-class key (the
     identification's feature `Hash`, written `sha256:` and its 64 hexadecimal digits, keys
     joined by `+`; every key or hash cell of an output table is written so, since a bare
-    digest can read as a number): `class` (`Missing`, `Unboxable`, `PlacementRejected`),
+    digest can read as a number; `palace.json` and the JSON records keep the bare digest: a
+    reader that joins them strips `sha256:`): `class` (`Missing`, `Unboxable`,
+    `PlacementRejected`),
     `reason` (the placement rejection's class), `method gap` (1 for Unboxable and
     placement-rejected keys), `features`, `portions`, `length (m)`, then per target
     interface `raw within-R energy[k] (J)` and `raw share of W[k]`. Where portions of
