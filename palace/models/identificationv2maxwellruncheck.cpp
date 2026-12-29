@@ -272,7 +272,7 @@ MaxwellRunChecksOnRoot(MPI_Comm comm, const std::vector<MaxwellRunCheck> &rows,
       }
     }
     std::map<std::int64_t, std::pair<std::string, bool>> groups;  // once a run
-    for (std::size_t i = 0; i < out.size(); i++)
+    for (std::size_t i = 0; Mpi::Root(comm) && i < out.size(); i++)
     {
       auto &x = out[i];
       const auto s = of_run.find(x.run);
