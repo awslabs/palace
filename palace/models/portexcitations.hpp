@@ -64,6 +64,15 @@ public:
       return out;
     }
 
+    // Whether the excitation is by ports with power-normalized incident waves (lumped,
+    // wave, and Floquet ports) only, without impressed currents (surface currents or
+    // current dipoles) or plane waves, for which the incident power is not defined.
+    bool HasIncidentPower() const
+    {
+      return current_port.empty() && current_dipole.empty() && plane_wave.empty() &&
+             !(lumped_port.empty() && wave_port.empty() && floquet_port.empty());
+    }
+
     // Only a single port is excited.
     std::tuple<bool, PortType, int> IsSimple() const
     {

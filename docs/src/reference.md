@@ -1072,6 +1072,132 @@ quality factor for interface ``j`` is given by
 where ``\bm{E}_n`` denotes the normal field to the interface and
 ``\bm{E}_t = \bm{E}-\bm{E}_n`` denotes the tangential field.
 
+## Conductor surface loss
+
+An imperfect conductor with surface resistance ``R_{s,j}`` on the boundary ``\Gamma_j``
+dissipates the time-averaged power
+
+```math
+P_j = \frac{1}{2} \, R_{s,j} \oint_{\Gamma_j} |\bm{n}\times\bm{H}|^2\,dS
+```
+
+where ``\bm{H} = \mu_r^{-1}\bm{B}`` and ``\bm{n}\times\bm{H}`` is the surface current
+density on the conductor. To first order in the surface resistance, valid when
+``R_{s,j}`` is small compared to the wave impedance of the adjacent medium, the fields are
+those of the same problem with a perfect conductor in place of the lossy one. The losses of
+several surfaces with different surface resistances can therefore be computed from a single
+simulation with perfect electric conductor boundaries, and scaled afterwards by any (for
+example, frequency or temperature dependent) surface resistance. The quality factor due to
+the conductor loss of surface ``j`` in eigenmode ``m`` is
+
+```math
+\frac{1}{Q_{mj}} = \frac{P_{mj}}{\omega_m \mathcal{E}_m} = \frac{R_{s,j}}{G_{mj}} \,,
+\qquad
+G_{mj} = \frac{4\omega_m\mathcal{E}^{elec}_m}
+    {\oint_{\Gamma_j} |\bm{n}\times\bm{H}_m|^2\,dS}
+```
+
+where ``\mathcal{E}_m = 2\mathcal{E}^{elec}_m`` is the total energy of the mode (see
+[Energy-participation ratios](#Energy-participation-ratios)). The geometric factor
+``G_{mj}`` has dimensions of impedance and depends only on the shape of the mode and the
+material properties, not on the surface resistance: it is the surface resistance analog of
+the inverse participation ratio ``1/p_j`` of dielectric loss, and like ``1/Q``, ``1/G`` adds
+over surfaces, ``1/Q_m = \sum_j R_{s,j}/G_{mj}``. For a vacuum cavity it reduces to the
+classical geometric factor ``G = \omega\mu_0\int_\Omega|\bm{H}|^2\,dV / \oint_{\Gamma}|\bm{n}\times\bm{H}|^2\,dS``, which is independent of the size of the
+cavity [[14]](#References).
+
+For driven simulations, the geometric factor at each frequency uses the time-averaged
+magnetic field energy, including the energy stored in inductive lumped elements,
+
+```math
+G_j(\omega) = \frac{4\omega\mathcal{E}^{mag}}{\oint_{\Gamma_j} |\bm{n}\times\bm{H}|^2\,dS}
+\,, \qquad Q_j(\omega) = \frac{G_j(\omega)}{R_{s,j}} = \frac{2\omega\mathcal{E}^{mag}}{P_j}
+```
+
+which is the quality factor of the inductive response at the drive frequency (the analog of
+``\omega L/R`` for a lossy inductor), and is equal to the eigenmode geometric factor at an
+isolated resonance. The energy stored in the surface inductance of impedance boundaries, such
+as the kinetic inductance of superconducting films, is not included in
+``\mathcal{E}^{mag}``, which underestimates the driven geometric factor by the kinetic
+inductance fraction. For eigenmodes, the electric energy ``\mathcal{E}^{elec}_m`` accounts
+for the total stored energy of the mode including it.
+
+The dissipated power ``P_j`` is also reported for driven simulations, along with its
+fraction ``P_j/P^{inc}`` of the incident power of the excitation for excitations by ports,
+each of which delivers ``1\text{ W}`` of time-averaged incident power (``A^2\text{ W}``
+with an excitation amplitude ``A``). When the dissipated
+power is not small compared to the other losses of a resonance, for example in an
+undercoupled resonator, the first-order estimate of ``P_j`` from a simulation with perfect
+conductors differs from the power dissipated with the actual surface resistance, which
+reduces the field amplitude at resonance. In this case, the surface resistance should also
+be included in the simulation as an
+[impedance boundary](guide/boundaries.md#Impedance-boundary) for a self-consistent
+dissipated power. The geometric factor, a ratio of quantities quadratic in the fields, is
+not affected.
+
+On an interior boundary, the conductor surfaces on the two sides of the boundary are by
+default independent (a conductor much thicker than the skin or penetration depth), and the
+integrand is the sum ``|\bm{n}\times\bm{H}_1|^2 + |\bm{n}\times\bm{H}_2|^2`` of the
+contributions of the two faces. For a film much thinner than the skin or penetration depth,
+the loss is determined by the total sheet current, with integrand
+``|\bm{n}\times(\bm{H}_1-\bm{H}_2)|^2``, and ``R_{s,j}`` is the sheet resistance of the film.
+For the same resistance, the thin film loss ranges from zero, when the currents on the two
+faces are opposite (for example, the eddy currents of an isolated conductor in a tangential
+magnetic field), to twice the loss of independent faces, when the currents are equal. The
+loss model should match the model of the boundary condition in the simulation (see
+[Interior boundaries](guide/boundaries.md#Interior-boundaries)):
+
+  - A perfect electric conductor sheet has independent fields on its two sides, and the
+    model is chosen by the thickness of the metal it represents. Conductors much thicker
+    than the skin depth, such as enclosure walls and printed circuit board copper, are
+    independent faces.
+  - An impedance boundary which is not cracked is a thin film in the simulation, with a
+    single tangential electric field and the sheet current given by the jump in the
+    tangential magnetic field, and should use the thin film model with the sheet resistance
+    of the film. In this case, if the sheet impedance includes the same resistance, ``P_j``
+    is the power dissipated in the film by the simulation itself, up to the discretization
+    error discussed below. A conductivity
+    boundary which is not cracked shares the sheet current equally between its two faces,
+    corresponding to the thin film model with half the surface resistance of the conductor.
+  - The faces of a cracked boundary are independent surfaces in the simulation, and
+    always use the independent face model.
+
+A warning is issued when the loss model of a conductor surface does not match the boundary
+conditions of the simulation. For films of intermediate thickness, such as superconducting
+films with a thickness comparable to the penetration depth, the two models are the limits of
+the loss, which can be estimated with both from a single simulation.
+
+To include the kinetic inductance of superconductors, the reactive surface impedance can be
+modeled with an impedance boundary with only a surface inductance, and the surface
+resistance with the conductor loss postprocessing. This avoids the parallel combination of
+resistance and inductance of the impedance boundary condition, which differs from the series
+surface impedance ``R_s + i\omega L_s`` of a superconductor, and keeps the first order
+approximation to the surface resistance only.
+
+This model assumes a local surface impedance relation on the conductor. The surface integral
+is evaluated from the magnetic field at the boundary, which converges more slowly with mesh
+refinement than the eigenfrequencies, and is particularly sensitive to the singularities of
+the fields at the edges and corners of conductors:
+
+  - At the edges of infinitely thin conducting sheets, the surface current density parallel
+    to the edge diverges as ``r^{-1/2}`` with the distance ``r`` to the edge, such that the
+    integral of its square is not finite. The computed loss of a sheet with edges grows
+    logarithmically with the refinement of the mesh near its edges and does not converge:
+    the physical loss at the edges is determined by the thickness and the shape of the
+    edges of the conductor. The same holds for the power dissipated by an impedance
+    boundary on such a sheet in a simulation, for example as measured by the quality factor
+    of an eigenmode, which is a different discretization of the same divergent quantity.
+    The two generally differ by factors of order one at practical mesh resolutions, and
+    neither is a converged reference. Conductors whose loss is concentrated at their edges
+    should be modeled with their thickness.
+  - At the edges and corners of conductors with a finite thickness, the loss is finite but
+    converges slowly with the refinement of the mesh near the edges. The loss computed by
+    the conductor loss postprocessing typically converges from below, and the power
+    dissipated by an impedance boundary in a simulation from above, such that the two
+    bracket the converged value.
+  - Surfaces without edges, and modes without a significant current near the edges,
+    converge with the accuracy of the fields at the boundary.
+
 ## Electrostatic Simulations
 
 For electrostatic simulations, the Maxwell capacitance matrix is computed in the following
@@ -1296,4 +1422,6 @@ Analysis_ 58 (2020) 2265-2293. doi:
 [10.1137/19M1269695](https://doi.org/10.1137/19M1269695).\
 [11] R. B. Marks and D. F. Williams, A general waveguide circuit theory, *J. Res. Natl. Inst. Stan.* 97, 533 (1992).\
 [12] D. M. Pozar, *Microwave engineering*, Fourth edition. John Wiley & Sons, Hoboken, NJ, 2012.\
-[13] Y. Su and Z. Bai, Solving rational eigenvalue problems via linearization, *SIAM Journal on Matrix Analysis and Applications* 32 (2011) 201-216.
+[13] Y. Su and Z. Bai, Solving rational eigenvalue problems via linearization, *SIAM Journal on Matrix Analysis and Applications* 32 (2011) 201-216.\
+[14] H. Padamsee, J. Knobloch, and T. Hays, *RF Superconductivity for Accelerators*, Second
+edition. Wiley-VCH, Weinheim, 2008.

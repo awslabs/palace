@@ -1721,7 +1721,9 @@ TEST_CASE_METHOD(test::SharedTempDir,
   // total energy normalizes the coupling rate κ, Q, or the participation of the port: they
   // are omitted (not zero), with port-Q.csv and port-EPR.csv and the electric energy
   // columns of domain-E.csv, while the port voltage and the magnetic and port energies are
-  // reported. A typed Debye with the same response is the positive control.
+  // reported. The geometric factor of conductor loss, normalized by the same energy, is
+  // omitted with surface-Q.csv. A typed Debye with the same response is the positive
+  // control.
   ResistorLossCase c;
   c.mesh = std::make_unique<mfem::Mesh>(
       mfem::Mesh::MakeCartesian2D(3, 1, mfem::Element::QUADRILATERAL, false, 1.0, 0.5));
@@ -1738,7 +1740,11 @@ TEST_CASE_METHOD(test::SharedTempDir,
                                                 {"Attributes", json::array({2})},
                                                 {"Direction", "+X"},
                                                 {"R", 50.0},
-                                                {"L", 1.0e-9}})})}};
+                                                {"L", 1.0e-9}})})},
+      {"Postprocessing",
+       {{"Conductor",
+         json::array({json::object(
+             {{"Index", 1}, {"Attributes", json::array({3})}, {"Rs", 0.1}})})}}}};
   c.Er = [](const mfem::Vector &x, mfem::Vector &v)
   {
     v(0) = 1.0;
@@ -1784,6 +1790,7 @@ TEST_CASE_METHOD(test::SharedTempDir,
   {
     CHECK(fs::exists(output / "port-Q.csv") == stored);
     CHECK(fs::exists(output / "port-EPR.csv") == stored);
+    CHECK(fs::exists(output / "surface-Q.csv") == stored);
     std::ifstream file(output / "domain-E.csv");
     REQUIRE(file.good());
     std::string header, row;

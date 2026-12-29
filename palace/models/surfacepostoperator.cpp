@@ -10,6 +10,9 @@
 #include <optional>
 #include <set>
 #include <string>
+#include <vector>
+#include <fmt/format.h>
+#include <fmt/ranges.h>
 #include "fem/gridfunction.hpp"
 #include "fem/integrator.hpp"
 #include "linalg/vector.hpp"
@@ -231,6 +234,14 @@ SurfacePostOperator::InterfaceDielectricData::GetCoefficient(
   return {};  // For compiler warning
 }
 
+SurfacePostOperator::ConductorLossData::ConductorLossData(
+    const config::ConductorLossData &data, const mfem::Array<int> &bdr_attr_marker)
+  : Rs(data.Rs), thin_film(data.thin_film)
+{
+  // Store boundary attributes for this postprocessing boundary.
+  attr_list = SetUpBoundaryProperties(data, bdr_attr_marker);
+}
+
 SurfacePostOperator::FarFieldData::FarFieldData(const config::FarFieldPostData &data,
                                                 const mfem::ParMesh &mesh,
                                                 const mfem::Array<int> &bdr_attr_marker)
@@ -317,7 +328,8 @@ SurfacePostOperator::SurfacePostOperator(const config::BoundaryPostData &postpro
   const auto &mesh = *h1_fespace.GetParMesh();
   int bdr_attr_max = mesh.bdr_attributes.Size() ? mesh.bdr_attributes.Max() : 0;
   mfem::Array<int> bdr_attr_marker;
-  if (!postpro.flux.empty() || !postpro.dielectric.empty() || !postpro.farfield.empty())
+  if (!postpro.flux.empty() || !postpro.dielectric.empty() || !postpro.conductor.empty() ||
+      !postpro.farfield.empty())
   {
     bdr_attr_marker.SetSize(bdr_attr_max);
     bdr_attr_marker = 0;
@@ -350,6 +362,16 @@ SurfacePostOperator::SurfacePostOperator(const config::BoundaryPostData &postpro
     auto &surf = eps_surfs.try_emplace(idx, data, *h1_fespace.GetParMesh(), bdr_attr_marker)
                      .first->second;
     surf.sum_sides_marker = mesh::AttrToMarker(bdr_attr_max, sheet_attributes, true);
+  }
+
+  // Conductor surface loss postprocessing (requires the magnetic field and the stored
+  // energy of a time-harmonic solution, see IoData::CheckConfiguration).
+  if (problem_type == ProblemType::EIGENMODE || problem_type == ProblemType::DRIVEN)
+  {
+    for (const auto &[idx, data] : postpro.conductor)
+    {
+      cond_surfs.try_emplace(idx, data, bdr_attr_marker);
+    }
   }
 
   // FarField postprocessing.
@@ -454,6 +476,10 @@ SurfacePostOperator::SurfacePostOperator(const IoData &iodata,
   : SurfacePostOperator(iodata.boundaries.postpro, iodata.problem.type, mat_op, h1_fespace,
                         nd_fespace, iodata.boundaries.GetSheetAttributes())
 {
+  for (const auto &msg : CheckConductorLossModels(iodata.boundaries))
+  {
+    Mpi::Warning("{}\n", msg);
+  }
 }
 
 std::complex<double> SurfacePostOperator::GetSurfaceFlux(int idx, const GridFunction *E,
@@ -976,6 +1002,160 @@ std::map<int, Eigen::MatrixXd> SurfacePostOperator::GetInterfaceElectricFieldEne
     B_lower = 0.5 * (B + B.transpose());
   }
   return energy;
+}
+
+std::vector<std::string>
+SurfacePostOperator::CheckConductorLossModels(const config::BoundaryData &boundaries) const
+{
+  std::vector<std::string> messages;
+  if (cond_surfs.empty())
+  {
+    return messages;
+  }
+
+  // Boundary attributes with interior (two-sided) boundary elements, from all processes.
+  const auto &mesh = *h1_fespace.GetParMesh();
+  const int bdr_attr_max = mesh.bdr_attributes.Size() ? mesh.bdr_attributes.Max() : 0;
+  std::vector<int> interior(bdr_attr_max, 0);
+  for (int i = 0; i < mesh.GetNBE(); i++)
+  {
+    const int attr = mesh.GetBdrAttribute(i);
+    if (!interior[attr - 1] &&
+        mesh.GetFaceInformation(mesh.GetBdrElementFaceIndex(i)).IsInterior())
+    {
+      interior[attr - 1] = 1;
+    }
+  }
+  Mpi::GlobalSum(bdr_attr_max, interior.data(), mesh.GetComm());
+  auto IsInterior = [&](int attr)
+  { return attr > 0 && attr <= bdr_attr_max && interior[attr - 1] > 0; };
+
+  // Interior boundaries with a surface impedance which are not cracked are thin films in
+  // the simulation: a single tangential electric field on the sheet, with the sheet current
+  // given by the jump in the tangential magnetic field.
+  std::set<int> impedance_films, conductivity_films;
+  auto AddFilms = [&](const auto &bcs, std::set<int> &films)
+  {
+    for (const auto &data : bcs)
+    {
+      for (auto attr : data.attributes)
+      {
+        if (IsInterior(attr) && !boundaries.cracked_attributes.contains(attr))
+        {
+          films.insert(attr);
+        }
+      }
+    }
+  };
+  AddFilms(boundaries.impedance, impedance_films);
+  AddFilms(boundaries.rational_impedance, impedance_films);
+  AddFilms(boundaries.conductivity, conductivity_films);
+
+  for (const auto &[idx, data] : cond_surfs)
+  {
+    std::vector<int> cracked, impedance, conductivity;
+    for (auto attr : data.attr_list)
+    {
+      if (data.thin_film && boundaries.cracked_attributes.contains(attr))
+      {
+        cracked.push_back(attr);
+      }
+      else if (!data.thin_film && impedance_films.contains(attr))
+      {
+        impedance.push_back(attr);
+      }
+      else if (!data.thin_film && conductivity_films.contains(attr))
+      {
+        conductivity.push_back(attr);
+      }
+    }
+    if (!cracked.empty())
+    {
+      messages.push_back(fmt::format(
+          "\"Conductor\" boundary postprocessing index {:d} has \"ThinFilm\": true on "
+          "interior boundary attributes along which the mesh is cracked ({}), whose two "
+          "faces are independent conductor surfaces in the simulation: \"ThinFilm\" has no "
+          "effect for these attributes!",
+          idx, fmt::join(cracked, ", ")));
+    }
+    if (!impedance.empty())
+    {
+      messages.push_back(fmt::format(
+          "\"Conductor\" boundary postprocessing index {:d} models independent conductor "
+          "faces (\"ThinFilm\": false) on interior impedance boundary attributes which are "
+          "not cracked ({}), which are thin films in the simulation: consider "
+          "\"ThinFilm\": true, with \"Rs\" the sheet resistance of the film!",
+          idx, fmt::join(impedance, ", ")));
+    }
+    if (!conductivity.empty())
+    {
+      messages.push_back(fmt::format(
+          "\"Conductor\" boundary postprocessing index {:d} models independent conductor "
+          "faces (\"ThinFilm\": false) on interior conductivity boundary attributes which "
+          "are not cracked ({}), which share the sheet current equally between their two "
+          "faces in the simulation: consider \"ThinFilm\": true, with \"Rs\" half the "
+          "surface resistance of the conductor!",
+          idx, fmt::join(conductivity, ", ")));
+    }
+  }
+  return messages;
+}
+
+double SurfacePostOperator::GetConductorSurfaceResistance(int idx) const
+{
+  auto it = cond_surfs.find(idx);
+  MFEM_VERIFY(it != cond_surfs.end(),
+              "Unknown conductor loss postprocessing index requested!");
+  return it->second.Rs;
+}
+
+double SurfacePostOperator::GetConductorSurfaceCurrentNorm2(int idx, const GridFunction &B,
+                                                            double omega) const
+{
+  // The integrand |n x H|² is the squared magnitude of the surface current density
+  // Jₛ = n x H on the conductor surface; for complex peak phasors the reported value is
+  // the time average over one period, such that the power dissipated in a surface
+  // resistance Rs is Rs times this value.
+  auto it = cond_surfs.find(idx);
+  MFEM_VERIFY(it != cond_surfs.end(),
+              "Unknown conductor loss postprocessing index requested!");
+  const double weight = electromagnetics::TimeAverageWeight(B.HasImag());
+  const auto &mesh = *h1_fespace.GetParMesh();
+  int bdr_attr_max = mesh.bdr_attributes.Size() ? mesh.bdr_attributes.Max() : 0;
+  mfem::Array<int> attr_marker = mesh::AttrToMarker(bdr_attr_max, it->second.attr_list);
+
+  // Use the libCEED surface functional path when supported, avoiding per-call
+  // boundary LinearForm assembly in the legacy coefficient path.
+  auto &func = cond_funcs[idx];
+  if (!func)
+  {
+    func = std::make_unique<SurfaceFunctional>(
+        mat_op.GetMesh(), attr_marker, *B.ParFESpace(), mat_op, it->second.thin_film);
+  }
+  if (func && func->IsValid())
+  {
+    return weight * func->Eval(B, omega);
+  }
+  if (IsSupportedSurfaceFunctionalDimension(mesh))
+  {
+    RequireCeedSurfaceFunctional(func.get(), "conductor loss postprocessing");
+  }
+
+  // The integrand is quadratic in the field, so the real and imaginary part contributions
+  // of a time-harmonic field add.
+  auto Integrate = [&](const mfem::ParGridFunction &Bi)
+  {
+    RestrictedCoefficient<BdrSurfaceCurrentNorm2Coefficient> f(
+        it->second.attr_list, Bi, mat_op, it->second.thin_film);
+    return GetLocalSurfaceIntegral(f, attr_marker);
+  };
+  double dot = Integrate(B.Real());
+  if (B.HasImag())
+  {
+    dot += Integrate(B.Imag());
+  }
+  Mpi::GlobalSum(1, &dot, B.GetComm());
+  return weight * dot;
 }
 
 double

@@ -46,6 +46,21 @@ public:
     MeasureLumpedPorts();
     return measurement_cache.lumped_port_vi.at(idx);
   }
+
+  std::vector<Measurement::ConductorLossData>
+  MeasureConductorLossForTest(int ex_idx, const ComplexVector &e, const ComplexVector &b,
+                              std::complex<double> omega)
+  {
+    measurement_cache = {};
+    measurement_cache.freq = omega;
+    measurement_cache.ex_idx = ex_idx;
+    SetEGridFunction(e);
+    SetBGridFunction(b);
+    MeasureDomainFieldEnergy();
+    MeasureLumpedPorts();
+    MeasureConductorLoss();
+    return measurement_cache.conductor_loss_i;
+  }
 };
 
 class EigenPostOperatorTest : public PostOperator<ProblemType::EIGENMODE>
@@ -743,6 +758,88 @@ TEST_CASE_METHOD(test::SharedTempDir,
     }
     CHECK(fs::exists(output / "unrelated.txt"));
   }
+}
+
+TEST_CASE_METHOD(test::SharedTempDir,
+                 "Driven conductor loss fraction of the incident power",
+                 "[postoperator][Serial][Parallel]")
+{
+  // Two lumped ports of one excitation with excitation amplitudes 2 and 0.5 deliver
+  // 2² + 0.5² = 4.25 W of time-averaged incident power, which normalizes the fraction of
+  // the incident power dissipated in a conductor surface.
+  MPI_Comm comm = Mpi::World();
+  IoData iodata(Units(1.0e-3, 1.0e-3));
+  iodata.model.L0 = 1.0e-3;
+  iodata.model.Lc = 1.0;
+  iodata.model.mesh = (temp_dir / "conductor_box.mesh").string();
+  if (Mpi::Root(comm))
+  {
+    auto box =
+        mfem::Mesh::MakeCartesian3D(2, 2, 2, mfem::Element::HEXAHEDRON, 0.5, 0.5, 0.25);
+    std::ofstream ofs(iodata.model.mesh);
+    box.Print(ofs);
+  }
+  Mpi::Barrier(comm);
+  iodata.problem.type = ProblemType::DRIVEN;
+  iodata.problem.output = (temp_dir / "postpro").string();
+  iodata.solver.order = 1;
+  iodata.solver.linear.mg_max_levels = 1;
+  iodata.solver.driven.sample_f = {100.0};
+  iodata.domains = config::DomainData(
+      json{{"Materials", json::array({{{"Attributes", json::array({1})}}})}});
+  // MakeCartesian3D boundary attributes: 1 (z = 0), 6 (z = L), 5 and 3 (x faces), 2 and
+  // 4 (y faces).
+  iodata.boundaries = config::BoundaryData(json{
+      {"LumpedPort", json::array({{{"Index", 1},
+                                   {"Attributes", {1}},
+                                   {"R", 50.0},
+                                   {"Direction", "+X"},
+                                   {"Excitation", 1},
+                                   {"ExcitationAmplitude", 2.0}},
+                                  {{"Index", 2},
+                                   {"Attributes", {6}},
+                                   {"R", 50.0},
+                                   {"Direction", "+X"},
+                                   {"Excitation", 1},
+                                   {"ExcitationAmplitude", 0.5},
+                                   {"ExcitationPhase", 30.0}}})},
+      {"Postprocessing",
+       {{"Conductor", json::array({{{"Index", 1}, {"Attributes", {2}}, {"Rs", 0.1}}})}}}});
+  iodata.CheckConfiguration();
+  auto smesh = mesh::Load(iodata, comm);
+  iodata.NondimensionalizeInputs(smesh);
+  std::vector<std::unique_ptr<Mesh>> mesh;
+  mesh.push_back(std::make_unique<Mesh>(mesh::Partition(iodata, std::move(smesh), comm)));
+  SpaceOperator space_op(iodata, mesh);
+  DrivenPostOperatorTest post_op(iodata, space_op);
+
+  // A uniform field, with a tangential magnetic field on the conductor surface (y = 0).
+  mfem::Vector x_hat(3);
+  x_hat = 0.0;
+  x_hat(0) = 1.0;
+  mfem::VectorConstantCoefficient f(x_hat);
+  GridFunction E(space_op.GetNDSpace(), true), B(space_op.GetCurlSpace(), true);
+  E.Real().ProjectCoefficient(f);
+  E.Imag() = 0.0;
+  B.Real().ProjectCoefficient(f);
+  B.Imag() = 0.0;
+  ComplexVector e(space_op.GetNDSpace().GetTrueVSize()),
+      b(space_op.GetCurlSpace().GetTrueVSize());
+  e.UseDevice(true);
+  b.UseDevice(true);
+  E.Real().GetTrueDofs(e.Real());
+  E.Imag().GetTrueDofs(e.Imag());
+  B.Real().GetTrueDofs(b.Real());
+  B.Imag().GetTrueDofs(b.Imag());
+
+  const auto losses = post_op.MeasureConductorLossForTest(1, e, b, 1.0);
+  REQUIRE(losses.size() == 1);
+  const auto &loss = losses[0];
+  REQUIRE(loss.has_power_fraction);
+  REQUIRE(loss.power > 0.0);
+  CHECK_THAT(
+      loss.power / loss.power_fraction,
+      WithinRel(iodata.units.Nondimensionalize<Units::ValueType::POWER>(4.25), 1.0e-12));
 }
 
 TEST_CASE_METHOD(test::SharedTempDir, "Field export",
