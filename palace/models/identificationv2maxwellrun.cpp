@@ -137,6 +137,37 @@ nlohmann::json FieldMetadata(const MaxwellFieldRaw &raw, const ServedPartResult 
   return s;
 }
 
+// The Fields entry of a driven point not corrected ("CorrectedFrequencies"): its point,
+// frequency, excitation and raw total, and Corrected false (no serving numbers).
+nlohmann::json NotCorrectedFieldMetadata(const MaxwellFieldRaw &raw)
+{
+  nlohmann::json s;
+  s["Source"] = raw.energies.source;
+  s["Frequency"] = raw.frequency;
+  s["Excitation"] = raw.excitation;
+  s["RawTotal"] = raw.energies.domain;
+  s["Corrected"] = false;
+  return s;
+}
+
+// The batch's Fields entries into `record` in the fields' order: a corrected field's the
+// next of `served_fields` (null: none served), a point not corrected its own, counted.
+void AddFieldsInOrder(MaxwellRunRecord &record, std::span<const MaxwellFieldRaw> raw,
+                      std::span<const char> corrected, const nlohmann::json *served_fields)
+{
+  std::size_t next = 0;
+  for (std::size_t F = 0; F < raw.size(); F++)
+  {
+    if (corrected.empty() || corrected[F] != 0)
+    {
+      record.metadata["Fields"].push_back(served_fields->at(next++));
+      continue;
+    }
+    record.metadata["Fields"].push_back(NotCorrectedFieldMetadata(raw[F]));
+    record.metadata["NotCorrected"] = record.metadata.value("NotCorrected", 0) + 1;
+  }
+}
+
 }  // namespace
 
 std::string MaxwellRouteRefusalAtLoad(const IoData &iodata,
@@ -660,6 +691,44 @@ std::vector<SurfaceParticipationRow> MaxwellBatchRows(
   return rows;
 }
 
+std::vector<SurfaceParticipationRow>
+NotCorrectedRows(const MaxwellFieldRaw &raw, const std::map<int, std::string> &types,
+                 const std::set<int> &regions, std::span<const owners::TargetEntry> entries,
+                 NotCorrectedCells cells)
+{
+  std::set<int> targets;
+  for (const auto &entry : entries)
+  {
+    targets.insert(entry.index);
+  }
+  constexpr double nan = std::numeric_limits<double>::quiet_NaN();
+  std::vector<SurfaceParticipationRow> rows;
+  for (const auto &[interface, energy] : raw.energies.interfaces)
+  {
+    SurfaceParticipationRow &row = rows.emplace_back();
+    row.point = raw.energies.source, row.interface = interface;
+    row.frequency = raw.frequency, row.excitation = raw.excitation;
+    const auto type = types.find(interface);
+    row.type = type != types.end() ? type->second : std::string("Default");
+    row.region = regions.count(interface) > 0;
+    row.p_raw = energy.energy / raw.energies.domain;  // V2ParticipationRows' p and Q
+    row.q_raw = (row.p_raw == 0.0 || energy.loss_tangent == 0.0)
+                    ? mfem::infinity()
+                    : 1.0 / (row.p_raw * energy.loss_tangent);
+    if (targets.count(interface) == 0)
+    {
+      SetParticipationNotTarget(row);
+      continue;
+    }
+    const bool raw_cells = cells == NotCorrectedCells::RAW;
+    row.version4_route = true;
+    row.p_corrected = row.p_corrected_raw_total = raw_cells ? row.p_raw : nan;
+    row.q_corrected = raw_cells ? row.q_raw : nan;
+    row.reason = kFrequencyNotCorrected;
+  }
+  return rows;
+}
+
 std::array<std::unique_ptr<mfem::ParGridFunction>, 2>
 MaxwellPartsInVolts(const ComplexVector &E, mfem::ParFiniteElementSpace &nd, double volt)
 {
@@ -674,8 +743,28 @@ MaxwellPartsInVolts(const ComplexVector &E, mfem::ParFiniteElementSpace &nd, dou
 }
 
 void AddMaxwellBatch(MaxwellRunRecord &record, const MaxwellServing &served,
-                     std::span<const MaxwellFieldRaw> raw)
+                     std::span<const MaxwellFieldRaw> batch_raw,
+                     std::span<const char> corrected)
 {
+  if (!corrected.empty() && corrected.size() != batch_raw.size())
+  {
+    throw std::logic_error(
+        fmt::format("identification v2 serving: {} flags for a batch of {} fields",
+                    corrected.size(), batch_raw.size()));
+  }
+  std::vector<MaxwellFieldRaw> raw;  // the served (corrected) fields', in order
+  for (std::size_t F = 0; F < batch_raw.size(); F++)
+  {
+    if (corrected.empty() || corrected[F] != 0)
+    {
+      raw.push_back(batch_raw[F]);
+    }
+  }
+  if (raw.empty())  // points not corrected alone: no serving ran for them
+  {
+    AddFieldsInOrder(record, batch_raw, corrected, nullptr);
+    return;
+  }
   const auto fields = served.metadata.find("Fields");
   if (served.solve.solve.parts.size() != raw.size() || fields == served.metadata.end() ||
       fields->size() != raw.size())
@@ -724,10 +813,7 @@ void AddMaxwellBatch(MaxwellRunRecord &record, const MaxwellServing &served,
   {
     throw std::logic_error("identification v2 serving: a batch of other boxes' columns");
   }
-  for (const auto &field : *fields)
-  {
-    record.metadata["Fields"].push_back(field);
-  }
+  AddFieldsInOrder(record, batch_raw, corrected, &*fields);
   for (const std::size_t k : order)
   {
     ServedRecord r = held[k];
@@ -772,7 +858,7 @@ void ServeMaxwellBatch(const IoData &iodata, const ResponseCorrection &request,
                        std::span<const MaxwellSolvedField> fields,
                        std::span<const MaxwellFieldRaw> raw,
                        SurfaceParticipationTable &table, MaxwellRunRecord &record,
-                       ServedBuildRecords *held)
+                       ServedBuildRecords *held, std::span<const char> corrected)
 {
   std::map<int, std::string> types;
   for (const auto &[idx, data] : surf.eps_surfs)
@@ -787,9 +873,19 @@ void ServeMaxwellBatch(const IoData &iodata, const ResponseCorrection &request,
       indices.insert(interface);
     }
   }
+  std::vector<MaxwellFieldRaw> served_raw;  // the corrected fields', in order
+  for (std::size_t F = 0; F < raw.size(); F++)
+  {
+    if (corrected.empty() || corrected[F] != 0)
+    {
+      served_raw.push_back(raw[F]);
+    }
+  }
+  const auto regions = surf.GetRegionInterfaces(indices);
   const MaxwellServing served =
-      ServeMaxwellRun(iodata, request, mat_op, surf, mesh, route, fields, raw, types,
-                      surf.GetRegionInterfaces(indices), held);
+      served_raw.empty() ? MaxwellServing{}
+                         : ServeMaxwellRun(iodata, request, mat_op, surf, mesh, route,
+                                           fields, served_raw, types, regions, held);
   // The batch's rows and record on the root; a defect there is told on every rank before
   // the run goes on (ruling WM-R58 m10).
   std::string local_error;
@@ -797,11 +893,35 @@ void ServeMaxwellBatch(const IoData &iodata, const ResponseCorrection &request,
   {
     if (Mpi::Root(mesh.GetComm()))
     {
-      for (const auto &row : served.rows)
+      // Every field's rows in its place: a corrected field's the serving's (one a measured
+      // interface: V2ParticipationRows'), a point not corrected its own.
+      const auto entries =
+          corrected.empty()
+              ? std::vector<owners::TargetEntry>()
+              : owners::OwnerCellsTargetsOf(iodata, request.target_interfaces);
+      std::size_t at = 0;
+      for (std::size_t F = 0; F < raw.size(); F++)
       {
-        table.AddRow(row);
+        const bool served_field = corrected.empty() || corrected[F] != 0;
+        const std::size_t n = served_field ? raw[F].energies.interfaces.size() : 0;
+        for (std::size_t k = 0; k < n; k++)
+        {
+          table.AddRow(served.rows.at(at++));
+        }
+        for (const auto &row : served_field
+                                   ? std::vector<SurfaceParticipationRow>()
+                                   : NotCorrectedRows(raw[F], types, regions, entries))
+        {
+          table.AddRow(row);
+        }
       }
-      AddMaxwellBatch(record, served, raw);
+      if (at != served.rows.size())
+      {
+        throw std::logic_error(
+            "identification v2 serving: a batch's rows not one a measured "
+            "interface of its fields");
+      }
+      AddMaxwellBatch(record, served, raw, corrected);
     }
   }
   catch (const std::exception &e)
@@ -879,10 +999,18 @@ void MaxwellFieldBatch::Add(std::array<std::unique_ptr<mfem::ParGridFunction>, 2
   }
   held.push_back(std::move(parts));
   raw_held.push_back(raw);
+  raw_corrected.push_back(1);
   if (held.size() >= cap)
   {
     Serve();
   }
+}
+
+void MaxwellFieldBatch::AddNotCorrected(const MaxwellFieldRaw &raw)
+{
+  raw_held.push_back(raw);
+  raw_corrected.push_back(0);
+  not_corrected.push_back(raw.frequency);
 }
 
 void MaxwellFieldBatch::Serve()
@@ -902,9 +1030,9 @@ void MaxwellFieldBatch::Serve()
       "bytes over the ranks)\n",
       served, served + held.size() - 1, held.size(), cap, bytes);
   ServeMaxwellBatch(iodata, request, mat_op, surf, mesh, route, fields, raw_held, table,
-                    record, &records_held);
+                    record, &records_held, raw_corrected);
   served += held.size();
-  held.clear(), raw_held.clear();
+  held.clear(), raw_held.clear(), raw_corrected.clear();
   // THE BATCH'S END: its lists and held fields are freed; their pages go back to the
   // system before the next batch's solves (a memory step: no value reads it).
   const auto started = std::chrono::steady_clock::now();
@@ -922,7 +1050,26 @@ void MaxwellFieldBatch::Finish()
   {
     Serve();
   }
-  else if (served == 0)  // M2 m7: no converged mode (or no field): a word, no serving
+  else if (!raw_held.empty())  // points not corrected alone: their rows, no serving
+  {
+    ServeMaxwellBatch(iodata, request, mat_op, surf, mesh, route, {}, raw_held, table,
+                      record, &records_held, raw_corrected);
+    raw_held.clear(), raw_corrected.clear();
+  }
+  if (!request.corrected_frequencies.empty())  // the run's points named and counted
+  {
+    std::string list;
+    for (const double f : not_corrected)
+    {
+      list += fmt::format(" {:.9g}", f);
+    }
+    Mpi::Print(mesh.GetComm(),
+               "Identification v2 serving: {} of {} post-processed fields corrected "
+               "(CorrectedFrequencies); not corrected:{} (their rows read raw)\n",
+               served, served + not_corrected.size(),
+               list.empty() ? std::string(" none") : list + " GHz");
+  }
+  if (served == 0)  // M2 m7: no converged mode (or no field): a word, no serving
   {
     const std::string word = "Identification v2: no field to serve (no converged mode or "
                              "no post-processed field): nothing is corrected";
