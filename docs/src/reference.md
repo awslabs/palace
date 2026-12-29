@@ -622,21 +622,29 @@ Lumped and Floquet ports have ``d = 0``, so the S-parameters between a wave port
 another type carry the factor of the wave port once, whichever of the two is excited.
 
 With a [Floquet wave vector](#Floquet-periodic-boundary-conditions) ``\bm{k}_p``, the
-S-parameters and voltages of lumped and wave ports are those of the physical field ``\bm{E}``,
-while the field output is its periodic part ``\bm{E}_p``. The phase of the S-parameters between
-such a port and a Floquet port depends on the origin of the mesh coordinates. In the following
-cases, the ports and sources are applied to ``\bm{E}_p`` instead, without the phase
-``e^{-i \bm{k}_p \cdot \bm{x}}``:
+solution and the field output are the periodic envelope ``\bm{E}_p`` of the physical field
+``\bm{E}``, while lumped ports, wave ports, surface currents, and current dipoles are
+defined for ``\bm{E}``. Their sources, S-parameters, and voltages include the Floquet phase
+``e^{-i \bm{k}_p \cdot \bm{x}}`` between the two. The phase of the S-parameters between a
+lumped or wave port and a Floquet port therefore depends on the origin of the mesh
+coordinates. At periodic boundaries:
 
-  - Adaptive frequency sweeps and eigenmode simulations do not support the phase yet, nor do
-    wave ports which touch second-order absorbing boundaries, or ports in a mesh which is
-    periodic itself, without `"BoundaryPairs"`.
-  - A lumped port which touches periodic boundaries continues in the neighboring cells, whose
-    phases ``\bm{E}_p`` takes into account. Along directions in which the port does not
-    continue, the phase of the wave vector is missing, and power is lost.
-  - A wave port which touches periodic boundaries has a mode which depends on ``\bm{k}_p``, but
-    is calculated without it.
-  - Surface currents and current dipoles are sources of ``\bm{E}_p``.
+  - A lumped port, wave port, or surface current which goes through the cell from one side
+    to the opposite one continues in the neighboring cells with their phases. It takes the
+    phase of the part of ``\bm{k}_p`` perpendicular to this direction. Along it, lumped
+    ports and surface currents are uniform in ``\bm{E}_p``. The phase of such a port to
+    others depends on the origin of the mesh coordinates along this direction, as for a
+    Floquet port. With `"FloquetReferenceFrequency"`, a wave vector longer by a reciprocal
+    lattice vector along the port describes another port.
+  - The mode of such a wave port depends on the component of ``\bm{k}_p`` along this
+    direction, but is calculated without it. A warning is printed if it is not zero.
+  - Ports and surface currents which a periodic boundary cuts into separate parts are
+    treated in the same way for the direction across the cut, with a warning if ``\bm{k}_p``
+    has a component along it. To avoid this, choose the unit cell so that it does not cut a
+    port.
+
+Wave ports which touch second-order absorbing boundaries do not include the phase, and a
+warning is printed.
 
 ## Adaptive driven solver and reduced-order modeling
 
