@@ -468,6 +468,32 @@ void AddDeviceKeyBlocks(const owners::OwnerGeometry &g, const mfem::ParMesh &cut
   }
 }
 
+std::string DevicePiecesKeptLine(MPI_Comm comm, const DevicePieces &pieces)
+{
+  const bool root = Mpi::Root(comm);
+  const auto p = static_cast<long long>(pieces.pieces.size()),
+             s = static_cast<long long>(pieces.sites.size());
+  constexpr long long none = std::numeric_limits<long long>::max();
+  long long least[2] = {root ? none : p, root ? none : s},
+            most[2] = {root ? 0 : p, root ? 0 : s};
+  long long sum[4] = {root ? 0 : p, root ? 0 : s, root ? p : 0, root ? s : 0};
+  Mpi::GlobalMin(2, least, comm);
+  Mpi::GlobalMax(2, most, comm);
+  Mpi::GlobalSum(4, sum, comm);
+  if (Mpi::Size(comm) == 1)
+  {
+    return fmt::format("Identification v2 serving, the device pieces: one rank, the whole "
+                       "lists ({} pieces, {} sites)",
+                       p, s);
+  }
+  return fmt::format(
+      "Identification v2 serving, the device pieces kept by the {} ranks but the root "
+      "(whose lists are whole): pieces {} at least, {} at most, {} in all, of {}; sites "
+      "{} at least, {} at most, {} in all, of {}",
+      Mpi::Size(comm) - 1, least[0], most[0], sum[0], sum[2], least[1], most[1], sum[1],
+      sum[3]);
+}
+
 DeviceCells DeviceCellsAt(const DevicePieces &pieces, const CellClassifier &classify,
                           const CellClassTable &table,
                           std::span<const std::uint8_t> record_served, std::size_t f)

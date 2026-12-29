@@ -8,6 +8,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <span>
+#include <string>
 #include <vector>
 #include <mpi.h>
 #include "models/cutcellrule.hpp"
@@ -68,6 +69,12 @@ DevicePieces DevicePiecesOf(const owners::BroadcastGeometry &geometry,
                             std::span<const std::int64_t> owner_row,
                             const CellClassifier &classify, double to_um,
                             const mfem::ParMesh *cut_for = nullptr);
+
+// THE CUT LISTS' LINE (collective; the same words on every rank; a log line only): the
+// device pieces and sites kept by the ranks but the root (whose lists are whole) against
+// the whole lists: the least, the most and the sum over those ranks; on one rank, the whole
+// lists' sizes.
+std::string DevicePiecesKeptLine(MPI_Comm comm, const DevicePieces &pieces);
 
 // THE CELL BLOCKS OF THE DEVICE PIECES' KEYS on this process (its share of the batch's
 // candidate grid): the box of each P4 segment DevicePiecesOf(.., cut_for) keeps (its
