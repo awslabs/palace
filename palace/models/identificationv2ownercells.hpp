@@ -231,8 +231,10 @@ public:
   CellBlocks(double cell, std::int64_t side);
   void Add(const Point3 &lo, const Point3 &hi, double reach);
   // The block side of a set whose queries are Near(x, radius) on cells of size `cell`: the
-  // most cells such a query reads an axis (floor(2 radius / cell) + 2): one query meets at
-  // most two blocks an axis.
+  // most cells such a query reads an axis (floor(2 radius / cell) + 2), so that a query of
+  // at most `radius` meets at most two blocks an axis. A larger query (the owner cells'
+  // stage's Near(c, R + rK) with rK above delta) meets more blocks an axis: a cost, never
+  // a value (Near checks every block it meets before it reads).
   static std::int64_t SideFor(double radius, double cell);
 
 private:
