@@ -4705,29 +4705,30 @@ TEST_CASE("farfield_interior", "[Serial][Parallel][GPU][Regression]")
 // it propagates, |E_mn| = lambda |r E| / (A cos theta_mn): the reflected order from the
 // face below the slab, and the scattered part of the transmitted order (the transmitted
 // wave less the incident one) from the face above it, both against the Fresnel solution.
-// This checks the Floquet phase of the far field through a solve.
+// This checks the Floquet phase of the far field through a solve. The Floquet port
+// S-parameters, normalized to the plane wave, are the Fresnel reflection and transmission
+// with the phase of the vacuum between the slab and the ports, 3.75 cm on each side.
 TEST_CASE("farfield_planewave_slab", "[Serial][Parallel][GPU][Regression]")
 {
+  constexpr std::complex<double> imaginary{0.0, 1.0};
+  const double frequency = 2.0e9, c0 = 299792458.0, wavelength = c0 / frequency;
+  const double k0 = 2.0 * std::numbers::pi / wavelength, n = 2.0, d = 0.005;
+  const double area = 0.04 * 0.01, theta = std::numbers::pi / 6.0, gap = 0.0375;
+  const double cos_1 = std::cos(theta),
+               cos_2 = std::sqrt(1.0 - std::pow(std::sin(theta) / n, 2));
+  const double r_12 = (cos_1 - n * cos_2) / (cos_1 + n * cos_2);  // TE
+  const auto q = std::exp(-imaginary * k0 * n * d * cos_2);
+  const auto denominator = 1.0 - r_12 * r_12 * q * q;
+  const auto reflection = r_12 * (1.0 - q * q) / denominator;
+  const auto transmission = (1.0 + r_12) * (1.0 - r_12) * q / denominator;
   palace::test::RegressionOptions opts;
   opts.paraview_fields = false;
-  opts.unstored_files = {"domain-E.csv", "error-indicators.csv", "port-floquet-S.csv"};
-  opts.required_unstored_files = {"port-floquet-S.csv"};  // Normalized to the plane wave
+  opts.unstored_files = {"domain-E.csv", "error-indicators.csv"};
   opts.custom_checks["farfield-rE.csv"] =
-      [](palace::Table &actual, palace::Table &, const std::filesystem::path &)
+      [=](palace::Table &actual, palace::Table &, const std::filesystem::path &)
   {
     REQUIRE(actual.n_rows() == 2);
     REQUIRE(actual.n_cols() == 10);
-    constexpr std::complex<double> imaginary{0.0, 1.0};
-    const double frequency = 2.0e9, c0 = 299792458.0, wavelength = c0 / frequency;
-    const double k0 = 2.0 * std::numbers::pi / wavelength, n = 2.0, d = 0.005;
-    const double area = 0.04 * 0.01, theta = std::numbers::pi / 6.0;
-    const double cos_1 = std::cos(theta),
-                 cos_2 = std::sqrt(1.0 - std::pow(std::sin(theta) / n, 2));
-    const double r_12 = (cos_1 - n * cos_2) / (cos_1 + n * cos_2);  // TE
-    const auto q = std::exp(-imaginary * k0 * n * d * cos_2);
-    const auto denominator = 1.0 - r_12 * r_12 * q * q;
-    const auto reflection = r_12 * (1.0 - q * q) / denominator;
-    const auto transmission = (1.0 + r_12) * (1.0 - r_12) * q / denominator;
     const auto scattered = transmission - std::exp(-imaginary * k0 * cos_1 * d);
     for (std::size_t row = 0; row < 2; row++)
     {
@@ -4743,6 +4744,26 @@ TEST_CASE("farfield_planewave_slab", "[Serial][Parallel][GPU][Regression]")
       const double expected =
           std::abs((theta_mn < 0.5 * std::numbers::pi) ? scattered : reflection);
       CHECK_THAT(amplitude, Catch::Matchers::WithinRel(expected, 1.0e-3));
+    }
+  };
+  // The TE unit vector k_t x n of port 2, whose outward normal is +z, is opposite to that
+  // of port 1, so the transmitted TE amplitude is -t. The TM channels vanish.
+  opts.custom_checks["port-floquet-S.csv"] =
+      [=](palace::Table &actual, palace::Table &, const std::filesystem::path &)
+  {
+    REQUIRE(actual.n_rows() == 1);
+    REQUIRE(actual.n_cols() == 9);
+    const auto vacuum = std::exp(-2.0 * imaginary * k0 * cos_1 * gap);
+    for (std::size_t col = 1; col + 1 < actual.n_cols(); col += 2)
+    {
+      const auto &header = actual[col].header_text;
+      INFO("Floquet channel: " << header);
+      const auto S = std::polar(std::pow(10.0, actual[col].data[0] / 20.0),
+                                actual[col + 1].data[0] * std::numbers::pi / 180.0);
+      const auto expected = (header == "|S[P1(0;0)TE][1]| (dB)")   ? reflection * vacuum
+                            : (header == "|S[P2(0;0)TE][1]| (dB)") ? -transmission * vacuum
+                                                                   : std::complex<double>{};
+      CHECK(std::abs(S - expected) < 1.0e-4);
     }
   };
   palace::test::RunRegressionCase("dielectric_slab", "farfield_planewave.json",
