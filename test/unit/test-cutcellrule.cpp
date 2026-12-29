@@ -2743,12 +2743,13 @@ TEST_CASE("CutCellRule the nearest segment by the tree equals the scan of every 
   CHECK(tied > 1000);
 }
 
-// CellIndicator::Classify holds a copy of Distance that the compiler inlines
-// (cutcellrule.cpp is compiled with contraction into fused operations on): its class must
-// be Decide's over the minima of Distance called out of line, at radii r drawn at random
-// and at the boundary double of r (the first r whose class is 0), where one unit in the
-// last place of either minimum moves the class at more than half of the points (counted:
-// the case sees a copy whose bits differ).
+// CellIndicator::Classify may hold a copy of Distance (the compiler's choice;
+// cutcellrule.cpp is compiled with contraction into fused operations on): both forms, the
+// product's Classify as compiled and a copy with every call inlined
+// (internal::ClassifyInlined), must give Decide's class over the minima of Distance called
+// out of line, at radii r drawn at random and at the boundary double of r (the first r
+// whose class is 0), where one unit in the last place of either minimum moves the class at
+// more than half of the points (counted: the case sees a copy whose bits differ).
 TEST_CASE("CutCellRule Classify equals Decide over Distance out of line at the boundary r",
           "[CutCell][Serial]")
 {
@@ -2778,6 +2779,8 @@ TEST_CASE("CutCellRule Classify equals Decide over Distance out of line at the b
       for (const double r : {0.0, 0.25 * u(gen) + 0.25, 1e-3})
       {
         CHECK(cell.Classify(c.data(), r) == cell.Decide(owned, other, r));
+        CHECK(cutcell::internal::ClassifyInlined(cell, c.data(), r) ==
+              cell.Decide(owned, other, r));
         compared++;
       }
       // The class is c0 on [0, r_b) and 0 from r_b on (each condition is monotone in r):
@@ -2797,6 +2800,8 @@ TEST_CASE("CutCellRule Classify equals Decide over Distance out of line at the b
       const double below = std::bit_cast<double>(lo), at = std::bit_cast<double>(hi);
       CHECK(cell.Classify(c.data(), below) == c0);
       CHECK(cell.Classify(c.data(), at) == 0);
+      CHECK(cutcell::internal::ClassifyInlined(cell, c.data(), below) == c0);
+      CHECK(cutcell::internal::ClassifyInlined(cell, c.data(), at) == 0);
       boundaries++;
       const auto moved = [&](double o, double t)
       { return cell.Decide(o, t, below) != c0 || cell.Decide(o, t, at) != 0; };

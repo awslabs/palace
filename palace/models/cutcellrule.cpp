@@ -2568,6 +2568,11 @@ void ElementBallsTwoWays(const mfem::ParMesh &mesh,
   }
 }
 
+[[gnu::flatten]] int ClassifyInlined(const CellIndicator &cell, const double *c, double r)
+{
+  return cell.Classify(c, r);
+}
+
 }  // namespace internal
 
 }  // namespace palace::cutcell

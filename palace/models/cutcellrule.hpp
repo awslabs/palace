@@ -87,8 +87,10 @@ public:
 
   // A ball (center c, radius r) proved wholly in the cell (+1), wholly out (-1), or
   // undecided (0), by the 1-Lipschitz distances to the owned and the other slots. The
-  // compiler inlines Distance into it: that copy's bits must stay Distance's (the unit case
-  // "CutCellRule Classify equals Decide over Distance out of line at the boundary r").
+  // compiler may hold a copy of Distance in it (its choice moves with the rest of the
+  // file): such a copy's bits must be Distance's (the unit case "CutCellRule Classify
+  // equals Decide over Distance out of line at the boundary r" compares both forms to the
+  // bit).
   int Classify(const double *c, double r) const;
 
   // Classify's decision from the minimum distance at the ball's centre to the owned slot's
@@ -453,6 +455,11 @@ namespace internal
 void ElementBallsTwoWays(const mfem::ParMesh &mesh,
                          std::vector<std::array<double, 4>> &built,
                          std::vector<std::array<double, 4>> &routine);
+
+// For the unit cases only: CellIndicator::Classify with every call in it inlined (a copy
+// holding Distance's and Decide's arithmetic), beside the product's Classify in whichever
+// form the compiler gives it.
+int ClassifyInlined(const CellIndicator &cell, const double *c, double r);
 
 }  // namespace internal
 
