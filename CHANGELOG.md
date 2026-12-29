@@ -3824,6 +3824,22 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     element, never held, and their integrands share one table of reference shapes. The cost
     is time: the Maxwell cells' stage takes 8 to 15 percent longer (two matched pairs of
     desktop runs of 16 fields at 8 processes; 3 to 4 percent of the run).
+  - Identification v2: the walls census of the resolution word reads most of a section
+    run's knots from the station walk's own leaves instead of locating them again. The walk
+    reports, with each piece of a wall's sub-segment, its leaf's longest edge and the part of
+    the segment that lies inside the leaf farther from its faces than any other leaf's point
+    test can reach (eight times the locator's barycentric tolerance times the mesh's largest
+    edge, on a mesh of straight tetrahedra: not a curved mesh, nor one whose node space is
+    discontinuous, as a periodic mesh's is); a knot there is held by that leaf alone and
+    takes its edge; every other knot, and every knot on another mesh, is located
+    as before. A run's lower median is taken over both sets, so every output is the same to
+    the bit where the locator's own rounding stays below its tolerance (leaves of aspect up
+    to about 3e6);
+    the log adds one line with the counts of the knots read, the knots located and the
+    wall vertices located. A periodic mesh file read with `"RemoveCurvature": true` keeps
+    its seam: its discontinuous nodes are kept, straight (order 1), instead of removed with
+    the seam they hold, which left the elements across the seam with the wrong geometry;
+    every other mesh is read as before.
 
 #### Bug Fixes
 

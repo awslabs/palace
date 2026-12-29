@@ -285,6 +285,10 @@ struct StretchApplication
   // readable run and are left with none (the check blind there). Counts in double, summed
   // over the stretch's pieces of places (WR-R75).
   double unread_runs = 0.0, unread_places = 0.0, blind_groups = 0.0;
+  // THE WALLS CENSUS'S KNOTS READ FROM THEIR WALKED LEAVES (WalkedKnotEdges): per station
+  // one value a knot of the wall, its leaf's longest edge where that leaf alone holds the
+  // knot, NaN where the census locates it; read and freed by the census's section hook.
+  std::vector<std::vector<double>> knot_edges;
 };
 // ONE STATION'S CONTACT CHECK (rulings WR-R27 (2), WR-R32; the Maxwell route's unit): the
 // potential at the wall's contact knots from `wall`'s pieces (the piece holding the knot's
