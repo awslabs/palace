@@ -88,6 +88,24 @@ CellClassTable CellClassTableOf(const HandOver &handover, const HandedStations &
                                 const ServingPlan &plan, const ServedEnergies &served,
                                 std::size_t parts);
 void BroadcastCellClassTable(MPI_Comm comm, CellClassTable &table);
+// ONE FIELD'S TABLE READ IN PLACE: CellClassTableOf at parts 1 over the records of `served`
+// whose field is `field` alone, each read as part 0 of its own part word, its record
+// indices the whole list's: member for member and defect for defect the table of a list of
+// those records alone with its indices mapped to the whole list's (no copy of the records).
+CellClassTable CellClassTableOfField(const HandOver &handover,
+                                     const HandedStations &stations,
+                                     const ServingPlan &plan, const ServedEnergies &served,
+                                     std::int32_t field);
+// ANOTHER FIELD ON THE SAME TABLE: on a table CellClassTableOfField formed from this plan
+// and the same served covers and runs, field `field`'s record columns (owner_record,
+// run_record, owner_record_by, run_served) set by the same loops; every other member reads
+// no record and is left: the table CellClassTableOfField would form. std::logic_error: a
+// table not of parts 1 of this plan's owners; a record's defect as CellClassTableOf's.
+void SetCellClassTableField(const ServingPlan &plan, const ServedEnergies &served,
+                            std::int32_t field, CellClassTable &table);
+// The record columns alone from the root (parts and the four columns above): every other
+// member is the root's already on every rank (a whole table broadcast before). Collective.
+void BroadcastCellClassRecords(MPI_Comm comm, CellClassTable &table);
 
 // THE CLASSES OF A SAMPLE (W4b; contract 3.4, 4): P4's labels kept (kPartOutside,
 // kPartUncertified and the raw causes of ownercellsmesh.hpp); the index of a root's record

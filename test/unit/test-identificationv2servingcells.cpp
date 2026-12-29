@@ -2781,3 +2781,118 @@ TEST_CASE(
   CHECK((checked > 250 && held > 120 && home.size() >= kRunCellsLeast &&
          h0.size() >= kRunCellsLeast && h1.size() < kRunCellsLeast));
 }
+
+namespace
+{
+
+// A field's class table in the copy form (the Maxwell serving's before its batch kept one
+// table): CellClassTableOf over a list of that field's records alone, each its part 0, its
+// record indices mapped back to the whole list's.
+CellClassTable CopiedFieldTable(const HandOver &h, const HandedStations &hs,
+                                const ServingPlan &plan, const ServedEnergies &whole,
+                                std::int32_t F)
+{
+  ServedEnergies one;
+  one.runs = whole.runs, one.covers = whole.covers;
+  std::vector<std::int64_t> index;
+  for (std::size_t k = 0; k < whole.records.size(); k++)
+  {
+    if (whole.records[k].record.field.field == F)
+    {
+      one.records.push_back(whole.records[k]);
+      one.records.back().record.field.field = 0;
+      index.push_back(static_cast<std::int64_t>(k));
+    }
+  }
+  CellClassTable t = CellClassTableOf(h, hs, plan, one, 1);
+  for (auto *v : {&t.owner_record, &t.run_record})
+  {
+    for (auto &k : *v)
+    {
+      k = (k >= 0) ? index.at(static_cast<std::size_t>(k)) : k;
+    }
+  }
+  return t;
+}
+
+bool SameClassTable(const CellClassTable &a, const CellClassTable &b, bool words)
+{
+  bool covers = a.covers.size() == b.covers.size();
+  for (std::size_t i = 0; covers && i < a.covers.size(); i++)
+  {
+    covers = a.covers[i].spans == b.covers[i].spans &&
+             a.covers[i].span_unit == b.covers[i].span_unit &&
+             a.covers[i].placement.owner == b.covers[i].placement.owner;
+  }
+  return covers && a.parts == b.parts && a.owner_by == b.owner_by &&
+         a.owner_record_by == b.owner_record_by && a.owner_record == b.owner_record &&
+         a.owner_cover == b.owner_cover && a.run_record == b.run_record &&
+         a.run_raw_off == b.run_raw_off && a.run_end_off == b.run_end_off &&
+         a.run_chain == b.run_chain && a.run_closed == b.run_closed &&
+         a.run_served == b.run_served && (!words || a.run_word == b.run_word) &&
+         a.run_raw == b.run_raw && a.run_end == b.run_end && a.run_s == b.run_s;
+}
+
+std::string TableDefectText(const std::function<void()> &make)
+{
+  try
+  {
+    make();
+  }
+  catch (const std::logic_error &e)
+  {
+    return e.what();
+  }
+  return "";
+}
+
+}  // namespace
+
+TEST_CASE(
+    "IdentificationV2 serving THE BATCH'S ONE CLASS TABLE: a field's record columns set "
+    "on the table of the field before are that field's table",
+    "[identificationv2][Serial][Parallel]")
+{
+  // The hand route's records at two fields, a served run's ends and h 0's cover: the table
+  // formed in place for field 1, then set to fields 0 and 1, equals at each step the copy
+  // form's table of that field in every member; on every rank, after the whole table's
+  // broadcast and then the record columns' alone, every member is the copy form's; a
+  // record's defect (a record twice at a field) has the copy form's text.
+  const MPI_Comm world = MPI_COMM_WORLD;
+  const bool root = Mpi::Root(world);
+  const HandOver h = CellsHandOver();
+  const HandedStations hs = CellsStations(h);
+  const ServingPlan plan = CellsPlan();
+  ServedEnergies served = CellsServed();
+  ServedRun &r0 = served.runs.emplace_back();
+  r0.run = 0, r0.owner = -1, r0.by = ServedBy::kSectionOwner, r0.ends = {0.0, 0.5, 1.0};
+  r0.raw_intervals = {{0.25, 0.5}};
+  const CellClassTable f0 = CopiedFieldTable(h, hs, plan, served, 0),
+                       f1 = CopiedFieldTable(h, hs, plan, served, 1);
+  CHECK(!SameClassTable(f0, f1, true));  // the two fields' tables differ
+  CellClassTable kept = CellClassTableOfField(h, hs, plan, served, 1);
+  CHECK(SameClassTable(kept, f1, true));
+  SetCellClassTableField(plan, served, 0, kept);
+  CHECK(SameClassTable(kept, f0, true));
+  SetCellClassTableField(plan, served, 1, kept);
+  CHECK(SameClassTable(kept, f1, true));
+  // On every rank: the whole table broadcast at field 0, then field 1's columns alone.
+  CellClassTable mine =
+      root ? CellClassTableOfField(h, hs, plan, served, 0) : CellClassTable{};
+  BroadcastCellClassTable(world, mine);
+  CHECK(SameClassTable(mine, f0, root));  // the runs' words stay on the root
+  root ? SetCellClassTableField(plan, served, 1, mine) : void();
+  BroadcastCellClassRecords(world, mine);
+  CHECK(SameClassTable(mine, f1, root));
+  // A defect: owner 0's record at field 1 twice.
+  ServedEnergies twice = served;
+  twice.records.push_back(twice.records[1]);
+  const std::string copied =
+      TableDefectText([&] { CopiedFieldTable(h, hs, plan, twice, 1); });
+  CHECK(copied.find("records 0 and 5 of one owner at part 0") != std::string::npos);
+  CHECK(TableDefectText([&] { CellClassTableOfField(h, hs, plan, twice, 1); }) == copied);
+  CellClassTable set = CellClassTableOfField(h, hs, plan, served, 0);
+  CHECK(TableDefectText([&] { SetCellClassTableField(plan, twice, 1, set); }) == copied);
+  CellClassTable empty;
+  CHECK_THROWS_AS(SetCellClassTableField(plan, served, 0, empty), std::logic_error);
+}

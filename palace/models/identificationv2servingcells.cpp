@@ -172,33 +172,46 @@ SurfaceCells CutSurfaceCells(MPI_Comm comm, const mfem::ParMesh &mesh,
   return out;
 }
 
-CellClassTable CellClassTableOf(const HandOver &handover, const HandedStations &stations,
-                                const ServingPlan &plan, const ServedEnergies &served,
-                                std::size_t parts)
+namespace
 {
-  const std::size_t no = handover.owners.size(), nr = handover.runs.size(), P = parts;
-  if (plan.owner_by.size() != no)
+
+// A TABLE'S RECORDS: every record of `served` (field < 0) or field `field`'s alone, then
+// each read as part 0 of its part word (index: their positions in the whole list).
+struct TableRecords
+{
+  const ServedEnergies &served;
+  std::int32_t field = -1;
+  std::vector<std::int64_t> index;
+  std::size_t Count() const { return (field < 0) ? served.records.size() : index.size(); }
+  const ServedRecord &At(std::size_t k) const
   {
-    TableDefect(fmt::format("the plan's {} owners are not the hand-over's {}",
-                            plan.owner_by.size(), no));
+    return served.records[(field < 0) ? k : static_cast<std::size_t>(index[k])];
   }
-  // The labels' ranges (counts formed in double, tested against the label's type).
-  if (static_cast<double>(no) > static_cast<double>(kClassOwnersMax) ||
-      static_cast<double>(nr) > static_cast<double>(kClassRunsMax) ||
-      static_cast<double>(served.records.size()) >
-          static_cast<double>(std::numeric_limits<std::int32_t>::max()))
+};
+
+TableRecords RecordsOf(const ServedEnergies &served, std::int32_t field)
+{
+  TableRecords out{served, field, {}};
+  for (std::size_t k = 0; field >= 0 && k < served.records.size(); k++)
   {
-    TableDefect("more owners, runs or records than the classes' labels hold");
+    (served.records[k].record.field.field == field) ? out.index.push_back(std::int64_t(k))
+                                                    : void();
   }
-  CellClassTable t;
-  t.parts = static_cast<std::int64_t>(P);
+  return out;
+}
+
+// The record columns owner_record and run_record: each record at its owner's or its run's
+// row of its part (CellClassTableOf's loop; a defect names a record by its count in R).
+void RecordColumns(const TableRecords &R, std::size_t no, std::size_t nr, std::size_t P,
+                   CellClassTable &t)
+{
   t.owner_record.assign(no * P, -1);
   t.run_record.assign(nr * P, -1);
-  for (std::size_t k = 0; k < served.records.size(); k++)
+  for (std::size_t k = 0; k < R.Count(); k++)
   {
-    const ServedRecord &s = served.records[k];
-    const FieldPart &fp = s.record.field;
-    // Its part: 0 (one field part) or a Maxwell field's whole (ruling WM-R7 Q2).
+    const ServedRecord &s = R.At(k);
+    const FieldPart fp = (R.field < 0) ? s.record.field : FieldPart{0, s.record.field.part};
+    // Its part: 0 (one field part) or a Maxwell field's whole.
     if (fp.field < 0 || static_cast<std::size_t>(fp.field) >= P ||
         (fp.part != 0 && fp.part != kFieldPartWhole))
     {
@@ -222,6 +235,84 @@ CellClassTable CellClassTableOf(const HandOver &handover, const HandedStations &
     }
     at = static_cast<std::int64_t>(k);
   }
+}
+
+// The column owner_record_by (after owner_cover): each owner's record's cause at each part,
+// none: the plan's (CellClassTableOf's loop).
+void OwnerRecordBy(const TableRecords &R, const ServingPlan &plan, std::size_t no,
+                   std::size_t P, CellClassTable &t)
+{
+  t.owner_record_by.clear();
+  for (std::size_t o = 0; o < no; o++)
+  {
+    for (std::size_t f = 0; f < P; f++)
+    {
+      const std::int64_t k = t.owner_record[o * P + f];
+      const ServedBy by =
+          (k >= 0) ? R.At(static_cast<std::size_t>(k)).record.by : plan.owner_by[o];
+      if (by == ServedBy::kStoredModel && (k < 0 || t.owner_cover[o] < 0))
+      {
+        TableDefect(fmt::format("owner {} served by its stored model at part {} without "
+                                "its record or its cover",
+                                o, f));
+      }
+      t.owner_record_by.push_back(static_cast<std::uint8_t>(by));
+    }
+  }
+}
+
+// The column run_served: each run's record at each part is served (an empty word, a cause
+// not kRaw); then, for one field's records, the record columns' positions made the whole
+// list's (CellClassTableOf's loop; the indices' map of a field's own list).
+void RunServed(const TableRecords &R, std::size_t nr, std::size_t P, CellClassTable &t)
+{
+  t.run_served.assign(nr * P, 0);
+  for (std::size_t r = 0; r < nr; r++)
+  {
+    for (std::size_t f = 0; f < P; f++)
+    {
+      const std::int64_t k = t.run_record[r * P + f];
+      const OwnerRecord *o = (k >= 0) ? &R.At(std::size_t(k)).record : nullptr;
+      t.run_served[r * P + f] = (o && o->word.empty() && o->by != ServedBy::kRaw) ? 1 : 0;
+    }
+  }
+}
+
+void WholeListIndices(const TableRecords &R, CellClassTable &t)
+{
+  for (auto *v : {&t.owner_record, &t.run_record})
+  {
+    for (std::size_t i = 0; R.field >= 0 && i < v->size(); i++)
+    {
+      const std::int64_t k = (*v)[i];
+      (*v)[i] = (k >= 0) ? R.index.at(static_cast<std::size_t>(k)) : k;
+    }
+  }
+}
+
+// CellClassTableOf's one body: every record (field < 0) or field `field`'s alone.
+CellClassTable ClassTableOf(const HandOver &handover, const HandedStations &stations,
+                            const ServingPlan &plan, const ServedEnergies &served,
+                            std::size_t parts, std::int32_t field)
+{
+  const std::size_t no = handover.owners.size(), nr = handover.runs.size(), P = parts;
+  if (plan.owner_by.size() != no)
+  {
+    TableDefect(fmt::format("the plan's {} owners are not the hand-over's {}",
+                            plan.owner_by.size(), no));
+  }
+  const TableRecords R = RecordsOf(served, field);
+  // The labels' ranges (counts formed in double, tested against the label's type).
+  if (static_cast<double>(no) > static_cast<double>(kClassOwnersMax) ||
+      static_cast<double>(nr) > static_cast<double>(kClassRunsMax) ||
+      static_cast<double>(R.Count()) >
+          static_cast<double>(std::numeric_limits<std::int32_t>::max()))
+  {
+    TableDefect("more owners, runs or records than the classes' labels hold");
+  }
+  CellClassTable t;
+  t.parts = static_cast<std::int64_t>(P);
+  RecordColumns(R, no, nr, P, t);
   t.owner_cover.assign(no, -1);
   for (std::size_t i = 0; i < served.covers.size(); i++)
   {
@@ -237,20 +328,8 @@ CellClassTable CellClassTableOf(const HandOver &handover, const HandedStations &
   for (std::size_t o = 0; o < no; o++)
   {
     t.owner_by.push_back(static_cast<std::uint8_t>(plan.owner_by[o]));
-    for (std::size_t f = 0; f < P; f++)
-    {
-      const std::int64_t k = t.owner_record[o * P + f];
-      const ServedBy by = (k >= 0) ? served.records[static_cast<std::size_t>(k)].record.by
-                                   : plan.owner_by[o];
-      if (by == ServedBy::kStoredModel && (k < 0 || t.owner_cover[o] < 0))
-      {
-        TableDefect(fmt::format("owner {} served by its stored model at part {} without "
-                                "its record or its cover",
-                                o, f));
-      }
-      t.owner_record_by.push_back(static_cast<std::uint8_t>(by));
-    }
   }
+  OwnerRecordBy(R, plan, no, P, t);
   // Per run its chain (that of the handed stations whose cells it holds) and its stretch's
   // last run (the largest s_hi of its (claim kind, stretch)).
   std::map<std::pair<std::uint8_t, std::int32_t>, std::vector<std::size_t>> runs_of;
@@ -303,18 +382,12 @@ CellClassTable CellClassTableOf(const HandOver &handover, const HandedStations &
       holders.at(static_cast<std::size_t>(r)).push_back(static_cast<std::int64_t>(o));
     }
   }
-  t.run_served.assign(nr * P, 0);
   for (std::size_t r = 0; r < nr; r++)
   {
     t.run_word.push_back(
         RunCauseOf(handover.runs[r], holders[r], plan.owner_by, plan.owner_word).word);
-    for (std::size_t f = 0; f < P; f++)
-    {
-      const std::int64_t k = t.run_record[r * P + f];
-      const OwnerRecord *o = (k >= 0) ? &served.records[std::size_t(k)].record : nullptr;
-      t.run_served[r * P + f] = (o && o->word.empty() && o->by != ServedBy::kRaw) ? 1 : 0;
-    }
   }
+  RunServed(R, nr, P, t);
   // Per run its raw sub-intervals (WR-R9; ServedRun's shares of its stretch times its span,
   // the last end the span itself; at most one served run a run).
   std::vector<const ServedRun *> raw_of(nr, nullptr);
@@ -362,7 +435,60 @@ CellClassTable CellClassTableOf(const HandOver &handover, const HandedStations &
     }
     t.run_end_off.push_back(static_cast<std::int64_t>(t.run_end.size()));
   }
+  WholeListIndices(R, t);
   return t;
+}
+
+}  // namespace
+
+CellClassTable CellClassTableOf(const HandOver &handover, const HandedStations &stations,
+                                const ServingPlan &plan, const ServedEnergies &served,
+                                std::size_t parts)
+{
+  return ClassTableOf(handover, stations, plan, served, parts, -1);
+}
+
+CellClassTable CellClassTableOfField(const HandOver &handover,
+                                     const HandedStations &stations,
+                                     const ServingPlan &plan, const ServedEnergies &served,
+                                     std::int32_t field)
+{
+  if (field < 0)
+  {
+    throw std::invalid_argument("CellClassTableOfField: a negative field");
+  }
+  return ClassTableOf(handover, stations, plan, served, 1, field);
+}
+
+void SetCellClassTableField(const ServingPlan &plan, const ServedEnergies &served,
+                            std::int32_t field, CellClassTable &table)
+{
+  const std::size_t no = table.owner_by.size(), nr = table.run_chain.size();
+  if (field < 0 || table.parts != 1 || plan.owner_by.size() != no ||
+      table.owner_cover.size() != no)
+  {
+    throw std::logic_error("SetCellClassTableField: not a table of one field part of this "
+                           "plan's owners");
+  }
+  const TableRecords R = RecordsOf(served, field);
+  if (static_cast<double>(R.Count()) >
+      static_cast<double>(std::numeric_limits<std::int32_t>::max()))
+  {
+    TableDefect("more owners, runs or records than the classes' labels hold");
+  }
+  RecordColumns(R, no, nr, 1, table);  // the loops of ClassTableOf, in its order
+  OwnerRecordBy(R, plan, no, 1, table);
+  RunServed(R, nr, 1, table);
+  WholeListIndices(R, table);
+}
+
+void BroadcastCellClassRecords(MPI_Comm comm, CellClassTable &table)
+{
+  Mpi::Broadcast(1, &table.parts, 0, comm);
+  BroadcastArray(table.owner_record_by, comm);
+  BroadcastArray(table.owner_record, comm);
+  BroadcastArray(table.run_record, comm);
+  BroadcastArray(table.run_served, comm);
 }
 
 void BroadcastCellClassTable(MPI_Comm comm, CellClassTable &table)
