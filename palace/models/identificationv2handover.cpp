@@ -709,6 +709,11 @@ struct Writer
   template <class T>
   void Put(const std::vector<T> &v)
   {
+    PutValues(std::span<const T>(v));
+  }
+  template <class T>
+  void PutValues(std::span<const T> v)
+  {
     Put<std::uint64_t>(v.size());
     out.append(reinterpret_cast<const char *>(v.data()), v.size() * sizeof(T));
   }
@@ -923,6 +928,20 @@ HandOver UnpackHandOver(std::string_view bytes)
     throw std::runtime_error(std::string(kLookupSite) + ": bytes after the hand-over");
   }
   return h;
+}
+
+std::string PackHandOverIndex(const RouteHandOver &h)
+{
+  Writer w;
+  w.Put<std::uint64_t>(h.OwnerCount());
+  std::vector<std::uint8_t> claim_kind(h.RunCount());
+  for (std::size_t r = 0; r < claim_kind.size(); r++)
+  {
+    claim_kind[r] = h.RunClaimKind(r);
+  }
+  w.Put(claim_kind);
+  w.PutValues(h.OwnerRunsOff()), w.PutValues(h.OwnerRuns());
+  return std::move(w.out);
 }
 
 HandOver BroadcastHandOver(MPI_Comm comm, const std::function<HandOver()> &work,

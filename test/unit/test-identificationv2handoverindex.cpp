@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 #include <array>
+#include <cstdint>
 #include <filesystem>
 #include <fstream>
 #include <iterator>
@@ -91,6 +92,40 @@ std::filesystem::path PassOf(const std::filesystem::path &out)
 }
 
 }  // namespace
+
+TEST_CASE("IdentificationV2 route hand-over: the index's packed form is the owners' count, "
+          "a claim kind a run and the owner-to-run index, each copied in order",
+          "[identificationv2][Serial]")
+{
+  HandOver h;
+  h.owners.resize(3);
+  for (const int kind : {0, 1, 1, 0})
+  {
+    h.runs.emplace_back().claim_kind = static_cast<std::uint8_t>(kind);
+  }
+  h.owner_runs_off = {0, 1, 1, 3}, h.owner_runs = {2, 0, 3};
+  std::string want;
+  const auto put = [&want](const auto v)
+  { want.append(reinterpret_cast<const char *>(&v), sizeof(v)); };
+  put(std::uint64_t{3});
+  put(std::uint64_t{4});
+  for (const int kind : {0, 1, 1, 0})
+  {
+    put(static_cast<std::uint8_t>(kind));
+  }
+  put(std::uint64_t{4});
+  for (const std::int64_t k : {0, 1, 1, 3})
+  {
+    put(k);
+  }
+  put(std::uint64_t{3});
+  for (const std::int64_t r : {2, 0, 3})
+  {
+    put(r);
+  }
+  const RouteHandOver held(h);
+  CHECK(PackHandOverIndex(held) == want);
+}
 
 TEST_CASE_METHOD(
     palace::test::PerRankTempDir,

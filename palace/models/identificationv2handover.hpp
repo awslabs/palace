@@ -206,6 +206,11 @@ std::string HandOverStop(const HandOver &handover, const HandOverPolicy &policy)
 std::string PackHandOver(const HandOver &handover);
 HandOver UnpackHandOver(std::string_view bytes);
 
+// THE INDEX's packed form, the same bytes on every rank: the owners' count, a claim kind a
+// run, owner_runs_off and owner_runs, each a fixed-width little-endian copy of the
+// hand-over's own values (no arithmetic).
+std::string PackHandOverIndex(const RouteHandOver &handover);
+
 // A run's pieces of places not read (WR-R54, R75): its starts and its pieces x candidates;
 // a run made without pieces is one piece of its answer's places. Throws std::logic_error
 // where the places are not pieces x candidates.
