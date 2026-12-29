@@ -1192,7 +1192,7 @@ class Palace(CMakePackage, CudaPackage, ROCmPackage):
                 if spec.satisfies("^mfem~exceptions"):
                     raise InstallError(
                         "Palace tests require mfem+exceptions. "
-                        "Reinstall with: spack install palace ^mfem+exceptions"
+                        "Concretize with --test root, e.g. spack concretize -f --test root"
                     )
                 make("palace-tests")
             else:
