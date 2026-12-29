@@ -5,6 +5,9 @@
 
 #include <algorithm>
 #include <cmath>
+#include <optional>
+#include <tuple>
+#include <utility>
 #include <Eigen/Dense>
 #include <mfem.hpp>
 #include "linalg/divfree.hpp"
@@ -678,6 +681,45 @@ int QuasiNewtonSolver::Solve()
     double res = compute_residual(eig, v, v2, u, u2, A2n);
     double res_check = res;  // Residual at the previous preconditioner update check
 
+    // The part z of the eigenvector x orthogonal to those found with the eigenvalue eig, to
+    // the relative distance dist. Returns ‖z‖, or ‖x‖ if there are none.
+    auto OrthogonalPart = [&](double dist)
+    {
+      std::vector<const ComplexVector *> same;
+      for (const auto &f : found)
+      {
+        if (std::abs(f.eig - eig) <= dist * std::abs(f.eig))
+        {
+          same.push_back(&f.x);
+        }
+      }
+      z = x;
+      if (const int m = static_cast<int>(same.size()); m > 0)
+      {
+        // z = x - Xs Gs⁻¹ Xsᴴ x, with the Gram matrix Gs = Xsᴴ Xs of these eigenvectors Xs.
+        Eigen::MatrixXcd Gs(m, m);
+        Eigen::VectorXcd b(m);
+        for (int i = 0; i < m; i++)
+        {
+          b(i) = linalg::Dot(GetComm(), x, *same[i]);
+          for (int j = 0; j <= i; j++)
+          {
+            Gs(j, i) = linalg::Dot(GetComm(), *same[i], *same[j]);
+            Gs(i, j) = std::conj(Gs(j, i));
+          }
+        }
+        b = Gs.fullPivLu().solve(b).eval();
+        for (int i = 0; i < m; i++)
+        {
+          linalg::AXPY(-b(i), *same[i], z);
+        }
+      }
+      return linalg::Norml2(GetComm(), z);
+    };
+
+    // The eigenpair before the restart from its orthogonal part, for a restart which fails.
+    bool restarted = false;
+    std::optional<std::tuple<std::complex<double>, ComplexVector, Eigen::VectorXcd>> first;
     int it = 0, diverged_it = 0, stalled_windows = 0;
     while (true)
     {
@@ -714,6 +756,13 @@ int QuasiNewtonSolver::Solve()
       // (with stall_exit), or at the iteration limit: once its last iterate is tested.
       if (!converged && (stalled_windows >= 2 || it == nleps_it))
       {
+        if (first)
+        {
+          std::tie(eig, v, v2) = *first;
+          first.reset();
+          res = compute_residual(eig, v, v2, u, u2, A2n);
+          continue;
+        }
         const bool stalled = (stalled_windows >= 2);
         if (print > 0)
         {
@@ -734,6 +783,48 @@ int QuasiNewtonSolver::Solve()
       if (converged)
       {
         const bool in_range = (eig.imag() > sigma.imag());
+        // The iteration converges to any eigenvector of a degenerate eigenvalue, often one
+        // nearly parallel to those found before. It then restarts, once, from the part z of
+        // x orthogonal to them: an eigenvector too, but with an error which the small norm
+        // of z amplifies. For an eigenpair found before, z is only error, with T(λ) z
+        // large. Less parallel ones stay as they are: those of distinct eigenvalues which
+        // agree to the tolerance are not orthogonal, and z would mix them.
+        if (in_range && !std::exchange(restarted, true))
+        {
+          const double norm_z = OrthogonalPart(eig_tol);
+          auto A =
+              BuildOperatorWithA2({1.0 + 0.0i, eig, eig * eig}, {opK, opC, opM}, A2n.get());
+          A->Mult(z, w);
+          if (norm_z < 0.5 * norm_x && linalg::Norml2(GetComm(), w) < span_tol * norm_z)
+          {
+            first.emplace(eig, v, v2);
+            // Write z = v + X S⁻¹ v2 with Xᴴ v = 0.
+            Eigen::VectorXcd y(k);
+            for (int j = 0; j < k; j++)
+            {
+              y(j) = linalg::Dot(GetComm(), z, X[j]);
+            }
+            y = G_lu.solve(y).eval();
+            v = z;
+            linalg::AXPY(-1.0, MatVecMult(X, y), v);
+            v2 = (eig * Eigen::MatrixXcd::Identity(k, k) - H) * y;
+            const double norm_v =
+                std::sqrt(std::abs(linalg::Dot(GetComm(), v, v)) + v2.squaredNorm());
+            v *= 1.0 / norm_v;
+            v2 *= 1.0 / norm_v;
+            res = res_check = compute_residual(eig, v, v2, u, u2, A2n);
+            if (print > 0)
+            {
+              Mpi::Print(
+                  GetComm(),
+                  "Eigenvalue {:d}, Quasi-Newton restarting after {:d} iterations from "
+                  "the part of its eigenvector orthogonal to those found before.\n",
+                  k, it);
+            }
+            it = diverged_it = stalled_windows = 0;
+            continue;
+          }
+        }
         // The eigenpair is deflated if its eigenvector is not in the span of the deflated
         // eigenvectors (eigenvectors of distinct eigenvalues of a nonlinear eigenvalue
         // problem can be linearly dependent). In that span, the invariant pair extended
@@ -753,36 +844,9 @@ int QuasiNewtonSolver::Solve()
         // wider than eig_tol: at an exceptional point (a defective eigenvalue), two
         // eigenvalues converged to the tolerance agree only to about √tol; the test of the
         // eigenvector tells distinct eigenpairs apart.
-        bool found_before = false;
-        if (in_range && !deflate)
-        {
-          std::vector<const ComplexVector *> same;
-          for (const auto &f : found)
-          {
-            if (std::abs(f.eig - eig) <= span_tol * std::abs(f.eig))
-            {
-              same.push_back(&f.x);
-            }
-          }
-          if (const int m = static_cast<int>(same.size()); m > 0)
-          {
-            // The projection P onto their span has ‖P x‖² = bᴴ Gs⁻¹ b, with b = Xsᴴ x and
-            // the Gram matrix Gs = Xsᴴ Xs of these eigenvectors Xs.
-            Eigen::MatrixXcd Gs(m, m);
-            Eigen::VectorXcd b(m);
-            for (int i = 0; i < m; i++)
-            {
-              b(i) = linalg::Dot(GetComm(), x, *same[i]);
-              for (int j = 0; j <= i; j++)
-              {
-                Gs(j, i) = linalg::Dot(GetComm(), *same[i], *same[j]);
-                Gs(i, j) = std::conj(Gs(j, i));
-              }
-            }
-            const double proj2 = std::real(b.dot(Gs.fullPivLu().solve(b)));
-            found_before = (proj2 >= 0.99 * 0.99 * norm_x * norm_x);
-          }
-        }
+        const bool found_before =
+            in_range && !deflate &&
+            OrthogonalPart(span_tol) <= std::sqrt(1.0 - 0.99 * 0.99) * norm_x;
         if (print > 0)
         {
           Mpi::Print(GetComm(),

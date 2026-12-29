@@ -674,10 +674,11 @@ TEST_CASE("Quasi-Newton updates a stale preconditioner below PreconditionerLagTo
 // string, on the first string or on both. With T⁻¹ c, attempts stall.
 TEST_CASE("Quasi-Newton finds strongly damped modes", "[nleps][Serial]")
 {
-  constexpr int n = 20, num = 6;
+  constexpr int num = 6;
   constexpr double y = 0.99, tol = 1.0e-10;
+  const int n = GENERATE(20, 22);
   const double detuning = GENERATE(0.0, 1.0e-3);
-  CAPTURE(detuning);
+  CAPTURE(n, detuning);
   const DiagonalLorentzProblem p(std::vector<double>(2 * n, 1.0));
   Eigen::MatrixXd k = Eigen::MatrixXd::Zero(2 * n, 2 * n), c = k,
                   m = Eigen::MatrixXd::Identity(2 * n, 2 * n);
@@ -755,8 +756,8 @@ TEST_CASE("Quasi-Newton finds strongly damped modes", "[nleps][Serial]")
             Matrix(Eigen::MatrixXd::Zero(2 * n, 2 * n)), nullptr, *p.fespace);
       });
   qn.SetPreconditionerUpdate(
-      [](std::complex<double>, std::complex<double>, std::complex<double>,
-         std::complex<double>)
+      [n](std::complex<double>, std::complex<double>, std::complex<double>,
+          std::complex<double>)
       {
         return std::make_unique<DiagonalComplexOperator>(
             std::vector<std::complex<double>>(2 * n, 1.0));
@@ -780,6 +781,15 @@ TEST_CASE("Quasi-Newton finds strongly damped modes", "[nleps][Serial]")
     CAPTURE(j, qn.GetEigenvalue(j), exact[j]);
     CHECK(std::abs(qn.GetEigenvalue(j) - exact[j]) <= 1.0e-8 * std::abs(exact[j]));
     CHECK(qn.GetError(j, EigenvalueSolver::ErrorType::BACKWARD) <= tol);
+    if (detuning == 0.0 && j % 2 == 1)
+    {
+      // The eigenvectors of a degenerate eigenvalue are not nearly parallel.
+      ComplexVector x0(2 * n), x1(2 * n);
+      qn.GetEigenvector(j - 1, x0);
+      qn.GetEigenvector(j, x1);
+      CHECK(std::abs(linalg::Dot(Mpi::World(), x0, x1)) <=
+            0.9 * linalg::Norml2(Mpi::World(), x0) * linalg::Norml2(Mpi::World(), x1));
+    }
   }
   CHECK(out.find("did not converge") == std::string::npos);
   CHECK(out.find("stalled") == std::string::npos);
@@ -894,7 +904,7 @@ RunQuasiNewtonV(const DiagonalLorentzProblem &p,
                 const std::vector<std::pair<std::complex<double>, GuessVector>> &guesses,
                 int num, double s, double tol, int ksp_its = 100,
                 std::complex<double> pc_omega = 0.0, int max_its = 100, int lag = 10,
-                int max_restart = 2)
+                int max_restart = 2, bool symmetric = false)
 {
   std::vector<std::complex<double>> theta;
   std::vector<ComplexVector> vecs;
@@ -938,6 +948,7 @@ RunQuasiNewtonV(const DiagonalLorentzProblem &p,
   qn.SetNumModes(num, num);
   qn.SetPreconditionerLag(lag, 1.0e-4);
   qn.SetMaxRestart(max_restart);
+  qn.SetSymmetric(symmetric);
   auto gmres = std::make_unique<GmresSolver<ComplexOperator>>(Mpi::World(), 0);
   gmres->SetRelTol(1.0e-12);
   gmres->SetMaxIter(ksp_its);
@@ -1223,7 +1234,8 @@ TEST_CASE("Quasi-Newton finds eigenpairs with linearly dependent eigenvectors",
 // the double upper root are in that span, so neither is deflated. Four guesses lead to the
 // upper root, with the eigenvectors of dof 1, of dof 2, and of their sum and difference:
 // the eigenpairs which the last two find are combinations of the first two, found before.
-// With 6 eigenvalues requested, the upper root of dof 3 is returned too.
+// With 6 eigenvalues requested, the upper root of dof 3 is returned too, with
+// the left vector of a complex-symmetric T(λ) or not.
 TEST_CASE("Quasi-Newton returns a degenerate eigenvalue as often as its multiplicity",
           "[nleps][Serial][Parallel]")
 {
@@ -1234,6 +1246,7 @@ TEST_CASE("Quasi-Newton returns a degenerate eigenvalue as often as its multipli
              up9 = UpperRoot(p, 9.0);
   const std::complex<double> off(1.0e-4, 1.0e-4);
   const int num = GENERATE(5, 6);
+  const bool symmetric = GENERATE(false, true);
   const auto r = RunQuasiNewtonV(p,
                                  {{lo4 + off, {{1, 1.0}}},
                                   {lo4 + off, {{2, 1.0}}},
@@ -1243,8 +1256,8 @@ TEST_CASE("Quasi-Newton returns a degenerate eigenvalue as often as its multipli
                                   {up4 + off, {{1, 1.0}, {2, 1.0}}},
                                   {up4 + off, {{1, 1.0}, {2, -1.0}}},
                                   {up9 + off, {{3, 1.0}}}},
-                                 num, 0.5, tol);
-  CAPTURE(r.out, num);
+                                 num, 0.5, tol, 100, 0.0, 100, 10, 2, symmetric);
+  CAPTURE(r.out, num, symmetric);
   const std::vector<std::complex<double>> expected = {lo4, lo4, lo9, up4, up4, up9};
   REQUIRE(r.eig.size() == static_cast<std::size_t>(num));
   for (int m = 0; m < num; m++)
@@ -1253,9 +1266,9 @@ TEST_CASE("Quasi-Newton returns a degenerate eigenvalue as often as its multipli
     CHECK(std::abs(r.eig[m] - expected[m]) <= 1.0e-8 * std::abs(expected[m]));
     CHECK(r.residual[m] <= tol);
   }
-  // The two eigenvectors of each double root are independent.
-  CHECK(std::abs(r.overlap(0, 1)) < 0.99);
-  CHECK(std::abs(r.overlap(3, 4)) < 0.99);
+  // The two eigenvectors of each double root are not nearly parallel.
+  CHECK(std::abs(r.overlap(0, 1)) < 0.9);
+  CHECK(std::abs(r.overlap(3, 4)) < 0.9);
 }
 
 // An initial guess whose eigenvector has zero mean is refined as given, without the phase
