@@ -53,7 +53,7 @@ struct DevicePieces
   double radius = 0.0, tie_tolerance = 0.0;
 };
 DevicePieces DevicePiecesOf(const owners::BroadcastGeometry &geometry,
-                            const CellClassTable &table, const HandOver &handover,
+                            const CellClassTable &table, const RouteHandOver &handover,
                             std::span<const std::int64_t> owner_row,
                             const CellClassifier &classify, double to_um);
 
