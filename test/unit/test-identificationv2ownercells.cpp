@@ -9,6 +9,7 @@
 
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <cmath>
 #include <cstdint>
 #include <limits>
@@ -703,4 +704,37 @@ TEST_CASE("IdentificationV2 the candidate grid restricted to a process's cell bl
   CellBlocks bad(R, side);
   CHECK_THROWS_AS(bad.Add(lo1, {std::numeric_limits<double>::infinity(), 0.0, 0.0}, r),
                   std::invalid_argument);
+}
+
+// PieceDirection is called or inlined by the owner rules of identificationv2ownercells.cpp
+// (PlusSideOwner's wall and wedge, KeptCandidates' dominated feet, WedgeOwner) as the
+// compiler chooses. That file is compiled with -ffp-contract=off (palace/CMakeLists.txt),
+// so that every copy is the written arithmetic: the out-of-line result equals the written
+// formula's unfused operations bit for bit, at piece vectors where a fused sum of squares
+// gives another length (counted: the case sees a fused copy).
+TEST_CASE("IdentificationV2 owner cells: PieceDirection is its written arithmetic, unfused",
+          "[identificationv2][Serial]")
+{
+  std::mt19937_64 gen(20261229);
+  std::uniform_real_distribution<double> u(-3.0, 3.0);
+  const auto bits = [](const Point3 &p)
+  { return std::bit_cast<std::array<std::uint64_t, 3>>(p); };
+  std::size_t fused_differs = 0;
+  for (int n = 0; n < 20000; n++)
+  {
+    KeptChain chain;
+    chain.x = {{u(gen), u(gen), u(gen)}, {u(gen), u(gen), u(gen)}};
+    const Point3 &a = chain.x[0], &b = chain.x[1];
+    const double d0 = b[0] - a[0], d1 = b[1] - a[1], d2 = b[2] - a[2];
+    // Each product rounded on its own (a fused multiply-add of an exact zero rounds once),
+    // then the two sums in the written order.
+    const double p0 = std::fma(d0, d0, 0.0), p1 = std::fma(d1, d1, 0.0),
+                 p2 = std::fma(d2, d2, 0.0);
+    const double L = std::sqrt((p0 + p1) + p2);
+    fused_differs += (L != std::sqrt(std::fma(d2, d2, std::fma(d1, d1, p0)))) ? 1 : 0;
+    CHECK(bits(PieceDirection(chain, 0, true)) == bits(Point3{d0 / L, d1 / L, d2 / L}));
+    CHECK(bits(PieceDirection(chain, 0, false)) == bits(Point3{-d0 / L, -d1 / L, -d2 / L}));
+  }
+  CAPTURE(fused_differs);
+  CHECK(fused_differs > 100);
 }

@@ -880,7 +880,8 @@ std::int32_t FootNode(const Candidate &c, const OwnerSegment &s, const KeptChain
 // inside one piece (normal to it; n+ its direction made lexicographically positive) or a
 // kept node's wedge plane (normal to u_in + u_out; the side whose incident line is nearer
 // just across, by the lines' distance rates along n+); -1 when x is not within delta of the
-// wall or the rates tie.
+// wall or the rates tie. It calls PieceDirection (or holds a copy: the compiler's choice,
+// one bit for bit by this file's -ffp-contract=off; see PieceDirection).
 std::int32_t PlusSideOwner(const Point3 &x, const OwnerSegment &in, const OwnerSegment &out,
                            const OwnerGeometry &g)
 {
@@ -1053,7 +1054,8 @@ Foot MakeFoot(const Candidate &c, const OwnerGeometry &g)
 }
 
 // The candidates OwnerOfPoint decides among: within delta of the nearest (its distance in
-// `nearest`), the dominated feet dropped.
+// `nearest`), the dominated feet dropped (DropDominatedFeet's PieceDirection called or
+// copied here: one bit for bit by this file's -ffp-contract=off; see PieceDirection).
 std::vector<Candidate> KeptCandidates(const OwnerGeometry &geometry,
                                       const SegmentGrid &grid, const Point3 &x,
                                       double &nearest)

@@ -165,7 +165,10 @@ double ExactSum(std::span<const double> terms);
 Point3 PointAtArclength(const KeptChain &chain, std::size_t piece, double t);
 
 // The unit direction of kept piece k (x_{k+1} - x_k over its norm), reversed when read
-// backward (forward = false).
+// backward (forward = false). Its callers in identificationv2ownercells.cpp call it or hold
+// a copy as the compiler chooses; that file is compiled with -ffp-contract=off, so that
+// every copy is this written arithmetic (the unit case "IdentificationV2 owner cells:
+// PieceDirection is its written arithmetic, unfused").
 Point3 PieceDirection(const KeptChain &chain, std::size_t k, bool forward);
 
 // n or -n, whichever is lexicographically positive (InterfaceRegion's half-open rule, C13):
