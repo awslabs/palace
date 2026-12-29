@@ -127,7 +127,7 @@ class CellClassifier
 {
 public:
   CellClassifier(const owners::BroadcastGeometry &geometry, const CellClassTable &table,
-                 const HandOver &handover, std::span<const std::int64_t> owner_row,
+                 const RouteHandOver &handover, std::span<const std::int64_t> owner_row,
                  double to_um);
   SampleKey Key(std::int32_t label, const Point3 &x) const;
   std::int32_t Class(const SampleKey &key, std::size_t f) const;
@@ -142,7 +142,7 @@ private:
   std::int32_t RunClass(std::int64_t r, bool clipped, std::size_t f) const;
   const owners::BroadcastGeometry &geometry;
   const CellClassTable &table;
-  const HandOver &handover;
+  const RouteHandOver &handover;
   owners::SegmentGrid grid;
   std::map<std::int64_t, std::int64_t> owner_of_row;
   std::map<std::int32_t, std::vector<std::int64_t>> home_runs;  // chain -> its runs
