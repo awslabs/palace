@@ -8,6 +8,7 @@
 #include <exception>
 #include <functional>
 #include <map>
+#include <source_location>
 #include <span>
 #include <string>
 #include <string_view>
@@ -126,7 +127,22 @@ struct HandOver
   StoreRunKind run = StoreRunKind::kElectrostatic;
   std::int64_t pairs_refused = 0, pairs_serving = 0, raised = 0;
   std::string summary;
+
+  // The reads of the route's hand-over: its counts, a run's claim kind and the owner-to-run
+  // index on every rank; the whole by Whole(). (The route holds a HandOver itself until
+  // RouteHandOver below holds its own form.)
+  std::size_t OwnerCount() const { return owners.size(); }
+  std::size_t RunCount() const { return runs.size(); }
+  std::uint8_t RunClaimKind(std::size_t r) const { return runs[r].claim_kind; }
+  std::span<const std::int64_t> OwnerRunsOff() const { return owner_runs_off; }
+  std::span<const std::int64_t> OwnerRuns() const { return owner_runs; }
+  const HandOver &Whole(std::source_location = std::source_location::current()) const
+  {
+    return *this;
+  }
+  HandOver &Whole(std::source_location = std::source_location::current()) { return *this; }
 };
+using RouteHandOver = HandOver;
 
 // THE LOOKUP OF THE RUN, on the root (7.2, 7.9): every owner by Find3D and every station
 // by FindStation (an input refusal caught and recorded: P6-R55), the runs, the tier-3
