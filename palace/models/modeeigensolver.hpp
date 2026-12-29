@@ -88,7 +88,7 @@ public:
   ~ModeEigenSolver() = default;
 
   // Solve the shifted GEP with shift sigma = -kn_target^2. Ranks configured without a
-  // solver (WavePort non-port ranks with empty FE spaces) contribute to assembly only
+  // solver (WavePort ranks without true port dofs) contribute to assembly only
   // and return num_converged = 0. omega may be complex (eigenmode nonlinear solve, where
   // the cross-section EVP is solved at the genuinely complex eigenvalue ω = -i·λ); the
   // shift sigma stays real (a pure algebraic centering). For real omega (imag = 0) the
@@ -178,6 +178,7 @@ public:
   static constexpr double ROUNDOFF_ERROR_WARNING = 1.0e-5;
   static const char *RoundoffErrorHint();
 
+  double GetEigTol() const { return eig_tol; }
   int GetNDTrueVSize() const { return nd_size; }
   int GetH1TrueVSize() const { return h1_size; }
 

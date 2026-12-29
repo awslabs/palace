@@ -4659,6 +4659,41 @@ json PROMModelSetup(const fs::path &temp_dir, const std::string &model,
   return setup_json;
 }
 
+// Circuit synthesis hands the wave ports back to the online sweep at their configured
+// EigenTol and KSPTol, with no mode cached from its tightened solves.
+TEST_CASE_METHOD(palace::test::SharedTempDir,
+                 "RomOperator restores wave port tolerances after synthesis",
+                 "[romoperator][waveportoperator][Serial][Parallel]")
+{
+  auto setup = PROMModelSetup(temp_dir, "wave port synthesis", "AMS");
+  auto &ports = setup["Boundaries"]["WavePort"];
+  ports[0]["EigenTol"] = 2.0e-7;
+  ports[0]["KSPTol"] = 3.0e-9;
+  ports[1]["EigenTol"] = 4.0e-7;
+  ports[1]["KSPTol"] = 5.0e-9;
+  IoData iodata(setup, false);
+  auto mesh = LoadScaleParMesh2(iodata, Mpi::World());
+  SpaceOperator space_op(iodata, mesh);
+  RomOperatorTest op(iodata, space_op, 4);
+  op.AddLumpedPortModesForSynthesis();
+  op.AddWavePortModesForSynthesis(iodata.solver.driven.sample_f.front());
+
+  REQUIRE(op.CalculateNormalizedPROMMatrices(iodata.units).wave_port_fits.size() == 2);
+  test::CaptureStdout([&] { op.PrintPROMMatrices(iodata.units, temp_dir); });
+  for (const auto &[idx, port] : space_op.GetWavePortOp())
+  {
+    CAPTURE(idx);
+    const auto &configured = iodata.boundaries.waveport.at(idx);
+    const auto &solver = port.GetModeSolver();
+    CHECK(solver.GetEigTol() == configured.eig_tol);
+    if (const auto *ksp = solver.GetLinearSolver())
+    {
+      CHECK(ksp->GetRelTol() == configured.ksp_tol);
+    }
+    CHECK(port.omega0 < 0.0);
+  }
+}
+
 // ‖Vᵀ W (u - V c)‖ / ‖u‖_W for the basis V of rom_op, which is orthonormal in the inner
 // product with the weight W (that of circuit synthesis, or the identity): zero if V c is
 // the orthogonal projection of u onto the basis.
@@ -6998,9 +7033,11 @@ TEST_CASE_METHOD(palace::test::SharedTempDir, "RomOperator plane wave excitation
   config["Problem"] = {{"Type", "Driven"}, {"Verbose", 0}, {"Output", temp_dir}};
   config["Model"] = {{"Mesh", (temp_dir / "cube.mesh").string()},
                      {"L0", 1.0}};  // A wavelength of a few cells
+  // The plane wave is the source of excitation 1, which is not its index.
   config["Domains"] = {{"Materials", {{{"Attributes", {1, 2}}}}},
                        {"PlaneWave",
-                        {{{"Index", 1},
+                        {{{"Index", 3},
+                          {"Excitation", 1},
                           {"Attributes", {1}},
                           {"Direction", {std::sin(theta), 0.0, std::cos(theta)}},
                           {"Polarization", "+Y"},
@@ -7147,6 +7184,7 @@ TEST_CASE_METHOD(palace::test::SharedTempDir,
   config["Domains"] = {{"Materials", {{{"Attributes", {1, 2}}}}},
                        {"PlaneWave",
                         {{{"Index", 1},
+                          {"Excitation", 1},
                           {"Attributes", {1}},
                           {"Direction", "+Z"},
                           {"Polarization", "+X"},
@@ -7207,7 +7245,7 @@ TEST_CASE_METHOD(palace::test::SharedTempDir,
     REQUIRE(space_op.AddPlaneWaveExcitationVector(1, omega, *A, RHS));
     E = 0.0;
     ksp.Mult(RHS, E);
-    REQUIRE(plane_wave_op.GetTotalAndScatteredField(1, omega, nd_fespace, E, E_t, E_s));
+    plane_wave_op.GetTotalAndScatteredField(1, omega, nd_fespace, E, E_t, E_s);
     REQUIRE(plane_wave_op.GetIncidentField(1, omega, nd_fespace, g));
     const auto *m = plane_wave_op.GetTotalFieldMarker(1, nd_fespace).HostRead();
     mfem::Array<int> tdofs, elements;

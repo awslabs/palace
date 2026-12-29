@@ -26,6 +26,7 @@
 #include "utils/geodata.hpp"
 #include "utils/iodata.hpp"
 #include "utils/memoryreporting.hpp"
+#include "utils/nodalfields.hpp"
 #include "utils/outputdir.hpp"
 #include "utils/timer.hpp"
 
@@ -281,6 +282,11 @@ BaseSolver::BaseSolver(const IoData &iodata, bool root, int size, int num_thread
                        const char *git_tag)
   : iodata(iodata), post_dir(iodata.problem.output), root(root)
 {
+  if (!iodata.sensitivity.velocities.empty())
+  {
+    design_velocities = std::make_unique<mesh::NodalFields>();
+  }
+
   // Initialize simulation metadata for this simulation.
   if (root)
   {
@@ -302,12 +308,25 @@ BaseSolver::BaseSolver(const IoData &iodata, bool root, int size, int num_thread
   }
 }
 
+BaseSolver::~BaseSolver() = default;
+
 void BaseSolver::Preprocess(IoData &iodata, std::unique_ptr<mfem::Mesh> &smesh,
                             MPI_Comm comm) const
 {
   if (!(iodata.model.Lc > 0.0))
   {
     iodata.model.Lc = mesh::ComputeReferenceLength(smesh, comm);
+    if (!iodata.sensitivity.empty() && smesh && smesh->Dimension() == 2 &&
+        (iodata.problem.type == ProblemType::ELECTROSTATIC ||
+         iodata.problem.type == ProblemType::MAGNETOSTATIC))
+    {
+      Mpi::Warning(
+          comm,
+          "In 2D, the capacitances and inductances depend on config[\"Model\"][\"Lc\"], "
+          "by default the largest extent of the mesh, which their sensitivities "
+          "hold fixed: set it for them to be those of simulations on morphed "
+          "meshes!\n");
+    }
   }
   iodata.NondimensionalizeInputs(smesh);
 }
@@ -454,12 +473,20 @@ void BaseSolver::SolveEstimateMarkRefine(std::vector<std::unique_ptr<Mesh>> &mes
       }
       const auto initial_elem_count = fine_mesh.GetGlobalNE();
       fine_mesh.GeneralRefinement(marked_elements, -1, refinement.max_nc_levels);
+      if (design_velocities)
+      {
+        design_velocities->Update();
+      }
       UpdateAfterMeshChange(*mesh.back());
       for (mfem::Array<int> extra;
            fine_mesh.Nonconforming() && AddMarkedElements(*mesh.back(), extra);
            extra.SetSize(0))
       {
         fine_mesh.GeneralRefinement(extra, -1, refinement.max_nc_levels);
+        if (design_velocities)
+        {
+          design_velocities->Update();
+        }
         UpdateAfterMeshChange(*mesh.back());
       }
       const auto final_elem_count = fine_mesh.GetGlobalNE();
@@ -471,7 +498,8 @@ void BaseSolver::SolveEstimateMarkRefine(std::vector<std::unique_ptr<Mesh>> &mes
 
     // Optionally rebalance and write the adapted mesh to file.
     {
-      const auto ratio_pre = mesh::RebalanceMesh(iodata, *mesh.back(), &mesh_counts);
+      const auto ratio_pre =
+          mesh::RebalanceMesh(iodata, *mesh.back(), &mesh_counts, design_velocities.get());
       if (ratio_pre > refinement.maximum_imbalance)
       {
         const auto ratio_post = mesh::GetImbalanceRatio(*mesh.back());
@@ -528,7 +556,7 @@ void BaseSolver::SolveEstimateMarkRefine(std::vector<std::unique_ptr<Mesh>> &mes
   // for example with refinement boxes.
   if (refinement.save_adapt_mesh && it == 0)
   {
-    mesh::RebalanceMesh(iodata, *mesh.back(), &mesh_counts);
+    mesh::RebalanceMesh(iodata, *mesh.back(), &mesh_counts, design_velocities.get());
     mesh::CompleteMeshEntityCounts(*mesh.back(), mesh_counts);
     if (mesh_counts.valid)
     {

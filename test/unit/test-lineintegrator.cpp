@@ -368,4 +368,77 @@ TEST_CASE("LineIntegrator on curved elements", "[lineintegrator][Serial][Paralle
   }
 }
 
+TEST_CASE("LineIntegrator path within rounding of a mesh vertex",
+          "[lineintegrator][Serial][Parallel]")
+{
+  // The star of one vertex of a 2D wave port mesh (a face of a 3D mesh, as the boundary
+  // mode solver sees it), with coordinates exactly as printed by the port mode solve. The
+  // path segment passes 3.9e-14 from the center vertex, so the crossing parameters that the
+  // six elements compute differ by rounding (~1e-12 of the segment). The resulting sliver
+  // sub-intervals have quadrature points up to ~4e-14 outside the element they are assigned
+  // to, where Newton with element projection cannot meet its tolerances. The star is also
+  // shrunk about the center vertex, as by local refinement towards it: the crossings and
+  // slivers are unchanged, but the elements are much smaller than the segment.
+  MPI_Comm comm = Mpi::World();
+  const double s = GENERATE(1.0, 1.0 / 1024.0);
+  CAPTURE(s);
+  const double v0[7][2] = {{0.010516993703928564, 0.017034674490500137},
+                           {0.010753356413345209, 0.017171138564382907},  // center
+                           {0.010516993703928564, 0.017307602638344185},
+                           {0.010788965545748501, 0.016913061771484165},
+                           {0.010747764629573204, 0.017444066712270154},
+                           {0.010916985490217863, 0.017316695589398821},
+                           {0.011037815112980102, 0.01709444397992536}};
+  double v[7][2];
+  for (int i = 0; i < 7; i++)
+  {
+    for (int k = 0; k < 2; k++)
+    {
+      v[i][k] = v0[1][k] + s * (v0[i][k] - v0[1][k]);
+    }
+  }
+  const int tri[6][3] = {{0, 1, 2}, {0, 3, 1}, {1, 4, 2}, {4, 1, 5}, {3, 6, 1}, {1, 6, 5}};
+  mfem::Mesh smesh(2, 7, 6, 0, 2);
+  for (const auto &x : v)
+  {
+    smesh.AddVertex(x[0], x[1]);
+  }
+  for (const auto &t : tri)
+  {
+    smesh.AddTriangle(t[0], t[1], t[2], 1);
+  }
+  smesh.FinalizeTopology();
+  smesh.Finalize(false, false);
+  mfem::ParMesh mesh(comm, smesh);
+
+  const double y = 0.017171138564422105;
+  const std::vector<mfem::Vector> path = {Point({-0.019505102558920896, y}),
+                                          Point({0.013519203330213512, y})};
+  const int order = 2;
+  fem::LineIntegrator integrator(mesh, path, false, order);
+
+  // The patch covers the path from its left edge (x = v[0]) to its right edge (v[6]-v[5]).
+  const double xa = v[0][0];
+  const double xb = v[6][0] + (y - v[6][1]) * (v[5][0] - v[6][0]) / (v[5][1] - v[6][1]);
+  const double len = path[1](0) - path[0](0);
+  CHECK_THAT(integrator.GetPathLength(), WithinRel(len, 1.0e-14));
+  CHECK_THAT(integrator.GetUncoveredLength(), WithinRel(len - (xb - xa), 1.0e-12));
+
+  // Integrals of fields in the Nédélec space are exact on the covered part of the path, to
+  // the rounding of its end points. Dropping the quadrature points which lie outside their
+  // elements would change them by ~1e-12 * len.
+  mfem::ND_FECollection fec(order, 2);
+  mfem::ParFiniteElementSpace fespace(&mesh, &fec);
+  VecFunc F = [](const mfem::Vector &x, mfem::Vector &f)
+  {
+    f(0) = 1.0 + 100.0 * x(0);
+    f(1) = 3.0 - x(0);
+  };
+  mfem::VectorFunctionCoefficient coeff(2, F);
+  mfem::ParGridFunction U(&fespace);
+  U.ProjectCoefficient(coeff);
+  const double ref = (xb - xa) + 50.0 * (xb * xb - xa * xa);
+  CHECK_THAT(integrator.Integrate(U), WithinAbs(ref, 1.0e-14 * len));
+}
+
 }  // namespace palace
