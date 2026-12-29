@@ -340,6 +340,12 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     the number of local mesh elements!" when none of the requested modes is propagating,
     for example below cutoff (a regression of PR 1048, not in version 0.20.0).
     [PR 1355](https://github.com/awslabs/palace/pull/1355).
+  - Fixed the sign of `"Absorbing"` boundaries next to a material with a frequency-dependent
+    permittivity in eigenmode simulations: for some damped modes at a frequency where
+    Re{ε} < 0, for example below the plasma frequency of a `"Drude"` material, the boundary
+    condition was that of a growing instead of a decaying wave. In driven simulations, it
+    was for a permittivity with a small gain where Re{ε} < 0.
+    [PR 1371](https://github.com/awslabs/palace/pull/1371).
   - Fixed the PML quadrature unit test hanging on 3 or more MPI processes.
     [PR 1366](https://github.com/awslabs/palace/pull/1366).
   - Fixed two unit tests that failed on some numbers of MPI processes because they checked

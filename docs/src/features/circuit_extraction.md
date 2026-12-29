@@ -573,7 +573,8 @@ dispersion differs per boundary type:
     needed. The projected boundary form carries the negative sign of the second-order
     coefficient. Next to a frequency-dependent material, the first- and second-order
     scalars ``\omega r(\omega)`` and ``0.5/(\omega r(\omega))`` are fitted instead, with
-    ``r = \sqrt{\epsilon_\mathrm{wave}/\epsilon_\infty}``; this response is generally not rational.
+    ``r = \sqrt{s\epsilon_\mathrm{wave}} / \sqrt{s\epsilon_\infty}`` at ``s = i\omega``; this response
+    is generally not rational.
   - **Surface conductivity.** The boundary term is ``(i\omega / Z(\omega))\,\bm{M}_b`` with the
     skin-depth surface impedance ``Z(\omega)`` (and an optional finite-thickness correction). The
     leading ``i`` is carried by the (purely imaginary) projected boundary mass, so the scalar that is
