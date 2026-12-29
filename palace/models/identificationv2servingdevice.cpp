@@ -486,12 +486,14 @@ std::string DevicePiecesKeptLine(MPI_Comm comm, const DevicePieces &pieces)
                        "lists ({} pieces, {} sites)",
                        p, s);
   }
+  const std::string others = (Mpi::Size(comm) == 2)
+                                 ? std::string("the one rank")
+                                 : fmt::format("the {} ranks", Mpi::Size(comm) - 1);
   return fmt::format(
-      "Identification v2 serving, the device pieces kept by the {} ranks but the root "
+      "Identification v2 serving, the device pieces kept by {} but the root "
       "(whose lists are whole): pieces {} at least, {} at most, {} in all, of {}; sites "
       "{} at least, {} at most, {} in all, of {}",
-      Mpi::Size(comm) - 1, least[0], most[0], sum[0], sum[2], least[1], most[1], sum[1],
-      sum[3]);
+      others, least[0], most[0], sum[0], sum[2], least[1], most[1], sum[1], sum[3]);
 }
 
 DeviceCells DeviceCellsAt(const DevicePieces &pieces, const CellClassifier &classify,

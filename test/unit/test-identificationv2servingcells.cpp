@@ -2986,3 +2986,68 @@ TEST_CASE(
       std::runtime_error);
   RestoreSamplesAcceptedByImage(c0[0], c0[1]);
 }
+
+TEST_CASE("IdentificationV2 serving THE BATCH'S CANDIDATE GRID: a port point alone makes a "
+          "process's blocks",
+          "[identificationv2][Serial][Parallel]")
+{
+  // The cut of THE CELLS CUT AGAIN's box in tetrahedra with port points along the whole
+  // chain: every process's grid answers every port point as the whole grid does. Without
+  // the port points some process other than the root (at 2 ranks and more) holds a point no
+  // element of its own reaches: its grid stops there by name.
+  const MPI_Comm world = MPI_COMM_WORLD;
+  const bool root = Mpi::Root(world);
+  mfem::Mesh serial =
+      mfem::Mesh::MakeCartesian3D(14, 2, 1, mfem::Element::TETRAHEDRON, 14.0, 2.0, 1.0);
+  for (int v = 0; v < serial.GetNV(); v++)
+  {
+    serial.GetVertex(v)[0] -= 1.0, serial.GetVertex(v)[1] -= 1.0;
+  }
+  int bottom = -1;
+  mfem::Array<int> vertices;
+  for (int be = 0; be < serial.GetNBE(); be++)
+  {
+    serial.GetBdrElementVertices(be, vertices);
+    bool z0 = true;
+    for (const int v : vertices)
+    {
+      z0 = z0 && serial.GetVertex(v)[2] == 0.0;
+    }
+    bottom = z0 ? serial.GetBdrAttribute(be) : bottom;
+  }
+  REQUIRE(bottom > 0);
+  mfem::ParMesh mesh(world, serial);
+  auto entries = CellsEntries();
+  entries[0].attributes = entries[1].attributes = {bottom};
+  const auto in = CellsRoot();
+  std::vector<Point3> ports;
+  for (double x = 0.25; x < 12.0; x += 0.5)
+  {
+    ports.push_back({x, 0.25, 0.0});
+  }
+  const SurfaceCells with = CutSurfaceCells(
+      world, mesh, entries, 2, 1.0, root ? &in : nullptr, root ? nullptr : &mesh, ports);
+  const SurfaceCells without = CutSurfaceCells(
+      world, mesh, entries, 2, 1.0, root ? &in : nullptr, root ? nullptr : &mesh);
+  const OwnerGeometry &g = with.geometry.g;
+  const SegmentGrid whole(g.segments, g.R);
+  long differ = 0, stopped = 0;
+  for (const Point3 &x : ports)
+  {
+    differ +=
+        (OwnerOfPoint(g, with.grid, x).owner != OwnerOfPoint(g, whole, x).owner) ? 1 : 0;
+    try
+    {
+      OwnerOfPoint(without.geometry.g, without.grid, x);
+    }
+    catch (const std::exception &)
+    {
+      stopped++;
+    }
+  }
+  CHECK(differ == 0);
+  double any = static_cast<double>(stopped);
+  Mpi::GlobalSum(1, &any, world);
+  CHECK((root ? stopped == 0 : true));
+  CHECK((Mpi::Size(world) == 1 || any > 0.0));  // the case sees a missed port point
+}
