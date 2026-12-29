@@ -31,6 +31,7 @@
 #include "models/identificationv2readingpack.hpp"
 #include "models/identificationv2sections.hpp"
 #include "models/identificationv2spread.hpp"
+#include "models/identificationv2stageb.hpp"
 #include "models/identificationv2statement.hpp"
 #include "utils/communication.hpp"
 
@@ -50,8 +51,9 @@ std::string S2Job(std::mt19937_64 &rng, std::size_t n, std::size_t segments)
   S2Params p{};
   p.R = 1.0, p.D = 3.0, p.tau_id = 1.0e-3, p.gamma_max = 0.1, p.r_o = 1.5, p.tau = 0.1;
   p.a_drive = 3.0;
-  w.Put(p), w.Put<double>(3.0);
-  for (const int m : {3, 9})  // the station grid, then the sample grid
+  w.Put(p.R), w.Put(p.D), w.Put(p.tau_id), w.Put(p.gamma_max), w.Put(p.r_o), w.Put(p.tau);
+  w.Put(p.a_drive), w.Put<double>(3.0);  // the parameters member by member, then the reach
+  for (const int m : {3, 9})             // the station grid, then the sample grid
   {
     std::vector<double> q;
     std::vector<Point3> X;
@@ -753,4 +755,49 @@ TEST_CASE("IdentificationV2 spread: a reading's statement parameters go by value
   const std::string other_bytes = Packed(other);
   SpreadReader in{other_bytes};
   CHECK_THROWS_AS(UnpackChainReading(in), std::runtime_error);
+}
+
+// The fillets' arc-length table, which every rank builds at once before the edges' folds
+// (identificationv2.cpp), is the root's to the bit on every rank: a chain read on any rank
+// reads the same table.
+TEST_CASE("IdentificationV2 spread: every rank's arc-length table is the root's to the bit",
+          "[identificationv2][Serial][Parallel]")
+{
+  MPI_Comm comm = Mpi::World();
+  const stageb::ArcLengthTable &t = stageb::ArcLengths();
+  std::array<double, 2 * std::tuple_size_v<decltype(t.LA)>> mine{};
+  std::copy(t.LA.begin(), t.LA.end(), mine.begin());
+  std::copy(t.LR.begin(), t.LR.end(), mine.begin() + t.LA.size());
+  auto root = mine;
+  MPI_Bcast(root.data(), static_cast<int>(root.size()), MPI_DOUBLE, 0, comm);
+  CHECK(std::memcmp(root.data(), mine.data(), sizeof(mine)) == 0);
+  CHECK((t.LA[0] == 0.0 && t.LA.back() > t.LA[1]));
+}
+
+// An MPI error in a block's messages ends the job with its line, instead of leaving the
+// root and a rank out of step. The run's communicator returns MPI errors to the caller
+// (PETSc sets MPI_ERRORS_RETURN on it), as this case's copy of it does. Run only by its
+// ctest entry failfast-SpreadMpiErrorAbortsAllRanks (PALACE_TEST_SPREAD_MPI_ERROR=1,
+// passing on the abort line within its timeout); in a sweep it is skipped.
+TEST_CASE("IdentificationV2 spread: an MPI error in a block's messages ends the job",
+          "[identificationv2][Parallel]")
+{
+  const char *enabled = std::getenv("PALACE_TEST_SPREAD_MPI_ERROR");
+  if (!enabled || std::string_view(enabled) != "1" || Mpi::Size(Mpi::World()) < 2)
+  {
+    SKIP("Set PALACE_TEST_SPREAD_MPI_ERROR=1 on 2 or more ranks (the job must abort)");
+  }
+  MPI_Comm comm;
+  MPI_Comm_dup(Mpi::World(), &comm);
+  MPI_Comm_set_errhandler(comm, MPI_ERRORS_RETURN);
+  RootSpread spread(comm);
+  if (Mpi::Root(comm))
+  {
+    // One value more than a block's head: rank 1's receive of the head is truncated.
+    const std::array<std::int64_t, 3> wrong = {1, 0, 0};
+    MPI_Send(wrong.data(), 3, MPI_INT64_T, 1, kRootSpreadTag, comm);
+  }
+  spread.Finish();
+  Mpi::Barrier(comm);
+  FAIL("An MPI error in the spread's messages did not end the job!");
 }
