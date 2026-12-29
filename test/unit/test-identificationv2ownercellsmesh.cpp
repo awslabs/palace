@@ -965,16 +965,23 @@ TEST_CASE_METHOD(
     "[identificationv2][Serial][Parallel]")
 {
   // The stage queries Near(cK, R + rK) at a flat triangle's centre cK, rK its largest
-  // centre-to-corner distance. With R = 0.1 the faces of M1 (legs of 1) hold triangles of
-  // rK above 6 R: a block of the stage's grid is SideFor(R + delta, R) = 4 cells of R, so a
-  // reach of R + delta (held one cell more and rounded up to a block a side) would not hold
-  // such a query along the face's normal. The process's own blocks hold them by the reach
-  // R + max(rK, delta): the stage's files over the ranks of the run (two sheets and a post
-  // split among them) equal the one-rank reference's, as in the case at R = 0.5 above.
-  const double R = 0.1;
+  // centre-to-corner distance. M1 magnified 5 times (R = 0.5 kept: the statement's radius)
+  // holds face triangles of legs 5, rK above 6 R: a block of the stage's grid is
+  // SideFor(R + delta, R) = 4 cells of R, so a reach of R + delta (held one cell more and
+  // rounded up to a block a side) would not hold such a query along the face's normal. The
+  // process's own blocks hold them by the reach R + max(rK, delta): the stage's files over
+  // the ranks of the run equal the one-rank reference's, as in the case of M1 above.
+  const double R = 0.5;
+  constexpr double k = 5.0;  // read by the captureless map mfem::Mesh::Transform takes
+  const auto magnify = [](const mfem::Vector &p, mfem::Vector &q)
+  {
+    q = p;
+    q *= k;
+  };
   double rK = 0.0;
   {
     mfem::Mesh serial((FixtureDir("M1") / "mesh.msh2").string());
+    serial.Transform(magnify);
     for (int be = 0; be < serial.GetNBE(); be++)
     {
       const int a = serial.GetBdrAttribute(be);
@@ -1007,8 +1014,9 @@ TEST_CASE_METHOD(
     IoData iodata = FixtureIoData("M1", temp_dir / out);
     AddTarget(iodata, 1, InterfaceDielectric::MA, {10, 11, 12});
     AddTarget(iodata, 2, InterfaceDielectric::MS, {10, 11},
-              std::array{0.0, 0.0, 0.0, 2.5, 5.0, 5.0});
+              std::array{0.0, 0.0, 0.0, 2.5 * k, 5.0 * k, 5.0 * k});
     mfem::Mesh serial(iodata.model.mesh);
+    serial.Transform(magnify);
     mfem::ParMesh mesh(comm, serial);
     RouteIdentification(request, iodata, mesh, {R});
   };
