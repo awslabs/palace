@@ -592,6 +592,7 @@ TEST_CASE(
   b.records = {a.records[2], a.records[1], a.records[0]};
   ServingRoute route;  // run 0 of owner 3's record; no handed owner (tier 0)
   route.root = std::make_unique<WiringRoot>();
+  route.handover = RouteHandOver(HandOver());  // an empty hand-over, written explicitly
   route.root->R = 1.0, route.root->to_um = 1.0;
   route.handover.Whole().runs.emplace_back();
   const auto Digest = [&](const ServedSolve &solve, std::int32_t field)
@@ -628,6 +629,7 @@ ServingRoute RouteOf(std::vector<std::array<double, 3>> runs)
   ServingRoute route;
   route.root = std::make_unique<WiringRoot>();
   route.root->R = 2.0, route.root->to_um = 1.0;
+  route.handover = RouteHandOver(HandOver());  // an empty hand-over, written explicitly
   route.root->handed.owners.emplace_back();
   route.root->handed.owners.back().owner = 7, route.root->handed.owners.back().tier = 3;
   for (const auto &[stretch, lo, hi] : runs)
@@ -909,6 +911,7 @@ std::shared_ptr<const ServedSetRecord> SetOf(const std::vector<S> &runs,
                                              const std::vector<O> &owners, double e)
 {
   ServingRoute route;
+  route.handover = RouteHandOver(HandOver());  // an empty hand-over, written explicitly
   route.root = std::make_unique<WiringRoot>();
   route.root->R = 1.0, route.root->to_um = 1.0;
   ServedSolve solve;
@@ -1338,6 +1341,7 @@ LongRun(double hi, bool pieces, double thin = 5e-3, ServedBy by = ServedBy::kSec
         double last = 1e-3, double served = 1e-2)
 {
   ServingRoute route;
+  route.handover = RouteHandOver(HandOver());  // an empty hand-over, written explicitly
   route.root = std::make_unique<WiringRoot>();
   route.root->R = 1.0, route.root->to_um = 1.0;
   StationRun run;
@@ -1486,6 +1490,7 @@ struct SplitRun
 std::shared_ptr<const ServedSetRecord> SplitRuns(const std::vector<SplitRun> &runs)
 {
   ServingRoute route;
+  route.handover = RouteHandOver(HandOver());  // an empty hand-over, written explicitly
   route.root = std::make_unique<WiringRoot>();
   route.root->R = 1.0, route.root->to_um = 1.0;
   ServedSolve solve;
