@@ -97,36 +97,6 @@ std::pair<double, double> FeetCounts(const MaxwellServingState &state, MPI_Comm 
   return {counts[0], counts[1]};
 }
 
-// THE CLASS TABLE OF WHOLE FIELD F ON THE ROOT (M2 MAJOR-1, ruling WM-R58):
-// CellClassTableOf over `one` (the batch's runs and covers) holding field F's records alone
-// at part 0, its record indices then mapped back to the batch's `records`.
-CellClassTable FieldClassTable(const ServingRoute &route, const ServingPlan &plan,
-                               const std::vector<ServedRecord> &records, std::size_t F,
-                               ServedEnergies &one)
-{
-  std::vector<std::int64_t> index;
-  one.records.clear();
-  for (std::size_t k = 0; k < records.size(); k++)
-  {
-    if (records[k].record.field.field == static_cast<std::int32_t>(F))
-    {
-      one.records.push_back(records[k]);
-      one.records.back().record.field.field = 0;
-      index.push_back(static_cast<std::int64_t>(k));
-    }
-  }
-  CellClassTable t = CellClassTableOf(route.handover, route.root->stations, plan, one, 1);
-  for (auto *v : {&t.owner_record, &t.run_record})
-  {
-    for (auto &k : *v)
-    {
-      k = (k >= 0) ? index.at(static_cast<std::size_t>(k)) : k;
-    }
-  }
-  one.records.clear();
-  return t;
-}
-
 }  // namespace
 
 MaxwellServedSolve ServeMaxwellSolvedRun(mfem::ParMesh &mesh, const ServingRoute &route,
@@ -230,29 +200,38 @@ MaxwellServedSolve ServeMaxwellSolvedRun(mfem::ParMesh &mesh, const ServingRoute
   std::tie(out.feet_off_metal, out.feet_beyond_thickness) = FeetCounts(state, comm);
   const std::size_t n = fields.size();
   ServedEnergies whole = MaxwellFieldServing(comm, mx.served, n);
-  // THE CLASS TABLE A FIELD AT A TIME (M2 MAJOR-1, ruling WM-R58): CellClassTableOf over
-  // one whole field's records (parts 1, their indices mapped back to the batch's), on the
-  // root, broadcast where that field is classed: (owners + runs) x 1 field on every rank.
-  ServedEnergies one;  // on the root: the batch's runs and covers once, a field's records
-  if (root)
+  // THE BATCH'S ONE CLASS TABLE: field F's call sets F's record columns on it (the first
+  // call forms it whole on the root, CellClassTableOfField, and broadcasts it whole; a
+  // later call sets F's columns on the root, SetCellClassTableField, and broadcasts them
+  // alone): (owners + runs) x 1 field on every rank; the reference holds F's records until
+  // the next.
+  CellClassTable batch_table;
+  bool batch_table_formed = false;
+  const auto table_of = [&](std::size_t F) -> const CellClassTable &
   {
-    one.runs = whole.runs, one.covers = whole.covers, one.contacts = whole.contacts;
-  }
-  const auto table_of = [&](std::size_t F)
-  {
-    CellClassTable t;
     std::string error;
     try
     {
-      t = root ? FieldClassTable(route, plan, whole.records, F, one) : CellClassTable{};
+      const auto f = static_cast<std::int32_t>(F);
+      if (root && batch_table_formed)
+      {
+        SetCellClassTableField(plan, whole, f, batch_table);
+      }
+      else if (root)
+      {
+        batch_table =
+            CellClassTableOfField(route.handover, route.root->stations, plan, whole, f);
+      }
     }
     catch (const std::exception &e)
     {
       error = std::string("the cells' class table: ") + e.what();
     }
     StopOnAnyRank(comm, error);
-    BroadcastCellClassTable(comm, t);
-    return t;
+    batch_table_formed ? BroadcastCellClassRecords(comm, batch_table)
+                       : BroadcastCellClassTable(comm, batch_table);
+    batch_table_formed = true;
+    return batch_table;
   };
   // Per whole field: its table and classes, its ledger, and on the root its totals, the
   // ledgers' identities and the per-entry rows.
@@ -260,7 +239,7 @@ MaxwellServedSolve ServeMaxwellSolvedRun(mfem::ParMesh &mesh, const ServingRoute
   std::vector<std::vector<double>> raw_entry(n);
   for (std::size_t F = 0; F < n; F++)
   {
-    const CellClassTable table = table_of(F);
+    const CellClassTable &table = table_of(F);
     const CellClassifier classify(cells.geometry, cells.grid, table, route.handover,
                                   route.owner_row, to_um);
     ledgers.push_back(field_ledger(F, classify));
@@ -308,7 +287,7 @@ MaxwellServedSolve ServeMaxwellSolvedRun(mfem::ParMesh &mesh, const ServingRoute
   DevicePieces pieces;
   std::vector<SampleKey> port_keys;
   {
-    const CellClassTable table0 = table_of(0);
+    const CellClassTable &table0 = table_of(0);
     const CellClassifier classify0(cells.geometry, cells.grid, table0, route.handover,
                                    route.owner_row, to_um);
     try
@@ -347,7 +326,7 @@ MaxwellServedSolve ServeMaxwellSolvedRun(mfem::ParMesh &mesh, const ServingRoute
       comm, fields,
       [&](std::size_t F)
       {
-        const CellClassTable table = table_of(F);
+        const CellClassTable &table = table_of(F);
         std::optional<CellClassifier> classify;
         std::string error;  // told on every rank before the collectives below
         try
