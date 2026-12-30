@@ -215,3 +215,42 @@ class FailedWord(unittest.TestCase):
                 self.assertRegex(lines[-2], r"^PLANFILE FAILED WORKER-DIED \(WORKER-DIED: .*\) phase=weights done=1 of \d+ kept$")
                 self.assertRegex(lines[-1], r"^STEP planfile END rc=1 done=1 total=\d+ wall=\d+$")
                 self.assertEqual(PF.main(args), 0)
+
+
+def greedy_instance(n=80, seed=3):
+    """a lazy greedy's inputs: random weights, each problem's ball 1 to 8 random others, keys = the closed balls' weights."""
+    rng = np.random.default_rng(seed)
+    w = rng.integers(1, 50, n).astype(np.int64)
+    nbr = [np.unique(rng.integers(0, n, 8)) for _ in range(n)]
+    return w, ["%04d" % i for i in range(n)], nbr, np.array([int(w[i] + w[nbr[i]].sum()) for i in range(n)], np.int64)
+
+
+def greedy_of(inst, ball, cache, resume=None):
+    w, sha, _, keys = inst
+    served, rep_of = np.zeros(len(w), bool), np.full(len(w), -1, np.int64)
+    reps, st = PL.lazy_greedy(w, sha, ball, keys, served, rep_of, np.ones(len(w), bool), cache=cache, resume=resume)
+    return list(reps), dict(st), rep_of.tolist()
+
+
+class GreedyCache(unittest.TestCase):
+    def test_a_stop_while_the_ball_cache_evicts_then_a_restart_gives_the_unstopped_choices_and_stats(self):
+        inst = greedy_instance()
+        want = greedy_of(inst, lambda i: inst[2][i], 3)    # a cache of 3 balls: it evicts all along the greedy
+        balls = want[1]["balls"]
+        self.assertGreater(balls, len(inst[0]))            # balls made again after their eviction
+        with tempfile.TemporaryDirectory() as tmp:
+            for after in (7, balls // 2, balls - 5):
+                st = {"calls": 0, "stop": True}
+
+                def ball(i):
+                    st["calls"] += 1
+                    if st["stop"] and st["calls"] > after:
+                        raise Stop("greedy")
+                    return inst[2][i]
+                d = os.path.join(tmp, "after-%d" % after)
+                with self.subTest(after=after), mock.patch.object(PL, "EVERY_S", 0.0):
+                    with self.assertRaises(Stop):
+                        greedy_of(inst, ball, 3, PL.ResumeRecord(d, {"after": after}))
+                    self.assertTrue(os.path.isfile(os.path.join(d, "greedy.npz")))
+                    st["stop"] = False
+                    self.assertEqual(greedy_of(inst, ball, 3, PL.ResumeRecord(d, {"after": after})), want)

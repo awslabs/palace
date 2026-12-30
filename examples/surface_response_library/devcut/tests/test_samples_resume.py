@@ -172,7 +172,7 @@ class Resumable(unittest.TestCase):
                 raise samples.Refused("STOP: the first call ends")
             return cut_standin(dev, P, tmp, name)
         for changed in (None, os.path.join(code, "mesher.jl"), os.path.join(jl, "PolygonWindowMesh.jl"),
-                        os.path.join(jl, "Manifest.toml")):
+                        os.path.join(jl, "Manifest.toml"), self.dev):
             D = self.plan(12)
             with self.subTest(changed=changed), mock.patch.object(samples, "__file__", os.path.join(code, "samples.py")), \
                     mock.patch.object(samples.mesh, "WINDOW_MESHER", jl):
