@@ -9,14 +9,17 @@
 #include <fstream>
 #include <limits>
 #include <map>
+#include <numeric>
 #include <stdexcept>
 #include <string>
+#include <tuple>
 #include <vector>
 #include <unistd.h>
 #include <fmt/format.h>
 #include <mfem.hpp>
 #include "models/identificationv2application.hpp"
 #include "models/identificationv2contactruns.hpp"
+#include "models/surfaceresponselocator.hpp"
 #include "utils/communication.hpp"
 #include "utils/memoryreporting.hpp"
 
@@ -432,6 +435,198 @@ void TakeStoredModel(ServedPlacement &sp, HeldEntries &held, const fs::path &sto
   }
 }
 
+std::vector<std::int64_t> ScheduleRounds(std::span<const int> owner,
+                                         std::span<const std::int64_t> w,
+                                         std::span<const int> cell, int ranks,
+                                         std::int64_t budget, std::array<double, 2> *load)
+{
+  const std::size_t n = w.size();
+  const auto bad = [&](int r) { return r < 0 || r >= ranks; };
+  if (owner.size() != n || cell.size() != n || ranks < 1 ||
+      std::any_of(owner.begin(), owner.end(), bad) ||
+      std::any_of(cell.begin(), cell.end(), bad))
+  {
+    throw std::logic_error("the rounds' schedule: not one rank and one cell's rank a "
+                           "placement");
+  }
+  std::vector<std::size_t> order(n);
+  std::iota(order.begin(), order.end(), std::size_t{0});
+  std::sort(order.begin(), order.end(), [&](std::size_t a, std::size_t b)
+            { return std::tie(w[b], owner[a], a) < std::tie(w[a], owner[b], b); });
+  std::vector<std::vector<std::int64_t>> room;  // per round and rank: its triangles there
+  std::vector<std::vector<double>> got;         // per round and rank: its cells' triangles
+  std::vector<double> most;                     // per round: the most of `got`
+  std::vector<std::int64_t> round(n, -1);
+  for (const std::size_t k : order)
+  {
+    const auto a = static_cast<std::size_t>(owner[k]),
+               c = static_cast<std::size_t>(cell[k]);
+    std::size_t best = room.size();
+    double rise = 0.0, peak = 0.0;
+    for (std::size_t r = 0; r < room.size(); r++)
+    {
+      if (room[r][a] > 0 && room[r][a] + w[k] > budget)
+      {
+        continue;  // its rank's round is full (or holds a placement above the budget)
+      }
+      const double p = got[r][c] + static_cast<double>(w[k]);
+      const double up = std::max(0.0, p - most[r]);
+      if (best == room.size() || up < rise || (up == rise && p < peak))
+      {
+        best = r, rise = up, peak = p;
+      }
+    }
+    if (best == room.size())
+    {
+      room.emplace_back(ranks, 0), got.emplace_back(ranks, 0.0), most.push_back(0.0);
+    }
+    room[best][a] += (w[k] > budget) ? budget + 1 : w[k];
+    got[best][c] += static_cast<double>(w[k]),
+        most[best] = std::max(most[best], got[best][c]);
+    round[k] = static_cast<std::int64_t>(best);
+  }
+  if (load != nullptr)
+  {
+    std::vector<double> all(static_cast<std::size_t>(ranks),
+                            0.0);  // a rank's cells, in all
+    for (std::size_t k = 0; k < n; k++)
+    {
+      all[static_cast<std::size_t>(cell[k])] += static_cast<double>(w[k]);
+    }
+    *load = {std::accumulate(most.begin(), most.end(), 0.0),
+             *std::max_element(all.begin(), all.end())};
+  }
+  return round;
+}
+
+// THE RUN'S ROUNDS OF THE BLOCKS (ScheduleRounds on the root): each applied placement's
+// centre (its stored vertices' mean, placed; the mesh's unit) located, its triangles and
+// the cell's rank gathered on the root, its round sent back; a rank's rounds by block
+// index, increasing, as many on every rank. Collective; a defect is told on every rank.
+std::vector<std::vector<std::size_t>>
+RoundsOfBlocks(mfem::ParMesh &mesh, const std::vector<ServedPlacement> &block,
+               const std::vector<PlacementServing> &out, const HeldEntries &held,
+               const ServingSettings &settings, ChunkRounds &made)
+{
+  MPI_Comm comm = mesh.GetComm();
+  const int P = Mpi::Size(comm), rank = Mpi::Rank(comm);
+  std::vector<std::size_t> applied;
+  std::vector<std::int64_t> mine;  // per applied placement: its triangles, its cell's rank
+  std::vector<double> centre;
+  std::string error;  // this rank's defect or the root's, told on every rank at the end
+  for (std::size_t i = 0; i < block.size(); i++)
+  {
+    if (out[i].by != ServedBy::kStoredModel)
+    {
+      continue;
+    }
+    if (block[i].taken < 0 ||
+        static_cast<std::size_t>(block[i].taken) >= block[i].candidates.size())
+    {
+      error = fmt::format("the rounds' schedule: placement {} of rank {} is served by a "
+                          "stored model and takes candidate {} of {}\n",
+                          i, rank, block[i].taken, block[i].candidates.size());
+      break;  // the placements before it go on to the schedule's collectives
+    }
+    const auto &c = block[i].candidates.at(static_cast<std::size_t>(block[i].taken));
+    const StoredBuild &build = held.builds.at(c.placement.build);
+    const auto &X = build.stored.X;
+    std::array<double, 3> m = {0.0, 0.0, 0.0};
+    for (std::size_t v = 0; v < X.size() / 3; v++)
+    {
+      m[0] += X[3 * v], m[1] += X[3 * v + 1], m[2] += X[3 * v + 2];
+    }
+    const double nv = static_cast<double>(std::max<std::size_t>(X.size() / 3, 1));
+    m = {m[0] / nv, m[1] / nv, m[2] / nv};
+    const auto frame = ComposePlacedFrame(c.placement, c.placement.reading, build);
+    const auto u = frame ? PlacedPoint(*frame, m.data()) : m;  // um
+    const auto t = static_cast<std::int64_t>(build.stored.cells.size() / 3);
+    applied.push_back(i), mine.insert(mine.end(), {t, static_cast<std::int64_t>(rank)});
+    for (int d = 0; d < 3; d++)
+    {
+      centre.push_back(u[d] * settings.length_scale);
+    }
+    made.above += (t > settings.triangle_budget) ? 1.0 : 0.0;
+  }
+  const std::size_t n = applied.size();
+  mfem::Vector xyz(static_cast<int>(3 * n));
+  for (std::size_t j = 0; j < n; j++)
+  {
+    for (int d = 0; d < 3; d++)
+    {
+      xyz(static_cast<int>(d * n + j)) = centre[3 * j + d];
+    }
+  }
+  DistributedPointLocator locator(mesh, 3);  // no fallback: a centre in no cell stays home
+  const auto found = locator.Locate(xyz, nullptr, false);
+  for (std::size_t j = 0; j < n; j++)
+  {
+    mine[2 * j + 1] = (found.owners.at(j) < P) ? found.owners.at(j) : rank;
+  }
+  const bool root = Mpi::Root(comm);
+  int count = static_cast<int>(mine.size());
+  std::vector<int> counts(root ? P : 0), at(root ? P + 1 : 0, 0);
+  MPI_Gather(&count, 1, MPI_INT, counts.data(), 1, MPI_INT, 0, comm);
+  for (int r = 0; r < P && root; r++)
+  {
+    at[r + 1] = at[r] + counts[r];
+  }
+  std::vector<std::int64_t> all(root ? static_cast<std::size_t>(at[P]) : 0);
+  MPI_Gatherv(mine.data(), count, MPI_INT64_T, all.data(), counts.data(), at.data(),
+              MPI_INT64_T, 0, comm);
+  std::vector<std::int64_t> sent;  // the root's: each placement's round, gathered
+  std::array<double, 3> head = {0.0, 0.0, 0.0};  // the rounds; the schedule's load
+  try
+  {
+    if (root)
+    {
+      std::vector<int> owner, cell;
+      std::vector<std::int64_t> w;
+      for (int r = 0; r < P; r++)
+      {
+        for (int k = at[r]; k + 1 < at[r + 1]; k += 2)
+        {
+          owner.push_back(r), w.push_back(all[k]),
+              cell.push_back(static_cast<int>(all[k + 1]));
+        }
+      }
+      std::array<double, 2> load = {0.0, 0.0};
+      sent = ScheduleRounds(owner, w, cell, P, settings.triangle_budget, &load);
+      const auto last = std::max_element(sent.begin(), sent.end());
+      head = {(last != sent.end()) ? static_cast<double>(*last + 1) : 0.0, load[0],
+              load[1]};
+    }
+  }
+  catch (const std::exception &e)
+  {
+    error += std::string(e.what()) + "\n", sent.assign(all.size() / 2, 0), head[0] = 1.0;
+  }
+  Mpi::Broadcast(3, head.data(), 0, comm);
+  std::vector<int> half(root ? P : 0), half_at(root ? P : 0);
+  for (int r = 0; r < P && root; r++)
+  {
+    half[r] = counts[r] / 2, half_at[r] = at[r] / 2;
+  }
+  std::vector<std::int64_t> got(n);
+  MPI_Scatterv(sent.data(), half.data(), half_at.data(), MPI_INT64_T, got.data(),
+               static_cast<int>(n), MPI_INT64_T, 0, comm);
+  const auto R = static_cast<std::size_t>(head[0]);
+  std::vector<std::vector<std::size_t>> rounds(R);
+  for (std::size_t j = 0; j < n && error.empty(); j++)
+  {
+    if (got[j] < 0 || static_cast<std::size_t>(got[j]) >= R)
+    {
+      error = fmt::format("the rounds' schedule: placement {} of rank {} in no round\n",
+                          applied[j], rank);
+      break;
+    }
+    rounds[static_cast<std::size_t>(got[j])].push_back(applied[j]);
+  }
+  StopOnAnyRank(comm, error);
+  made.rounds = static_cast<double>(R), made.load = {head[1], head[2]};
+  return rounds;
+}
+
 std::vector<PlacementServing>
 ServeStoredModels(mfem::ParMesh &mesh, std::vector<ServedPlacement> &block,
                   HeldEntries &held, const fs::path &store, const StoreIndex &index,
@@ -459,32 +654,14 @@ ServeStoredModels(mfem::ParMesh &mesh, std::vector<ServedPlacement> &block,
     error = std::string(e.what()) + "\n";
   }
   StopOnAnyRank(comm, error);
-  // The applied placements in consecutive chunks of the triangle budget.
-  std::vector<std::vector<std::size_t>> chunks;
-  std::int64_t in_chunk = 0;
-  double above = 0.0;  // the placements larger than the budget (a chunk of their own)
-  for (std::size_t i = 0; i < block.size(); i++)
-  {
-    if (out[i].by != ServedBy::kStoredModel)
-    {
-      continue;
-    }
-    const auto &c = block[i].candidates[static_cast<std::size_t>(block[i].taken)];
-    const auto n = static_cast<std::int64_t>(
-        held.builds.at(c.placement.build).stored.cells.size() / 3);
-    if (chunks.empty() || (in_chunk > 0 && in_chunk + n > settings.triangle_budget))
-    {
-      chunks.emplace_back(), in_chunk = 0;
-    }
-    chunks.back().push_back(i), in_chunk += n;
-    above += (n > settings.triangle_budget) ? 1.0 : 0.0;
-  }
-  int calls = static_cast<int>(chunks.size());
-  Mpi::GlobalMax(1, &calls, comm);
+  // THE RUN'S ROUNDS (ScheduleRounds: by where the applied placements' cells are).
+  ChunkRounds made;
+  const auto chunks = RoundsOfBlocks(mesh, block, out, held, settings, made);
+  const int calls = static_cast<int>(chunks.size());  // the same on every rank
   if (rounds != nullptr)
   {
-    Mpi::GlobalSum(1, &above, comm);
-    *rounds = {static_cast<double>(calls), above};
+    Mpi::GlobalSum(1, &made.above, comm);
+    *rounds = made;
   }
   const std::vector<std::size_t> none;
   for (int k = 0; k < calls; k++)

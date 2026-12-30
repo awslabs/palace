@@ -228,18 +228,39 @@ struct WalkedChunk
 };
 using ChunkConsumer = std::function<void(const WalkedChunk &)>;
 
+// THE RUN'S ROUNDS (on the root): placement k of the run, of rank owner[k], with its stored
+// triangles w[k], and cell[k] the rank holding the cell of its located centre (where its
+// walls' cells are; owner[k] where none is found), each to a round so that a rank's round
+// holds at most `budget` triangles (a placement above it alone, never cut) and the sum over
+// the rounds of the most triangles any rank's cells receive in the round stays near the
+// most they receive in all: the placements by triangles, largest first (then by rank, then
+// by k), each to the round where it raises that round's most the least (then where its
+// cell's rank holds the least with it, then the first), a new round only where its rank has
+// room in none. round[k]; `load` (when set): that sum and the most a rank's cells receive
+// in all, in triangles. A round's walk and line integrals end in collectives, so a round
+// costs its slowest rank: two placements whose cells one rank holds, in one round, cost
+// twice.
+std::vector<std::int64_t> ScheduleRounds(std::span<const int> owner,
+                                         std::span<const std::int64_t> w,
+                                         std::span<const int> cell, int ranks,
+                                         std::int64_t budget,
+                                         std::array<double, 2> *load = nullptr);
+
 // THE STORED MODELS OF A RANK'S BLOCK (contract 3.1, 5; design note 19.4, 19.5): each
 // placement taken (TakeStoredModel; a defect on any rank stops every rank, named); the
-// applied ones walked in chunks (LocatePlacedWalls, WalkPlacedWalls, ProjectPlacedWalls,
-// EvaluatePlacedVertices); DRIVE; per field part the groups (ReadGroupPotentials at
+// applied ones walked in the run's rounds (ScheduleRounds, by their centres located;
+// LocatePlacedWalls, WalkPlacedWalls, ProjectPlacedWalls, EvaluatePlacedVertices); DRIVE;
+// per field part the groups (ReadGroupPotentials at
 // `excitation`, the part's largest potential), the amplitudes (ProjectWallLoad) and the
 // energies (OwnedSlotEnergies on the sub-slots). One record a placement of `block`, in its
 // order. Scalar fields (none: the walk alone, for `consumer`). `rounds` (when set): the
-// walk calls every rank made (the rank with the most chunks) and the placements larger than
-// the triangle budget (each a chunk of its own), summed over the ranks. Collective.
+// walk calls every rank made (the run's rounds) and the placements larger than the triangle
+// budget (each a round of its own), summed over the ranks; the schedule's load
+// (ScheduleRounds). Collective.
 struct ChunkRounds
 {
   double rounds = 0.0, above = 0.0;
+  std::array<double, 2> load = {0.0, 0.0};
 };
 std::vector<PlacementServing>
 ServeStoredModels(mfem::ParMesh &mesh, std::vector<ServedPlacement> &block,
@@ -248,6 +269,16 @@ ServeStoredModels(mfem::ParMesh &mesh, std::vector<ServedPlacement> &block,
                   std::span<const mfem::ParGridFunction *const> fields,
                   std::span<const double> excitation, const ServingSettings &settings,
                   const ChunkConsumer &consumer = {}, ChunkRounds *rounds = nullptr);
+
+// The run's rounds of ServeStoredModels' block: a placement whose record `out[i]` is
+// kStoredModel is applied, its candidate block[i].taken; a rank's rounds by block index,
+// increasing, as many on every rank (`made`: the rounds, the placements above the triangle
+// budget on this rank, the schedule's load). Collective; a taken candidate a record lacks
+// stops the run on every rank, named (std::runtime_error, StopOnAnyRank).
+std::vector<std::vector<std::size_t>>
+RoundsOfBlocks(mfem::ParMesh &mesh, const std::vector<ServedPlacement> &block,
+               const std::vector<PlacementServing> &out, const HeldEntries &held,
+               const ServingSettings &settings, ChunkRounds &made);
 
 // THE GROUP POINTS OF A SECTION RUN, in the section frame (rulings WR-R5, WR-R77 (review
 // B's major 1); the contract's erratum E1): per wall group k a point at EVERY interval of
@@ -336,6 +367,44 @@ std::string PackServedPlacements(const std::vector<ServedPlacement> &list);
 std::vector<ServedPlacement> UnpackServedPlacements(std::string_view bytes);
 std::string PackServedStretches(const std::vector<ServedStretch> &list);
 std::vector<ServedStretch> UnpackServedStretches(std::string_view bytes);
+
+// THE SECTION PASS'S RUNS DEALT TO THEIR RANKS: the root's whole list `all` (empty on
+// the other ranks) and each run's rank `rank_of` (the root's) dealt so that a rank holds
+// its own runs whole and, for the stations' vertex pass alone, the near form (the polyline
+// and the span on an empty run) of every other run whose StretchVertexBox at `tau` meets
+// the rank's MeshVertexBox `mine`, in the whole list's order, each with its index there
+// and its rank: no rank but the root holds the whole list. Each run is packed once on the
+// root, a rank's piece copies its bytes; the root sends in rounds of at most the packed
+// list's bytes beyond one piece. THE COUNT: each own run comes with the number of other
+// ranks it went to, and its owner counts the ranks whose vertex box meets the run's box
+// over every rank's box (no grid): a run the grid leaves out stops the run on every rank
+// by name, as does a piece that does not read (the count tests the same boxes again: a
+// piece packed wrong is not its object). Collective.
+struct DealtStretches
+{
+  std::vector<ServedStretch> list;
+  std::vector<std::int64_t> global;  // each run's index in the whole list (increasing)
+  std::vector<int> rank_of;          // each run's rank
+  double near = 0.0;                 // this rank's near runs
+  double bytes = 0.0;                // this rank's piece's bytes
+  int rounds = 0;                    // the root's rounds of the deal
+};
+DealtStretches DealServedStretches(const std::vector<ServedStretch> &all,
+                                   const std::vector<int> &rank_of,
+                                   const std::array<double, 6> &mine, double tau,
+                                   MPI_Comm comm);
+// Its two parts. The root's: part[r] = the indices in `all` of rank r's runs (its own and
+// those whose box meets its vertex box boxes[6 r ..], P = part.size()), increasing;
+// dealt[i] = the other ranks run i goes to. The owner's count: the text naming the first
+// own run of `dealt` whose other ranks whose vertex box meets its box differ in number
+// from went[k] (the root's count), empty when none does.
+void DealStretchParts(const std::vector<ServedStretch> &all,
+                      const std::vector<int> &rank_of, const std::vector<double> &boxes,
+                      double tau, std::vector<std::vector<std::int64_t>> &part,
+                      std::vector<std::int64_t> &dealt);
+std::string DealtRunsNotDealt(const DealtStretches &dealt,
+                              std::span<const std::int64_t> went,
+                              std::span<const double> boxes, double tau, int rank);
 
 // THE SERVING RUN'S SETTINGS (W3d): the stored models' (t, um to the mesh's unit, the
 // walk, the chunk), the device field's order (the stations' Gauss order) and R (um): the
