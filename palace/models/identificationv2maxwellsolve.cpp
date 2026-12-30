@@ -26,6 +26,7 @@
 #include "models/identificationv2servingplacingpass.hpp"
 #include "models/identificationv2wiring.hpp"
 #include "utils/communication.hpp"
+#include "utils/memoryreporting.hpp"
 
 namespace palace::identv2
 {
@@ -55,37 +56,6 @@ std::pair<double, double> FeetCounts(const MaxwellServingState &state, MPI_Comm 
   }
   Mpi::GlobalSum(2, counts, comm);
   return {counts[0], counts[1]};
-}
-
-// THE CLASS TABLE OF WHOLE FIELD F ON THE ROOT (M2 MAJOR-1, ruling WM-R58):
-// CellClassTableOf over `one` (the batch's runs and covers) holding field F's records alone
-// at part 0, its record indices then mapped back to the batch's `records`.
-CellClassTable FieldClassTable(const ServingRoute &route, const ServingPlan &plan,
-                               const std::vector<ServedRecord> &records, std::size_t F,
-                               ServedEnergies &one)
-{
-  std::vector<std::int64_t> index;
-  one.records.clear();
-  for (std::size_t k = 0; k < records.size(); k++)
-  {
-    if (records[k].record.field.field == static_cast<std::int32_t>(F))
-    {
-      one.records.push_back(records[k]);
-      one.records.back().record.field.field = 0;
-      index.push_back(static_cast<std::int64_t>(k));
-    }
-  }
-  CellClassTable t =
-      CellClassTableOf(route.handover.Whole(), route.root->stations, plan, one, 1);
-  for (auto *v : {&t.owner_record, &t.run_record})
-  {
-    for (auto &k : *v)
-    {
-      k = (k >= 0) ? index.at(static_cast<std::size_t>(k)) : k;
-    }
-  }
-  one.records.clear();
-  return t;
 }
 
 }  // namespace
@@ -160,19 +130,54 @@ MaxwellServedSolve ServeMaxwellSolvedRun(mfem::ParMesh &mesh, const ServingRoute
     };
   }
   const SurfaceDensity whole_density = MaxwellFieldDensity(part);
-  // A whole field's ledger over `classify` (its two parts formed first): the key's, the
-  // final.
+  // A whole field's ledger over `classify` (its two parts formed first): the key's pass's
+  // (its one classifier: its keys kept through the pass; each field's terms kept for its
+  // final ledger) and the final (the batch's one table: its keys kept through the fields; a
+  // field's terms of the pass read there and dropped).
+  LedgerKeys pass_keys, final_keys;
+  std::vector<LedgerTerms> field_terms(fields.size());
+  bool in_pass = true;
+  std::vector<double> pass_bytes;  // the pass's kept fields' terms, each a node's sum
   const auto field_ledger = [&](std::size_t F, const CellClassifier &classify)
   {
     const SurfaceDensity density = [&](std::int32_t e, std::size_t, int be, const Point3 &x)
     { return whole_density(e, F, be, x); };
     const DensityPart field_part =
         whole_part ? DensityPart([&](std::size_t) { whole_part(F); }) : DensityPart();
-    return std::move(
-        ServingCellLedgers(comm, cells, classify, 1, density, field_part).at(0));
+    // The pass keeps a field's terms while the running sum of the kept fields' own bytes
+    // fits the batch law's slack (KeptTermsFields; the node sums the same on every rank).
+    const bool bounded = run.kept_terms_bytes != std::numeric_limits<double>::infinity();
+    const bool keeping = !bounded || KeptTermsFields(run.kept_terms_bytes, pass_bytes) == F;
+    LedgerTerms *const terms =
+        (in_pass ? keeping : !field_terms.at(F).empty()) ? &field_terms[F] : nullptr;
+    owners::CellLedger ledger =
+        std::move(ServingCellLedgers(comm, cells, classify, 1, density, field_part,
+                                     in_pass ? &pass_keys : &final_keys, terms, F)
+                      .at(0));
+    if (!in_pass)
+    {
+      field_terms[F] = LedgerTerms{};  // read: dropped
+    }
+    else if (terms != nullptr && bounded)
+    {
+      long own = 0;
+      for (const LedgerPartTerms &part_terms : field_terms[F])
+      {
+        own += static_cast<long>(sizeof(part_terms) +
+                                 sizeof(double) * part_terms.term.capacity());
+      }
+      pass_bytes.push_back(static_cast<double>(
+          memory_reporting::ComputeNodeMemoryStats("a field's kept terms", own, comm).max));
+      if (KeptTermsFields(run.kept_terms_bytes, pass_bytes) <= F)
+      {
+        field_terms[F] = LedgerTerms{};  // past the slack: formed again at its ledger
+      }
+    }
+    return ledger;
   };
   BatchPlacing placing = PlaceBatchByEnergy(comm, route, plan, cells, run.placing,
                                             fields.size(), 2, to_um, field_ledger);
+  in_pass = false, pass_keys = LedgerKeys{};  // the pass's end: its keys released
   MaxwellServingState state = {walk, parts, tau, &feet, {}, {}, {}};
   state.placing = placing.on ? &placing.booked : nullptr;
   MaxwellServedEnergies mx =
@@ -192,29 +197,38 @@ MaxwellServedSolve ServeMaxwellSolvedRun(mfem::ParMesh &mesh, const ServingRoute
   std::tie(out.feet_off_metal, out.feet_beyond_thickness) = FeetCounts(state, comm);
   const std::size_t n = fields.size();
   ServedEnergies whole = MaxwellFieldServing(comm, mx.served, n);
-  // THE CLASS TABLE A FIELD AT A TIME (M2 MAJOR-1, ruling WM-R58): CellClassTableOf over
-  // one whole field's records (parts 1, their indices mapped back to the batch's), on the
-  // root, broadcast where that field is classed: (owners + runs) x 1 field on every rank.
-  ServedEnergies one;  // on the root: the batch's runs and covers once, a field's records
-  if (root)
+  // THE BATCH'S ONE CLASS TABLE: field F's call sets F's record columns on it (the first
+  // call forms it whole on the root, CellClassTableOfField, and broadcasts it whole; a
+  // later call sets F's columns on the root, SetCellClassTableField, and broadcasts them
+  // alone): (owners + runs) x 1 field on every rank; the reference holds F's records until
+  // the next.
+  CellClassTable batch_table;
+  bool batch_table_formed = false;
+  const auto table_of = [&](std::size_t F) -> const CellClassTable &
   {
-    one.runs = whole.runs, one.covers = whole.covers, one.contacts = whole.contacts;
-  }
-  const auto table_of = [&](std::size_t F)
-  {
-    CellClassTable t;
     std::string error;
     try
     {
-      t = root ? FieldClassTable(route, plan, whole.records, F, one) : CellClassTable{};
+      const auto f = static_cast<std::int32_t>(F);
+      if (root && batch_table_formed)
+      {
+        SetCellClassTableField(plan, whole, f, batch_table);
+      }
+      else if (root)
+      {
+        batch_table = CellClassTableOfField(route.handover.Whole(), route.root->stations,
+                                            plan, whole, f);
+      }
     }
     catch (const std::exception &e)
     {
       error = std::string("the cells' class table: ") + e.what();
     }
     StopOnAnyRank(comm, error);
-    BroadcastCellClassTable(comm, t);
-    return t;
+    batch_table_formed ? BroadcastCellClassRecords(comm, batch_table)
+                       : BroadcastCellClassTable(comm, batch_table);
+    batch_table_formed = true;
+    return batch_table;
   };
   // Per whole field: its table and classes, its ledger, and on the root its totals, the
   // ledgers' identities and the per-entry rows.
@@ -222,10 +236,19 @@ MaxwellServedSolve ServeMaxwellSolvedRun(mfem::ParMesh &mesh, const ServingRoute
   std::vector<std::vector<double>> raw_entry(n);
   for (std::size_t F = 0; F < n; F++)
   {
-    const CellClassTable table = table_of(F);
-    const CellClassifier classify(cells.geometry, cells.grid, table, route.handover,
-                                  route.owner_row, to_um);
-    ledgers.push_back(field_ledger(F, classify));
+    const CellClassTable &table = table_of(F);
+    std::optional<CellClassifier> classify;
+    try  // a defect on one rank told on every rank before the ledger's collectives
+    {
+      classify.emplace(cells.geometry, cells.grid, table, route.handover, route.owner_row,
+                       to_um);
+    }
+    catch (const std::exception &e)
+    {
+      local_error = std::string("the cells' classes: ") + e.what();
+    }
+    StopOnAnyRank(comm, local_error);
+    ledgers.push_back(field_ledger(F, *classify));
     try
     {
       for (const double x : root ? fields[F].raw_entry : std::vector<double>{})
@@ -253,6 +276,7 @@ MaxwellServedSolve ServeMaxwellSolvedRun(mfem::ParMesh &mesh, const ServingRoute
     }
     StopOnAnyRank(comm, local_error);
   }
+  final_keys = LedgerKeys{};  // every field's ledger formed: the keys released
   try  // THE BOXES' COLUMNS (WR-R31's addition; ruling WM-R27): MaxwellBoxColumns.
   {
     if (root)
@@ -270,7 +294,7 @@ MaxwellServedSolve ServeMaxwellSolvedRun(mfem::ParMesh &mesh, const ServingRoute
   DevicePieces pieces;
   std::vector<SampleKey> port_keys;
   {
-    const CellClassTable table0 = table_of(0);
+    const CellClassTable &table0 = table_of(0);
     const CellClassifier classify0(cells.geometry, cells.grid, table0, route.handover,
                                    route.owner_row, to_um);
     try
@@ -309,7 +333,7 @@ MaxwellServedSolve ServeMaxwellSolvedRun(mfem::ParMesh &mesh, const ServingRoute
       comm, fields,
       [&](std::size_t F)
       {
-        const CellClassTable table = table_of(F);
+        const CellClassTable &table = table_of(F);
         std::optional<CellClassifier> classify;
         std::string error;  // told on every rank before the collectives below
         try

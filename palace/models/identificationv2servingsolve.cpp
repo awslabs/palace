@@ -494,7 +494,11 @@ ServedSolve ServeSolvedRun(mfem::ParMesh &mesh, const ServingRoute &route,
                       root ? route.cells_input.get() : nullptr, root ? nullptr : &mesh);
   const SurfaceDensity density = [&](std::int32_t e, std::size_t f, int be, const Point3 &x)
   { return joule * run.density(e, f, be, x); };
-  // THE STORED MODELS' PLACING BY THE SOLVED FIELD: the key's ledger a part at a time.
+  // THE STORED MODELS' PLACING BY THE SOLVED FIELD: the key's ledger a part at a time (the
+  // pass's one classifier: its keys kept through the pass; each part's terms kept for the
+  // final ledgers, which read them).
+  LedgerKeys pass_keys;
+  LedgerTerms part_terms;
   const auto part_ledger = [&](std::size_t F, const CellClassifier &classify)
   {
     const SurfaceDensity one = [&](std::int32_t e, std::size_t, int be, const Point3 &x)
@@ -502,10 +506,18 @@ ServedSolve ServeSolvedRun(mfem::ParMesh &mesh, const ServingRoute &route,
     const DensityPart one_part =
         run.density_part ? DensityPart([&](std::size_t) { run.density_part(F); })
                          : DensityPart();
-    return std::move(ServingCellLedgers(comm, cells, classify, 1, one, one_part).at(0));
+    LedgerTerms one_terms;
+    owners::CellLedger ledger =
+        std::move(ServingCellLedgers(comm, cells, classify, 1, one, one_part, &pass_keys,
+                                     &one_terms, F)
+                      .at(0));
+    part_terms.resize(std::max(part_terms.size(), F + 1));
+    part_terms[F] = std::move(one_terms.at(0));
+    return ledger;
   };
   BatchPlacing placing = PlaceBatchByEnergy(comm, route, plan, cells, run.placing,
                                             parts.size(), 1, to_um, part_ledger);
+  pass_keys = LedgerKeys{};  // the pass's end: its keys released
   WallsCensus walls(mesh, run.settings.R_um, run.settings.models.length_scale);
   ServedEnergies served = ServeEnergies(
       mesh, route, plan, run.options, fields, excitation, run.settings, walls.Placements(),
@@ -529,7 +541,9 @@ ServedSolve ServeSolvedRun(mfem::ParMesh &mesh, const ServingRoute &route,
   const CellClassifier classify(cells.geometry, cells.grid, table, route.handover,
                                 route.owner_row, to_um);
   const std::vector<owners::CellLedger> ledgers =
-      ServingCellLedgers(comm, cells, classify, parts.size(), density, run.density_part);
+      ServingCellLedgers(comm, cells, classify, parts.size(), density, run.density_part,
+                         nullptr, part_terms.empty() ? nullptr : &part_terms);
+  part_terms = LedgerTerms{};  // read: released
   // Per part on the root: the totals, the ledgers' identities, the per-entry rows.
   std::vector<std::vector<double>> raw_entry(parts.size());
   try

@@ -1376,6 +1376,51 @@ TEST_CASE("IdentificationV2 Maxwell run THE BATCH LAW: the fields a batch from t
   }
 }
 
+// THE LAW'S SLACK FOR THE KEY'S PASS'S TERMS (MaxwellBatchSlack; KeptTermsFields): a slack
+// read wrong passes every output (terms kept or formed again are the same bits), so it is
+// held to the law's own sum: at least 0 at the law's k where a field fits, below 0 past it.
+TEST_CASE("IdentificationV2 Maxwell run THE LAW'S SLACK: what the batch law leaves of its "
+          "share at its k by known answer, and k fields that fit without their terms "
+          "keeping the terms of k - 1",
+          "[identificationv2][Serial]")
+{
+  const double chunk = 64.0 * 1024.0 * 1024.0, field = 97666368.0, mean = 15508.0;
+  // 2.6e11 B: ten fields (the law's case above); the slack 2.6e11 / 12 less ten fields'
+  // vectors and a round of 192 ranks x 15,508 triangles x (2,048 + 20 x 224) B.
+  const double H = 2.6e11;
+  const std::size_t k = MaxwellBatchFields(H, field, chunk, mean, 192);
+  REQUIRE(k == 10);
+  const double slack = MaxwellBatchSlack(H, field, chunk, mean, 192, k);
+  CHECK_THAT(slack, Catch::Matchers::WithinAbs(1252647978.6666641, 1.0));
+  // THE CASE: ten fields fit without their terms; with each field's terms T and the stored
+  // models' chunk's growth by kChunkResidentShare of them (x 1.05), the share holds nine
+  // fields' terms, not ten: nine keep theirs, the tenth forms them at its ledger.
+  const double grown = 1.0 + kChunkResidentShare;
+  const double T = slack / 9.5, round = 192.0 * mean * (2048.0 + 20.0 * 224.0);
+  CHECK(10.0 * field + round + grown * 9.0 * T <= kHeadroomShare * H);
+  CHECK(10.0 * field + round + grown * 10.0 * T > kHeadroomShare * H);
+  CHECK(KeptTermsFields(slack, std::vector<double>(k, T)) == k - 1);
+  CHECK(KeptTermsFields(slack, std::vector<double>(k, slack / 11.0)) == k);
+  // Ten fields' terms alone fit (10 x slack / 10.2 < slack): nine kept, the growth counted.
+  CHECK(KeptTermsFields(slack, std::vector<double>(k, slack / 10.2)) == k - 1);
+  CHECK(MaxwellBatchFields(H, field, chunk, mean, 192) == k);  // the law's k: unchanged
+  // The slack is the law's sum: at least 0 at its k where a field fits, below 0 at k + 1.
+  for (const double h : {2.0e11, 2.3e11, 2.6e11})
+  {
+    const std::size_t kh = MaxwellBatchFields(h, field, chunk, mean, 192);
+    CHECK(MaxwellBatchSlack(h, field, chunk, mean, 192, kh) >= 0.0);
+    CHECK(MaxwellBatchSlack(h, field, chunk, mean, 192, kh + 1) < 0.0);
+  }
+  // At the ceiling (sixteen fields) the slack may hold more: at least 0.
+  CHECK(MaxwellBatchFields(1.0e12, field, chunk, mean, 192) == kMaxwellFieldsPerBatch);
+  CHECK(MaxwellBatchSlack(1.0e12, field, chunk, mean, 192, kMaxwellFieldsPerBatch) >= 0.0);
+  // No field fits (one a batch): below 0, no field keeps its terms; nothing read: infinity.
+  CHECK(MaxwellBatchSlack(1.5e11, field, chunk, mean, 192, 1) < 0.0);
+  CHECK(MaxwellBatchSlack(0.0, field, chunk, mean, 192, 1) < 0.0);
+  CHECK(MaxwellBatchSlack(-1.0, field, chunk, mean, 192, 1) ==
+        std::numeric_limits<double>::infinity());
+}
+
 // THE DRIVEN SWEEPS' CHOICE (AddDrivenSweepPoint, which both sweeps call): a Linear sweep
 // of five samples with "CorrectedFrequencies" naming the samples 0, 3 and 4, walked as a
 // sweep walks its post-processed points: the corrected points' sources are exactly the
