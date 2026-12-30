@@ -10,6 +10,7 @@
 #include <bit>
 #include <cmath>
 #include <cstdint>
+#include <limits>
 #include <stdexcept>
 #include <vector>
 #include <mfem.hpp>
@@ -239,6 +240,82 @@ TEST_CASE(
       CHECK(different == 0);
       CHECK_THROWS_AS(identv2::MaxwellCellIntegrand(a_re, a_im, nullptr),
                       std::invalid_argument);
+    }
+  }
+}
+
+// A group's cell energies through the rules streamed in blocks of elements: two fields'
+// integrands on ONE shapes table (each keeping its element's dofs by the element's number)
+// in blocks of 1 element (the element form), 3 and all of a process's elements, against
+// each field's own integrand on the held rules applied: every slot's two levels bit for
+// bit, on plain, first-order-noded and curved simplices.
+TEST_CASE(
+    "IdentificationV2 Maxwell cell energies of two fields in blocks of elements equal "
+    "the held rules applied",
+    "[identificationv2][Serial][Parallel]")
+{
+  const auto none = std::numeric_limits<std::size_t>::max();
+  for (const int dim : {2, 3})
+  {
+    for (const int nodes : {0, 1, 2})
+    {
+      mfem::Mesh serial = IntegrandMesh(dim, nodes);
+      mfem::ParMesh mesh(Mpi::World(), serial);
+      mfem::ND_FECollection fec(2, dim);
+      mfem::ParFiniteElementSpace fespace(&mesh, &fec);
+      mfem::ParGridFunction a_re(&fespace), a_im(&fespace), b_re(&fespace), b_im(&fespace);
+      a_re.Randomize(3 + Mpi::Rank(Mpi::World()));
+      a_im.Randomize(13 + Mpi::Rank(Mpi::World()));
+      b_re.Randomize(23 + Mpi::Rank(Mpi::World()));
+      b_im.Randomize(33 + Mpi::Rank(Mpi::World()));
+      // Slots 0-3 along a polyline through the middle (ties at its joints), 4 beside it.
+      std::vector<cutcell::Segment> segments;
+      for (int k = 0; k < 24; k++)
+      {
+        segments.push_back(
+            {(k < 20) ? k / 5 : 4,
+             {0.1 + 0.04 * (k % 20), (k < 20) ? 0.5 : 0.56, (dim == 3) ? 0.45 : 0.0},
+             {0.04, 0.001, 0.0}});
+      }
+      const std::vector<int> slots = {0, 1, 2, 3, 4};
+      const auto rules =
+          cutcell::BuildPartitionCellRules(fespace, segments, 0.07, 1e-12, slots);
+      const auto ra = cutcell::ApplyPartitionCellRules(
+          rules, fespace, identv2::MaxwellCellIntegrand(a_re, a_im), Epsilon);
+      const auto rb = cutcell::ApplyPartitionCellRules(
+          rules, fespace, identv2::MaxwellCellIntegrand(b_re, b_im), Epsilon);
+      const auto n = static_cast<std::size_t>(rules.work.elements);
+      for (const std::size_t count : {std::size_t(1), std::size_t(3), n + 1})
+      {
+        const auto table = identv2::MaxwellCellShapes();
+        const std::vector<cutcell::CellIntegrand> q = {
+            identv2::MaxwellCellIntegrand(a_re, a_im, table),
+            identv2::MaxwellCellIntegrand(b_re, b_im, table)};
+        const auto streamed = cutcell::internal::StreamPartitionCellEnergiesInBlocks(
+            fespace, q, Epsilon, segments, 0.07, 1e-12, slots, false, {}, none, count);
+        const auto a = streamed.Energies(0, Mpi::World());
+        const auto b = streamed.Energies(1, Mpi::World());
+        REQUIRE(a.size() == ra.size());
+        REQUIRE(b.size() == rb.size());
+        std::size_t different = 0, nonzero = 0;
+        for (std::size_t k = 0; k < a.size(); k++)
+        {
+          for (int l = 0; l < 2; l++)
+          {
+            different += (std::bit_cast<std::uint64_t>(a[k][l]) ==
+                              std::bit_cast<std::uint64_t>(ra[k][l]) &&
+                          std::bit_cast<std::uint64_t>(b[k][l]) ==
+                              std::bit_cast<std::uint64_t>(rb[k][l]))
+                             ? 0
+                             : 1;
+            nonzero += (a[k][l] != 0.0) ? 1 : 0;
+          }
+        }
+        INFO("dim " << dim << " nodes " << nodes << " block " << count);
+        CHECK(different == 0);
+        CHECK(nonzero > 0);
+        CHECK(streamed.blocks == (n + count - 1) / count);
+      }
     }
   }
 }
