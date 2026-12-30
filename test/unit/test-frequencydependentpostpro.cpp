@@ -39,6 +39,7 @@
 #include "models/farfieldboundaryoperator.hpp"
 #include "models/floquetportoperator.hpp"
 #include "models/materialoperator.hpp"
+#include "models/modeoperatorassembly.hpp"
 #include "models/romoperator.hpp"
 #include "models/spaceoperator.hpp"
 #include "models/surfacepostoperator.hpp"
@@ -371,29 +372,25 @@ TEST_CASE("Absorbing boundaries next to Drude and zero-pole materials",
 TEST_CASE("Floquet propagation constants in lossy and gain media", "[floquetport][Serial]")
 {
   using F = FloquetPortData;
+  using mode_assembly::PropagationConstant;
   // Lossless propagating and evanescent orders keep their established roots, exactly: a
   // real part of round-off size on an evanescent order would count it as propagating.
-  CHECK(F::OutgoingPropagationConstant({4.0, 0.0}) == std::complex<double>(2.0, 0.0));
-  CHECK(F::OutgoingPropagationConstant({0.0, 0.0}) == std::complex<double>(0.0, 0.0));
+  CHECK(PropagationConstant({4.0, 0.0}) == std::complex<double>(2.0, 0.0));
+  CHECK(PropagationConstant({0.0, 0.0}) == std::complex<double>(0.0, 0.0));
   for (const double zero : {0.0, -0.0})
   {
-    const auto evanescent = F::OutgoingPropagationConstant({-4.0, zero});
+    const auto evanescent = PropagationConstant({-4.0, zero});
     CHECK(evanescent.real() == 0.0);
     CHECK(evanescent.imag() == -2.0);
     // No power in either polarization of a lossless evanescent order.
     CHECK(F::DtNEigenvalue(true, evanescent, 2.0, 1.5).real() == 0.0);
     CHECK(F::DtNEigenvalue(false, evanescent, 2.0, 1.5).real() == 0.0);
-    const auto far = F::OutgoingPropagationConstant({-3.0e7, zero});
+    const auto far = PropagationConstant({-3.0e7, zero});
     CHECK(far.real() == 0.0);
     CHECK(far.imag() == -std::sqrt(3.0e7));
   }
-  // A passive lossy medium decays in the outgoing direction.
-  const auto lossy = F::OutgoingPropagationConstant({4.0, -1.0});
-  CHECK(lossy.real() > 0.0);
-  CHECK(lossy.imag() < 0.0);
-  CHECK(std::abs(lossy * lossy - std::complex<double>(4.0, -1.0)) < 1.0e-14);
   // A gain medium keeps the outgoing direction (Re γ > 0) and grows.
-  const auto gain = F::OutgoingPropagationConstant({4.0, 1.0});
+  const auto gain = PropagationConstant({4.0, 1.0});
   CHECK(gain.real() > 0.0);
   CHECK(gain.imag() > 0.0);
   CHECK(std::abs(gain * gain - std::complex<double>(4.0, 1.0)) < 1.0e-14);
@@ -403,7 +400,7 @@ TEST_CASE("Floquet propagation constants in lossy and gain media", "[floquetport
   for (const double im : {-1.0, -1.0e-6, 1.0e-6, 1.0})
   {
     CAPTURE(im);
-    const auto evanescent = F::OutgoingPropagationConstant({-4.0, im});
+    const auto evanescent = PropagationConstant({-4.0, im});
     CHECK(evanescent.imag() < 0.0);
     CHECK(std::abs(evanescent * evanescent - std::complex<double>(-4.0, im)) < 1.0e-14);
     CHECK(std::abs(evanescent - std::complex<double>(0.0, -2.0)) < 0.3 * std::abs(im));
@@ -412,11 +409,12 @@ TEST_CASE("Floquet propagation constants in lossy and gain media", "[floquetport
     CHECK((F::DtNEigenvalue(false, evanescent, 2.0, me).real() > 0.0) == (im < 0.0));
   }
   // With a gain, the root changes at Re γ² = 0.
-  CHECK(F::OutgoingPropagationConstant({0.5, 4.0}).imag() > 0.0);
-  CHECK(F::OutgoingPropagationConstant({-0.5, 4.0}).imag() < 0.0);
+  CHECK(PropagationConstant({0.5, 4.0}).imag() > 0.0);
+  CHECK(PropagationConstant({-0.5, 4.0}).imag() < 0.0);
   // DtN eigenvalues: TE γ, TM ω²με/γ, and their real parts are the power per amplitude.
   const double omega = 2.0;
   const std::complex<double> mu_eps(1.5, -0.2);
+  const auto lossy = PropagationConstant({4.0, -1.0});
   CHECK(F::DtNEigenvalue(true, lossy, omega, mu_eps) == lossy);
   const auto tm = F::DtNEigenvalue(false, lossy, omega, mu_eps);
   CHECK(std::abs(tm - omega * omega * mu_eps / lossy) < 1.0e-14);

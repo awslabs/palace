@@ -11,6 +11,7 @@
 #include "fem/integrator.hpp"
 #include "linalg/densematrix.hpp"
 #include "models/materialoperator.hpp"
+#include "models/modeoperatorassembly.hpp"
 #include "utils/communication.hpp"
 #include "utils/configfile.hpp"
 #include "utils/geodata.hpp"
@@ -679,8 +680,9 @@ void FloquetPortData::Initialize(double omega)
       // power, also with Re{γ²} ≤ 0 in a lossy medium (Re ε < 0). An evanescent order
       // without loss or with gain, or one at cutoff, carries none outward and keeps a zero
       // reference; ComputeIncidentNormalization rejects it as the incident mode.
-      gamma0 = (ModalPower(order, true) > 0.0) ? OutgoingPropagationConstant(order.gamma_sq)
-                                               : 0.0;
+      gamma0 = (ModalPower(order, true) > 0.0)
+                   ? mode_assembly::PropagationConstant(order.gamma_sq)
+                   : 0.0;
     }
   }
 }
@@ -731,7 +733,7 @@ std::complex<double> FloquetPortData::ComputeDtNFullCoeff(const FloquetOrder &or
   {
     return 0.0;
   }
-  const auto gamma = OutgoingPropagationConstant(order.gamma_sq);
+  const auto gamma = mode_assembly::PropagationConstant(order.gamma_sq);
   return 1i * DtNEigenvalue(is_te, gamma, omega0, mu_eps_port) / (mu_r_port * port_area);
 }
 
@@ -741,31 +743,8 @@ double FloquetPortData::ModalPower(const FloquetOrder &order, bool is_te) const
   {
     return 0.0;  // Cutoff
   }
-  return DtNEigenvalue(is_te, OutgoingPropagationConstant(order.gamma_sq), omega0,
-                       mu_eps_port)
-      .real();
-}
-
-std::complex<double>
-FloquetPortData::OutgoingPropagationConstant(std::complex<double> gamma_sq)
-{
-  // The principal root, Re{γ} ≥ 0, is outgoing, with Im{γ} < 0 (decay) for a passive
-  // medium. In a medium with a small gain, which a general PoleResidue model may have, a
-  // propagating order (Re{γ²} > 0) also has the principal root, with Im{γ} > 0 (growth),
-  // but an evanescent order the other one, which decays: the gain then changes its lossless
-  // root −i|γ|, on the branch cut, only a little. With |Im{γ²}| ≳ |Re{γ²}|, the outgoing
-  // root in a gain medium depends on ε at all frequencies, and this choice can be wrong.
-  // The port is only evaluated at real frequencies (driven problems). The lossless roots
-  // are formed from the real square root: std::sqrt of a complex number on the negative
-  // real axis can return a real part of round-off size (1e-16 with libc++), which
-  // ModalPower > 0 would count as a propagating order.
-  if (gamma_sq.imag() == 0.0)
-  {
-    return (gamma_sq.real() < 0.0) ? std::complex<double>(0.0, -std::sqrt(-gamma_sq.real()))
-                                   : std::complex<double>(std::sqrt(gamma_sq.real()), -0.0);
-  }
-  const auto gamma = std::sqrt(gamma_sq);
-  return (gamma_sq.real() < 0.0 && gamma_sq.imag() > 0.0) ? -gamma : gamma;
+  const auto gamma = mode_assembly::PropagationConstant(order.gamma_sq);
+  return DtNEigenvalue(is_te, gamma, omega0, mu_eps_port).real();
 }
 
 std::complex<double> FloquetPortData::DtNEigenvalue(bool is_te, std::complex<double> gamma,

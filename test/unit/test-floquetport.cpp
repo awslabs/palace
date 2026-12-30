@@ -172,8 +172,11 @@ TEST_CASE_METHOD(test::SharedTempDir, "Floquet port terminating an evanescent fi
   // S11 = r exp(−2i γ₁ L / 2) with γ₁ = √2 k₀ and the Fresnel coefficient
   // r = (λ₁ − λ₂) / (λ₁ + λ₂) of the DtN eigenvalues λ = γ (TE) and ω²ε/γ (TM), |r| = 1.
   using json = nlohmann::json;
+  // A small gain of the vacuum, from a Debye term with a negative increment, changes
+  // nothing.
   const bool is_te = GENERATE(true, false);
-  CAPTURE(is_te);
+  const bool gain = GENERATE(false, true);
+  CAPTURE(is_te, gain);
   MPI_Comm comm = Mpi::World();
   IoData iodata{Units(1.0e-3, 1.0e-3)};
   iodata.model.L0 = 1.0e-3;
@@ -191,10 +194,18 @@ TEST_CASE_METHOD(test::SharedTempDir, "Floquet port terminating an evanescent fi
   constexpr double eps1 = 4.0, eps2 = 1.0;
   const double k0 = 2.0 * std::numbers::pi * 1.0e11 * 1.0e-3 / electromagnetics::c0_;
   const double kF = std::sqrt(eps1) * k0 * std::sin(std::numbers::pi / 4.0);
-  iodata.domains = config::DomainData(
-      json{{"Materials",
-            json::array({{{"Attributes", json::array({1})}, {"Permittivity", eps1}},
-                         {{"Attributes", json::array({2})}, {"Permittivity", eps2}}})}});
+  json permittivity2 = eps2;
+  if (gain)
+  {
+    permittivity2 = {
+        {"HighFrequencyLimit", eps2},
+        {"Terms",
+         json::array({{{"Type", "PoleResidue"}, {"Pole", -6.0e11}, {"Residue", -6.0e2}}})}};
+  }
+  iodata.domains = config::DomainData(json{
+      {"Materials", json::array({{{"Attributes", json::array({1})}, {"Permittivity", eps1}},
+                                 {{"Attributes", json::array({2})},
+                                  {"Permittivity", permittivity2}}})}});
   // MakeCartesian3D boundary attributes: 1 (z = 0), 6 (z = L), 5 and 3 (x faces), 2 and
   // 4 (y faces).
   iodata.boundaries = config::BoundaryData(json{

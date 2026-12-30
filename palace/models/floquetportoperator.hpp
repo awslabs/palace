@@ -143,13 +143,6 @@ public:
   // Static utility functions (public for testability).
   static void ComputeReciprocalLattice(const mfem::Vector &a1, const mfem::Vector &a2,
                                        mfem::Vector &b1, mfem::Vector &b2);
-  // The outgoing propagation constant γ = √(γ²) for e^{iωt − iγ n·r} at the port at a real
-  // frequency: the principal root (Re{γ} ≥ 0, outgoing), which is the positive root for a
-  // lossless propagating order and decays for a passive lossy medium. In a medium with a
-  // small gain, a propagating order grows and an evanescent one (Re{γ²} < 0) decays, as the
-  // root −i|γ| of a lossless evanescent order.
-  static std::complex<double> OutgoingPropagationConstant(std::complex<double> gamma_sq);
-
   // DtN eigenvalue λ of a mode, TE: γ, TM: ω²με/γ, so that the mode's tangential
   // magnetic field is (λ / (ωμ)) n × e and its time-averaged power through the port is
   // |e|² Re{λ} |Γ| / (2ωμ) per unit amplitude.
