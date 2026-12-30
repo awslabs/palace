@@ -2577,7 +2577,11 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     `<out>.resume` (refused for other inputs, `PLAN-RESUME`); its `--nproc` workers are spawned and
     read a store of the sections instead of a forked copy of the parent. A worker that dies (a
     signal, the memory killer) ends the step by name, `WORKER-DIED`, within seconds, the work made
-    before it kept for the restart. Both print a progress line every minute on stderr. Every step of
+    before it kept for the restart; each worker leads a process group of its own with the mesher
+    and join processes it starts, killed with it, and ends when the step's process ends, so no
+    process of a step outlives it; `SIGTERM` ends a step the same way (`STOPPED`, rc 143); a full
+    disk is `DISK-FULL`, and a failed write leaves no temporary file. Both print a progress line
+    every minute on stderr. Every step of
     the plan phase (`device`, `keys.poolpreflight`, `keys.plan3d`, `samples`, `sections2d.planfile`,
     `sections2d.buildlist`) ends with one line `STEP <name> END rc=<n> done=<k> total=<n> wall=<s>`
     after its own line. No Palace code or output changes.
