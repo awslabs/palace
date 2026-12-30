@@ -3487,10 +3487,11 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     cells one process holds go to different rounds where the budget allows (the log prints
     the rounds' most a process's cells receive, summed, against the most in all);
     the section pass's runs are dealt from the root, each process holding its own runs and
-    the outline of those its mesh's vertices can meet, not the whole pass (a run needed
-    and not dealt stops the run on every process, named); a Maxwell batch gives its freed
-    pages back to the system at its end. Every output is unchanged, at every process count,
-    batch and round.
+    the outline of those its mesh's vertices can meet, not the whole pass (each run's
+    count of processes is tested again against every process's box without the root's
+    grid: a run the grid leaves out stops the run on every process, named); a Maxwell
+    batch gives its freed pages back to the system at its end. Every output is
+    unchanged, at every process count, batch and round.
 
   - THE MATCHING BEFORE THE SOLVE SPREAD OVER THE WAITING PROCESSES (identification v2):
     while the root process runs the matching's stages, the other processes, which only

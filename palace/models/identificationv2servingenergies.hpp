@@ -362,8 +362,9 @@ std::vector<ServedStretch> UnpackServedStretches(std::string_view bytes);
 // root, a rank's piece copies its bytes; the root sends in rounds of at most the packed
 // list's bytes beyond one piece. THE COUNT: each own run comes with the number of other
 // ranks it went to, and its owner counts the ranks whose vertex box meets the run's box
-// over every rank's box (no grid): a run needed and not dealt stops the run on every rank
-// by name, as does a piece that does not read. Collective.
+// over every rank's box (no grid): a run the grid leaves out stops the run on every rank
+// by name, as does a piece that does not read (the count tests the same boxes again: a
+// piece packed wrong is not its object). Collective.
 struct DealtStretches
 {
   std::vector<ServedStretch> list;

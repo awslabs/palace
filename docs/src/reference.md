@@ -3763,8 +3763,9 @@ round's walk and line integrals wait for their slowest process, so models whose 
 process holds go to different rounds where the budget allows; the
 served models' records are read once for all the run's batches. The section runs that
 serve owners without a stored model are dealt from the root: a process holds its own runs
-and the outline of those its mesh's vertices can meet (a run a process needs and was not
-dealt stops the run on every process, named). A Maxwell batch gives its freed memory back
+and the outline of those its mesh's vertices can meet (each run's count of processes is
+tested again against every process's box without the root's grid: a run the grid leaves
+out stops the run on every process, named). A Maxwell batch gives its freed memory back
 to the system at its end (the log says how much). A run with
 no converged mode serves nothing and says so.
 

@@ -832,7 +832,7 @@ DealtStretches DealServedStretches(const std::vector<ServedStretch> &all,
                         "pieces, not one\n",
                         rank, pieces);
   }
-  // THE COUNT (a run a rank's vertices need and was not dealt).
+  // THE COUNT (a run the root's grid leaves out of a rank whose vertex box meets it).
   for (std::size_t k = 0; k < out.list.size(); k++)
   {
     out.near += (out.rank_of[k] != rank) ? 1.0 : 0.0;
