@@ -15,6 +15,8 @@ import unittest
 from multiprocessing import get_context
 from unittest import mock
 
+import numpy as np
+
 from devcut import samples
 from keys.tests import fulldisk
 from keys.workers import WorkerDied
@@ -156,6 +158,37 @@ class Resumable(unittest.TestCase):
         with self.assertRaises(samples.Refused) as x:
             run(D, self.dev, 1)
         self.assertTrue(str(x.exception).startswith("SAMPLES-RESUME"), str(x.exception))
+
+    def test_a_record_of_another_mesher_or_of_a_re_saved_device_is_refused_by_name(self):
+        code, jl = os.path.join(self.tmp.name, "devcut"), os.path.join(self.tmp.name, "window_validation")
+        for d, files in ((code, ("samples.py", "mesher.jl")), (jl, ("PolygonWindowMesh.jl", "Manifest.toml"))):
+            os.makedirs(d)
+            for f in files:
+                with open(os.path.join(d, f), "w") as g:
+                    g.write("one")
+
+        def cut(dev, P, tmp, name):
+            if name == "r00009":
+                raise samples.Refused("STOP: the first call ends")
+            return cut_standin(dev, P, tmp, name)
+        for changed in (None, os.path.join(code, "mesher.jl"), os.path.join(jl, "PolygonWindowMesh.jl"),
+                        os.path.join(jl, "Manifest.toml")):
+            D = self.plan(12)
+            with self.subTest(changed=changed), mock.patch.object(samples, "__file__", os.path.join(code, "samples.py")), \
+                    mock.patch.object(samples.mesh, "WINDOW_MESHER", jl):
+                with self.assertRaises(samples.Refused):
+                    run(D, self.dev, 1, cut=cut)              # the record of the first call kept
+                if changed == self.dev:                       # the same mesh's device, saved again with more in it
+                    np.savez(self.dev, spec_json=np.array(json.dumps({"mesh_sha256": "a" * 64})), more=np.zeros(1))
+                elif changed is not None:
+                    with open(changed, "a") as g:
+                        g.write("two")
+                if changed is None:
+                    self.assertEqual(json.loads(run(D, self.dev, 1))["plan"]["models"], 12)
+                    continue
+                with self.assertRaises(samples.Refused) as x:
+                    run(D, self.dev, 1)
+                self.assertTrue(str(x.exception).startswith("SAMPLES-RESUME"), str(x.exception))
 
     def test_the_error_word_is_the_lowest_rank_s_at_any_worker_count(self):
         def cut(dev, P, tmp, name):

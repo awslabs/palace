@@ -35,7 +35,7 @@ import numpy as np
 from keys import stepend
 from keys.workers import WorkerDied, WorkerError, Workers
 
-from . import build, buildlist, cut, entry, gates, jgap, localdev, recipe, window
+from . import build, buildlist, cut, entry, gates, jgap, localdev, mesh, recipe, window
 
 SAMPLES_FILE, SAMPLES_VERSION, POOL_FILE = "samples.json", 1, "POOL.json"
 COUNT_RULE = ("P10BC-R153 (5), R157 F: the stratum (kind, class); the first model of each stratum by rank and every 64th "
@@ -143,16 +143,19 @@ def plan_rows(D):
 
 def resume_binding(D, rows, devs, solver, named):
     """what a ResumeRecord of the step on plan D belongs to: the plan's list, pool, rows' and problems' files (their sha256 in rank
-    order), the devices, the solver, the recipe, and this package's code (its .py files by name): a restart that differs in
-    any of them is refused, never fed another call's units."""
+    order), the devices, the solver, the recipe, and the code that makes its units (this package's .py and .jl files, the
+    window mesher's .jl files and its pinned Manifest.toml, by name): a restart that differs in any of them is refused,
+    never fed another call's units."""
     def digest(paths):
         return hashlib.sha256("".join(sha256(p) for p in paths).encode()).hexdigest()
-    here, pool = os.path.dirname(os.path.abspath(__file__)), os.path.join(D, POOL_FILE)
+    here, pool, jl = os.path.dirname(os.path.abspath(__file__)), os.path.join(D, POOL_FILE), mesh.WINDOW_MESHER
+    code = [os.path.join(here, f) for f in sorted(os.listdir(here)) if f.endswith((".py", ".jl"))]
+    code += [os.path.join(jl, f) for f in sorted(os.listdir(jl)) if f.endswith(".jl") or f == "Manifest.toml"]
     return {"samples_version": SAMPLES_VERSION, "build_list_sha256": sha256(os.path.join(D, "build-list.tsv")),
             "pool_sha256": sha256(pool) if os.path.isfile(pool) else None, "solver": solver, "recipe": named,
             "rows_sha256": digest([os.path.join(D, r[k]) for r in rows for k in ("plan_row", "problem")]),
             "devices": [[d["label"], d["sha256"]] for d in devs],
-            "code_sha256": digest([os.path.join(here, f) for f in sorted(os.listdir(here)) if f.endswith(".py")])}
+            "code_sha256": digest(code)}
 
 
 def device_digest(path):
