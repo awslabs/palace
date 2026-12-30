@@ -2579,7 +2579,10 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     signal, the memory killer) ends the step by name, `WORKER-DIED`, within seconds, the work made
     before it kept for the restart; each worker leads a process group of its own with the mesher
     and join processes it starts, killed with it, and ends when the step's process ends, so no
-    process of a step outlives it; `SIGTERM` ends a step the same way (`STOPPED`, rc 143); a full
+    process of a step outlives it; `SIGTERM`, `SIGINT` and `SIGHUP` end a step the same way
+    (`STOPPED <signal>`, then its END line, rc 143, 130 and 129; a signal the launcher's job ignores
+    stays ignored, and a stop once the file is renamed is ignored); a step killed between that rename
+    and its record's removal is ended by the same command (rc 0); a full
     disk is `DISK-FULL`, and a failed write leaves no temporary file. Both print a progress line
     every minute on stderr. Every step of
     the plan phase (`device`, `keys.poolpreflight`, `keys.plan3d`, `samples`, `sections2d.planfile`,
