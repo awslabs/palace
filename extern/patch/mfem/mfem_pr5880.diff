@@ -1,0 +1,1413 @@
+diff --git a/fem/fmsconvert.cpp b/fem/fmsconvert.cpp
+index 69493fc..a5f068b 100644
+--- a/fem/fmsconvert.cpp
++++ b/fem/fmsconvert.cpp
+@@ -14,7 +14,6 @@
+ #ifdef MFEM_USE_FMS
+ 
+ #include "fmsconvert.hpp"
+-#include <climits>
+ 
+ using std::endl;
+ 
+@@ -245,7 +244,7 @@ FmsFieldToGridFunction(FmsMesh fms_mesh, FmsField f, Mesh *mesh,
+    int mfem_ent_cnt[4] = {0,0,0,0}; // mfem entity counters, by dimension
+    int mfem_last_vert_cnt = 0;
+    mfem::HashTable<mfem::Hashed2> mfem_edge;
+-   mfem::HashTable<mfem::Hashed4> mfem_face;
++   mfem::STable3D mfem_face(mesh->GetNV());
+    if (dim >= 2 && edge_dofs > 0)
+    {
+       mfem::Array<int> ev;
+@@ -264,9 +263,8 @@ FmsFieldToGridFunction(FmsMesh fms_mesh, FmsField f, Mesh *mesh,
+       for (int i = 0; i < mesh->GetNFaces(); i++)
+       {
+          mesh->GetFaceVertices(i, fv);
+-         if (fv.Size() == 3) { fv.Append(INT_MAX); }
+-         // HashTable uses the smallest 3 of the 4 indices to hash Hashed4
+-         int id = mfem_face.GetId(fv[0], fv[1], fv[2], fv[3]);
++         int id = (fv.Size() == 3) ? mfem_face.Push(fv[0], fv[1], fv[2])
++                  : mfem_face.Push4(fv[0], fv[1], fv[2], fv[3]);
+          if (id != i) { return 14; }
+       }
+    }
+@@ -391,7 +389,7 @@ FmsFieldToGridFunction(FmsMesh fms_mesh, FmsField f, Mesh *mesh,
+                for (FmsInt part_ent_id = 0; part_ent_id < num_ents; part_ent_id++)
+                {
+                   const int *tv = &ents_verts[3*part_ent_id];
+-                  int mfem_face_id = mfem_face.FindId(tv[0], tv[1], tv[2], INT_MAX);
++                  int mfem_face_id = mfem_face.Index(tv[0], tv[1], tv[2]);
+                   if (mfem_face_id < 0)
+                   {
+                      return 18;
+@@ -419,7 +417,8 @@ FmsFieldToGridFunction(FmsMesh fms_mesh, FmsField f, Mesh *mesh,
+                for (FmsInt part_ent_id = 0; part_ent_id < num_ents; part_ent_id++)
+                {
+                   const int *qv = &ents_verts[4*part_ent_id];
+-                  int mfem_face_id = mfem_face.FindId(qv[0], qv[1], qv[2], qv[3]);
++                  int mfem_face_id =
++                     mfem_face.Index(qv[0], qv[1], qv[2], qv[3]);
+                   if (mfem_face_id < 0) { return 19; }
+                   mesh->GetFaceVertices(mfem_face_id, m_ev);
+                   int ori = 0;
+diff --git a/general/hash.hpp b/general/hash.hpp
+index 8f7e001..559baf8 100644
+--- a/general/hash.hpp
++++ b/general/hash.hpp
+@@ -385,6 +385,9 @@ protected:
+    inline int Hash(size_t p1, size_t p2, size_t p3) const
+    { return (984120265ul*p1 + 125965121ul*p2 + 495698413ul*p3) & mask; }
+ 
++   /// Add an item with the sorted key (p1,p2,p3) and return its "id".
++   int AddItem(int p1, int p2, int p3);
++
+    // Delete() and Reparent() use one of these:
+    /// Hash function for items of type T that inherit from Hashed2.
+    inline int Hash(const Hashed2& item) const
+@@ -647,11 +650,14 @@ int HashTable<T>::GetId(int p1, int p2, int p3, int p4)
+ {
+    // search for the item in the hashtable
+    internal::sort4_ext(p1, p2, p3, p4);
+-   int idx = Hash(p1, p2, p3);
+-   int id = SearchList(table[idx], p1, p2, p3);
+-   if (id >= 0) { return id; }
++   int id = SearchList(table[Hash(p1, p2, p3)], p1, p2, p3);
++   return (id >= 0) ? id : AddItem(p1, p2, p3);
++}
+ 
+-   // not found - use an unused item or create a new one
++template<typename T>
++int HashTable<T>::AddItem(int p1, int p2, int p3)
++{
++   // use an unused item or create a new one
+    int new_id;
+    if (unused.Size())
+    {
+@@ -668,7 +674,7 @@ int HashTable<T>::GetId(int p1, int p2, int p3, int p4)
+    item.p3 = p3;
+ 
+    // insert into hashtable
+-   Insert(idx, new_id, item);
++   Insert(Hash(p1, p2, p3), new_id, item);
+    CheckRehash();
+ 
+    return new_id;
+diff --git a/general/stable3d.cpp b/general/stable3d.cpp
+index 637cc2c..657a497 100644
+--- a/general/stable3d.cpp
++++ b/general/stable3d.cpp
+@@ -13,6 +13,8 @@
+ #include "error.hpp"
+ #include "stable3d.hpp"
+ 
++#include <utility>
++
+ using namespace std;
+ 
+ namespace mfem
+@@ -61,31 +63,43 @@ inline void Sort3 (int &r, int &c, int &f)
+    }
+ }
+ 
+-int STable3D::Push (int r, int c, int f)
++// Move the largest of the four indices to t, and sort the others.
++inline void Sort4 (int &r, int &c, int &f, int &t)
+ {
+-   STable3DNode *node;
+-
+-   MFEM_ASSERT(r != c && c != f && f != r,
+-               "STable3D::Push : r = " << r << ", c = " << c << ", f = " << f);
+-
++   if (r > t) { std::swap(r, t); }
++   if (c > t) { std::swap(c, t); }
++   if (f > t) { std::swap(f, t); }
+    Sort3 (r, c, f);
++}
+ 
+-   for (node = Rows[r]; node != NULL; node = node->Prev)
++int STable3D::Find (int r, int c, int f, int t) const
++{
++   if (r >= Size) { return -1; }
++
++   for (const STable3DNode *node = Rows[r]; node != NULL; node = node->Prev)
+    {
+-      if (node->Column == c)
+-         if (node->Floor == f)
+-         {
+-            return node->Number;
+-         }
++      if (node->Column == c && node->Floor == f && node->Fourth == t)
++      {
++         return node->Number;
++      }
+    }
+ 
++   return -1;
++}
++
++int STable3D::FindOrAdd (int r, int c, int f, int t)
++{
++   const int number = Find (r, c, f, t);
++   if (number >= 0) { return number; }
++
+ #ifdef MFEM_USE_MEMALLOC
+-   node = NodesMem.Alloc ();
++   STable3DNode *node = NodesMem.Alloc ();
+ #else
+-   node = new STable3DNode;
++   STable3DNode *node = new STable3DNode;
+ #endif
+    node->Column = c;
+    node->Floor  = f;
++   node->Fourth = t;
+    node->Number = NElem;
+    node->Prev   = Rows[r];
+    Rows[r] = node;
+@@ -94,98 +108,49 @@ int STable3D::Push (int r, int c, int f)
+    return (NElem-1);
+ }
+ 
+-int STable3D::operator() (int r, int c, int f) const
++int STable3D::Push (int r, int c, int f)
+ {
+-   STable3DNode *node;
++   MFEM_ASSERT(r != c && c != f && f != r,
++               "STable3D::Push : r = " << r << ", c = " << c << ", f = " << f);
+ 
+    Sort3 (r, c, f);
++   return FindOrAdd (r, c, f, -1);
++}
+ 
+-   for (node = Rows[r]; node != NULL; node = node->Prev)
+-   {
+-      if (node->Column == c)
+-         if (node->Floor == f)
+-         {
+-            return node->Number;
+-         }
+-   }
+-
+-   MFEM_ABORT("(r,c,f) = (" << r << "," << c << "," << f << ")");
++int STable3D::Push4 (int r, int c, int f, int t)
++{
++   MFEM_ASSERT(r != c && r != f && r != t && c != f && c != t && f != t,
++               " r = " << r << ", c = " << c << ", f = " << f << ", t = " << t);
+ 
+-   return 0;
++   Sort4 (r, c, f, t);
++   return FindOrAdd (r, c, f, t);
+ }
+ 
+ int STable3D::Index (int r, int c, int f) const
+ {
+-   STable3DNode *node;
+-
+-   if (r >= Size)
+-   {
+-      return -1;
+-   }
+-
+    Sort3 (r, c, f);
+-
+-   for (node = Rows[r]; node != NULL; node = node->Prev)
+-   {
+-      if (node->Column == c)
+-         if (node->Floor == f)
+-         {
+-            return node->Number;
+-         }
+-   }
+-
+-   return -1;
++   return Find (r, c, f, -1);
+ }
+ 
+-int STable3D::Push4 (int r, int c, int f, int t)
++int STable3D::Index (int r, int c, int f, int t) const
+ {
+-   MFEM_ASSERT(r != c && r != f && r != t && c != f && c != t && f != t,
+-               " r = " << r << ", c = " << c << ", f = " << f << ", t = " << t);
+-
+-   int i = 0;
+-   int max = r;
+-
+-   if (max < c) { max = c, i = 1; }
+-   if (max < f) { max = f, i = 2; }
+-   if (max < t) { i = 3; }
+-
+-   switch (i)
+-   {
+-      case 0:
+-         return Push (c,f,t);
+-      case 1:
+-         return Push (r,f,t);
+-      case 2:
+-         return Push (r,c,t);
+-      case 3:
+-         return Push (r,c,f);
+-   }
++   Sort4 (r, c, f, t);
++   return Find (r, c, f, t);
++}
+ 
+-   return -1;
++int STable3D::operator() (int r, int c, int f) const
++{
++   const int number = Index (r, c, f);
++   MFEM_VERIFY(number >= 0, "(r,c,f) = (" << r << "," << c << "," << f << ")");
++   return number;
+ }
+ 
+ int STable3D::operator() (int r, int c, int f, int t) const
+ {
+-   int i = 0;
+-   int max = r;
+-
+-   if (max < c) { max = c, i = 1; }
+-   if (max < f) { max = f, i = 2; }
+-   if (max < t) { i = 3; }
+-
+-   switch (i)
+-   {
+-      case 0:
+-         return (*this)(c,f,t);
+-      case 1:
+-         return (*this)(r,f,t);
+-      case 2:
+-         return (*this)(r,c,t);
+-      case 3:
+-         return (*this)(r,c,f);
+-   }
+-
+-   return -1;
++   const int number = Index (r, c, f, t);
++   MFEM_VERIFY(number >= 0, "(r,c,f,t) = (" << r << "," << c << "," << f << ","
++               << t << ")");
++   return number;
+ }
+ 
+ STable3D::~STable3D ()
+@@ -217,9 +182,9 @@ void STable3D::Print(std::ostream & os) const
+       {
+          os << row
+             << ' ' << node_p->Column
+-            << ' ' << node_p->Floor
+-            << ' ' << node_p->Number
+-            << endl;
++            << ' ' << node_p->Floor;
++         if (node_p->Fourth >= 0) { os << ' ' << node_p->Fourth; }
++         os << ' ' << node_p->Number << endl;
+          node_p = node_p->Prev;
+       }
+    }
+diff --git a/general/stable3d.hpp b/general/stable3d.hpp
+index 0565b00..17deca9 100644
+--- a/general/stable3d.hpp
++++ b/general/stable3d.hpp
+@@ -23,6 +23,7 @@ class STable3DNode
+ public:
+    STable3DNode *Prev;
+    int Column, Floor, Number;
++   int Fourth; ///< Largest index of a quadruplet, -1 for a triplet.
+ };
+ 
+ /** @brief Symmetric 3D Table stored as an array of rows each of which has a
+@@ -30,7 +31,11 @@ public:
+     counting the nodes from zero as they are pushed into the table. Diagonals of
+     any kind are not allowed so the row, column and floor must all be different
+     for each node. Only one node is stored for all 6 symmetric entries that are
+-    indexable by unique triplets of row, column, and floor. */
++    indexable by unique triplets of row, column, and floor.
++
++    The table also stores quadruplets, with one node for all the permutations
++    of their indices. Quadruplets that differ in any index are different
++    entries, and a triplet is never the same entry as a quadruplet. */
+ class STable3D
+ {
+ private:
+@@ -41,6 +46,13 @@ private:
+    MemAlloc <STable3DNode, 1024> NodesMem;
+ #endif
+ 
++   /** Return the number of the entry with the sorted indices r < c < f < t,
++       where t is -1 for a triplet. Return -1 if it is not there. */
++   int Find (int r, int c, int f, int t) const;
++
++   /// Find() that adds the entry if it is not there.
++   int FindOrAdd (int r, int c, int f, int t);
++
+ public:
+    /// Construct the table with a total of 'nr' rows.
+    explicit STable3D (int nr);
+@@ -56,16 +68,18 @@ public:
+        there. */
+    int Index (int r, int c, int f) const;
+ 
+-   /** @brief Check to see if this entry is in the table and add it to the table
+-       if it is not there. The entry is addressed by the three smallest values
+-       of (r,c,f,t). Returns the number assigned to the table entry. */
++   /** @brief Check to see if the quadruplet is in the table and add it to the
++       table if it is not there. Returns the number assigned to the table
++       entry. */
+    int Push4 (int r, int c, int f, int t);
+ 
+-   /** @brief Return the number assigned to the table entry. The entry is
+-       addressed by the three smallest values of (r,c,f,t). Return -1 if it is
+-       not there. */
++   /// Return the number assigned to the quadruplet. Abort if it's not there.
+    int operator() (int r, int c, int f, int t) const;
+ 
++   /** Return the number assigned to the quadruplet. Return -1 if it's not
++       there. */
++   int Index (int r, int c, int f, int t) const;
++
+    /// Return the number of elements added to the table.
+    int NumberOfElements() { return NElem; }
+ 
+diff --git a/mesh/gmsh.cpp b/mesh/gmsh.cpp
+index 83690dc..df1540b 100644
+--- a/mesh/gmsh.cpp
++++ b/mesh/gmsh.cpp
+@@ -1272,7 +1272,7 @@ public:
+ 
+       AddPhysicalNames(mesh);
+       mesh.RemoveUnusedVertices();
+-      mesh.FinalizeTopology();
++      mesh.FinalizeLoadedTopology(true);
+ 
+       // Now that the mesh topology has been fully created, set the high-order
+       // nodal information (if needed). For periodic meshes, we need to set the
+diff --git a/mesh/mesh.cpp b/mesh/mesh.cpp
+index 7b685e3..e5ade7c 100644
+--- a/mesh/mesh.cpp
++++ b/mesh/mesh.cpp
+@@ -3328,12 +3328,25 @@ void Mesh::MarkTetMeshForRefinement(const DSTable &v_to_v)
+                                                            keys);
+       }
+    }
++   MarkBdrTrianglesForRefinement(v_to_v, lengths, keys);
++}
++
++void Mesh::MarkBdrTrianglesForRefinement(
++   const DSTable &v_to_v, const Array<real_t> &lengths,
++   const Array<std::array<real_t, 6>> &keys)
++{
+    for (int i = 0; i < NumOfBdrElements; i++)
+    {
+       if (boundary[i]->GetType() == Element::TRIANGLE)
+       {
+          MFEM_ASSERT(dynamic_cast<Triangle *>(boundary[i]),
+                      "Unexpected non-Triangle element type");
++         const int *v = boundary[i]->GetVertices();
++         if (v_to_v(v[0], v[1]) < 0 || v_to_v(v[1], v[2]) < 0 ||
++             v_to_v(v[2], v[0]) < 0)
++         {
++            AbortBdrElementNotFace(i);
++         }
+          static_cast<Triangle *>(boundary[i])->MarkEdge(v_to_v, lengths, keys);
+       }
+    }
+@@ -3812,6 +3825,13 @@ void Mesh::FinalizeMesh(int refine, bool fix_orientation)
+ }
+ 
+ void Mesh::FinalizeTopology(bool generate_bdr)
++{
++   FinalizeLoadedTopology(generate_bdr);
++   // in 2D, only Finalize() reports boundary elements that are not faces
++   if (Dim == 3) { CheckBdrElementFaces(); }
++}
++
++void Mesh::FinalizeLoadedTopology(bool generate_bdr)
+ {
+    // Requirements: the following should be defined:
+    //   1) Dim
+@@ -3853,7 +3873,7 @@ void Mesh::FinalizeTopology(bool generate_bdr)
+    // generate the faces
+    if (Dim > 2)
+    {
+-      GetElementToFaceTable();
++      GetElementToFaceTable(0, /* check_bdr: */ false);
+       GenerateFaces();
+       if (!HasBoundaryElements() && generate_bdr)
+       {
+@@ -5326,6 +5346,7 @@ void Mesh::Loader(std::istream &input, int generate_edges,
+       {
+          ncmesh = new NCMesh(input, mfem_nc_version, curved, is_nc);
+       }
++      ncmesh->CheckLoadedBoundary();
+       InitFromNCMesh(*ncmesh);
+ 
+       if (!is_nc)
+@@ -5447,7 +5468,7 @@ void Mesh::Loader(std::istream &input, int generate_edges,
+       // don't generate any boundary elements, especially in parallel
+       bool generate_bdr = false;
+ 
+-      FinalizeTopology(generate_bdr);
++      FinalizeLoadedTopology(generate_bdr);
+    }
+ 
+    if (curved && read_gf)
+@@ -7244,6 +7265,7 @@ void Mesh::LoadNonconformingPatchTopo(std::istream &input,
+    int is_nc = 1;
+ 
+    ncmesh = new NCMesh(input, 10, curved, is_nc);
++   ncmesh->CheckLoadedBoundary();
+ 
+    InitFromNCMesh(*ncmesh);
+ 
+@@ -7974,6 +7996,7 @@ int Mesh::CheckBdrElementOrientation(bool fix_it)
+          NumOfEdges = GetElementToEdgeTable(*el_to_edge);
+          GenerateFaces(); // 'Faces' in 2D refers to the edges
+       }
++      CheckBdrElementFaces();
+       for (int i = 0; i < NumOfBdrElements; i++)
+       {
+          if (faces_info[be_to_face[i]].Elem2No < 0) // boundary face
+@@ -7994,6 +8017,7 @@ int Mesh::CheckBdrElementOrientation(bool fix_it)
+ 
+    if (Dim == 3)
+    {
++      CheckBdrElementFaces();
+       for (int i = 0; i < NumOfBdrElements; i++)
+       {
+          const int fi = be_to_face[i];
+@@ -9132,7 +9156,6 @@ STable3D *Mesh::GetFacesTable()
+          }
+          case Element::HEXAHEDRON:
+          {
+-            // find the face by the vertices with the smallest 3 numbers
+             // z = 0, y = 0, x = 1, y = 1, x = 0, z = 1
+             for (int j = 0; j < 6; j++)
+             {
+@@ -9148,7 +9171,7 @@ STable3D *Mesh::GetFacesTable()
+    return faces_tbl;
+ }
+ 
+-STable3D *Mesh::GetElementToFaceTable(int ret_ftbl)
++STable3D *Mesh::GetElementToFaceTable(int ret_ftbl, bool check_bdr)
+ {
+    Array<int> v;
+    STable3D *faces_tbl;
+@@ -9208,7 +9231,6 @@ STable3D *Mesh::GetElementToFaceTable(int ret_ftbl)
+          }
+          case Element::HEXAHEDRON:
+          {
+-            // find the face by the vertices with the smallest 3 numbers
+             // z = 0, y = 0, x = 1, y = 1, x = 0, z = 1
+             for (int j = 0; j < 6; j++)
+             {
+@@ -9233,18 +9255,19 @@ STable3D *Mesh::GetElementToFaceTable(int ret_ftbl)
+       {
+          case Element::TRIANGLE:
+          {
+-            be_to_face[i] = (*faces_tbl)(v[0], v[1], v[2]);
++            be_to_face[i] = faces_tbl->Index(v[0], v[1], v[2]);
+             break;
+          }
+          case Element::QUADRILATERAL:
+          {
+-            be_to_face[i] = (*faces_tbl)(v[0], v[1], v[2], v[3]);
++            be_to_face[i] = faces_tbl->Index(v[0], v[1], v[2], v[3]);
+             break;
+          }
+          default:
+             MFEM_ABORT("Unexpected type of boundary Element.");
+       }
+    }
++   if (check_bdr) { CheckBdrElementFaces(); }
+ 
+    if (ret_ftbl)
+    {
+@@ -9254,6 +9277,26 @@ STable3D *Mesh::GetElementToFaceTable(int ret_ftbl)
+    return NULL;
+ }
+ 
++void Mesh::CheckBdrElementFaces() const
++{
++   for (int i = 0; i < NumOfBdrElements; i++)
++   {
++      if (be_to_face[i] < 0) { AbortBdrElementNotFace(i); }
++   }
++}
++
++void Mesh::AbortBdrElementNotFace(int i) const
++{
++   std::ostringstream verts;
++   for (int j = 0; j < boundary[i]->GetNVertices(); j++)
++   {
++      verts << ' ' << boundary[i]->GetVertices()[j];
++   }
++   MFEM_ABORT("Boundary element " << i << " (attribute "
++              << boundary[i]->GetAttribute() << ", vertices" << verts.str()
++              << ") is not a face of any element.");
++}
++
+ // shift cyclically 3 integers so that the smallest is first
+ static inline
+ void Rotate3(int &a, int &b, int &c)
+@@ -14374,8 +14417,9 @@ void Mesh::RemoveUnusedVertices()
+    }
+    if (Dim > 2)
+    {
+-      // generate el_to_face, be_to_face
+-      GetElementToFaceTable();
++      // generate el_to_face, be_to_face; the mesh readers call this method
++      // before the faces are generated, and Finalize() checks be_to_face
++      GetElementToFaceTable(0, /* check_bdr: */ faces.Size() > 0);
+    }
+    // Update faces and faces_info
+    GenerateFaces();
+diff --git a/mesh/mesh.hpp b/mesh/mesh.hpp
+index f609881..40ada5f 100644
+--- a/mesh/mesh.hpp
++++ b/mesh/mesh.hpp
+@@ -424,6 +424,10 @@ protected:
+    void MarkForRefinement();
+    virtual void MarkTriMeshForRefinement(const DSTable &v_to_v);
+    virtual void MarkTetMeshForRefinement(const DSTable &v_to_v);
++   /// Also aborts if a boundary triangle has an edge that is not in @a v_to_v.
++   void MarkBdrTrianglesForRefinement(
++      const DSTable &v_to_v, const Array<real_t> &lengths,
++      const Array<std::array<real_t, 6>> &keys);
+ 
+    /** Whether Finalize() with these arguments may change the vertex order of
+        elements: the marking of simplices, or fixed orientations. */
+@@ -443,7 +447,13 @@ protected:
+    virtual void UpdateDerivedTopology() { }
+ 
+    STable3D *GetFacesTable();
+-   STable3D *GetElementToFaceTable(int ret_ftbl = 0);
++   /** Generate #el_to_face and #be_to_face. If @a check_bdr is true, call
++       CheckBdrElementFaces(). */
++   STable3D *GetElementToFaceTable(int ret_ftbl = 0, bool check_bdr = true);
++
++   /// Abort if a boundary element is not a face, i.e. has #be_to_face -1.
++   void CheckBdrElementFaces() const;
++   void AbortBdrElementNotFace(int i) const;
+ 
+    /** Red refinement. Element with index i is refined. The default
+        red refinement for now is Uniform. */
+@@ -666,6 +676,11 @@ protected:
+    // Used in the methods FinalizeXXXMesh() and FinalizeTopology()
+    void FinalizeCheck();
+ 
++   /// FinalizeTopology() for the mesh readers: a boundary element that is not a
++   /// face of any element gets #be_to_face -1, also in 3D. Finalize() aborts on
++   /// it, unless a derived class removes it and calls FinalizeTopology() first.
++   void FinalizeLoadedTopology(bool generate_bdr);
++
+    void Loader(std::istream &input, int generate_edges = 0,
+                std::string parse_tag = "");
+ 
+@@ -1191,6 +1206,7 @@ public:
+    /** This method will:
+        - check and optionally fix the orientation of regular elements
+        - check and fix the orientation of boundary elements
++       - abort if a boundary element is not a face of any element
+        - assume that #vertices are defined, if #Nodes == NULL
+        - assume that #Nodes are defined, if #Nodes != NULL.
+        @param[in] refine  If true, prepare the Mesh for conforming refinement of
+diff --git a/mesh/mesh_readers.cpp b/mesh/mesh_readers.cpp
+index d1d012c..2aa7fb4 100644
+--- a/mesh/mesh_readers.cpp
++++ b/mesh/mesh_readers.cpp
+@@ -2758,8 +2758,6 @@ static void FinalizeCubitSecondOrderMesh(Mesh &mesh,
+                                          const double *coordy,
+                                          const double *coordz)
+ {
+-   mesh.FinalizeTopology();
+-
+    // Define quadratic FE space.
+    const int Dim = mesh.Dimension();
+    FiniteElementCollection *fec = new H1_FECollection(2, Dim);
+@@ -3119,6 +3117,7 @@ void Mesh::ReadCubit(const std::string &filename, int &curved, int &read_gf)
+    {
+       curved = 1;
+ 
++      FinalizeLoadedTopology(true);
+       FinalizeCubitSecondOrderMesh(*this,
+                                    block_ids,
+                                    blocks,
+diff --git a/mesh/ncmesh.cpp b/mesh/ncmesh.cpp
+index b3a5ab6..4e24bd4 100644
+--- a/mesh/ncmesh.cpp
++++ b/mesh/ncmesh.cpp
+@@ -239,7 +239,7 @@ NCMesh::NCMesh(const NCMesh &other)
+    , Geoms(other.Geoms)
+    , Legacy(other.Legacy)
+    , nodes(other.nodes)
+-   , faces(other.faces)
++   , faces(other.faces, *this)
+    , using_scaling(other.using_scaling)
+    , elements(other.elements)
+    , free_element_ids(other.free_element_ids)
+@@ -408,10 +408,11 @@ void NCMesh::UnreferenceElement(int elem, Array<int> &elemFaces)
+    for (int i = 0; i < gi.nf; i++)
+    {
+       const int* fv = gi.faces[i];
+-      int face = faces.FindId(node[fv[0]], node[fv[1]],
+-                              node[fv[2]], node[fv[3]]);
++      int p[4] = { node[fv[0]], node[fv[1]], node[fv[2]], node[fv[3]] };
++      internal::sort4_ext(p[0], p[1], p[2], p[3]);
++      int face = faces.FindId(p[0], p[1], p[2], p[3], elem);
+       MFEM_ASSERT(face >= 0, "face not found.");
+-      faces[face].ForgetElement(elem);
++      faces[face].ForgetElement(elem, p[3]);
+ 
+       // NOTE: faces.Delete() called later to avoid destroying and recreating
+       // faces during refinement, see NCMesh::DeleteUnusedFaces.
+@@ -473,13 +474,57 @@ void NCMesh::Face::RegisterElement(int e)
+    else { MFEM_ABORT("can't have 3 elements in Face::elem[]."); }
+ }
+ 
+-void NCMesh::Face::ForgetElement(int e)
++void NCMesh::Face::ForgetElement(int e, int p4)
+ {
+-   if (elem[0] == e) { elem[0] = -1; }
+-   else if (elem[1] == e) { elem[1] = -1; }
++   if (elem[0] == e) { elem[0] = FreeSlot(p4); }
++   else if (elem[1] == e) { elem[1] = FreeSlot(p4); }
+    else { MFEM_ABORT("element " << e << " not found in Face::elem[]."); }
+ }
+ 
++bool NCMesh::FaceTable::HasFourthNode(const Face &face, int p4,
++                                      int elem) const
++{
++   if (face.elem[1] < 0) { return face.elem[1] == Face::FreeSlot(p4); }
++   if (face.elem[0] < 0) { return face.elem[0] == Face::FreeSlot(p4); }
++   if (face.elem[0] == elem || face.elem[1] == elem) { return true; }
++
++   const std::array<int, 4> node = mesh.FindFaceNodes(face);
++   return std::find(node.begin(), node.end(), p4) != node.end();
++}
++
++int NCMesh::FaceTable::FindSorted(int p1, int p2, int p3, int p4,
++                                  int elem) const
++{
++   int id = table[Hash(p1, p2, p3)];
++   while (id >= 0)
++   {
++      const Face &face = At(id);
++      if (face.p1 == p1 && face.p2 == p2 && face.p3 == p3 &&
++          HasFourthNode(face, p4, elem)) { return id; }
++      id = face.next;
++   }
++   return -1;
++}
++
++int NCMesh::FaceTable::FindId(int p1, int p2, int p3, int p4, int elem) const
++{
++   internal::sort4_ext(p1, p2, p3, p4);
++   return FindSorted(p1, p2, p3, p4, elem);
++}
++
++int NCMesh::FaceTable::GetId(int p1, int p2, int p3, int p4)
++{
++   internal::sort4_ext(p1, p2, p3, p4);
++   int id = FindSorted(p1, p2, p3, p4, -1);
++   if (id < 0)
++   {
++      id = AddItem(p1, p2, p3);
++      Face &face = At(id);
++      face.elem[0] = face.elem[1] = Face::FreeSlot(p4);
++   }
++   return id;
++}
++
+ NCMesh::Face* NCMesh::GetFace(Element &elem, int face_no)
+ {
+    GeomInfo& gi = GI[(int) elem.geom];
+@@ -1176,7 +1221,8 @@ void NCMesh::RefineElement(const Refinement & ref)
+    for (int i = 0; i < gi.nf; i++)
+    {
+       const int* fv = gi.faces[i];
+-      Face* face = faces.Find(no[fv[0]], no[fv[1]], no[fv[2]], no[fv[3]]);
++      Face* face = faces.Find(no[fv[0]], no[fv[1]], no[fv[2]], no[fv[3]],
++                              elem);
+       fa[i] = face->attribute;
+    }
+ 
+@@ -2792,6 +2838,16 @@ void NCMesh::GetMeshComponents(Mesh &mesh) const
+    // Save off boundary face vertices to make boundary elements later.
+    std::map<int, mfem::Array<int>> unique_boundary_faces;
+ 
++   // Find the elements with boundary faces, to look up only their faces below.
++   Array<bool> has_boundary(elements.Size());
++   has_boundary = false;
++   for (const Face &face : faces)
++   {
++      if (!face.Boundary()) { continue; }
++      if (face.elem[0] >= 0) { has_boundary[face.elem[0]] = true; }
++      if (face.elem[1] >= 0) { has_boundary[face.elem[1]] = true; }
++   }
++
+    // create an mfem::Element for each leaf Element
+    for (int i = 0; i < NElements; i++)
+    {
+@@ -2809,13 +2865,15 @@ void NCMesh::GetMeshComponents(Mesh &mesh) const
+          elem->GetVertices()[j] = nodes[node[j]].vert_index;
+       }
+ 
++      if (!has_boundary[leaf_elements[i]]) { continue; }
++
+       // Loop over faces and collect those marked as boundaries
+       for (int k = 0; k < gi.nf; ++k)
+       {
+          const int nfv = gi.nfv[k];
+          const int * const fv = gi.faces[k];
+          const auto id = faces.FindId(node[fv[0]], node[fv[1]], node[fv[2]],
+-                                      node[fv[3]]);
++                                      node[fv[3]], leaf_elements[i]);
+          if (id >= 0 && faces[id].Boundary())
+          {
+             const auto &face = faces[id];
+@@ -2923,6 +2981,9 @@ void NCMesh::OnMeshUpdated(Mesh *mesh)
+    {
+       const int* fv = mesh->GetFace(i)->GetVertices();
+       const int nfv = mesh->GetFace(i)->GetNVertices();
++      // a copy of a legacy mesh can have another order of the elements
++      const int elem =
++         Legacy ? -1 : leaf_elements[mesh->faces_info[i].Elem1No];
+ 
+       Face* face;
+       if (Dim == 3)
+@@ -2931,14 +2992,14 @@ void NCMesh::OnMeshUpdated(Mesh *mesh)
+          {
+             face_geom[i] = Geometry::SQUARE;
+             face = faces.Find(vertex_nodeId[fv[0]], vertex_nodeId[fv[1]],
+-                              vertex_nodeId[fv[2]], vertex_nodeId[fv[3]]);
++                              vertex_nodeId[fv[2]], vertex_nodeId[fv[3]], elem);
+          }
+          else
+          {
+             MFEM_ASSERT(nfv == 3, "");
+             face_geom[i] = Geometry::TRIANGLE;
+             face = faces.Find(vertex_nodeId[fv[0]], vertex_nodeId[fv[1]],
+-                              vertex_nodeId[fv[2]]);
++                              vertex_nodeId[fv[2]], -1, elem);
+          }
+       }
+       else
+@@ -2946,7 +3007,7 @@ void NCMesh::OnMeshUpdated(Mesh *mesh)
+          MFEM_ASSERT(nfv == 2, "");
+          face_geom[i] = Geometry::SEGMENT;
+          int n0 = vertex_nodeId[fv[0]], n1 = vertex_nodeId[fv[1]];
+-         face = faces.Find(n0, n0, n1, n1); // look up degenerate face
++         face = faces.Find(n0, n0, n1, n1, elem); // look up degenerate face
+ 
+ #ifdef MFEM_DEBUG
+          // (non-ghost) edge and face numbers must match in 2D
+@@ -3735,7 +3796,7 @@ void NCMesh::BuildFaceList()
+             node[k] = el.node[gi.faces[j][k]];
+          }
+ 
+-         int face = faces.FindId(node[0], node[1], node[2], node[3]);
++         int face = faces.FindId(node[0], node[1], node[2], node[3], elem);
+          MFEM_ASSERT(face >= 0, "face not found!");
+ 
+          // tell ParNCMesh about the face
+@@ -3876,7 +3937,8 @@ void NCMesh::BuildEdgeList()
+             // (2D only, store internal boundary faces)
+             if (Dim <= 2)
+             {
+-               int face = faces.FindId(node[0], node[0], node[1], node[1]);
++               int face =
++                  faces.FindId(node[0], node[0], node[1], node[1], elem);
+                MFEM_ASSERT(face >= 0, "face not found!");
+                if (faces[face].Boundary()) { boundary_faces.Append(face); }
+             }
+@@ -3917,7 +3979,8 @@ void NCMesh::BuildEdgeList()
+             // (2D only, store boundary faces)
+             if (Dim <= 2)
+             {
+-               int face = faces.FindId(node[0], node[0], node[1], node[1]);
++               int face =
++                  faces.FindId(node[0], node[0], node[1], node[1], elem);
+                MFEM_ASSERT(face >= 0, "face not found!");
+                if (faces[face].Boundary()) { boundary_faces.Append(face); }
+             }
+@@ -6062,7 +6125,7 @@ std::array<int, 4> NCMesh::FindFaceNodes(int face) const
+ std::array<int, 4> NCMesh::FindFaceNodes(const Face &fa) const
+ {
+    // Obtain face nodes from one of its elements (note that face->p1, p2, p3
+-   // cannot be used directly since they are not in order and p4 is missing).
++   // cannot be used directly since they are not in order).
+    int elem = fa.elem[0];
+    if (elem < 0) { elem = fa.elem[1]; }
+    MFEM_ASSERT(elem >= 0, "Face has no elements?");
+@@ -6564,6 +6627,24 @@ void NCMesh::LoadBoundary(std::istream &input)
+    }
+ }
+ 
++void NCMesh::CheckLoadedBoundary() const
++{
++   for (const Face &face : faces)
++   {
++      if (!face.Unused()) { continue; }
++
++      std::ostringstream verts;
++      int last = -1; // skip the repeated vertices of points and segments
++      for (int v : {face.p1, face.p2, face.p3, Face::FreeSlot(face.elem[0])})
++      {
++         if (v > last) { verts << ' ' << v; last = v; }
++      }
++      MFEM_ABORT("Boundary element (attribute " << face.attribute
++                 << ", vertices" << verts.str()
++                 << ") is not a face of any element.");
++   }
++}
++
+ void NCMesh::PrintCoordinates(std::ostream &os) const
+ {
+    int nv = coordinates.Size()/3;
+diff --git a/mesh/ncmesh.hpp b/mesh/ncmesh.hpp
+index ad26f0f..66cfdc4 100644
+--- a/mesh/ncmesh.hpp
++++ b/mesh/ncmesh.hpp
+@@ -660,18 +660,24 @@ protected: // implementation
+    {
+       int attribute; ///< boundary element attribute, -1 if internal face
+       int index;     ///< face number in the Mesh
+-      int elem[2];   ///< up to 2 elements sharing the face
++      /** Up to 2 elements sharing the face. A free slot is negative, and keeps
++          the fourth node of the face, see FreeSlot() and FaceTable. */
++      int elem[2];
+ 
+       Face() : attribute(-1), index(-1) { elem[0] = elem[1] = -1; }
+ 
++      /** The value of a free slot of a face with the largest node @a p4, or
++          with p4 = -1 for a triangle. This function is its own inverse. */
++      static int FreeSlot(int p4) { return -2 - p4; }
++
+       bool Boundary() const { return attribute >= 0; }
+       bool Unused() const { return elem[0] < 0 && elem[1] < 0; }
+ 
+       // add or remove an element from the 'elem[2]' array
+       void RegisterElement(int e);
+-      void ForgetElement(int e);
++      void ForgetElement(int e, int p4);
+ 
+-      /// Return one of elem[0] or elem[1] and make sure the other is -1.
++      /// Return one of elem[0] or elem[1] and make sure the other is free.
+       int GetSingleElement() const;
+       int GetAttribute() const { return attribute; }
+    };
+@@ -701,10 +707,52 @@ protected: // implementation
+       int GetAttribute() const { return attribute; }
+    };
+ 
++   /** @brief HashTable of the Faces that compares all four nodes of a
++       quadrilateral face. Hashed4 stores only the three smallest, which two
++       faces can share, for example where vertices are duplicated to model a
++       crack.
++
++       The free slots of Face::elem keep the fourth node. For a face without a
++       free slot, the elements of the face have it. */
++   class FaceTable : public HashTable<Face>
++   {
++      const NCMesh &mesh;
++
++      /// Return true if @a p4 is the fourth node of @a face.
++      bool HasFourthNode(const Face &face, int p4, int elem) const;
++
++      /// FindId() for nodes sorted by internal::sort4_ext().
++      int FindSorted(int p1, int p2, int p3, int p4, int elem) const;
++
++   public:
++      FaceTable(const NCMesh &mesh) : mesh(mesh) { }
++      FaceTable(const FaceTable &other, const NCMesh &mesh)
++         : HashTable<Face>(other), mesh(mesh) { }
++      FaceTable(const FaceTable &) = delete; // would keep the other mesh
++
++      /** Find a face. If an element is known to have this face, @a elem makes
++          the search faster. With another element, the result can be wrong. */
++      int FindId(int p1, int p2, int p3, int p4 = -1, int elem = -1) const;
++      int GetId(int p1, int p2, int p3, int p4 = -1);
++
++      Face *Find(int p1, int p2, int p3, int p4 = -1, int elem = -1)
++      {
++         const int id = FindId(p1, p2, p3, p4, elem);
++         return id < 0 ? NULL : &At(id);
++      }
++      const Face *Find(int p1, int p2, int p3, int p4 = -1, int elem = -1) const
++      {
++         const int id = FindId(p1, p2, p3, p4, elem);
++         return id < 0 ? NULL : &At(id);
++      }
++      Face *Get(int p1, int p2, int p3, int p4 = -1)
++      { return &At(GetId(p1, p2, p3, p4)); }
++   };
++
+ 
+    // primary data
+    HashTable<Node> nodes; // associative container holding all Nodes
+-   HashTable<Face> faces; // associative container holding all Faces
++   FaceTable faces{*this}; // associative container holding all Faces
+ 
+    bool using_scaling = false; // Whether Node::scale is being used
+ 
+@@ -1423,6 +1471,9 @@ protected:
+    int PrintBoundary(std::ostream *out) const;
+    /// Load the "boundary" section of the mesh file.
+    void LoadBoundary(std::istream &input);
++   /// Abort if a boundary element from LoadBoundary() is not a face of any leaf
++   /// element. Call it before the mesh is modified.
++   void CheckLoadedBoundary() const;
+ 
+    /// Print the "coordinates" section of the mesh file.
+    void PrintCoordinates(std::ostream &out) const;
+diff --git a/mesh/pmesh.cpp b/mesh/pmesh.cpp
+index 767776f..1600380 100644
+--- a/mesh/pmesh.cpp
++++ b/mesh/pmesh.cpp
+@@ -1859,15 +1859,7 @@ void ParMesh::MarkTetMeshForRefinement(const DSTable &v_to_v)
+       }
+    }
+ 
+-   for (int i = 0; i < NumOfBdrElements; i++)
+-   {
+-      if (boundary[i]->GetType() == Element::TRIANGLE)
+-      {
+-         MFEM_ASSERT(dynamic_cast<Triangle *>(boundary[i]),
+-                     "Unexpected non-Triangle element type");
+-         static_cast<Triangle *>(boundary[i])->MarkEdge(v_to_v, lengths, keys);
+-      }
+-   }
++   MarkBdrTrianglesForRefinement(v_to_v, lengths, keys);
+ 
+    for (int i = 0; i < shared_trias.Size(); i++)
+    {
+@@ -2700,7 +2692,6 @@ STable3D *ParMesh::GetSharedFacesTable()
+          }
+          case Element::HEXAHEDRON:
+          {
+-            // find the face by the vertices with the smallest 3 numbers
+             // z = 0, y = 0, x = 1, y = 1, x = 0, z = 1
+             for (int j = 0; j < 6; j++)
+             {
+@@ -2767,33 +2758,11 @@ void ParMesh::BuildFaceNbrElementToFaceTable()
+       for (int i = start; i < end; ++i)
+       {
+          const int * const fv = fverts[i];
+-         int k = 0;
+-         int max = v[fv[0]];
+-
+-         if (max < v[fv[1]]) { max = v[fv[1]], k = 1; }
+-         if (max < v[fv[2]]) { max = v[fv[2]], k = 2; }
+-         if (max < v[fv[3]]) { k = 3; }
+-
+-         int v0 = -1, v1 = -1, v2 = -1;
+-         switch (k)
+-         {
+-            case 0:
+-               v0 = v[fv[1]]; v1 = v[fv[2]]; v2 = v[fv[3]];
+-               break;
+-            case 1:
+-               v0 = v[fv[0]]; v1 = v[fv[2]]; v2 = v[fv[3]];
+-               break;
+-            case 2:
+-               v0 = v[fv[0]]; v1 = v[fv[1]]; v2 = v[fv[3]];
+-               break;
+-            case 3:
+-               v0 = v[fv[0]]; v1 = v[fv[1]]; v2 = v[fv[2]];
+-               break;
+-         }
+-         int lf = faces->Index(v0, v1, v2);
++         const int v0 = v[fv[0]], v1 = v[fv[1]], v2 = v[fv[2]], v3 = v[fv[3]];
++         int lf = faces->Index(v0, v1, v2, v3);
+          if (lf < 0)
+          {
+-            lf = shared_faces->Index(v0, v1, v2);
++            lf = shared_faces->Index(v0, v1, v2, v3);
+             if (lf >= 0)
+             {
+                lf += NumOfFaces;
+diff --git a/mesh/pncmesh.cpp b/mesh/pncmesh.cpp
+index 957acd5..bdb98dd 100644
+--- a/mesh/pncmesh.cpp
++++ b/mesh/pncmesh.cpp
+@@ -738,8 +738,7 @@ int ParNCMesh::get_face_orientation(const Face &face, const Element &e1,
+    const Element * const e[2] = { &e1, &e2 };
+    for (int i = 0; i < 2; i++)
+    {
+-      // get local face number (remember that p1, p2, p3 are not in order, and
+-      // p4 is not stored)
++      // get local face number (remember that p1, p2, p3 are not in order)
+       int lf = find_local_face(e[i]->Geom(),
+                                find_node(*e[i], face.p1),
+                                find_node(*e[i], face.p2),
+diff --git a/mesh/submesh/ncsubmesh.hpp b/mesh/submesh/ncsubmesh.hpp
+index 6f761b9..124e596 100644
+--- a/mesh/submesh/ncsubmesh.hpp
++++ b/mesh/submesh/ncsubmesh.hpp
+@@ -87,9 +87,9 @@ private:
+     * @brief Accessor for parent faces
+     * @details Required to bypass access protection in parent class.
+     *
+-    * @return const HashTable<Face>&
++    * @return const FaceTable&
+     */
+-   const HashTable<Face> &ParentFaces() const { return parent_->faces; }
++   const FaceTable &ParentFaces() const { return parent_->faces; }
+ };
+ 
+ } // namespace mfem
+diff --git a/mesh/submesh/pncsubmesh.hpp b/mesh/submesh/pncsubmesh.hpp
+index 49288d6..98a7108 100644
+--- a/mesh/submesh/pncsubmesh.hpp
++++ b/mesh/submesh/pncsubmesh.hpp
+@@ -90,9 +90,9 @@ protected:
+     * @brief Accessor for parent faces
+     * @details Required to bypass access protection in parent class.
+     *
+-    * @return const HashTable<Face>&
++    * @return const FaceTable&
+     */
+-   const HashTable<Face> &ParentFaces() const { return parent_->faces; }
++   const FaceTable &ParentFaces() const { return parent_->faces; }
+ };
+ 
+ } // namespace mfem
+diff --git a/tests/unit/mesh/test_mesh.cpp b/tests/unit/mesh/test_mesh.cpp
+index 2d93dc1..905928a 100644
+--- a/tests/unit/mesh/test_mesh.cpp
++++ b/tests/unit/mesh/test_mesh.cpp
+@@ -1060,3 +1060,338 @@ TEST_CASE("Uniform refinement of tetrahedra independent of round-off",
+       CHECK(Refined(seed) == reference);
+    }
+ }
++
++// A mesh that keeps the boundary elements that are not faces until they are
++// removed.
++struct UnfinalizedMesh : public Mesh
++{
++   UnfinalizedMesh(std::istream &input) { Loader(input); }
++
++   void RemoveBdrElementsNotFaces()
++   {
++      int num_valid = 0;
++      for (int i = 0; i < NumOfBdrElements; i++)
++      {
++         if (be_to_face[i] < 0) { FreeElement(boundary[i]); }
++         else { boundary[num_valid++] = boundary[i]; }
++      }
++      NumOfBdrElements = num_valid;
++      boundary.SetSize(num_valid);
++      FinalizeTopology();
++   }
++};
++
++TEST_CASE("Boundary elements that are not faces", "[Mesh]")
++{
++   const auto type = GENERATE(Element::TRIANGLE, Element::TETRAHEDRON,
++                              Element::HEXAHEDRON);
++   const int order = GENERATE(1, 2);
++   CAPTURE(type, order);
++
++   // The vertices of the 3D mesh are x+3*y+9*z.
++   Mesh mesh = (type == Element::TRIANGLE) ? Mesh::MakeCartesian2D(2, 2, type)
++               : Mesh::MakeCartesian3D(2, 2, 2, type);
++   const int num_valid = mesh.GetNBE();
++   mesh.AddVertex(3.0, 0.0, 0.0); // removed by RemoveUnusedVertices
++   mesh.SetCurvature(order);
++   std::string error("(attribute 7, vertices ");
++   if (type == Element::TRIANGLE)
++   {
++      mesh.AddBdrSegment(0, 8, 7);
++      error += "0 8";
++   }
++   if (type == Element::TETRAHEDRON)
++   {
++      // Only (0,13) is an edge of the mesh. Finalize(true) must not rotate it.
++      mesh.AddBdrTriangle(0, 8, 13, 7);
++      error += "0 8 13";
++   }
++   if (type == Element::HEXAHEDRON)
++   {
++      // The three smallest vertices are those of the face (0,1,10,9).
++      mesh.AddBdrQuad(0, 1, 26, 9, 7);
++      mesh.AddBdrTriangle(0, 1, 9);
++      error += "0 1 26 9";
++   }
++   error += ") is not a face of any element";
++   std::stringstream stream;
++   mesh.Print(stream);
++
++   UnfinalizedMesh loaded(stream);
++   REQUIRE(loaded.GetNBE() > num_valid);
++   for (int i = 0; i < loaded.GetNBE(); i++)
++   {
++      const int face = (i < num_valid) ? mesh.GetBdrElementFaceIndex(i) : -1;
++      REQUIRE(loaded.GetBdrElementFaceIndex(i) == face);
++   }
++
++#ifdef MFEM_USE_EXCEPTIONS
++   const auto message = Catch::Matchers::Contains(error);
++   REQUIRE_THROWS_WITH(loaded.Finalize(GENERATE(false, true)), message);
++   if (mesh.Dimension() == 3)
++   {
++      REQUIRE_THROWS_WITH(loaded.FinalizeTopology(), message);
++      REQUIRE_THROWS_WITH(mesh.RemoveUnusedVertices(), message);
++   }
++#endif
++   if (mesh.Dimension() == 2) { loaded.FinalizeTopology(); }
++
++   loaded.RemoveBdrElementsNotFaces();
++   loaded.Finalize();
++   REQUIRE(loaded.GetNBE() == num_valid);
++   REQUIRE(loaded.CheckBdrElementOrientation(false) == 0);
++}
++
++TEST_CASE("Boundary triangle added after FinalizeTopology", "[Mesh]")
++{
++   Mesh mesh = Mesh::MakeCartesian3D(1, 1, 1, Element::TETRAHEDRON);
++   int face = 0;
++   while (!mesh.FaceIsInterior(face)) { face++; }
++   Array<int> v;
++   mesh.GetFaceVertices(face, v);
++   const int be = mesh.AddBdrTriangle(v);
++   mesh.Finalize(true);
++   REQUIRE(mesh.FaceIsInterior(mesh.GetBdrElementFaceIndex(be)));
++}
++
++TEST_CASE("Gmsh boundary elements that are not faces", "[Mesh]")
++{
++   // The triangle (1,2,5) comes before the only boundary element that is a
++   // face.
++   std::stringstream stream("$MeshFormat\n2.2 0 8\n$EndMeshFormat\n"
++                            "$Nodes\n5\n"
++                            "1 0 0 0\n2 1 0 0\n3 0 1 0\n4 0 0 1\n5 1 1 1\n"
++                            "$EndNodes\n"
++                            "$Elements\n3\n"
++                            "1 2 2 7 7 1 2 5\n"
++                            "2 2 2 8 8 1 3 2\n"
++                            "3 4 2 1 1 1 2 3 4\n"
++                            "$EndElements\n");
++   UnfinalizedMesh mesh(stream);
++   REQUIRE(mesh.GetNBE() == 2);
++   REQUIRE(mesh.GetBdrElementFaceIndex(0) == -1);
++   REQUIRE(mesh.GetBdrElementFaceIndex(1) >= 0);
++
++   mesh.RemoveBdrElementsNotFaces();
++   mesh.Finalize();
++   REQUIRE(mesh.GetNBE() == 1);
++   REQUIRE(mesh.GetBdrAttribute(0) == 8);
++}
++
++#ifdef MFEM_USE_EXCEPTIONS
++
++TEST_CASE("Nonconforming boundary elements that are not faces", "[NCMesh]")
++{
++   const int dim = GENERATE(2, 3);
++   const bool nurbs = GENERATE(false, true);
++   CAPTURE(dim, nurbs);
++   std::stringstream valid;
++   if (nurbs)
++   {
++      valid << std::ifstream(dim == 2 ? "../../data/nc3-nurbs.mesh"
++                             : "../../data/nc-nurbs3d.mesh").rdbuf();
++   }
++   else
++   {
++      Mesh mesh = (dim == 2)
++                  ? Mesh::MakeCartesian2D(2, 2, Element::QUADRILATERAL)
++                  : Mesh::MakeCartesian3D(2, 2, 2, Element::HEXAHEDRON);
++      mesh.EnsureNCMesh();
++      mesh.Print(valid);
++   }
++
++   // Replace the last vertex of the first boundary element.
++   std::string file = valid.str();
++   const size_t begin = file.find('\n', file.find("boundary\n") + 9) + 1;
++   const size_t end = file.find('\n', begin);
++   const std::string attribute =
++      file.substr(begin, file.find(' ', begin) - begin);
++   const size_t vertex = file.rfind(' ', end) + 1;
++   file.replace(vertex, end - vertex, "999");
++   std::stringstream stream(file);
++   REQUIRE_THROWS_WITH(Mesh(stream),
++                       Catch::Matchers::Contains("(attribute " + attribute) &&
++                       Catch::Matchers::Contains(dim == 2 ? "vertices 0 999)"
++                                                 : " 999)"));
++}
++
++#endif // MFEM_USE_EXCEPTIONS
++
++// A mesh of 2x2x2 hexahedra with a crack at z = 0.5, where only the vertex at
++// the center is duplicated. The faces on the two sides of the crack share three
++// vertices. The vertices of the mesh without the crack are x+3*y+9*z.
++static Mesh MakeCrackedMesh()
++{
++   Mesh orig = Mesh::MakeCartesian3D(2, 2, 2, Element::HEXAHEDRON);
++   const int center = 13, duplicate = orig.GetNV();
++   Mesh mesh(3, orig.GetNV() + 1, orig.GetNE(), orig.GetNBE() + 8);
++   for (int i = 0; i < orig.GetNV(); i++) { mesh.AddVertex(orig.GetVertex(i)); }
++   mesh.AddVertex(orig.GetVertex(center));
++   Array<int> v;
++   for (int i = 0; i < orig.GetNE(); i++)
++   {
++      Vector x(3);
++      orig.GetElementCenter(i, x);
++      orig.GetElementVertices(i, v);
++      if (x(2) > 0.5) { v[v.Find(center)] = duplicate; }
++      mesh.AddHex(v);
++   }
++   for (int i = 0; i < orig.GetNBE(); i++)
++   {
++      orig.GetBdrElementVertices(i, v);
++      mesh.AddBdrQuad(v);
++   }
++   for (int c : {center, duplicate})
++   {
++      mesh.AddBdrQuad(9, 10, c, 12);
++      mesh.AddBdrQuad(10, 11, 14, c);
++      mesh.AddBdrQuad(c, 14, 17, 16);
++      mesh.AddBdrQuad(12, c, 16, 15);
++   }
++   mesh.FinalizeHexMesh(1, 0, true);
++   return mesh;
++}
++
++TEST_CASE("Quadrilateral faces that share three vertices", "[Mesh][NCMesh]")
++{
++   Mesh mesh = MakeCrackedMesh();
++
++   auto check_boundary = [&mesh]()
++   {
++      Array<int> bdr_faces, bdr_element_faces;
++      for (int i = 0; i < mesh.GetNumFaces(); i++)
++      {
++         if (mesh.GetFaceInformation(i).IsBoundary()) { bdr_faces.Append(i); }
++      }
++      for (int i = 0; i < mesh.GetNBE(); i++)
++      {
++         bdr_element_faces.Append(mesh.GetBdrElementFaceIndex(i));
++      }
++      bdr_element_faces.Sort();
++      REQUIRE(bdr_element_faces == bdr_faces);
++   };
++
++   for (int n = 2; n <= 4; n *= 2)
++   {
++      CAPTURE(n);
++      REQUIRE(mesh.GetNumFaces() == 3*n*n*(n + 1) + n*n);
++      check_boundary();
++      mesh.UniformRefinement();
++   }
++
++   // Refine an element away from the crack.
++   mesh.GeneralRefinement(Array<int>({0}), 1);
++   REQUIRE(mesh.Nonconforming());
++   check_boundary();
++
++   const int num_bdr_elements = mesh.GetNBE();
++   std::stringstream stream;
++   mesh.Print(stream);
++   mesh = Mesh(stream);
++   REQUIRE(mesh.GetNBE() == num_bdr_elements);
++   check_boundary();
++}
++
++TEST_CASE("Interior faces that share three vertices", "[NCMesh]")
++{
++   // Two pairs of hexahedra on top of each other. The face (0,1,2,3) is in the
++   // first pair and the face (0,1,2,7) in the second pair. The vertex 7 is also
++   // in the first hexahedron.
++   Mesh mesh(3, 20, 4);
++   const real_t x[4] = {0.0, 1.0, 1.0, 0.0}, y[4] = {0.0, 0.0, 1.0, 1.0};
++   for (const real_t z : {0.0, -1.0, 1.0, -2.0, 1.0})
++   {
++      for (int i = 0; i < 4; i++) { mesh.AddVertex(x[i], y[i], z); }
++   }
++   mesh.AddHex(4, 5, 6, 7, 0, 1, 2, 3);
++   mesh.AddHex(0, 1, 2, 3, 8, 9, 10, 11);
++   mesh.AddHex(12, 13, 14, 15, 0, 1, 2, 7);
++   mesh.AddHex(0, 1, 2, 7, 16, 17, 18, 19);
++   mesh.FinalizeHexMesh(1);
++   REQUIRE(mesh.GetNumFaces() == 22);
++   mesh.EnsureNCMesh();
++   REQUIRE(mesh.GetNumFaces() == 22);
++
++   // Change a copy, whose faces must not depend on the elements of the
++   // original.
++   Mesh copy(mesh);
++   auto derefine = [&copy]()
++   {
++      Vector error(copy.GetNE());
++      error = 0.0;
++      REQUIRE(copy.DerefineByError(error, 1.0));
++      REQUIRE(copy.GetNumFaces() == 22);
++   };
++
++   // Leave the face (0,1,2,7) with only its second element.
++   copy.GeneralRefinement(Array<int>({2}), 1);
++   REQUIRE(copy.GetNumFaces() == 53);
++   REQUIRE(copy.ncmesh->GetFaceList().conforming.Size() == 13);
++   REQUIRE(copy.ncmesh->GetFaceList().masters.Size() == 1);
++   derefine();
++
++   copy.UniformRefinement();
++   REQUIRE(copy.GetNumFaces() == 136);
++   derefine();
++}
++
++#ifdef MFEM_USE_MPI
++
++TEST_CASE("Shared faces that share three vertices", "[Parallel][NCMesh]")
++{
++   Mesh mesh = MakeCrackedMesh();
++   mesh.UniformRefinement();
++
++   const bool nonconforming = GENERATE(false, true);
++   CAPTURE(nonconforming);
++   if (nonconforming) { mesh.EnsureNCMesh(); }
++
++   // Elements on opposite sides of the crack are on different ranks.
++   Array<int> partitioning(mesh.GetNE());
++   for (int i = 0; i < mesh.GetNE(); i++)
++   {
++      Vector x(3);
++      mesh.GetElementCenter(i, x);
++      partitioning[i] = ((x(0) > 0.5) + 2*(x(1) > 0.5) + (x(2) > 0.5))
++                        % Mpi::WorldSize();
++   }
++   ParMesh pmesh(MPI_COMM_WORLD, mesh, partitioning);
++
++   // The DOFs are on a grid of 9x9x9 points, twice for those inside the crack.
++   H1_FECollection fec(2, 3);
++   ParFiniteElementSpace fespace(&pmesh, &fec);
++   REQUIRE(fespace.GlobalTrueVSize() == 9*9*9 + 7*7);
++}
++
++TEST_CASE("Interior boundary element between two ranks", "[Parallel][NCMesh]")
++{
++   // The face between the only two elements that are not at the boundary.
++   Mesh mesh = Mesh::MakeCartesian3D(4, 3, 3, Element::HEXAHEDRON);
++   const int num_bdr_elements = mesh.GetNBE();
++   Array<int> elem;
++   for (int i = 0; i < mesh.GetNumFaces(); i++)
++   {
++      Vector x(3);
++      mesh.GetFaceTransformation(i)->Transform(
++         Geometries.GetCenter(Geometry::SQUARE), x);
++      x -= 0.5;
++      if (x.Norml2() > 1e-6) { continue; }
++      mesh.AddBdrElement(mesh.GetFace(i)->Duplicate(&mesh));
++      elem.SetSize(2);
++      mesh.GetFaceElements(i, &elem[0], &elem[1]);
++   }
++   REQUIRE(elem.Size() == 2);
++   mesh.FinalizeTopology();
++   mesh.EnsureNCMesh();
++
++   // The rank that owns the face has the first or the second of its elements.
++   const int first = GENERATE(0, 1);
++   CAPTURE(first);
++   Array<int> partitioning(mesh.GetNE());
++   partitioning = 0;
++   partitioning[elem[first]] = Mpi::WorldSize() - 1;
++   ParMesh pmesh(MPI_COMM_WORLD, mesh, partitioning);
++   REQUIRE(pmesh.ReduceInt(pmesh.GetNBE()) == num_bdr_elements + 1);
++}
++
++#endif // MFEM_USE_MPI
