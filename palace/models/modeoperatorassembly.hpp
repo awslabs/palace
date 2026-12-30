@@ -195,11 +195,12 @@ void ApplyVDBackTransform(ComplexVector &e0, std::complex<double> kn, int nd_siz
 // cross-section, with Im{kₙ²} ≤ 0, both are the same root, with Re{kₙ} ≥ 0 and Im{kₙ} ≤ 0,
 // continuous through cutoff. With gain, a mode above cutoff grows, and one below cutoff
 // decays with Re{kₙ} < 0. The outgoing root then depends on the material at all
-// frequencies, so this choice can be wrong, for example at an inverted resonance with Re{ε}
-// < 0. At a complex frequency, kₙ is the analytic continuation of the root at the real
-// frequency Re{ω} along Re{ω} + it: for kₙ² = n²ω² − k_c² with real n² and k_c², the mode
-// is below cutoff at Re{ω} when Re{kₙ²} + Im{kₙ²} Im{ω} / (2 Re{ω}) < 0. For example, kₙ =
-// nω for a TEM mode at any complex ω with Re{ω} > 0, while Re{kₙ²} < 0 for |Im{ω}| > Re{ω}.
+// frequencies, so this choice can be wrong for a strong gain, for example at an inverted
+// resonance with Re{ε} < 0. At a complex frequency, kₙ is the analytic continuation of the
+// root at the real frequency Re{ω} along Re{ω} + it: for kₙ² = n²ω² − k_c² with real n² and
+// k_c², the mode is below cutoff at Re{ω} when Re{kₙ²} + Im{kₙ²} Im{ω} / (2 Re{ω}) < 0. For
+// example, kₙ = nω for a TEM mode at any complex ω with Re{ω} > 0, while Re{kₙ²} < 0 for
+// |Im{ω}| > Re{ω}.
 std::complex<double> PropagationConstant(std::complex<double> kn2,
                                          std::complex<double> omega = 0.0);
 
