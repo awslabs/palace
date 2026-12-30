@@ -62,14 +62,41 @@ def plan_file(stations_dir, record_dir, nproc=1, resume_dir=None, progress=None)
     return plan_sets([(None, stations_dir, record_dir)], nproc, resume_dir, progress)
 
 
+def members(F):
+    """(the indices, the weights) of the folded sets F's members that a plan is of: those of positive weight."""
+    w = sum(F["weight"].values())
+    return np.flatnonzero(w > 0).tolist(), w
+
+
+def whole_beside_record(out, sets, state):
+    """rc 0 where OUT exists beside its resume record: a call was ended (a SIGKILL) between the file's rename and the
+    record's removal. OUT is whole, since only run_step's last rename makes it, after the plan, and the record is removed
+    next; it is of this call's inputs when the record's binding.json is this call's (plan.plan_binding of the members
+    plan_sets plans, as plan.plan binds its record: the test a restart makes): the record is then removed and OUT's own
+    counts said. Another binding: REFUSED-INPUT (rc 2), the record kept."""
+    F = BL.fold_sets(sets)
+    sel, w = members(F)
+    binding = PL.plan_binding([F["shas"][i] for i in sel], np.asarray(w[sel], np.int64), RADIUS_R, [], set(), PL.CR.ROLE)
+    with open(os.path.join(out + RESUME_SUFFIX, "binding.json")) as f:
+        if json.load(f) != json.loads(json.dumps(binding)):
+            print("PLANFILE REFUSED-INPUT (OUT: %s exists beside a resume record of other inputs: a person removes them)" % out)
+            return 2
+    with open(out, "rb") as f:
+        data = f.read()
+    rec = json.loads(data)["record"]
+    shutil.rmtree(out + RESUME_SUFFIX, ignore_errors=True)
+    state.update(done=rec["members"] - rec["unserved"], total=rec["members"])
+    print("PLANFILE OK %s sha256=%s whole (renamed before its call ended; its record removed)" % (out, hashlib.sha256(data).hexdigest()))
+    return 0
+
+
 def plan_sets(sets, nproc=1, resume_dir=None, progress=None):
     """(PLAN.json's content, the run fields) of SETS [(label, stations dir, record dir)] folded as one (buildlist.fold_sets:
     the sets in label order, a common problem one member weighing the sum of the sets' quanta, exact integers) and ONE
     plan.plan call on the members of positive weight. Two or more sets: each representative's 'serves' {label: the
     quanta of that set's members it serves} and 'sets' [{label, problems, problems_section, weight}]; one set: neither."""
     F = BL.fold_sets(sets)
-    w = sum(F["weight"].values())
-    sel = np.flatnonzero(w > 0).tolist()
+    sel, w = members(F)
     res = PL.plan([F["smps"][i] for i in sel], [F["shas"][i] for i in sel], w[sel], RADIUS_R, nproc=nproc,
                   resume_dir=resume_dir, progress=progress)   # RESUME_DIR: plan.ResumeRecord's (a restart's work kept)
     record = {k: v for k, v in res["record"].items() if k not in RUN_FIELDS}
@@ -98,7 +125,7 @@ def pooled_fields(doc, F, sel, rep_of):
 def write(out, doc):
     """PLAN.json as <out>.partial, renamed (sorted keys, one line; stepend.replace_whole); returns its sha256."""
     data = (json.dumps(doc, sort_keys=True) + "\n").encode()
-    stepend.replace_whole(out, lambda f: f.write(data), ".partial")
+    stepend.replace_whole(out, lambda f: f.write(data), ".partial", final=True)   # stops ignored from its rename
     return hashlib.sha256(data).hexdigest()
 
 
@@ -145,6 +172,12 @@ def run_step(a, state):
         print("PLANFILE REFUSED-INPUT (%s)" % err)
         return 2
     if os.path.exists(a.out):
+        if os.path.isfile(os.path.join(a.out + RESUME_SUFFIX, "binding.json")):   # beside its record: whole_beside_record
+            try:
+                return whole_beside_record(a.out, sets, state)
+            except (OSError, ValueError, STN.StationRefused) as err:
+                print("PLANFILE REFUSED-INPUT (%s: %s)" % (type(err).__name__, err))
+                return 2
         print("PLANFILE REFUSED-INPUT (OUT: %s exists: a plan file is written once)" % a.out)
         return 2
     t0, progress = time.time(), PL.Progress()

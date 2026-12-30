@@ -265,3 +265,34 @@ class NoScratchStoreLeft(unittest.TestCase):
             with self.assertRaises(stepend.Stopped):
                 PL.weight_pass(None, np.ones(5, np.int64), np.zeros(5, bool), 1.0, nproc=2)
             self.assertEqual(os.listdir(t), [])
+
+
+class WholeBesideRecord(unittest.TestCase):
+    def test_a_stop_after_the_rename_is_ignored_and_a_restart_beside_the_record_ends_0(self):
+        real = PF.shutil.rmtree
+
+        def ended_here(path, *a, **k):   # a SIGTERM as the record is to be removed, which is left as a SIGKILL leaves it
+            if path != out + PF.RESUME_SUFFIX:
+                return real(path, *a, **k)
+            os.kill(os.getpid(), signal.SIGTERM)
+        with tempfile.TemporaryDirectory() as tmp:
+            st_dir, rec_dir = station_files(tmp)
+            args, out = ["--stations", st_dir, "--record", rec_dir, "--out"], os.path.join(tmp, "PLAN.json")
+            said = io.StringIO()
+            with mock.patch("sys.stdout", said), mock.patch("sys.stderr", new_callable=io.StringIO):
+                with mock.patch.object(PF.shutil, "rmtree", ended_here):
+                    self.assertEqual(PF.main(args + [out]), 0)   # the stop after the file's rename is ignored
+                self.assertTrue(os.path.isfile(os.path.join(out + PF.RESUME_SUFFIX, "binding.json")))
+                ref = open(out, "rb").read()
+                self.assertEqual(PF.main(args + [out]), 0)   # the restart: the file whole, untouched; its record removed
+                self.assertFalse(os.path.exists(out + PF.RESUME_SUFFIX))
+                os.makedirs(out + PF.RESUME_SUFFIX)   # a record of other inputs beside the file: refused, kept
+                with open(os.path.join(out + PF.RESUME_SUFFIX, "binding.json"), "w") as f:
+                    f.write("{}")
+                self.assertEqual(PF.main(args + [out]), 2)
+            lines, n = said.getvalue().splitlines(), json.loads(ref)["record"]["members"]
+            self.assertEqual(open(out, "rb").read(), ref)
+            self.assertTrue(os.path.isfile(os.path.join(out + PF.RESUME_SUFFIX, "binding.json")))
+            self.assertEqual([x.split()[:3] for x in lines if x.startswith("PLANFILE ")],
+                             [["PLANFILE", "OK", out]] * 2 + [["PLANFILE", "REFUSED-INPUT", "(OUT:"]])
+            self.assertRegex(lines[3], r"^STEP planfile END rc=0 done=\d+ total=%d wall=\d+$" % n)

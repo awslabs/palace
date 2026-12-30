@@ -386,3 +386,29 @@ class NoScratchLeft(unittest.TestCase):
                         for q in ps:
                             q.stop()
                     self.assertEqual(os.listdir(scratch), [])
+
+
+class WholeBesideRecord(unittest.TestCase):
+    def test_a_stop_after_the_rename_is_ignored_and_a_restart_beside_the_record_ends_with_the_same_file(self):
+        def ended_here(record):   # a SIGTERM as the record is to be removed, which is left as a SIGKILL there leaves it
+            os.kill(os.getpid(), signal.SIGTERM)
+        with tempfile.TemporaryDirectory() as t:
+            dev, D = device(os.path.join(t, "d.npz"), "a" * 64), plan_dir(os.path.join(t, "p"), list(KINDS) * 4)
+            rec = os.path.join(D, samples.SAMPLES_FILE + samples.RESUME_SUFFIX)
+            before = stepend.stop_on_sigterm()
+            try:
+                with mock.patch.object(samples.ResumeRecord, "remove", ended_here):
+                    ref = run(D, dev, 1, every=0.0)   # make ends: the stop after the file's rename is ignored
+            finally:
+                stepend.restore_sigterm(before)
+            self.assertTrue(os.path.isfile(rec))
+            self.assertEqual(run(D, dev, 2), ref)   # the restart: the file whole, untouched; its record removed
+            self.assertFalse(os.path.exists(rec))
+            with open(rec, "w") as f:   # a record of other inputs beside the file: refused, kept
+                json.dump({"resume_version": samples.RESUME_VERSION, "binding": {}, "cut": {}, "fit": {}}, f)
+            with self.assertRaises(samples.Refused) as x:
+                run(D, dev, 1)
+            self.assertTrue(str(x.exception).startswith("SAMPLES-EXISTS") and os.path.isfile(rec), str(x.exception))
+            h = signal.getsignal(signal.SIGTERM)
+            run(plan_dir(os.path.join(t, "q"), list(KINDS)), dev, 1)
+            self.assertIs(signal.getsignal(signal.SIGTERM), h)   # make alone (no step's handler set) holds no stop

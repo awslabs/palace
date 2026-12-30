@@ -383,21 +383,40 @@ def forced_pass(models, record, pool, progress, job):
     return pass_forced(models, lambda m: known(fits, m))
 
 
+def whole_beside_record(out, binding, state, n):
+    """OUT's content where it exists beside its ResumeRecord: a call was ended (a SIGKILL) between the file's rename and
+    the record's removal. OUT is whole, since only make's last rename makes it, after its last unit, and the record is
+    removed next; it is of this call's inputs when the record's binding is this call's (the test a restart makes): the
+    record is then removed (STATE: the N models all cut). Another binding: REFUSED SAMPLES-EXISTS, the record kept."""
+    path = out + RESUME_SUFFIX
+    doc = entry.load(path)
+    if doc.get("resume_version") != RESUME_VERSION or doc.get("binding") != json.loads(json.dumps(binding)):
+        raise Refused("SAMPLES-EXISTS: %s exists beside a resume record of other inputs or code: a person removes them"
+                      % out)
+    state.update(done=n, total=n)
+    os.remove(path)
+    return entry.load(out)
+
+
 def make(D, given, solver=None, scratch=None, recipe_version=None, workers=1, progress=None, state=None):
-    """D/samples.json (written once: an existing one REFUSED SAMPLES-EXISTS); returns its content. RECIPE_VERSION: the
+    """D/samples.json (written once: an existing one REFUSED SAMPLES-EXISTS, but one beside its record of this call's
+    binding is whole: whole_beside_record); returns its content. RECIPE_VERSION: the
     recipe the plan builds, written as its "recipe" (devcut.recipe.recipe_of_plan; None: no field, today's recipe).
     WORKERS: the units' processes (1: this one); the file is the same for any count and any order of completion. A call
     stopped before its end leaves its ResumeRecord, and the next call with the same binding makes only the units not in it.
     PROGRESS: the Progress line's (default: stderr); STATE: filled with done (models cut) and total (the plan's)."""
     out = os.path.join(D, SAMPLES_FILE)
-    if os.path.exists(out):
+    if os.path.exists(out) and not os.path.isfile(out + RESUME_SUFFIX):
         raise Refused("SAMPLES-EXISTS: %s exists: the samples of a plan are drawn once (a NOT-BUILT model is not replaced)" % out)
     named = None if recipe_version is None else recipe.recipe_of_plan({"recipe": recipe_version})   # refused before a cut
     solver = solver or recipe.LINEAR_SOLVER_3D
     rows = plan_rows(D)
     devs, labels = bind_devices(D, rows, given)
-    record, progress = ResumeRecord(out + RESUME_SUFFIX, resume_binding(D, rows, devs, solver, named)), progress or Progress()
-    state, tmp = {} if state is None else state, stepend.scratch_name("samples-", scratch)   # made in the try below
+    binding, state = resume_binding(D, rows, devs, solver, named), {} if state is None else state
+    if os.path.exists(out):   # beside its record: a call ended after the file's rename, before the record's removal
+        return whole_beside_record(out, binding, state, len(rows))
+    record, progress = ResumeRecord(out + RESUME_SUFFIX, binding), progress or Progress()
+    tmp = stepend.scratch_name("samples-", scratch)   # made in the try below
     row_of, dev_of = {r["rank"]: (r, label) for r, label in zip(rows, labels)}, {d["label"]: d["path"] for d in devs}
 
     def job(kind, k, count=False):
@@ -435,8 +454,8 @@ def make(D, given, solver=None, scratch=None, recipe_version=None, workers=1, pr
         "models": models}
     if named is not None:
         doc["recipe"] = named
-    stepend.replace_whole(out, lambda f: json.dump(doc, f, indent=1, sort_keys=True), ".partial", "w")
-    record.remove()                                  # the file is whole: the step's record has served
+    stepend.replace_whole(out, lambda f: json.dump(doc, f, indent=1, sort_keys=True), ".partial", "w", final=True)
+    record.remove()                                  # the file is whole: the step's record has served (stops ignored)
     return doc
 
 

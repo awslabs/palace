@@ -45,10 +45,11 @@ def restore_sigterm(before):
 
 
 def hold_stops():
-    """a stop (SIGTERM) ignored from here (set from the main thread only): what is left of the step, its END line above
-    all, is not cut; a step's finally begins with it inside a try of its own, so that a stop which comes before it takes
-    effect is raised there and still ends with the END line (restore_sigterm sets the handler before back)."""
-    if threading.current_thread() is threading.main_thread():
+    """a stop (SIGTERM) ignored from here where the step's own handler is set (stop_on_sigterm's, from the main thread;
+    elsewhere nothing changes): what is left of the step, its END line above all, is not cut; a step's finally begins
+    with it inside a try of its own, so that a stop which comes before it takes effect is raised there and still ends
+    with the END line (restore_sigterm sets the handler before back)."""
+    if threading.current_thread() is threading.main_thread() and signal.getsignal(signal.SIGTERM) is _stop:
         signal.signal(signal.SIGTERM, signal.SIG_IGN)
 
 
@@ -63,15 +64,18 @@ def scratch_name(prefix, parent=None):
     return os.path.join(parent or tempfile.gettempdir(), prefix + uuid.uuid4().hex[:16])
 
 
-def replace_whole(path, write, suffix=".new", mode="wb"):
+def replace_whole(path, write, suffix=".new", mode="wb", final=False):
     """PATH written by WRITE(file) as PATH + SUFFIX, synced, then renamed: a write that fails or is stopped (a full disk,
-    SIGTERM) leaves neither a half-written PATH nor its temporary file (a SIGKILL leaves the latter to the next start)."""
+    SIGTERM) leaves neither a half-written PATH nor its temporary file (a SIGKILL leaves the latter to the next start).
+    FINAL (a step's own file): stops ignored from just before the rename (hold_stops): once the file is whole the step
+    ends as it would have (its record removed, its words, rc 0), never 143 with a whole file."""
     tmp = path + suffix
     try:
         with open(tmp, mode) as f:
             write(f)
             f.flush()
             os.fsync(f.fileno())
+        final and hold_stops()
         os.replace(tmp, path)
     except BaseException:
         if os.path.exists(tmp):
