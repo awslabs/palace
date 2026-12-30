@@ -4,6 +4,7 @@
 #ifndef PALACE_DRIVERS_DRIVEN_SOLVER_HPP
 #define PALACE_DRIVERS_DRIVEN_SOLVER_HPP
 
+#include <array>
 #include <memory>
 #include <vector>
 #include "drivers/basesolver.hpp"
@@ -13,6 +14,9 @@ namespace palace
 {
 
 class ErrorIndicator;
+template <typename VecType>
+class FloquetCorrSolver;
+class ComplexVector;
 class Mesh;
 class SpaceOperator;
 
@@ -25,6 +29,12 @@ private:
   ErrorIndicator SweepUniform(SpaceOperator &space_op) const;
 
   ErrorIndicator SweepAdaptive(SpaceOperator &space_op) const;
+
+  // Add the failures of the solves of a row of the CSV files.
+  void AddRowFailures(const SpaceOperator &space_op,
+                      const FloquetCorrSolver<ComplexVector> *floquet_corr,
+                      int excitation_idx, double omega,
+                      const std::array<double, 2> &linear_failure = {}) const;
 
   std::pair<ErrorIndicator, long long int>
   Solve(const std::vector<std::unique_ptr<Mesh>> &mesh) const override;

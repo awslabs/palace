@@ -1166,38 +1166,13 @@ void WavePortData::SetUpExcitationVoltagePath(const std::vector<mfem::Vector> &v
   }
 }
 
-int WavePortData::ReportModeFailure(std::complex<double> omega, int converged, int before,
-                                    bool fatal)
+void WavePortData::UpdateFailure()
 {
-  const auto comm = port_mesh->GetComm();
-  const auto *ksp = mode_solver->GetLinearSolver();
-  int counts[] = {converged, ksp ? ksp->NumReportableFailures() - before : 0};
-  Mpi::Broadcast(2, counts, port_root, comm);
-  converged = counts[0];
-  const int failed = counts[1];
-  SolveFailure failure{converged, mode_idx, failed, fatal, {}};
-  if (failed)
+  if (const auto *ksp = mode_solver->GetLinearSolver())
   {
-    if (port_comm != MPI_COMM_NULL)
-    {
-      failure.last_linear_failure = ksp->GetLastFailure();
-    }
-    Mpi::Broadcast(4, failure.last_linear_failure.data(), port_root, comm);
+    failure = ksp->TakeFailure();
   }
-  // A cached complex mode can be reused at an output eigenvalue after a trial solve.
-  if (!fatal && converged >= mode_idx)
-  {
-    cached_failure = failure;
-  }
-  if (report_failure && (converged < mode_idx || failed))
-  {
-    report_failure(omega, failure);
-  }
-  if (fatal && converged < mode_idx)
-  {
-    Mpi::Barrier(comm);
-  }
-  return converged;
+  Mpi::Broadcast(2, failure.data(), port_root, port_mesh->GetComm());
 }
 
 double WavePortData::ModeShift(std::complex<double> omega) const
@@ -1229,13 +1204,8 @@ void WavePortData::Initialize(double omega)
   {
     BlockTimer bt(Timer::WAVE_PORT_SOLVE);
     const bool has_solver = (port_comm != MPI_COMM_NULL);
-    const auto *ksp = mode_solver->GetLinearSolver();
-    const int before = ksp ? ksp->NumReportableFailures() : 0;
     auto result = mode_solver->Solve(omega, sigma);
-    if (report_failure)
-    {
-      ReportModeFailure(omega, result.num_converged, before, true);
-    }
+    UpdateFailure();
     if (has_solver)
     {
       MFEM_VERIFY(result.num_converged >= mode_idx,
@@ -1457,24 +1427,20 @@ WavePortData::ModeSolve WavePortData::SolveComplexMode(std::complex<double> omeg
   // (ModeShift); the cross-section EVP carries the full complex ω.
   if (mode_cache.converged && mode_cache.omega == omega)
   {
-    if (report_failure && cached_failure.failed_linear_solves)
-    {
-      report_failure(omega, cached_failure);
-    }
     return mode_cache;
   }
   const double sigma = ModeShift(omega);
   const bool has_solver = (port_comm != MPI_COMM_NULL);
-  const auto *ksp = mode_solver->GetLinearSolver();
-  const int before = ksp ? ksp->NumReportableFailures() : 0;
   const auto result = mode_solver->Solve(omega, sigma);
+  UpdateFailure();
   // Agree on every rank whether the mode converged, before the eigenpair is read. Ranks
   // without the port solver return no modes and do not vote.
   ModeSolve mode;
   mode.omega = omega;
   int converged = has_solver ? (result.num_converged >= mode_idx) : 1;
   Mpi::GlobalMin(1, &converged, port_mesh->GetComm());
-  mode.num_converged = ReportModeFailure(omega, result.num_converged, before, false);
+  mode.num_converged = has_solver ? result.num_converged : 0;
+  Mpi::Broadcast(1, &mode.num_converged, port_root, port_mesh->GetComm());
   if (!converged)
   {
     return mode;

@@ -345,6 +345,23 @@ Measurement Measurement::Nondimensionalize(const Units &units,
   return measurement_cache;
 }
 
+int PrecIndexCol(const ProblemType solver_t)
+{
+  switch (solver_t)
+  {
+    case ProblemType::DRIVEN:
+    case ProblemType::TRANSIENT:
+      return 8;
+    case ProblemType::EIGENMODE:
+    case ProblemType::ELECTROSTATIC:
+    case ProblemType::MAGNETOSTATIC:
+    case ProblemType::BOUNDARYMODE:
+      return 2;
+    default:
+      return 8;
+  }
+}
+
 namespace
 {
 
@@ -380,22 +397,6 @@ constexpr std::string LabelIndexCol(const ProblemType solver_t)
       return "t (ns)";
     default:
       return "unknown";
-  }
-}
-int PrecIndexCol(const ProblemType solver_t)
-{
-  switch (solver_t)
-  {
-    case ProblemType::DRIVEN:
-    case ProblemType::TRANSIENT:
-      return 8;
-    case ProblemType::EIGENMODE:
-    case ProblemType::ELECTROSTATIC:
-    case ProblemType::MAGNETOSTATIC:
-    case ProblemType::BOUNDARYMODE:
-      return 2;
-    default:
-      return 8;
   }
 }
 

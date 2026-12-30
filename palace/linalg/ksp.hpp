@@ -7,6 +7,7 @@
 #include <array>
 #include <memory>
 #include <type_traits>
+#include <utility>
 #include <vector>
 #include "linalg/iterative.hpp"
 #include "linalg/operator.hpp"
@@ -55,13 +56,12 @@ protected:
   std::unique_ptr<IterativeSolver<OperType>> ksp;
   std::unique_ptr<Solver<OperType>> pc;
 
-  // A snapshot of the last completed failure, retained across later successful solves.
-  mutable std::array<double, 4> last_failure{};
-  mutable int reported_failures = 0;
-
   // Counters for number of calls to Mult method for linear solves, cumulative number of
   // iterations, and number of solves which did not converge.
   mutable int ksp_mult, ksp_mult_it, ksp_mult_unconverged;
+
+  // Relative residual and tolerance of the least converged solve (see TakeFailure).
+  mutable std::array<double, 2> failure{};
 
   // Whether the most recent Mult converged, and whether it was stopped by the correction
   // limit (see SetMaxRelativeCorrection).
@@ -99,9 +99,9 @@ public:
   // Whether the most recent Mult converged to the requested tolerance.
   bool GetConverged() const { return converged; }
 
-  int NumReportableFailures() const { return reported_failures; }
-  // Final norm, stopping-test reference norm, relative tolerance, absolute tolerance.
-  const auto &GetLastFailure() const { return last_failure; }
+  // Largest relative residual, with its tolerance, of the solves since the last call which
+  // did not converge. Zero if they all converged.
+  std::array<double, 2> TakeFailure() const { return std::exchange(failure, {}); }
 
   // Forward tolerance access to the underlying iterative solver.
   double GetRelTol() const { return ksp->GetRelTol(); }

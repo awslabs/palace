@@ -6,7 +6,6 @@
 
 #include <array>
 #include <complex>
-#include <functional>
 #include <map>
 #include <memory>
 #include <unordered_map>
@@ -95,19 +94,15 @@ public:
   std::complex<double> modal_reaction = 0.0;
   std::complex<double> modal_reaction_scalar = 0.0;
 
+  // The failure of the linear solves of the last mode solve (BaseKspSolver::TakeFailure).
+  std::array<double, 2> failure{};
+
   // Finite element spaces on the port submesh, and the Dirichlet true DoFs of the port mode
   // problem (those of the ND space, then those of the H1 space offset by the number of ND
   // true DoFs).
   const FiniteElementSpace &GetNDSpace() const { return *port_nd_fespace; }
   const FiniteElementSpace &GetH1Space() const { return *port_h1_fespace; }
   const mfem::Array<int> &GetDbcTDofList() const { return port_dbc_tdof_list; }
-
-  struct SolveFailure
-  {
-    int converged_modes, requested_mode, failed_linear_solves;
-    bool fatal;
-    std::array<double, 4> last_linear_failure;
-  };
 
   // A cross-section mode at complex ω (SolveComplexMode). If the eigensolver returned with
   // fewer than mode_idx modes (num_converged), converged is false and kn and e are not set.
@@ -149,9 +144,6 @@ private:
   // every mode. Real also at a complex ω.
   double ModeShift(std::complex<double> omega) const;
 
-  // Broadcast the port root's mode count and inner solve status together.
-  int ReportModeFailure(std::complex<double> omega, int converged, int before, bool fatal);
-
   // Submesh-specific material operator and boundary condition operators. Constructed on
   // the remapped submesh with rebuilt CEED data for correct attribute mapping.
   std::unique_ptr<MaterialOperator> port_mat_op;
@@ -166,7 +158,8 @@ private:
 
   // The last converged complex-ω solve, for reuse (SolveComplexMode).
   ModeSolve mode_cache;
-  SolveFailure cached_failure{};
+
+  void UpdateFailure();
 
   // Warn once if the selected mode is evanescent (Re kₙ² < 0).
   bool warned_evanescent = false;
@@ -239,9 +232,6 @@ public:
   const auto &GetAttrList() const { return attr_list; }
   const auto &GetAttrMarker() const { return attr_marker; }
 
-  using FailureReporter =
-      std::function<void(int, std::complex<double>, const SolveFailure &)>;
-  std::function<void(std::complex<double>, const SolveFailure &)> report_failure;
   void Initialize(double omega);
 
   // Restrict a real-valued field on the parent ND space (given as a grid function on the
@@ -418,16 +408,6 @@ public:
   auto rbegin() const { return ports.rbegin(); }
   auto rend() const { return ports.rend(); }
   auto Size() const { return ports.size(); }
-
-  void SetFailureReporter(const WavePortData::FailureReporter &report)
-  {
-    for (auto &[idx, data] : ports)
-    {
-      data.report_failure =
-          [index = idx, report](std::complex<double> omega, const auto &failure)
-      { report(index, omega, failure); };
-    }
-  }
 
   // Enable or suppress all outputs (log printing and fields to disk).
   void SetSuppressOutput(bool suppress) { suppress_output = suppress; }

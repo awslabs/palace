@@ -6108,11 +6108,14 @@ TEST_CASE("cavity2d_eigenmode_partial", "[Serial][Parallel][Regression]")
   opts.excluded_files = {"error-indicators.csv"};
   opts.linear_solver_policy = force_default_solver;
   opts.custom_checks["eig.csv"] =
-      [=](palace::Table &actual, palace::Table &reference, const std::filesystem::path &)
+      [=](palace::Table &actual, palace::Table &reference, const std::filesystem::path &csv)
   {
     // Fewer modes than requested converged, and all of them are written.
     CHECK(actual.n_rows() >= num_compared);
     CHECK(actual.n_rows() < num_requested);
+    std::ifstream meta(csv.parent_path() / "palace.json");
+    CHECK(nlohmann::json::parse(meta).at("ConvergenceFailures").at(0).at("Check") ==
+          "EigenmodeCount");
     auto col = [](palace::Table &t, const std::string &key)
     {
       for (std::size_t c = 0; c < t.n_cols(); ++c)

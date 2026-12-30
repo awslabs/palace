@@ -4,6 +4,7 @@
 #include "transientsolver.hpp"
 
 #include <mfem.hpp>
+#include <nlohmann/json.hpp>
 #include "drivers/fluxerrorestimator.hpp"
 #include "fem/errorindicator.hpp"
 #include "fem/mesh.hpp"
@@ -89,15 +90,9 @@ TransientSolver::Solve(const std::vector<std::unique_ptr<Mesh>> &mesh) const
   // Final postprocessing & printing.
   BlockTimer bt1(Timer::POSTPRO);
   time_op.PrintStats();
-  const auto &solver = time_op.GetLinearSolver();
-  if (root && solver.NumReportableFailures() > 0)
-  {
-    auto failure = LinearFailure("TransientLinearSolve", nlohmann::json::object(),
-                                 solver.GetLastFailure());
-    failure["FailedSolves"] = solver.NumReportableFailures();
-    convergence_failures.push_back(std::move(failure));
-  }
-  SaveMetadata(solver);
+  SaveMetadata(time_op.GetLinearSolver());
+  AddFailure("TransientLinearSolve", nlohmann::json::object(),
+             time_op.GetLinearSolver().TakeFailure());
   post_op.MeasureFinalize(indicator);
   return {indicator, space_op.GlobalTrueVSize()};
 }

@@ -611,11 +611,7 @@ void BaseKspSolver<OperType>::Mult(const VecType &x, VecType &y) const
         ksp->GetComm(),
         "Linear solver did not converge, norm(Ax-b)/norm(b) = {:.3e} (norm(b) = {:.3e})!\n",
         final_res / initial_res, initial_res);
-    if (GetRelTol() > 0.0 || GetAbsTol() > 0.0)
-    {
-      last_failure = {final_res, initial_res, GetRelTol(), GetAbsTol()};
-      reported_failures++;
-    }
+    failure = std::max(std::array{final_res / initial_res, GetRelTol()}, failure);
     ksp_mult_unconverged++;
   }
   ksp_mult++;
