@@ -5,6 +5,7 @@
 #define PALACE_MODELS_IDENTIFICATION_V2_MAXWELL_RUN_HPP
 
 #include <array>
+#include <limits>
 #include <map>
 #include <memory>
 #include <set>
@@ -146,7 +147,8 @@ MaxwellServing ServeMaxwellRun(
     const SurfacePostOperator &surf, mfem::ParMesh &mesh, const ServingRoute &route,
     std::span<const MaxwellSolvedField> fields, std::span<const MaxwellFieldRaw> raw,
     const std::map<int, std::string> &types, const std::set<int> &regions,
-    ServedBuildRecords *held = nullptr);
+    ServedBuildRecords *held = nullptr,
+    double kept_terms_bytes = std::numeric_limits<double>::infinity());
 
 // THE ROWS OF A BATCH (ruling WM-R58 m2): per whole field F in order
 // V2ParticipationRows of raw[F]'s energies and parts[F], each row carrying field F's
@@ -205,7 +207,8 @@ MaxwellFieldRaw MaxwellFieldRawOf(const CachedEnergies &cached, int point, doubl
 // `fields` with `raw` (the types of `surf`'s interfaces and the regions among those `raw`
 // measured: PostOperator::GetInterfaceTypes' and GetRegionInterfaces' rules), its rows into
 // `table` (the root's) and, on the root, the batch into `record` (AddMaxwellBatch); `held`
-// (null: the batch's own) the run's served builds' records (ServeMaxwellSolvedRun's).
+// (null: the batch's own) the run's served builds' records (ServeMaxwellSolvedRun's);
+// `kept_terms_bytes` the batch law's slack for its key's pass's terms (SolvedRun's).
 // Collective.
 void ServeMaxwellBatch(const IoData &iodata, const ResponseCorrection &request,
                        const MaterialOperator &mat_op, const SurfacePostOperator &surf,
@@ -213,7 +216,8 @@ void ServeMaxwellBatch(const IoData &iodata, const ResponseCorrection &request,
                        std::span<const MaxwellSolvedField> fields,
                        std::span<const MaxwellFieldRaw> raw,
                        SurfaceParticipationTable &table, MaxwellRunRecord &record,
-                       ServedBuildRecords *held = nullptr);
+                       ServedBuildRecords *held = nullptr,
+                       double kept_terms_bytes = std::numeric_limits<double>::infinity());
 
 // THE HELD FIELDS OF A MAXWELL RUN (M2 MAJOR-2, m3; rulings WM-R58, WM-R60): an eigenmode
 // run's converged modes and a driven run's post-processed fields (a uniform sweep's solved
@@ -241,6 +245,13 @@ std::size_t MaxwellBatchFields(double headroom_bytes, double field_bytes,
                                double chunk_bytes, double triangles, long ranks,
                                const ChunkBytes &bytes = kChunkBytesLines,
                                double share = kHeadroomShare);
+// The law's slack at its k: share x headroom_bytes less k x field_bytes and the round at k
+// (MaxwellBatchFields' sum; below 0 where no k fits); infinity where headroom_bytes is
+// below 0 (not read). What the key's pass may keep of the batch's terms (KeptTermsFields).
+double MaxwellBatchSlack(double headroom_bytes, double field_bytes, double chunk_bytes,
+                         double triangles, long ranks, std::size_t k,
+                         const ChunkBytes &bytes = kChunkBytesLines,
+                         double share = kHeadroomShare);
 class MaxwellFieldBatch
 {
 public:
@@ -269,6 +280,7 @@ private:
   ServedBuildRecords records_held;
   std::size_t served = 0;
   std::size_t cap;
+  double kept_terms_bytes = std::numeric_limits<double>::infinity();  // the law's slack
   void Serve();
   // The batch law at the run's first field (its two parts): its line, its number.
   std::size_t FieldsByLaw(const mfem::ParGridFunction &re, const mfem::ParGridFunction &im);
