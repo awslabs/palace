@@ -21,6 +21,7 @@
 #include <mfem.hpp>
 #include "models/identificationv2contactruns.hpp"
 #include "models/identificationv2library.hpp"
+#include "models/identificationv2servingenergies.hpp"
 #include "models/identificationv2stations.hpp"
 #include "models/identificationv2walkmeshtables.hpp"
 #include "models/identificationv2wallscensus.hpp"
@@ -172,39 +173,76 @@ std::vector<std::int64_t> StretchWork(const std::vector<SectionStretch> &stretch
   return work;
 }
 
+namespace
+{
+
+// A mesh vertex in um as the stations' vertex pass reads it.
+std::array<double, 3> VertexUm(mfem::ParMesh &mesh, int v, double length_scale)
+{
+  const Point3 x = WalkVertex(mesh, v);
+  return {x[0] / length_scale, x[1] / length_scale, x[2] / length_scale};
+}
+
+std::array<double, 6> EmptyBox()
+{
+  constexpr double inf = std::numeric_limits<double>::infinity();
+  return {inf, inf, inf, -inf, -inf, -inf};
+}
+
+}  // namespace
+
+std::array<double, 6> StretchVertexBox(std::span<const double> polyline, double tau)
+{
+  std::array<double, 6> b = EmptyBox();
+  for (std::size_t k = 0; k < polyline.size(); k++)
+  {
+    b[k % 3] = std::min(b[k % 3], polyline[k] - tau);
+    b[3 + k % 3] = std::max(b[3 + k % 3], polyline[k] + tau);
+  }
+  return b;
+}
+
+std::array<double, 6> MeshVertexBox(mfem::ParMesh &mesh, double length_scale)
+{
+  std::array<double, 6> b = EmptyBox();
+  for (int v = 0; v < mesh.GetNV(); v++)
+  {
+    const auto u = VertexUm(mesh, v, length_scale);
+    for (int c = 0; c < 3; c++)
+    {
+      b[c] = std::min(b[c], u[c]);
+      b[3 + c] = std::max(b[3 + c], u[c]);
+    }
+  }
+  return b;
+}
+
 std::vector<StretchStations> StationsOnMesh(mfem::ParMesh &mesh,
                                             const std::vector<SectionStretch> &stretches,
                                             std::span<const int> rank_of, int order,
-                                            double length_scale, double tau)
+                                            double length_scale, double tau,
+                                            std::span<const std::int64_t> global)
 {
   MPI_Comm comm = mesh.GetComm();
   const int size = Mpi::Size(comm), rank = Mpi::Rank(comm);
-  MFEM_VERIFY(rank_of.size() == stretches.size(), "One owner rank a stretch!");
+  MFEM_VERIFY(rank_of.size() == stretches.size() &&
+                  (global.empty() || global.size() == stretches.size()),
+              "One owner rank a stretch (and one index in the whole list)!");
   std::vector<std::vector<double>> arclengths;
   std::vector<std::array<double, 6>> box;
   for (const auto &s : stretches)
   {
     arclengths.push_back(PolylineArclengths(s.polyline));
-    std::array<double, 6> b = {
-        std::numeric_limits<double>::infinity(),  std::numeric_limits<double>::infinity(),
-        std::numeric_limits<double>::infinity(),  -std::numeric_limits<double>::infinity(),
-        -std::numeric_limits<double>::infinity(), -std::numeric_limits<double>::infinity()};
-    for (std::size_t k = 0; k < s.polyline.size(); k++)
-    {
-      b[k % 3] = std::min(b[k % 3], s.polyline[k] - tau);
-      b[3 + k % 3] = std::max(b[3 + k % 3], s.polyline[k] + tau);
-    }
-    box.push_back(b);
+    box.push_back(StretchVertexBox(s.polyline, tau));
   }
   // Each rank's own vertices from the nodes (ruling P7-R58), in um; a vertex on a stretch's
-  // polyline within its span (to tau) sends (stretch, xi) to the stretch's owner rank. The
-  // cost is a pass over the stretches a vertex (a developer list's; named in the lane).
+  // polyline within its span (to tau) sends (stretch, xi) to the stretch's owner rank: the
+  // stretch by its index in the whole list. The cost is a pass over the rank's stretches a
+  // vertex: its own and, when the list is a rank's part, those its vertices can meet.
   std::vector<std::vector<double>> to(size);
   for (int v = 0; v < mesh.GetNV(); v++)
   {
-    const Point3 x = WalkVertex(mesh, v);
-    const std::array<double, 3> u = {x[0] / length_scale, x[1] / length_scale,
-                                     x[2] / length_scale};
+    const std::array<double, 3> u = VertexUm(mesh, v, length_scale);
     for (std::size_t i = 0; i < stretches.size(); i++)
     {
       const auto &b = box[i];
@@ -216,19 +254,39 @@ std::vector<StretchStations> StationsOnMesh(mfem::ParMesh &mesh,
       const auto xi = ArclengthOnPolyline(stretches[i].polyline, arclengths[i], u, tau);
       if (xi && *xi >= stretches[i].xi0 - tau && *xi <= stretches[i].xi1 + tau)
       {
-        to[rank_of[i]].insert(to[rank_of[i]].end(), {static_cast<double>(i), *xi});
+        const auto g = global.empty() ? static_cast<std::int64_t>(i) : global[i];
+        to[rank_of[i]].insert(to[rank_of[i]].end(), {static_cast<double>(g), *xi});
       }
     }
   }
   const auto from = Exchange(std::move(to), comm);
   std::vector<std::vector<double>> nodes(stretches.size());
+  std::string defect;  // the first message for a stretch this rank does not hold as owner
   for (const auto &r : from)
   {
     for (std::size_t k = 0; k + 1 < r.size(); k += 2)
     {
-      nodes[static_cast<std::size_t>(r[k])].push_back(r[k + 1]);
+      const auto g = static_cast<std::int64_t>(r[k]);  // its index in the whole list
+      const auto it =
+          global.empty() ? global.end() : std::lower_bound(global.begin(), global.end(), g);
+      const std::size_t i = global.empty()
+                                ? static_cast<std::size_t>(std::max<std::int64_t>(g, 0))
+                                : static_cast<std::size_t>(it - global.begin());
+      const bool held = global.empty() ? (g >= 0 && i < stretches.size())
+                                       : (it != global.end() && *it == g);
+      if (defect.empty() && (!held || rank_of[i] != rank))
+      {
+        defect = "the stations on the mesh: a vertex's message names stretch " +
+                 std::to_string(g) + " of the whole list, which rank " +
+                 std::to_string(rank) + " it was sent to does not hold as its owner\n";
+      }
+      if (held)
+      {
+        nodes[i].push_back(r[k + 1]);
+      }
     }
   }
+  StopOnAnyRank(comm, defect);  // every rank stops, named (the lowest such rank's text)
   std::vector<StretchStations> out(stretches.size());
   for (std::size_t i = 0; i < stretches.size(); i++)
   {
