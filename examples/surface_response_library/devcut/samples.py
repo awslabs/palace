@@ -96,7 +96,8 @@ class ResumeRecord:
 class Progress:
     """THE PROGRESS LINE (stderr, every PROGRESS_EVERY_S seconds and at each phase's end, from a thread of its own, so a long
     unit does not silence it): SAMPLES PROGRESS <phase> done=<k> of <n> made=<units made by this call> rate=<a minute>
-    eta=<UTC> (the forced pass: n is the FITs known to be needed so far)."""
+    eta=<UTC> (the forced pass, phase fit: n is the FITs known to be needed so far, and the field reads eta_known=<UTC>:
+    the end of those FITs alone at this call's rate, a chain may need more)"""
 
     def __init__(self, out=None):
         self.out, self.phase, self.done, self.total, self.made, self.t0 = out or sys.stderr, "start", 0, 0, 0, time.time()
@@ -113,8 +114,8 @@ class Progress:
         dt = max(time.time() - self.t0, 1e-9)
         rate, left = 60.0 * self.made / dt, self.total - self.done
         eta = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() + 60.0 * left / rate)) if rate > 0 else "-"
-        print("SAMPLES PROGRESS %s done=%d of %d made=%d rate=%.2f/min eta=%s" % (self.phase, self.done, self.total,
-                                                                                 self.made, rate, eta), file=self.out, flush=True)
+        print("SAMPLES PROGRESS %s done=%d of %d made=%d rate=%.2f/min %s=%s" % (self.phase, self.done, self.total,
+              self.made, rate, "eta_known" if self.phase == "fit" else "eta", eta), file=self.out, flush=True)
 
 
 def sha256(path):

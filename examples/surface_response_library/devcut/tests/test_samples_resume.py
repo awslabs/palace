@@ -327,3 +327,17 @@ class FailedWord(unittest.TestCase):
                     self.assertGreater(kept, 0)
                     self.assertTrue(out[-2].startswith("SAMPLES FAILED %s %s cut=%d of 10 kept (" % (what, D, kept)), out)
                     self.assertRegex(out[-1], r"^STEP samples END rc=1 done=%d total=10 wall=\d+$" % kept)
+
+
+class ProgressLine(unittest.TestCase):
+    def test_the_cuts_expected_end_and_the_forced_pass_s_end_of_the_fits_known_so_far(self):
+        import io
+        out = io.StringIO()
+        p = samples.Progress(out)
+        for phase in ("cut", "fit"):
+            p.begin(phase, 2, 10)
+            p.made, p.t0 = 3, time.time() - 60.0
+            p.line()
+        cut, fit = out.getvalue().splitlines()
+        self.assertRegex(cut, r"^SAMPLES PROGRESS cut done=2 of 10 made=3 rate=3\.00/min eta=\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$")
+        self.assertRegex(fit, r"^SAMPLES PROGRESS fit done=2 of 10 made=3 rate=3\.00/min eta_known=\d{4}-\d\d-\d\dT")
