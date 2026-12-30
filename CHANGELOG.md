@@ -3593,8 +3593,8 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     batch at one or two processes, is read as before, the root reading its share. A batch
     whose call does not complete is read on the root job by job, as before; a throw while a
     batch is with the processes takes that batch first, so that the stop raised is the one
-    of before. The root holds at most two batches' jobs. Every output is unchanged, at every
-    process count.
+    of before. The root holds at most two batches' jobs, and a record of about 100 bytes a
+    job of the pass. Every output is unchanged, at every process count.
 
   - A PRESCRIBED POTENTIAL'S TRACE FILE IS READ ONCE (decision 2595): the root process
     reads the file's bytes and broadcasts them, and every process parses the same bytes;

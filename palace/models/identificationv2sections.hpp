@@ -148,7 +148,10 @@ std::string S2ReadItemsKernel(std::string_view item);
 // an empty job is not read (its result is empty). A batch whose call does not complete is
 // read again on the root, job by job, so that a failure is raised as that read raises it.
 // A pass left by an exception calls Abandon: the batch sent is taken (its failure raised)
-// as it was before the next was prepared, the batch in preparation dropped.
+// as it was before the next was prepared, the batch in preparation dropped. MEMORY: the
+// root holds at most two batches' jobs (one with the ranks, one in preparation: at most
+// 2 x (bound + the largest job)), and a caller that takes by job number (RunSectionTest,
+// ReadBandContents) a record of about 100 bytes a job of the pass, to the pass's end.
 class S2Batches
 {
 public:
