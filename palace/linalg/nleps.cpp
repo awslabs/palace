@@ -756,9 +756,21 @@ int QuasiNewtonSolver::Solve()
       return linalg::Norml2(GetComm(), z);
     };
 
-    // The eigenpair before the restart from its orthogonal part, for a restart which fails.
+    // The eigenpair before the restart from its orthogonal part, to return to it if the
+    // iteration then fails.
     bool restarted = false;
     std::optional<std::tuple<std::complex<double>, ComplexVector, Eigen::VectorXcd>> first;
+    auto ReturnToFirst = [&]()
+    {
+      if (!first)
+      {
+        return false;
+      }
+      std::tie(eig, v, v2) = *first;
+      first.reset();
+      res = compute_residual(eig, v, v2, u, u2, A2n);
+      return true;
+    };
     int it = 0, diverged_it = 0, stalled_windows = 0;
     while (true)
     {
@@ -766,6 +778,10 @@ int QuasiNewtonSolver::Solve()
       // attempt.
       if (!std::isfinite(res))
       {
+        if (ReturnToFirst())
+        {
+          continue;
+        }
         if (print > 0)
         {
           Mpi::Print(GetComm(),
@@ -795,11 +811,8 @@ int QuasiNewtonSolver::Solve()
       // (with stall_exit), or at the iteration limit: once its last iterate is tested.
       if (!converged && (stalled_windows >= 2 || it == nleps_it))
       {
-        if (first)
+        if (ReturnToFirst())
         {
-          std::tie(eig, v, v2) = *first;
-          first.reset();
-          res = compute_residual(eig, v, v2, u, u2, A2n);
           continue;
         }
         const bool stalled = (stalled_windows >= 2);
@@ -919,6 +932,10 @@ int QuasiNewtonSolver::Solve()
       diverged_it = (res > 0.9) ? diverged_it + 1 : 0;
       if (diverged_it > 10)
       {
+        if (ReturnToFirst())
+        {
+          continue;
+        }
         if (print > 0)
         {
           Mpi::Print(GetComm(),

@@ -1278,6 +1278,38 @@ TEST_CASE("Quasi-Newton returns a degenerate eigenvalue as often as its multipli
   CHECK(std::abs(r.overlap(3, 4)) < 0.9);
 }
 
+// An eigenpair is returned as it was before the restart from its orthogonal part when the
+// restarted iteration fails. Dofs 1 and 2 have the same roots, with both eigenvectors of
+// the lower one deflated, and that of dof 1 found for the upper one. The last guess is near
+// it, with a part on dof 0 which no linear solve corrects (LeaveOutDof): its residual is
+// below the tolerance, but not that of the orthogonal part, relative to its smaller norm.
+TEST_CASE("Quasi-Newton keeps an eigenpair whose restart fails",
+          "[nleps][Serial][Parallel]")
+{
+  constexpr double tol = 1.0e-10;
+  DiagonalLorentzProblem p(CoupledDofs({4.0, 4.0}));
+  RequireNotFirstDofs(p, 2);
+  const double part = 0.8 * tol / p.k[0];
+  LeaveOutDof(p, 0);
+  const auto lo = LowerRoot(p, 4.0), up = UpperRoot(p, 4.0);
+  const auto r = RunQuasiNewtonV(p,
+                                 {{lo, {{1, 1.0}}},
+                                  {lo, {{2, 1.0}}},
+                                  {up, {{1, 1.0}}},
+                                  {up, {{1, 1.0}, {2, 0.3}, {0, part}}}},
+                                 4, 0.5, tol);
+  CAPTURE(r.out);
+  REQUIRE(r.eig.size() == 4);
+  CHECK(std::abs(r.eig[3] - up) <= 1.0e-8 * std::abs(up));
+  CHECK(r.residual[3] <= tol);
+  CHECK(std::abs(r.overlap(2, 3)) > 0.95);
+  if (Mpi::Root(Mpi::World()))
+  {
+    CHECK(r.out.find("Quasi-Newton restarting after") != std::string::npos);
+    CHECK(r.out.find("stalled") == std::string::npos);
+  }
+}
+
 // An initial guess whose eigenvector has zero mean is refined as given, without the phase
 // normalization of the other guesses. Dofs 1 and 2 have the same roots, and the guess of
 // the upper root with the difference of their eigenvectors converges to that root with
