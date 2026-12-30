@@ -495,13 +495,7 @@ void DrivenSubstructure::Setup(Side &side, double omega, int ny,
               (counts[0] > 0 || counts[1] == 0);
   if (side.real)
   {
-    const int nranks = Mpi::Size(comm), m = static_cast<int>(rows.size());
-    std::vector<int> cnt(nranks), dsp(nranks, 0);
-    MPI_Allgather(&m, 1, MPI_INT, cnt.data(), 1, MPI_INT, comm);
-    std::partial_sum(cnt.begin(), cnt.end() - 1, dsp.begin() + 1);
-    std::vector<HYPRE_BigInt> all(static_cast<std::size_t>(dsp.back()) + cnt.back());
-    MPI_Allgatherv(rows.data(), m, HYPRE_MPI_BIG_INT, all.data(), cnt.data(), dsp.data(),
-                   HYPRE_MPI_BIG_INT, comm);
+    auto all = mpi::Concatenate(comm, rows);
     std::ranges::sort(all);
     all.erase(std::unique(all.begin(), all.end()), all.end());
     side.real = static_cast<long long>(all.size()) <= most &&

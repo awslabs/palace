@@ -8,6 +8,9 @@
 #include <complex>
 #include <cstdint>
 #include <limits>
+#include <numeric>
+#include <type_traits>
+#include <vector>
 #include <fmt/color.h>
 #include <fmt/format.h>
 #include <fmt/printf.h>
@@ -442,6 +445,76 @@ private:
     Instance();
   }
 };
+
+namespace mpi
+{
+
+// The displacements of counts.
+inline std::vector<int> Displacements(const std::vector<int> &counts)
+{
+  std::vector<int> d(counts.size(), 0);
+  std::partial_sum(counts.begin(), counts.end() - !counts.empty(), d.begin() + !d.empty());
+  return d;
+}
+
+// Sends the plain records E grouped by process (out[q], released as they are copied) and
+// returns those received, in process order, with their counts. The counts are of records,
+// so that more than 2 GB can pass. Collective.
+template <typename E>
+std::vector<E> Exchange(MPI_Comm comm, std::vector<std::vector<E>> out,
+                        std::vector<int> *count = nullptr)
+{
+  static_assert(std::is_trivially_copyable_v<E>);
+  const int nranks = Mpi::Size(comm);
+  auto total = [comm](const std::vector<int> &c)
+  {
+    const auto n = std::accumulate(c.begin(), c.end(), std::int64_t(0));
+    bool fits = n <= std::numeric_limits<int>::max();
+    Mpi::GlobalAnd(1, &fits, comm);
+    MFEM_VERIFY(fits, "More than 2^31 entries to exchange on a process!");
+    return static_cast<std::size_t>(n);
+  };
+  std::vector<int> scnt(nranks), rcnt(nranks);
+  for (int q = 0; q < nranks; q++)
+  {
+    scnt[q] = static_cast<int>(out[q].size());
+  }
+  MPI_Alltoall(scnt.data(), 1, MPI_INT, rcnt.data(), 1, MPI_INT, comm);
+  std::vector<E> sbuf;
+  sbuf.reserve(total(scnt));
+  for (auto &o : out)
+  {
+    sbuf.insert(sbuf.end(), o.begin(), o.end());
+    std::vector<E>().swap(o);
+  }
+  std::vector<E> in(total(rcnt));
+  MPI_Datatype type;
+  MPI_Type_contiguous(static_cast<int>(sizeof(E)), MPI_BYTE, &type);
+  MPI_Type_commit(&type);
+  MPI_Alltoallv(sbuf.data(), scnt.data(), Displacements(scnt).data(), type, in.data(),
+                rcnt.data(), Displacements(rcnt).data(), type, comm);
+  MPI_Type_free(&type);
+  if (count)
+  {
+    *count = std::move(rcnt);
+  }
+  return in;
+}
+
+// The entries of every process, in rank order, on all of them. Collective.
+template <typename T>
+std::vector<T> Concatenate(MPI_Comm comm, const std::vector<T> &mine)
+{
+  const int n = static_cast<int>(mine.size());
+  std::vector<int> cnt(Mpi::Size(comm));
+  Mpi::Allgather(1, &n, cnt.data(), comm);
+  const auto dsp = Displacements(cnt);
+  std::vector<T> all(static_cast<std::size_t>(dsp.back()) + cnt.back());
+  Mpi::Allgatherv(n, mine.data(), all.data(), cnt.data(), dsp.data(), comm);
+  return all;
+}
+
+}  // namespace mpi
 
 }  // namespace palace
 
