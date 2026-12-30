@@ -749,13 +749,24 @@ for implementation details.
     `S[P<port>(<m>,<n>)<pol>][<exc>]` where `<port>` is the port index, `(<m>,<n>)` is
     the diffraction order, `<pol>` is the polarization (TE/TM or RHC/LHC for circular
     excitation), and `<exc>` is the excitation index. Values of `nan` are given to non-propagating
-    modes. The circular polarizations `"RHC"` and `"LHC"` rotate by the right-hand and
+    modes. The TE and TM parts of an order with the transverse wave vector ``\bm{k}_t`` are
+    its tangential electric fields along the unit vectors
+    ``\hat{\bm{e}}_\text{TE} = \hat{\bm{k}}_t \times \hat{\bm{n}}`` and
+    ``\hat{\bm{e}}_\text{TM} = \hat{\bm{n}} \times \hat{\bm{e}}_\text{TE}``, with
+    ``\hat{\bm{n}}`` the outward normal of the port. At normal incidence, ``\bm{k}_t = 0``,
+    ``\hat{\bm{n}}`` is replaced by the absolute values of its components, and
+    ``\hat{\bm{k}}_t`` by the first coordinate axis along which they are the smallest: for
+    a port normal to ``z``, ``\hat{\bm{e}}_\text{TE} = -\hat{\bm{y}}`` and
+    ``\hat{\bm{e}}_\text{TM} = \hat{\bm{x}}``.
+    The circular polarizations `"RHC"` and `"LHC"` rotate by the right-hand and
     left-hand rule about the direction of propagation (the IEEE convention, for the time
     dependence ``e^{i\omega t}``): that of the incident wave into the domain, and that of
     each outgoing wave out of it. A transparent structure keeps the handedness of a circular
     wave, and reflection at normal incidence on an isotropic structure reverses it. The TE
     and TM parts of a circular wave carry the same power, so that it is circular also at
-    oblique incidence.
+    oblique incidence. For the excitation of a single
+    [plane wave](../features/planewave.md) instead of a port, the S-parameters are
+    normalized to the incident plane wave, which enters through one of the ports.
 
     The port boundary must be planar and on the true boundary of the computational domain.
     The medium adjacent to the port must be homogeneous and isotropic. For a
@@ -791,9 +802,13 @@ The `Excitation` settings can either be specified as non-negative integers or bo
     the port index and excitation index must be equal. This avoids ambiguity in the scattering
     matrix.
 
-[Plane waves](../features/planewave.md) share the excitation indices of the ports. There is no
-scattering matrix with plane waves, so the excitation indices of the ports are then kept as
-given: they are not promoted to the port `"Index"`, and need not match it.
+[Plane waves](../features/planewave.md) share the excitation indices of the ports. With plane
+waves, the excitation indices of the ports are kept as given: they are not promoted to the port
+`"Index"`. Without Floquet ports, there is no scattering matrix with plane waves, and they need
+not match it. With Floquet ports, the Floquet port S-parameters of the excitations of single
+plane waves are written next to those of the single ports, which must then give their
+`"Index"` as `"Excitation"`, unless a port shares the excitation of a plane wave, which
+leaves no S-parameters.
 
 For frequency domain driven simulations only, it is possible to specify multiple excitations in the
 same simulation using different positive integers ("multi-excitation"). These excitations are

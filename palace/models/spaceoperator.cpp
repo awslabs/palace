@@ -2353,23 +2353,19 @@ auto BuildLevelParOperator<ComplexOperator>(std::unique_ptr<Operator> &&br,
 // L2-project a boundary VectorCoefficient onto the Nedelec tangent-trace space on the
 // port surface: assemble the boundary mass M_bdr on port elements and CG-solve
 // M_bdr * e = f. MFEM's ProjectBdrCoefficientTangent is a DOF-functional interpolant,
-// not an L2 projection, so it returns a different vector (see PR #684 revert).
+// not an L2 projection, so it returns a different vector (see PR #684 revert). On
+// nonconforming meshes it also evaluates the coefficient on the edges and faces of the
+// boundary, where the mode field of a wave port is not defined.
 //
 // TODO(future): Restrict the system to port-supported DOFs. The current full-T-space
 // solve with DIAG_ONE on non-port DOFs is correct but pays for a trivially-identity
 // block over most unknowns; a port-DOF-only system would be much smaller.
-void ProjectBdrCoefficientViaMassSolve(SumVectorCoefficient &fb, const LumpedPortData &data,
+void ProjectBdrCoefficientViaMassSolve(mfem::VectorCoefficient &fb,
+                                       const mfem::Array<int> &attr_list,
                                        const MaterialOperator &mat_op,
                                        FiniteElementSpace &nd_fespace, MPI_Comm comm,
                                        Vector &result)
 {
-  mfem::Array<int> attr_list;
-  for (const auto &elem : data.elems)
-  {
-    attr_list.Append(elem->GetAttrList());
-  }
-  attr_list.Sort();
-  attr_list.Unique();
   const auto &mesh = nd_fespace.GetParMesh();
   int bdr_attr_max = mesh.bdr_attributes.Size() ? mesh.bdr_attributes.Max() : 0;
   mfem::Array<int> attr_marker;
@@ -2386,10 +2382,7 @@ void ProjectBdrCoefficientViaMassSolve(SumVectorCoefficient &fb, const LumpedPor
 
   // Assemble boundary mass matrix M_bdr = ∫ φ_i · φ_j dS on port surface.
   MaterialPropertyCoefficient fb_mass(mat_op.MaxCeedBdrAttribute());
-  for (const auto &elem : data.elems)
-  {
-    fb_mass.AddMaterialProperty(mat_op.GetCeedBdrAttributes(elem->GetAttrList()), 1.0);
-  }
+  fb_mass.AddMaterialProperty(mat_op.GetCeedBdrAttributes(attr_list), 1.0);
   BilinearForm m_bdr(nd_fespace);
   if (!fb_mass.IsExactlyZero())
   {
@@ -2425,7 +2418,7 @@ void ProjectBdrCoefficientViaMassSolve(SumVectorCoefficient &fb, const LumpedPor
   pcg->SetInitialGuess(false);
   pcg->SetRelTol(1.0e-14);
   pcg->SetAbsTol(std::numeric_limits<double>::epsilon());
-  pcg->SetMaxIter(200);
+  pcg->SetMaxIter(1000);
   auto jac = std::make_unique<JacobiSmoother<Operator>>(comm);
   auto ksp = std::make_unique<BaseKspSolver<Operator>>(std::move(pcg), std::move(jac));
   ksp->SetOperators(*M_bdr, *M_bdr);
@@ -3295,12 +3288,14 @@ void SpaceOperator::GetLumpedPortExcitationVectorPrimaryEt(int port_idx,
   const auto &data = GetLumpedPortOp().GetPort(port_idx);
 
   SumVectorCoefficient fb(GetMesh().SpaceDimension());
+  mfem::Array<int> attr_list;
   for (const auto &elem : data.elems)
   {
     const double Rs = 1.0 * data.GetToSquare(*elem);
     const double Einc = std::sqrt(
         Rs / (elem->GetGeometryWidth() * elem->GetGeometryLength() * data.elems.size()));
     fb.AddCoefficient(elem->GetModeCoefficient(Einc));
+    attr_list.Append(elem->GetAttrList());
   }
 
   Et_primary.SetSize(GetNDSpace().GetTrueVSize());
@@ -3309,7 +3304,7 @@ void SpaceOperator::GetLumpedPortExcitationVectorPrimaryEt(int port_idx,
 
   // L2-project the port mode onto the ND tangent-trace space; DOF interpolation
   // gives a different vector and breaks the W-norm = 1 invariant Einc relies on.
-  ProjectBdrCoefficientViaMassSolve(fb, data, mat_op, GetNDSpace(), GetComm(),
+  ProjectBdrCoefficientViaMassSolve(fb, attr_list, mat_op, GetNDSpace(), GetComm(),
                                     Et_primary.Real());
 
   linalg::SetSubVector(Et_primary.Real(), GetNDDbcTDofLists().back(), 0.0);
@@ -3321,12 +3316,14 @@ void SpaceOperator::GetLumpedPortExcitationVectorPrimaryHtcn(int port_idx,
   const auto &data = lumped_port_op.GetPort(port_idx);
 
   SumVectorCoefficient fb(GetMesh().SpaceDimension());
+  mfem::Array<int> attr_list;
   for (const auto &elem : data.elems)
   {
     const double Rs = 1.0 * data.GetToSquare(*elem);
     const double Hinc = 1.0 / std::sqrt(Rs * elem->GetGeometryWidth() *
                                         elem->GetGeometryLength() * data.elems.size());
     fb.AddCoefficient(elem->GetModeCoefficient(Hinc));
+    attr_list.Append(elem->GetAttrList());
   }
 
   Htcn_primary.SetSize(GetNDSpace().GetTrueVSize());
@@ -3335,7 +3332,7 @@ void SpaceOperator::GetLumpedPortExcitationVectorPrimaryHtcn(int port_idx,
 
   // L2-project the port mode onto the ND tangent-trace space; DOF interpolation
   // gives a different vector and breaks the W-norm = 1 invariant Einc relies on.
-  ProjectBdrCoefficientViaMassSolve(fb, data, mat_op, GetNDSpace(), GetComm(),
+  ProjectBdrCoefficientViaMassSolve(fb, attr_list, mat_op, GetNDSpace(), GetComm(),
                                     Htcn_primary.Real());
 
   linalg::SetSubVector(Htcn_primary.Real(), GetNDDbcTDofLists().back(), 0.0);
@@ -3349,32 +3346,20 @@ void SpaceOperator::GetWavePortFieldVectorPrimaryEt(int port_idx, double omega_r
   wave_port_op.GetWavePortKn(port_idx, omega_ref);
   const auto &data = wave_port_op.GetPort(port_idx);
 
-  // Project the modal tangential E-field onto the parent ND space, restricted to the
-  // port boundary attributes. Real and imaginary parts are projected separately, since
-  // the full waveport mode is generally complex.
+  // Project the modal tangential E-field onto the ND tangent-trace space of the port. The
+  // space contains it, except on nonconforming meshes where an edge of the port hangs from
+  // a coarser element which only touches the port there. Real and imaginary parts are
+  // projected separately, since the full waveport mode is generally complex.
   Et_primary.SetSize(GetNDSpace().GetTrueVSize());
   Et_primary.UseDevice(true);
   Et_primary = 0.0;
 
-  const auto &mesh = GetNDSpace().GetParMesh();
-  int bdr_attr_max = mesh.bdr_attributes.Size() ? mesh.bdr_attributes.Max() : 0;
-  mfem::Array<int> attr_marker;
-  mesh::AttrToMarker(bdr_attr_max, data.GetAttrList(), attr_marker);
-
-  GridFunction rhs_re(GetNDSpace());
-  GridFunction rhs_im(GetNDSpace());
-  rhs_re = 0.0;
-  rhs_im = 0.0;
-  {
-    auto fb_re = data.GetModeFieldCoefficientReal(1.0);
-    rhs_re.Real().ProjectBdrCoefficientTangent(*fb_re, attr_marker);
-  }
-  {
-    auto fb_im = data.GetModeFieldCoefficientImag(1.0);
-    rhs_im.Real().ProjectBdrCoefficientTangent(*fb_im, attr_marker);
-  }
-  GetNDSpace().GetRestrictionMatrix()->Mult(rhs_re.Real(), Et_primary.Real());
-  GetNDSpace().GetRestrictionMatrix()->Mult(rhs_im.Real(), Et_primary.Imag());
+  auto fb_re = data.GetModeFieldCoefficientReal(1.0);
+  auto fb_im = data.GetModeFieldCoefficientImag(1.0);
+  ProjectBdrCoefficientViaMassSolve(*fb_re, data.GetAttrList(), mat_op, GetNDSpace(),
+                                    GetComm(), Et_primary.Real());
+  ProjectBdrCoefficientViaMassSolve(*fb_im, data.GetAttrList(), mat_op, GetNDSpace(),
+                                    GetComm(), Et_primary.Imag());
 
   linalg::SetSubVector(Et_primary.Real(), GetNDDbcTDofLists().back(), 0.0);
   linalg::SetSubVector(Et_primary.Imag(), GetNDDbcTDofLists().back(), 0.0);
