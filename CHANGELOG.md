@@ -144,6 +144,11 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     surface with a face on a plane through the center of its bounding box, such as a single
     plane across a periodic cell: the side its faces are traced from is then undefined.
     [PR 1295](https://github.com/awslabs/palace/pull/1295).
+  - `config["Solver"]["Linear"]["PCMatShifted"]` now defaults to `true` for eigenmode
+    simulations using AMS with a nonzero Floquet wave vector, as for driven simulations using
+    AMS. Without it, the linear solves could converge to wrong solutions, and the eigenvalue
+    solver to wrong modes, but at small wave vectors it takes more iterations. SchemaVer 8-0-0
+    [PR 1421](https://github.com/awslabs/palace/pull/1421).
 
 #### Performance Improvements
 
@@ -182,6 +187,15 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
 
 #### Bug Fixes
 
+  - Fixed the multigrid preconditioner with a Floquet wave vector, with which the linear
+    solver converged slowly at oblique incidence, and often not at all beyond 45°. The
+    auxiliary space smoothers now correct along the gradients of the phase-shifted fields,
+    and a real-valued coarse solve leaves out the Floquet terms. An empty cell at order 3
+    and 60° converges in 7 iterations, and did not in 200 before.
+    [PR 1421](https://github.com/awslabs/palace/pull/1421).
+  - GMRES, FGMRES and CG no longer report convergence when the residual norm is infinite,
+    for example when an AMS coarse solve overflows. They returned a zero solution, and now
+    stop with a warning. [PR 1421](https://github.com/awslabs/palace/pull/1421).
   - Fixed the stored energies of lumped capacitors and inductors in transient simulations,
     `E_cap` and `E_ind` in `domain-E.csv`, which were always zero. The inductor energy uses
     the flux linkage of each inductive lumped port, integrated in time together with the

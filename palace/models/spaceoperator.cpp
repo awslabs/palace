@@ -874,11 +874,13 @@ auto AssembleOperators(
     bool skip_zeros = false, bool assemble_q_data = false, bool flip_coarse_dfb = false,
     const MaterialPropertyCoefficient *dfb_flip_add = nullptr,
     const std::vector<PMLIntegrator> *pml = nullptr,
-    const std::vector<PMLIntegrator> *coarse_pml = nullptr)
+    const std::vector<PMLIntegrator> *coarse_pml = nullptr,
+    const MaterialPropertyCoefficient *coarse_f = nullptr)
 {
   // Optionally flip the sign of dfb on the coarse level only (see AssemblePreconditioner),
   // and add dfb_flip_add to the flipped copy. The PML integrators of the coarse level are
-  // pml, or coarse_pml if given.
+  // pml, or coarse_pml if given. If coarse_f is given, it replaces f on the coarse level,
+  // which then has none of the Floquet terms fp, frb, and fpb.
   std::optional<MaterialPropertyCoefficient> dfb_flip;
   const MaterialPropertyCoefficient *dfb_coarse = dfb;
   const bool flip_add = dfb_flip_add && !dfb_flip_add->empty();
@@ -902,8 +904,9 @@ auto AssembleOperators(
   // independent of the chosen sparse-solver representation. Fine partial-assembly levels
   // have no symbolic structure to preserve, so exact-zero terms are omitted there.
   BilinearForm coarse(fespaces.GetFESpaceAtLevel(0));
-  AddConfiguredIntegrators(coarse, df, f, dfb_coarse, fb, fp, frb, fpb, false,
-                           coarse_pml ? coarse_pml : pml);
+  AddConfiguredIntegrators(coarse, df, coarse_f ? coarse_f : f, dfb_coarse, fb,
+                           coarse_f ? nullptr : fp, coarse_f ? nullptr : frb,
+                           coarse_f ? nullptr : fpb, false, coarse_pml ? coarse_pml : pml);
   std::vector<std::unique_ptr<Operator>> ops;
   ops.reserve(fespaces.GetNumLevels());
   ops.push_back(coarse.Assemble(skip_zeros));
@@ -1075,13 +1078,21 @@ struct PMLPencil
   std::complex<double> a0 = 0.0, a1 = 0.0, a2 = 0.0, a2_floquet = 0.0;
 };
 
+// Spaces with the Floquet terms of the PML pencil (see AssemblePreconditioner).
+enum class PMLFloquetTerms : char
+{
+  ALL,
+  PRIMARY,
+  NONE
+};
+
 // Append the PML integrators for the pencil terms if the stretch is selected by filter,
 // with the stretch evaluated at omega (frequency-dependent stretch) or at its reference
 // frequency (static stretch). The auxiliary space terms are the gradient subspace
 // projections of the mass terms. For a real-valued approximation (null im), the tensors use
 // the magnitudes of the stretch factors and the Floquet cross terms are dropped. With
 // stretch_magnitude, the complex-valued terms use the magnitudes of the stretch factors
-// too.
+// too. The auxiliary space terms, or all of the terms, can leave out the Floquet terms.
 //
 // For a frequency-dependent stretch, A2(ω) = K_pml(ω) + iω C_pml(ω) - ω² M_pml(ω). The
 // stretch factors s(ω) = κ + σ / (α + iω) and therefore the PML tensors are analytic in ω,
@@ -1092,7 +1103,8 @@ void AppendPMLPencil(std::vector<PMLIntegrator> &re, std::vector<PMLIntegrator> 
                      std::vector<PMLIntegrator> *aux_re, std::vector<PMLIntegrator> *aux_im,
                      const MaterialOperator &mat_op, PMLFilter filter,
                      std::complex<double> omega, const PMLPencil &c,
-                     bool stretch_magnitude = false)
+                     bool stretch_magnitude = false,
+                     PMLFloquetTerms floquet = PMLFloquetTerms::ALL)
 {
   AppendPML(re, im, mat_op, PMLIntegKind::CURL_CURL_MASS, c.a0, c.a2, filter, omega,
             stretch_magnitude);
@@ -1100,7 +1112,7 @@ void AppendPMLPencil(std::vector<PMLIntegrator> &re, std::vector<PMLIntegrator> 
   {
     AppendPML(*aux_re, aux_im, mat_op, PMLIntegKind::DIFFUSION, 0.0, c.a2, filter, omega);
   }
-  if (mat_op.HasWaveVector())
+  if (mat_op.HasWaveVector() && floquet != PMLFloquetTerms::NONE)
   {
     const bool scaled = mat_op.HasFloquetFrequencyScaling();
     const auto c_mass = scaled ? -c.a2_floquet : c.a0, c_cross = scaled ? c.a1 : 1i * c.a0;
@@ -1111,7 +1123,7 @@ void AppendPMLPencil(std::vector<PMLIntegrator> &re, std::vector<PMLIntegrator> 
       AppendPML(re, im, mat_op, PMLIntegKind::FLOQUET_CROSS, c_cross, 0.0, filter, omega,
                 stretch_magnitude);
     }
-    if (aux_re)
+    if (aux_re && floquet == PMLFloquetTerms::ALL)
     {
       AppendPML(*aux_re, aux_im, mat_op, PMLIntegKind::FLOQUET_DIFFUSION, c_mass, 0.0,
                 filter, omega);
@@ -2491,6 +2503,20 @@ void SpaceOperator::AssemblePreconditioner(
                                                             dfbi_flip_add);
     }
   }
+
+  // All of the curl terms vanish on the gradients (∇ - ik) φ, those of the second-order
+  // absorbing BC included, so with shifted gradients the auxiliary space operators have
+  // none of the Floquet terms added below. On ∇φ, the Floquet mass term alone would cancel
+  // the mass term of the permittivity at grazing incidence. The terms of lower order in ∇
+  // of the mass matrix of (∇ - ik) φ do not matter for the smoothers and are left out.
+  //
+  // For a real-valued coarse solve, the coarse-level matrix leaves out the Floquet terms
+  // too. The cross terms, which cancel the Floquet mass term on (∇ - ik) φ, are imaginary:
+  // in the sum of the real and imaginary parts, they add to it instead, and the matrix is
+  // singular on gradients for |k × ∇φ|² = ω² με |∇φ|² / 2, from 45° incidence on.
+  const bool shifted_gradients = UseShiftedGradients();
+  const bool coarse_floquet = !(shifted_gradients && pc_coarse_real);
+  const MaterialPropertyCoefficient fr_0(fr), fi_0(fi);
   if (mat_op.HasFloquetFrequencyScaling())
   {
     // k₀-based tensors: cross terms scale with a1, mass term with a2. For the second-order
@@ -2521,8 +2547,11 @@ void SpaceOperator::AssemblePreconditioner(
   // change sign between the directions normal and tangential to the layer, which degrades
   // the effectiveness of the polynomial smoothers.
   std::vector<PMLIntegrator> pml_re, pml_im, aux_pml_re, aux_pml_im;
+  const auto pml_floquet =
+      shifted_gradients ? PMLFloquetTerms::PRIMARY : PMLFloquetTerms::ALL;
   AppendPMLPencil(pml_re, &pml_im, &aux_pml_re, &aux_pml_im, mat_op, PMLFilter::STATIC, 0.0,
-                  {a0, a1, ShiftedMassCoefficient(a2, pc_mat_shifted), a2});
+                  {a0, a1, ShiftedMassCoefficient(a2, pc_mat_shifted), a2}, false,
+                  pml_floquet);
   if constexpr (std::is_same_v<A3Type, QuasistaticLimit>)
   {
     // The quasistatic limit has no PML stretch (see IoData::CheckConfiguration).
@@ -2532,7 +2561,7 @@ void SpaceOperator::AssemblePreconditioner(
   {
     AppendPMLPencil(pml_re, &pml_im, &aux_pml_re, &aux_pml_im, mat_op,
                     PMLFilter::FREQUENCY_DEPENDENT, a3,
-                    ExtraSystemPMLPencil(a3, pc_mat_shifted));
+                    ExtraSystemPMLPencil(a3, pc_mat_shifted), false, pml_floquet);
   }
 
   // A real-valued coarse solve factors the sum Ar + Ai of the real and imaginary parts of
@@ -2548,13 +2577,16 @@ void SpaceOperator::AssemblePreconditioner(
   if (pc_coarse_real && mat_op.HasPML() && GetNDSpaces().GetNumLevels() > 1)
   {
     auto &[coarse_re, coarse_im] = coarse_pml.emplace();
+    const auto coarse_pml_floquet =
+        coarse_floquet ? PMLFloquetTerms::ALL : PMLFloquetTerms::NONE;
     AppendPMLPencil(coarse_re, &coarse_im, nullptr, nullptr, mat_op, PMLFilter::STATIC, 0.0,
-                    {a0, a1, ShiftedMassCoefficient(a2, pc_mat_shifted), a2}, true);
+                    {a0, a1, ShiftedMassCoefficient(a2, pc_mat_shifted), a2}, true,
+                    coarse_pml_floquet);
     if constexpr (!std::is_same_v<A3Type, QuasistaticLimit>)
     {
       AppendPMLPencil(coarse_re, &coarse_im, nullptr, nullptr, mat_op,
                       PMLFilter::FREQUENCY_DEPENDENT, a3,
-                      ExtraSystemPMLPencil(a3, pc_mat_shifted), true);
+                      ExtraSystemPMLPencil(a3, pc_mat_shifted), true, coarse_pml_floquet);
     }
   }
 
@@ -2568,16 +2600,20 @@ void SpaceOperator::AssemblePreconditioner(
   {
     br_vec = AssembleOperators(GetNDSpaces(), &dfr, &fr, &dfbr, &fbr, &fpr, &frbr, &fpbr,
                                skip_zeros, assemble_q_data, pc_coarse_real, &dfbr_flip_add,
-                               &pml_re, coarse_pml ? &(*coarse_pml)[0] : nullptr);
-    br_aux_vec = AssembleAuxOperators(GetH1Spaces(), &fr, &fbr, &frbr, skip_zeros,
+                               &pml_re, coarse_pml ? &(*coarse_pml)[0] : nullptr,
+                               coarse_floquet ? nullptr : &fr_0);
+    br_aux_vec = AssembleAuxOperators(GetH1Spaces(), shifted_gradients ? &fr_0 : &fr, &fbr,
+                                      shifted_gradients ? nullptr : &frbr, skip_zeros,
                                       assemble_q_data, &aux_pml_re);
   }
   if (!empty[1])
   {
     bi_vec = AssembleOperators(GetNDSpaces(), &dfi, &fi, &dfbi, &fbi, &fpi, &frbi, &fpbi,
                                skip_zeros, assemble_q_data, pc_coarse_real, &dfbi_flip_add,
-                               &pml_im, coarse_pml ? &(*coarse_pml)[1] : nullptr);
-    bi_aux_vec = AssembleAuxOperators(GetH1Spaces(), &fi, &fbi, &frbi, skip_zeros,
+                               &pml_im, coarse_pml ? &(*coarse_pml)[1] : nullptr,
+                               coarse_floquet ? nullptr : &fi_0);
+    bi_aux_vec = AssembleAuxOperators(GetH1Spaces(), shifted_gradients ? &fi_0 : &fi, &fbi,
+                                      shifted_gradients ? nullptr : &frbi, skip_zeros,
                                       assemble_q_data, &aux_pml_im);
   }
   if (pml_block)
@@ -2699,6 +2735,36 @@ void SpaceOperator::AssemblePreconditioner(
     br_aux_vec =
         AssembleAuxOperators(GetH1Spaces(), &fr, &fbr, &frbr, skip_zeros, assemble_q_data);
   }
+}
+
+std::vector<const Operator *> SpaceOperator::GetWaveVectorInterpolators()
+{
+  const auto n_levels = GetNDSpaces().GetNumLevels();
+  if (wave_vector_interp.empty())
+  {
+    // MFEM legacy assembly, as for the interpolation matrices of AMS.
+    constexpr bool skip_zeros = true;
+    mfem::VectorConstantCoefficient k(mat_op.GetWaveVector());
+    wave_vector_interp.resize(n_levels);
+    for (std::size_t l = 1; l < n_levels; l++)
+    {
+      auto &h1_fespace = GetH1Spaces().GetFESpaceAtLevel(l);
+      auto &nd_fespace = GetNDSpaces().GetFESpaceAtLevel(l);
+      mfem::DiscreteLinearOperator interp(&h1_fespace.Get(), &nd_fespace.Get());
+      interp.AddDomainInterpolator(new mfem::VectorScalarProductInterpolator(k));
+      interp.SetAssemblyLevel(mfem::AssemblyLevel::LEGACY);
+      interp.Assemble(skip_zeros);
+      interp.Finalize(skip_zeros);
+      wave_vector_interp[l] =
+          ParOperator(std::make_unique<hypre::HypreCSRMatrix>(interp.SpMat()), h1_fespace,
+                      nd_fespace, true)
+              .StealParallelAssemble();
+    }
+  }
+  std::vector<const Operator *> interps(n_levels);
+  std::ranges::transform(wave_vector_interp, interps.begin(),
+                         [](const auto &interp) { return interp.get(); });
+  return interps;
 }
 
 namespace
@@ -2897,6 +2963,12 @@ std::unique_ptr<OperType> SpaceOperator::GetPreconditionerMatrix(ScalarType a0,
 
   if constexpr (std::is_same_v<OperType, ComplexOperator>)
   {
+    if (UseShiftedGradients())
+    {
+      // The Floquet wave vector is k = ω k₀ with frequency scaling.
+      B->SetGradientShift(GetWaveVectorInterpolators(),
+                          mat_op.HasFloquetFrequencyScaling() ? std::imag(a1) : 1.0);
+    }
     if (pml_block)
     {
       // The PML regions are the subdomain of the subdomain correction of the multigrid

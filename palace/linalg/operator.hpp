@@ -442,6 +442,12 @@ private:
   // by the multigrid smoothers (empty if none).
   std::vector<std::vector<int>> smoother_masks, aux_smoother_masks;
 
+  // Shift of the gradients along which the auxiliary space smoothers correct, from ∇φ to
+  // (∇ - i s q) φ: the interpolation Π φ of q φ in the primary space at each level for a
+  // constant vector q (not owned, empty if none), and the scale s.
+  std::vector<const Operator *> grad_shifts;
+  double grad_shift_scale = 0.0;
+
 public:
   BaseMultigridOperator(std::size_t l) : OperType(0)
   {
@@ -487,6 +493,18 @@ public:
     static const std::vector<int> empty;
     return (l < aux_smoother_masks.size()) ? aux_smoother_masks[l] : empty;
   }
+
+  void SetGradientShift(std::vector<const Operator *> &&shifts, double scale)
+  {
+    grad_shifts = std::move(shifts);
+    grad_shift_scale = scale;
+  }
+  const Operator *GetGradientShift(std::size_t l) const
+  {
+    return (l < grad_shifts.size()) ? grad_shifts[l] : nullptr;
+  }
+  double GetGradientShiftScale() const { return grad_shift_scale; }
+
   auto GetNumLevels() const { return ops.size(); }
   auto GetNumAuxiliaryLevels() const { return aux_ops.size(); }
 

@@ -460,10 +460,10 @@ terms are those of the magnitudes of the stretch factors and do not absorb. A
 complex-valued coarse solve
 ([`config["Solver"]["Linear"]["ComplexCoarseSolve"]`](../config/reference.md#config-solver-linear-complexcoarsesolve))
 typically reduces the number of iterations further, at the cost of the factorization of a
-complex-valued coarse-level matrix. It is needed for convergence with Floquet periodic
-boundaries at oblique incidence, and recommended for electrically large domains (several
-wavelengths across, such as the air region around a radiating antenna), where the number of
-iterations with the real-valued coarse solve grows quickly with the size of the domain.
+complex-valued coarse-level matrix. It is recommended with Floquet periodic boundaries at
+oblique incidence, and for electrically large domains (several wavelengths across, such as
+the air region around a radiating antenna), where the number of iterations with the
+real-valued coarse solve grows quickly with the size of the domain.
 
 When the PML regions hold a significant fraction of the unknowns (for example a layer on all
 of the faces of a small domain), the sparse direct solve of the PML regions can dominate the
@@ -639,6 +639,16 @@ between the fields on the donor and receiver boundaries. The phase shift is
 ``\bm{k}_p`` is the Floquet wave vector and ``\bm{x}`` is the position vector. See
 [Floquet periodic boundary conditions](../reference.md#Floquet-periodic-boundary-conditions)
 for implementation details.
+
+By default, the coarse-level solve of the multigrid preconditioner uses a real-valued matrix,
+which leaves out the phase shift. This approximation is poor when ``|\bm{k}_p|`` is more than
+about twice the wavenumber in the material with the lowest refractive index, for example for
+the modes of slow-wave structures, and the linear solver may then not converge. Use a
+complex-valued coarse solve
+([`config["Solver"]["Linear"]["ComplexCoarseSolve"]`](../config/reference.md#config-solver-linear-complexcoarsesolve))
+in this case, or with AMS, which does not support it, the shifted preconditioner matrix
+([`"PCMatShifted"`](../config/reference.md#config-solver-linear-pcmatshifted)), which is the
+default with a Floquet wave vector.
 
 ## Lumped and wave port excitation
 

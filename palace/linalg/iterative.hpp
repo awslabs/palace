@@ -56,6 +56,10 @@ protected:
   // Enable timer contribution for Timer::PRECONDITIONER.
   bool use_timer;
 
+  // Print the outcome of the solve with the absolute residual tolerance eps, at the end of
+  // Mult.
+  void PrintSummary(const char *name, double eps) const;
+
 public:
   IterativeSolver(MPI_Comm comm, int print);
 
@@ -219,6 +223,12 @@ protected:
   // Allocate storage for solve.
   virtual void Initialize() const;
   virtual void Update(int j) const;
+
+  // Norm of the residual after iteration j, |s[j + 1]|, or NaN when the operator or the
+  // preconditioner overflows: that leaves a diagonal entry in column j of the rotated
+  // Hessenberg matrix which is not finite, while s[j + 1] can be, and a later one can
+  // vanish.
+  RealType ResidualNorm(int j) const;
 
   // Norm of the correction x_j - x₀ = V_j y_j in the current Krylov cycle, with y_j solving
   // the rotated least-squares system of iteration j. V_j is orthonormal (with CGS2, V[j] is

@@ -4,6 +4,7 @@
 #include "iodata.hpp"
 
 #include <algorithm>
+#include <array>
 #include <charconv>
 #include <cmath>
 #include <fstream>
@@ -1090,9 +1091,15 @@ void IoData::CheckConfiguration()
   }
   if (solver.linear.pc_mat_shifted < 0)
   {
-    if (problem.type == ProblemType::DRIVEN && solver.linear.type == LinearSolver::AMS)
+    if (solver.linear.type == LinearSolver::AMS &&
+        (problem.type == ProblemType::DRIVEN ||
+         (problem.type == ProblemType::EIGENMODE &&
+          boundaries.periodic.wave_vector != std::array<double, 3>{0.0, 0.0, 0.0})))
     {
-      // Default true for driven simulations using AMS.
+      // Default true for driven simulations using AMS, and for eigenmode simulations using
+      // AMS with a Floquet wave vector. The AMS coarse solve of the indefinite matrix which
+      // is not shifted can be nearly singular, and the linear solves then converge to wrong
+      // solutions.
       solver.linear.pc_mat_shifted = 1;
     }
     else if (problem.type == ProblemType::BOUNDARYMODE && solver.linear.mg_max_levels > 1)
