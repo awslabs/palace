@@ -104,18 +104,47 @@ std::array<double, 2> ReadNodeMemory()
 
 }  // namespace
 
-NodeHeadroom GetNodeHeadroom(MPI_Comm comm)
+NodeHeadroom GetNodeHeadroom(MPI_Comm comm, const std::array<double, 3> *own)
 {
-  const auto [total, available] = ReadNodeMemory();
+  const auto [total, available] =
+      own ? std::array<double, 2>{(*own)[0], (*own)[1]} : ReadNodeMemory();
   MPI_Comm node;  // a node's ranks (the processes that share its memory)
   MPI_Comm_split_type(comm, MPI_COMM_TYPE_SHARED, 0, MPI_INFO_NULL, &node);
-  double sums[2] = {static_cast<double>(memory_reporting::GetCurrentMemory()), 1.0};
+  double sums[2] = {
+      own ? (*own)[2] : static_cast<double>(memory_reporting::GetCurrentMemory()), 1.0};
   Mpi::GlobalSum(2, sums, node);
   MPI_Comm_free(&node);
-  double least[4] = {HeadroomBytes(total, sums[0], available), total, available, sums[0]};
-  double most[2] = {sums[0], sums[1]};
+  const NodeMemory reading = {total, available, sums[0], static_cast<long>(sums[1])};
+  const NodeHeadroom mine = NodeHeadroomOf({&reading, 1});
+  double least[4] = {mine.bytes, mine.total, mine.available, mine.resident_least};
+  double most[2] = {mine.resident_most, static_cast<double>(mine.ranks)};
   Mpi::GlobalMin(4, least, comm);
   Mpi::GlobalMax(2, most, comm);
+  return {least[0], least[1], most[0], least[3], least[2], static_cast<long>(most[1])};
+}
+
+NodeHeadroom NodeHeadroomOf(std::span<const NodeMemory> nodes)
+{
+  if (nodes.empty())
+  {
+    return {};
+  }
+  double least[4] = {}, most[2] = {};  // the first node's, then the least and the most
+  for (std::size_t k = 0; k < nodes.size(); k++)
+  {
+    const NodeMemory &m = nodes[k];
+    const double h = HeadroomBytes(m.total, m.resident, m.available);
+    const double low[4] = {h, m.total, m.available, m.resident};
+    const double high[2] = {m.resident, static_cast<double>(m.ranks)};
+    for (int i = 0; i < 4; i++)
+    {
+      least[i] = (k == 0) ? low[i] : std::min(least[i], low[i]);
+    }
+    for (int i = 0; i < 2; i++)
+    {
+      most[i] = (k == 0) ? high[i] : std::max(most[i], high[i]);
+    }
+  }
   return {least[0], least[1], most[0], least[3], least[2], static_cast<long>(most[1])};
 }
 
@@ -132,19 +161,27 @@ double ChunkRankBytes(double headroom_bytes, double resident_bytes, long ranks)
 }
 
 // A defect raised on some ranks (an exception's text), told on every rank before the next
-// collective: every rank throws with the texts gathered on the root (elsewhere the site).
+// collective: the root throws with the texts gathered on it, every other rank with the text
+// of the lowest rank that has one (sent from it): each names a cause in one text.
 void StopOnAnyRank(MPI_Comm comm, const std::string &local_error)
 {
-  bool failed = !local_error.empty();
-  Mpi::GlobalOr(1, &failed, comm);
-  if (!failed)
+  const int P = Mpi::Size(comm);
+  int first = local_error.empty() ? P : Mpi::Rank(comm);  // the lowest rank with a text
+  Mpi::GlobalMin(1, &first, comm);
+  if (first == P)
   {
     return;
   }
   const std::vector<char> mine(local_error.begin(), local_error.end());
   const auto all = Mpi::GatherLarge(mine, 0, comm);
+  std::string told = (Mpi::Rank(comm) == first) ? local_error : std::string();
+  auto bytes = static_cast<std::int64_t>(told.size());
+  Mpi::Broadcast(1, &bytes, first, comm);
+  told.resize(static_cast<std::size_t>(bytes));
+  Mpi::BroadcastLarge(bytes, told.data(), first, comm);
+  const std::string text = Mpi::Root(comm) ? std::string(all.begin(), all.end()) : told;
   throw std::runtime_error(std::string("IDENTIFICATION v2 STOP in ") + kEnergiesSite +
-                           ": " + std::string(all.begin(), all.end()));
+                           ": " + text);
 }
 
 double OwnedCellEnergy(const StoredCell &cell, std::span<const double> a,

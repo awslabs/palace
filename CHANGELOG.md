@@ -19,18 +19,35 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
 
 #### Interface Changes
 
-  - THE STORED 3D MODELS OF IDENTIFICATION v2 PLACED BY THE SOLVED FIELD: after the solve,
-    each field (each source) keeps the 3D owners holding the largest shares of its own thin
-    near-edge energy until those left out hold at most 1e-4 of each type's and each box's,
-    and places a hashed sample of the rest drawn by size; an owner neither kept nor sampled
-    reads raw under `NOT-PLACED-LOW-ENERGY` (counted in `ByCause`, `RawByWord` and the
-    coverage share). Each field prints, per type and target row, the sample's estimate of
-    what the owners not placed would have added, `D +- 5 s` (`palace.json` `Placing`; the
-    `information` of `surface-participation.csv`; the log); a row on which no sampled owner
-    has a term prints that it is not estimated by the sample and its thin share not placed.
-    A field with fewer than 4,096
-    3D owners places every one. The new key `"StoredModelPlacing"` of the response-correction
-    block: `"ByEnergy"` (the default) or `"All"` (every stored model placed). SchemaVer 9-1-0
+  - KEYS AND HASHES IN THE CSV OUTPUT TABLES WRITTEN AS WORDS: every cell of a key or hash
+    column writes a full SHA-256 digest as `sha256:` followed by its 64 hexadecimal digits
+    (several keys of one cell joined by `+`, each so; `-`, `MIXED` and the other words as
+    before): `key hash` of `surface-response-uncovered-energy-by-key.csv`, `stored key` of
+    `surface-response-owners.csv`, `key` of `surface-response-maxwell-runs.csv`, and
+    `DeviceKeyHash` / `ServedKeyHash` of `surface-response-impedance-features.csv` and
+    `surface-response-impedance-rule-features.csv`. A bare digest can read as a number:
+    pandas' `read_csv` crashes on one such as `314e1592...` (digits, `e`, an exponent that
+    overflows), quoted or not, and reads others as wrong numbers. Every other output is
+    unchanged; `palace.json` and the records keep the bare digests. A reader that joins a
+    table's key to them strips the prefix. `scripts/check-csv-text-cells` reports any
+    column of a run's CSV tables that mixes numbers and words, holds a word that begins
+    like a number (a cell is a number only when it is finite with an exponent of at most
+    3 digits), or mixes words with the words pandas reads as missing or non-finite (`nan`,
+    `inf`, `NA`, `None`, ...); every line is read, a `#` line too.
+
+  - THE STORED 3D MODELS OF IDENTIFICATION v2 PLACED BY THE SOLVED FIELD, ASKED BY THE KEY:
+    with `"StoredModelPlacing": "ByEnergy"`, after the solve, each field (each source) keeps
+    the 3D owners holding the largest shares of its own thin near-edge energy until those
+    left out hold at most 1e-4 of each type's and each box's, and places a hashed sample of
+    the rest drawn by size; an owner neither kept nor sampled reads raw under
+    `NOT-PLACED-LOW-ENERGY` (counted in `ByCause`, `RawByWord` and the coverage share). Each
+    field prints, per type and target row, the sample's estimate of what the owners not
+    placed would have added, `D +- 5 s` (`palace.json` `Placing`; the `information` of
+    `surface-participation.csv`; the log); a row where an owner not placed holds its region
+    and no sampled owner has a term prints that it is not estimated by the sample and its
+    thin share not placed. A field with fewer than 4,096 3D owners places every one. The new
+    key `"StoredModelPlacing"` of the response-correction block: `"All"` (the default: every
+    stored model placed, as before) or `"ByEnergy"` (the rule above). SchemaVer 9-1-0
 
   - THE CHOLESKY FRONTS OF STRUMPACK, CHOSEN BY THE PROBLEM TYPE (rulings CF-R1, CF-R2,
     CF-R11): for the symmetric positive definite matrix of an electrostatic or transient
@@ -2529,6 +2546,26 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     not flat is no free plane, and a box holding it is built without it. Straight edges under a
     bridge are served as plain straight edges: the bridge lies above the sections' box and above
     the 3D box at the rungs 3 R and 3.5 R. No Palace code or output changes.
+  - A FRONT BUILD THAT CRASHES IS BUILT ONCE MORE AT A SEED (no model that builds changes): the
+    device-cut builder's two-plane join meshes its cavity by Gmsh's Delaunay and, where that way
+    crashes twice inside the cavity's mesher or its mesh is refused, builds the model again with
+    every join by the advancing front; a front build that died by a crash inside the cavity's mesher
+    (the cavity mark left) ended the model `JOIN-FAULT`. Where nothing but such crashes went wrong in
+    the build (its front decided by two such crashes of the first way, not by a refused cavity mesh,
+    and no check or gate of the build failed before the front's crash), the model is now built once
+    more in a fresh worker with every join by the first way at Gmsh's `Mesh.RandomSeed` 2 and, if
+    that build too ends by such a crash with nothing failed before it, at 3 (`mesh.SEED_WAY_SEEDS`:
+    the next two seeds after Gmsh's default; no other basis); then `JOIN-FAULT` as before. The seed
+    is set for the cavity's mesh generation alone; every check and gate is the front build's. A
+    build is never given another seed after any check or gate of it has failed; a seed re-makes only
+    a build whose every failure was a crash of the cavity mesher. Each rung of the depth, cap and
+    wall ladders is its own build (a rung's refusal moves the ladder as before). Not inside the far
+    form's first try (its crash takes the net as before).
+    `build.json` names the way and seed of every join (`join_seed`, null when none is set; `join_way`
+    `first-seed` with `seed_way_rc`) and the crashes that decided it (`seed_decided_by`;
+    `joined_after_signal` names the seed way, `first-seed`, never the front's 2); the set's table
+    counts the models built by the seed way beside its depth line; the recheck re-joins such a model
+    at its seed. No Palace code or output changes.
 
   - THE FAR RECIPE `p10b-recipe-13` (version-2 name `-14`) beside today's `p10b-recipe-11` / `-12`,
     which stays the default and whose meshes do not change: a plan builds it only when its
@@ -3473,13 +3510,14 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
 
   - THE SERVING'S ORCHESTRATION IN BYTES (identification v2): the stored 3D models are
     placed in rounds whose size follows a byte law (a stored triangle's bytes counting the
-    field parts; a process's round 5 % of what its node's processes hold over their
-    number, at least 64 MiB, never above 1 / 12 of the node's headroom over them), not a
-    process's whole block at once; a Maxwell run's fields a batch (at most 16) are set once
-    by the same headroom (one field a batch where nothing can be read); the served models'
-    records (MA's and the stored entries') are read once a run over the processes, not on
-    the root at every batch; a placement list's work is read over the processes. Every
-    output is unchanged, at every process count and batch.
+    field parts; a process's round 5 % of what the node with the least holds over the most
+    processes on a node, at least 64 MiB, never above 1 / 12 of the least headroom over
+    them), not a process's whole block at once; a Maxwell run's fields a batch (at most 16)
+    are set once by the same headroom (one field a batch where nothing can be read); the
+    served models' records (MA's and the stored entries') are read once a run over the
+    processes, not on the root at every batch; a placement list's work is read over the
+    processes. Every output is unchanged, at every process count and batch. A stop of the
+    serving names its cause on every process, not on the root alone.
 
   - THE SERVING'S ROUNDS AND SECTION PASS LIGHTER (identification v2): the stored models'
     rounds are formed on the root by where each model's cells are (its centre located):
@@ -3508,6 +3546,26 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     `scripts/check-identificationv2-kernel-fp <build-dir>`, fails where a floating-point
     multiply, add or subtract, fused or not, lies on the path of the spread's kernels in
     the units compiled with the compiler's default contraction.
+
+  - THE REST OF THE MATCHING OVER THE WAITING PROCESSES, AND ITS FREED MEMORY GIVEN BACK
+    (identification v2): the fold decision's readings from each edge's flood on
+    (`FoldSectionsKernel`) and the provider map's uncertain corners
+    (`UncertainCornersKernel`, for chains read with the provider stage's own calls) are
+    answered by the waiting processes as the other stages' items are; the edge stage's
+    second and third subdivisions read their splits from the first (the third, the
+    surface's, only where no untagged face remains); every process, the root included,
+    builds the fillets' arc-length table at once before the edges' folds (the root built it
+    in the folds, then each other process at its first chain of the class statement while
+    the root waited: about 2 s of the wall at every process count); an exception of the
+    folds on the root is a stop told on every process; at the matching's end every process
+    gives its freed pages back to the system before the solves, and a line says how much.
+    Every output is unchanged, at every process count. The spread's packers take
+    arithmetic, enum, `std::array` and `std::pair` values only; an MPI error in its
+    messages ends the job with a line; and
+    `scripts/check-identificationv2-kernel-fp` follows every function a kernel reaches in
+    libpalace, taken addresses and pointers held in data included, failing on a
+    floating-point multiply, add or subtract in any unit whose last `-ffp-contract=` value
+    is not `off` or that is compiled with `-ffast-math` or a like flag.
 
   - A PRESCRIBED POTENTIAL'S TRACE FILE IS READ ONCE (decision 2595): the root process
     reads the file's bytes and broadcasts them, and every process parses the same bytes;
@@ -3588,6 +3646,24 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     every value is the one `GetVectorValue` gives, to the bit. Parts on more than one space,
     a cell that is not a local element and a scalar element keep the per-part form; the
     electrostatic route is unchanged.
+
+  - THE SURFACE POSTPROCESSING'S SET-UP HOLDS NOTHING OF THE WHOLE MESH'S SIZE ON A RANK
+    BUT THE ROOT AND ITS HELPERS (always on): the metal-edge extraction forms the lists of
+    the support trees of its perimeter classification (the SA sheets' perimeters, the
+    junction tests, the port faces and the domain's exterior faces) on the root alone, where
+    every rank formed them before (`mesh::GetBoundaryEdgeSegments` and
+    `mesh::GetBoundaryElementEdgeSegments` take `root_only`); the perimeter stays on the
+    root and the edge-distance trees are built there. Every other rank receives its own
+    part of each tree (cut at `EdgeDistanceTree::PartReachSquared`, whose margin bounds
+    rounding only) and makes on it the trim it made on the whole tree before, so it keeps
+    the same nodes. The parts are cut by the root below 16 ranks, else by every G-th rank
+    (a helper; G about the square root of the rank count), each from an exact copy of the
+    root's tree for the ranks of its group, one tree at a time (`ShareEdgeDistanceTree`).
+    At an `EdgeDistanceSmoothing` of 0 (the default) every output is equal bit for bit
+    (above 0: as before). A stop of the root's or a helper's steps, or a part found short,
+    stops every rank with a named error. A run with a LocalizeEdgeEnergy entry keeps the
+    trees that entry reads whole on every rank, and the perimeter there, because its table
+    sums every segment on every rank.
 
   - THE BATCHED INTERFACE EVALUATION of the interface response matrices (ruling AC-R2 Q4;
     always on): the N coefficients of the pass share, at each sample, the neighbour
@@ -3767,6 +3843,42 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     the new route stages its modes in host memory and releases its eigensolver and
     operators before the serving, as it does when fields are written. A library file is
     read by one read of its size. Every output is the same to the bit.
+  - THE SERVING'S DEVICE CELLS A PROCESS'S OWN, WITH EVERY OUTPUT UNCHANGED: after the
+    solve, every process but the first forms the device's claim-plane pieces and each
+    field's cells only where the cut-cell rules of its own elements can reach them (the
+    rules' own reach of its elements' box, with a margin of round-off), instead of the whole
+    lists on every process; the first process keeps the whole lists and shares their slots,
+    records and coordinate scale, so that every rule and every cell energy is the whole
+    lists' to the bit. Two fields' cells share their rules where the first process finds its
+    whole cells the same. A refusal of the rules' build on one process stops every process.
+  - THE SERVING'S CANDIDATE GRID FORMED ONCE, A PROCESS'S OWN, AND THE CUT-CELL RULES NEVER
+    HELD, WITH EVERY OUTPUT UNCHANGED: the grid that finds a point's candidate owners is
+    formed once a batch with the surface cells' cut (no longer by every classifier, the
+    device pieces and the port keys of every field), whole on the first process and, on
+    every other, holding only the cell blocks its keys read; the owner cells' stage reads a
+    grid of its own elements' blocks; a query outside a process's blocks stops every
+    process by name. The class table's run words stay on the first process, their one
+    reader. On the Maxwell route the fields of one cell geometry share one build of the
+    cut-cell rules whose rules are built, read by every field's sums and dropped element by
+    element, never held, and their integrands share one table of reference shapes. The cost
+    is time: the Maxwell cells' stage takes 8 to 15 percent longer (two matched pairs of
+    desktop runs of 16 fields at 8 processes; 3 to 4 percent of the run).
+  - Identification v2: the walls census of the resolution word reads most of a section
+    run's knots from the station walk's own leaves instead of locating them again. The walk
+    reports, with each piece of a wall's sub-segment, its leaf's longest edge and the part of
+    the segment that lies inside the leaf farther from its faces than any other leaf's point
+    test can reach (eight times the locator's barycentric tolerance times the mesh's largest
+    edge, on a mesh of straight tetrahedra: not a curved mesh, nor one whose node space is
+    discontinuous, as a periodic mesh's is); a knot there is held by that leaf alone and
+    takes its edge; every other knot, and every knot on another mesh, is located
+    as before. A run's lower median is taken over both sets, so every output is the same to
+    the bit where the locator's own rounding stays below its tolerance (leaves of aspect up
+    to about 3e6);
+    the log adds one line with the counts of the knots read, the knots located and the
+    wall vertices located. A periodic mesh file read with `"RemoveCurvature": true` keeps
+    its seam: its discontinuous nodes are kept, straight (order 1), instead of removed with
+    the seam they hold, which left the elements across the seam with the wrong geometry;
+    every other mesh is read as before.
 
 #### Bug Fixes
 

@@ -7,6 +7,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <limits>
+#include <memory>
 #include <stdexcept>
 #include <string>
 #include <typeinfo>
@@ -22,9 +23,9 @@ namespace
 {
 
 // The Maxwell cells' integrand keeps at most this many bytes of reference shapes a process
-// (one integrand at a time: its caller makes one for a field's pass): every distinct rule
-// point of an Order-2 run fits (about 24,600 points of 480 B of shapes each on a
-// tetrahedron); a higher order keeps what fits and evaluates the rest as before.
+// (one table: the integrands of a group of fields share it, MaxwellCellShapes): every
+// distinct rule point of an Order-2 run fits (about 24,600 points of 480 B of shapes each
+// on a tetrahedron); a higher order keeps what fits and evaluates the rest as before.
 constexpr std::size_t kMaxwellShapeBytes = std::size_t{16} << 20;
 
 [[noreturn]] void FieldRecordDefect(const std::string &what)
@@ -138,16 +139,29 @@ SurfaceDensity MaxwellFieldDensity(SurfaceDensity part_density)
   { return MaxwellWhole(part(e, 2 * F, be, x), part(e, 2 * F + 1, be, x)); };
 }
 
+std::shared_ptr<cutcell::ReferenceValueTable> MaxwellCellShapes()
+{
+  return std::make_shared<cutcell::ReferenceValueTable>(
+      cutcell::ReferenceValueTable::VectorShapes(kMaxwellShapeBytes));
+}
+
 cutcell::CellIntegrand MaxwellCellIntegrand(const mfem::ParGridFunction &E_re,
                                             const mfem::ParGridFunction &E_im)
+{
+  return MaxwellCellIntegrand(E_re, E_im, MaxwellCellShapes());
+}
+
+cutcell::CellIntegrand
+MaxwellCellIntegrand(const mfem::ParGridFunction &E_re, const mfem::ParGridFunction &E_im,
+                     std::shared_ptr<cutcell::ReferenceValueTable> shapes)
 {
   const mfem::ParFiniteElementSpace *fespace = E_re.ParFESpace();
   const int dim = fespace->GetParMesh()->SpaceDimension();
   if (E_im.ParFESpace() != fespace ||
-      fespace->FEColl()->GetRangeType(dim) != mfem::FiniteElement::VECTOR)
+      fespace->FEColl()->GetRangeType(dim) != mfem::FiniteElement::VECTOR || !shapes)
   {
     throw std::invalid_argument("MaxwellCellIntegrand: the two parts on one space of a "
-                                "vector-valued (Nedelec) collection");
+                                "vector-valued (Nedelec) collection, and a shapes table");
   }
   // ONE SHAPE EVALUATION A POINT FOR BOTH PARTS: GridFunction::GetVectorValue of an own
   // element's vector-valued field is its dofs (GetElementVDofs, GetSubVector,
@@ -174,8 +188,7 @@ cutcell::CellIntegrand MaxwellCellIntegrand(const mfem::ParGridFunction &E_re,
   // (VectorFiniteElement::CalcVShape_ND), and the cut rules' points recur element after
   // element: the kept reference shapes are the bits of that evaluation, and the product is
   // formed as there.
-  return [&E_re, &E_im, fespace, dim, at = Element(),
-          shapes = cutcell::ReferenceValueTable::VectorShapes(kMaxwellShapeBytes),
+  return [&E_re, &E_im, fespace, dim, at = Element(), shapes = std::move(shapes),
           e = mfem::Vector(dim), d = mfem::Vector(dim)](
              mfem::ElementTransformation &T, const mfem::DenseMatrix &eps) mutable
   {
@@ -215,11 +228,11 @@ cutcell::CellIntegrand MaxwellCellIntegrand(const mfem::ParGridFunction &E_re,
         at.inverse = T.InverseJacobian();
         at.inverse_set = true;
       }
-      mfem::Mult(shapes.VectorShape(*at.fe, T.GetIntPoint()), at.inverse, at.vshape);
+      mfem::Mult(shapes->VectorShape(*at.fe, T.GetIntPoint()), at.inverse, at.vshape);
     }
     else if (at.kept_shapes)
     {
-      mfem::Mult(shapes.VectorShape(*at.fe, T.GetIntPoint()), T.InverseJacobian(),
+      mfem::Mult(shapes->VectorShape(*at.fe, T.GetIntPoint()), T.InverseJacobian(),
                  at.vshape);
     }
     else

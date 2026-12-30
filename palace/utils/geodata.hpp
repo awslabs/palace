@@ -418,16 +418,19 @@ public:
 // In 2D, each selected boundary element contributes its line segment. In 3D, each
 // selected boundary face contributes its edge segments. The returned geometry is
 // replicated on every rank. If exterior_only is true, internal boundary elements are
-// omitted.
+// omitted. With root_only, the geometry is gathered on the root of the mesh's communicator
+// alone (the same list there, in the same order; empty on the other ranks).
 std::vector<BoundaryEdgeSegment>
 GetBoundaryElementEdgeSegments(const mfem::ParMesh &mesh, const mfem::Array<int> &marker,
-                               bool exterior_only = false);
+                               bool exterior_only = false, bool root_only = false);
 
 // Extract the global geometric perimeter of the boundary elements selected by marker.
-// The returned geometry is replicated on every rank. Coincident crack copies and
-// partition interfaces within the selected surface are removed.
+// The returned geometry is replicated on every rank (with root_only, on the root alone,
+// as above). Coincident crack copies and partition interfaces within the selected surface
+// are removed.
 std::vector<BoundaryEdgeSegment> GetBoundaryEdgeSegments(const mfem::ParMesh &mesh,
-                                                         const mfem::Array<int> &marker);
+                                                         const mfem::Array<int> &marker,
+                                                         bool root_only = false);
 
 inline double GetSurfaceArea(const mfem::ParMesh &mesh, int attr)
 {

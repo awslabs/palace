@@ -4,14 +4,17 @@
 #include <algorithm>
 #include <cstdint>
 #include <filesystem>
+#include <fstream>
 #include <optional>
 #include <stdexcept>
 #include <string>
 #include <vector>
 #include <mfem.hpp>
 #include <catch2/catch_test_macros.hpp>
+#include "fixtures.hpp"
 #include "models/identificationv2field.hpp"
 #include "models/identificationv2serving.hpp"
+#include "models/identificationv2servingenergies.hpp"
 #include "models/identificationv2servingsolve.hpp"
 #include "utils/communication.hpp"
 
@@ -171,4 +174,57 @@ TEST_CASE(
              a[k].build == b[k].build));
     }
   }
+}
+
+// A STOP NAMED ON EVERY RANK (StopOnAnyRank): the second build's entry cannot be read (a
+// copy of the store, its entry.json no JSON); build i is read by rank i mod P, so from 2
+// ranks on rank 1 alone meets it. Every rank stops with the build's name, the ranks that
+// read nothing among them.
+TEST_CASE_METHOD(
+    palace::test::SharedTempDir,
+    "IdentificationV2 serving A STOP NAMED ON EVERY RANK: an entry that cannot "
+    "be read by the rank it is dealt to stops every rank with its build's name",
+    "[identificationv2][Serial][Parallel]")
+{
+  const fs::path store = temp_dir / "store";
+  if (Mpi::Root(MPI_COMM_WORLD))
+  {
+    fs::copy(StoreDir(), store, fs::copy_options::recursive);
+    std::ofstream(store / kBuilds[1] / "entry.json", std::ios::trunc) << "{ no entry";
+  }
+  Mpi::Barrier(MPI_COMM_WORLD);
+  StoreReadOptions options;
+  options.developer = true;
+  ServingRoute route;
+  route.store = store;
+  ServedBuildRecords held;
+  std::string stop;
+  try
+  {
+    ReadServedBuildRecords(MPI_COMM_WORLD, route, options, ServedBy3d(kBuilds), held);
+  }
+  catch (const std::runtime_error &e)
+  {
+    stop = e.what();
+  }
+  CAPTURE(Mpi::Rank(MPI_COMM_WORLD), stop);
+  CHECK(stop.find("a served build's entry is refused at its second read: " + kBuilds[1]) !=
+        std::string::npos);
+  CHECK(stop.find(kBuilds[0]) == std::string::npos);  // the builds read are not named
+  CHECK(stop.find("second read") == stop.rfind("second read"));  // one text, every rank
+  // A defect raised on every rank: the root holds every rank's text as gathered, every
+  // other rank the lowest rank's alone (a message bounded by one text at any rank count).
+  const int rank = Mpi::Rank(MPI_COMM_WORLD), P = Mpi::Size(MPI_COMM_WORLD);
+  std::string each;
+  try
+  {
+    StopOnAnyRank(MPI_COMM_WORLD, "the defect of rank " + std::to_string(rank) + ";");
+  }
+  catch (const std::runtime_error &e)
+  {
+    each = e.what();
+  }
+  CAPTURE(rank, each);
+  CHECK(std::count(each.begin(), each.end(), ';') == (rank == 0 ? P : 1));
+  CHECK(each.find("the defect of rank 0;") != std::string::npos);
 }

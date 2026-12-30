@@ -70,7 +70,8 @@ def level(w, dev, d, tag, numbers, from_tag, R, gap_stations=False, vertex_zones
     if s == "DONE":       # the mesher's own record (a DONE without it is WORKER-DIED: mesh.mesher_record)
         rec["mesh"] = m
         if rec["mesh"]["thick"].get("per_plane") and rec["mesh"]["thick"]["ok"]:
-            rec["join"] = mesh.join(d, tag, w.gmsh, kw["z_interval_max_um"], front=w.join_front)   # R185 (1)
+            rec["join"] = mesh.join(d, tag, w.gmsh, kw["z_interval_max_um"], front=w.join_front, seed=w.join_seed,
+                                    next_seeds=w.join_next_seeds)   # R185 (1); the seed way
         ok = rec["mesh"]["thick"]["ok"] and rec["mesh"]["thin"]["ok"]   # BF-R12: both legs by the mesher's own record
         join_ok = not rec.get("join") or rec["join"]["ok"]
         ok = ok and join_ok
@@ -98,6 +99,7 @@ def level(w, dev, d, tag, numbers, from_tag, R, gap_stations=False, vertex_zones
             os.remove(th)
     else:
         rec["gates"] = {"pass": False, "failed": [s]}
+    w.gated(tag, rec["gates"])   # the seed way's rule: a failed level or leg takes the build's seeds away
     return rec
 
 
@@ -135,8 +137,10 @@ def gap_check_leg(w, dev, d, a0, tag0, R, retry=True):
     r, tag = float(a0["recipe"][0]), recipe.GAP_CHECK_TAG
     boxes, band = (f(local, r, recipe.GAP_CHECK_DIVISOR) for f in (recipe.gap_boxes, recipe.gap_band))
     if band:
-        return {"tag": tag, "from_tag": tag0, "recipe": list(a0["recipe"]), "gap_band": band, "boxes": boxes,
-                "gates": {"pass": False, "failed": ["GAP-BAND"]}}
+        L = {"tag": tag, "from_tag": tag0, "recipe": list(a0["recipe"]), "gap_band": band, "boxes": boxes,
+             "gates": {"pass": False, "failed": ["GAP-BAND"]}}
+        w.gated(tag, L["gates"])   # the seed way's rule, as a level's
+        return L
     return dict(passing_level(w, dev, d, tag, tuple(a0["recipe"]), a0, tag0, R, recipe.GAP_CHECK_DIVISOR, retry), boxes=boxes)
 
 
@@ -309,6 +313,14 @@ def first_pass_joins(d):
     return out
 
 
+def seed_way_open(front_decided):
+    """THE SEED WAY'S RULE: a build is never given another seed after any check or gate of it has failed; a seed re-makes
+    only a build whose every failure was a crash of the cavity mesher. True where FRONT_DECIDED (front_decided_by) is a
+    front decided by the first way's two marked crashes (not by an invalid cavity or by Delaunay's refusal of its boundary
+    recovery) with no attempt, level or leg of the first pass failed before them (first_pass_failed: mesh.Worker.first_failure)."""
+    return not {"first_way_invalid", "first_way_delaunay_refusal", "first_pass_failed"} & set(front_decided)
+
+
 def depth_refusal(rec):
     """P10BC-R85 (1): the first mesh of a build record (an attempt, a level or its first try, the gap check leg) whose thick
     leg the graded sweep refused at the box's depth (recipe.SWEEP_DEPTH_REFUSAL in its error): {tag, error}; else None. The
@@ -323,7 +335,7 @@ def depth_refusal(rec):
 
 
 def build_at_depth(mdir, R, kind, profile, levels, keep_meshes, zkeep_r, refused, cap_um=None, check_level=None,
-                   front_decided=None, wall_end_um=None, wall_row_um=None, far=None, first_try=False):
+                   front_decided=None, wall_end_um=None, wall_row_um=None, far=None, first_try=False, seed_decided=None):
     """the meshes of one cut model (MODEL_DIR/device.npz and row.json from devcut.cut) by the recipe at the depth ladder's rung
     ZKEEP_R (REFUSED: the rungs the graded sweep refused before it; devcut.build.build_model walks the ladder): the window
     builder's inputs at that rung, the base and the one retry, the levels asked and, for a cut of the junction-gap class, its gap
@@ -340,7 +352,14 @@ def build_at_depth(mdir, R, kind, profile, levels, keep_meshes, zkeep_r, refused
     level or the gap check leg), the window is cleared (every input and mesh of this build, as a new rung) and the model
     is built again, FRONT_DECIDED (that level's record, front_decided_by) given: a fresh worker, every join by the front.
     FIRST_TRY (build_model's net: the far form tried once): the base, each level and the gap check leg without their one
-    retry by rule; a join decided by the front is the model's own join, chosen by its mesh, and stays in it."""
+    retry by rule; a join decided by the front is the model's own join, chosen by its mesh, and stays in it.
+    THE SEED WAY, DECIDED HERE ALONE: where the front build (not the first try's: its crash takes the net,
+    as before) or a build at a seed ends by a join child's SIGSEGV in the cavity's mesher (the mark left: mesh.SeedDecided),
+    the window is cleared and the model built again, SEED_DECIDED ({seed, crashed}: seed_decided_by) given, with EVERY join
+    by the first way at mesh.SEED_WAY_SEEDS' next seed; anything else in a seed build ends as in the front build. ITS RULE:
+    a build is never given another seed after any check or gate of it has failed; a seed re-makes only a build whose every
+    failure was a crash of the cavity mesher (seed_way_open: the front decided by two marked crashes of the first way, no
+    failure before them; mesh.Worker.gated: the first failed attempt, level or leg of a build takes its seeds away)."""
     t0 = time.time()
     d = os.path.join(mdir, "mesh", "w0000")
     rec = {"model": os.path.abspath(mdir), "start": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), "kind": kind,
@@ -351,6 +370,8 @@ def build_at_depth(mdir, R, kind, profile, levels, keep_meshes, zkeep_r, refused
            "depth": {"z_keep_R": zkeep_r, "depth_um": max(3.0 * R, zkeep_r * R) + PAD_UM, "refused": list(refused)}}
     if front_decided is not None:   # P10BC-R185 (1): the level whose first way's crash decided the model's one way
         rec["front_decided_by"] = front_decided
+    if seed_decided is not None:   # the joins whose crashes decided the seed way, and this build's seed
+        rec["seed_decided_by"] = seed_decided
     try:
         recipe.check_profile(profile)
     except recipe.ProfileRefused as e:  # C3: refused by name, nothing meshed
@@ -390,19 +411,37 @@ def build_at_depth(mdir, R, kind, profile, levels, keep_meshes, zkeep_r, refused
         return rec
     os.makedirs(d, exist_ok=True)
     dev = gates.DeviceIndex(os.path.join(mdir, "device.npz"))
+    seed = None if seed_decided is None else seed_decided["seed"]   # this build's seed (None: none set)
+    way = front_decided is not None and not first_try and seed_way_open(front_decided)   # the seed way's rule (its first half)
+    nxt = () if not way else (mesh.SEED_WAY_SEEDS if seed is None else
+                              mesh.SEED_WAY_SEEDS[mesh.SEED_WAY_SEEDS.index(seed) + 1:])
     w = mesh.Worker(open(os.path.join(d, "worker.log"), "a", buffering=1), region_size_max_um=cap_um,
                     **({"wall_end_extent_um": wall_end_um} if wall_end_um is not None else {}),   # BF-R11, R14
                     **({"join_front": True} if front_decided is not None else {}),   # none when off: today's call
+                    **({"join_seed": seed} if seed is not None else {}),   # every join by the seed way
+                    **({"join_next_seeds": nxt} if nxt else {}),   # the seeds left (none in the first try or a closed way)
                     **({"far": dict(far)} if far else {}))   # the far recipe (no "form": the class switch decides)
 
     def by_the_front(e):   # P10BC-R185 (1): the model built again in a cleared window, every join by the front
         if front_decided is not None:   # the front's build never raises it: a second decision is the code's own fault
             raise e
         w.stop()
-        decided = dict(e.decision, first_pass=first_pass_joins(d), first_pass_wall_s=round(time.time() - t0, 2))
+        decided = dict(e.decision, first_pass=first_pass_joins(d), first_pass_wall_s=round(time.time() - t0, 2),
+                       **({"first_pass_failed": w.first_failure} if w.first_failure is not None else {}))   # no seed way
         clear_window(d)
         return build_at_depth(mdir, R, kind, profile, levels, keep_meshes, zkeep_r, refused, cap_um, check_level, decided,
                               wall_end_um, wall_row_um, far, first_try)   # a join by the front: the model's own, no retry
+
+    def by_the_seed(e):   # a marked crash of the front's or a seed's cavity mesher: built again at the next seed
+        if not nxt:   # join raises it only while a seed is left: anything else is the code's own fault
+            raise e
+        w.stop()
+        crashed = list((seed_decided or {}).get("crashed", [])) + [
+            dict(e.decision, first_pass=first_pass_joins(d), first_pass_wall_s=round(time.time() - t0, 2))]
+        clear_window(d)
+        return build_at_depth(mdir, R, kind, profile, levels, keep_meshes, zkeep_r, refused, cap_um, check_level,
+                              front_decided, wall_end_um, wall_row_um, far, first_try,
+                              {"seed": e.next_seed, "crashed": crashed})   # every join by the first way at that seed
     try:
         window_at(dev, mdir, d, R, zkeep_r, **({"first_row": wall_row_um} if wall_row_um is not None else {}))   # BF-R19 (1)
         rec["base"] = {k: v for k, v in mesh.base_and_retry(w, dev, d, R, **({"retry": False} if first_try else {})).items()
@@ -412,6 +451,8 @@ def build_at_depth(mdir, R, kind, profile, levels, keep_meshes, zkeep_r, refused
         rec["junction_gap_class"] = bool((rec["base"].get("junction_gap") or {}).get("class"))   # the sentence's, jgap
     except mesh.FrontDecided as e:   # the base or its retry
         return by_the_front(e)
+    except mesh.SeedDecided as e:   # the same, by the seed way
+        return by_the_seed(e)
     except records.GmshRefused as e:  # P10BC-R24: the worker's Gmsh refused by name, nothing meshed
         n = {"reason": "STAMP", "word": "GMSH", "kind": kind, "cause": "GMSH", "cause_chain": str(e), "sizes": []}
         rec["stamps"].update(gmsh=dict(w.gmsh), versions=records.lock_check(w.gmsh.get("GMSH_VERSION")))
@@ -445,6 +486,8 @@ def build_at_depth(mdir, R, kind, profile, levels, keep_meshes, zkeep_r, refused
                                     else {"tag": recipe.FAR_CHECK_TAG, "leg": None, "why": "built by today's far mesh"})
         except mesh.FrontDecided as e:   # a level, its retry, the check sample's third level, the gap check leg
             return by_the_front(e)
+        except mesh.SeedDecided as e:   # the same, by the seed way
+            return by_the_seed(e)
         except (OSError, MemoryError):   # review 3 MINOR-1: the host's (a full disk, memory): prepare.main names them
             w.stop()
             raise
@@ -475,9 +518,10 @@ def build_at_depth(mdir, R, kind, profile, levels, keep_meshes, zkeep_r, refused
         rec["joined_by_front"] = front   # (and P10BC-R185 (1): every join of a model whose first way crashed twice)
     crashed = front_decided and not {"first_way_invalid", "first_way_delaunay_refusal"} & set(front_decided)   # BF-R1,
     # BF-R5: a front decided by the mesh (an invalid cavity mesh, Delaunay's refusal) is no signal
-    signals = dict(signal_joins(tried), **({front_decided["tag"]: 2} if crashed else {}))
+    by_way = 2 if seed_decided is None else "first-seed"   # the way that made the joins: the front, or the seed way's word
+    signals = dict(signal_joins(tried), **({front_decided["tag"]: by_way} if crashed else {}))
     if signals:  # P10BC-R181: the levels whose join's first way died by SIGSEGV: {tag: 1 (then clean) or 2 (the front)}
-        rec["joined_after_signal"] = signals
+        rec["joined_after_signal"] = signals   # or 'first-seed' (the seed way: every join by the first way at a seed)
     records.write_json(os.path.join(mdir, "build.json"), rec)
     return rec
 
@@ -699,6 +743,12 @@ def front_join_count(recs):
     """P10BC-R51: how many build records of a build set were joined (at any attempt or level) by the advancing front; the
     set builder prints it beside its other counts."""
     return sum(1 for b in recs if b.get("joined_by_front"))
+
+
+def seed_way_count(recs):
+    """how many build records of a build set were BUILT by the seed way (seed_decided_by: every join by the first way at a
+    seed); the set builder prints it beside the depth line."""
+    return sum(1 for b in recs if b.get("built") and b.get("seed_decided_by"))
 
 
 def signal_joins(tried):

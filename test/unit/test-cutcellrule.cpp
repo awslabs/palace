@@ -6,8 +6,10 @@
 
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <chrono>
 #include <cmath>
+#include <cstdint>
 #include <cstdlib>
 #include <cstring>
 #include <filesystem>
@@ -18,6 +20,7 @@
 #include <optional>
 #include <random>
 #include <sstream>
+#include <stdexcept>
 #include <string>
 #include <vector>
 #include <fmt/format.h>
@@ -2452,6 +2455,85 @@ TEST_CASE("CutCellRule the rules formed once applied to several fields equal eac
   }
 }
 
+TEST_CASE("CutCellRule the rules and energies an element at a time equal the held rules "
+          "applied",
+          "[CutCell][Serial][Parallel]")
+{
+  // StreamPartitionCellEnergies over the integrands {phi's density, psi's density, 2}
+  // against BuildPartitionCellRules once and ApplyPartitionCellRules per integrand: every
+  // slot's two levels BIT FOR BIT, in 2D and 3D, on the plain and the curved fixture mesh,
+  // at every rank count, with the build's counts; slots that no segment holds: no slot met,
+  // every energy the apply's 0; an integrand's throw is the stream's (not collective).
+  MPI_Comm comm = Mpi::World();
+  const double R = 0.3, tol = 1e-12;
+  for (const int dim : {2, 3})
+  {
+    for (const int nodes : {0, 2})
+    {
+      auto serial = FixtureMesh(dim, nodes);
+      mfem::ParMesh mesh(comm, serial);
+      mfem::H1_FECollection fec(2, dim);
+      mfem::ParFiniteElementSpace fespace(&mesh, &fec);
+      mfem::ParGridFunction phi(&fespace), psi(&fespace);
+      mfem::FunctionCoefficient f([](const mfem::Vector &x)
+                                  { return std::sin(x(0)) * x(1) + x(0); });
+      mfem::FunctionCoefficient g([](const mfem::Vector &x)
+                                  { return std::cos(x(1)) + x(0) * x(0); });
+      phi.ProjectCoefficient(f);
+      psi.ProjectCoefficient(g);
+      const auto segments = PartitionSegments(dim);
+      const std::vector<cutcell::CellIntegrand> q = {
+          cutcell::PotentialDensity(phi), cutcell::PotentialDensity(psi),
+          [](mfem::ElementTransformation &, const mfem::DenseMatrix &) { return 2.0; }};
+      for (const std::vector<int> &slots :
+           {std::vector<int>{3, 0, 7, 4}, std::vector<int>{901, 902}})
+      {
+        const auto rules =
+            cutcell::BuildPartitionCellRules(fespace, segments, R, tol, slots, false);
+        const auto streamed = cutcell::StreamPartitionCellEnergies(
+            fespace, q, FixturePermittivity, segments, R, tol, slots, false, {});
+        CHECK(streamed.met.size() <= slots.size());
+        CHECK(streamed.local.size() == q.size());
+        CHECK((streamed.work.elements == rules.work.elements &&
+               streamed.work.slot_elements == rules.work.slot_elements &&
+               streamed.work.near_segments == rules.work.near_segments &&
+               streamed.work.balls == rules.work.balls &&
+               streamed.work.points == rules.work.points &&
+               streamed.work.rule_points == rules.work.rule_points));
+        for (std::size_t i = 0; i < q.size(); i++)
+        {
+          const auto held =
+              cutcell::ApplyPartitionCellRules(rules, fespace, q[i], FixturePermittivity);
+          const auto mine = streamed.Energies(i, comm);
+          REQUIRE(mine.size() == slots.size());
+          for (std::size_t k = 0; k < slots.size(); k++)
+          {
+            INFO("dim " << dim << " nodes " << nodes << " integrand " << i << " slot "
+                        << slots[k]);
+            CHECK(std::bit_cast<std::uint64_t>(mine[k][0]) ==
+                  std::bit_cast<std::uint64_t>(held[k][0]));
+            CHECK(std::bit_cast<std::uint64_t>(mine[k][1]) ==
+                  std::bit_cast<std::uint64_t>(held[k][1]));
+          }
+        }
+      }
+      const std::vector<cutcell::CellIntegrand> bad = {
+          [](mfem::ElementTransformation &, const mfem::DenseMatrix &) -> double
+          { throw std::runtime_error("a planted integrand defect"); }};
+      long long elements =
+          cutcell::BuildPartitionCellRules(fespace, segments, R, tol, {3, 0, 7, 4}, false)
+              .work.elements;
+      if (elements > 0)
+      {
+        CHECK_THROWS_AS(
+            cutcell::StreamPartitionCellEnergies(fespace, bad, FixturePermittivity,
+                                                 segments, R, tol, {3, 0, 7, 4}, false, {}),
+            std::runtime_error);
+      }
+    }
+  }
+}
+
 TEST_CASE("CutCellRule a rebuild from held rules equals the build",
           "[CutCell][Serial][Parallel]")
 {
@@ -2659,6 +2741,127 @@ TEST_CASE("CutCellRule the nearest segment by the tree equals the scan of every 
   CHECK(differing == 0);
   CHECK(compared == 60 * 400);
   CHECK(tied > 1000);
+}
+
+// CellIndicator::Classify may hold a copy of Distance (the compiler's choice;
+// cutcellrule.cpp is compiled with contraction into fused operations on): both forms, the
+// product's Classify as compiled and a copy with every call inlined
+// (internal::ClassifyInlined), must give Decide's class over the minima of Distance called
+// out of line, at radii r drawn at random and at the boundary double of r (the first r
+// whose class is 0), where one unit in the last place of either minimum moves the class at
+// more than half of the points (counted: the case sees a copy whose bits differ).
+TEST_CASE("CutCellRule Classify equals Decide over Distance out of line at the boundary r",
+          "[CutCell][Serial]")
+{
+  constexpr double inf = std::numeric_limits<double>::infinity();
+  std::mt19937_64 gen(20261229);
+  std::uniform_real_distribution<double> u(-1.0, 1.0);
+  std::size_t compared = 0, boundaries = 0, sensitive = 0;
+  for (const int dimension : {2, 3})
+  {
+    const auto point = [&]
+    { return std::array<double, 3>{u(gen), u(gen), (dimension == 3) ? u(gen) : 0.0}; };
+    std::vector<Segment> segments;
+    for (int k = 0; k < 24; k++)
+    {
+      segments.push_back({k % 3, point(), point()});
+    }
+    const CellIndicator cell(segments, 0.6, 1e-9, 1, dimension);
+    for (int n = 0; n < 2000; n++)
+    {
+      const auto c = point();
+      double owned = inf, other = inf;
+      for (std::size_t k = 0; k < cell.Size(); k++)
+      {
+        double &m = (cell.SegmentSlot(k) == cell.Slot()) ? owned : other;
+        m = std::min(m, cell.Distance(c.data(), k));
+      }
+      for (const double r : {0.0, 0.25 * u(gen) + 0.25, 1e-3})
+      {
+        CHECK(cell.Classify(c.data(), r) == cell.Decide(owned, other, r));
+        CHECK(cutcell::internal::ClassifyInlined(cell, c.data(), r) ==
+              cell.Decide(owned, other, r));
+        compared++;
+      }
+      // The class is c0 on [0, r_b) and 0 from r_b on (each condition is monotone in r):
+      // r_b by bisection on the order of the doubles' bits.
+      const int c0 = cell.Decide(owned, other, 0.0);
+      if (c0 == 0)
+      {
+        continue;
+      }
+      std::uint64_t lo = 0, hi = std::bit_cast<std::uint64_t>(4.0);
+      REQUIRE(cell.Decide(owned, other, 4.0) == 0);
+      while (hi - lo > 1)
+      {
+        const std::uint64_t mid = lo + (hi - lo) / 2;
+        ((cell.Decide(owned, other, std::bit_cast<double>(mid)) == c0) ? lo : hi) = mid;
+      }
+      const double below = std::bit_cast<double>(lo), at = std::bit_cast<double>(hi);
+      CHECK(cell.Classify(c.data(), below) == c0);
+      CHECK(cell.Classify(c.data(), at) == 0);
+      CHECK(cutcell::internal::ClassifyInlined(cell, c.data(), below) == c0);
+      CHECK(cutcell::internal::ClassifyInlined(cell, c.data(), at) == 0);
+      boundaries++;
+      const auto moved = [&](double o, double t)
+      { return cell.Decide(o, t, below) != c0 || cell.Decide(o, t, at) != 0; };
+      sensitive += (moved(std::nextafter(owned, inf), other) ||
+                    moved(std::nextafter(owned, 0.0), other) ||
+                    moved(owned, std::nextafter(other, inf)) ||
+                    moved(owned, std::nextafter(other, 0.0)))
+                       ? 1
+                       : 0;
+    }
+  }
+  CAPTURE(boundaries, sensitive);
+  CHECK(compared == 2 * 2000 * 3);
+  CHECK(boundaries > 500);
+  CHECK(2 * sensitive > boundaries);
+}
+
+// The element balls of the cut-cell rules' build (ElementBalls, where the compiler holds a
+// copy of ElementMap::Ball) against that routine called out of line, bit for bit, on
+// straight and curved (orders 2 and 3, nodes moved) elements in 2D and 3D, on every
+// process.
+TEST_CASE("CutCellRule the build's element balls are the ball routine's bits",
+          "[CutCell][Serial][Parallel]")
+{
+  for (const int dim : {2, 3})
+  {
+    for (const int order : {1, 2, 3})
+    {
+      mfem::Mesh serial =
+          (dim == 2)
+              ? mfem::Mesh::MakeCartesian2D(6, 5, mfem::Element::TRIANGLE, true, 1.3, 0.7)
+              : mfem::Mesh::MakeCartesian3D(4, 3, 3, mfem::Element::TETRAHEDRON, 1.3, 0.7,
+                                            0.9);
+      if (order > 1)
+      {
+        serial.SetCurvature(order);
+        serial.Transform(
+            [](const mfem::Vector &p, mfem::Vector &q)
+            {
+              q = p;
+              q(0) += 0.05 * std::sin(4.0 * p(1));
+              q(1) += 0.03 * std::cos(3.0 * p(0));
+            });
+      }
+      mfem::ParMesh mesh(Mpi::World(), serial);
+      std::vector<std::array<double, 4>> built, routine;
+      cutcell::internal::ElementBallsTwoWays(mesh, built, routine);
+      CAPTURE(dim, order);
+      REQUIRE(built.size() == static_cast<std::size_t>(mesh.GetNE()));
+      REQUIRE(routine.size() == built.size());
+      std::size_t differ = 0;
+      for (std::size_t e = 0; e < built.size(); e++)
+      {
+        differ += (std::memcmp(built[e].data(), routine[e].data(), sizeof(built[e])) == 0)
+                      ? 0
+                      : 1;
+      }
+      CHECK(differ == 0);
+    }
+  }
 }
 
 }  // namespace palace

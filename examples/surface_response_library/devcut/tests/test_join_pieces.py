@@ -267,8 +267,8 @@ class TestFirstWayInvalid(unittest.TestCase):
                             np.full(len(tet), 2), {(3, 2): "vacuum", (2, 3): "exterior_boundary"})
         real = join.mesh_cavity
 
-        def spoiled(gmsh, X2, S, ids, algorithm, mark=None):
-            nt, nc, en = real(gmsh, X2, S, ids, algorithm, mark)
+        def spoiled(gmsh, X2, S, ids, algorithm, mark=None, seed=None):
+            nt, nc, en = real(gmsh, X2, S, ids, algorithm, mark, seed)
             if algorithm == join.DELAUNAY:
                 e = np.asarray(en[0]).reshape(-1, 4)
                 en = [np.concatenate([e, e[:1]]).ravel()]
@@ -292,6 +292,27 @@ class TestFirstWayInvalid(unittest.TestCase):
         m = msh2.read(os.path.join(self.tmp.name, "thick.msh2"))
         self.assertEqual((rec["join_method"], set(face_counts(m.tet))), ("front", {1, 2}))
         self.assertAlmostEqual(np.abs(join.tet_volume(m.xyz, m.tet)).sum(), (9 * 6 - 3 * 2) * 5.6, places=9)
+
+    def test_the_seed_way_is_delaunay_at_its_seed_set_for_the_cavity_alone_and_checked_as_the_fronts_mesh(self):
+        """the seed way: the cavity by Delaunay with Gmsh's RandomSeed given (the first way's own is Gmsh's default 1),
+        kept with its way and seed; the spoiled Delaunay output at a seed is refused by the joined mesh's own check, never
+        as CavityInvalid (a seed build takes no decision of a way)."""
+        seen, real, p = [], join.mesh_cavity, lambda n: os.path.join(self.tmp.name, n)  # noqa: E731
+
+        def spy(gmsh, X2, S, ids, algorithm, mark=None, seed=None):
+            out = real(gmsh, X2, S, ids, algorithm, mark, seed)
+            seen.append((algorithm, gmsh.option.getNumber("Mesh.RandomSeed")))
+            return out
+        for seed, want in ((None, 1.0), (2, 2.0), (3, 3.0)):
+            with self.subTest(seed=seed), mock.patch.object(join, "mesh_cavity", side_effect=spy):
+                rec, _ = join.join(p("L1.msh2"), p("L2.msh2"), PSET, p("thick.msh2"), wall_z_interval_max_um=BOUND, seed=seed)
+                m = msh2.read(p("thick.msh2"))
+                self.assertEqual((rec.get("join_method"), rec.get("join_seed"), seen[-1], set(face_counts(m.tet))),
+                                 (None if seed is None else "first-seed", seed, (join.DELAUNAY, want), {1, 2}))
+                self.assertAlmostEqual(np.abs(join.tet_volume(m.xyz, m.tet)).sum(), (9 * 6 - 3 * 2) * 5.6, places=9)
+        with self.assertRaises(join.JoinError) as cm:
+            self.joined(seed=2)
+        self.assertNotIsInstance(cm.exception, join.CavityInvalid)
 
 
 class TestBuildRecordOfTheModelsFront(unittest.TestCase):
@@ -376,3 +397,19 @@ class TestRecheckOfAFrontDecidedHere(unittest.TestCase):
         self.assertEqual((rec["equal"], rec["differ"], rec["missing"], rec["byte_equal"]),
                          (["thick-base-plane-L1.msh2"], ["thick-base.msh2"], [], False))
         self.assertIn(words, rec["front_decided"]["base"])
+
+    def test_a_seed_built_models_joins_are_made_again_at_its_seed_and_a_front_built_ones_by_the_front(self):
+        import json
+        for extra, want in (({}, (False, None)), ({"front_decided_by": {"tag": "base"}}, (True, None)),
+                            ({"front_decided_by": {"tag": "base"}, "seed_decided_by": {"seed": 3, "crashed": []}}, (True, 3))):
+            with self.subTest(extra=sorted(extra)), tempfile.TemporaryDirectory() as d:
+                os.makedirs(os.path.join(d, "mesh", "w0000"))
+                with open(os.path.join(d, "build.json"), "w") as f:
+                    json.dump(dict({"base": {"attempts": [{"tag": "base", "recipe": [0.01, 0.25, 0.25, 0.5],
+                                                          "mesh_status": "DONE"}]}, "levels": [], "meshes": {}}, **extra), f)
+                w = mock.Mock(gmsh={})
+                w.job.side_effect = lambda d_, tag, *a, **kw: (open(os.path.join(d_, "mesh-%s.json" % tag), "w").write(
+                    json.dumps({"thick": {"per_plane": True, "ok": True}})), "DONE")[1]
+                with mock.patch.object(mesh, "Worker", return_value=w), mock.patch.object(mesh, "join") as j:
+                    build.records.recheck(d)
+                self.assertEqual((j.call_args.kwargs["front"], j.call_args.kwargs["seed"]), want)

@@ -576,6 +576,17 @@ struct MapChain
   const ChainReading *reading = nullptr;
   const StatementCalls *calls = nullptr;
 };
+// UncertainCorners of every chain (its map and its own corner rows) OVER THE RANKS, by the
+// root's spread (identificationv2spread.hpp): a chain's members' part goes out in blocks
+// of members with the chain's corner positions, its seam part with its reading; the root
+// joins a chain's positions in the serial order and makes its rows. For the stage's
+// chains alone: guards without a sink and calls for which IsProviderStageCalls holds,
+// since the kernel binds ProviderStageCalls on its rank.
+std::vector<CornerRows> UncertainCornersSpread(const RootSpread &spread,
+                                               std::span<const MapChain> chains,
+                                               std::span<const ProviderMap> maps,
+                                               std::span<const CornerRows> own);
+std::string UncertainCornersKernel(std::string_view item);
 // classify's assembly [PRh:947-962] over the chains of ONE LAYER (P3-R1 (d)): every chain's
 // corner rows, every map, the offsets over the layer's corner rows, the uncertain corners;
 // the layer's chain i reads with ChainContext{&corners, i, prune, &table}.
@@ -584,7 +595,8 @@ struct LayerMaps
   LayerCorners corners;
   std::vector<ProviderMap> maps;
 };
-LayerMaps MapLayer(std::span<const MapChain> chains, const ArmTable &table, CtxPrune prune);
+LayerMaps MapLayer(std::span<const MapChain> chains, const ArmTable &table, CtxPrune prune,
+                   const RootSpread *spread = nullptr);
 // A NON-PLANAR chain (P3-R1 (c); note 10.4, W5; W-p3c-14): its map read over the corner
 // rows and uncertain corners of the layers it meets (met, with met_z each layer's least
 // plane), each row's point (x, y, met_z) placed in the chain's own frame by place, given
@@ -620,7 +632,8 @@ struct ProviderMaps
   std::vector<ChainContext> context;
 };
 ProviderMaps MapByLayer(std::span<const MapChain> chains, const ProviderLayers &layers,
-                        const FramePlace &place, const ArmTable &table, CtxPrune prune);
+                        const FramePlace &place, const ArmTable &table, CtxPrune prune,
+                        const RootSpread *spread = nullptr);
 
 // P2's FRAME of every chain the statement read, as the map places a point (statement um):
 // (x, y, z) . e1 and (x, y, z) . e2 of chains[chain].frame (P2's ChainFrame; summed in
@@ -630,6 +643,9 @@ FramePlace FramePlaceOf(std::span<const StatementChainResult> chains);
 // The statement calls the provider stage binds (ruling P3-R9): P2's own Read,
 // SectionStretches and ArcLengthOf of identificationv2statement.hpp.
 StatementCalls ProviderStageCalls();
+// Whether every call of calls is ProviderStageCalls' own function (each target compared):
+// then a kernel that binds ProviderStageCalls on its rank reads what calls read.
+bool IsProviderStageCalls(const StatementCalls &calls);
 
 // THE PROVIDER STAGE ON THE ROOT (design note 12; identificationv2providerstage.cpp; ruling
 // P3-R25): of every chain of P2's result st (P1's order), LayersOf on raw (each chain's
@@ -650,7 +666,8 @@ struct ProviderStageResult
 ProviderStageResult RunProviderStage(const StatementStageResult &st,
                                      std::span<const std::vector<double>> raw,
                                      std::span<const StatementDumpPoints> points,
-                                     const ArmTable &table);
+                                     const ArmTable &table,
+                                     const RootSpread *spread = nullptr);
 
 // THE FILES OF PACKAGE P3's DUMP (design note 12.4; ruling P2-R29 (1): P1's test reads the
 // pass's directory against P1's, P2's and this list), in the pass's directory beside

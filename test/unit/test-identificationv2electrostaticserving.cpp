@@ -683,7 +683,10 @@ TEST_CASE_METHOD(test::PerRankTempDir,
   std::vector<SourceRawEnergies> raw(2);
   raw[0].source = 11, raw[1].source = 12;
   solve.owner_c = {17, -1};  // WR-R47 (2): the canonical owner beside the hand-over's
-  solve.stored_entry = {{"Entries3D", "key-a", "3d/a"}, {}};
+  // A stored key is written "sha256:<digits>" (CsvKey); this one crashes pandas when bare.
+  const std::string key =
+      "314e159265358979323846264338327950288419716939937510582097494459";
+  solve.stored_entry = {{"Entries3D", key, "3d/a"}, {}};
   const auto path = temp_dir / "surface-response-owners.csv";
   WriteServedOwnersTable(path.string(), solve, raw);
   std::ifstream in(path);
@@ -713,7 +716,7 @@ TEST_CASE_METHOD(test::PerRankTempDir,
   CHECK(std::stod(rows[0][Column("owner c (canonical index)")]) == 17.0);
   CHECK(std::stod(rows[1][Column("owner c (canonical index)")]) == -1.0);
   CHECK((rows[0][Column("stored list")] == "Entries3D" &&
-         rows[0][Column("stored key")] == "key-a" &&
+         rows[0][Column("stored key")] == "sha256:" + key &&
          rows[0][Column("stored build")] == "3d/a"));
   CHECK((rows[1][Column("stored list")] == "-" && rows[1][Column("stored key")] == "-" &&
          rows[1][Column("stored build")] == "-"));

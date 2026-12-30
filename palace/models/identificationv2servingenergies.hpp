@@ -91,7 +91,20 @@ struct NodeHeadroom
          available = 0.0;
   long ranks = 1;
 };
-NodeHeadroom GetNodeHeadroom(MPI_Comm comm);
+// `own`: this rank's own reading in bytes {total, available, resident} (a test's entry
+// point; null: read here).
+NodeHeadroom GetNodeHeadroom(MPI_Comm comm, const std::array<double, 3> *own = nullptr);
+// One node's memory in bytes as GetNodeHeadroom combines it: the total and available one
+// of its ranks read (0: not read), its ranks' resident memory summed and their number.
+struct NodeMemory
+{
+  double total = 0.0, available = 0.0, resident = 0.0;
+  long ranks = 1;
+};
+// THE COMBINATION OF THE NODES' READINGS (GetNodeHeadroom's arithmetic, pure): `bytes` the
+// least HeadroomBytes(total, resident, available) over the nodes; the least total,
+// available and resident; the most resident and ranks. No node: the default (unknown).
+NodeHeadroom NodeHeadroomOf(std::span<const NodeMemory> nodes);
 // THE SHARE: what the laws count (a batch's held fields with one round of the stored
 // models; a rank's chunk) may take kHeadroomShare of the headroom. Derived from counts:
 // with one field held a batch counted 7.01 GiB a node on a chip of 3,840 ranks while the
@@ -342,7 +355,9 @@ std::vector<ServedRecord> GatherServedRecords(const std::vector<ServedRecord> &r
                                               MPI_Comm comm);
 
 // A defect raised on some ranks (an exception's text), told on every rank before the next
-// collective: every rank throws std::runtime_error with the texts gathered on the root.
+// collective: the root throws std::runtime_error with the texts gathered on it, every other
+// rank with the text of the lowest rank that has one (each rank names a cause; a message
+// other than the root's holds one text, whatever the number of ranks with a defect).
 void StopOnAnyRank(MPI_Comm comm, const std::string &local_error);
 
 // THE PLAN'S PIECES IN BYTES (the driver's blocks to the ranks, W3d): every field of each,

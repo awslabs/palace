@@ -23,6 +23,7 @@
 #include "models/identificationv2library.hpp"
 #include "models/identificationv2stations.hpp"
 #include "models/identificationv2walkmeshtables.hpp"
+#include "models/identificationv2wallscensus.hpp"
 #include "models/surfaceresponselocator.hpp"
 #include "utils/communication.hpp"
 #include "utils/npyarray.hpp"
@@ -702,6 +703,7 @@ std::vector<StretchApplication> ApplySectionsAtStations(
   // THE SEEDS (one per item end), located; each found seed starts its item in the holding
   // cell's rank.
   WalkMesh walk(mesh);
+  const double knot_unit = WalkedKnotUnit(mesh);  // the walls census's band (collective)
   std::vector<std::vector<double>> to(size);
   double count = static_cast<double>(seeds.size());
   Mpi::GlobalSum(1, &count, comm);
@@ -772,11 +774,13 @@ std::vector<StretchApplication> ApplySectionsAtStations(
           r[before + q] = fields[fi]->GetValue(cell, ip[q]);
         }
       }
+      const auto knot = WalkedKnotPiece(mesh, cell, item.p0, item.p1, knot_unit);
+      r.insert(r.end(), knot.begin(), knot.end());  // the walls census's report
     }
   }
   const auto from = Exchange(std::move(to), comm);
   // Per owned item its pieces, sorted by (t0, t1, values): the order every partition gives.
-  const std::size_t record = 3 + F * m;
+  const std::size_t record = 3 + F * m + kWalkedKnotPieceValues;
   std::vector<std::vector<std::vector<double>>> pieces(owned.size());
   for (const auto &r : from)
   {
@@ -852,6 +856,16 @@ std::vector<StretchApplication> ApplySectionsAtStations(
     const auto &st = stations[app.stretch].stations;
     app.groups.resize(F);
     app.sums.resize(F);
+    // The walls census's knots read from their walked leaves, a station at a time.
+    app.knot_edges.resize(subs[ai].empty() ? 0 : st.size());
+    for (std::size_t j = 0; j < app.knot_edges.size(); j++)
+    {
+      app.knot_edges[j] = WalkedKnotEdges(
+          b.stored.X, subs[ai],
+          FrameOfStation(st[j], s.metal_side, SectionStationSz(s.substrate_side)), ls,
+          knot_unit, [&](std::size_t u) -> const std::vector<std::vector<double>> &
+          { return pieces[walls[ai][j][u]]; });
+    }
     // The electrostatic route's check reads the contact runs of the section's SMP; an entry
     // without one has none to read (in a run it is GROUPS before the walk): not checked.
     const auto *runs =
