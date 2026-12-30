@@ -854,6 +854,62 @@ TEST_CASE(
   CHECK((lists > 0 && stops > 0));
 }
 
+TEST_CASE("IdentificationV2 the candidate grid's cell blocks held as runs: runs that touch "
+          "in a column are one run, and a filled gap joins three",
+          "[identificationv2][Serial]")
+{
+  // One column (b_0, b_1) = (0, 0) of blocks of 4 cells (R = 0.5: a block is 2.0 long): box
+  // A adds b_2 in [0, 2] and B [3, 5] (they touch at the seam 2 | 3); C adds [7, 8] and D
+  // [10, 11], compacted apart; then E fills the gap [9, 9]; block 6 stays out. The set is
+  // two runs; a query across each seam lists the whole grid's candidates, and a query that
+  // meets block 6 stops naming it. A join that is missed stops a seam's query at a block
+  // the set holds; a join made across a gap lists where the query must stop.
+  const double R = 0.5, r = R + 1e-9;
+  const std::int64_t side = CellBlocks::SideFor(r, R);
+  REQUIRE(side == 4);
+  std::vector<OwnerSegment> segs(1);
+  segs[0].a = {1.0, 1.0, 0.0};
+  segs[0].b = {1.25, 1.0, 24.0};
+  const SegmentGrid whole(segs, R);
+  CellBlocks blocks(R, side);
+  // A box at x = y = 1 with the reach 0.1 takes the cells 0 to 3 there (block 0) and the
+  // cells [floor((z_lo - 0.1) / R) - 1, floor((z_hi + 0.1) / R) + 1] along the column.
+  const auto add = [&](double z_lo, double z_hi)
+  { blocks.Add({1.0, 1.0, z_lo}, {1.0, 1.0, z_hi}, 0.1); };
+  add(1.0, 5.0);              // A: cells 0 to 11, blocks 0 to 2
+  add(7.0, 10.0);             // B: cells 12 to 21, blocks 3 to 5
+  add(15.0, 16.5);            // C: cells 28 to 34, blocks 7 to 8
+  add(21.0, 22.5);            // D: cells 40 to 46, blocks 10 to 11
+  CHECK(blocks.Runs() == 3);  // [0, 5], [7, 8], [10, 11]
+  add(19.0, 19.0);            // E: cells 36 to 39, block 9
+  const SegmentGrid mine(segs, R, blocks);
+  CHECK(blocks.Runs() == 2);                // [0, 5], [7, 11]
+  for (const double z : {6.0, 18.0, 20.0})  // the seams 2 | 3, 8 | 9 and 9 | 10
+  {
+    const Point3 x{1.0, 1.0, z};
+    CAPTURE(z);
+    std::vector<std::int32_t> found;
+    CHECK_NOTHROW(found = mine.Near(x, 0.6));
+    CHECK(!found.empty());
+    CHECK(found == whole.Near(x, 0.6));
+  }
+  for (const double z : {12.0, 14.0})  // blocks 5 and 6, then 6 and 7
+  {
+    CAPTURE(z);
+    bool named = false;
+    try
+    {
+      (void)mine.Near({1.0, 1.0, z}, 0.6);
+    }
+    catch (const std::logic_error &e)
+    {
+      named = std::string(e.what()).find("reads the cell block (0, 0, 6), ") !=
+              std::string::npos;
+    }
+    CHECK(named);
+  }
+}
+
 // PieceDirection is called or inlined by the owner rules of identificationv2ownercells.cpp
 // (PlusSideOwner's wall and wedge, KeptCandidates' dominated feet, WedgeOwner) as the
 // compiler chooses. That file is compiled with -ffp-contract=off (palace/CMakeLists.txt),
