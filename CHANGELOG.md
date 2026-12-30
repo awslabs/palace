@@ -377,6 +377,8 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     not match their data, and for truncated binary files, which could crash *Palace* or give
     a wrong mesh. They are now rejected with an error.
     [PR 1409](https://github.com/awslabs/palace/pull/1409).
+  - Fixed the COMSOL mesh reader for text files (`.mphtxt`) with Windows line endings, which
+    were rejected. [PR 1418](https://github.com/awslabs/palace/pull/1418).
 
 #### Documentation
 
