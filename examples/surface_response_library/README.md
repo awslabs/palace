@@ -347,9 +347,9 @@ FAILED DISK-FULL, rc 2. Each worker leads a process group of its own with the me
 step's end kills those groups, and a worker ends its group when the step's process ends (a parent-death signal), so no
 process of the step outlives it; SIGTERM ends a step the same way (STOPPED SIGTERM, then its END line, rc 143). A unit
 that hangs hangs its step (no limit a unit, as before): the launcher's own time limit stops it. A step that printed no
-END line was killed (SIGKILL, or a signal before it began). At W 1 the units run in the step's own process: a kill of that
-process alone leaves its mesher to end at its job's end (its input closed); a launcher that stops the step's whole
-process group leaves nothing.
+END line was killed (SIGKILL, or a signal before it began). At W 1 the units run in the step's own process: a SIGTERM
+or a kill of that process alone leaves a mesher it was running to end by itself (its input closed); a launcher that stops
+the step's whole process group or session (the slot tool stops the session) leaves nothing.
 
 THE ENTRY STEP'S TWO JSON FILES (the job driver writes them; until it is installed, write them by
 hand from `build-list.tsv` and the harness's run directories: the path with no job driver):
