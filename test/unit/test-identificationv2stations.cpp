@@ -2037,6 +2037,55 @@ TEST_CASE(
       });
 }
 
+TEST_CASE("IdentificationV2 stations: a rank's vertex box holds every vertex, the last one "
+          "among them",
+          "[identificationv2][Serial][Parallel]")
+{
+  // A known answer on every partition, with and without Nodes: each rank's last vertex
+  // moved out to (40 + rank, -40, 40), alone beyond the box; the vertex box is the min /
+  // max of WalkVertex over every vertex, in the length scale's units (2 here).
+  const double ls = 2.0;
+  constexpr double inf = std::numeric_limits<double>::infinity();
+  ForEachPartition(
+      [&](bool renumbered) { return Box(BoxSpec{}, renumbered); },
+      [&](mfem::ParMesh &mesh)
+      {
+        const int nv = mesh.GetNV(), rank = Mpi::Rank(mesh.GetComm());
+        const std::array<double, 3> far = {40.0 + rank, -40.0, 40.0};
+        if (nv > 0 && mesh.GetNodes() != nullptr)
+        {
+          mfem::GridFunction &nodes = *mesh.GetNodes();
+          mfem::Array<int> dofs;
+          nodes.FESpace()->GetVertexDofs(nv - 1, dofs);
+          for (int d = 0; d < 3; d++)
+          {
+            nodes(nodes.FESpace()->DofToVDof(dofs[0], d)) = far[d];
+          }
+        }
+        else if (nv > 0)
+        {
+          std::copy(far.begin(), far.end(), mesh.GetVertex(nv - 1));
+        }
+        std::array<double, 6> want = {inf, inf, inf, -inf, -inf, -inf};
+        for (int v = 0; v < nv; v++)
+        {
+          const auto x = WalkVertex(mesh, v);
+          for (int c = 0; c < 3; c++)
+          {
+            want[c] = std::min(want[c], x[c] / ls);
+            want[3 + c] = std::max(want[3 + c], x[c] / ls);
+          }
+        }
+        const auto box = MeshVertexBox(mesh, ls);
+        CAPTURE(rank, nv);
+        CHECK(box == want);
+        if (nv > 0)  // the moved vertex bounds the box alone
+        {
+          CHECK((box[3] == far[0] / ls && box[1] == far[1] / ls && box[5] == far[2] / ls));
+        }
+      });
+}
+
 TEST_CASE(
     "IdentificationV2 stations: a rank's dealt part that lacks runs names each run by "
     "its index in the whole list",
