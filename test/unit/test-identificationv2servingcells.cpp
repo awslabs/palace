@@ -2659,6 +2659,78 @@ TEST_CASE(
   CHECK_THROWS_AS(RunCells({0.0}, {1.0, 2.0}, {0}, false, 1.0), std::logic_error);
 }
 
+TEST_CASE("IdentificationV2 serving THE RUN HOLDING A FOOT BY CELLS: on a closed chain the "
+          "cell beyond each end of a run holds the feet the fold carries across that end",
+          "[identificationv2][Serial]")
+{
+  // Runs whose bounds lie whole lengths off the chain (lo = q w + j L, |j| <= 3, w the
+  // cells' width) and feet at each bound, one ulp off it and a length off it: the fold of
+  // s - lo, rounded at the scale of j L, holds a foot whose own folded place lies in the
+  // cell before the run's first cell. The cells reach it by the cell beyond each end alone
+  // (a cell is at least 2^-24 of the length): First(s) == Walk(s) for every foot, such feet
+  // are met, and none lies further than one cell off its run's cells.
+  long asked = 0, differ = 0, beyond = 0, farther = 0;
+  for (const double L : {1.0, 3.0, 7.25, 1234.5, 1e5 / 3.0})
+  {
+    for (const std::size_t n : {std::size_t{48}, std::size_t{97}, std::size_t{256}})
+    {
+      const double w = L / static_cast<double>(n);  // n placed runs: n cells
+      const auto cell = [&](double x)
+      {
+        const double c = std::floor(x / w);
+        return (c >= static_cast<double>(n)) ? n - 1
+                                             : static_cast<std::size_t>(std::max(c, 0.0));
+      };
+      for (int j = -3; j <= 2; j++)  // every bound within four lengths
+      {
+        std::vector<double> lo(n), hi(n);
+        std::vector<std::uint8_t> cl(n);
+        for (std::size_t p = 0; p < n; p++)
+        {
+          const std::size_t q = (p * 37 + static_cast<std::size_t>(j + 3)) % n;
+          lo[p] = static_cast<double>(q) * w + static_cast<double>(j) * L;
+          hi[p] = lo[p] + w * (0.5 + static_cast<double>(p % 3));
+          cl[p] = (p % 2 == 0) ? 1 : 0;
+        }
+        const RunCells cells(lo, hi, cl, true, L);
+        REQUIRE_FALSE(cells.Walked());
+        for (std::size_t p = 0; p < n; p++)
+        {
+          const double f = NonNegativeRemainder(lo[p], L),
+                       g = NonNegativeRemainder(hi[p], L);
+          for (const double s :
+               {f, std::nextafter(f, -L), std::nextafter(f, 2 * L), f + L, g,
+                std::nextafter(g, -L), std::nextafter(g, 2 * L), g - L, lo[p], hi[p],
+                std::nextafter(lo[p], -4 * L), std::nextafter(hi[p], 4 * L)})
+          {
+            const auto a = cells.Walk(s);
+            asked++, differ += (a != cells.First(s)) ? 1 : 0;
+            if (a < 0)
+            {
+              continue;
+            }
+            const auto r = static_cast<std::size_t>(a);
+            const double start = NonNegativeRemainder(lo[r], L);
+            const std::size_t first = cell(start), at = cell(NonNegativeRemainder(s, L));
+            const auto last =
+                static_cast<std::size_t>(std::floor((start + (hi[r] - lo[r])) / w));
+            const std::size_t from_first = (at + n - first) % n, own = last - first;
+            if (from_first > own)  // outside the cells the run's span touches
+            {
+              beyond++;
+              farther += (from_first != n - 1 && from_first != own + 1) ? 1 : 0;
+            }
+          }
+        }
+      }
+    }
+  }
+  CAPTURE(asked, beyond);
+  CHECK(differ == 0);
+  CHECK(beyond > 0);    // the feet the cell beyond an end alone holds
+  CHECK(farther == 0);  // the fold's rounding is below one cell
+}
+
 TEST_CASE(
     "IdentificationV2 serving THE RUN HOLDING A FOOT BY CELLS: a classifier's long lists "
     "key the walk's run",

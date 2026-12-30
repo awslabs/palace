@@ -142,13 +142,13 @@ struct SampleKey
 // none. First(s) == Walk(s) for every s: each run is registered, in the list's order, in
 // every cell of the chain's arclength its span can touch (an open chain: the cell index is
 // a non-decreasing function of s and a run takes cell(lo) to cell(hi); a closed chain: the
-// arc from lo - m to hi + m, m = 1e-9 of the length, far above the fold's rounding (a few
-// ulp of eight lengths), and one more cell at each end), so every run that holds s is among
-// its cell's candidates, which are asked Holds in the same two passes. A list the cells
-// cannot place (a bound not finite or, on a closed chain, beyond four lengths; a closed
-// chain without a positive finite length; more than 32 registrations a run and 1024; more
-// than 2^24 runs) is walked, as is a foot beyond four lengths of a closed chain.
-// std::logic_error: not one span and one flag a run.
+// arc from lo to hi and one more cell at each end, a cell being at least 2^-24 of the
+// length (at most 2^24 runs), far above the fold's rounding (a few ulp of eight lengths)),
+// so every run that holds s is among its cell's candidates, which are asked Holds in the
+// same two passes. A list the cells cannot place (a bound not finite or, on a closed chain,
+// beyond four lengths; a closed chain without a positive finite length; more than 32
+// registrations a run and 1024; more than 2^24 runs) is walked, as is a foot beyond four
+// lengths of a closed chain. std::logic_error: not one span and one flag a run.
 class RunCells
 {
 public:

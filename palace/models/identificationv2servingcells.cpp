@@ -616,8 +616,10 @@ RunCells::RunCells(std::vector<double> lo_, std::vector<double> hi_,
   {
     cells = 1, width = 0.0;  // one cell holds every run
   }
-  // A run's cells: [first, first + count) (a closed chain: on the circle).
-  const double margin = 1e-9 * length;
+  // A run's cells: [first, first + count) (a closed chain: on the circle, from the cell
+  // before lo's to the cell after hi's: a cell is at least 2^-24 of the length (at most
+  // 2^24 runs), far wider than the fold's rounding (a few ulp of eight lengths), so a foot
+  // the run holds, folded, lies in the run's cells or in the one beyond an end).
   const auto span = [&](std::size_t p, std::size_t &first, std::size_t &count)
   {
     first = 0, count = (hi[p] - lo[p] >= 0.0) ? 1 : 0;
@@ -630,11 +632,10 @@ RunCells::RunCells(std::vector<double> lo_, std::vector<double> hi_,
       first = Cell(lo[p]), count = Cell(hi[p]) - first + 1;  // Cell: non-decreasing
       return;
     }
-    const double reach = ((hi[p] - lo[p]) + 2.0 * margin) / width;  // in cells
+    const double reach = (hi[p] - lo[p]) / width;  // in cells
     const bool all = !(reach < static_cast<double>(cells) - 4.0);
-    first = all ? 0
-                : (Cell(owners::NonNegativeRemainder(lo[p] - margin, length)) + cells - 1) %
-                      cells;
+    first =
+        all ? 0 : (Cell(owners::NonNegativeRemainder(lo[p], length)) + cells - 1) % cells;
     count = all ? cells : static_cast<std::size_t>(std::floor(reach)) + 4;  // + its ends
   };
   std::size_t all = 0;  // the registrations: bounded before any cell is touched
