@@ -7,6 +7,7 @@
 #include <algorithm>
 #include <complex>
 #include <initializer_list>
+#include <limits>
 #include <map>
 #include <memory>
 #include <optional>
@@ -367,6 +368,8 @@ protected:
   bool reduced_postprocessing_ready = false;
   std::set<int> reduced_postprocessing_checked;  // Excitations checked
   double reduced_postprocessing_tol = 0.0;
+  static constexpr double reduced_roundoff_tol =
+      1.0e7 * std::numeric_limits<double>::epsilon();
   Eigen::MatrixXd reduced_energy_E, reduced_curl_R, reduced_port_V;
   std::map<int, std::pair<Eigen::MatrixXd, Eigen::MatrixXd>> reduced_domain_energy;
   // Projections of the unit mass forms of the frequency-dependent materials, weighted at

@@ -2630,8 +2630,7 @@ void PostOperator<solver_t>::ConfigureReducedPostprocessing(const RomOperator &r
   reduced_postprocessing_ready = false;
   reduced_postprocessing_checked.clear();
   // A tenth of the PROM tolerance, but not below the round-off of the reduced outputs.
-  reduced_postprocessing_tol =
-      std::max(0.1 * tol, 1.0e7 * std::numeric_limits<double>::epsilon());
+  reduced_postprocessing_tol = std::max(0.1 * tol, reduced_roundoff_tol);
   reduced_surface_flux_forms.clear();
   reduced_interface_energy.clear();
   reduced_probe_E.resize(0, 0);
@@ -3137,19 +3136,26 @@ void PostOperator<solver_t>::MeasureAndPrintReduced(int ex_idx, int step,
                 [](const auto &vi) { return vi.S; });
   MFEM_VERIFY(reduced.surface_flux_i.size() == full.surface_flux_i.size(),
               "Reduced and full postprocessing report different surface fluxes!");
-  double flux_scale = 0.0;
+  // The flux types can differ by orders of magnitude, so each has its own scale: the
+  // largest value, but not below the round-off of a flux of the total field energy, since a
+  // flux can be zero, like the magnetic one of a PEC surface.
+  const double flux_floor = reduced_roundoff_tol / reduced_postprocessing_tol;
+  std::map<SurfaceFlux, double> flux_scale = {
+      {SurfaceFlux::ELECTRIC, flux_floor * std::sqrt(E_all)},
+      {SurfaceFlux::MAGNETIC, flux_floor * std::sqrt(H_all)},
+      {SurfaceFlux::POWER, flux_floor * std::sqrt(E_all * H_all)}};
   for (const auto &data : full.surface_flux_i)
   {
-    flux_scale = worst(flux_scale, std::abs(data.Phi));
+    auto &scale = flux_scale.at(data.type);
+    scale = worst(scale, std::abs(data.Phi));
   }
   for (std::size_t i = 0; i < full.surface_flux_i.size(); i++)
   {
     MFEM_VERIFY(reduced.surface_flux_i[i].idx == full.surface_flux_i[i].idx &&
                     reduced.surface_flux_i[i].type == full.surface_flux_i[i].type,
                 "Reduced and full surface fluxes are in different order!");
-    rel_error = worst(rel_error,
-                      std::abs(reduced.surface_flux_i[i].Phi - full.surface_flux_i[i].Phi) /
-                          std::max(flux_scale, 1.0e-300));
+    compare(std::abs(reduced.surface_flux_i[i].Phi - full.surface_flux_i[i].Phi), 0.0,
+            flux_scale.at(full.surface_flux_i[i].type));
   }
   MFEM_VERIFY(reduced.interface_eps_i.size() == full.interface_eps_i.size(),
               "Reduced and full postprocessing report different interface energies!");
