@@ -3834,7 +3834,9 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     field, from the pass through the stored models' stage; nothing when every stored model
     is placed), each sample accepted by its image counted once as before; a cell ledger's
     labels of a box are read from the box's own range. On two processes the device pieces'
-    line says "the one rank".
+    line says "the one rank". A read of kept terms formed on another cut, on another keyed
+    list or for another field or part stops by name on every process, as does a defect in
+    forming a field's classes in the Maxwell serving's ledgers.
 
 #### Bug Fixes
 
