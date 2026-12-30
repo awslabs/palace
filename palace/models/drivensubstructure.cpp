@@ -767,6 +767,7 @@ void DrivenSubstructure::Factor(Side &side, double omega, int ny,
     options.space = &space_op.GetNDSpace().Get();
     options.attributes = env.attrs;
     options.leaf_rows = leaf_rows;
+    options.order = order;
     options.border = ny;
     if (side.real)
     {
