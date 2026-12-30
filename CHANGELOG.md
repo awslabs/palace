@@ -87,6 +87,10 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     `FloquetPort`, `SurfaceCurrent`, `FluxLoop`, and `Terminal` entries share one pool of
     indices, with the custom keyword `"x-palace-index-pool"`, for tools which write
     configuration files. [PR 1370](https://github.com/awslabs/palace/pull/1370).
+  - Floquet port S-parameters (`port-floquet-S.csv`) for the excitations of a plane wave on
+    a periodic cell, normalized to the incident plane wave: the reflection and transmission
+    coefficients of each diffraction order
+    [PR 1324](https://github.com/awslabs/palace/pull/1324).
 
 #### Interface Changes
 
