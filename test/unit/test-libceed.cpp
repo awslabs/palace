@@ -2907,7 +2907,8 @@ TEST_CASE("libCEED packed complex QData application",
   }
   else
   {
-    REQUIRE(num_packed == Mpi::Size(Mpi::World()));
+    // Leaves with nonsymmetric tensors keep their original action.
+    REQUIRE(num_packed == (nonsymmetric ? 0 : Mpi::Size(Mpi::World())));
   }
   if (mesh_file && std::string(mesh_file) == "fichera-tet.mesh" && !nested)
   {
