@@ -361,12 +361,12 @@ band and a tenth of its width on either side (down to half its lowest frequency)
 with the factors of condensations of the environment at shifts from below the band upward, kept for
 them (about twice the memory of a condensation). The condensations at the shifts are samples of the
 remainder, and count among the `"AdaptiveMaxSamples"` of `"Substructuring"`. Each mode's term of the
-condensed environment is ``-\bm{u}(\omega)\bm{u}(\omega)^T / ((i\omega - \lambda)\, n)``, with
-``\bm{u}`` its coupling to the interface and ``n`` its normalization, and likewise of the condensed
-sources and port values. A saved model holds the modes, which an online sweep adds back. The modes
-are those of environments with lumped ports, without wave ports or second-order absorbing
-boundaries, which would make them depend on the frequency: with those, the sampling is as without
-it, with a warning. It needs *Palace* built with SLEPc.
+condensed environment is ``-\bm{u}\bm{u}^T / (i\omega - \lambda)``, with ``\bm{u}`` the coupling of
+the normalized mode to the interface at its pole ``\lambda``, and likewise of the condensed sources
+and port values. A saved model holds the modes, which an online sweep adds back. The modes are those
+of environments with lumped ports, without wave ports or second-order absorbing boundaries, which
+would make them depend on the frequency: with those, the sampling is as without it, with a warning.
+It needs *Palace* built with SLEPc.
 
 The samples are then to be exact (`"CompressionTol"` 0): near a sharp mode, a compressed sample is
 off by about the tolerance over the distance to the mode, which the mode held apart cannot cancel,
