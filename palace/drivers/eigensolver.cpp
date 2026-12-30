@@ -855,11 +855,20 @@ EigenSolver::Solve(const std::vector<std::unique_ptr<Mesh>> &mesh) const
   }
 
   // Set up the linear solver required for solving systems involving the shifted operator
-  // (K - σ² M) or P(iσ) = (K + iσ C - σ² M) during the eigenvalue solve. The
-  // preconditioner for complex linear systems is constructed from a real approximation
-  // to the complex system matrix.
+  // (K - σ² M) or P(iσ) = (K + iσ C - σ² M) during the eigenvalue solve. By default, only
+  // the coarsest level of the multigrid preconditioner is a real approximation of the
+  // complex system matrix.
+  auto P = space_op.GetPreconditionerMatrix<ComplexOperator>(
+      1.0 + 0.0i, 1i * target, -target * target + 0.0i, target + 0.0i);
   std::unique_ptr<ComplexOperator> A;
   std::unique_ptr<ComplexOperator> A2_shift;
+  // For a linear problem, the finest level of the multigrid preconditioner is the system
+  // operator. A refers to P, which must outlive it. Inactive wave ports add nothing to A2,
+  // but GetSystemOperator would solve for their modes.
+  if (!has_A2 && space_op.GetWavePortOp().Size() == 0)
+  {
+    A = space_op.GetSystemOperator(target, *P);
+  }
   if (hybrid_seed)
   {
     // Invert the same W-aware polynomial used by the seed eigensolver, with its pole terms
@@ -878,7 +887,7 @@ EigenSolver::Solve(const std::vector<std::unique_ptr<Mesh>> &mesh) const
     A = space_op.GetSystemMatrix(1.0 + 0.0i, 1i * target, -target * target + 0.0i, Kp.get(),
                                  Cp.get(), Mp.get(), A2_shift.get());
   }
-  else
+  else if (!A)
   {
     // SLP applies the exact nonlinear operator at the target; with exactly linearized
     // permittivity poles, A2 at the target completes T(σ); linear problems have no A2.
@@ -887,8 +896,6 @@ EigenSolver::Solve(const std::vector<std::unique_ptr<Mesh>> &mesh) const
     A = space_op.GetSystemMatrix(1.0 + 0.0i, 1i * target, -target * target + 0.0i, K.get(),
                                  C.get(), M.get(), A2_shift.get());
   }
-  auto P = space_op.GetPreconditionerMatrix<ComplexOperator>(
-      1.0 + 0.0i, 1i * target, -target * target + 0.0i, target + 0.0i);
   auto ksp = std::make_unique<ComplexKspSolver>(iodata, space_op.GetNDSpaces(),
                                                 &space_op.GetH1Spaces());
   ksp->SetOperators(*A, *P);
@@ -1069,8 +1076,8 @@ EigenSolver::Solve(const std::vector<std::unique_ptr<Mesh>> &mesh) const
   // eigenvalue solvers compute the eigenvectors in Solve (see RescaleEigenvectors). Release
   // them, so that the sensitivities and the postprocessing do not add to their memory.
   ksp.reset();
-  P.reset();
   A.reset();
+  P.reset();
 
   // The sensitivities at the frequencies of the modes, as reported: their imaginary parts
   // are those of the energy balance, which keeps the quality factor of a weakly damped mode

@@ -87,6 +87,10 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     `FloquetPort`, `SurfaceCurrent`, `FluxLoop`, and `Terminal` entries share one pool of
     indices, with the custom keyword `"x-palace-index-pool"`, for tools which write
     configuration files. [PR 1370](https://github.com/awslabs/palace/pull/1370).
+  - Floquet port S-parameters (`port-floquet-S.csv`) for the excitations of a plane wave on
+    a periodic cell, normalized to the incident plane wave: the reflection and transmission
+    coefficients of each diffraction order
+    [PR 1324](https://github.com/awslabs/palace/pull/1324).
 
 #### Interface Changes
 
@@ -180,6 +184,11 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
   - Uniform driven frequency sweeps assemble the frequency-independent lumped port and
     surface current excitation once per excitation, on the excited boundary attributes
     only. [PR 1373](https://github.com/awslabs/palace/pull/1373).
+  - For eigenmode problems without frequency-dependent terms, such as wave ports or
+    second-order absorbing boundaries, the linear solver applies the finest level of the
+    multigrid preconditioner as the system operator, instead of the stiffness, damping, and
+    mass operators one after the other.
+    [PR 1398](https://github.com/awslabs/palace/pull/1398).
   - Uniform driven sweeps with several excitations assemble the system matrix and the
     preconditioner, and solve for the wave port modes, once per frequency instead of once
     per excitation and frequency. [PR 1397](https://github.com/awslabs/palace/pull/1397).
