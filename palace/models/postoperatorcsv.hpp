@@ -324,9 +324,8 @@ protected:
   double row_idx_v;          // Value of row index (time, freq..); must be dimensionful
   std::size_t m_ex_idx = 0;  // ex_idx_v: Excitation index value (= ex_idx_v_all[ex_idx_i])
 
-  // Required in validation of re-loaded table (driven), otherwise just to reserve space.
-  // Transient (adaptive time-stepping) or eigenvalue (converged eigenvalues) solver output
-  // may differ from expectation.
+  // Used to reserve space. Transient (adaptive time-stepping) or eigenvalue (converged
+  // eigenvalues) solver output may differ from expectation.
   std::size_t nr_expected_measurement_rows = 1;
 
   // Stored column groups (excitations). Default single "0" for solvers without excitations.
