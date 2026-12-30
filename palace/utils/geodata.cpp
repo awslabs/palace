@@ -6,6 +6,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <limits>
 #include <map>
 #include <numeric>
@@ -3473,9 +3474,16 @@ std::unique_ptr<mfem::Mesh> ReadMeshStream(std::istream &input, bool generate_ed
         mesh->GetBdrElementVertices(be, verts);
         for (auto v : verts)
         {
-          const auto *coord = mesh->GetVertex(v);
-          warn_vertices.push_back(fmt::format(
-              "({:.6g})", fmt::join(coord, coord + mesh->SpaceDimension(), ", ")));
+          // MFEM computes the vertices of a mesh with nodes from its elements, so a vertex
+          // of no element is NaN and has its coordinates only in the nodes.
+          std::vector<double> coord(mesh->GetVertex(v),
+                                    mesh->GetVertex(v) + mesh->SpaceDimension());
+          if (const auto *nodes = mesh->GetNodes();
+              nodes && !nodes->FESpace()->IsDGSpace() && std::isnan(coord[0]))
+          {
+            mesh->GetNode(v, coord.data());
+          }
+          warn_vertices.push_back(fmt::format("({:.6g})", fmt::join(coord, ", ")));
         }
       }
       bdr_warn_count[mesh->GetBdrAttribute(be)]++;

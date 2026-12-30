@@ -880,6 +880,37 @@ $EndElements
   CHECK_THAT(log, ContainsSubstring("(removed elements): 1 (1), 3 (2)"));
 }
 
+TEST_CASE_METHOD(palace::test::SharedTempDir,
+                 "Mesh loader reports the vertices of removed boundary elements",
+                 "[geodata][Serial]")
+{
+  // The last vertex of the triangle is not a vertex of the hexahedron, so MFEM does not
+  // compute it from the nodes of the hexahedron.
+  auto cube = mfem::Mesh::MakeCartesian3D(1, 1, 1, mfem::Element::HEXAHEDRON);
+  const int vertex = cube.AddVertex(2.0, 3.0, 4.0);
+  cube.AddBdrTriangle(0, 1, vertex);
+  const bool nodes = GENERATE(false, true);
+  CAPTURE(nodes);
+  if (nodes)
+  {
+    cube.SetCurvature(2);
+    const double coord[] = {2.0, 3.0, 4.0};
+    cube.SetNode(vertex, coord);
+  }
+  const auto mesh_file = temp_dir / "mesh.mesh";
+  {
+    std::ofstream fo(mesh_file);
+    cube.Print(fo);
+  }
+  Units units(1.0, 1.0);
+  IoData iodata(units);
+  iodata.model.mesh = mesh_file.string();
+  iodata.domains.attributes = {1};
+  const auto log = test::CaptureStdout([&] { mesh::Load(iodata, Mpi::World()); });
+  CHECK_THAT(log, ContainsSubstring("Removed 1 boundary elements"));
+  CHECK_THAT(log, ContainsSubstring("(0, 0, 0), (1, 0, 0), (2, 3, 4)"));
+}
+
 TEST_CASE("PeriodicGmsh", "[geodata][Serial]")
 {
   auto torus_path = fs::path(PALACE_TEST_DATA_DIR) / "mesh" / "periodic-torus-sector.msh";
