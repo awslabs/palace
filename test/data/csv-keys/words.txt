@@ -1,0 +1,21 @@
+# The written form of a key cell of a CSV output table (CsvKey, palace/utils/tablecsv.hpp):
+# one line a word: the bare word, a space, the word as written. A full SHA-256 digest (64
+# lowercase hexadecimal digits) is written "sha256:<digits>"; any other word as it is.
+# Read by test/unit/test-tablecsv-keys.cpp and by
+# examples/surface_response_library/keys/tests/test_written_keys.py.
+# A hand-made word of a digest's form (the digits of pi with an e in the fourth place) that
+# crashes pandas 2.3.3's read_csv when written bare (digits, e, an exponent that overflows a
+# 32-bit integer):
+314e159265358979323846264338327950288419716939937510582097494459 sha256:314e159265358979323846264338327950288419716939937510582097494459
+# Its 16-digit head: not a digest, written as it is; it reads as a number (Python's float
+# reads inf): no key column holds such a word.
+314e159265358979 314e159265358979
+# A word that pandas' read_csv reads silently as the wrong number 0.1: not a digest.
+1e4294967295 1e4294967295
+# Two digests joined by '+' (a cell of several keys), a digest of decimal digits only, and
+# the words a key column also holds.
+0000000000000000000000000000000000000000000000000000000000000001+314e159265358979323846264338327950288419716939937510582097494459 sha256:0000000000000000000000000000000000000000000000000000000000000001+sha256:314e159265358979323846264338327950288419716939937510582097494459
+1234567890123456789012345678901234567890123456789012345678901234 sha256:1234567890123456789012345678901234567890123456789012345678901234
+- -
+MIXED MIXED
+unrecorded-12 unrecorded-12

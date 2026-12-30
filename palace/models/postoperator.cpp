@@ -7160,8 +7160,8 @@ void PostOperator<solver_t>::SetUpImpedanceRuleCandidate(const IoData &iodata,
                                                               : "base film as PEC"));
           table.table["law_status"] << feature.status;
           table.table["override"] << feature.override_status;
-          table.table["device_key_hash"] << feature.device_hash;
-          table.table["served_key_hash"] << feature.served_hash;
+          table.table["device_key_hash"] << CsvKey(feature.device_hash);
+          table.table["served_key_hash"] << CsvKey(feature.served_hash);
           table.table["model"] << (feature.model.empty() ? std::string("-")
                                                          : feature.model);
           table.table["length"]
@@ -7682,8 +7682,8 @@ void PostOperator<solver_t>::WriteImpedanceApplyFeatures() const
                                          : "base film as PEC"));
     table.table["law_status"] << feature.status;
     table.table["override"] << feature.override_status;
-    table.table["device_key_hash"] << feature.device_hash;
-    table.table["served_key_hash"] << feature.served_hash;
+    table.table["device_key_hash"] << CsvKey(feature.device_hash);
+    table.table["served_key_hash"] << CsvKey(feature.served_hash);
     table.table["model"] << (feature.model.empty() ? std::string("-") : feature.model);
     table.table["length"] << units.Dimensionalize<Units::ValueType::LENGTH>(feature.length);
   }

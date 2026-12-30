@@ -525,17 +525,17 @@ void BroadcastCellClassTable(MPI_Comm comm, CellClassTable &table)
 
 CellClassifier::CellClassifier(const owners::BroadcastGeometry &geometry,
                                const owners::SegmentGrid &grid, const CellClassTable &table,
-                               const HandOver &handover,
+                               const RouteHandOver &handover,
                                std::span<const std::int64_t> owner_row, double to_um)
   : geometry(geometry), table(table), handover(handover), grid(grid), to_um(to_um)
 {
-  const std::size_t no = handover.owners.size(), nr = handover.runs.size();
+  const std::size_t no = handover.OwnerCount(), nr = handover.RunCount();
   const auto P = static_cast<std::size_t>(table.parts);
   if (owner_row.size() != no || table.owner_by.size() != no ||
       table.owner_record.size() != no * P || table.owner_record_by.size() != no * P ||
       table.owner_cover.size() != no || table.run_record.size() != nr * P ||
       table.run_chain.size() != nr || table.run_closed.size() != nr ||
-      table.run_s.size() != 2 * nr || handover.owner_runs_off.size() != no + 1 ||
+      table.run_s.size() != 2 * nr || handover.OwnerRunsOff().size() != no + 1 ||
       geometry.row.size() != geometry.tier.size())
   {
     throw std::logic_error("IDENTIFICATION v2 the cells' classifier: the class table, "
@@ -550,12 +550,12 @@ CellClassifier::CellClassifier(const owners::BroadcastGeometry &geometry,
   }
   for (std::size_t r = 0; r < nr; r++)
   {
-    if (handover.runs[r].claim_kind == 0 && table.run_chain[r] >= 0)
+    if (handover.RunClaimKind(r) == 0 && table.run_chain[r] >= 0)
     {
       home_runs[table.run_chain[r]].push_back(static_cast<std::int64_t>(r));
     }
   }
-  for (const std::int64_t r : handover.owner_runs)
+  for (const std::int64_t r : handover.OwnerRuns())
   {
     if (r < 0 || static_cast<std::size_t>(r) >= nr)
     {
@@ -846,9 +846,9 @@ SampleKey CellClassifier::Key(std::int32_t label, const Point3 &x) const
     }
   }
   key.wedge = owners::WedgeFoot(foot);
-  const auto b = static_cast<std::size_t>(handover.owner_runs_off[h]),
-             e = static_cast<std::size_t>(handover.owner_runs_off[h + 1]);
-  key.run = RunHolding(std::span(handover.owner_runs).subspan(b, e - b), foot,
+  const auto b = static_cast<std::size_t>(handover.OwnerRunsOff()[h]),
+             e = static_cast<std::size_t>(handover.OwnerRunsOff()[h + 1]);
+  key.run = RunHolding(handover.OwnerRuns().subspan(b, e - b), foot,
                        static_cast<std::int64_t>(h));
   key.clipped = key.run >= 0 && InRawInterval(key.run, foot);
   key.run_unit = (key.run >= 0) ? RunUnit(key.run, foot) : -1;
@@ -918,7 +918,7 @@ std::int32_t CellClassifier::Class(const SampleKey &key, std::size_t f) const
   {
     return key.in_cover ? static_cast<std::int32_t>(k) : kClassOwnStretch;
   }
-  if (SectionCause(by) && handover.owner_runs_off[h] < handover.owner_runs_off[h + 1])
+  if (SectionCause(by) && handover.OwnerRunsOff()[h] < handover.OwnerRunsOff()[h + 1])
   {
     return key.wedge ? owners::kPartWedge
                      : (key.run >= 0 ? RunClass(key.run, key.clipped, f) : kClassNoRun);

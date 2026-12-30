@@ -8,9 +8,12 @@
 #include <exception>
 #include <functional>
 #include <map>
+#include <optional>
+#include <source_location>
 #include <span>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 #include <mpi.h>
 #include "models/identificationv2lookup.hpp"
@@ -108,13 +111,14 @@ struct WedgeNode
   double s = 0.0;
 };
 
-// THE HAND-OVER (7.9, 13.3), the same bytes on every rank: per 3D owner (canonical order)
-// its answer (tier 1 SERVED; else its tier-3 answer: `owner_runs`, its stations' runs, CSR
-// into `runs`, and its WEDGE nodes, CSR; RAW: TRUNC-COND, SHEET-SIDE, INPUT-REFUSED); per
-// stretch its runs; the input records; the counts (8.3: owners and length per family, kind
-// and reason, per field kind `run`); the refused pairs, those of them that could change
-// which entry serves (P6-R55: the pair's entry matched by no other pair, BUILT and not
-// refused, before the first candidate in rank or with none), K-RAISED; the summary line.
+// THE HAND-OVER (7.9, 13.3), made on the root (every other rank holds its index:
+// RouteHandOver below): per 3D owner (canonical order) its answer (tier 1 SERVED; else its
+// tier-3 answer: `owner_runs`, its stations' runs, CSR into `runs`, and its WEDGE nodes,
+// CSR; RAW: TRUNC-COND, SHEET-SIDE, INPUT-REFUSED); per stretch its runs; the input
+// records; the counts (8.3: owners and length per family, kind and reason, per field kind
+// `run`); the refused pairs, those of them that could change which entry serves (P6-R55:
+// the pair's entry matched by no other pair, BUILT and not refused, before the first
+// candidate in rank or with none), K-RAISED; the summary line.
 struct HandOver
 {
   std::vector<LookupAnswer> owners;
@@ -126,6 +130,85 @@ struct HandOver
   StoreRunKind run = StoreRunKind::kElectrostatic;
   std::int64_t pairs_refused = 0, pairs_serving = 0, raised = 0;
   std::string summary;
+};
+
+// THE ROUTE HAND-OVER: the hand-over as the held route keeps it through the serving. The
+// WHOLE form holds the HandOver (the root's after the broadcast; a hand-made one on any
+// rank); the INDEX form (every other rank after the broadcast) holds what the every-rank
+// readers read: the owners' count, a claim kind a run and the owner-to-run index, the
+// root's values. Every member is private. OwnerCount(), RunCount(), RunClaimKind(r),
+// OwnerRunsOff() and OwnerRuns() answer on every rank (the whole form from its HandOver);
+// Whole() is the one way to a HandOver. Whole() on the index form is a defect: it writes a
+// line naming its reader and calls MPI_Abort on the world, so that every rank ends at once
+// and no read answers from an empty hand-over. A route hand-over made by default or moved
+// from is UNSET: any read of it (each member above and HoldsWhole()) is a defect that ends
+// the job the same way; an empty hand-over is written RouteHandOver(HandOver()).
+class RouteHandOver
+{
+public:
+  RouteHandOver() = default;  // unset
+  explicit RouteHandOver(HandOver whole) : whole_(std::move(whole)) {}
+  RouteHandOver(const RouteHandOver &) = default;
+  RouteHandOver &operator=(const RouteHandOver &) = default;
+  RouteHandOver(RouteHandOver &&other) noexcept;             // leaves `other` unset
+  RouteHandOver &operator=(RouteHandOver &&other) noexcept;  // leaves `other` unset
+  bool HoldsWhole(std::source_location reader = std::source_location::current()) const
+  {
+    Held(reader);
+    return whole_.has_value();
+  }
+  std::size_t
+  OwnerCount(std::source_location reader = std::source_location::current()) const
+  {
+    Held(reader);
+    return whole_ ? whole_->owners.size() : owner_count_;
+  }
+  std::size_t RunCount(std::source_location reader = std::source_location::current()) const
+  {
+    Held(reader);
+    return whole_ ? whole_->runs.size() : claim_kind_.size();
+  }
+  std::uint8_t
+  RunClaimKind(std::size_t r,
+               std::source_location reader = std::source_location::current()) const
+  {
+    Held(reader);
+    return whole_ ? whole_->runs[r].claim_kind : claim_kind_[r];
+  }
+  std::span<const std::int64_t>
+  OwnerRunsOff(std::source_location reader = std::source_location::current()) const
+  {
+    Held(reader);
+    return whole_ ? std::span<const std::int64_t>(whole_->owner_runs_off)
+                  : std::span<const std::int64_t>(owner_runs_off_);
+  }
+  std::span<const std::int64_t>
+  OwnerRuns(std::source_location reader = std::source_location::current()) const
+  {
+    Held(reader);
+    return whole_ ? std::span<const std::int64_t>(whole_->owner_runs)
+                  : std::span<const std::int64_t>(owner_runs_);
+  }
+  const HandOver &
+  Whole(std::source_location reader = std::source_location::current()) const;
+  HandOver &Whole(std::source_location reader = std::source_location::current());
+
+private:
+  friend RouteHandOver UnpackHandOverIndex(std::string_view bytes);
+  // A read of the unset form ends the job with the line naming its reader.
+  void Held(const std::source_location &reader) const
+  {
+    if (!whole_ && !index_)
+    {
+      UnsetRead(reader);
+    }
+  }
+  [[noreturn]] static void UnsetRead(const std::source_location &reader);
+  std::optional<HandOver> whole_;  // engaged: the whole form
+  bool index_ = false;             // the index form
+  std::size_t owner_count_ = 0;
+  std::vector<std::uint8_t> claim_kind_;
+  std::vector<std::int64_t> owner_runs_off_, owner_runs_;
 };
 
 // THE LOOKUP OF THE RUN, on the root (7.2, 7.9): every owner by Find3D and every station
@@ -190,25 +273,34 @@ std::string HandOverStop(const HandOver &handover, const HandOverPolicy &policy)
 std::string PackHandOver(const HandOver &handover);
 HandOver UnpackHandOver(std::string_view bytes);
 
+// THE INDEX's packed form, the same bytes on every rank: the owners' count, a claim kind a
+// run, owner_runs_off and owner_runs, each a fixed-width little-endian copy of the
+// hand-over's own values (no arithmetic). UnpackHandOverIndex: the index form of those
+// bytes (std::runtime_error: a truncated pack, or bytes after the index).
+std::string PackHandOverIndex(const RouteHandOver &handover);
+RouteHandOver UnpackHandOverIndex(std::string_view bytes);
+
 // A run's pieces of places not read (WR-R54, R75): its starts and its pieces x candidates;
 // a run made without pieces is one piece of its answer's places. Throws std::logic_error
 // where the places are not pieces x candidates.
 std::pair<std::vector<double>, std::vector<std::uint8_t>>
 RunPlacePieces(const StationRun &run);
 
-// THE BROADCAST (7.9; the hang lesson): the root runs `work` and HandOverStop; the bytes,
-// or the stop (the policies', or the text of an exception `work` threw), go to every rank
-// in one broadcast from the root; every rank returns the same hand-over or throws
-// std::runtime_error with the same text. Collective.
-HandOver BroadcastHandOver(MPI_Comm comm, const std::function<HandOver()> &work,
-                           const HandOverPolicy &policy);
+// THE BROADCAST (7.9; the hang lesson): the root runs `work` and HandOverStop; the index's
+// bytes, or the stop (the policies', or the text of an exception `work` threw), go to every
+// rank in one broadcast from the root. The root returns the whole form (UnpackHandOver of
+// its own packed bytes), every other rank the index form; or every rank throws
+// std::runtime_error with the same text (an index not read on some rank: on every rank).
+// Collective.
+RouteHandOver BroadcastHandOver(MPI_Comm comm, const std::function<HandOver()> &work,
+                                const HandOverPolicy &policy);
 
 // THE DUMP's arrays (13.3; P0's npy form; written at the wiring through the checked
 // writer): file name -> .npy bytes. HandOverDumpFiles: the owners' tier (1, 3; 0 RAW),
 // reason, fallback, sub-causes (the cause and fallback cause's bytes) and candidates
 // (entry, i_r, i_m, s_z; CSR) with each candidate's placement (M_p, O_p, z_m, z0) and group
 // map, the runs (claim kind, stretch, s_lo, s_hi, reason, candidates), the WEDGE nodes, the
-// counts and findings: the same bytes on every rank and at every process count (the mapped
+// counts and findings: the same bytes at every process count, made on the root (the mapped
 // stretch of 7.8 is the wiring's). ProblemDumpFiles (the root's): the problems'
 // canonical bytes, each owner's record as Python's json.dumps writes it (its sha256 is the
 // Python reader's, never the product's).

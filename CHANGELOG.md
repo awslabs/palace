@@ -19,6 +19,22 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
 
 #### Interface Changes
 
+  - KEYS AND HASHES IN THE CSV OUTPUT TABLES WRITTEN AS WORDS: every cell of a key or hash
+    column writes a full SHA-256 digest as `sha256:` followed by its 64 hexadecimal digits
+    (several keys of one cell joined by `+`, each so; `-`, `MIXED` and the other words as
+    before): `key hash` of `surface-response-uncovered-energy-by-key.csv`, `stored key` of
+    `surface-response-owners.csv`, `key` of `surface-response-maxwell-runs.csv`, and
+    `DeviceKeyHash` / `ServedKeyHash` of `surface-response-impedance-features.csv` and
+    `surface-response-impedance-rule-features.csv`. A bare digest can read as a number:
+    pandas' `read_csv` crashes on one such as `314e1592...` (digits, `e`, an exponent that
+    overflows), quoted or not, and reads others as wrong numbers. Every other output is
+    unchanged; `palace.json` and the records keep the bare digests. A reader that joins a
+    table's key to them strips the prefix. `scripts/check-csv-text-cells` reports any
+    column of a run's CSV tables that mixes numbers and words, holds a word that begins
+    like a number (a cell is a number only when it is finite with an exponent of at most
+    3 digits), or mixes words with the words pandas reads as missing or non-finite (`nan`,
+    `inf`, `NA`, `None`, ...); every line is read, a `#` line too.
+
   - THE STORED 3D MODELS OF IDENTIFICATION v2 PLACED BY THE SOLVED FIELD, ASKED BY THE KEY:
     with `"StoredModelPlacing": "ByEnergy"`, after the solve, each field (each source) keeps
     the 3D owners holding the largest shares of its own thin near-edge energy until those
@@ -3492,6 +3508,17 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
 
 #### Performance Improvements
 
+  - THE SERVING'S ORCHESTRATION IN BYTES (identification v2): the stored 3D models are
+    placed in rounds whose size follows a byte law (a stored triangle's bytes counting the
+    field parts; a process's round 5 % of what the node with the least holds over the most
+    processes on a node, at least 64 MiB, never above 1 / 12 of the least headroom over
+    them), not a process's whole block at once; a Maxwell run's fields a batch (at most 16)
+    are set once by the same headroom (one field a batch where nothing can be read); the
+    served models' records (MA's and the stored entries') are read once a run over the
+    processes, not on the root at every batch; a placement list's work is read over the
+    processes. Every output is unchanged, at every process count and batch. A stop of the
+    serving names its cause on every process, not on the root alone.
+
   - THE MATCHING BEFORE THE SOLVE SPREAD OVER THE WAITING PROCESSES (identification v2):
     while the root process runs the matching's stages, the other processes, which only
     waited for it, answer blocks of independent items it packs for them (`RootSpread`,
@@ -3527,6 +3554,21 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     libpalace, taken addresses and pointers held in data included, failing on a
     floating-point multiply, add or subtract in any unit whose last `-ffp-contract=` value
     is not `off` or that is compiled with `-ffast-math` or a like flag.
+
+  - THE MATCHING'S HAND-OVER HELD AS AN INDEX OFF THE ROOT (identification v2): every
+    process held the whole hand-over through every solve and the serving (on a full chip
+    about 230 MB on every process), though off the root only its counts, its runs' claim
+    kinds and its owner-to-run index are read. The root now holds the whole hand-over and
+    every other process that index alone (`RouteHandOver`, every member private: the index
+    read through `OwnerCount`, `RunCount`, `RunClaimKind`, `OwnerRunsOff` and `OwnerRuns` on
+    every process, the whole through `Whole()`, which on a process holding the index writes
+    a line naming its reader and ends the job); the broadcast sends the index. A route
+    hand-over made by default or moved from is unset: any read of it ends the job the same
+    way. An index of a wrong shape (its owner-to-run offsets or runs) is a stop named on
+    every process. The hand-over's dump arrays are made on the root alone, a failure there
+    a stop told on every process. The line reads "the hand-over holds N bytes on the root
+    and its index M bytes on every other rank". Every output is unchanged, at every process
+    count.
 
   - A PRESCRIBED POTENTIAL'S TRACE FILE IS READ ONCE (decision 2595): the root process
     reads the file's bytes and broadcasts them, and every process parses the same bytes;
@@ -3824,6 +3866,22 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     element, never held, and their integrands share one table of reference shapes. The cost
     is time: the Maxwell cells' stage takes 8 to 15 percent longer (two matched pairs of
     desktop runs of 16 fields at 8 processes; 3 to 4 percent of the run).
+  - Identification v2: the walls census of the resolution word reads most of a section
+    run's knots from the station walk's own leaves instead of locating them again. The walk
+    reports, with each piece of a wall's sub-segment, its leaf's longest edge and the part of
+    the segment that lies inside the leaf farther from its faces than any other leaf's point
+    test can reach (eight times the locator's barycentric tolerance times the mesh's largest
+    edge, on a mesh of straight tetrahedra: not a curved mesh, nor one whose node space is
+    discontinuous, as a periodic mesh's is); a knot there is held by that leaf alone and
+    takes its edge; every other knot, and every knot on another mesh, is located
+    as before. A run's lower median is taken over both sets, so every output is the same to
+    the bit where the locator's own rounding stays below its tolerance (leaves of aspect up
+    to about 3e6);
+    the log adds one line with the counts of the knots read, the knots located and the
+    wall vertices located. A periodic mesh file read with `"RemoveCurvature": true` keeps
+    its seam: its discontinuous nodes are kept, straight (order 1), instead of removed with
+    the seam they hold, which left the elements across the seam with the wrong geometry;
+    every other mesh is read as before.
   - THE SERVING'S CELL LEDGERS AND CLASS TABLE MADE CHEAPER, WITH EVERY OUTPUT UNCHANGED:
     the run holding a sample's foot is found in cells over its chain's arclength for a list
     of 48 runs or more (the walk's run: the list's first, in its order, holding the foot);

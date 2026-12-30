@@ -2560,3 +2560,41 @@ TEST_CASE_METHOD(palace::test::PerRankTempDir,
   CHECK(read == 17);      // R6 to R9 and NPZ-SHA: placed, then refused by the full read
   CHECK(skipped == 8);    // the index refused: no build read
 }
+
+TEST_CASE(
+    "IdentificationV2 field A PLACEMENT LIST'S WORK READ OVER THE RANKS: each "
+    "placement's first BUILT candidate's stored triangles, the same on every rank and "
+    "as each rank's own read",
+    "[identificationv2][Serial][Parallel]")
+{
+  // The test library's three 3D builds (4,266, 7,712 and 8,528 stored triangles).
+  const std::string hash = "/converted-e2e-r6/7cddf6691501a692/NONE/b0001";
+  const std::string
+      w = "3d/95b013290e4146c7b96c48e0a67f52d83a42963ccac2a7774c2cbb165a20ba7c" + hash,
+      c = "3d/c08d856368274104b509184ff86c126d2df56012d6aa14a65dc12913bb8cb979" + hash,
+      s = "3d/130982106ee64d7606e4775b74b0d5be89dd7f6b6d4f62a9f417557fa38611e5" + hash;
+  StoreReadOptions options;
+  options.developer = true;
+  auto index = ReadStoreIndex(StoreDir(), options);
+  REQUIRE(!index.refusal);
+  // Builds met in an order unlike the index's, repeated, unlisted, with no candidate.
+  const std::vector<std::vector<std::string>> lists = {
+      {s}, {w}, {"3d/none"}, {c, w}, {w}, {"3d/none", s}, {}, {c}, {s}};
+  std::vector<Placement> placements(lists.size());
+  for (std::size_t p = 0; p < lists.size(); p++)
+  {
+    for (const auto &name : lists[p])
+    {
+      placements[p].candidates.push_back({name, {0, 0}});
+    }
+  }
+  const std::vector<std::int64_t> want = {8528, 4266, 0, 7712, 4266, 8528, 0, 7712, 8528};
+  CHECK(PlacementWork(StoreDir(), index, placements, MPI_COMM_WORLD) == want);
+  CHECK(PlacementWork(StoreDir(), index, placements, MPI_COMM_SELF) == want);
+  for (auto &r : index.rows)  // the cut NOT-BUILT: the next BUILT candidate, else 0
+  {
+    r.state = (r.name == c) ? "NOT-BUILT" : r.state;
+  }
+  CHECK(PlacementWork(StoreDir(), index, placements, MPI_COMM_WORLD) ==
+        std::vector<std::int64_t>{8528, 4266, 0, 4266, 4266, 8528, 0, 0, 8528});
+}

@@ -506,12 +506,17 @@ TEST_CASE("IdentificationV2 handover: the broadcast, every rank the same answers
   MPI_Comm comm = Mpi::World();
   const auto work = []() { return PlantedRun().Run(); };
   const auto h = BroadcastHandOver(comm, work, Policy(false, false));
-  const auto dump = Joined(HandOverDumpFiles(h));
-  CHECK(SameOnEveryRank(comm, dump));
-  // The same bytes as the lookup made on one process (each rank's own serial run).
-  CHECK(dump == Joined(HandOverDumpFiles(work())));
-  CHECK(h.records.size() == 1);  // RECORD_RAW: recorded, the run goes on
-  CHECK(h.owners.at(3).reason == LookupReason::kInputRefused);
+  const auto index = PackHandOverIndex(h);
+  CHECK(SameOnEveryRank(comm, index));
+  // The same bytes as the lookup made on one process (each rank's own serial run): the
+  // index on every rank, the whole on the root.
+  CHECK(index == PackHandOverIndex(RouteHandOver(work())));
+  if (Mpi::Root(comm))
+  {
+    CHECK(Joined(HandOverDumpFiles(h.Whole())) == Joined(HandOverDumpFiles(work())));
+    CHECK(h.Whole().records.size() == 1);  // RECORD_RAW: recorded, the run goes on
+    CHECK(h.Whole().owners.at(3).reason == LookupReason::kInputRefused);
+  }
 }
 
 namespace
