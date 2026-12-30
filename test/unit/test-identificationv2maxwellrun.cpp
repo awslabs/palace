@@ -896,9 +896,10 @@ TEST_CASE_METHOD(
 // and two runs that END on points not corrected (1,0,1,0,0 at the cap 1; 1,1,0 at the cap
 // 2: after the last full batch) against the five served: the corrected fields' rows, Fields
 // entries and per-owner rows equal to the bit, every row in its field's place, the others'
-// rows in the form of kNotCorrectedCells with the reason and DO-NOT-USE, their p raw the
-// served run's, palace.json's NotCorrected their count and their entries Corrected false;
-// the law and the cap count corrected fields only. NotCorrectedRows' two forms by hand.
+// rows in the form of kNotCorrectedCells with the reason and DO-NOT-USE (every corrected
+// cell of every row, the Type rows' too), their p raw the served run's, palace.json's
+// NotCorrected their count and their entries Corrected false; the law and the cap count
+// corrected fields only. NotCorrectedRows' two forms by hand.
 TEST_CASE_METHOD(
     palace::test::PerRankTempDir,
     "IdentificationV2 Maxwell run THE POINTS NOT CORRECTED: five fields, the second and "
@@ -1061,7 +1062,8 @@ TEST_CASE_METHOD(
     const auto all_meta = nlohmann::json::parse(text("all-meta.json"));
     REQUIRE(all.size() > 1);
     CHECK(!all_meta.contains("NotCorrected"));
-    // The table's columns by their header's text (cells are padded).
+    // The table's columns by their header's text (cells are padded); the corrected ones:
+    // p corrected, over the raw total, corrected / raw, Q corrected, change corrected.
     const auto columns = [&](const std::string &header, const std::string &name, bool part)
     {
       std::vector<std::size_t> out;
@@ -1081,6 +1083,8 @@ TEST_CASE_METHOD(
       }
       return out;
     };
+    const auto corrected_columns = columns(all[0], "corrected", true);
+    REQUIRE(corrected_columns.size() == 5);
     for (const auto &[tag, flags] : runs)
     {
       CAPTURE(tag);
@@ -1110,10 +1114,14 @@ TEST_CASE_METHOD(
         CHECK(part[i].find(kFrequencyNotCorrected) != std::string::npos);
         CHECK(part[i].find("DO-NOT-USE") != std::string::npos);
         CHECK(cell(part[i], 9) == cell(expected[i], 9));  // its p raw: the served run's
-        const double p_corrected = std::stod(cell(part[i], 10));
-        CHECK((kNotCorrectedCells == NotCorrectedCells::RAW
-                   ? cell(part[i], 10) == cell(part[i], 9)
-                   : std::isnan(p_corrected)));
+        // Every corrected cell of the row (a Type row's too).
+        for (const std::size_t c : corrected_columns)
+        {
+          CAPTURE(c);
+          CHECK((kNotCorrectedCells == NotCorrectedCells::RAW
+                     ? c != 10 || cell(part[i], 10) == cell(part[i], 9)
+                     : std::isnan(std::stod(cell(part[i], c)))));
+        }
       }
       CHECK(rows_not_corrected > 0);
       const auto meta = nlohmann::json::parse(text(tag + "-meta.json"));
