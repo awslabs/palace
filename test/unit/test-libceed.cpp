@@ -2713,8 +2713,8 @@ TEST_CASE("libCEED packed complex QData application",
         false, false, false, false},
        {"Direct volume pair and nested remainder", "fichera-tet.mesh", 2, true, false, true,
         false, false, false, false},
-       {"Mixed H(curl) pairs and nonsymmetric tensors", "fichera-mixed-p2.mesh", 2, true,
-        false, false, true, false, false, false},
+       {"Mixed H(curl) pairs and a real term with nonsymmetric tensors",
+        "fichera-mixed-p2.mesh", 2, true, false, false, true, false, true, false},
        {"Mixed H(div) pairs", "fichera-mixed-p2.mesh", 1, false, false, false, false, false,
         false, false},
        {"Pyramid H(curl) pair", nullptr, 1, true, false, false, false, false, false, false},
@@ -2732,9 +2732,7 @@ TEST_CASE("libCEED packed complex QData application",
        {"H(div) pair over a subset and a second imaginary mass term", "fichera-tet.mesh", 1,
         false, false, false, false, true, false, true}}));
   CAPTURE(name);
-  // BilinearForm labels square operators symmetric; the nonsymmetric coefficient case
-  // therefore exercises forward application only.
-  const bool inherited = !nested && !nonsymmetric;
+  const bool inherited = !nested;
   PackedIntegrationSettings settings(order);
   auto mesh = [mesh_file = mesh_file]()
   {
@@ -2769,9 +2767,10 @@ TEST_CASE("libCEED packed complex QData application",
   auto extra_imag_mass = BuildCoefficient(mesh, false, CoeffType::Matrix);
   if (nonsymmetric)
   {
-    // Unequal off-diagonal entries expose tensor-index transposition in both the
-    // complex mass action and the shared real curl action.
-    for (auto *coeff : {&real_mass, &imag_mass, &real_curl})
+    // The packed kernels take symmetric tensors: this real term must stay in the remainder,
+    // while the symmetric terms of the same operator are packed, as in lossy models with a
+    // Floquet wave vector.
+    for (auto *coeff : {&extra_mass, &extra_curl})
     {
       mfem::DenseTensor values(coeff->GetMaterialProperties());
       for (int k = 0; k < values.SizeK(); k++)
@@ -2875,7 +2874,7 @@ TEST_CASE("libCEED packed complex QData application",
     {
       CeedInt count;
       REQUIRE(CeedOperatorCompositeGetNumSub((*op)[0], &count) == 0);
-      REQUIRE(count == 3);
+      REQUIRE(count == (extra && op == real.get() ? 6 : 3));
     }
     REQUIRE(mesh.Get().HasGeometry(mfem::Geometry::TETRAHEDRON));
     REQUIRE(mesh.Get().HasGeometry(mfem::Geometry::CUBE));
@@ -2907,8 +2906,7 @@ TEST_CASE("libCEED packed complex QData application",
   }
   else
   {
-    // Leaves with nonsymmetric tensors keep their original action.
-    REQUIRE(num_packed == (nonsymmetric ? 0 : Mpi::Size(Mpi::World())));
+    REQUIRE(num_packed == Mpi::Size(Mpi::World()));
   }
   if (mesh_file && std::string(mesh_file) == "fichera-tet.mesh" && !nested)
   {
