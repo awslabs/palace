@@ -690,7 +690,7 @@ void DrivenSubstructuredSweep::SampleEnvironment()
   // The bytes of a sample on this process, which the fit holds, as of the first.
   long sample_bytes = 0;
   // The environment's modes, which the records then exclude, and the condensations at their
-  // shifts, samples of the remainder (below the band, which the sampling then keeps to).
+  // shifts, those in the band samples of the remainder.
   std::vector<std::pair<double, Record>> shifts;
   if (modes)
   {
@@ -766,10 +766,14 @@ void DrivenSubstructuredSweep::SampleEnvironment()
   }
   // The errors of the end points, and of the shifts' samples, are not estimates.
   errors[0] = errors[1] = std::numeric_limits<double>::infinity();
+  // Only the shifts in the band: a sample below it makes the number of samples erratic.
   for (auto &[omega, rec] : shifts)
   {
-    add(omega, std::move(rec));
-    errors.push_back(std::numeric_limits<double>::infinity());
+    if (omega >= w_lo && omega <= w_hi)
+    {
+      add(omega, std::move(rec));
+      errors.push_back(std::numeric_limits<double>::infinity());
+    }
   }
   std::size_t memory = 0;
   for (auto it = errors.rbegin(); it != errors.rend() && *it < tol; ++it)
