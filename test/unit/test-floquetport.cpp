@@ -171,9 +171,9 @@ TEST_CASE_METHOD(test::SharedTempDir, "Floquet port terminating an evanescent fi
   // which carries power, and so no S-parameters. The reflection is total,
   // S11 = r exp(−2i γ₁ L / 2) with γ₁ = √2 k₀ and the Fresnel coefficient
   // r = (λ₁ − λ₂) / (λ₁ + λ₂) of the DtN eigenvalues λ = γ (TE) and ω²ε/γ (TM), |r| = 1.
+  // With a gain of the vacuum, from a Debye term with a negative increment, the field at
+  // port 2 still decays, and the reflection is amplified, |r| > 1.
   using json = nlohmann::json;
-  // A small gain of the vacuum, from a Debye term with a negative increment, changes
-  // nothing.
   const bool is_te = GENERATE(true, false);
   const bool gain = GENERATE(false, true);
   CAPTURE(is_te, gain);
@@ -195,12 +195,15 @@ TEST_CASE_METHOD(test::SharedTempDir, "Floquet port terminating an evanescent fi
   const double k0 = 2.0 * std::numbers::pi * 1.0e11 * 1.0e-3 / electromagnetics::c0_;
   const double kF = std::sqrt(eps1) * k0 * std::sin(std::numbers::pi / 4.0);
   json permittivity2 = eps2;
+  std::complex<double> eps2_f = eps2;
   if (gain)
   {
+    constexpr double pole = -6.0e11, residue = -6.0e10;  // rad/s
+    eps2_f += residue / (2.0i * std::numbers::pi * 1.0e11 - pole);
     permittivity2 = {
         {"HighFrequencyLimit", eps2},
         {"Terms",
-         json::array({{{"Type", "PoleResidue"}, {"Pole", -6.0e11}, {"Residue", -6.0e2}}})}};
+         json::array({{{"Type", "PoleResidue"}, {"Pole", pole}, {"Residue", residue}}})}};
   }
   iodata.domains = config::DomainData(json{
       {"Materials", json::array({{{"Attributes", json::array({1})}, {"Permittivity", eps1}},
@@ -250,8 +253,18 @@ TEST_CASE_METHOD(test::SharedTempDir, "Floquet port terminating an evanescent fi
   REQUIRE_THAT(omega, WithinRel(k0, 1.0e-12));
   auto &floquet_op = space_op.GetFloquetPortOp();
   floquet_op.Initialize(omega);
-  // The (0,0) order of port 2 carries no power, and its Robin reference is zero.
-  REQUIRE(floquet_op.GetPort(2).GetGamma0() == 0.0);
+  // Without gain, the (0,0) order of port 2 carries no power, and its Robin reference is
+  // zero. With gain, the reference is the decaying root.
+  const std::complex<double> gamma2 = -1i * std::sqrt(kF * kF - eps2_f * k0 * k0);
+  const auto gamma0 = floquet_op.GetPort(2).GetGamma0();
+  if (gain)
+  {
+    REQUIRE(std::abs(gamma0 - gamma2) < 1.0e-12 * k0);
+  }
+  else
+  {
+    REQUIRE(gamma0 == 0.0);
+  }
 
   ComplexVector E;
   {
@@ -283,11 +296,17 @@ TEST_CASE_METHOD(test::SharedTempDir, "Floquet port terminating an evanescent fi
   CHECK(S2.empty());
 
   const double gamma1 = std::sqrt(eps1 * k0 * k0 - kF * kF);
-  const std::complex<double> gamma2(0.0, -std::sqrt(kF * kF - eps2 * k0 * k0));
   const std::complex<double> lambda1 = is_te ? gamma1 : eps1 * k0 * k0 / gamma1;
-  const std::complex<double> lambda2 = is_te ? gamma2 : eps2 * k0 * k0 / gamma2;
+  const std::complex<double> lambda2 = is_te ? gamma2 : eps2_f * k0 * k0 / gamma2;
   const auto r = (lambda1 - lambda2) / (lambda1 + lambda2);
-  REQUIRE_THAT(std::abs(r), WithinRel(1.0, 1.0e-14));
+  if (gain)
+  {
+    REQUIRE(std::abs(r) > 1.01);
+  }
+  else
+  {
+    REQUIRE_THAT(std::abs(r), WithinRel(1.0, 1.0e-14));
+  }
   const auto S11_expected = r * std::exp(-1i * gamma1 * L);
   REQUIRE(S1.size() == 2);
   const auto S11 = S1.at({0, 0, is_te}), S11_cross = S1.at({0, 0, !is_te});

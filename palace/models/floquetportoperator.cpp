@@ -676,11 +676,11 @@ void FloquetPortData::Initialize(double omega)
     }
     if (order.m == 0 && order.n == 0)
     {
-      // The Robin reference keeps the complex outgoing root of an order which carries
-      // power, also with Re{γ²} ≤ 0 in a lossy medium (Re ε < 0). An evanescent order
-      // without loss or with gain, or one at cutoff, carries none outward and keeps a zero
-      // reference; ComputeIncidentNormalization rejects it as the incident mode.
-      gamma0 = (ModalPower(order, true) > 0.0)
+      // The Robin reference keeps the complex root of an order with loss or gain, also with
+      // Re{γ²} ≤ 0 (Re ε < 0). A lossless evanescent order, or one at cutoff, carries no
+      // power and keeps a zero reference. ComputeIncidentNormalization rejects an order
+      // which carries no power outward as the incident mode.
+      gamma0 = (ModalPower(order, true) != 0.0)
                    ? mode_assembly::PropagationConstant(order.gamma_sq)
                    : 0.0;
     }
