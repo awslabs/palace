@@ -21,67 +21,7 @@ namespace palace
 namespace
 {
 
-// Exchanges plain records E grouped by destination process (out[q], released as they are
-// sent): returns those this process receives, in process order, with their counts. The
-// counts are of records, of an MPI type of their size, so that more than 2 GB can pass.
-// Collective.
-template <typename E>
-std::vector<E> Exchange(MPI_Comm comm, std::vector<std::vector<E>> out,
-                        std::vector<int> *count = nullptr)
-{
-  static_assert(std::is_trivially_copyable_v<E>);
-  const int nranks = Mpi::Size(comm);
-  constexpr auto int_max = static_cast<std::size_t>(std::numeric_limits<int>::max());
-  auto check = [comm](bool fits)
-  {
-    int big = !fits;
-    MPI_Allreduce(MPI_IN_PLACE, &big, 1, MPI_INT, MPI_MAX, comm);
-    MFEM_VERIFY(!big, "HierarchicalSchurSolver: more than 2^31 entries to exchange on a "
-                      "process!");
-  };
-  std::size_t ns = 0, nr = 0;
-  for (const auto &o : out)
-  {
-    ns += o.size();
-  }
-  check(ns <= int_max);
-  std::vector<int> scnt(nranks), rcnt(nranks), sdsp(nranks, 0), rdsp(nranks, 0);
-  for (int q = 0; q < nranks; q++)
-  {
-    scnt[q] = static_cast<int>(out[q].size());
-  }
-  MPI_Alltoall(scnt.data(), 1, MPI_INT, rcnt.data(), 1, MPI_INT, comm);
-  for (int q = 0; q < nranks; q++)
-  {
-    nr += static_cast<std::size_t>(rcnt[q]);
-  }
-  check(nr <= int_max);
-  for (int q = 1; q < nranks; q++)
-  {
-    sdsp[q] = sdsp[q - 1] + scnt[q - 1];
-    rdsp[q] = rdsp[q - 1] + rcnt[q - 1];
-  }
-  // The records to send, the buckets released as they are copied, then those to receive.
-  std::vector<E> sbuf;
-  sbuf.reserve(ns);
-  for (auto &o : out)
-  {
-    sbuf.insert(sbuf.end(), o.begin(), o.end());
-    std::vector<E>().swap(o);
-  }
-  std::vector<E> in(nr);
-  MPI_Datatype type;
-  MPI_Type_contiguous(static_cast<int>(sizeof(E)), MPI_BYTE, &type);
-  MPI_Type_commit(&type);
-  MPI_Alltoallv(sbuf.data(), scnt.data(), sdsp.data(), type, in.data(), rcnt.data(),
-                rdsp.data(), type, comm);
-  MPI_Type_free(&type);
-  if (count)
-  {
-    *count = std::move(rcnt);
-  }
-  return in;
-}
+using mpi::Displacements, mpi::Exchange;
 
 #if defined(MFEM_USE_MUMPS)
 
@@ -100,15 +40,6 @@ std::vector<E> NodeExchange(MPI_Comm node, MPI_Comm peers, int nodes, int per_no
   MPI_Datatype type;
   MPI_Type_contiguous(static_cast<int>(sizeof(E)), MPI_BYTE, &type);
   MPI_Type_commit(&type);
-  auto displacements = [](const std::vector<int> &c)
-  {
-    std::vector<int> d(c.size(), 0);
-    for (std::size_t k = 1; k < c.size(); k++)
-    {
-      d[k] = d[k - 1] + c[k - 1];
-    }
-    return d;
-  };
   // Within the node: to the process of each rank r on it, the records for the process of
   // that rank on each node k in turn, with their counts.
   std::vector<int> sub(static_cast<std::size_t>(per_node) * nodes), scnt(per_node, 0);
@@ -150,12 +81,12 @@ std::vector<E> NodeExchange(MPI_Comm node, MPI_Comm peers, int nodes, int per_no
   MFEM_VERIFY(nm <= int_max, "HierarchicalSchurSolver: more than 2^31 entries to exchange "
                              "on a process!");
   std::vector<E> mid(nm);
-  MPI_Alltoallv(sbuf.data(), scnt.data(), displacements(scnt).data(), type, mid.data(),
-                rcnt.data(), displacements(rcnt).data(), type, node);
+  MPI_Alltoallv(sbuf.data(), scnt.data(), Displacements(scnt).data(), type, mid.data(),
+                rcnt.data(), Displacements(rcnt).data(), type, node);
   std::vector<E>().swap(sbuf);
   // Between the nodes: to the process of this rank on each node k, the records of all
   // this node's processes for it, by their ranks.
-  const auto rdsp = displacements(rcnt);
+  const auto rdsp = Displacements(rcnt);
   std::vector<int> pcnt(nodes, 0);
   std::vector<E> pbuf;
   pbuf.reserve(nm);
@@ -185,8 +116,8 @@ std::vector<E> NodeExchange(MPI_Comm node, MPI_Comm peers, int nodes, int per_no
   MFEM_VERIFY(nr <= int_max, "HierarchicalSchurSolver: more than 2^31 entries to exchange "
                              "on a process!");
   std::vector<E> in(nr);
-  MPI_Alltoallv(pbuf.data(), pcnt.data(), displacements(pcnt).data(), type, in.data(),
-                qcnt.data(), displacements(qcnt).data(), type, peers);
+  MPI_Alltoallv(pbuf.data(), pcnt.data(), Displacements(pcnt).data(), type, in.data(),
+                qcnt.data(), Displacements(qcnt).data(), type, peers);
   MPI_Type_free(&type);
   return in;
 }
@@ -267,39 +198,6 @@ struct SolveEntry
   T v;
 };
 
-// The entries of a vector of the solves on the host, and back.
-void HostGet(const mfem::Vector &x, std::vector<double> &out)
-{
-  const double *p = x.HostRead();
-  out.assign(p, p + x.Size());
-}
-
-void HostGet(const ComplexVector &x, std::vector<std::complex<double>> &out)
-{
-  const double *r = x.Real().HostRead(), *i = x.Imag().HostRead();
-  out.resize(x.Size());
-  for (int j = 0; j < x.Size(); j++)
-  {
-    out[j] = {r[j], i[j]};
-  }
-}
-
-void HostSet(mfem::Vector &x, const std::vector<double> &in)
-{
-  double *p = x.HostWrite();
-  std::copy(in.begin(), in.end(), p);
-}
-
-void HostSet(ComplexVector &x, const std::vector<std::complex<double>> &in)
-{
-  double *r = x.Real().HostWrite(), *i = x.Imag().HostWrite();
-  for (std::size_t j = 0; j < in.size(); j++)
-  {
-    r[j] = in[j].real();
-    i[j] = in[j].imag();
-  }
-}
-
 // An entry sent to the process that holds it, with the node it is assigned to.
 struct Routed
 {
@@ -312,17 +210,7 @@ std::vector<HYPRE_BigInt> Union(MPI_Comm comm, std::vector<HYPRE_BigInt> mine)
 {
   std::sort(mine.begin(), mine.end());
   mine.erase(std::unique(mine.begin(), mine.end()), mine.end());
-  const int nranks = Mpi::Size(comm);
-  int n = static_cast<int>(mine.size());
-  std::vector<int> cnt(nranks), dsp(nranks, 0);
-  MPI_Allgather(&n, 1, MPI_INT, cnt.data(), 1, MPI_INT, comm);
-  for (int q = 1; q < nranks; q++)
-  {
-    dsp[q] = dsp[q - 1] + cnt[q - 1];
-  }
-  std::vector<HYPRE_BigInt> all(dsp.back() + cnt.back());
-  MPI_Allgatherv(mine.data(), n, HYPRE_MPI_BIG_INT, all.data(), cnt.data(), dsp.data(),
-                 HYPRE_MPI_BIG_INT, comm);
+  auto all = mpi::Concatenate(comm, mine);
   std::sort(all.begin(), all.end());
   all.erase(std::unique(all.begin(), all.end()), all.end());
   return all;
@@ -336,45 +224,6 @@ int Find(const std::vector<HYPRE_BigInt> &rows, HYPRE_BigInt g)
 }
 
 #endif
-
-// The trailing block from row and column offset of a matrix on a grid (F, the local part of
-// this process, of which the lower triangle is referenced), to the processes of a grid of
-// its size: its lower triangle, with the upper one by symmetry. Collective on comm.
-template <typename T>
-std::vector<T> ReleaseTrailing(MPI_Comm comm, const BlockCyclicGrid &from,
-                               const std::vector<T> &F, int offset,
-                               const BlockCyclicGrid &to)
-{
-  std::vector<std::vector<GridEntry<T>>> out(Mpi::Size(comm));
-  if (from.InGrid())
-  {
-    const int ld = from.LeadingDim();
-    for (int c = 0; c < from.LocalCols(); c++)
-    {
-      const int b = from.GlobalCol(c) - offset;
-      for (int r = 0; b >= 0 && r < from.LocalRows(); r++)
-      {
-        const int a = from.GlobalRow(r) - offset;
-        if (a >= b)
-        {
-          const T &v = F[static_cast<std::size_t>(r) + static_cast<std::size_t>(c) * ld];
-          out[to.Owner(a, b)].push_back({a, b, v});
-          if (a != b)
-          {
-            out[to.Owner(b, a)].push_back({b, a, v});
-          }
-        }
-      }
-    }
-  }
-  const auto in = Exchange(comm, std::move(out));
-  std::vector<T> local(to.LocalSize(), T(0.0));
-  for (const auto &e : in)
-  {
-    local[to.LocalIndex(e.a, e.b)] = e.v;
-  }
-  return local;
-}
 
 }  // namespace
 
@@ -796,16 +645,7 @@ HierarchicalSchurSolverT<T>::HierarchicalSchurSolverT(
                      static_cast<int>(node.B.size()), static_cast<int>(nborder)});
       }
     }
-    const int n = static_cast<int>(mine.size());
-    std::vector<int> cnt(nranks), dsp(nranks, 0);
-    MPI_Allgather(&n, 1, MPI_INT, cnt.data(), 1, MPI_INT, comm);
-    for (int q = 1; q < nranks; q++)
-    {
-      dsp[q] = dsp[q - 1] + cnt[q - 1];
-    }
-    std::vector<int> all(dsp.back() + cnt.back());
-    MPI_Allgatherv(mine.data(), n, MPI_INT, all.data(), cnt.data(), dsp.data(), MPI_INT,
-                   comm);
+    const auto all = mpi::Concatenate(comm, mine);
     for (std::size_t k = 0; k < all.size(); k += 5)
     {
       auto &L = layout[all[k] + 1];
@@ -1673,7 +1513,7 @@ std::vector<T> HierarchicalSchurSolverT<T>::ReleaseSchurBlocks(const BlockCyclic
   // The trailing block of the root's front, to the processes of the grid that hold it: its
   // lower triangle (see EliminateFront), with the upper one by symmetry.
   Front &root = fronts.back();
-  auto S = ReleaseTrailing(comm, *root.grid, root.front, ns, grid);
+  auto S = ReleaseTrailing(comm, root.grid.get(), root.front, ns, grid);
   released = keep;
   if (keep && root.grid->InGrid())
   {
@@ -2210,7 +2050,7 @@ std::vector<T> EliminateLeading(const BlockCyclicGrid &grid, std::vector<T> &&F,
   MFEM_VERIFY(F.size() == grid.LocalSize() && target.Size() == grid.Size() - nv,
               "EliminateLeading: wrong sizes of the matrix or of its grids!");
   EliminateFront(grid, F, nv, grid.Size() - nv);
-  return ReleaseTrailing(grid.GetComm(), grid, F, nv, target);
+  return ReleaseTrailing(grid.GetComm(), &grid, F, nv, target);
 }
 
 template std::vector<double> EliminateLeading(const BlockCyclicGrid &,
@@ -2225,7 +2065,7 @@ std::vector<T> EliminateLeadingBlr(const BlockCyclicGrid &grid, std::vector<T> &
   MFEM_VERIFY(F.size() == grid.LocalSize() && target.Size() == grid.Size() - nv,
               "EliminateLeadingBlr: wrong sizes of the matrix or of its grids!");
   EliminateFrontBlr(grid, F, nv, grid.Size() - nv, nborder, tol, nullptr, stats);
-  return ReleaseTrailing(grid.GetComm(), grid, F, nv, target);
+  return ReleaseTrailing(grid.GetComm(), &grid, F, nv, target);
 }
 
 template std::vector<double> EliminateLeadingBlr(const BlockCyclicGrid &,
@@ -2266,7 +2106,7 @@ EliminateLeadingComplex(const BlockCyclicGrid &grid, std::vector<double> &&real,
     return EliminateLeading(grid, std::move(F), nv, target);
   }
   EliminateFront(grid, F, nv, grid.Size() - nv, nullptr, kept);
-  auto trailing = ReleaseTrailing(comm, grid, F, nv, target);
+  auto trailing = ReleaseTrailing(comm, &grid, F, nv, target);
   F.resize(grid.InGrid()
                ? static_cast<std::size_t>(grid.LeadingDim()) *
                      BlockCyclicGrid::LocalCount(nv, grid.BlockSize(), grid.MyCol(),

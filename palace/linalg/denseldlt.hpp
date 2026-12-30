@@ -99,14 +99,14 @@ int CompressTile(const T *A, int lda, int m, int n, double thr, std::uint64_t se
 //
 // The LDL^T factorization of a dense symmetric matrix (real, or complex symmetric) on a
 // BlockCyclicGrid, in place, by EliminateFront: pivoting within blocks, it takes half the
-// flops of LU and no interchanges across the grid. Solves by ScaLAPACK's triangular solves
-// (LAPACK's on one process). Collective on the grid's communicator.
+// flops of LU and no interchanges across the grid. Solves as a front of no boundary (see
+// FrontForward). Collective on the grid's communicator.
 //
 template <typename T>
 class DenseLdltFactorization
 {
 public:
-  explicit DenseLdltFactorization(const BlockCyclicGrid &grid);
+  explicit DenseLdltFactorization(const BlockCyclicGrid &grid) : grid(grid) {}
   DenseLdltFactorization(const DenseLdltFactorization &) = delete;
   DenseLdltFactorization &operator=(const DenseLdltFactorization &) = delete;
 
@@ -119,7 +119,6 @@ public:
 
 private:
   const BlockCyclicGrid &grid;
-  BlacsContext blacs;
   std::vector<T> *factors = nullptr;
   LdltFactors<T> kept;
 };
