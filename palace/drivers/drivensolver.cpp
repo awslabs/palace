@@ -7,6 +7,7 @@
 #include <complex>
 #include <cstddef>
 #include <iostream>
+#include <map>
 #include <numbers>
 #include <Eigen/Dense>
 #include <fmt/core.h>
@@ -677,14 +678,14 @@ ErrorIndicator DrivenSolver::SweepAdaptive(SpaceOperator &space_op) const
   // Circuit synthesis samples the exact cross-section EVP at a tightened tolerance so the
   // fitted pencil does not depend on the port-mode accuracy floor; keep those solves exact
   // (they also enrich the per-port reduced basis).
+  std::map<int, Eigen::MatrixXd> interface_energy;
   if (iodata.solver.driven.adaptive_circuit_synthesis)
   {
     // Project the interface dielectric energy forms of any interface dielectric
     // postprocessing boundaries (config["Boundaries"]["Postprocessing"]["Dielectric"]) onto
     // the basis, for the interface capacitance matrices rom-interface-<index>-C.csv.
-    prom_op.PrintPROMMatrices(
-        iodata.units, iodata.problem.output,
-        post_op.GetInterfaceElectricFieldEnergyMatrices(prom_op.GetBasis()));
+    interface_energy = post_op.GetInterfaceElectricFieldEnergyMatrices(prom_op.GetBasis());
+    prom_op.PrintPROMMatrices(iodata.units, iodata.problem.output, interface_energy);
   }
 
   // Exact wave-port modes computed by the HDM samples (and any synthesis samples) have
@@ -693,7 +694,8 @@ ErrorIndicator DrivenSolver::SweepAdaptive(SpaceOperator &space_op) const
   // exact port eigensolver and enrich the basis.
   space_op.GetWavePortOp().EnableReducedModel(iodata.solver.driven.adaptive_tol);
   prom_op.PrepareOnlinePhase();
-  post_op.ConfigureReducedPostprocessing(prom_op, iodata.solver.driven.adaptive_tol);
+  post_op.ConfigureReducedPostprocessing(prom_op, iodata.solver.driven.adaptive_tol,
+                                         std::move(interface_energy));
 
   // Optionally write the PROM basis and its curl; the online sweep below records the
   // reduced solution coefficients, so the fields E(ω) = Σₖ yₖ(ω) Eₖ and

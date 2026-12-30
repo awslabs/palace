@@ -567,8 +567,10 @@ public:
   // disabled and use full postprocessing. The wave port S-parameters use the mode pairings
   // of the last RomOperator::SolvePROM, which must be at omega. The expanded solution e is
   // needed only when ReducedPostprocessingNeedsField is true, otherwise e may be nullptr.
-  // tol is the PROM tolerance.
-  void ConfigureReducedPostprocessing(const RomOperator &rom_op, double tol)
+  // tol is the PROM tolerance. interface_energy is the output of
+  // GetInterfaceElectricFieldEnergyMatrices for the basis of rom_op if it is already known.
+  void ConfigureReducedPostprocessing(const RomOperator &rom_op, double tol,
+                                      std::map<int, Eigen::MatrixXd> interface_energy = {})
     requires(solver_t == ProblemType::DRIVEN);
   bool ReducedPostprocessingNeedsField(int ex_idx) const
     requires(solver_t == ProblemType::DRIVEN);

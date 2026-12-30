@@ -2622,8 +2622,8 @@ std::optional<double> PostOperator<solver_t>::MeasureAndPrintAll(
 }
 
 template <ProblemType solver_t>
-void PostOperator<solver_t>::ConfigureReducedPostprocessing(const RomOperator &rom_op,
-                                                            double tol)
+void PostOperator<solver_t>::ConfigureReducedPostprocessing(
+    const RomOperator &rom_op, double tol, std::map<int, Eigen::MatrixXd> interface_energy)
   requires(solver_t == ProblemType::DRIVEN)
 {
   BlockTimer bt0(Timer::POSTPRO);
@@ -2806,7 +2806,9 @@ void PostOperator<solver_t>::ConfigureReducedPostprocessing(const RomOperator &r
     };
     if (has_interface)
     {
-      reduced_interface_energy = GetInterfaceElectricFieldEnergyMatrices(basis);
+      reduced_interface_energy = interface_energy.empty()
+                                     ? GetInterfaceElectricFieldEnergyMatrices(basis)
+                                     : std::move(interface_energy);
     }
     if (has_probes)
     {
