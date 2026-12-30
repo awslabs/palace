@@ -119,6 +119,15 @@ inline constexpr double kHeadroomShare = 1.0 / 12.0;
 inline constexpr double kChunkResidentShare = 0.05;
 inline constexpr double kChunkBytesLeast = 64.0 * 1024.0 * 1024.0;
 double ChunkRankBytes(double headroom_bytes, double resident_bytes, long ranks);
+// THE KEY'S PASS'S KEPT TERMS UNDER THE BATCH LAW (a memory law; no value depends on it):
+// how many of a batch's fields, from its first, keep the terms their key's pass formed: the
+// longest run over which the running sum of the fields' own bytes (`field_bytes`, in the
+// fields' order, each a node's sum) with kChunkResidentShare of it more (the stored models'
+// chunk, read again at their stage with the terms resident, grows by that share of them)
+// stays within `slack_bytes`, what the batch law leaves of its share of the headroom. A
+// field after them forms its terms again at its ledger (the same bits). More slack keeps as
+// many fields or more; infinity keeps every field.
+std::size_t KeptTermsFields(double slack_bytes, std::span<const double> field_bytes);
 
 // The run-time words of the fallback (contract 4, 5; design note 8.4, 19.9, 21), beside
 // application.hpp's kSubSlotRefusalReason (SLOTS).

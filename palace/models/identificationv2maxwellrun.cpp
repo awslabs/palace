@@ -392,14 +392,12 @@ void MaxwellServingOnRoot(const ResponseCorrection &request, const ServingRoute 
 
 }  // namespace
 
-MaxwellServing ServeMaxwellRun(const IoData &iodata, const ResponseCorrection &request,
-                               const MaterialOperator &mat_op,
-                               const SurfacePostOperator &surf, mfem::ParMesh &mesh,
-                               const ServingRoute &route,
-                               std::span<const MaxwellSolvedField> fields,
-                               std::span<const MaxwellFieldRaw> raw,
-                               const std::map<int, std::string> &types,
-                               const std::set<int> &regions, ServedBuildRecords *held)
+MaxwellServing ServeMaxwellRun(
+    const IoData &iodata, const ResponseCorrection &request, const MaterialOperator &mat_op,
+    const SurfacePostOperator &surf, mfem::ParMesh &mesh, const ServingRoute &route,
+    std::span<const MaxwellSolvedField> fields, std::span<const MaxwellFieldRaw> raw,
+    const std::map<int, std::string> &types, const std::set<int> &regions,
+    ServedBuildRecords *held, double kept_terms_bytes)
 {
   if (raw.size() != fields.size())
   {
@@ -408,8 +406,8 @@ MaxwellServing ServeMaxwellRun(const IoData &iodata, const ResponseCorrection &r
         raw.size(), fields.size()));
   }
   std::vector<MaxwellSolvedField> solved(fields.begin(), fields.end());
-  const MaxwellRunInputs inputs =
-      MaxwellRunInputsOf(iodata, request, mat_op, surf, mesh, solved);
+  MaxwellRunInputs inputs = MaxwellRunInputsOf(iodata, request, mat_op, surf, mesh, solved);
+  inputs.run.kept_terms_bytes = kept_terms_bytes;
   for (std::size_t F = 0; F < solved.size(); F++)
   {
     // SolvedPartOf's rule (W6b-1): the field energy and each target entry's energy.
@@ -772,7 +770,7 @@ void ServeMaxwellBatch(const IoData &iodata, const ResponseCorrection &request,
                        std::span<const MaxwellSolvedField> fields,
                        std::span<const MaxwellFieldRaw> raw,
                        SurfaceParticipationTable &table, MaxwellRunRecord &record,
-                       ServedBuildRecords *held)
+                       ServedBuildRecords *held, double kept_terms_bytes)
 {
   std::map<int, std::string> types;
   for (const auto &[idx, data] : surf.eps_surfs)
@@ -789,7 +787,7 @@ void ServeMaxwellBatch(const IoData &iodata, const ResponseCorrection &request,
   }
   const MaxwellServing served =
       ServeMaxwellRun(iodata, request, mat_op, surf, mesh, route, fields, raw, types,
-                      surf.GetRegionInterfaces(indices), held);
+                      surf.GetRegionInterfaces(indices), held, kept_terms_bytes);
   // The batch's rows and record on the root; a defect there is told on every rank before
   // the run goes on (ruling WM-R58 m10).
   std::string local_error;
@@ -833,6 +831,20 @@ std::size_t MaxwellBatchFields(double headroom_bytes, double field_bytes,
   return k;
 }
 
+double MaxwellBatchSlack(double headroom_bytes, double field_bytes, double chunk_bytes,
+                         double triangles, long ranks, std::size_t k,
+                         const ChunkBytes &bytes, double share)
+{
+  if (headroom_bytes < 0.0)
+  {
+    return std::numeric_limits<double>::infinity();  // not read: every field's terms kept
+  }
+  const double n = static_cast<double>(std::max(1L, ranks));
+  const double a_triangle = bytes.once + 2.0 * static_cast<double>(k) * bytes.a_part;
+  const double round = n * std::max(chunk_bytes, triangles * a_triangle);
+  return share * headroom_bytes - (static_cast<double>(k) * field_bytes + round);
+}
+
 MaxwellFieldBatch::MaxwellFieldBatch(
     const IoData &iodata, const ResponseCorrection &request, const MaterialOperator &mat_op,
     const SurfacePostOperator &surf, mfem::ParMesh &mesh, const ServingRoute &route,
@@ -856,6 +868,8 @@ std::size_t MaxwellFieldBatch::FieldsByLaw(const mfem::ParGridFunction &re,
   const double chunk = ChunkRankBytes(node.bytes, node.resident_least, node.ranks);
   const std::size_t k = MaxwellBatchFields(node.bytes, static_cast<double>(most.max), chunk,
                                            triangles, node.ranks);
+  kept_terms_bytes = MaxwellBatchSlack(node.bytes, static_cast<double>(most.max), chunk,
+                                       triangles, node.ranks, k);
   Mpi::Print(comm,
              "Identification v2 Maxwell batch law: the held fields and one round of the "
              "stored models may take 1 / {:.0f} of the headroom at the first field ({:.0f} "
@@ -902,7 +916,7 @@ void MaxwellFieldBatch::Serve()
       "bytes over the ranks)\n",
       served, served + held.size() - 1, held.size(), cap, bytes);
   ServeMaxwellBatch(iodata, request, mat_op, surf, mesh, route, fields, raw_held, table,
-                    record, &records_held);
+                    record, &records_held, kept_terms_bytes);
   served += held.size();
   held.clear(), raw_held.clear();
   // THE BATCH'S END: its lists and held fields are freed; their pages go back to the
