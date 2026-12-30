@@ -233,7 +233,8 @@ void ReadServedBuildRecords(MPI_Comm comm, const ServingRoute &route,
   }
   try
   {
-    rows = names.empty() ? StoreIndex() : IndexRowsOfNames(index, route.store, dealt, comm);
+    rows =
+        names.empty() ? StoreIndex() : IndexRowsOfNames(index, route.checked, dealt, comm);
   }
   catch (const std::exception &e)
   {

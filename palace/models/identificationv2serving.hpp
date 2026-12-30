@@ -35,7 +35,9 @@ namespace palace::identv2
 // them) and the hand-over's serialized size. On the root only (null elsewhere): the
 // wiring's root (the handed owners with their problems, spans and owned stretches, the
 // handed stations, the kept chains, the sheets) and P4's root input, from which the owner
-// cells are cut again after the solve (WR-R2 Q2: the seam's own run stays).
+// cells are cut again after the solve (WR-R2 Q2: the seam's own run stays); the store
+// read's checked entries (WiredLookup::checked; empty elsewhere): what the index rows of a
+// rank's builds and the section pass's files come from (a route made by hand fills them).
 struct ServingRoute
 {
   std::filesystem::path store;
@@ -46,6 +48,7 @@ struct ServingRoute
   std::size_t handover_bytes = 0;
   std::unique_ptr<WiringRoot> root;
   std::unique_ptr<owners::OwnerCellsRootInput> cells_input;
+  CheckedEntries checked;
 };
 
 // HOW A PIECE OF THE NEAR-EDGE REGION IS SERVED (contract 3, 4; WR-R2 Q3: the sections on a

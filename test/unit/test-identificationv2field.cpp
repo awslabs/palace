@@ -39,10 +39,13 @@
 #include <catch2/catch_test_macros.hpp>
 #include <nlohmann/json.hpp>
 #include "fixtures.hpp"
+#include "identificationv2checkedentriestesting.hpp"
 #include "models/identificationv2field.hpp"
+#include "models/identificationv2servingenergies.hpp"
 #include "models/surfaceresponseidentification.hpp"
 #include "models/surfaceresponselibrarycheck.hpp"
 #include "surfaceresponse-fixtures.hpp"
+#include "utils/communication.hpp"
 #include "utils/iodata.hpp"
 #include "utils/npyarray.hpp"
 #include "utils/outputfile.hpp"
@@ -1374,8 +1377,9 @@ TEST_CASE_METHOD(
     "[identificationv2][Serial]")
 {
   // Every planted store of the battery above, each build held alone (a rank whose block
-  // holds that one name) by the rows IndexRowsOfNames gives for it (ruling WR-R58's M2: a
-  // box entry's parent rows by the box_of its entry.json names) and by the whole index:
+  // holds that one name) by the rows and files IndexRowsOfNames gives for it from the
+  // store read's checked entries (M2: a box entry's parent rows by the parent its checked
+  // entry.json names) and by the whole index:
   // the same refusal by check and text, the same entry, arrays and row; the header and the
   // key refusals of its rows' keys the whole index's.
   StoreReadOptions options;
@@ -1389,7 +1393,7 @@ TEST_CASE_METHOD(
   {
     plants.insert(plants.end(), part.begin(), part.end());
   }
-  std::size_t held = 0, with_parent = 0;
+  std::size_t held = 0, with_parent = 0, stopped = 0;
   std::set<std::string> checks;
   for (std::size_t k = 0; k < plants.size(); k++)
   {
@@ -1398,6 +1402,27 @@ TEST_CASE_METHOD(
     auto p = CopyBuild(temp_dir / ("m2case" + std::to_string(k)), plant.role);
     plant.plant(p);
     WritePlanted(p);
+    // The store read before the solve (each listed build read JSON-only): the checked
+    // entries of those it accepts (their box parents, their files), the others' checks.
+    const auto checked = StoreReadCheckedEntries(p.store, options);
+    std::map<std::string, std::string> refused;  // by name, the store read's check
+    {
+      auto json_only = options;
+      json_only.json_only = true;
+      const auto first = ReadStoreIndex(p.store, json_only);
+      for (const auto &row : first.rows)
+      {
+        const auto twice =
+            std::count_if(first.rows.begin(), first.rows.end(),
+                          [&](const StoreIndexRow &r) { return r.name == row.name; }) > 1;
+        const auto build = ReadStoredBuild(p.store, first, row, twice, json_only);
+        CHECK(build.refusal.has_value() != checked.contains(row.name));
+        if (build.refusal)
+        {
+          refused.emplace(row.name, build.refusal->check);
+        }
+      }
+    }
     const auto whole = ReadStoreIndex(p.store, options);
     std::vector<std::string> names = {"3d/none", p.row.at("name").get<std::string>()};
     for (const auto &row : whole.rows)
@@ -1407,12 +1432,34 @@ TEST_CASE_METHOD(
     for (const auto &name : names)
     {
       CAPTURE(name);
-      const auto mine = IndexRowsOfNames(whole, p.store, {name}, MPI_COMM_WORLD);
+      const bool listed =
+          std::any_of(whole.rows.begin(), whole.rows.end(),
+                      [&](const StoreIndexRow &r) { return r.name == name; });
+      std::map<std::string, EntryFiles> files;
+      if (listed && !checked.contains(name))
+      {
+        // Refused at the store read (the run stops there): asked here, a stop by name.
+        std::string stop;
+        try
+        {
+          IndexRowsOfNames(whole, checked, {name}, MPI_COMM_WORLD, &files);
+        }
+        catch (const std::runtime_error &e)
+        {
+          stop = e.what();
+        }
+        CHECK(stop.find("lists build " + name + ",") != std::string::npos);
+        REQUIRE(refused.contains(name));  // a stop only where the store read refused
+        checks.insert(refused.at(name));
+        stopped++;
+        continue;
+      }
+      const auto mine = IndexRowsOfNames(whole, checked, {name}, MPI_COMM_WORLD, &files);
       CHECK((mine.refusal.has_value() == whole.refusal.has_value() &&
              mine.test == whole.test && mine.matching_radius == whole.matching_radius));
       HeldEntries a, b;
       HoldEntries(a, p.store, whole, {name}, options);
-      HoldEntries(b, p.store, mine, {name}, options);
+      HoldEntries(b, p.store, mine, {name}, options, &files);  // no entry.json opened
       const auto &x = a.builds.at(name), &y = b.builds.at(name);
       REQUIRE(x.refusal.has_value() == y.refusal.has_value());
       if (x.refusal)
@@ -1439,9 +1486,202 @@ TEST_CASE_METHOD(
     }
     fs::remove_all(p.store.parent_path());
   }
-  CHECK(held > 2 * plants.size());
-  CHECK(with_parent > 0);  // the box entries' parent rows came by their entry.json
+  CHECK((held > plants.size() && stopped > 0));
+  CHECK(with_parent > 0);  // the box entries' parent rows came by their checked parents
   CHECK((checks.contains("BOX") && checks.contains("RANK") && checks.contains("LISTING")));
+}
+
+TEST_CASE(
+    "IdentificationV2 store: a rank's index rows and files come from the store read's "
+    "checked entries by name and sha256; a name it did not check stops every rank",
+    "[identificationv2][Serial][Parallel]")
+{
+  // An index made by hand: two parents, two box builds, a section and a box build the store
+  // read did not check (box/d). A rank's rows are those of its names and of their checked
+  // parents, in the index's order; asked with files, each listed name's checked files.
+  const auto row =
+      [](const std::string &family, const std::string &key, const std::string &name)
+  {
+    return StoreIndexRow{family,
+                         key,
+                         family == "3D" ? "window-plain" : "",
+                         name,
+                         "sha256:" + name,
+                         "BUILT",
+                         true,
+                         std::nullopt};
+  };
+  StoreIndex whole;
+  whole.rows = {row("3D", "k1", "rep/p1"),     row("3D", "k2", "rep/p2"),
+                row("3D", "k3", "box/a"),      row("3D", "k4", "box/b"),
+                row("SECTION", "s1", "sec/c"), row("3D", "k5", "box/d")};
+  CheckedEntries checked;
+  for (const auto &[name, parent] : std::map<std::string, std::string>{{"rep/p1", ""},
+                                                                       {"rep/p2", ""},
+                                                                       {"box/a", "rep/p1"},
+                                                                       {"box/b", "rep/p2"},
+                                                                       {"sec/c", ""}})
+  {
+    EntryFiles f;
+    f.json = "the bytes of " + name, f.npz = (name != "sec/c");
+    checked.emplace(name, CheckedEntry{"sha256:" + name, parent, f});
+  }
+  const bool root = Mpi::Root(MPI_COMM_WORLD);
+  const int rank = Mpi::Rank(MPI_COMM_WORLD), last = Mpi::Size(MPI_COMM_WORLD) - 1;
+  using Names = std::vector<std::string>;
+  const auto rows_of = [&](const Names &names, const CheckedEntries &c, bool with_files)
+  {
+    std::map<std::string, EntryFiles> files;
+    const auto mine =
+        IndexRowsOfNames(root ? whole : StoreIndex{}, root ? c : CheckedEntries{}, names,
+                         MPI_COMM_WORLD, with_files ? &files : nullptr);
+    Names got;
+    for (const auto &r : mine.rows)
+    {
+      got.push_back(r.name);
+    }
+    for (const auto &[name, f] : files)  // each asked listed name's checked files, by name
+    {
+      CHECK(std::count(names.begin(), names.end(), name) > 0);
+      CHECK((f.json == checked.at(name).files->json &&
+             f.npz == checked.at(name).files->npz && !f.npz_unknown));
+      got.push_back("files of " + name);
+    }
+    return got;
+  };
+  CHECK(rows_of({"box/a"}, checked, false) == Names{"rep/p1", "box/a"});  // every rank
+  CHECK(rows_of({"box/b"}, checked, true) == Names{"rep/p2", "box/b", "files of box/b"});
+  CHECK(rows_of({"sec/c"}, checked, true) == Names{"sec/c", "files of sec/c"});
+  CHECK(rows_of({"rep/p2"}, checked, false) == Names{"rep/p2"});
+  CHECK(rows_of({"3d/none"}, checked, true).empty());
+  // A list a rank (rank 0's: every row but box/d's), with files.
+  const std::vector<Names> lists = {
+      {"sec/c", "box/a", "3d/none", "box/b"}, {"box/b"}, {"sec/c", "rep/p1", "box/a"}};
+  const std::vector<Names> want = {
+      {"rep/p1", "rep/p2", "box/a", "box/b", "sec/c", "files of box/a", "files of box/b",
+       "files of sec/c"},
+      {"rep/p2", "box/b", "files of box/b"},
+      {"rep/p1", "box/a", "sec/c", "files of box/a", "files of rep/p1", "files of sec/c"}};
+  CHECK(rows_of(lists[rank % 3], checked, true) == want[rank % 3]);
+  // Every rank stops, told the build's name (StopOnAnyRank, as each caller tells it): a
+  // name the store read did not check (box/d), or checked with other bytes, asked by the
+  // last rank alone; one checked without files, asked with them (without them: its rows).
+  const auto told = [&](const Names &names, const CheckedEntries &c, bool with_files)
+  {
+    std::string local, text;
+    try
+    {
+      rows_of(names, c, with_files);
+    }
+    catch (const std::exception &e)
+    {
+      local = e.what();
+    }
+    CHECK(!local.empty());
+    try
+    {
+      StopOnAnyRank(MPI_COMM_WORLD, local);
+    }
+    catch (const std::runtime_error &e)
+    {
+      text = e.what();
+    }
+    return text;
+  };
+  const auto npos = std::string::npos;
+  CHECK(told(rank == last ? Names{"box/a", "box/d"} : Names{"box/a"}, checked, false)
+            .find("the index lists build box/d,") != npos);
+  auto other = checked;
+  other.at("box/a").sha256 = "sha256:other bytes";
+  CHECK(told(rank == last ? Names{"box/a"} : Names{}, other, true)
+            .find("the index lists build box/a,") != npos);
+  auto bare = checked;
+  bare.at("sec/c").files.reset();
+  CHECK(told(rank == last ? Names{"sec/c"} : Names{"box/b"}, bare, true)
+            .find("kept no files of build sec/c") != npos);
+  CHECK(rows_of({"sec/c"}, bare, false) == Names{"sec/c"});
+}
+
+TEST_CASE_METHOD(
+    palace::test::PerRankTempDir,
+    "IdentificationV2 store: the product library's box builds are held from the store "
+    "read's checked files with no entry.json on the disk, as the whole index holds them",
+    "[identificationv2][Serial][Parallel]")
+{
+  // The product library: REP with its box build BOX (3D), SEC with its OBLIQUE box build
+  // SBOX. The store read's checked entries (the root's) name each box build's parent. Each
+  // rank asks one box build (the root every build); its rows hold the parent's (R11 runs on
+  // them), its files the asked builds'. Held from those files in a copy of the store with
+  // no entry.json at all, each build is the one the whole index holds from the intact store
+  // (refusal, entry, arrays, wall); held from that copy without them, refused LISTING.
+  StoreReadOptions options;
+  options.developer = true;
+  const bool root = Mpi::Root(MPI_COMM_WORLD);
+  const int rank = Mpi::Rank(MPI_COMM_WORLD);
+  const auto whole = ReadStoreIndex(ProductStoreDir(), options);
+  const auto read = StoreReadCheckedEntries(ProductStoreDir(), options);  // every rank's
+  std::vector<std::string> all, boxes;
+  for (const auto &row : whole.rows)
+  {
+    all.push_back(row.name);
+    if (read.contains(row.name) && !read.at(row.name).parent.empty())
+    {
+      boxes.push_back(row.name);
+    }
+  }
+  REQUIRE(all.size() == 4);
+  REQUIRE(boxes.size() == 2);  // BOX and SBOX
+  const auto family = [&](const std::string &name)
+  {
+    return std::find_if(whole.rows.begin(), whole.rows.end(),
+                        [&](const StoreIndexRow &r) { return r.name == name; })
+        ->family;
+  };
+  CHECK(family(boxes[0]) != family(boxes[1]));  // a 3D box build and a section one
+  const fs::path bare = temp_dir / "bare";
+  fs::copy(ProductStoreDir(), bare, fs::copy_options::recursive);
+  for (const auto &name : all)
+  {
+    REQUIRE(fs::remove(bare / name / "entry.json"));
+  }
+  const std::vector<std::string> names = root ? all : std::vector{boxes[rank % 2]};
+  std::map<std::string, EntryFiles> files;
+  const auto mine =
+      IndexRowsOfNames(root ? whole : StoreIndex{}, root ? read : CheckedEntries{}, names,
+                       MPI_COMM_WORLD, &files);
+  std::set<std::string> want(names.begin(), names.end()), got;
+  for (const auto &name : names)
+  {
+    if (!read.at(name).parent.empty())
+    {
+      want.insert(read.at(name).parent);
+    }
+  }
+  for (const auto &r : mine.rows)
+  {
+    got.insert(r.name);
+  }
+  CHECK(got == want);
+  CHECK(mine.rows.size() == want.size());
+  CHECK(files.size() == names.size());
+  HeldEntries a, b, c;
+  HoldEntries(a, ProductStoreDir(), whole, names, options);
+  HoldEntries(b, bare, mine, names, options, &files);
+  HoldEntries(c, bare, mine, names, options);
+  for (const auto &name : names)
+  {
+    CAPTURE(name);
+    const auto &x = a.builds.at(name), &y = b.builds.at(name), &z = c.builds.at(name);
+    CHECK(!x.refusal);
+    CHECK(!y.refusal);
+    CHECK((x.entry == y.entry && x.has_arrays && y.has_arrays && x.sheet == y.sheet &&
+           x.junction_gap == y.junction_gap && x.segments == y.segments &&
+           x.check2_combination == y.check2_combination &&
+           x.prepared.accepted == y.prepared.accepted &&
+           x.stored.wall_dimension == y.stored.wall_dimension));
+    REQUIRE(z.refusal);
+    CHECK(z.refusal->check == "LISTING");
+  }
 }
 
 TEST_CASE_METHOD(

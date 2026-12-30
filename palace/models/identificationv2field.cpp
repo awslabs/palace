@@ -1903,6 +1903,31 @@ StoredBuild ReadStoredBuild(const fs::path &store, const StoreIndex &index,
   return build;
 }
 
+CheckedEntry CheckedEntryOf(const StoredBuild &build)
+{
+  const json &e = build.entry;
+  const json &b = (e.is_object() && e.contains("box_of")) ? e.at("box_of") : json();
+  const bool named = b.is_object() && b.contains("parent") && b.at("parent").is_string();
+  return {build.row.entry_json_sha256, named ? b.at("parent").get<std::string>() : "", {}};
+}
+
+void KeepEntryFiles(CheckedEntries &checked, const fs::path &store,
+                    const std::set<std::string> &names,
+                    std::map<std::string, EntryFiles> &read)
+{
+  for (const auto &name : names)
+  {
+    const auto c = checked.find(name);
+    if (c == checked.end())
+    {
+      continue;
+    }
+    const auto r = read.find(name);
+    c->second.files =
+        (r != read.end()) ? std::move(r->second) : ReadEntryFiles(store, name);
+  }
+}
+
 SheetContacts ReadSheetContacts(const fs::path &store, const StoredBuild &build)
 {
   SheetContacts contacts;
@@ -2435,28 +2460,6 @@ std::string GetText(const std::vector<char> &in, std::size_t &at)
   at += n;
   return s;
 }
-// The parent a build's entry.json names in box_of, read as CheckBoxAndRank reads it (none
-// where the file is not read or parsed, or box_of names no text: no row is looked up then).
-std::optional<std::string> BoxParentOf(const fs::path &store, const std::string &name)
-{
-  try
-  {
-    const auto text = FileBytes(store / name / "entry.json");
-    const json e = text ? ParseJson(*text, name + "/entry.json") : json();
-    const json &b = (e.is_object() && e.contains("box_of")) ? e.at("box_of") : json();
-    if (b.is_object() && b.contains("parent") && b.at("parent").is_string())
-    {
-      return b.at("parent").get<std::string>();
-    }
-  }
-  catch (const RefusedError &)  // not parsed (R1): refused at its read
-  {
-  }
-  catch (const std::exception &)
-  {
-  }
-  return std::nullopt;
-}
 
 // The rows of T of a stored archive from T's NPY header alone (npy::ReadNpzMemberHeader:
 // the end record, the central directory, T's local and NPY headers; review MINOR-7), 0
@@ -2498,20 +2501,48 @@ std::vector<char> IndexHeaderBytes(const StoreIndex &index)
   return out;
 }
 
-// The rows a rank asked for (`asked`: its names and its names' parents, as texts), in the
-// index's order, then the key refusals of their keys; `rows_of`: each name's rows.
-void PutRowsAsked(const StoreIndex &index,
+// The rows a rank asked for (`asked`: its names, as texts) and of each listed one's checked
+// box parent, in the index's order, then the key refusals of their keys; with `with_files`,
+// then each listed name's checked files, by name. `rows_of`: each name's rows. A listed
+// name `checked` does not hold with its rows' sha256, or without files asked, throws.
+void PutRowsAsked(const StoreIndex &index, const CheckedEntries &checked,
                   const std::map<std::string, std::vector<std::size_t>> &rows_of,
                   const std::vector<char> &asked, std::size_t at, std::size_t end,
-                  std::vector<char> &out)
+                  bool with_files, std::vector<char> &out)
 {
   std::set<std::size_t> rows;
+  std::map<std::string, const EntryFiles *> files;
   while (at < end)
   {
-    const auto it = rows_of.find(GetText(asked, at));
-    if (it != rows_of.end())
+    const std::string name = GetText(asked, at);
+    const auto it = rows_of.find(name);
+    const auto c = checked.find(name);
+    if (it == rows_of.end())
     {
-      rows.insert(it->second.begin(), it->second.end());
+      continue;  // not listed: held refused (LISTING) by its rank
+    }
+    if (c == checked.end() ||
+        std::any_of(it->second.begin(), it->second.end(), [&](std::size_t r)
+                    { return index.rows[r].entry_json_sha256 != c->second.sha256; }))
+    {
+      throw std::runtime_error("the index lists build " + name +
+                               ", but the store read before the solve did not check that "
+                               "entry.json (the library changed during the run?)");
+    }
+    if (with_files && !c->second.files)
+    {
+      throw std::runtime_error("the store read before the solve kept no files of build " +
+                               name + ", which the section pass holds");
+    }
+    rows.insert(it->second.begin(), it->second.end());
+    const auto p = rows_of.find(c->second.parent);
+    if (!c->second.parent.empty() && p != rows_of.end())
+    {
+      rows.insert(p->second.begin(), p->second.end());
+    }
+    if (with_files)
+    {
+      files.emplace(name, &*c->second.files);
     }
   }
   std::set<std::string> keys;
@@ -2540,10 +2571,22 @@ void PutRowsAsked(const StoreIndex &index,
       PutText(out, *text);
     }
   }
+  if (with_files)
+  {
+    PutInt(out, static_cast<std::int64_t>(files.size()));
+    for (const auto &[name, f] : files)
+    {
+      PutText(out, name);
+      PutInt(out, (f->json ? 1 : 0) + 2 * f->npz + 4 * f->npz_unknown);
+      PutText(out, f->json ? *f->json : std::string());
+    }
+  }
 }
 
-// A rank's index of the header and its rows (IndexHeaderBytes, PutRowsAsked).
-StoreIndex IndexOfBytes(const std::vector<char> &header, const std::vector<char> &rows)
+// A rank's index of the header and its rows (IndexHeaderBytes, PutRowsAsked); with
+// `files`, its names' files after them.
+StoreIndex IndexOfBytes(const std::vector<char> &header, const std::vector<char> &rows,
+                        std::map<std::string, EntryFiles> *files)
 {
   StoreIndex index;
   std::size_t at = 0;
@@ -2576,23 +2619,30 @@ StoreIndex IndexOfBytes(const std::vector<char> &header, const std::vector<char>
     refusal.what = GetText(rows, at);
     index.key_refusals.emplace(key, std::move(refusal));
   }
+  for (auto n = files ? GetInt(rows, at) : 0; n > 0; n--)
+  {
+    const std::string name = GetText(rows, at);
+    const std::int64_t flags = GetInt(rows, at);
+    EntryFiles f;
+    f.json = GetText(rows, at);
+    f.json = (flags & 1) ? f.json : std::nullopt;
+    f.npz = (flags & 2) != 0, f.npz_unknown = (flags & 4) != 0;
+    files->emplace(name, std::move(f));
+  }
   MFEM_VERIFY(at == rows.size(), "The index's rows hold more than they list!");
   return index;
 }
 
 }  // namespace
 
-StoreIndex IndexRowsOfNames(const StoreIndex &index, const fs::path &store,
-                            const std::vector<std::string> &names, MPI_Comm comm)
+StoreIndex IndexRowsOfNames(const StoreIndex &index, const CheckedEntries &checked,
+                            const std::vector<std::string> &names, MPI_Comm comm,
+                            std::map<std::string, EntryFiles> *files)
 {
-  std::vector<char> asked;  // the rank's names, each with its entry's box_of parent
+  std::vector<char> asked;  // the rank's names (no entry.json is opened for them)
   for (const auto &name : names)
   {
     PutText(asked, name);
-    if (const auto parent = BoxParentOf(store, name))  // never throws
-    {
-      PutText(asked, *parent);
-    }
   }
   // A failure of the root's rows or of a rank's parse is thrown after the collectives below
   // (review A, MINOR-7): every rank takes part in them, the caller tells the stop on every
@@ -2615,8 +2665,8 @@ StoreIndex IndexRowsOfNames(const StoreIndex &index, const fs::path &store,
       for (std::size_t q = 0; q < counts.size(); q++)
       {
         const auto start = rows.size(), at = static_cast<std::size_t>(plan.offsets[q]);
-        PutRowsAsked(index, rows_of, all, at, at + static_cast<std::size_t>(plan.counts[q]),
-                     rows);
+        PutRowsAsked(index, checked, rows_of, all, at,
+                     at + static_cast<std::size_t>(plan.counts[q]), files != nullptr, rows);
         counts[q] = static_cast<std::int64_t>(rows.size() - start);
       }
     }
@@ -2635,7 +2685,7 @@ StoreIndex IndexRowsOfNames(const StoreIndex &index, const fs::path &store,
   {
     std::rethrow_exception(failed);
   }
-  return IndexOfBytes(header, scattered);
+  return IndexOfBytes(header, scattered, files);
 }
 
 std::vector<std::int64_t> PlacementWork(const fs::path &store, const StoreIndex &index,
@@ -2700,9 +2750,11 @@ std::vector<std::int64_t> PlacementWork(const fs::path &store, const StoreIndex 
 namespace
 {
 
-// Hold one build: read once (a name the index does not list held refused, LISTING).
+// Hold one build: read once (a name the index does not list held refused, LISTING); with
+// `files`, read from its files there (IndexRowsOfNames').
 void HoldOne(HeldEntries &held, const fs::path &store, const StoreIndex &index,
-             const std::string &name, const StoreReadOptions &options)
+             const std::string &name, const StoreReadOptions &options,
+             const std::map<std::string, EntryFiles> *files = nullptr)
 {
   if (held.builds.contains(name))
   {
@@ -2720,20 +2772,28 @@ void HoldOne(HeldEntries &held, const fs::path &store, const StoreIndex &index,
   }
   const auto &row = *std::find_if(index.rows.begin(), index.rows.end(),
                                   [&](const StoreIndexRow &r) { return r.name == name; });
-  held.builds.emplace(name, ReadStoredBuild(store, index, row, listed > 1, options));
+  const auto sent =
+      files ? files->find(name) : std::map<std::string, EntryFiles>::const_iterator();
+  if (files && sent == files->end())
+  {
+    throw std::logic_error("no files of the listed build " + name + " came with its rows");
+  }
+  held.builds.emplace(name, ReadStoredBuild(store, index, row, listed > 1, options,
+                                            files ? &sent->second : nullptr));
   held.reads++;
 }
 
 }  // namespace
 
 void HoldEntries(HeldEntries &held, const fs::path &store, const StoreIndex &index,
-                 const std::vector<std::string> &names, const StoreReadOptions &options)
+                 const std::vector<std::string> &names, const StoreReadOptions &options,
+                 const std::map<std::string, EntryFiles> *files)
 {
   const std::set<std::string> wanted(names.begin(), names.end());
   std::erase_if(held.builds, [&](const auto &b) { return !wanted.contains(b.first); });
   for (const auto &name : wanted)
   {
-    HoldOne(held, store, index, name, options);
+    HoldOne(held, store, index, name, options, files);
   }
 }
 

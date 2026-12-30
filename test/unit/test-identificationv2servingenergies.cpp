@@ -14,6 +14,7 @@
 #include <vector>
 #include <mfem.hpp>
 #include <catch2/catch_test_macros.hpp>
+#include "identificationv2checkedentriestesting.hpp"
 #include "models/identificationv2library.hpp"
 #include "models/identificationv2servingenergies.hpp"
 #include "models/identificationv2servingplacing.hpp"
@@ -1084,6 +1085,7 @@ TEST_CASE("IdentificationV2 serving THE DRIVER: the blocks to the ranks, the fal
   plan.stretches[0].stretch.unread_places = {12, 12};
   ServingRoute route;
   route.store = EnergiesStore();
+  route.checked = StoreReadCheckedEntries(EnergiesStore(), Options());
   for (std::int64_t o = 0; o < 10; o++)
   {
     route.owner_row.push_back(100 + o);

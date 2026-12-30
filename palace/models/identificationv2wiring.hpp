@@ -307,13 +307,17 @@ WiringRoot WiringRootOf(const EdgeClassification &classification, const ChainSet
 // (W2). root: the root's WiringRoot (nullptr elsewhere, or where the preflight formed
 // nothing). builds: the index's build names by entry index (what LookupCandidate::entry
 // indexes), ON THE ROOT ALONE (empty elsewhere: the root's serving plan alone reads them);
-// handover_bytes: the root's packed hand-over's size (contract 2).
+// handover_bytes: the root's packed hand-over's size (contract 2). checked: the store
+// read's checked entries, ON THE ROOT ALONE: every build's sha256 and box parent, and the
+// files of the builds the hand-over's runs name (CheckedEntries: the section pass opens
+// none).
 struct WiredLookup
 {
   RouteHandOver handover;
   std::vector<std::int64_t> owner_row;
   std::vector<std::string> builds;
   std::size_t handover_bytes = 0;
+  CheckedEntries checked;
 };
 WiredLookup WireLookup(MPI_Comm comm, const ResponseCorrection &request,
                        const Version4Run &v4, const WiringRoot *root,

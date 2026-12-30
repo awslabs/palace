@@ -1563,7 +1563,7 @@ WiredLookup WireLookup(MPI_Comm comm, const ResponseCorrection &request,
     }
   }
   int blocks = 0;
-  const auto entry_files = SpreadEntryFiles(comm, v4.store, rows, blocks);
+  auto entry_files = SpreadEntryFiles(comm, v4.store, rows, blocks);
   const auto files_read = std::chrono::steady_clock::now();
   // The candidates' contacts (WR-R41 (3)): those read over the ranks, each taken once; the
   // others read on the root, counted with their archives' bytes and seconds.
@@ -1609,6 +1609,7 @@ WiredLookup WireLookup(MPI_Comm comm, const ResponseCorrection &request,
       for (const auto &entry : library->entries)
       {
         names.push_back(entry.build.row.name);
+        out.checked.emplace(entry.build.row.name, CheckedEntryOf(entry.build));
       }
       lookup.emplace(*library, LookupOptions{v4.run, {}}, contacts);
     }
@@ -1720,6 +1721,31 @@ WiredLookup WireLookup(MPI_Comm comm, const ResponseCorrection &request,
   // The build names stay on the root (ruling WR-R75, MAJOR-3): the root's serving plan
   // alone reads them.
   out.builds = std::move(names);
+  // The files of the builds the hand-over's runs name kept on the root for the section pass
+  // (no rank opens their entry.json there); the store read's other files go with it.
+  std::string files_stop;
+  if (Mpi::Root(comm))
+  {
+    try
+    {
+      std::set<std::string> held;
+      for (const StationRun &run : out.handover.Whole().runs)
+      {
+        for (const LookupCandidate &c : run.answer.candidates)
+        {
+          held.insert((c.entry < out.builds.size()) ? out.builds[c.entry] : "");
+        }
+      }
+      KeepEntryFiles(out.checked, v4.store, held, entry_files);
+    }
+    catch (const std::exception &e)
+    {
+      files_stop = "IDENTIFICATION v2 STOP in the wiring (package P6): the files of the "
+                   "section pass's builds cannot be kept: " +
+                   std::string(e.what());
+    }
+  }
+  StopOnRootText(comm, files_stop);
   std::int64_t bytes =
       Mpi::Root(comm) ? static_cast<std::int64_t>(PackHandOver(out.handover.Whole()).size())
                       : 0;

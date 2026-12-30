@@ -12,6 +12,7 @@
 #include <mfem.hpp>
 #include <catch2/catch_test_macros.hpp>
 #include "fixtures.hpp"
+#include "identificationv2checkedentriestesting.hpp"
 #include "models/identificationv2field.hpp"
 #include "models/identificationv2serving.hpp"
 #include "models/identificationv2servingenergies.hpp"
@@ -70,6 +71,7 @@ TEST_CASE(
   options.developer = true;
   ServingRoute route;
   route.store = StoreDir();
+  route.checked = StoreReadCheckedEntries(StoreDir(), options);
   // The reference: the root alone, each build's entry read JSON-only, and the index's
   // names.
   StoreReadOptions json = options;
@@ -144,6 +146,7 @@ TEST_CASE(
   ServingRoute route;
   route.store = store;
   const StoreReadOptions options;
+  route.checked = StoreReadCheckedEntries(store, options);
   ServedBuildRecords held;
   ReadServedBuildRecords(MPI_COMM_WORLD, route, options, served, held);
   StoreReadOptions json = options;
@@ -197,6 +200,8 @@ TEST_CASE_METHOD(
   options.developer = true;
   ServingRoute route;
   route.store = store;
+  // The store read before the solve read the entry whole (it changed after it).
+  route.checked = StoreReadCheckedEntries(StoreDir(), options);
   ServedBuildRecords held;
   std::string stop;
   try

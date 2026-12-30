@@ -3508,6 +3508,18 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
 
 #### Performance Improvements
 
+  - THE SECTION PASS OPENS NO entry.json (identification v2): the store read before the
+    solve, which already reads every served build's entry.json over the processes and
+    checks it on the root against its sha256, keeps on the root each build's sha256 and box
+    parent (its entry.json's `box_of.parent`) and the bytes of the builds the section runs
+    name, held with the serving's route; a process asks the root for its builds' names
+    alone and receives their index rows, their parents' rows and those bytes in one
+    exchange, so that no process opens an entry.json in the section pass (each held
+    build's entry.npz is still read by its process). Every output is unchanged, at every
+    process count. Stricter: the bytes are the checked ones; an index row whose sha256 is
+    not the one the store read checked (the library changed during the run) is a stop on
+    every process by the build's name.
+
   - THE SERVING'S ORCHESTRATION IN BYTES (identification v2): the stored 3D models are
     placed in rounds whose size follows a byte law (a stored triangle's bytes counting the
     field parts; a process's round 5 % of what the node with the least holds over the most

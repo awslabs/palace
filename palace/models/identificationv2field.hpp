@@ -10,6 +10,7 @@
 #include <limits>
 #include <map>
 #include <optional>
+#include <set>
 #include <span>
 #include <string>
 #include <vector>
@@ -214,6 +215,28 @@ StoredBuild ReadStoredBuild(const fs::path &store, const StoreIndex &index,
                             const StoreIndexRow &row, bool listed_twice,
                             const StoreReadOptions &options, const EntryFiles *files);
 
+// THE STORE READ'S CHECKED ENTRIES (the held route's, on the root alone): by build name,
+// the entry_json_sha256 its row pins (its entry.json checked against it at the read, R2),
+// the box parent that entry.json names in box_of ("" where box_of is null) and, for the
+// builds the section pass may hold, the entry's files as the read had them: what
+// IndexRowsOfNames answers from, so that no rank opens an entry.json for it.
+struct CheckedEntry
+{
+  std::string sha256, parent;
+  std::optional<EntryFiles> files;
+};
+using CheckedEntries = std::map<std::string, CheckedEntry>;
+
+// An unrefused build of the store read as its checked entry (no files).
+CheckedEntry CheckedEntryOf(const StoredBuild &build);
+
+// Keep in `checked` the files of each build of `names` it holds: moved from `read` (the
+// store read's, SpreadEntryFiles) where it has them, else read now (ReadEntryFiles, by the
+// caller: the root). A name `checked` does not hold keeps nothing.
+void KeepEntryFiles(CheckedEntries &checked, const fs::path &store,
+                    const std::set<std::string> &names,
+                    std::map<std::string, EntryFiles> &read);
+
 // A CANDIDATE'S SHEET-CONTACT ROWS (ruling P6-R24 (c); P6 note 7.7, 14.2 (c)): what the
 // lookup places a candidate by. Per vertex of sheet flag 1, in vertex order, its index, x y
 // z in the build frame (um; the plane it lies on is its z against the frame's z0, read by
@@ -345,13 +368,18 @@ std::vector<std::int64_t> FirstCandidateRows(const StoreIndex &index,
 // M2 (ruling WR-R58): THE INDEX HELD ON THE ROOT ALONE. `index` is the whole index on the
 // root (the other ranks pass an empty one); each rank passes the builds it may read. Each
 // rank gets the index's refusal, Test, R and fields without the two lists; every row of
-// each of its names and of each parent its names' entry.json give in box_of (read on the
-// rank), in the index's order; the key refusals of those rows' keys. HoldEntries,
-// ServeCandidates and ServeStoredModels read a build of those names from it exactly as
-// from the whole index. Collective; a failed read or parse is thrown after the collectives
-// (on the rank that met it: the caller tells it on every rank).
-StoreIndex IndexRowsOfNames(const StoreIndex &index, const fs::path &store,
-                            const std::vector<std::string> &names, MPI_Comm comm);
+// each of its names and of the box parent `checked` holds for each listed one (no rank
+// opens an entry.json), in the index's order; the key refusals of those rows' keys. With
+// `files` (given on every rank or on none), each listed name's checked files too, in the
+// same scatter, into *files. HoldEntries, ServeCandidates and ServeStoredModels read a
+// build of those names from it exactly as from the whole index. Collective; a failed read
+// or parse is thrown after the collectives (on the rank that met it: the caller tells it on
+// every rank), as is (on the root) a listed name `checked` (the root's) does not hold with
+// its row's sha256, or without files where `files` asks them (the library changed during
+// the run).
+StoreIndex IndexRowsOfNames(const StoreIndex &index, const CheckedEntries &checked,
+                            const std::vector<std::string> &names, MPI_Comm comm,
+                            std::map<std::string, EntryFiles> *files = nullptr);
 
 // Each placement's work (gap of wording W4 of lane p7-4d): the stored triangle count (the
 // rows of T) of its first candidate whose index row is BUILT, read from T's NPY header; 0
@@ -368,14 +396,16 @@ std::vector<std::int64_t> PlacementWork(const fs::path &store, const StoreIndex 
 // use, read once by ReadStoredBuild and kept for the run. HoldEntries makes the held set
 // exactly `names` (reads the missing, drops the others): a new block assignment
 // re-distributes by it. A name the index does not list is held refused (LISTING). `reads`
-// counts the builds read.
+// counts the builds read. With `files` (IndexRowsOfNames'), a listed name is read from its
+// files there and opens no entry.json (none there: a defect, std::logic_error).
 struct HeldEntries
 {
   std::map<std::string, StoredBuild> builds;
   std::size_t reads = 0;
 };
 void HoldEntries(HeldEntries &held, const fs::path &store, const StoreIndex &index,
-                 const std::vector<std::string> &names, const StoreReadOptions &options);
+                 const std::vector<std::string> &names, const StoreReadOptions &options,
+                 const std::map<std::string, EntryFiles> *files = nullptr);
 
 // B's form of a frame (O, M): O two floats without -0.0, M two rows of two floats, each
 // entry canonical (C3), |M M^T - I| <= 1e-12 entrywise; R1 of problem.frames, and package
