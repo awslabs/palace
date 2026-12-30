@@ -331,8 +331,13 @@ last line, exit 0: `PREPARED <model> rows=<n>` or `NOT-BUILT <model> <CAUSE> <DE
 
 THE PLAN PHASE'S STEPS (rows 1-4, 8, 9) end with one line a launcher reads, `STEP <name> END rc=<n> done=<k> total=<n>
 wall=<s>` (`keys/stepend.py`), after their own line; rc 0 only with their files written whole. `samples --workers W`
-makes each model's cut and each forced sample's builds in W worker processes (each loads a set's device when it first
-needs it: about W times one device's memory) and keeps them by rank: samples.json is the same for any W. A stopped
+makes each model's cut and each forced sample's builds in W worker processes and keeps them by rank: samples.json is the
+same for any W. MEMORY (ask by the resident-size sum of the step's processes: the count a launcher's memory watch stops a
+job by): samples = a parent of 0.1-0.3 GB + W workers, each holding the devices of every set it has met (the two chips'
+1.7 + 2.4 GB at most) and, while a forced build runs, its Julia mesher (1.2-1.7 GB): measured 10.3 GB at W 3 and 22.2 GB
+at W 8 on a 49-model slice of the two chips' plan (their whole plan: 22.9 GB at W 8); ask 0.3 + 4.1 W + 1.7 min(W, kinds)
+GB. `planfile --nproc N` = the one-process peak P + N spawned workers of w each (the store's pages and trees, no forked
+copy): the first chip's whole plan P 5.4 GB, w 1.4 GB: 11.1 GB at N 4, 16.7 GB at N 8. A stopped
 `samples` leaves D/samples.json.resume and a stopped `planfile` leaves PLAN.json.resume/: the same command started again
 makes only what they lack (a resume record of other inputs or code is refused by name: a person removes it); each is
 removed once its file is whole. Both print a progress line every minute on stderr (done of total, rate, expected end).
