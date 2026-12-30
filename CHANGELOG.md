@@ -179,6 +179,11 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
   - Uniform driven frequency sweeps assemble the frequency-independent lumped port and
     surface current excitation once per excitation, on the excited boundary attributes
     only. [PR 1373](https://github.com/awslabs/palace/pull/1373).
+  - For eigenmode problems without frequency-dependent terms, such as wave ports or
+    second-order absorbing boundaries, the linear solver applies the finest level of the
+    multigrid preconditioner as the system operator, instead of the stiffness, damping, and
+    mass operators one after the other.
+    [PR 1398](https://github.com/awslabs/palace/pull/1398).
 
 #### Bug Fixes
 
