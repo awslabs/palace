@@ -823,6 +823,7 @@ TEST_CASE_METHOD(
     MaxwellRunRecord record;
     MaxwellFieldBatch batch(iodata, request, mat_op, surf, pmesh, *route, table, record,
                             cap);
+    std::vector<std::size_t> after;  // the fields served after each Add
     for (std::size_t F = 0; F < 17; F++)
     {
       const int k = static_cast<int>(F % 3);
@@ -855,6 +856,7 @@ TEST_CASE_METHOD(
         *parts[p] *= volt;
       }
       batch.Add(std::move(parts), raw);
+      after.push_back(batch.Served());
       CHECK((cap != 16 || F != 15 || batch.Served() == 16));  // the cap's >= (MU1)
     }
     batch.Finish();
@@ -868,10 +870,42 @@ TEST_CASE_METHOD(
       std::ofstream(temp_dir / (tag + "-meta.json")) << record.metadata.dump(1);
     }
     table.FinishLevel(1, 1000, true, Mpi::World());
+    return after;
   };
-  serve(1, "one");
-  serve(16, "sixteen");
-  serve(kMaxwellFieldsByLaw, "law");  // the byte law's batch at the first field
+  // THE LAW DECIDED ONCE: its line printed once, at the first field of the law's run, never
+  // where the cap is given; the cap then fixed: the fields served in whole batches of the
+  // first batch's size.
+  std::vector<std::size_t> after;
+  const auto law_lines = [&](std::size_t cap, const std::string &tag)
+  {
+    const std::string out = test::CaptureStdout([&] { after = serve(cap, tag); });
+    const std::string line = "Identification v2 Maxwell batch law:";
+    int n = 0;
+    for (auto at = out.find(line); at != std::string::npos; at = out.find(line, at + 1))
+    {
+      n++;
+    }
+    Mpi::Broadcast(1, &n, 0, Mpi::World());  // the root's log, on every rank
+    return n;
+  };
+  CHECK(law_lines(1, "one") == 0);
+  for (std::size_t F = 0; F < after.size(); F++)
+  {
+    CHECK(after[F] == F + 1);
+  }
+  CHECK(law_lines(16, "sixteen") == 0);
+  CHECK(law_lines(kMaxwellFieldsByLaw, "law") == 1);  // the byte law's batch
+  std::size_t k = 1;
+  while (k < after.size() && after[k - 1] == 0)
+  {
+    k++;
+  }
+  for (std::size_t F = 0; F < after.size(); F++)
+  {
+    CAPTURE(F, k);
+    CHECK(after[F] == (F + 1) / k * k);
+  }
+  CHECK(after.size() == 17);
   if (!Mpi::Root(Mpi::World()))
   {
     return;

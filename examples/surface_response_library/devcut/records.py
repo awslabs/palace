@@ -173,9 +173,10 @@ def recheck(mdir, keep=False):
         s = w.job(d, tag, tuple(r), mesh.JOB_TIMEOUT_S, gap_stations=b11, **kw)
         m = json.load(open(os.path.join(d, "mesh-%s.json" % tag))) if s == "DONE" else {}
         if m.get("thick", {}).get("per_plane") and m["thick"].get("ok"):
-            try:
-                mesh.join(d, tag, w.gmsh, kw.get("z_interval_max_um"), front="front_decided_by" in b)   # R92; R185 (1)
-            except mesh.FrontDecided as e:
+            try:   # R92; R185 (1); a seed-built model's joins at its seed
+                mesh.join(d, tag, w.gmsh, kw.get("z_interval_max_um"), front="front_decided_by" in b,
+                          seed=(b.get("seed_decided_by") or {}).get("seed"))
+            except mesh.FrontDecided as e:   # (no seed left in a recheck: a seed way's crash is its JOIN-FAULT)
                 decided[tag] = "%s %s" % (e, e.decision)
         if tag in clipped and s == "DONE":
             clip.apply(cdev, d, tag)

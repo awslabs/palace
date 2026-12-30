@@ -626,8 +626,23 @@ S2StationReading ReadItem(const ClaimGrid &g, const S2Segments &segs, double rea
 // THE S2 READ OF ONE CLAIM AS AN ITEM OF THE ROOT'S SPREAD (identificationv2spread.hpp):
 // in, the read's parameters and reach, the claim's grid and each item's segments; out,
 // each item's reading. ReadItem runs on these numbers wherever the item is answered.
-static_assert(std::is_trivially_copyable_v<S2Params> &&
-              sizeof(S2Params) == 7 * sizeof(double));
+// S2Params member by member (a member added fails to compile here).
+void PutS2Params(SpreadWriter &w, const S2Params &p)
+{
+  const auto &[R, D, tau_id, gamma_max, r_o, tau, a_drive] = p;
+  w.Put(R), w.Put(D), w.Put(tau_id), w.Put(gamma_max), w.Put(r_o), w.Put(tau);
+  w.Put(a_drive);
+}
+
+S2Params GetS2Params(SpreadReader &r)
+{
+  S2Params p;
+  auto &[R, D, tau_id, gamma_max, r_o, tau, a_drive] = p;
+  R = r.Get<double>(), D = r.Get<double>(), tau_id = r.Get<double>();
+  gamma_max = r.Get<double>(), r_o = r.Get<double>(), tau = r.Get<double>();
+  a_drive = r.Get<double>();
+  return p;
+}
 
 void PutSamples(SpreadWriter &w, const Samples &s)
 {
@@ -646,7 +661,8 @@ std::string PackS2Job(const ClaimGrid &g, const std::vector<S2Segments> &segs, d
                       const S2Params &p)
 {
   SpreadWriter w;
-  w.Put(p), w.Put<double>(reach);
+  PutS2Params(w, p);
+  w.Put<double>(reach);
   PutSamples(w, g.station), PutSamples(w, g.sample);
   w.Put<std::uint64_t>(segs.size());
   for (const S2Segments &s : segs)
@@ -763,7 +779,7 @@ S2ClaimReading FinishClaimS2(const ClaimS2Job &job, std::string_view result)
 std::string S2ReadItemsKernel(std::string_view item)
 {
   SpreadReader r{item};
-  const S2Params p = r.Get<S2Params>();
+  const S2Params p = GetS2Params(r);
   const double reach = r.Get<double>();
   ClaimGrid g;
   g.station = GetSamples(r), g.sample = GetSamples(r);

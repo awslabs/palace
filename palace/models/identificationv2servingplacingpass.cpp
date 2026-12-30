@@ -167,7 +167,7 @@ BatchPlacing PlaceBatchByEnergy(MPI_Comm comm, const ServingRoute &route,
     if (root)
     {
       keys = KeyRecordsOf(route, plan, cells, key);
-      table = CellClassTableOf(route.handover, route.root->stations, plan, key, 1);
+      table = CellClassTableOf(route.handover.Whole(), route.root->stations, plan, key, 1);
     }
   }
   catch (const std::exception &e)
@@ -177,8 +177,8 @@ BatchPlacing PlaceBatchByEnergy(MPI_Comm comm, const ServingRoute &route,
   StopOnAnyRank(comm, error);
   key = ServedEnergies();  // released: the class table holds what the classes read
   BroadcastCellClassTable(comm, table);
-  const CellClassifier classify(cells.geometry, table, route.handover, route.owner_row,
-                                to_um);
+  const CellClassifier classify(cells.geometry, cells.grid, table, route.handover,
+                                route.owner_row, to_um);
   PrintServingStage(comm, "the stored models' key: its class table and classes", lap);
   for (std::size_t F = 0; F < fields; F++)
   {
@@ -262,7 +262,7 @@ FieldPlacingSummary PlacingSummaryOf(const BatchPlacing &placing, std::size_t F,
   out.entry_holds_not_placed = placing.entry_holds_not_placed.at(F);
   // The sampled owners' records at the part (of[j]: the owner of labels[j]).
   const auto P = static_cast<std::size_t>(table.parts);
-  const HandOver &h = route.handover;
+  const HandOver &h = route.handover.Whole();
   std::vector<std::size_t> of;
   std::vector<std::int32_t> labels;
   const auto add = [&](std::size_t i, std::int64_t k)

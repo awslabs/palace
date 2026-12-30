@@ -223,7 +223,8 @@ std::vector<std::int64_t> StretchWork(const std::vector<SectionStretch> &stretch
 // index of stretch i there (increasing; a vertex's message names its stretch by it). A
 // stretch left out of the part fails the box test of every vertex of the rank, so the
 // stations are the whole list's, bit for bit. A message naming a stretch its owner does
-// not hold stops the run on every rank (std::logic_error).
+// not hold stops the run on every rank, the first such stretch and its rank named
+// (std::runtime_error, StopOnAnyRank).
 struct StretchStations
 {
   std::vector<double> breakpoints;
@@ -301,6 +302,10 @@ struct StretchApplication
   // readable run and are left with none (the check blind there). Counts in double, summed
   // over the stretch's pieces of places (WR-R75).
   double unread_runs = 0.0, unread_places = 0.0, blind_groups = 0.0;
+  // THE WALLS CENSUS'S KNOTS READ FROM THEIR WALKED LEAVES (WalkedKnotEdges): per station
+  // one value a knot of the wall, its leaf's longest edge where that leaf alone holds the
+  // knot, NaN where the census locates it; read and freed by the census's section hook.
+  std::vector<std::vector<double>> knot_edges;
 };
 // ONE STATION'S CONTACT CHECK (rulings WR-R27 (2), WR-R32; the Maxwell route's unit): the
 // potential at the wall's contact knots from `wall`'s pieces (the piece holding the knot's

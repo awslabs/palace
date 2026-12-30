@@ -4290,8 +4290,8 @@
             "StoredModelPlacing": {
               "type": "string",
               "enum": ["ByEnergy", "All"],
-              "description": "Where identification v2 places its stored 3D models after the solve: `ByEnergy` (the default) keeps, a field at a time, the owners holding the largest shares of that field's own thin near-edge energy until those left out hold at most 1e-4 of each type's and each box's, places a hashed sample of the rest drawn by size, and prints the sample's estimate `D +- 5 s` of what the owners not placed would have added (an estimate, not a proved bound); an owner not placed reads raw under `NOT-PLACED-LOW-ENERGY`; a field with fewer than 4,096 such owners places every one. `All` places every stored model. Read on identification v2's route alone.",
-              "default": "ByEnergy"
+              "description": "Where identification v2 places its stored 3D models after the solve: `All` (the default) places every stored model; `ByEnergy` (asked by this key) keeps, a field at a time, the owners holding the largest shares of that field's own thin near-edge energy until those left out hold at most 1e-4 of each type's and each box's, places a hashed sample of the rest drawn by size, and prints the sample's estimate `D +- 5 s` of what the owners not placed would have added (an estimate, not a proved bound); an owner not placed reads raw under `NOT-PLACED-LOW-ENERGY`; a field with fewer than 4,096 such owners places every one. Read on identification v2's route alone.",
+              "default": "All"
             },
             "CorrectedFrequencies": {
               "type": "array",

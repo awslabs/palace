@@ -1887,7 +1887,7 @@ public:
       ALL
     };
     static constexpr StoredModelPlacing kStoredModelPlacingDefault =
-        StoredModelPlacing::BY_ENERGY;
+        StoredModelPlacing::ALL;
     StoredModelPlacing stored_model_placing = kStoredModelPlacingDefault;
 
     // The driven sweep's corrected points on identification v2's route

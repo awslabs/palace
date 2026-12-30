@@ -23,6 +23,7 @@
 #include "models/identificationv2serving.hpp"
 #include "models/identificationv2splitstage.hpp"
 #include "models/identificationv2spread.hpp"
+#include "models/identificationv2stageb.hpp"
 #include "models/identificationv2statement.hpp"
 #include "models/identificationv2wiring.hpp"
 #include "models/surfaceresponseidentification.hpp"
@@ -299,7 +300,7 @@ std::string ProviderStageOnRoot(MPI_Comm comm, const StatementStageResult &state
                                 std::span<const StatementDumpPoints> points,
                                 std::map<std::string, std::string> &files,
                                 std::vector<std::array<double, 2>> &extent_um,
-                                ProviderStageResult &held)
+                                ProviderStageResult &held, const RootSpread *spread)
 {
   const ArmTable *table = nullptr;
   try
@@ -320,7 +321,7 @@ std::string ProviderStageOnRoot(MPI_Comm comm, const StatementStageResult &state
           raw.push_back(RawRows(c, ch, statement.scale));
         }
         const long before = memory_reporting::GetPeakMemory();
-        ProviderStageResult provider = RunProviderStage(statement, raw, points, *table);
+        auto provider = RunProviderStage(statement, raw, points, *table, spread);
         provider.high_water_before = before;
         provider.high_water_after = memory_reporting::GetPeakMemory();
         Mpi::Print(comm, "{}\n{}\n{}\n", ArmTableStampLine(*table),
@@ -442,6 +443,16 @@ RouteIdentification(const config::ElectrostaticSolverData::ResponseCorrectionDat
   ChainSet chains;
   StatementStageInput input;
   std::string stop;  // the root's named stop: the fold page's form (FoldFormStop), a needle
+  // The fillets' arc-length table is built once a process, at its first use. Every rank,
+  // the root included, builds it here at the same time, before the folds' spread: the
+  // edges and chains the other ranks read in the spreads below then cost what they cost on
+  // the root, and no rank waits in a spread for another's build (the table is a function
+  // of constants: the same on every rank).
+  stageb::ArcLengths();
+  // The root's spread for the folds' readings (identificationv2spread.hpp): while the root
+  // floods the surface around each undecided edge, the other ranks read the floods it
+  // packs for them, until its Finish.
+  RootSpread fold_spread(comm);
   if (Mpi::Root(comm))
   {
     files = EdgeStageDumpFiles(stage, length_scale, Mpi::Size(comm), seconds);
@@ -450,13 +461,20 @@ RouteIdentification(const config::ElectrostaticSolverData::ResponseCorrectionDat
     const auto fold_at = std::chrono::steady_clock::now();
     try
     {
-      folds = DecideFolds(stage.classification, stage.X, stage.R);
+      folds = DecideFolds(stage.classification, stage.X, stage.R, &fold_spread);
       chains = RebuildChainsAfterFolds(stage.classification, stage.X, stage.R);
     }
     catch (const FoldFormStop &err)
     {
       stop = err.what();
     }
+    catch (const std::exception &err)
+    {
+      // raised on the root alone (a pack it could not hold): a named stop, told on every
+      // rank by StopAfterEdgeStage below
+      stop = fmt::format("IDENTIFICATION v2 STOP in the edges' folds: {}", err.what());
+    }
+    fold_spread.Finish();
     const auto read_at = std::chrono::steady_clock::now();
     cost.fold_seconds = std::chrono::duration<double>(read_at - fold_at).count();
     if (stop.empty())
@@ -470,6 +488,7 @@ RouteIdentification(const config::ElectrostaticSolverData::ResponseCorrectionDat
       stop = needles.empty() ? std::string() : NeedleStopText(needles);
     }
   }
+  fold_spread.Finish();  // the other ranks: the folds' readings until the root's end
   StopAfterEdgeStage(comm, iodata, files, stop);
   std::vector<StatementDumpPoints> points;
   // The root's spread for the chains' readings (identificationv2spread.hpp): while the
@@ -519,7 +538,7 @@ RouteIdentification(const config::ElectrostaticSolverData::ResponseCorrectionDat
     std::vector<std::array<double, 2>> extent_um;
     ProviderStageResult provider;
     table_stop = ProviderStageOnRoot(comm, statement, stage.classification, chains, points,
-                                     files, extent_um, provider);
+                                     files, extent_um, provider, &spread);
     // PACKAGE P3b (design note 13; commit 7): on the root after P3's map, on the pass's
     // classification (after the folds) and chains; P1's gather released after it.
     std::string lines;
@@ -664,9 +683,11 @@ RouteIdentification(const config::ElectrostaticSolverData::ResponseCorrectionDat
     route->cells_input =
         std::make_unique<owners::OwnerCellsRootInput>(std::move(cells_input));
   }
-  Mpi::Print(comm,
-             "Identification v2 serving: the hand-over holds {:d} bytes on every rank\n",
-             route->handover_bytes);
+  Mpi::Print(
+      comm,
+      "Identification v2 serving: the hand-over holds {:d} bytes on the root and its "
+      "index {:d} bytes on every other rank\n",
+      route->handover_bytes, PackHandOverIndex(route->handover).size());
   // A FULL run: the serving plan on the root with its ledgers L1, L4, L2 (lane idv2-wire,
   // W2; a failing one is a named stop on every rank); an electrostatic run goes on with the
   // route held for the serving after its solve (W6b), a Maxwell one on
@@ -694,6 +715,12 @@ RouteIdentification(const config::ElectrostaticSolverData::ResponseCorrectionDat
                    request.translational_domain_correction !=
                        ResponseCorrection::TranslationalDomainCorrection::FIXED_FLUX),
               kVersion4MaxwellParkedModeStop);
+  // The pages the matching's stages freed are given back before the solves (the C library
+  // keeps them otherwise, on every rank, to the run's end). No value is read or changed.
+  Mpi::Print(comm,
+             "Identification v2: the matching's freed memory given back to the system: "
+             "{:.3f} GB over the ranks\n",
+             GiveBackFreedMemory(comm) / 1e9);
   return route;
 }
 

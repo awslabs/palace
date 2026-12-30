@@ -4,10 +4,12 @@
 #ifndef PALACE_MODELS_CUT_CELL_RULE_HPP
 #define PALACE_MODELS_CUT_CELL_RULE_HPP
 
+#include <algorithm>
 #include <array>
 #include <cstddef>
 #include <cstdint>
 #include <functional>
+#include <span>
 #include <unordered_map>
 #include <utility>
 #include <vector>
@@ -84,7 +86,11 @@ public:
   void Nearest(const double *x, double &best, int &foot) const;
 
   // A ball (center c, radius r) proved wholly in the cell (+1), wholly out (-1), or
-  // undecided (0), by the 1-Lipschitz distances to the owned and the other slots.
+  // undecided (0), by the 1-Lipschitz distances to the owned and the other slots. The
+  // compiler may hold a copy of Distance in it (its choice moves with the rest of the
+  // file): such a copy's bits must be Distance's (the unit case "CutCellRule Classify
+  // equals Decide over Distance out of line at the boundary r" compares both forms to the
+  // bit).
   int Classify(const double *c, double r) const;
 
   // Classify's decision from the minimum distance at the ball's centre to the owned slot's
@@ -218,7 +224,8 @@ public:
   // call (the same bits), counted.
   static ReferenceValueTable VectorShapes(std::size_t max_bytes);
 
-  // The values of fe at ip (valid until the next call evaluated past the cap).
+  // The values of fe at ip (valid until the next call evaluated past the cap); a table of
+  // vector shapes refuses it (MFEM_VERIFY), as a table of basis values refuses VectorShape.
   const Values &Get(const mfem::FiniteElement &fe, const mfem::IntegrationPoint &ip);
 
   // The reference vector shapes of fe at ip in a table of vector shapes (valid until the
@@ -352,16 +359,35 @@ struct PartitionCellRules
   std::vector<Element> elements;
   PartitionWork work;
 };
+// THE REACH OF A PROCESS'S RULES: the box [lo, hi] of its local elements' ball centres
+// (each the whole element's ball; lo > hi: no element) widened by `reach`. A segment from u
+// to v meets it in coordinate d unless it lies wholly below lo[d] - reach or wholly above
+// hi[d] + reach. BuildPartitionCellRules takes exactly its segments that meet its own reach
+// in every coordinate d < dim; RulesReachOf's is wider, so a list cut to it keeps them all.
+struct RulesReach
+{
+  int dim = 0;
+  std::array<double, 3> lo{}, hi{};
+  double reach = 0.0;
+  bool Meets(int d, double u, double v) const
+  {
+    return !(std::max(u, v) < lo[d] - reach || std::min(u, v) > hi[d] + reach);
+  }
+};
 // THE TWO HALVES OF PartitionCellEnergies (ruling WR-R34): the rules of the cells (its
 // arguments' refusals), then for any field of the same space 1/2 INTEGRAL over each wanted
 // slot's cell of q, summed over the processes ([slot][level]): Apply(Build(..), q) =
 // PartitionCellEnergies(.., q, ..) BIT FOR BIT. Apply: collective; std::invalid_argument
-// for a space on another mesh than the rules'.
+// for a space on another mesh than the rules'. A list cut from a whole list (the segments a
+// process's rules can reach, in the whole list's order) builds the whole list's rules bit
+// for bit when whole_scale is SegmentsScale of the whole list (the build's coordinate scale
+// is then the whole list's: a maximum); zeros: the list is the whole.
 PartitionCellRules BuildPartitionCellRules(const mfem::ParFiniteElementSpace &fespace,
                                            const std::vector<Segment> &segments,
                                            double radius, double tie_tolerance,
                                            const std::vector<int> &slots,
-                                           bool axisymmetric = false);
+                                           bool axisymmetric = false,
+                                           std::array<double, 3> whole_scale = {});
 // THE RULES OF NEW CELLS FROM HELD RULES (ruling WR-R41 (2)): BuildPartitionCellRules of
 // the same arguments BIT FOR BIT (every element, slot index, point and weight), but an
 // element whose rule order and near segments are those `held` keeps at it (end points bit
@@ -374,11 +400,68 @@ PartitionCellRules RebuildPartitionCellRules(
     const mfem::ParFiniteElementSpace &fespace, const std::vector<Segment> &segments,
     double radius, double tie_tolerance, const std::vector<int> &slots,
     PartitionCellRules &&held, const std::vector<Segment> &held_segments,
-    const std::vector<int> &held_slots, bool axisymmetric = false);
+    const std::vector<int> &held_slots, bool axisymmetric = false,
+    std::array<double, 3> whole_scale = {});
+// The largest |end coordinate| of the segments, per coordinate (the build's own
+// expressions: first and first + direction): the whole_scale of the lists cut from them.
+std::array<double, 3> SegmentsScale(const std::vector<Segment> &segments);
+// THE REACH A LIST IS CUT TO for the rules on the mesh's local elements: the build's box
+// and reach (of its largest ball) at the coordinate scale max(scale, 1, |centre
+// coordinates|), plus kCoordinateMargin times that scale: wider than the build's for every
+// list whose end coordinates lie within round-off (far below 1e-12 of the scale) of points
+// of segments or points with coordinates at most `scale` in absolute value.
+RulesReach RulesReachOf(const mfem::ParMesh &mesh, double radius, double tie_tolerance,
+                        double scale);
 std::vector<std::array<double, 2>>
 ApplyPartitionCellRules(const PartitionCellRules &rules,
                         const mfem::ParFiniteElementSpace &fespace, const CellIntegrand &q,
                         const Permittivity &epsilon);
+
+// THE RULES AND THEIR ENERGIES TOGETHER, AN ELEMENT AT A TIME (no element's rules held):
+// for every integrand q[i], this process's part of ApplyPartitionCellRules(
+// BuildPartitionCellRules(fespace, segments, radius, tie_tolerance, slots, axisymmetric,
+// whole_scale), fespace, q[i], epsilon), BIT FOR BIT: the build's one loop hands each
+// element's rules to every integrand's compensated sums (the same element energies in the
+// same element, slot and level order, by the apply's own per-element body) and drops them.
+// The sums are held for the slots this process's elements meet: met[j] the j-th slot met
+// (its index in `slots`), local[i][j] integrand i's two levels there. Energies(i, comm):
+// integrand i's [slot][level] summed over the processes, the apply's own reduction on the
+// same numbers (collective). StreamPartitionCellEnergies itself is not collective: a throw
+// (the build's or an integrand's) is the caller's to tell before any reduction. `work`:
+// the build's counts, its seconds without the energies'; energy_seconds[i]: integrand i's.
+struct StreamedCellEnergies
+{
+  std::size_t slots = 0;
+  std::vector<std::size_t> met;
+  std::vector<std::vector<std::array<double, 2>>> local;
+  PartitionWork work;
+  std::vector<double> energy_seconds;
+  std::vector<std::array<double, 2>> Energies(std::size_t i, MPI_Comm comm) const;
+};
+StreamedCellEnergies
+StreamPartitionCellEnergies(const mfem::ParFiniteElementSpace &fespace,
+                            std::span<const CellIntegrand> q, const Permittivity &epsilon,
+                            const std::vector<Segment> &segments, double radius,
+                            double tie_tolerance, const std::vector<int> &slots,
+                            bool axisymmetric, std::array<double, 3> whole_scale);
+
+namespace internal
+{
+
+// For the unit cases only: each local element's ball (centre and radius) as the cut-cell
+// rules' build forms it (`built`: ElementBalls, where the compiler holds a copy of the
+// routine of an element's ball) and by that routine called out of line (`routine`): one a
+// local element, the two bit for bit equal.
+void ElementBallsTwoWays(const mfem::ParMesh &mesh,
+                         std::vector<std::array<double, 4>> &built,
+                         std::vector<std::array<double, 4>> &routine);
+
+// For the unit cases only: CellIndicator::Classify with every call in it inlined (a copy
+// holding Distance's and Decide's arithmetic), beside the product's Classify in whichever
+// form the compiler gives it.
+int ClassifyInlined(const CellIndicator &cell, const double *c, double r);
+
+}  // namespace internal
 
 }  // namespace palace::cutcell
 

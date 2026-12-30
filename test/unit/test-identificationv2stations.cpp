@@ -1961,17 +1961,18 @@ TEST_CASE(
     "stations",
     "[identificationv2][Serial][Parallel]")
 {
-  // Nine runs across the box (along x and along y, at z = 0 and at a cell's face): each
-  // rank's own runs come whole and the others as their near form; the stations of a rank's
-  // part are the whole list's, bit for bit, on every partition (an empty root among them).
+  // Nine runs across the box (along x with four vertices, along y with three; at z = 0 and
+  // at a cell's face): each rank's own runs come whole and the others as their near form
+  // (the whole polyline); the stations of a rank's part are the whole list's, bit for bit,
+  // on every partition (an empty root among them).
   std::vector<SectionStretch> stretches;
   const std::vector<std::vector<double>> groups = {{10, -5, 0}, {10, 5, 0}};
   for (int k = 0; k < 9; k++)
   {
-    const double c = -6.0 + 1.5 * k, z = (k % 3 == 0) ? 0.0 : 2.0;
+    const double c = -6.0 + 1.5 * k, z = (k % 3 == 0) ? 0.0 : 2.0, x = 2.0 + 2 * k;
     const std::vector<double> line =
-        (k % 2 == 0) ? std::vector<double>{1.0, c, z, 19.0, c, z}
-                     : std::vector<double>{2.0 + 2 * k, -7.0, z, 2.0 + 2 * k, 7.0, z};
+        (k % 2 == 0) ? std::vector<double>{1.0, c, z, 7.0, c, z, 13.0, c, z, 19.0, c, z}
+                     : std::vector<double>{x, -7.0, z, x, 0.0, z, x, 7.0, z};
     stretches.push_back(Stretch(k, "sec", line, 1.0, 13.0, 1, 1, groups));
   }
   const double R = 1.0, tau = kInFaceToleranceOverR * R, ls = 1.0;
@@ -2036,6 +2037,55 @@ TEST_CASE(
       });
 }
 
+TEST_CASE("IdentificationV2 stations: a rank's vertex box holds every vertex, the last one "
+          "among them",
+          "[identificationv2][Serial][Parallel]")
+{
+  // A known answer on every partition, with and without Nodes: each rank's last vertex
+  // moved out to (40 + rank, -40, 40), alone beyond the box; the vertex box is the min /
+  // max of WalkVertex over every vertex, in the length scale's units (2 here).
+  const double ls = 2.0;
+  constexpr double inf = std::numeric_limits<double>::infinity();
+  ForEachPartition(
+      [&](bool renumbered) { return Box(BoxSpec{}, renumbered); },
+      [&](mfem::ParMesh &mesh)
+      {
+        const int nv = mesh.GetNV(), rank = Mpi::Rank(mesh.GetComm());
+        const std::array<double, 3> far = {40.0 + rank, -40.0, 40.0};
+        if (nv > 0 && mesh.GetNodes() != nullptr)
+        {
+          mfem::GridFunction &nodes = *mesh.GetNodes();
+          mfem::Array<int> dofs;
+          nodes.FESpace()->GetVertexDofs(nv - 1, dofs);
+          for (int d = 0; d < 3; d++)
+          {
+            nodes(nodes.FESpace()->DofToVDof(dofs[0], d)) = far[d];
+          }
+        }
+        else if (nv > 0)
+        {
+          std::copy(far.begin(), far.end(), mesh.GetVertex(nv - 1));
+        }
+        std::array<double, 6> want = {inf, inf, inf, -inf, -inf, -inf};
+        for (int v = 0; v < nv; v++)
+        {
+          const auto x = WalkVertex(mesh, v);
+          for (int c = 0; c < 3; c++)
+          {
+            want[c] = std::min(want[c], x[c] / ls);
+            want[3 + c] = std::max(want[3 + c], x[c] / ls);
+          }
+        }
+        const auto box = MeshVertexBox(mesh, ls);
+        CAPTURE(rank, nv);
+        CHECK(box == want);
+        if (nv > 0)  // the moved vertex bounds the box alone
+        {
+          CHECK((box[3] == far[0] / ls && box[1] == far[1] / ls && box[5] == far[2] / ls));
+        }
+      });
+}
+
 TEST_CASE(
     "IdentificationV2 stations: a rank's dealt part that lacks runs names each run by "
     "its index in the whole list",
@@ -2044,19 +2094,24 @@ TEST_CASE(
   // The box cut into slabs along x, one a rank; six runs, most of them short in x, so that
   // a rank's part lacks the runs its slab cannot meet and its list's places differ from the
   // whole list's: every vertex message names its run by the whole list's index, and the
-  // stations of every part are the whole list's, bit for bit.
+  // stations of every part are the whole list's, bit for bit. Run 0 (rank 0's at every
+  // count: the first owner's block) has five vertices, bent at x = 16 so that its last
+  // segment lies in another rank's slab alone: a near form short of a vertex loses it.
   const int P = Mpi::Size(MPI_COMM_WORLD);
   const std::vector<std::vector<double>> groups = {{10, -5, 0}, {10, 5, 0}};
   const std::vector<std::array<double, 4>> runs = {{1, 7, -6, 0}, {13, 19, -3, 2},
                                                    {1, 19, 0, 0}, {12, 18, 3, 0},
                                                    {2, 8, 6, 2},  {14, 19, -6, 2}};
-  std::vector<SectionStretch> stretches;
+  const std::vector<double> bent = {1,  -4, -4, 6,  -4, -4, 11, -4,
+                                    -4, 16, -4, -4, 16, 4,  -4};
+  std::vector<SectionStretch> stretches = {
+      Stretch(0, "sec", bent, 0.5, 22.5, 1, 1, groups)};
   for (std::size_t k = 0; k < runs.size(); k++)
   {
     const auto &[x0, x1, y, z] = runs[k];
     const std::vector<double> line = {x0, y, z, x1, y, z};
     stretches.push_back(
-        Stretch(static_cast<int>(k), "sec", line, 0.5, x1 - x0 - 0.5, 1, 1, groups));
+        Stretch(static_cast<int>(k + 1), "sec", line, 0.5, x1 - x0 - 0.5, 1, 1, groups));
   }
   const double R = 1.0, tau = kInFaceToleranceOverR * R, ls = 1.0;
   const BoxSpec box;
@@ -2116,7 +2171,17 @@ TEST_CASE(
   }
   double total = static_cast<double>(stations);
   Mpi::GlobalSum(1, &total, mesh.GetComm());
-  CHECK(total > 0.0);  // stations were formed (the runs meet the mesh's vertices)
+  CHECK(total > 0.0);      // stations were formed (the runs meet the mesh's vertices)
+  if (P > 1 && rank == 0)  // run 0's stations reach its last segment: another rank's
+  {
+    REQUIRE((!dealt.global.empty() && dealt.global[0] == 0 && dealt.rank_of[0] == 0));
+    double last = 0.0;
+    for (const auto &s : part[0].stations)
+    {
+      last = std::max(last, s.xi);
+    }
+    CHECK(last > 15.0 + tau);
+  }
 }
 
 TEST_CASE("IdentificationV2 stations: a vertex's message for a run its owner does not hold "
@@ -2148,6 +2213,59 @@ TEST_CASE("IdentificationV2 stations: a vertex's message for a run its owner doe
   const std::vector<int> rank_of = root ? std::vector<int>{} : std::vector<int>{0};
   const std::vector<std::int64_t> global =
       root ? std::vector<std::int64_t>{} : std::vector<std::int64_t>{0};
-  CHECK_THROWS_AS(StationsOnMesh(mesh, list, rank_of, 2, 1.0, tau, global),
-                  std::logic_error);
+  std::string text;  // every rank's: the stretch and the root named
+  try
+  {
+    StationsOnMesh(mesh, list, rank_of, 2, 1.0, tau, global);
+  }
+  catch (const std::runtime_error &e)
+  {
+    text = e.what();
+  }
+  CHECK_THAT(text, Catch::Matchers::StartsWith("IDENTIFICATION v2 STOP in the serving: "));
+  CHECK_THAT(text, Catch::Matchers::ContainsSubstring(
+                       "names stretch 0 of the whole list, which rank 0 it was sent to"));
+}
+
+TEST_CASE(
+    "IdentificationV2 stations: a run its non-root owner counts short of the boxes stops "
+    "the run on every rank, named",
+    "[identificationv2][Parallel]")
+{
+  // The deal's own check as DealServedStretches makes it: on the last rank one own run
+  // (index 7 of the whole list) inside every rank's vertex box, its count one rank short;
+  // every rank stops with the run, its owner and both counts named.
+  const int P = Mpi::Size(MPI_COMM_WORLD), rank = Mpi::Rank(MPI_COMM_WORLD);
+  if (P < 2)
+  {
+    return;
+  }
+  std::vector<double> boxes;
+  for (int r = 0; r < P; r++)
+  {
+    boxes.insert(boxes.end(), {0.0, 0.0, 0.0, 1.0, 1.0, 1.0});
+  }
+  DealtStretches mine;
+  std::vector<std::int64_t> went;
+  if (rank == P - 1)
+  {
+    ServedStretch s;
+    s.stretch.polyline = {0.4, 0.5, 0.5, 0.6, 0.5, 0.5};
+    mine.list = {s}, mine.global = {7}, mine.rank_of = {rank}, went = {P - 2};
+  }
+  const double tau = kInFaceToleranceOverR * 1.0;
+  std::string text;
+  try
+  {
+    StopOnAnyRank(MPI_COMM_WORLD, DealtRunsNotDealt(mine, went, boxes, tau, rank));
+  }
+  catch (const std::runtime_error &e)
+  {
+    text = e.what();
+  }
+  CAPTURE(rank, P);
+  CHECK_THAT(text, Catch::Matchers::ContainsSubstring(
+                       "the section pass's run 7 (rank " + std::to_string(P - 1) +
+                       ") is needed by the vertices of " + std::to_string(P - 1) +
+                       " other ranks and was dealt to " + std::to_string(P - 2)));
 }

@@ -22,6 +22,30 @@ std::string CsvNumber(double value)
   return std::isnan(value) ? std::string("nan") : fmt::format("{:+.12e}", value);
 }
 
+std::string CsvKey(std::string_view cell)
+{
+  auto IsDigest = [](std::string_view part)
+  {
+    return part.size() == 64 &&
+           std::all_of(part.begin(), part.end(), [](char c)
+                       { return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f'); });
+  };
+  std::string out;
+  for (std::size_t start = 0;;)
+  {
+    const std::size_t end = std::min(cell.find('+', start), cell.size());
+    const std::string_view part = cell.substr(start, end - start);
+    out += IsDigest(part) ? "sha256:" : "";
+    out += part;
+    if (end == cell.size())
+    {
+      return out;
+    }
+    out += '+';
+    start = end + 1;
+  }
+}
+
 [[nodiscard]] std::size_t Column::col_width(const ColumnOptions &defaults) const
 {
   // Quickfix to specify full column width in integer case to match current formatting.
