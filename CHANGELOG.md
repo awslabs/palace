@@ -175,8 +175,10 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
   - Uniform driven frequency sweeps assemble the frequency-independent lumped port and
     surface current excitation once per excitation, on the excited boundary attributes
     only. [PR 1373](https://github.com/awslabs/palace/pull/1373).
-  - The packed complex libCEED operator detects symmetric material tensors and uses kernels
-    that read only the six independent entries of each tensor.
+  - The packed complex libCEED operators, which driven and eigenmode simulations with losses
+    use on CPUs, read only the six independent entries of the symmetric material tensors.
+    This takes 1% to 3% off the run time of large models.
+    [PR 1399](https://github.com/awslabs/palace/pull/1399).
 
 #### Bug Fixes
 
