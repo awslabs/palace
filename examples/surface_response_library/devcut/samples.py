@@ -523,7 +523,30 @@ def main(argv):
         ap.error("--workers takes 1 or more")
     given = [tuple(x.split("=", 1)) if "=" in x else (None, x) for x in a.device]
     t0, state, rc = time.time(), {"done": 0, "total": 0}, 1
+    def stopped(x):   # the stop's word, with the models cut that the record keeps; its code
+        print("SAMPLES STOPPED SIGTERM %s cut=%d of %d kept" % (a.plan_dir, state["done"], state["total"]))
+        return x.code
     before = stepend.stop_on_sigterm()   # a launcher's SIGTERM ends the step as an error does, with its END line
+    try:
+        rc = run_step(a, given, state)
+    except stepend.Stopped as x:   # wherever it came (the work, a word's handler)
+        rc = stopped(x)
+        raise
+    finally:   # the step's last line, for a harness (rc 0 only with the file written whole)
+        try:   # first in the finally: a stop that comes before hold_stops takes effect is raised here, END still follows
+            stepend.hold_stops()
+        except stepend.Stopped as x:
+            rc = stopped(x)
+            raise
+        finally:
+            stepend.print_end("samples", rc, state["done"], state["total"], t0)
+            stepend.restore_sigterm(before)
+    return rc
+
+
+def run_step(a, given, state):
+    """the command's work and its one line (STATE: models cut of the plan's models); returns its rc."""
+    rc = 1
     try:
         s = make(a.plan_dir, given, a.solver, a.scratch, a.recipe, a.workers, state=state)
         ms = s["models"]
@@ -542,11 +565,4 @@ def main(argv):
         print("SAMPLES FAILED %s %s cut=%d of %d kept (%s)" % (type(x).__name__, a.plan_dir, state["done"],
                                                               state["total"], str(x)[:600].replace("\n", " ")))
         raise
-    except stepend.Stopped as x:
-        rc = x.code
-        print("SAMPLES STOPPED SIGTERM %s cut=%d of %d kept" % (a.plan_dir, state["done"], state["total"]))
-        raise
-    finally:   # the step's last line, for a harness (rc 0 only with the file written whole)
-        stepend.print_end("samples", rc, state["done"], state["total"], t0)
-        stepend.restore_sigterm(before)
     return rc

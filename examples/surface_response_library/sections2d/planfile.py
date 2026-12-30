@@ -108,16 +108,26 @@ def main(argv=None):
     ap.add_argument("--out", required=True, help="PLAN.json (a new file)")
     ap.add_argument("--nproc", type=int, default=1, help="the plan's weight-pass workers")
     a = ap.parse_args(argv)
-    t0, state, rc = time.time(), {"done": 0, "total": 0}, 1
+    t0, state, rc = time.time(), {"phase": "fold", "done": 0, "total": 0}, 1
+
+    def stopped(x):   # the stop's word, with the phase it reached and the work its record keeps; its code
+        print("PLANFILE STOPPED SIGTERM phase=%s done=%d of %d kept" % (state["phase"], state["done"], state["total"]))
+        return x.code
     before = stepend.stop_on_sigterm()   # a launcher's SIGTERM ends the step as an error does, with its END line
     try:
         rc = run_step(a, state)
-    except stepend.Stopped as x:
-        rc = x.code
+    except stepend.Stopped as x:   # wherever it came (the plan, a word's handler, run_step's finally)
+        rc = stopped(x)
         raise
     finally:  # the step's last line, for a harness: rc 0 only with the plan file written whole
-        stepend.print_end("planfile", rc, state["done"], state["total"], t0)
-        stepend.restore_sigterm(before)
+        try:   # first in the finally: a stop that comes before hold_stops takes effect is raised here, END still follows
+            stepend.hold_stops()
+        except stepend.Stopped as x:
+            rc = stopped(x)
+            raise
+        finally:
+            stepend.print_end("planfile", rc, state["done"], state["total"], t0)
+            stepend.restore_sigterm(before)
     return rc
 
 
@@ -150,12 +160,9 @@ def run_step(a, state):
     except Exception as err:   # a job's own error: named here, then raised as before (its traceback; rc 1)
         print("PLANFILE FAILED %s (%s) phase=%s done=%d of %d kept" % (type(err).__name__, err, *reached(progress)))
         raise
-    except stepend.Stopped:
-        print("PLANFILE STOPPED SIGTERM phase=%s done=%d of %d kept" % reached(progress))
-        raise
     finally:
         progress.stop is None or progress.stop.set()   # the progress line's thread ends with the plan
-        state.update(done=progress.done, total=progress.total)   # a stop part-way: the units of the phase it reached
+        state.update(zip(("phase", "done", "total"), reached(progress)))   # a stop part-way: the phase it reached
     try:
         sha = write(a.out, doc)
     except OSError as err:

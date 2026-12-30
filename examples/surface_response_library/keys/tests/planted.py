@@ -1,0 +1,37 @@
+# Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
+# SPDX-License-Identifier: Apache-2.0
+"""A PLAN-PHASE STEP'S COMMAND RUN WITH A STOP PLANTED AT A LINE OF ITS OWN, for the cases that read how it ends
+(test_step_stops):
+
+    python -B -m keys.tests.planted MODULE NEEDLE SIGNAL ARGS...
+
+MODULE's main(ARGS) is run as the command runs it (its return the exit code); SIGNAL (TERM, INT, HUP) is sent to this
+process when its main thread first reaches the one line of MODULE's file whose text holds NEEDLE (sys.settrace: the
+handler then runs where Python next checks for signals, as a launcher's stop that lands there would)."""
+import importlib
+import os
+import signal
+import sys
+
+
+def plant(path, needle, signum):
+    with open(path) as f:
+        at = [k for k, text in enumerate(f, 1) if needle in text]
+    if len(at) != 1:
+        raise SystemExit("PLANT: %r is on %d lines of %s, not one" % (needle, len(at), path))
+    me, sent = os.getpid(), []
+
+    def local(frame, event, arg):
+        if event == "line" and frame.f_lineno == at[0] and not sent:
+            sent.append(at[0])
+            os.kill(me, signum)
+        return local
+
+    sys.settrace(lambda frame, event, arg: local if os.path.abspath(frame.f_code.co_filename) == path else None)
+
+
+if __name__ == "__main__":
+    module, needle, sig, args = sys.argv[1], sys.argv[2], sys.argv[3], sys.argv[4:]
+    mod = importlib.import_module(module)
+    plant(os.path.abspath(mod.__file__), needle, getattr(signal, "SIG" + sig))
+    raise SystemExit(mod.main(args))

@@ -42,6 +42,14 @@ def restore_sigterm(before):
     before is None or signal.signal(signal.SIGTERM, before)
 
 
+def hold_stops():
+    """a stop (SIGTERM) ignored from here (set from the main thread only): what is left of the step, its END line above
+    all, is not cut; a step's finally begins with it inside a try of its own, so that a stop which comes before it takes
+    effect is raised there and still ends with the END line (restore_sigterm sets the handler before back)."""
+    if threading.current_thread() is threading.main_thread():
+        signal.signal(signal.SIGTERM, signal.SIG_IGN)
+
+
 def disk_full(x):
     """X a write's error of a full disk or a full quota (the steps' one word for it: DISK-FULL)."""
     return isinstance(x, OSError) and x.errno in DISK_FULL_ERRNOS
