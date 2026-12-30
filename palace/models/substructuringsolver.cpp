@@ -775,6 +775,23 @@ SubstructuringSolver::~SubstructuringSolver() = default;
 
 void SubstructuringSolver::CondenseEnvironment()
 {
+  CondenseWith({}, {});
+}
+
+void SubstructuringSolver::CondenseEnvironment(const std::vector<int> &current_ids,
+                                               const std::vector<Vector> &J,
+                                               const std::vector<int> &flux_ids,
+                                               const std::vector<Vector> &a,
+                                               const std::vector<Vector> &apertures)
+{
+  const Excitations ex = MagnetostaticSources(current_ids, J, flux_ids, a, apertures);
+  const auto [mode_ids, mode_src] = ModeSources(ex.ids, ex.src, &ex.fun);
+  CondenseWith(mode_ids, mode_src);
+}
+
+void SubstructuringSolver::CondenseWith(const std::vector<int> &mode_ids,
+                                        const std::vector<Source> &mode_src)
+{
   MPI_Comm comm = impl->parent_fes.GetComm();
   const int nG = impl->iface.size;
   impl->gamma_grid = std::make_unique<BlockCyclicGrid>(comm, nG);
@@ -810,23 +827,15 @@ void SubstructuringSolver::CondenseEnvironment()
     impl->LoadModel(model_path, sig_w);
     loaded = true;
   }
-  // S_E from the environment's factorization (with S^K materialized, for a magnetostatic
-  // model to save).
+  // S_E: with the terminal modes for electrostatics, with S^K by the complex step for a
+  // magnetostatic model to save (the sources given bordering it), and else from the
+  // environment's factorization.
   const bool with_sk = impl->EnergyDiffers() && !model_path.empty();
   if (!loaded)
   {
-    impl->EnsureEnv(true);
-    if (with_sk)
-    {
-      impl->MaterializeWithEnergy();
-    }
-    else
-    {
-      impl->S_grid = impl->env_schur->ReleaseSchurBlocks(*impl->gamma_grid);
-    }
     if (!impl->magnetostatic)
     {
-      // Terminal modes (the flux-loop source modes are computed by SourceEnergyMatrix).
+      // The terminal modes from the condensation, its factors kept only for fields to save.
       std::vector<int> ids;
       std::vector<Vector> lifts;
       for (const auto &[idx, dofs] : impl->terminal_tdofs)
@@ -834,11 +843,24 @@ void SubstructuringSolver::CondenseEnvironment()
         ids.push_back(idx);
         lifts.push_back(impl->TerminalMode(idx));
       }
-      impl->ComputeModes(ids, lifts);
+      impl->CondenseWithModes(ids, lifts, impl->iodata.solver.electrostatic.n_post > 0);
+    }
+    else if (with_sk)
+    {
+      impl->CondenseWithEnergy(mode_ids, mode_src);
+    }
+    else
+    {
+      impl->EnsureEnv(true);
+      impl->S_grid = impl->env_schur->ReleaseSchurBlocks(*impl->gamma_grid);
     }
     if (!model_path.empty())
     {
       impl->SaveModel(model_path, sig_w);
+      if (impl->src_ready)
+      {
+        impl->AppendSourceModes(model_path);
+      }
     }
   }
   const BlockCyclicGrid &grid = *impl->gamma_grid;
@@ -1070,6 +1092,60 @@ std::vector<Vector> SubstructuringSolver::SolveSourceBatch(const std::vector<Vec
   return u;
 }
 
+SubstructuringSolver::Excitations SubstructuringSolver::MagnetostaticSources(
+    const std::vector<int> &current_ids, const std::vector<Vector> &J,
+    const std::vector<int> &flux_ids, const std::vector<Vector> &a,
+    const std::vector<Vector> &apertures)
+{
+  MFEM_VERIFY(impl->magnetostatic,
+              "Magnetostatic excitations need a magnetostatic substructuring!");
+  MFEM_VERIFY(current_ids.size() == J.size() && flux_ids.size() == a.size(),
+              "Magnetostatic substructuring: one id per excitation!");
+  MFEM_VERIFY(a.empty() || impl->has_sheets,
+              "Flux loops need London superconductor sheets!");
+  MFEM_VERIFY(apertures.empty() || apertures.size() == J.size(),
+              "Magnetostatic substructuring: one aperture per surface current!");
+  Excitations ex;
+  ex.ids = current_ids;
+  ex.ids.insert(ex.ids.end(), flux_ids.begin(), flux_ids.end());
+  for (const auto &Jk : J)
+  {
+    ex.src.push_back({nullptr, &Jk});
+  }
+  for (const auto &ak : a)
+  {
+    ex.src.push_back({&ak, nullptr});
+  }
+  // Aperture modes have the negative ids of their ports (indices are positive and unique
+  // across surface currents and flux loops).
+  for (std::size_t k = 0; k < apertures.size(); k++)
+  {
+    ex.fun.ids.push_back(-current_ids[k]);
+    ex.fun.l.push_back(&apertures[k]);
+  }
+  for (std::size_t k = 0; k < J.size(); k++)
+  {
+    MFEM_VERIFY(impl->CurrentCloses(J[k]),
+                "Surface current excitation "
+                    << current_ids[k] << " does not close: its current must start and end "
+                    << "on conductors or superconducting films!");
+  }
+  return ex;
+}
+
+std::pair<std::vector<int>, std::vector<SubstructuringSolver::Source>>
+SubstructuringSolver::ModeSources(const std::vector<int> &ids,
+                                  const std::vector<Source> &src, const Functionals *fun)
+{
+  std::pair<std::vector<int>, std::vector<Source>> modes{ids, src};
+  for (std::size_t l = 0; fun && l < fun->l.size(); l++)
+  {
+    modes.first.push_back(fun->ids[l]);
+    modes.second.push_back({nullptr, fun->l[l]});
+  }
+  return modes;
+}
+
 mfem::DenseMatrix SubstructuringSolver::MagnetostaticEnergyMatrix(
     const std::vector<int> &current_ids, const std::vector<Vector> &J,
     const std::vector<int> &flux_ids, const std::vector<Vector> &a,
@@ -1077,46 +1153,15 @@ mfem::DenseMatrix SubstructuringSolver::MagnetostaticEnergyMatrix(
     std::vector<Vector> *fields, int n_fields, std::vector<Vector> *region_fields,
     std::vector<double> *volume_energy)
 {
-  MFEM_VERIFY(impl->magnetostatic,
-              "MagnetostaticEnergyMatrix needs a magnetostatic model!");
-  MFEM_VERIFY(current_ids.size() == J.size() && flux_ids.size() == a.size(),
-              "MagnetostaticEnergyMatrix: one id per excitation!");
-  MFEM_VERIFY(a.empty() || impl->has_sheets,
-              "Flux loops need London superconductor sheets!");
-  MFEM_VERIFY(apertures.empty() || (apertures.size() == J.size() && linked_flux),
-              "MagnetostaticEnergyMatrix: one aperture per surface current!");
+  MFEM_VERIFY(apertures.empty() || linked_flux,
+              "MagnetostaticEnergyMatrix: the aperture fluxes need linked_flux!");
   const int nc = static_cast<int>(J.size()), nf = static_cast<int>(a.size());
-  std::vector<int> ids(current_ids);
-  ids.insert(ids.end(), flux_ids.begin(), flux_ids.end());
-  std::vector<Source> src;
-  for (const auto &Jk : J)
-  {
-    src.push_back({nullptr, &Jk});
-  }
-  for (const auto &ak : a)
-  {
-    src.push_back({&ak, nullptr});
-  }
-  // Aperture modes have the negative ids of their ports (indices are positive and unique
-  // across surface currents and flux loops).
-  Functionals fun;
-  for (int k = 0; k < static_cast<int>(apertures.size()); k++)
-  {
-    fun.ids.push_back(-current_ids[k]);
-    fun.l.push_back(&apertures[k]);
-  }
-  // A current that does not close has no solution.
-  for (int k = 0; k < nc; k++)
-  {
-    MFEM_VERIFY(impl->CurrentCloses(J[k]),
-                "Surface current excitation "
-                    << current_ids[k] << " does not close: its current must start and end "
-                    << "on conductors or superconducting films!");
-  }
+  Excitations ex = MagnetostaticSources(current_ids, J, flux_ids, a, apertures);
+  auto &fun = ex.fun;
   std::vector<double> work, kinetic;
-  mfem::DenseMatrix G =
-      SourceEnergyMatrix(ids, src, fields, n_fields, &work, fun.l.empty() ? nullptr : &fun,
-                         region_fields, volume_energy ? &kinetic : nullptr);
+  mfem::DenseMatrix G = SourceEnergyMatrix(ex.ids, ex.src, fields, n_fields, &work,
+                                           fun.l.empty() ? nullptr : &fun, region_fields,
+                                           volume_energy ? &kinetic : nullptr);
 
   // Surface currents: G_ij = u_i^T L u_j - J_i^T u_j - J_j^T u_i = -E_ij at the solution,
   // stationary in the regularization. The part of a current that its quadrature leaves
@@ -1285,13 +1330,7 @@ mfem::DenseMatrix SubstructuringSolver::SourceEnergyMatrix(
   // such as a port inside the region, has zero modes): reuse the saved / current ones if
   // they match (id + environment source fingerprint), else compute them (needs the
   // environment once; appended to the model in an offline run that saves one).
-  std::vector<int> mode_ids(ids);
-  std::vector<Source> mode_src(src);
-  for (int l = 0; l < nl; l++)
-  {
-    mode_ids.push_back(fun->ids[l]);
-    mode_src.push_back({nullptr, fun->l[l]});
-  }
+  const auto [mode_ids, mode_src] = ModeSources(ids, src, fun);
   std::vector<int> col;
   std::vector<char> need;
   if (!impl->SourceModesMatch(mode_ids, mode_src, col, need))

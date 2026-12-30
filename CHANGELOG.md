@@ -100,6 +100,10 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     need fewer samples and are more accurate between them. `"EnvironmentModesOnly"` and
     `"EnvironmentModesFile"` find the modes in a separate run. SchemaVer 7-1-3.
     [PR 1395](https://github.com/awslabs/palace/pull/1395).
+  - Extended `"Condensation": "Hierarchical"` to electrostatic and magnetostatic
+    substructuring. A saved magnetostatic model's energy operators now come from one complex
+    condensation instead of one solve per interface unknown. SchemaVer 7-1-4.
+    [PR 1401](https://github.com/awslabs/palace/pull/1401).
 
 #### Interface Changes
 

@@ -197,22 +197,34 @@ processes, MUMPS is both faster and smaller. The region solve adds ``\bm{S}_E`` 
 complement of the region and factors this dense interface system by Cholesky, on a grid of processes
 (by ScaLAPACK): its cost grows as the cube of the number of interface unknowns, and each solve
 condenses onto the interface, solves there and expands. A saved magnetostatic model also holds the
-energy operator of the environment, which takes an environment solve and a condensation (the forward
-elimination of the partial factorization, half a solve) per interface unknown, and with London
-sheets in the environment their kinetic energy operator, for another condensation per interface
-unknown and as many values again in the model. The factorizations follow the
+energy operator of the environment, which one condensation in complex arithmetic gives with
+``\bm{S}_E`` (the complex step: with a small imaginary multiple of the regularization added, the
+Schur complement is ``\bm{S}_E`` plus that multiple of the condensation of the regularization, to
+rounding), at three to four times the cost of a real one, and with London sheets in the environment
+their kinetic energy operator, for a second one, and as many values again in the model. The
+factorizations follow the
 [`"ColumnOrdering"`](../config/reference.md#config-solver-linear-columnordering) of
-`config["Solver"]["Linear"]` (the partial factorizations are analyzed with the sequential
-counterpart of `"ParMETIS"` or `"PTScotch"`), and take no other option of it: they are exact, so the
-compression of STRUMPACK and the 3D algorithm of SuperLU_DIST are not used (*Palace* warns). When
-running MUMPS with MPI, setting `OPENBLAS_NUM_THREADS=1` (or the equivalent for the BLAS in use)
-avoids oversubscribing cores. Driven runs follow the same `"ColumnOrdering"`, with the sparse direct
-solvers of [Driven problems](#Driven-problems), except that with `"ParMETIS"` or `"PTScotch"` MUMPS
-is given the environment ordered by *Palace*, in parallel (also when *Palace* is built without
-them): by nested dissection of the partition of the environment over the processes, groups of
-processes (of at most `"LeafSize"` unknowns, 5 million by default) ordering jointly with METIS the
-unknowns they alone hold, so that MUMPS's host does not order the whole environment (its analysis is
-sequential, with a Schur complement).
+`config["Solver"]["Linear"]`, and take no other option of it: they are exact, so the compression of
+STRUMPACK and the 3D algorithm of SuperLU_DIST are not used (*Palace* warns). With `"ParMETIS"` or
+`"PTScotch"`, MUMPS is given the environment ordered by *Palace*, in parallel (also when *Palace* is
+built without them): by nested dissection of the partition of the environment over the processes,
+groups of processes (of at most `"LeafSize"` unknowns, 5 million by default) ordering jointly with
+METIS the unknowns they alone hold, so that MUMPS's host does not order the whole environment (its
+analysis is sequential, with a Schur complement); the region's partial factorization is analyzed
+with their sequential counterpart. When running MUMPS with MPI, setting `OPENBLAS_NUM_THREADS=1` (or
+the equivalent for the BLAS in use) avoids oversubscribing cores. Driven runs follow the same
+`"ColumnOrdering"`, with the sparse direct solvers of [Driven problems](#Driven-problems).
+
+With `"Condensation": "Hierarchical"` (MUMPS only, offline), the environment is condensed over the
+tree of that nested dissection instead (see [Driven problems](#Driven-problems)), so that no process
+analyzes the whole environment or holds arrays of its size, as an environment of a few hundred
+million unknowns needs. The terminals' loads border an electrostatic condensation, whose Schur
+complement then gives their modes, and its factors are kept only for the fields to save (`"Save"`).
+The sources' loads border the condensations of a saved magnetostatic model likewise, which discard
+their factors, the environment being factored again for the fields to save only; without a saved
+model, a magnetostatic condensation keeps its factors for the solves of the sources and the
+environment's field, at about twice the memory of one that discards them. All are exact
+(`"CompressionTol"` is for driven runs).
 
 ## Magnetostatics
 

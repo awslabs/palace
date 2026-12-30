@@ -1614,14 +1614,14 @@ public:
 
   // Whether config["Solver"]["Linear"]["ColumnOrdering"] asks for a parallel ordering
   // ("ParMETIS" or "PTScotch") as given, before IoData replaces one Palace is built
-  // without: MUMPS is then given a driven run's environment ordered by Palace in parallel,
-  // with METIS alone (see NestedDissection).
+  // without: MUMPS is then given the environment ordered by Palace in parallel, with METIS
+  // alone (see NestedDissection).
   bool parallel_ordering = false;
 
-  // How an offline driven run condenses the environment: by one partial factorization, or
+  // How an offline run condenses the environment: by one partial factorization, or
   // hierarchically over the tree of a nested dissection of its partition (see
   // HierarchicalSchurSolver), whose leaves of several processes hold at most leaf_size
-  // unknowns (0: the default; see DrivenSubstructure::Factor).
+  // unknowns (0: the default, see SchurOptions).
   EnvironmentCondensation condensation = EnvironmentCondensation::DEFAULT;
   long long leaf_size = 0;
 
