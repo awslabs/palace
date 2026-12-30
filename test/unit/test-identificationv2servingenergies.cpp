@@ -1767,4 +1767,46 @@ TEST_CASE(
   }
 }
 
+TEST_CASE(
+    "IdentificationV2 serving THE RUN'S ROUNDS: a stored model's record that takes no "
+    "candidate stops the run on every rank, named",
+    "[identificationv2][Serial][Parallel]")
+{
+  // The last rank's one placement is served by a stored model (its record's word) and
+  // takes candidate -1 (none): every rank stops; the root's text names the placement.
+  auto serial = DeviceBox(2);
+  mfem::ParMesh mesh(MPI_COMM_WORLD, serial);
+  const int P = Mpi::Size(MPI_COMM_WORLD), rank = Mpi::Rank(MPI_COMM_WORLD);
+  std::vector<ServedPlacement> block((rank == P - 1) ? 1 : 0);
+  std::vector<PlacementServing> out(block.size());
+  for (auto &o : out)
+  {
+    o.by = ServedBy::kStoredModel;
+  }
+  const HeldEntries held;
+  ChunkRounds made;
+  const std::string name = "placement 0 of rank " + std::to_string(P - 1) +
+                           " is served by a stored model and takes candidate -1 of 0";
+  std::string text;
+  CHECK_THROWS_AS(
+      [&]()
+      {
+        try
+        {
+          RoundsOfBlocks(mesh, block, out, held, Settings(), made);
+        }
+        catch (const std::runtime_error &e)
+        {
+          text = e.what();
+          throw;
+        }
+      }(),
+      std::runtime_error);
+  CHECK(text.rfind("IDENTIFICATION v2 STOP in the serving: ", 0) == 0);
+  if (Mpi::Root(MPI_COMM_WORLD))
+  {
+    CHECK(text.find(name) != std::string::npos);
+  }
+}
+
 }  // namespace palace::identv2

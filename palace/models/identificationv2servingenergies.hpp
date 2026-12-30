@@ -257,6 +257,16 @@ ServeStoredModels(mfem::ParMesh &mesh, std::vector<ServedPlacement> &block,
                   std::span<const double> excitation, const ServingSettings &settings,
                   const ChunkConsumer &consumer = {}, ChunkRounds *rounds = nullptr);
 
+// The run's rounds of ServeStoredModels' block: a placement whose record `out[i]` is
+// kStoredModel is applied, its candidate block[i].taken; a rank's rounds by block index,
+// increasing, as many on every rank (`made`: the rounds, the placements above the triangle
+// budget on this rank, the schedule's load). Collective; a taken candidate a record lacks
+// stops the run on every rank, named (std::runtime_error, StopOnAnyRank).
+std::vector<std::vector<std::size_t>>
+RoundsOfBlocks(mfem::ParMesh &mesh, const std::vector<ServedPlacement> &block,
+               const std::vector<PlacementServing> &out, const HeldEntries &held,
+               const ServingSettings &settings, ChunkRounds &made);
+
 // THE GROUP POINTS OF A SECTION RUN, in the section frame (rulings WR-R5, WR-R77 (review
 // B's major 1); the contract's erratum E1): per wall group k a point at EVERY interval of
 // `p` among the SMP groups `smp_groups[k]` (the entry's rep_conductors, ruling WR-R30) that

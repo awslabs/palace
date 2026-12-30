@@ -462,9 +462,6 @@ std::vector<std::int64_t> ScheduleRounds(std::span<const int> owner,
   return round;
 }
 
-namespace
-{
-
 // THE RUN'S ROUNDS OF THE BLOCKS (ScheduleRounds on the root): each applied placement's
 // centre (its stored vertices' mean, placed; the mesh's unit) located, its triangles and
 // the cell's rank gathered on the root, its round sent back; a rank's rounds by block
@@ -479,13 +476,22 @@ RoundsOfBlocks(mfem::ParMesh &mesh, const std::vector<ServedPlacement> &block,
   std::vector<std::size_t> applied;
   std::vector<std::int64_t> mine;  // per applied placement: its triangles, its cell's rank
   std::vector<double> centre;
+  std::string error;  // this rank's defect or the root's, told on every rank at the end
   for (std::size_t i = 0; i < block.size(); i++)
   {
     if (out[i].by != ServedBy::kStoredModel)
     {
       continue;
     }
-    const auto &c = block[i].candidates[static_cast<std::size_t>(block[i].taken)];
+    if (block[i].taken < 0 ||
+        static_cast<std::size_t>(block[i].taken) >= block[i].candidates.size())
+    {
+      error = fmt::format("the rounds' schedule: placement {} of rank {} is served by a "
+                          "stored model and takes candidate {} of {}\n",
+                          i, rank, block[i].taken, block[i].candidates.size());
+      break;  // the placements before it go on to the schedule's collectives
+    }
+    const auto &c = block[i].candidates.at(static_cast<std::size_t>(block[i].taken));
     const StoredBuild &build = held.builds.at(c.placement.build);
     const auto &X = build.stored.X;
     std::array<double, 3> m = {0.0, 0.0, 0.0};
@@ -533,7 +539,6 @@ RoundsOfBlocks(mfem::ParMesh &mesh, const std::vector<ServedPlacement> &block,
               MPI_INT64_T, 0, comm);
   std::vector<std::int64_t> sent;  // the root's: each placement's round, gathered
   std::array<double, 3> head = {0.0, 0.0, 0.0};  // the rounds; the schedule's load
-  std::string error;
   try
   {
     if (root)
@@ -557,7 +562,7 @@ RoundsOfBlocks(mfem::ParMesh &mesh, const std::vector<ServedPlacement> &block,
   }
   catch (const std::exception &e)
   {
-    error = std::string(e.what()) + "\n", sent.assign(all.size() / 2, 0), head[0] = 1.0;
+    error += std::string(e.what()) + "\n", sent.assign(all.size() / 2, 0), head[0] = 1.0;
   }
   Mpi::Broadcast(3, head.data(), 0, comm);
   std::vector<int> half(root ? P : 0), half_at(root ? P : 0);
@@ -584,8 +589,6 @@ RoundsOfBlocks(mfem::ParMesh &mesh, const std::vector<ServedPlacement> &block,
   made.rounds = static_cast<double>(R), made.load = {head[1], head[2]};
   return rounds;
 }
-
-}  // namespace
 
 std::vector<PlacementServing>
 ServeStoredModels(mfem::ParMesh &mesh, std::vector<ServedPlacement> &block,
