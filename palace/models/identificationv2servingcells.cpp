@@ -1130,7 +1130,7 @@ ServingCellLedgers(MPI_Comm comm, const SurfaceCells &cells, const CellClassifie
   }
   const int e_area = kept.e_area;
   std::vector<owners::CellLedger> out;
-  std::vector<double> term(keyed.size());
+  std::vector<double> own_term;  // the terms of a part no caller keeps
   if (terms != nullptr && terms->size() < parts)
   {
     terms->resize(parts);
@@ -1139,6 +1139,7 @@ ServingCellLedgers(MPI_Comm comm, const SurfaceCells &cells, const CellClassifie
   {
     LedgerPartTerms *const part = (terms != nullptr) ? &(*terms)[f] : nullptr;
     const bool read = part != nullptr && part->formed;
+    std::vector<double> &term = (part != nullptr) ? part->term : own_term;  // booked there
     double largest = 0.0;
     try
     {
@@ -1152,11 +1153,14 @@ ServingCellLedgers(MPI_Comm comm, const SurfaceCells &cells, const CellClassifie
       }
       const std::int64_t outside = SamplesOutsideByDesignOnRank(),
                          unconverged = SamplesUnconvergedOnRank();
+      term.resize(keyed.size());  // a read part's: its size already
       for (std::size_t j = 0; j < keyed.size(); j++)
       {
         const LedgerKeyedSample &s = keyed[j];
-        term[j] = read ? part->term[j]
-                       : res.samples[s.sample].weight * density(s.entry, f, s.be, s.x);
+        if (!read)
+        {
+          term[j] = res.samples[s.sample].weight * density(s.entry, f, s.be, s.x);
+        }
         largest = std::max(largest, std::abs(term[j]));
         if (!std::isfinite(term[j]))
         {
@@ -1169,10 +1173,10 @@ ServingCellLedgers(MPI_Comm comm, const SurfaceCells &cells, const CellClassifie
         RestoreSamplesAcceptedByImage(outside + part->outside,
                                       unconverged + part->unconverged);
       }
-      else if (part != nullptr)
+      else if (part != nullptr)  // its terms already in place
       {
-        *part = {true, term, SamplesOutsideByDesignOnRank() - outside,
-                 SamplesUnconvergedOnRank() - unconverged};
+        part->formed = true, part->outside = SamplesOutsideByDesignOnRank() - outside;
+        part->unconverged = SamplesUnconvergedOnRank() - unconverged;
       }
     }
     catch (const std::exception &err)
