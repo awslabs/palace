@@ -3894,7 +3894,9 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     labels of a box are read from the box's own range. On two processes the device pieces'
     line says "the one rank". A read of kept terms formed on another cut, on another keyed
     list or for another field or part stops by name on every process, as does a defect in
-    forming a field's classes in the Maxwell serving's ledgers.
+    forming a field's classes in the Maxwell serving's ledgers. The Maxwell key's pass keeps
+    a field's terms while the kept fields' terms fit what the batch law leaves of its share
+    of the node's headroom; a field past it forms them again at its ledger, to the bit.
 
 #### Bug Fixes
 
