@@ -102,6 +102,13 @@ public:
   const FiniteElementSpace &GetH1Space() const { return *port_h1_fespace; }
   const mfem::Array<int> &GetDbcTDofList() const { return port_dbc_tdof_list; }
 
+  struct SolveFailure
+  {
+    int converged_modes, requested_mode, failed_linear_solves;
+    bool fatal;
+    std::array<double, 4> last_linear_failure;
+  };
+
   // A cross-section mode at complex ω (SolveComplexMode). If the eigensolver returned with
   // fewer than mode_idx modes (num_converged), converged is false and kn and e are not set.
   // The same on every rank, except e (the eigenvector, on the port ranks only).
@@ -143,8 +150,7 @@ private:
   double ModeShift(std::complex<double> omega) const;
 
   // Broadcast the port root's mode count and inner solve status together.
-  int ReportModeFailure(std::complex<double> omega, int converged, int before,
-                        bool fatal) const;
+  int ReportModeFailure(std::complex<double> omega, int converged, int before, bool fatal);
 
   // Submesh-specific material operator and boundary condition operators. Constructed on
   // the remapped submesh with rebuilt CEED data for correct attribute mapping.
@@ -160,6 +166,7 @@ private:
 
   // The last converged complex-ω solve, for reuse (SolveComplexMode).
   ModeSolve mode_cache;
+  SolveFailure cached_failure{};
 
   // Warn once if the selected mode is evanescent (Re kₙ² < 0).
   bool warned_evanescent = false;
@@ -232,13 +239,6 @@ public:
   const auto &GetAttrList() const { return attr_list; }
   const auto &GetAttrMarker() const { return attr_marker; }
 
-  struct SolveFailure
-  {
-    int converged_modes, requested_mode, failed_linear_solves;
-    bool fatal;
-    double eigen_tol;
-    std::array<double, 4> last_linear_failure;
-  };
   using FailureReporter =
       std::function<void(int, std::complex<double>, const SolveFailure &)>;
   std::function<void(std::complex<double>, const SolveFailure &)> report_failure;

@@ -7,7 +7,6 @@
 #include <array>
 #include <complex>
 #include <cstddef>
-#include <functional>
 #include <limits>
 #include <map>
 #include <memory>
@@ -290,7 +289,6 @@ protected:
 
   // HDM linear system solver and preconditioner.
   std::unique_ptr<ComplexKspSolver> ksp;
-  std::function<void(const std::string &, double, double)> report_synthesis;
 
   // HDM operators and right-hand side of the most recent SolveHDM, kept so that a second
   // solve at the same frequency (a sample solved again from zero after its certification
@@ -647,11 +645,6 @@ public:
   RomOperator(const IoData &iodata, SpaceOperator &space_op,
               std::size_t max_size_per_excitation);
 
-  void SetSynthesisReporter(std::function<void(const std::string &, double, double)> report)
-  {
-    report_synthesis = std::move(report);
-  }
-
   // Return the HDM linear solver.
   const ComplexKspSolver &GetLinearSolver() const { return *ksp; }
 
@@ -737,9 +730,7 @@ public:
   // quasistatic anchor above ("anchor_<idx>") and each other frequency ν_k adds the
   // screened response x(ν_k) of every anchored port as its own basis vector
   // ("anchor_<idx>_nu<k>", k = 1, 2, ...).
-  void AddLumpedPortAnchorModesForSynthesis(
-      const std::vector<double> &nu,
-      const std::function<void(int, double)> &on_failure = {});
+  void AddLumpedPortAnchorModesForSynthesis(const std::vector<double> &nu);
 
   // Number of lumped ports with an anchor solve ("SynthesisAnchor").
   std::size_t NumSynthesisAnchorPorts() const;
@@ -780,7 +771,6 @@ public:
     // Number of refinements of u, and whether the PROM with u reproduces it to tol.
     int num_refined = 0;
     bool reproduced = true;
-    double reproduction_error = 0.0;
   };
   static constexpr int max_refine = 4;
   SampleUpdate AddSamplePROM(int excitation_idx, double omega, ComplexVector &u,

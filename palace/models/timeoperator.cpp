@@ -7,7 +7,6 @@
 #include <cmath>
 #include <limits>
 #include <map>
-#include <string_view>
 #include <utility>
 #include <vector>
 #include "fem/gridfunction.hpp"
@@ -495,12 +494,6 @@ const KspSolver &TimeOperator::GetLinearSolver() const
   return *first_order.kspA;
 }
 
-std::array<const KspSolver *, 2> TimeOperator::GetStageSolvers() const
-{
-  const auto &first_order = dynamic_cast<const TimeDependentFirstOrderOperator &>(*op);
-  return {first_order.kspM.get(), first_order.kspA.get()};
-}
-
 std::map<int, double> TimeOperator::GetFluxLinkage() const
 {
   const auto &first_order = dynamic_cast<const TimeDependentFirstOrderOperator &>(*op);
@@ -533,42 +526,9 @@ void TimeOperator::Init()
   }
 }
 
-void TimeOperator::Step(double &t, double &dt, FailureReporter report_failure)
+void TimeOperator::Step(double &t, double &dt)
 {
   double dt_input = dt;
-#if defined(MFEM_USE_SUNDIALS) && SUNDIALS_VERSION_MAJOR >= 7
-  // MFEM aborts inside Step on an unrecoverable integration error. Observe only
-  // the integrator's terminal diagnostics, after SUNDIALS has exhausted its retries.
-  auto handler = [](int, const char *, const char *file, const char *message,
-                    SUNErrCode code, void *data, SUNContext)
-  {
-    const std::string_view source(file ? file : "");
-    const bool cvode = source.ends_with("cvode.c") || source.ends_with("cvodes.c");
-    const bool arkode = source.ends_with("arkode.c");
-    if ((cvode && (code == CV_TOO_MUCH_WORK || code == CV_TOO_MUCH_ACC ||
-                   code == CV_ERR_FAILURE || code == CV_CONV_FAILURE)) ||
-        (arkode && (code == ARK_TOO_MUCH_WORK || code == ARK_TOO_MUCH_ACC ||
-                    code == ARK_ERR_FAILURE || code == ARK_CONV_FAILURE)))
-    {
-      (*static_cast<const FailureReporter *>(data))(cvode ? "CVODE" : "ARKODE", code,
-                                                    message);
-    }
-  };
-  struct ScopedHandler
-  {
-    bool installed;
-    ~ScopedHandler()
-    {
-      if (installed)
-      {
-        SUNContext_PopErrHandler(mfem::Sundials::GetContext());
-      }
-    }
-  };
-  ScopedHandler guard{report_failure && !use_mfem_integrator &&
-                      SUNContext_PushErrHandler(mfem::Sundials::GetContext(), handler,
-                                                &report_failure) == SUN_SUCCESS};
-#endif
   ode->Step(sol, t, dt);
   // Ensure user-specified dt does not change.
   dt = dt_input;

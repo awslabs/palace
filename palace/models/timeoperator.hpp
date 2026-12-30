@@ -62,16 +62,11 @@ public:
   // Return the linear solver associated with the implicit or explicit time integrator.
   const KspSolver &GetLinearSolver() const;
 
-  std::array<const KspSolver *, 2> GetStageSolvers() const;
-  bool HasFixedStages() const { return use_mfem_integrator; }
-
   // Initialize time integrators and set 0 initial conditions.
   void Init();
 
   // Perform time step from t -> t + dt.
-  using FailureReporter =
-      std::function<void(const char *integrator, int code, const char *message)>;
-  void Step(double &t, double &dt, FailureReporter report_failure = {});
+  void Step(double &t, double &dt);
 
   // Print ODE integrator statistics.
   void PrintStats();

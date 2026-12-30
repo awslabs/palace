@@ -161,7 +161,6 @@ EigenSolver::Solve(const std::vector<std::unique_ptr<Mesh>> &mesh) const
   // computational range. The damping matrix may be nullptr.
   BlockTimer bt0(Timer::CONSTRUCT);
   SpaceOperator space_op(iodata, mesh);
-  ReportWavePortFailures(space_op);
   auto K = space_op.GetStiffnessMatrix<ComplexOperator>(Operator::DIAG_ONE);
   auto C = space_op.GetDampingMatrix<ComplexOperator>(Operator::DIAG_ZERO);
   const bool has_C = (C != nullptr);
@@ -949,16 +948,6 @@ EigenSolver::Solve(const std::vector<std::unique_ptr<Mesh>> &mesh) const
 
   BlockTimer bt2(Timer::POSTPRO);
   SaveMetadata(*ksp);
-  if (root && ksp->NumReportableFailures() > 0)
-  {
-    auto failure = LinearFailure(
-        "EigenmodeLinearSolve",
-        {{"TargetGHz", iodata.units.Dimensionalize<Units::ValueType::FREQUENCY>(target) /
-                           (2 * std::numbers::pi)}},
-        ksp->GetLastFailure());
-    failure["FailedSolves"] = ksp->NumReportableFailures();
-    convergence_failures.push_back(std::move(failure));
-  }
 
   // Calculate and record the error indicators, and postprocess the results.
   Mpi::Print("\nComputing solution error estimates and performing postprocessing\n");
@@ -966,13 +955,12 @@ EigenSolver::Solve(const std::vector<std::unique_ptr<Mesh>> &mesh) const
   const int num_report = num_conv;
   if (num_report < num_requested)
   {
-    nlohmann::json failure = {{"Check", "EigenmodeCount"},
-                              {"Converged", num_report},
-                              {"Requested", num_requested},
-                              {"RelativeTolerance", iodata.solver.eigenmode.tol}};
     if (num_report == 0)
     {
-      SaveAbortedSolve(failure);
+      SaveAbortedSolve(
+          {{"Check", "EigenmodeCount"},
+           {"Output", {{"Requested", num_requested}, {"Converged", num_report}}},
+           {"Reason", "No eigenmodes converged"}});
       Mpi::Barrier(space_op.GetComm());
       MFEM_ABORT("Eigenmode solve only found 0 converged modes when "
                  << num_requested << " were requested!");
@@ -1068,6 +1056,9 @@ EigenSolver::Solve(const std::vector<std::unique_ptr<Mesh>> &mesh) const
       // Linear EVP has eigenvalue μ = -λ² = ω², quadratic EVP solves for eigenvalue λ = iω.
       const std::complex<double> omega =
           (!has_C && !has_A2) ? std::sqrt(eigenvalues[i]) : eigenvalues[i] / 1i;
+      // Attribute the port solve at the eigenvalue to this mode, excluding trial
+      // frequencies used to refine its decay rate.
+      ReportWavePortFailures(space_op, i + 1, omega);
       const auto eb = GetEnergyBalanceFrequency(space_op.GetComm(), E, omega, *K, C.get(),
                                                 *M, has_A2 ? &funcA2_eb : nullptr, y);
       omegas[i] = eb.omega;
@@ -1302,10 +1293,13 @@ EigenSolver::Solve(const std::vector<std::unique_ptr<Mesh>> &mesh) const
       }
       if (root)
       {
-        convergence_failures.push_back(
-            {{"Check", "EnergyBalance"},
-             {"Output", {{"Modes", modes}, {"Quantities", {"Im(f)", "Q"}}}},
-             {"Reason", reason}});
+        for (int mode : modes)
+        {
+          convergence_failures.push_back(
+              {{"Check", "EnergyBalance"},
+               {"Output", {{"Mode", mode}}},
+               {"Reason", std::string("Im(f) and Q come from the eigenvalue: ") + reason}});
+        }
       }
       reasons += fmt::format("\n Mode{} {}: {}", (modes.size() > 1) ? "s" : "",
                              fmt::join(modes, ", "), reason);

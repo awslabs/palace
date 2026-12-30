@@ -18,6 +18,7 @@
 #include <nlohmann/json.hpp>
 #include <catch2/generators/catch_generators.hpp>
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
+#include "drivers/drivensolver.hpp"
 #include "fem/integrator.hpp"
 #include "fem/mesh.hpp"
 #include "fixtures.hpp"
@@ -96,6 +97,84 @@ json LoadIrisWaveConfig()
 }
 
 }  // namespace
+
+// Inject a missing mode at the reporting boundary. Depending on which eigenpairs
+// ARPACK or SLEPc finds on a given partition would make this test nondeterministic.
+TEST_CASE_METHOD(test::SharedTempDir, "Wave port failures identify the affected output",
+                 "[waveportoperator][Serial][Parallel]")
+{
+  struct Driver : DrivenSolver
+  {
+    using BaseSolver::convergence_failures;
+    using BaseSolver::ReportWavePortFailures;
+    using DrivenSolver::DrivenSolver;
+  };
+  auto config = LoadCpwWaveConfig();
+  config["Problem"]["Output"] = temp_dir.string();
+  const auto comm = Mpi::World();
+  IoData iodata(config, false);
+  auto mesh = LoadScaleParMesh(iodata, comm);
+  SpaceOperator space_op(iodata, mesh);
+  Driver driver(iodata, Mpi::Root(comm), Mpi::Size(comm));
+  const auto &[idx, port] = *space_op.GetWavePortOp().begin();
+  const auto path = temp_dir / "palace.json";
+  if (Mpi::Root(comm))
+  {
+    CHECK_FALSE(json::parse(std::ifstream(path)).contains("ConvergenceFailures"));
+  }
+  driver.ReportWavePortFailures(space_op, 2, 1.0);
+  port.report_failure(0.5, {0, 1, 0, false, {}});
+  CHECK(driver.convergence_failures.empty());
+  port.report_failure(1.0, {0, 1, 0, false, {}});
+  if (Mpi::Root(comm))
+  {
+    REQUIRE(driver.convergence_failures.size() == 1);
+    CHECK(driver.convergence_failures.front().at("Output").at("Mode") == 2);
+  }
+
+  driver.ReportWavePortFailures(space_op);
+  // Multiple excitations share one port result at the same frequency.
+  const WavePortData::SolveFailure linear{1, 1, 1, true, {0.1, 1.0, 1e-8, 0.0}};
+  port.report_failure(1.0, linear);
+  port.report_failure(1.0, linear);
+  if (Mpi::Root(comm))
+  {
+    REQUIRE(driver.convergence_failures.size() == 2);
+    CHECK(driver.convergence_failures.back().at("Check") == "WavePortLinearSolve");
+  }
+  if (Mpi::Size(comm) == 1)
+  {
+    // Keep the eigensolver configured for one mode but request the second
+    // during extraction. The diagnostic must be written before Initialize throws.
+    const auto &bc = iodata.boundaries;
+    mfem::Array<int> pec;
+    for (int attr : bc.pec.attributes)
+    {
+      pec.Append(attr);
+    }
+    WavePortData missing(bc.waveport.at(idx), bc, iodata.domains, ProblemType::DRIVEN,
+                         iodata.solver.linear, iodata.units, space_op.GetMaterialOp(),
+                         space_op.GetNDSpace(), space_op.GetH1Space(), pec);
+    missing.mode_idx = 2;
+    missing.report_failure = port.report_failure;
+    CHECK_THROWS(missing.Initialize(iodata.solver.driven.sample_f.front()));
+  }
+  else
+  {
+    port.report_failure(1.0, {1, 2, 0, true, {}});
+  }
+  if (Mpi::Root(comm))
+  {
+    const auto meta = json::parse(std::ifstream(path));
+    CHECK_FALSE(meta.contains("ConvergenceFailures"));
+    const auto &failure = meta.at("AbortedSolve");
+    CHECK(failure.at("Check") == "WavePortEigenmodeCount");
+    CHECK(failure.at("Output").at("WavePort") == json::array({idx}));
+    CHECK(failure.at("Output").at("Requested") == json::array({2}));
+    CHECK(failure.at("Output").at("Converged") == json::array({1}));
+    CHECK(failure.at("Reason").size() == 1);
+  }
+}
 
 // Verify the factorisation invariant
 //   A2(ω) v  ==  Σ_p i·k_{n,p}(ω) · M_{μ⁻¹,p} v   (as ND-vector actions),

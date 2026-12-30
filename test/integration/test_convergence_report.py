@@ -9,6 +9,7 @@ import re
 import subprocess
 import tempfile
 import unittest
+from contextlib import nullcontext
 from pathlib import Path
 
 
@@ -21,9 +22,13 @@ class ConvergenceReportTest(unittest.TestCase):
         config["Problem"]["Output"] = "postpro"
         return config
 
-    def run_case(self, config, ranks, expect_abort=False):
-        with tempfile.TemporaryDirectory() as directory:
-            work = Path(directory)
+    def run_case(self, config, ranks, expect_abort=False, directory=None):
+        with (
+            tempfile.TemporaryDirectory()
+            if directory is None
+            else nullcontext(directory)
+        ) as temp_dir:
+            work = Path(temp_dir)
             (work / "case.json").write_text(json.dumps(config))
             command = [os.environ.get("PALACE_BIN", "palace"), "case.json"]
             if ranks > 1:
@@ -48,13 +53,15 @@ class ConvergenceReportTest(unittest.TestCase):
                 self.assertEqual(result.returncode, 0, log[-5000:])
             meta = json.loads((work / "postpro" / "palace.json").read_text())
             self.assertEqual(meta["Problem"]["MPISize"], ranks)
+            if expect_abort:
+                self.assertNotIn("ConvergenceFailures", meta)
+                return meta, log
             checks = meta["ConvergenceFailures"]
             self.assertIsInstance(checks, list)
             self.assertEqual(len(checks), len({f["Check"] for f in checks}))
             for f in checks:
                 columns = list(f["Output"].values())
-                self.assertTrue(columns)
-                size = len(columns[0])
+                size = len(f.get("Error", f.get("Reason", [])))
                 self.assertGreater(size, 0)
                 for column in columns:
                     self.assertIsInstance(column, list)
@@ -88,7 +95,9 @@ class ConvergenceReportTest(unittest.TestCase):
         self.assertEqual(f["Check"], "LinearSolve")
         self.assertEqual(f["Output"]["Terminal"], [1, 2])
         self.assertEqual(f["Tolerance"], 1e-8)
-        self.assertTrue(all(ref > 0 for ref in f["ReferenceNorm"]))
+        self.assertEqual(set(f), {"Check", "Output", "Error", "Tolerance"})
+        for value in f["Error"]:
+            self.assertEqual(value, float(f"{value:.12e}"))
         self.assertTrue(all(err > f["Tolerance"] for err in f["Error"]))
 
     def test_fixed_time_steps(self):
@@ -113,21 +122,10 @@ class ConvergenceReportTest(unittest.TestCase):
                         (f,) = failures
                         self.assertEqual(f["Check"], "TransientLinearSolve")
                         self.assertEqual(f["Tolerance"], 1e-8)
-                        out = f["Output"]
-                        implicit = [
-                            i
-                            for i, system in enumerate(out["System"])
-                            if system == "Implicit"
-                        ]
+                        self.assertEqual(f["Output"], {})
                         self.assertEqual(
-                            [out["TimeStep"][i] for i in implicit], [1, 2, 3]
+                            f["FailedSolves"], [6 if method == "RungeKutta" else 3]
                         )
-                        self.assertEqual(
-                            [f["FailedSolves"][i] for i in implicit],
-                            [2 if method == "RungeKutta" else 1] * 3,
-                        )
-                        for step, time in zip(out["TimeStep"], out["TimeNs"]):
-                            self.assertAlmostEqual(time, 0.005 * step)
                         self.assertTrue(all(err > f["Tolerance"] for err in f["Error"]))
 
     def test_adaptive_time_steps(self):
@@ -145,13 +143,7 @@ class ConvergenceReportTest(unittest.TestCase):
                         abort = tol < 1e-10
                         meta, log = self.run_case(config, ranks, expect_abort=abort)
                         if abort:
-                            f = meta["AbortedSolve"]
-                            self.assertEqual(f["Check"], "TransientIntegration")
-                            self.assertEqual(f["Integrator"], method)
-                            self.assertEqual(f["RelativeTolerance"], tol)
-                            self.assertEqual(f["AbsoluteTolerance"], tol * 0.01)
-                            self.assertLess(f["ReturnCode"], 0)
-                            self.assertGreater(f["Output"]["TargetTimeNs"], 0)
+                            self.assertNotIn("ConvergenceFailures", meta)
                         else:
                             self.assertEqual(meta["ConvergenceFailures"], [])
                             self.assertNotIn("AbortedSolve", meta)
@@ -240,9 +232,8 @@ class ConvergenceReportTest(unittest.TestCase):
                     meta["AbortedSolve"],
                     {
                         "Check": "EigenmodeCount",
-                        "Converged": 0,
-                        "Requested": 1,
-                        "RelativeTolerance": 1e-14,
+                        "Output": {"Requested": [1], "Converged": [0]},
+                        "Reason": ["No eigenmodes converged"],
                     },
                 )
 
@@ -258,6 +249,7 @@ class ConvergenceReportTest(unittest.TestCase):
                 meta, _ = self.run_case(config, ranks)
                 (check,) = meta["ConvergenceFailures"]
                 self.assertEqual(check["Check"], "LinearSolve")
+                self.assertIn("SurfaceCurrent", check["Output"])
                 self.assertEqual(check["Tolerance"], 1e-10)
                 self.assertGreater(check["Error"][0], check["Tolerance"])
 
@@ -276,16 +268,67 @@ class ConvergenceReportTest(unittest.TestCase):
                 meta, log = self.run_case(config, ranks)
                 checks = {f["Check"]: f for f in meta["ConvergenceFailures"]}
                 self.assertIn("anchor solve of lumped port 1", log)
-                anchor = checks["CircuitAnchorLinearSolve"]
-                self.assertEqual(anchor["Output"]["Port"], [1])
-                self.assertAlmostEqual(
-                    anchor["Output"]["ScreeningFrequencyGHz"][0], 0.2
+                self.assertEqual(set(checks), {"AdaptiveSweep"})
+                self.assertEqual(checks["AdaptiveSweep"]["Output"], {"Excitation": [1]})
+
+    def test_restart(self):
+        folder = "test/data/regression/input/floquet_absorbing"
+        config = self.config(
+            f"{folder}/floquet_absorbing_adaptive.json",
+            f"{folder}/mesh/floquet_absorbing.msh",
+        )
+        solver = config["Solver"]
+        solver["Order"] = 1
+        solver["Linear"]["MaxIts"] = 1
+        solver["Driven"].pop("AdaptiveTol")
+        for ranks in (1, 2):
+            with self.subTest(ranks=ranks), tempfile.TemporaryDirectory() as temp_dir:
+                solver["Driven"]["Restart"] = 1
+                solver["Driven"]["Samples"][0]["MaxFreq"] = 2.75
+                solver["Linear"]["MaxIts"] = 1
+                first, _ = self.run_case(config, ranks, directory=temp_dir)
+                solver["Driven"]["Restart"] = 3
+                solver["Driven"]["Samples"][0]["MaxFreq"] = 3.5
+                solver["Linear"]["MaxIts"] = 200
+                second, _ = self.run_case(config, ranks, directory=temp_dir)
+                self.assertTrue(second["ConvergenceFailures"])
+                self.assertEqual(
+                    first["ConvergenceFailures"], second["ConvergenceFailures"]
                 )
-                samples = checks["AdaptiveSampleLinearSolve"]
-                self.assertEqual(samples["Output"]["Excitation"], [1] * 4)
-                self.assertEqual(samples["Tolerance"], 1e-3)
-                self.assertTrue(all(e > samples["Tolerance"] for e in samples["Error"]))
-                self.assertIn("AdaptiveRefinementLinearSolve", checks)
+                for check in second["ConvergenceFailures"]:
+                    self.assertEqual(check["Output"]["FrequencyGHz"], [2.5, 2.75])
+
+    def test_restart_recomputes_tail(self):
+        folder = "test/data/regression/input/floquet_absorbing"
+        config = self.config(
+            f"{folder}/floquet_absorbing_adaptive.json",
+            f"{folder}/mesh/floquet_absorbing.msh",
+        )
+        solver = config["Solver"]
+        solver["Order"] = 1
+        solver["Linear"]["MaxIts"] = 1
+        solver["Driven"]["AdaptiveMaxSamples"] = 3
+        with tempfile.TemporaryDirectory() as directory:
+            first, _ = self.run_case(config, 1, directory=directory)
+            # Keep only the first two CSV rows. The old metadata still describes
+            # the entire adaptive sweep, including the three rows we recompute.
+            for path in (Path(directory) / "postpro").glob("*.csv"):
+                lines = path.read_text().splitlines(keepends=True)
+                path.write_text("".join(lines[:3]))
+            solver["Driven"].pop("AdaptiveTol")
+            solver["Driven"].pop("AdaptiveMaxSamples")
+            solver["Driven"]["Restart"] = 3
+            solver["Linear"]["MaxIts"] = 200
+            second, _ = self.run_case(config, 1, directory=directory)
+            (correction,) = second["ConvergenceFailures"]
+            self.assertEqual(correction["Check"], "FloquetCorrection")
+            self.assertEqual(correction["Output"]["FrequencyGHz"], [2.5, 2.75])
+            original = next(
+                f
+                for f in first["ConvergenceFailures"]
+                if f["Check"] == "FloquetCorrection"
+            )
+            self.assertEqual(correction["Error"], original["Error"][:2])
 
     def test_floquet_correction(self):
         folder = "test/data/regression/input/floquet_absorbing"
@@ -295,18 +338,87 @@ class ConvergenceReportTest(unittest.TestCase):
         )
         config["Solver"]["Order"] = 1
         config["Solver"]["Linear"]["MaxIts"] = 1
-        config["Solver"]["Driven"].pop("AdaptiveTol")
+        driven = config["Solver"]["Driven"]
+        for adaptive in (True, False):
+            if adaptive:
+                driven["AdaptiveMaxSamples"] = 3
+            else:
+                driven.pop("AdaptiveTol")
+                driven.pop("AdaptiveMaxSamples")
+            for ranks in (1, 2):
+                with self.subTest(ranks=ranks, adaptive=adaptive):
+                    meta, _ = self.run_case(config, ranks)
+                    checks = {f["Check"]: f for f in meta["ConvergenceFailures"]}
+                    self.assertIn(
+                        "AdaptiveSweep" if adaptive else "LinearSolve", checks
+                    )
+                    correction = checks["FloquetCorrection"]
+                    self.assertEqual(correction["Output"]["Excitation"], [1] * 5)
+                    self.assertEqual(correction["Output"]["Field"], ["Solution"] * 5)
+                    self.assertEqual(
+                        correction["Output"]["FrequencyGHz"],
+                        [2.5, 2.75, 3.0, 3.25, 3.5],
+                    )
+                    self.assertTrue(
+                        all(e > correction["Tolerance"] for e in correction["Error"])
+                    )
+
+    def test_plane_wave_fields_share_one_row(self):
+        folder = "test/data/regression/input/dielectric_slab"
+        config = self.config(
+            f"{folder}/farfield_planewave.json", f"{folder}/mesh/slab.msh"
+        )
+        config["Boundaries"]["Periodic"]["FloquetReferenceFrequency"] = 2.0
+        config["Domains"]["Materials"][1]["Permittivity"] = 25.0
+        solver = config["Solver"]
+        solver["Order"] = 1
+        solver["Linear"]["MaxIts"] = 1
+        solver["Driven"].update(MaxFreq=2.4, FreqStep=0.1, SaveStep=0)
+        for adaptive in (False, True):
+            if adaptive:
+                solver["Driven"].update(AdaptiveTol=1e-6, AdaptiveMaxSamples=3)
+            for ranks in (1, 2):
+                with self.subTest(adaptive=adaptive, ranks=ranks):
+                    meta, _ = self.run_case(config, ranks)
+                    checks = {f["Check"]: f for f in meta["ConvergenceFailures"]}
+                    output = checks["FloquetCorrection"]["Output"]
+                    self.assertEqual(output["FrequencyGHz"], [2.0, 2.1, 2.2, 2.3, 2.4])
+                    self.assertEqual(output["Excitation"], [1] * 5)
+                    self.assertEqual(output["Field"], ["Total"] * 3 + ["Scattered"] * 2)
+
+    def test_eigenmode_floquet_correction(self):
+        folder = "test/data/regression/input/floquet_absorbing"
+        config = self.config(
+            f"{folder}/floquet_absorbing_eigen.json",
+            f"{folder}/mesh/floquet_absorbing.msh",
+        )
+        # Close the cavity and limit the inner solve to exercise both fallback
+        # reasons and numerical discrepancies on a lossy eigenproblem.
+        config["Boundaries"].pop("Absorbing")
+        config["Boundaries"]["PEC"]["Attributes"].append(6)
+        config["Domains"]["Materials"][0]["LossTan"] = 0.01
+        config["Solver"]["Order"] = 1
+        config["Solver"]["Eigenmode"].update(N=2, Tol=1e-4, MaxIts=5)
         for ranks in (1, 2):
-            with self.subTest(ranks=ranks):
-                meta, _ = self.run_case(config, ranks)
-                checks = {f["Check"]: f for f in meta["ConvergenceFailures"]}
-                self.assertIn("LinearSolve", checks)
-                correction = checks["FloquetCorrection"]
-                self.assertEqual(correction["Output"]["Excitation"], [1] * 5)
-                self.assertEqual(correction["Output"]["Field"], ["Solution"] * 5)
-                self.assertTrue(
-                    all(e > correction["Tolerance"] for e in correction["Error"])
-                )
+            for iterations in (1, 6):
+                with self.subTest(ranks=ranks, iterations=iterations):
+                    config["Solver"]["Linear"].update(Type="Jacobi", MaxIts=iterations)
+                    meta, _ = self.run_case(config, ranks)
+                    checks = {f["Check"]: f for f in meta["ConvergenceFailures"]}
+                    self.assertEqual(
+                        checks["FloquetCorrection"]["Output"], {"Mode": [1, 2]}
+                    )
+                    if iterations == 1:
+                        balance = checks["EnergyBalance"]
+                        self.assertEqual(balance["Output"], {"Mode": [1, 2]})
+                        self.assertTrue(
+                            all("Im(f) and Q" in reason for reason in balance["Reason"])
+                        )
+                    else:
+                        balance = checks["EigenvalueEnergyBalance"]
+                        self.assertTrue(
+                            all(e > balance["Tolerance"] for e in balance["Error"])
+                        )
 
     def test_eigenmode_wave_port(self):
         config = self.config(
@@ -330,10 +442,11 @@ class ConvergenceReportTest(unittest.TestCase):
             with self.subTest(ranks=ranks):
                 meta, _ = self.run_case(config, ranks)
                 checks = {f["Check"]: f for f in meta["ConvergenceFailures"]}
-                wave = checks["WavePortLinearSolve"]
-                self.assertEqual(set(wave["Output"]["WavePort"]), {2})
-                self.assertTrue(any(wave["Output"]["ImaginaryFrequencyGHz"]))
-                self.assertTrue(all(n > 0 for n in wave["FailedSolves"]))
+                self.assertNotIn("EigenmodeLinearSolve", checks)
+                self.assertEqual(
+                    checks["WavePortLinearSolve"]["Output"],
+                    {"Mode": [1], "WavePort": [2]},
+                )
 
     def test_synthesis_residuals(self):
         config = self.config(
@@ -346,16 +459,9 @@ class ConvergenceReportTest(unittest.TestCase):
             with self.subTest(ranks=ranks):
                 meta, log = self.run_case(config, ranks)
                 checks = {f["Check"]: f for f in meta["ConvergenceFailures"]}
-                fit = checks["CircuitSynthesis"]
                 self.assertIn("synthesis residual", log)
-                limits = fit["Tolerance"]
-                if not isinstance(limits, list):
-                    limits = [limits] * len(fit["Error"])
-                for term, error, limit in zip(
-                    fit["Output"]["Term"], fit["Error"], limits
-                ):
-                    self.assertGreater(error, limit)
-                    self.assertEqual(limit, 4e-11 if term.endswith(" modal") else 1e-11)
+                self.assertNotIn("CircuitSynthesis", checks)
+                self.assertIn("AdaptiveSweep", checks)
 
     def test_serial(self):
         for iterations in (1, 100):

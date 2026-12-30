@@ -1167,7 +1167,7 @@ void WavePortData::SetUpExcitationVoltagePath(const std::vector<mfem::Vector> &v
 }
 
 int WavePortData::ReportModeFailure(std::complex<double> omega, int converged, int before,
-                                    bool fatal) const
+                                    bool fatal)
 {
   const auto comm = port_mesh->GetComm();
   const auto *ksp = mode_solver->GetLinearSolver();
@@ -1175,12 +1175,7 @@ int WavePortData::ReportModeFailure(std::complex<double> omega, int converged, i
   Mpi::Broadcast(2, counts, port_root, comm);
   converged = counts[0];
   const int failed = counts[1];
-  if (!report_failure || (converged >= mode_idx && !failed))
-  {
-    return converged;
-  }
-  SolveFailure failure{converged, mode_idx, failed, fatal, mode_solver->GetEigenTolerance(),
-                       {}};
+  SolveFailure failure{converged, mode_idx, failed, fatal, {}};
   if (failed)
   {
     if (port_comm != MPI_COMM_NULL)
@@ -1189,7 +1184,15 @@ int WavePortData::ReportModeFailure(std::complex<double> omega, int converged, i
     }
     Mpi::Broadcast(4, failure.last_linear_failure.data(), port_root, comm);
   }
-  report_failure(omega, failure);
+  // A cached complex mode can be reused at an output eigenvalue after a trial solve.
+  if (!fatal && converged >= mode_idx)
+  {
+    cached_failure = failure;
+  }
+  if (report_failure && (converged < mode_idx || failed))
+  {
+    report_failure(omega, failure);
+  }
   if (fatal && converged < mode_idx)
   {
     Mpi::Barrier(comm);
@@ -1454,6 +1457,10 @@ WavePortData::ModeSolve WavePortData::SolveComplexMode(std::complex<double> omeg
   // (ModeShift); the cross-section EVP carries the full complex ω.
   if (mode_cache.converged && mode_cache.omega == omega)
   {
+    if (report_failure && cached_failure.failed_linear_solves)
+    {
+      report_failure(omega, cached_failure);
+    }
     return mode_cache;
   }
   const double sigma = ModeShift(omega);

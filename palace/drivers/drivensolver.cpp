@@ -41,13 +41,34 @@ namespace palace
 
 using namespace std::complex_literals;
 
+// Total and scattered fields share one CSV row. Report the larger correction
+// error when both fail, keeping the corresponding field and tolerance together.
+template <typename Curl>
+static void CurlPlaneWave(Curl &curl, const ComplexVector &Et, ComplexVector &Bt,
+                          const ComplexVector &Es, ComplexVector &Bs, double omega,
+                          int excitation, std::vector<nlohmann::json> &failures)
+{
+  const auto first = failures.size();
+  curl(Et, Bt, omega, excitation, "Total");
+  curl(Es, Bs, omega, excitation, "Scattered");
+  if (failures.size() == first + 2)
+  {
+    const double total = failures[first].at("Error");
+    const double scattered = failures.back().at("Error");
+    if (std::isfinite(total) && (!std::isfinite(scattered) || scattered > total))
+    {
+      failures[first] = std::move(failures.back());
+    }
+    failures.pop_back();
+  }
+}
+
 std::pair<ErrorIndicator, long long int>
 DrivenSolver::Solve(const std::vector<std::unique_ptr<Mesh>> &mesh) const
 {
   // Set up the spatial discretization and frequency sweep.
   BlockTimer bt0(Timer::CONSTRUCT);
   SpaceOperator space_op(iodata, mesh);
-  ReportWavePortFailures(space_op);
   const auto &port_excitations = space_op.GetPortExcitations();
   SaveMetadata(port_excitations);
 
@@ -156,7 +177,7 @@ ErrorIndicator DrivenSolver::SweepUniform(SpaceOperator &space_op) const
       floquet_corr->AddMult(
           E, B, space_op.GetMaterialOp().HasFloquetFrequencyScaling() ? 1.0 : 1.0 / omega);
       const auto &solver = floquet_corr->GetLinearSolver();
-      if (!solver.GetConverged())
+      if (field && !solver.GetConverged())
       {
         RecordLinearFailure(
             solver,
@@ -189,6 +210,8 @@ ErrorIndicator DrivenSolver::SweepUniform(SpaceOperator &space_op) const
     }
   }
 
+  RestoreFailures(port_excitations);
+  ReportWavePortFailures(space_op);
   // Main excitation and frequency loop.
   auto t0 = Timer::Now();
   std::size_t excitation_counter = 0;
@@ -328,8 +351,8 @@ ErrorIndicator DrivenSolver::SweepUniform(SpaceOperator &space_op) const
       {
         plane_wave_op.GetTotalAndScatteredField(*pw_idx, omega, space_op.GetNDSpace(), E,
                                                 E_t, E_s);
-        CurlE(E_t, B_t, omega, excitation_idx, "Total");
-        CurlE(E_s, B_s, omega, excitation_idx, "Scattered");
+        CurlPlaneWave(CurlE, E_t, B_t, E_s, B_s, omega, excitation_idx,
+                      convergence_failures);
         post_op.MeasureAndPrintAll(excitation_idx, int(omega_i), E_t, B_t, omega, &E_s,
                                    &B_s);
         Mpi::Print(" Updating solution error estimates\n");
@@ -412,7 +435,7 @@ ErrorIndicator DrivenSolver::SweepAdaptive(SpaceOperator &space_op) const
       floquet_corr->AddMult(
           E, B, space_op.GetMaterialOp().HasFloquetFrequencyScaling() ? 1.0 : 1.0 / omega);
       const auto &solver = floquet_corr->GetLinearSolver();
-      if (!solver.GetConverged())
+      if (field && !solver.GetConverged())
       {
         RecordLinearFailure(
             solver,
@@ -454,17 +477,6 @@ ErrorIndicator DrivenSolver::SweepAdaptive(SpaceOperator &space_op) const
              omega_sample.size(), omega_sample.front() * unit_GHz,
              omega_sample.back() * unit_GHz);
   RomOperator prom_op(iodata, space_op, max_size_per_excitation);
-  if (root)
-  {
-    prom_op.SetSynthesisReporter(
-        [this](const std::string &term, double error, double tol)
-        {
-          convergence_failures.push_back({{"Check", "CircuitSynthesis"},
-                                          {"Output", {{"Term", term}}},
-                                          {"Error", error},
-                                          {"Tolerance", tol}});
-        });
-  }
   space_op.GetWavePortOp().SetSuppressOutput(true);
   space_op.GetWavePortOp().ConfigureReducedModelTraining(
       max_size_per_excitation, port_excitations.Size(),
@@ -502,15 +514,7 @@ ErrorIndicator DrivenSolver::SweepAdaptive(SpaceOperator &space_op) const
                      "sweep band, so its anchors are not quasistatic!\n",
                      nu_GHz.front());
       }
-      prom_op.AddLumpedPortAnchorModesForSynthesis(
-          nu,
-          [&](int port, double frequency)
-          {
-            RecordLinearFailure(
-                prom_op.GetLinearSolver(),
-                {{"Port", port}, {"ScreeningFrequencyGHz", frequency * unit_GHz}},
-                "CircuitAnchorLinearSolve");
-          });
+      prom_op.AddLumpedPortAnchorModesForSynthesis(nu);
     }
   }
 
@@ -524,15 +528,6 @@ ErrorIndicator DrivenSolver::SweepAdaptive(SpaceOperator &space_op) const
   std::size_t num_refined_samples = 0, num_unreproduced = 0;
   auto UpdatePROM = [&](int excitation_idx, double omega, std::size_t sample_idx)
   {
-    // Only the accepted sample contributes to the basis, not a rejected certification.
-    const auto &solver = prom_op.GetLinearSolver();
-    if (!solver.GetConverged())
-    {
-      RecordLinearFailure(
-          solver, {{"Excitation", excitation_idx}, {"FrequencyGHz", omega * unit_GHz}},
-          "AdaptiveSampleLinearSolve");
-    }
-    const int before = solver.NumReportableFailures();
     // Add the HDM solution to the PROM reduced basis, refined if the PROM does not
     // reproduce it (see RomOperator::AddSamplePROM). A certified solution, started from the
     // PROM solution, can be in the span of the basis to round-off (the linear solver barely
@@ -540,15 +535,6 @@ ErrorIndicator DrivenSolver::SweepAdaptive(SpaceOperator &space_op) const
     const auto update = prom_op.AddSamplePROM(
         excitation_idx, omega, E,
         fmt::format("sample_e{:d}_s{:d}", excitation_idx, sample_idx), offline_tol);
-    if (root && solver.NumReportableFailures() > before)
-    {
-      auto failure = LinearFailure(
-          "AdaptiveRefinementLinearSolve",
-          {{"Excitation", excitation_idx}, {"FrequencyGHz", omega * unit_GHz}},
-          solver.GetLastFailure());
-      failure["FailedSolves"] = solver.NumReportableFailures() - before;
-      convergence_failures.push_back(std::move(failure));
-    }
     if (update.num_refined > 0)
     {
       Mpi::Print(" Refined the sample at ω = {:.3e} GHz {:d} time{}: the PROM did not "
@@ -556,14 +542,6 @@ ErrorIndicator DrivenSolver::SweepAdaptive(SpaceOperator &space_op) const
                  omega * unit_GHz, update.num_refined, (update.num_refined == 1) ? "" : "s",
                  update.reproduced ? "" : " (and still does not)");
       num_refined_samples++;
-    }
-    if (root && !update.reproduced)
-    {
-      convergence_failures.push_back(
-          {{"Check", "ReducedModelSample"},
-           {"Output", {{"Excitation", excitation_idx}, {"FrequencyGHz", omega * unit_GHz}}},
-           {"Error", update.reproduction_error},
-           {"Tolerance", offline_tol}});
     }
     num_unreproduced += !update.reproduced;
     prom_op.UpdateMRI(excitation_idx, omega, update.c);
@@ -576,14 +554,14 @@ ErrorIndicator DrivenSolver::SweepAdaptive(SpaceOperator &space_op) const
     {
       plane_wave_op.GetTotalAndScatteredField(*pw_idx, omega, space_op.GetNDSpace(), E, E_t,
                                               E_s);
-      CurlE(E_t, B_t, omega, excitation_idx, "Total");
-      CurlE(E_s, B_s, omega, excitation_idx, "Scattered");
+      CurlE(E_t, B_t, omega, excitation_idx, nullptr);
+      CurlE(E_s, B_s, omega, excitation_idx, nullptr);
       estimator.AddErrorIndicator(E_t, B_t, E_s, B_s,
                                   plane_wave_op.GetSource(*pw_idx).attr_marker, omega,
                                   indicator);
       return update.error;
     }
-    CurlE(E, B, omega, excitation_idx, "Solution");
+    CurlE(E, B, omega, excitation_idx, nullptr);
 
     // Measure domain energies for the error indicator only. Don't exchange face_nbr_data,
     // unless printing paraview fields.
@@ -725,13 +703,10 @@ ErrorIndicator DrivenSolver::SweepAdaptive(SpaceOperator &space_op) const
     {
       if (root)
       {
-        convergence_failures.push_back(
-            {{"Check", "AdaptiveSweep"},
-             {"Output", {{"Excitation", excitation_idx}}},
-             {"Error", max_errors.back()},
-             {"Tolerance", offline_tol},
-             {"ConsecutiveSamples", memory},
-             {"RequiredConsecutiveSamples", convergence_memory}});
+        convergence_failures.push_back({{"Check", "AdaptiveSweep"},
+                                        {"Output", {{"Excitation", excitation_idx}}},
+                                        {"Error", max_errors.back()},
+                                        {"Tolerance", offline_tol}});
       }
       Mpi::Warning("Adaptive sampling reached \"AdaptiveMaxSamples\" = {:d} before "
                    "converging to \"AdaptiveTol\" = {:.3e} (last error estimate {:.3e}): "
@@ -846,8 +821,7 @@ ErrorIndicator DrivenSolver::SweepAdaptive(SpaceOperator &space_op) const
     {
       plane_wave_op.GetTotalAndScatteredField(*pw_idx, omega, space_op.GetNDSpace(), E, E_t,
                                               E_s);
-      CurlE(E_t, B_t, omega, excitation_idx, "Total");
-      CurlE(E_s, B_s, omega, excitation_idx, "Scattered");
+      CurlPlaneWave(CurlE, E_t, B_t, E_s, B_s, omega, excitation_idx, convergence_failures);
       post_op.MeasureAndPrintAll(excitation_idx, int(omega_i), E_t, B_t, omega, &E_s, &B_s);
       return;
     }
@@ -855,6 +829,7 @@ ErrorIndicator DrivenSolver::SweepAdaptive(SpaceOperator &space_op) const
     post_op.MeasureAndPrintAll(excitation_idx, int(omega_i), E, B, omega);
   };
 
+  ReportWavePortFailures(space_op);
   // The PROM (and the port modes) depend on frequency, not excitation: assemble, factor,
   // and solve it for all excitations once per frequency.
   if (!post_op.WillWriteFields())

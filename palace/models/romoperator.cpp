@@ -1459,8 +1459,7 @@ void RomOperator::AddWavePortModesForSynthesis(double omega_ref)
   }
 }
 
-void RomOperator::AddLumpedPortAnchorModesForSynthesis(
-    const std::vector<double> &nu, const std::function<void(int, double)> &on_failure)
+void RomOperator::AddLumpedPortAnchorModesForSynthesis(const std::vector<double> &nu)
 {
   MFEM_VERIFY(!nu.empty() && nu.front() > 0.0 &&
                   std::ranges::adjacent_find(nu, std::ranges::greater_equal{}) == nu.end(),
@@ -1562,10 +1561,6 @@ void RomOperator::AddLumpedPortAnchorModesForSynthesis(
       ksp->Mult(rhs, u);
       if (!ksp->GetConverged())
       {
-        if (on_failure)
-        {
-          on_failure(port_idx, nu[k]);
-        }
         Mpi::Warning(space_op.GetComm(),
                      "The anchor solve of lumped port {:d} at screening frequency {:d} of "
                      "{:d} did not converge!\n",
@@ -1898,7 +1893,6 @@ RomOperator::SampleUpdate RomOperator::AddSamplePROM(int excitation_idx, double 
       error_full = BasisNorm(update.c - y) / BasisNorm(update.c);
       Mpi::GlobalMax(1, &error_full, comm);
     }
-    update.reproduction_error = error_full;
     update.reproduced = (error_full < tol);
     if (update.reproduced || update.num_refined == max_refine)
     {
@@ -2283,11 +2277,6 @@ RomOperator::FitWavePortDispersion(int port_idx, const Eigen::MatrixXcd &Mp_r) c
              fit.alpha2c.imag(), aaa_q0.real(), aaa_q0.imag());
   if (fit.rel_err_augmented > waveport_synthesis_tol)
   {
-    if (report_synthesis)
-    {
-      report_synthesis(fmt::format("WavePort {}", port_idx), fit.rel_err_augmented,
-                       waveport_synthesis_tol);
-    }
     Mpi::Warning("Wave port {:d}: augmented synthesis residual {:.3e} exceeds "
                  "AdaptiveTol={:.3e}; synthesized L/R/C matrices may be less accurate "
                  "for this port.\n",
@@ -2498,10 +2487,6 @@ RomOperator::WavePortDispersionFit RomOperator::FitScalarDispersion(
                fit.rel_err_polynomial, waveport_synthesis_tol);
     if (!meets_tol)
     {
-      if (report_synthesis)
-      {
-        report_synthesis(label, fit.rel_err_polynomial, waveport_synthesis_tol);
-      }
       Mpi::Warning("{}: polynomial synthesis residual {:.3e} exceeds tolerance {:.3e}!\n",
                    label, fit.rel_err_polynomial, waveport_synthesis_tol);
     }
@@ -2532,10 +2517,6 @@ RomOperator::WavePortDispersionFit RomOperator::FitScalarDispersion(
       pr.poles.size(), pr.poles.size() == 1 ? "" : "s");
   if (fit.rel_err_augmented > waveport_synthesis_tol)
   {
-    if (report_synthesis)
-    {
-      report_synthesis(label, fit.rel_err_augmented, waveport_synthesis_tol);
-    }
     Mpi::Warning("{}: augmented synthesis residual {:.3e} exceeds tolerance {:.3e}!\n",
                  label, fit.rel_err_augmented, waveport_synthesis_tol);
   }
@@ -2618,10 +2599,6 @@ RomOperator::FitExactSplitDispersion(const std::string &label, const Eigen::Matr
              pr.poles.size() == 1 ? "" : "s");
   if (fit.rel_err_augmented > waveport_synthesis_tol)
   {
-    if (report_synthesis)
-    {
-      report_synthesis(label, fit.rel_err_augmented, waveport_synthesis_tol);
-    }
     Mpi::Warning("{}: exact-split synthesis residual {:.3e} exceeds tolerance {:.3e}!\n",
                  label, fit.rel_err_augmented, waveport_synthesis_tol);
   }
@@ -2968,11 +2945,6 @@ RomOperator::CalculateNormalizedPROMMatrices(const Units &units) const
                           .square()
                           .sum()) /
             sv_total;
-        if (report_synthesis)
-        {
-          report_synthesis(fmt::format("WavePort {} subspace", port_idx), tail,
-                           waveport_synthesis_tol);
-        }
         Mpi::Warning(" Wave port {:d} modal-correction subspace needs rank {:d} but is "
                      "capped at {:d} (discarded tail energy {:.3e} > tol {:.3e}); the "
                      "synthesized circuit may not meet AdaptiveTol for this port\n",
@@ -3216,11 +3188,6 @@ RomOperator::CalculateNormalizedPROMMatrices(const Units &units) const
       // higher).
       if (rel_err > 4.0 * waveport_synthesis_tol)
       {
-        if (report_synthesis)
-        {
-          report_synthesis(fmt::format("WavePort {} modal", port_idx), rel_err,
-                           4.0 * waveport_synthesis_tol);
-        }
         Mpi::Warning("Wave port {:d} realized modal synthesis residual {:.3e} far exceeds "
                      "AdaptiveTol={:.3e}; the synthesized circuit for this port is not "
                      "converged to tolerance\n",
@@ -3748,10 +3715,6 @@ void RomOperator::AddPMLSynthesis(Eigen::MatrixXcd &Kr_corr, Eigen::MatrixXcd &C
              waveport_synthesis_tol, n_poles, (n_poles == 1) ? "" : "s", best.n_aux);
   if (best.fit.rel_err > waveport_synthesis_tol)
   {
-    if (report_synthesis)
-    {
-      report_synthesis("PML", best.fit.rel_err, waveport_synthesis_tol);
-    }
     Mpi::Warning("Frequency-dependent PML synthesis residual {:.3e} exceeds the synthesis "
                  "tolerance {:.3e}!\n",
                  best.fit.rel_err, waveport_synthesis_tol);

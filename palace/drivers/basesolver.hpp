@@ -5,6 +5,7 @@
 #define PALACE_DRIVERS_BASE_SOLVER_HPP
 
 #include <array>
+#include <complex>
 #include <memory>
 #include <utility>
 #include <vector>
@@ -50,7 +51,10 @@ protected:
 
   // Collected only on root, and published with the outputs of the accepted AMR iteration.
   mutable std::vector<nlohmann::json> convergence_failures;
-  void ReportWavePortFailures(SpaceOperator &space_op) const;
+  nlohmann::json restart_failures;
+  void RestoreFailures(const PortExcitations &excitations) const;
+  void ReportWavePortFailures(SpaceOperator &space_op, int mode = 0,
+                              std::complex<double> eigenfrequency = {}) const;
   static nlohmann::json LinearFailure(const char *check, nlohmann::json output,
                                       const std::array<double, 4> &norms);
   template <typename SolverType>

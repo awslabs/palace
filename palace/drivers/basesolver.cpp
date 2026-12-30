@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <array>
+#include <map>
 #include <numbers>
 #include <utility>
 #include <mfem.hpp>
@@ -28,12 +29,25 @@
 #include "utils/memoryreporting.hpp"
 #include "utils/nodalfields.hpp"
 #include "utils/outputdir.hpp"
+#include "utils/tablecsv.hpp"
 #include "utils/timer.hpp"
 
 namespace palace
 {
 
 using json = nlohmann::json;
+
+static double CsvValue(double x)
+{
+  return std::isfinite(x)
+             ? std::stod(fmt::format("{:.{}e}", x, ColumnOptions{}.float_precision))
+             : x;
+}
+
+static json ReportValue(const json &value)
+{
+  return value.is_number_float() ? json(CsvValue(value.get<double>())) : value;
+}
 
 static json GroupFailures(const std::vector<json> &convergence_failures)
 {
@@ -46,18 +60,18 @@ static json GroupFailures(const std::vector<json> &convergence_failures)
                            [&](const auto &g) { return g.at("Check") == check; });
     if (it == groups.end())
     {
-      groups.push_back({{"Check", check}});
+      groups.push_back({{"Check", check}, {"Output", json::object()}});
       it = std::prev(groups.end());
     }
     for (const auto &[key, value] : failure.at("Output").items())
     {
-      (*it)["Output"][key].push_back(value);
+      (*it)["Output"][key].push_back(ReportValue(value));
     }
     for (const auto &[key, value] : failure.items())
     {
       if (key != "Check" && key != "Output")
       {
-        (*it)[key].push_back(value);
+        (*it)[key].push_back(ReportValue(value));
       }
     }
   }
@@ -291,7 +305,11 @@ BaseSolver::BaseSolver(const IoData &iodata, bool root, int size, int num_thread
   if (root)
   {
     json meta;
-    meta["ConvergenceFailures"] = json::array();
+    if (iodata.problem.type == ProblemType::DRIVEN && iodata.solver.driven.restart > 1 &&
+        fs::exists(post_dir / "palace.json"))
+    {
+      restart_failures = LoadMetadata(post_dir).value("ConvergenceFailures", json::array());
+    }
     if (git_tag)
     {
       meta["GitTag"] = std::string(git_tag);
@@ -364,13 +382,11 @@ void BaseSolver::SolveEstimateMarkRefine(std::vector<std::unique_ptr<Mesh>> &mes
     KeepPMLElementSize(iodata, *mesh.back());
   }
 
-  bool previous_failures = false;
   auto publish_failures = [&]()
   {
-    if (root && (previous_failures || !convergence_failures.empty()))
+    if (root && (solve_converged_ || !convergence_failures.empty()))
     {
       json meta = LoadMetadata(post_dir);
-      previous_failures = !convergence_failures.empty();
       meta["ConvergenceFailures"] = GroupFailures(convergence_failures);
       WriteMetadata(post_dir, meta);
       convergence_failures.clear();
@@ -590,58 +606,110 @@ json BaseSolver::LinearFailure(const char *check, json output,
   return {{"Check", check},
           {"Output", std::move(output)},
           {"Error", res / scale},
-          {"Tolerance", ref > 0.0 ? std::max(rel, abs / ref) : abs},
-          {"ReferenceNorm", ref}};
+          {"Tolerance", ref > 0.0 ? std::max(rel, abs / ref) : abs}};
 }
 
-void BaseSolver::ReportWavePortFailures(SpaceOperator &space_op) const
+// Restart counts rows in excitation-major order, including the frequency at which
+// computation resumes. Keep diagnostics only for the preceding CSV rows.
+void BaseSolver::RestoreFailures(const PortExcitations &excitations) const
+{
+  if (restart_failures.empty())
+  {
+    return;
+  }
+  const auto &driven = iodata.solver.driven;
+  const double unit = iodata.units.Dimensionalize<Units::ValueType::FREQUENCY>(1.0) /
+                      (2 * std::numbers::pi);
+  std::map<int, std::size_t> retained;
+  std::size_t remaining = driven.restart - 1;
+  for (const auto &[idx, spec] : excitations)
+  {
+    retained[idx] = std::min(remaining, driven.sample_f.size());
+    remaining -= retained[idx];
+  }
+  for (const auto &group : restart_failures)
+  {
+    const auto &output = group.at("Output");
+    if (!output.contains("FrequencyGHz"))
+    {
+      continue;
+    }
+    const auto &freq = output.at("FrequencyGHz");
+    for (std::size_t i = 0; i < freq.size(); ++i)
+    {
+      // A wave port result is shared by all excitations.
+      const auto n =
+          output.contains("Excitation")
+              ? retained[output.at("Excitation")[i].get<int>()]
+              : std::min<std::size_t>(driven.restart - 1, driven.sample_f.size());
+      if (std::none_of(driven.sample_f.begin(), driven.sample_f.begin() + n,
+                       [&](double w) { return CsvValue(w * unit) == freq[i]; }))
+      {
+        continue;
+      }
+      json row;
+      for (const auto &[key, values] : output.items())
+      {
+        row["Output"][key] = values.at(i);
+      }
+      for (const auto &[key, values] : group.items())
+      {
+        if (key != "Output")
+        {
+          row[key] = values.is_array() ? values.at(i) : values;
+        }
+      }
+      convergence_failures.push_back(std::move(row));
+    }
+  }
+}
+
+void BaseSolver::ReportWavePortFailures(SpaceOperator &space_op, int mode,
+                                        std::complex<double> eigenfrequency) const
 {
   space_op.GetWavePortOp().SetFailureReporter(
-      [this](int port, std::complex<double> omega, const WavePortData::SolveFailure &f)
+      [this, mode, eigenfrequency](int port, std::complex<double> omega,
+                                   const WavePortData::SolveFailure &f)
       {
-        if (!root)
+        if (!root || (mode && omega != eigenfrequency))
         {
           return;
         }
-        const double unit_GHz =
-            iodata.units.Dimensionalize<Units::ValueType::FREQUENCY>(1.0) /
-            (2 * std::numbers::pi);
-        nlohmann::json output = {{"WavePort", port},
-                                 {"Mode", f.requested_mode},
-                                 {"FrequencyGHz", omega.real() * unit_GHz},
-                                 {"ImaginaryFrequencyGHz", omega.imag() * unit_GHz}};
-        nlohmann::json linear;
-        if (f.failed_linear_solves)
+        json output = {{"WavePort", port}};
+        if (mode)
         {
-          linear = LinearFailure("WavePortLinearSolve", output, f.last_linear_failure);
-          linear["FailedSolves"] = f.failed_linear_solves;
-        }
-        if (f.converged_modes < f.requested_mode && f.fatal)
-        {
-          nlohmann::json failure = {{"Check", "WavePortEigenmodeCount"},
-                                    {"Output", output},
-                                    {"Converged", f.converged_modes},
-                                    {"EigenTolerance", f.eigen_tol}};
-          if (!linear.is_null())
-          {
-            failure["InnerLinearFailure"] = std::move(linear);
-          }
-          SaveAbortedSolve(failure);
+          output["Mode"] = mode;
         }
         else
         {
-          if (f.converged_modes < f.requested_mode)
+          output["FrequencyGHz"] = CsvValue(
+              iodata.units.Dimensionalize<Units::ValueType::FREQUENCY>(omega.real()) /
+              (2 * std::numbers::pi));
+        }
+        if (f.converged_modes < f.requested_mode)
+        {
+          output["Requested"] = f.requested_mode;
+          output["Converged"] = f.converged_modes;
+          json failure = {{"Check", "WavePortEigenmodeCount"},
+                          {"Output", output},
+                          {"Reason", "Requested wave port mode did not converge"}};
+          if (f.fatal)
           {
-            output["Converged"] = f.converged_modes;
-            convergence_failures.push_back(
-                {{"Check", "WavePortEigenmodeCount"},
-                 {"Output", output},
-                 {"Reason", "Requested wave port mode did not converge"}});
+            SaveAbortedSolve(failure);
+            return;
           }
-          if (!linear.is_null())
-          {
-            convergence_failures.push_back(std::move(linear));
-          }
+          convergence_failures.push_back(std::move(failure));
+        }
+        else if (f.failed_linear_solves &&
+                 std::none_of(convergence_failures.begin(), convergence_failures.end(),
+                              [&](const auto &row)
+                              {
+                                return row.at("Check") == "WavePortLinearSolve" &&
+                                       row.at("Output") == output;
+                              }))
+        {
+          convergence_failures.push_back(
+              LinearFailure("WavePortLinearSolve", output, f.last_linear_failure));
         }
       });
 }
@@ -651,7 +719,7 @@ void BaseSolver::SaveAbortedSolve(const json &failure) const
   if (root)
   {
     auto meta = LoadMetadata(post_dir);
-    meta["AbortedSolve"] = failure;
+    meta["AbortedSolve"] = GroupFailures({failure}).front();
     WriteMetadata(post_dir, meta);
   }
 }

@@ -382,7 +382,8 @@ hexahedral, prism, and pyramid cells) each contribute a different per-order coun
 
 The `ConvergenceFailures` array in `palace.json` contains one entry per failed check
 for the reported mesh iteration. An empty array means no supported check reported a
-failure. For example, two unconverged terminal solves share one entry (values rounded).
+failure. Palace writes the empty array only after a solve completes. For example,
+two unconverged terminal solves share one entry (values rounded).
 
 ```json
 {
@@ -391,7 +392,6 @@ failure. For example, two unconverged terminal solves share one entry (values ro
       "Check": "LinearSolve",
       "Output": {"Terminal": [1, 2]},
       "Error": [0.007024, 0.010622],
-      "ReferenceNorm": [10.1083, 10.2147],
       "Tolerance": 1e-8
     }
   ]
@@ -403,40 +403,26 @@ Read the arrays by index. For example, the second error belongs to terminal 2.
 differ. Checks without a numerical threshold supply a `Reason` array instead of
 `Error` and `Tolerance`. Nonfinite values appear as JSON `null`.
 
-For linear solves, `Error` is the residual norm divided by `ReferenceNorm`, and
-`Tolerance` is the larger of the relative tolerance and the absolute tolerance
-divided by that norm. A zero reference norm gives an absolute residual and tolerance.
-These norms may include preconditioning. When `FailedSolves` counts several failures
-for one output, the reported error and threshold describe the last failure.
+Palace rounds numbers to the precision used in CSV files. For linear solves, `Error`
+is the residual norm divided by the solver's reference norm. `Tolerance` is the larger
+of the relative tolerance and the absolute tolerance divided by that norm. A zero
+reference norm gives an absolute residual and tolerance.
 
-- `LinearSolve` identifies the terminal, current port or uniform sweep excitation
-  and frequency. `FloquetCorrection` identifies the affected field or eigenmode.
-- `AdaptiveSampleLinearSolve` and `AdaptiveRefinementLinearSolve` identify the
-  excitation and frequency of a sample or its refinement. `ReducedModelSample`
-  gives the final relative reproduction error. `AdaptiveSweep` records the last
-  estimate and the number of consecutive samples that met the requested tolerance.
-  The last estimate alone does not determine convergence.
-- `CircuitAnchorLinearSolve` identifies the lumped port and screening frequency.
-  `CircuitSynthesis` identifies the fitted term and the threshold that triggered
-  its warning, including the factor of four for realized modal residuals.
-- `WavePortLinearSolve` identifies the port, mode and real and imaginary parts
-  of the frequency in GHz for driven and eigenmode simulations. A failed complex
-  mode evaluation can also produce `WavePortEigenmodeCount`.
-- `EigenmodeLinearSolve` summarizes failed inner solves at the target frequency.
-  `EigenmodeCount` gives the requested and converged counts when the run continues
-  with fewer modes. `EigenvalueEnergyBalance` gives the relative discrepancy per
-  mode. `EnergyBalance` identifies modes whose imaginary frequency and quality
-  factor use the eigenvalue fallback.
-- `TransientLinearSolve` identifies the time step, time in ns and linear system
-  (mass or implicit) for GeneralizedAlpha and RungeKutta.
+- `LinearSolve` identifies a `Terminal`, a `SurfaceCurrent`, or a driven `Excitation`
+  and `FrequencyGHz`. A uniform sweep restarted with `Restart` retains the failures
+  for the CSV rows before the restart position.
+- `AdaptiveSweep` gives the last error estimate for each excitation that did not
+  meet the convergence criterion. Internal sample frequencies are excluded.
+- `WavePortLinearSolve` identifies the `WavePort` and output frequency or mode.
+  `FloquetCorrection` identifies the affected driven field or eigenmode. If both
+  total and scattered fields fail, the row reports the larger relative error.
+- `EigenmodeCount` gives the requested and converged counts. `EigenvalueEnergyBalance`
+  gives the relative discrepancy per mode. `EnergyBalance` explains why a mode uses
+  the eigenvalue for its imaginary frequency and quality factor.
+- `TransientLinearSolve` summarizes the entire run with an empty `Output` object.
+  `FailedSolves` counts failed linear solves. The error and tolerance refer to the
+  last failure.
 
-If an eigenmode run returns zero modes, Palace saves its `EigenmodeCount` in
-`AbortedSolve`. If a driven wave port returns fewer modes than requested, Palace writes a
-`WavePortEigenmodeCount` record to `AbortedSolve` before stopping. It includes the
-number of converged modes and the port's active `EigenTol`. For a terminal ARKODE
-or CVODE integration failure with SUNDIALS 7, `AbortedSolve` gives the requested
-output time, integrator return code and message, and the configured time-integration
-`RelTol` and `AbsTol`. A recovered internal step leaves no failure record.
-
-Coverage currently includes the checks listed above. Internal certification attempts in the
-adaptive sweep can stop early by design and do not produce their own failure records.
+If no eigenmodes converge or a driven wave port cannot find its requested mode,
+Palace saves the failed check in `AbortedSolve` using the same column format.
+Other interruptions may leave both fields absent.

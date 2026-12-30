@@ -50,7 +50,6 @@ TransientSolver::Solve(const std::vector<std::unique_ptr<Mesh>> &mesh) const
   ErrorIndicator indicator;
 
   // Main time integration loop.
-  std::array<int, 2> observed_failures{};
   double t = -delta_t;
   auto t0 = Timer::Now();
   for (int step = 0; step < n_step; step++)
@@ -69,41 +68,7 @@ TransientSolver::Solve(const std::vector<std::unique_ptr<Mesh>> &mesh) const
     }
     else
     {
-      time_op.Step(t, delta_t,
-                   [&](const char *integrator, int code, const char *message)
-                   {
-                     SaveAbortedSolve(
-                         {{"Check", "TransientIntegration"},
-                          {"Integrator", integrator},
-                          {"Output", {{"TimeStep", step}, {"TargetTimeNs", ts}}},
-                          {"RelativeTolerance", iodata.solver.transient.rel_tol},
-                          {"AbsoluteTolerance", iodata.solver.transient.abs_tol},
-                          {"ReturnCode", code},
-                          {"Message", message}});
-                     Mpi::Barrier(space_op.GetComm());
-                   });
-    }
-
-    // Fixed-step stages contribute directly to this output. Adaptive integrators may
-    // discard an internal step and retry before returning an accepted solution.
-    if (root && time_op.HasFixedStages())
-    {
-      const auto solvers = time_op.GetStageSolvers();
-      for (std::size_t i = 0; i < solvers.size(); i++)
-      {
-        const auto *solver = solvers[i];
-        if (!solver || solver->NumReportableFailures() == observed_failures[i])
-        {
-          continue;
-        }
-        auto failure = LinearFailure(
-            "TransientLinearSolve",
-            {{"TimeStep", step}, {"TimeNs", ts}, {"System", i == 0 ? "Mass" : "Implicit"}},
-            solver->GetLastFailure());
-        failure["FailedSolves"] = solver->NumReportableFailures() - observed_failures[i];
-        convergence_failures.push_back(std::move(failure));
-        observed_failures[i] = solver->NumReportableFailures();
-      }
+      time_op.Step(t, delta_t);  // Advances t internally
     }
 
     // Postprocess for the time step.
@@ -124,7 +89,15 @@ TransientSolver::Solve(const std::vector<std::unique_ptr<Mesh>> &mesh) const
   // Final postprocessing & printing.
   BlockTimer bt1(Timer::POSTPRO);
   time_op.PrintStats();
-  SaveMetadata(time_op.GetLinearSolver());
+  const auto &solver = time_op.GetLinearSolver();
+  if (root && solver.NumReportableFailures() > 0)
+  {
+    auto failure = LinearFailure("TransientLinearSolve", nlohmann::json::object(),
+                                 solver.GetLastFailure());
+    failure["FailedSolves"] = solver.NumReportableFailures();
+    convergence_failures.push_back(std::move(failure));
+  }
+  SaveMetadata(solver);
   post_op.MeasureFinalize(indicator);
   return {indicator, space_op.GlobalTrueVSize()};
 }
