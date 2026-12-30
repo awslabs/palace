@@ -1,0 +1,1241 @@
+diff --git a/src/sparse/EliminationTreeMPIDist.cpp b/src/sparse/EliminationTreeMPIDist.cpp
+index 2d4e9d74..28b378f9 100644
+--- a/src/sparse/EliminationTreeMPIDist.cpp
++++ b/src/sparse/EliminationTreeMPIDist.cpp
+@@ -29,8 +29,13 @@
+ #include <stack>
+ #include <cassert>
+ #include <tuple>
++#include <cstdlib>
++#include <functional>
++#include <iostream>
++#include <algorithm>
+ 
+ #include "EliminationTreeMPIDist.hpp"
++#include "sparse/ordering/Pts1Lab.hpp"
+ #include "Redistribute.hpp"
+ #include "CSRMatrixMPI.hpp"
+ #include "PropMapSparseMatrix.hpp"
+@@ -97,6 +102,73 @@ namespace strumpack {
+     find_row_owner(A);
+     Aprop_.setup(A, nd_, *this, opts.compression() != CompressionType::NONE);
+     MPIComm::control_stop("block_row_A_to_prop_A");
++    if (std::getenv("STRUMPACK_LAB_STATS")) {
++      // LAB (not for a pull request): with the variable
++      // STRUMPACK_LAB_STATS set, one line per symbolic factorization
++      // with the rows every process solves alone and the rows of the
++      // right-hand side that change owner (and node, of
++      // STRUMPACK_LAB_NODE processes, default 192) in every solve.
++      // It reads the mapping of the elimination tree, so it holds for
++      // every ordering.
++      int node = 192;
++      if (auto e = std::getenv("STRUMPACK_LAB_NODE"))
++        node = std::max(1, std::atoi(e));
++      std::vector<long long> v(4, 0);
++      std::vector<char> dest(P_, 0);
++      for (auto o : row_owner_)
++        if (o != rank_) {
++          v[0]++;
++          dest[o] = 1;
++          if (o / node != rank_ / node) v[1]++;
++        }
++      for (int p=0; p<P_; p++)
++        if (dest[p]) {
++          v[2]++;
++          if (p / node != rank_ / node) v[3]++;
++        }
++      comm_.all_reduce(v, MPI_SUM);
++      if (comm_.is_root()) {
++        std::vector<std::pair<long long,int>> seq(P_);
++        long long total = 0;
++        for (int p=0; p<P_; p++) {
++          seq[p] = {(long long)(subtree_ranges_[p].second -
++                                subtree_ranges_[p].first), p};
++          total += seq[p].first;
++        }
++        std::sort(seq.begin(), seq.end());
++        const double mean = double(total) / P_;
++        // processes with a part to solve alone, and leaves of the
++        // distributed part of the separator tree (one per ordering
++        // process with METIS_TREE and PT-Scotch)
++        int seq_procs = 0, dist_leaves = 0;
++        for (auto& sp : seq) if (sp.first > 0) seq_procs++;
++        for (integer_t i=0; i<nd_.tree().separators(); i++)
++          if (nd_.tree().is_leaf(i)) dist_leaves++;
++        std::cout << "#LAB4 rows=" << A.size() << " P=" << P_
++                  << " ordering=" << get_name(opts.reordering_method())
++                  << " mapping="
++                  << (prop_map_ == ProportionalMapping::FLOPS ? "flops" :
++                      prop_map_ == ProportionalMapping::FACTOR_MEMORY ?
++                      "factor" : "peak")
++                  << " seq_rows_total=" << total
++                  << " dist_rows=" << A.size() - total
++                  << " seq_mean=" << mean
++                  << " seq_max=" << seq[P_-1].first << "@" << seq[P_-1].second
++                  << " ratio=" << seq[P_-1].first / mean
++                  << " second=" << (P_ > 1 ? seq[P_-2].first : 0)
++                  << " third=" << (P_ > 2 ? seq[P_-3].first : 0)
++                  << " seq_min=" << seq[0].first
++                  << " moved_rows=" << v[0]
++                  << " moved_frac=" << double(v[0]) / A.size()
++                  << " node=" << node
++                  << " moved_rows_node=" << v[1]
++                  << " moved_node_frac=" << double(v[1]) / A.size()
++                  << " messages=" << v[2]
++                  << " messages_node=" << v[3]
++                  << " seq_procs=" << seq_procs
++                  << " dist_leaves=" << dist_leaves << std::endl;
++      }
++    }
+   }
+ 
+   template<typename scalar_t,typename integer_t> void
+@@ -797,6 +869,17 @@ namespace strumpack {
+     auto wl = dist_subtree_work[chl];
+     auto wr = dist_subtree_work[chr];
+     int Pl = std::max(1, std::min(int(std::round(P * wl / (wl + wr))), P-1));
++    if (pts1::env_int("STRUMPACK_PTS1_LEAFMAP", 0) &&
++        nd_.tree().separators() == 2*P_-1) {
++      // LAB (not for a pull request), STRUMPACK_PTS1_LEAFMAP: with one leaf of
++      // the distributed tree per process, every subtree gets as many
++      // processes as it has leaves, so every leaf stays on one process
++      std::function<int(integer_t)> leaves = [&](integer_t i) {
++        return nd_.tree().is_leaf(i) ? 1 :
++          leaves(nd_.tree().lch[i]) + leaves(nd_.tree().rch[i]);
++      };
++      Pl = leaves(chl);
++    }
+     int Pr = std::max(1, P - Pl);
+     auto cl = fcomm.sub(0, Pl);
+     auto cr = fcomm.sub(P-Pr, Pr);
+diff --git a/src/sparse/SeparatorTree.cpp b/src/sparse/SeparatorTree.cpp
+index 300daaa5..488d2170 100644
+--- a/src/sparse/SeparatorTree.cpp
++++ b/src/sparse/SeparatorTree.cpp
+@@ -35,6 +35,7 @@
+ 
+ #include "StrumpackConfig.hpp"
+ #include "SeparatorTree.hpp"
++#include "sparse/ordering/Pts1Lab.hpp"
+ 
+ namespace strumpack {
+ 
+@@ -556,6 +557,7 @@ namespace strumpack {
+                         integer_t k, std::vector<integer_t>* colperm=nullptr) {
+     integer_t ns = seps.size();
+     if (ns == 0 || k <= 0) return seps;
++    pts1::amalg_calls()++; // LAB
+ 
+     std::vector<integer_t> lch(ns), rch(ns), sz(ns), off(ns);
+     integer_t prev_end = 0, root = -1;
+@@ -730,6 +732,7 @@ namespace strumpack {
+       out[id].sep_end = cum;
+       return id;
+     };
++    pts1::amalg_ran()++; // LAB
+     integer_t root_out = emit(root, -1);
+     out[root_out].pa = -1;
+ 
+diff --git a/src/sparse/fronts/FrontDenseMPI.cpp b/src/sparse/fronts/FrontDenseMPI.cpp
+index 81d3cff3..a0d04151 100644
+--- a/src/sparse/fronts/FrontDenseMPI.cpp
++++ b/src/sparse/fronts/FrontDenseMPI.cpp
+@@ -33,6 +33,7 @@
+ #include <type_traits>
+ #include <memory>
+ #include "FrontDenseMPI.hpp"
++#include "sparse/ordering/Pts1Lab.hpp"
+ #include "FrontBLRMPI.hpp"
+ #include "ExtendAdd.hpp"
+ #include "dense/DistTrsmNarrow.hpp"
+@@ -334,6 +335,50 @@ namespace strumpack {
+         trsm_flops(Side::R, scalar_t(1.), F11_, F21_);
+     }
+ #if !defined(STRUMPACK_USE_SLATE_SCALAPACK)
++    {
++      // LAB (not for a pull request), STRUMPACK_PTS1_UROW: rows of
++      // U = [U11 U12] whose largest entry right of the pivot is more
++      // than 1e4 times the pivot, and those in the first half
++      static const bool lab_urow = std::getenv("STRUMPACK_PTS1_UROW") != nullptr;
++      if (lab_urow) {
++        const int ds = this->dim_sep();
++        std::vector<double> rmax(ds, 0.), rdiag(ds, 0.);
++        for (int c=0; c<F11_.lcols(); c++) {
++          const int gc = F11_.coll2g(c);
++          for (int r=0; r<F11_.lrows(); r++) {
++            const int gr = F11_.rowl2g(r);
++            const double v = std::abs(F11_(r,c));
++            if (gc > gr) rmax[gr] = std::max(rmax[gr], v);
++            else if (gc == gr) rdiag[gr] = v;
++          }
++        }
++        if (this->dim_upd())
++          for (int c=0; c<F12_.lcols(); c++)
++            for (int r=0; r<F12_.lrows(); r++) {
++              const int gr = F12_.rowl2g(r);
++              rmax[gr] = std::max(rmax[gr], double(std::abs(F12_(r,c))));
++            }
++        grid()->Comm_active().all_reduce(rmax.data(), ds, MPI_MAX);
++        grid()->Comm_active().all_reduce(rdiag.data(), ds, MPI_MAX);
++        if (grid()->Comm_active().is_root()) {
++          long long big = 0, early = 0;
++          double worst = 0., pmin = 1e300;
++          for (int i=0; i<ds; i++) {
++            const double ratio = rmax[i] / rdiag[i];
++            worst = std::max(worst, ratio);
++            pmin = std::min(pmin, rdiag[i]);
++            if (ratio > 1e4) {
++              big++;
++              if (2*i < ds) early++;
++            }
++          }
++          std::cout << "#PTS1 UROW begin=" << this->sep_begin_ << " dsep=" << ds
++                    << " dupd=" << this->dim_upd() << " P=" << Comm().size()
++                    << " rows_gt1e4=" << big << " first_half=" << early
++                    << " max_ratio=" << worst << " pmin=" << pmin << std::endl;
++        }
++      }
++    }
+     double condL = 0., condU = 0.;
+     if (opts.selective_inversion() && !compressed_storage(opts) &&
+         err_code == ReturnCode::SUCCESS)
+diff --git a/src/sparse/ordering/MatrixReorderingMPI.cpp b/src/sparse/ordering/MatrixReorderingMPI.cpp
+index cbe8d807..5b1d8baf 100644
+--- a/src/sparse/ordering/MatrixReorderingMPI.cpp
++++ b/src/sparse/ordering/MatrixReorderingMPI.cpp
+@@ -29,12 +29,14 @@
+ 
+ #include <unordered_map>
+ #include <algorithm>
++#include <cstdint>
+ #include <cstdlib>
+ #if defined(__unix__) || defined(__APPLE__)
+ #include <sys/statvfs.h>
+ #endif
+ 
+ #include "MatrixReorderingMPI.hpp"
++#include "Pts1Lab.hpp"
+ #include "StrumpackConfig.hpp"
+ #include "sparse/CSRGraph.hpp"
+ #include "sparse/SeparatorTree.hpp"
+@@ -229,6 +231,11 @@ namespace strumpack {
+    int nx, int ny, int nz, int components, int width) {
+     free_shared_perm();
+     const int leaves = metis_tree_leaves(A.size(), comm_->size());
++    // LAB (not for a pull request): with the variable
++    // STRUMPACK_LAB_STATS set, the root prints the wall time of the
++    // parts of the ordering
++    const bool lab_stats = std::getenv("STRUMPACK_LAB_STATS");
++    double lab_t[4] = {MPI_Wtime(), 0., 0., 0.};
+     if (opts.reordering_method() == ReorderingStrategy::METIS_TREE &&
+         leaves == 1) {
+       // one process or a small matrix: this is the METIS ordering
+@@ -244,7 +251,10 @@ namespace strumpack {
+       bool shared = opts.use_shared_permutation() &&
+         opts.compression() == CompressionType::NONE;
+       if (!shared || !rank) alloc_perm();
++      pts1::Timer lab_steps; // LAB
+       auto Aseq = A.gather_graph();
++      lab_t[1] = MPI_Wtime();
++      pts1::add("gather", lab_steps.lap());
+       SeparatorTree<integer_t> global_sep_tree;
+       if (Aseq) { // only root
+         switch (opts.reordering_method()) {
+@@ -302,6 +312,8 @@ namespace strumpack {
+         Aseq.reset();
+         global_sep_tree.check();
+       }
++      lab_t[2] = MPI_Wtime();
++      pts1::add("order", lab_steps.lap());
+       if (shared && !share_perm()) {
+         shared = false;
+         if (rank) alloc_perm();
+@@ -323,12 +335,33 @@ namespace strumpack {
+       if (!shared)
+         for (std::size_t i=0; i<perm_.size(); i++)
+           iperm_[perm_[i]] = i;
++      pts1::add("share_bcast", lab_steps.lap());
+       get_local_graphs(A);
++      lab_t[3] = MPI_Wtime();
++      if (lab_stats && comm_->is_root())
++        std::cout << "#LAB4T ordering="
++                  << get_name(opts.reordering_method())
++                  << " gather_graph=" << lab_t[1] - lab_t[0]
++                  << " order=" << lab_t[2] - lab_t[1]
++                  << " distribute=" << lab_t[3] - lab_t[2] << std::endl;
++      pts1::add("subgraphs", lab_steps.lap());
++      pts1::add("local_trees", 0.);
+     } else {
++      // LAB (not for a pull request), STRUMPACK_PTS1_SHARED: PT-Scotch gathers the
++      // permutation on the root only, and it is then stored once per node
++      const bool lab_shared =
++        opts.reordering_method() == ReorderingStrategy::PTSCOTCH &&
++        pts1::env_int("STRUMPACK_PTS1_SHARED", 0) &&
++        opts.use_shared_permutation() &&
++        opts.compression() == CompressionType::NONE;
+       // METIS_TREE returns the permutation on the root only
+-      if (opts.reordering_method() != ReorderingStrategy::METIS_TREE)
++      if (opts.reordering_method() != ReorderingStrategy::METIS_TREE &&
++          !lab_shared)
+         alloc_perm();
+       else if (comm_->is_root()) perm_.resize(n_);
++      pts1::Timer lab_steps; // LAB
++      pts1::add("gather", 0.);
++      double lab_share = 0.;
+       switch (opts.reordering_method()) {
+       case ReorderingStrategy::GEOMETRIC: {
+         if (nx*ny*nz*components != A.size()) {
+@@ -367,7 +400,20 @@ namespace strumpack {
+         // No MPI_THREAD_MULTIPLE needed: Scotch only uses threads with MPI
+         // when the MPI library provides it.
+         tree_ = ptscotch_nested_dissection
+-          (A, comm_->comm(), true, perm_, opts);
++          (A, comm_->comm(), true, perm_, opts, lab_shared);
++        pts1::add("order", lab_steps.lap());
++        // LAB (not for a pull request), STRUMPACK_PTS1_SEP_ORDER=hash: number the rows
++        // of every distributed separator in the order of a fixed mix of
++        // their row number, as METIS_TREE does
++        if (auto so = std::getenv("STRUMPACK_PTS1_SEP_ORDER"))
++          if (std::string(so) == "hash" && (!lab_shared || comm_->is_root()))
++            lab_hash_separators(perm_.data());
++        pts1::add("sep_order", lab_steps.lap());
++        if (lab_shared && !share_perm()) {
++          alloc_perm();
++          comm_->broadcast(perm_);
++        }
++        lab_share = lab_steps.lap();
+ #else
+         std::cerr << "ERROR: STRUMPACK was not configured with Scotch support"
+                   << std::endl;
+@@ -383,6 +429,7 @@ namespace strumpack {
+         int ierr = metis_tree_nested_dissection
+           (A, *comm_, leaves, perm_, tree_);
+         if (ierr) return ierr;
++        pts1::add("order", lab_steps.lap());
+         // as after a sequential ordering, the other processes read
+         // the permutation from a window of their node or get a copy
+         if (!opts.use_shared_permutation() ||
+@@ -391,25 +438,60 @@ namespace strumpack {
+           alloc_perm();
+           comm_->broadcast(perm_);
+         }
++        lab_share = lab_steps.lap();
+         break;
+       }
+       default: assert(true);
+       }
++      lab_t[1] = MPI_Wtime();
+       tree_.check();
++      pts1::add("order", lab_steps.lap());
++      pts1::add("share_bcast", lab_share);
++      // LAB (not for a pull request), STRUMPACK_PTS1_KEEP_ROWS: exchange the two
++      // subtrees of the separators of the distributed tree where this
++      // keeps more rows on their side of the processes
++      if (pts1::env_int("STRUMPACK_PTS1_KEEP_ROWS", 0)) {
++        lab_keep_rows(A);
++        pts1::add("keep_rows", lab_steps.lap());
++      }
+       // ParMETIS and PT-Scotch: the local trees are built from the
+       // subgraphs assigned by get_local_graphs, which may spread them
+       const bool spread_leaves =
+         opts.reordering_method() == ReorderingStrategy::PARMETIS ||
+         opts.reordering_method() == ReorderingStrategy::PTSCOTCH;
+       get_local_graphs(A, spread_leaves);
++      lab_t[2] = MPI_Wtime();
++      pts1::add("subgraphs", lab_steps.lap());
++      // LAB (not for a pull request), STRUMPACK_PTS1_HYBRID: the subgraph of every
++      // leaf of the PT-Scotch tree is split further over the processes
++      // of its group as METIS_TREE does, instead of ordered on one process
++      bool lab_hybrid_done = false;
++      if (opts.reordering_method() == ReorderingStrategy::PTSCOTCH &&
++          pts1::env_int("STRUMPACK_PTS1_HYBRID", 0)) {
++        lab_hybrid_done = lab_hybrid(A);
++        pts1::add("hybrid", lab_steps.lap());
++        if (lab_hybrid_done) get_local_graphs(A, true);
++        pts1::add("subgraphs2", lab_steps.lap());
++      }
+       if (spread_leaves ||
+           opts.reordering_method() == ReorderingStrategy::METIS_TREE)
+         // PT-Scotch only computes the distributed separators, the subgraphs
+         // of the processes are ordered with METIS
+         build_local_tree
+-          (opts, A, opts.reordering_method() == ReorderingStrategy::PTSCOTCH);
++          (opts, A, opts.reordering_method() == ReorderingStrategy::PTSCOTCH &&
++           !lab_hybrid_done);
++      pts1::add("local_trees", lab_steps.lap());
+       ltree_.check();
++      lab_t[3] = MPI_Wtime();
++      if (lab_stats && comm_->is_root())
++        std::cout << "#LAB4T ordering="
++                  << get_name(opts.reordering_method())
++                  << " separators=" << lab_t[1] - lab_t[0]
++                  << " local_graphs=" << lab_t[2] - lab_t[1]
++                  << " local_trees=" << lab_t[3] - lab_t[2] << std::endl;
+     }
++    if (pts1::stats()) lab_print(opts, A);
++    else pts1::steps().clear();
+     nested_dissection_print(opts, A.nnz());
+     return 0;
+   }
+@@ -526,6 +608,7 @@ namespace strumpack {
+     auto sub_n = my_sub_graph.size();
+     const auto lo = sub_graph_range.first, hi = sub_graph_range.second;
+     std::vector<integer_t> iwork(sub_n), post(sub_n);
++    pts1::Timer lab_steps; // LAB
+     if (sub_n == 0) {
+       // no subgraph on this process (ordering on fewer processes)
+       ltree_ = SeparatorTree<integer_t>(0);
+@@ -562,6 +645,7 @@ namespace strumpack {
+       }
+     }
+     my_sub_graph.permute_local(post, iwork, lo, hi);
++    pts1::add("lt_order", lab_steps.lap());
+     std::vector<int> rcnts(P), displs(P);
+     if (shm_win_ != MPI_WIN_NULL) {
+       // The permutation is stored once per node: the root gathers the
+@@ -585,6 +669,7 @@ namespace strumpack {
+       MPI_Win_sync(shm_win_);
+       MPI_Barrier(shm_comm_);
+       MPI_Win_sync(shm_win_);
++      pts1::add("lt_perm", lab_steps.lap());
+       return;
+     }
+     // Update the global permutation with the local orderings: the vertex at
+@@ -624,6 +709,449 @@ namespace strumpack {
+       p0 = p1;
+     }
+     for (integer_t i=0; i<n; i++) iperm_[perm_[i]] = i;
++    pts1::add("lt_perm", lab_steps.lap());
++  }
++
++  // LAB (not for a pull request): the hybrid ordering. On entry tree_ is the tree
++  // of PT-Scotch, with leaf j on process j*stride (get_local_graphs with
++  // spread leaves), which holds its subgraph. The processes
++  // [j*stride, (j+1)*stride) split this subgraph as METIS_TREE does
++  // (one separator on the first process, one part sent to the process
++  // in the middle, and so on; METIS_NodeND on what is left on each
++  // process). On return the permutation has the new positions and
++  // tree_ has one leaf per process of every group. Returns false, with
++  // nothing changed, when there is one process per leaf.
++  template<typename scalar_t,typename integer_t> bool
++  MatrixReorderingMPI<scalar_t,integer_t>::lab_hybrid(const CSRMPI_t& A) {
++    const int P = comm_->size(), rank = comm_->rank();
++    const integer_t ns = tree_.separators();
++    integer_t nleaves = 0;
++    for (integer_t s=0; s<ns; s++) if (tree_.is_leaf(s)) nleaves++;
++    const int stride = std::max(integer_t(1), integer_t(P) / std::max(integer_t(1), nleaves));
++    if (stride < 2) return false;
++    // number of leaves of the subtree of every group
++    std::vector<int> k(nleaves);
++    for (integer_t j=0; j<nleaves; j++)
++      k[j] = metis_tree_leaves
++        (sub_graph_ranges[j*stride].second - sub_graph_ranges[j*stride].first,
++         stride);
++    const integer_t j = rank / stride;
++    const bool member = j < nleaves && rank - j*stride < k[j];
++    const int base = j * stride;
++    const integer_t lo = sub_graph_range.first, hi = sub_graph_range.second;
++    const integer_t sub_n = my_sub_graph.size();
++    MetisTreeGraph<integer_t> g;
++    if (member && rank == base) {
++      g.xadj.reserve(sub_n+1);
++      g.adj.reserve(my_sub_graph.ptr(sub_n));
++      g.xadj.push_back(0);
++      for (integer_t i=0; i<sub_n; i++) {
++        for (auto e=my_sub_graph.ptr(i); e<my_sub_graph.ptr(i+1); e++) {
++          auto c = my_sub_graph.ind()[e];
++          if (c >= lo && c < hi && c != i + lo) g.adj.push_back(c - lo);
++        }
++        g.xadj.push_back(g.adj.size());
++      }
++      g.rows.resize(sub_n);
++      std::iota(g.rows.begin(), g.rows.end(), integer_t(0));
++    }
++    my_sub_graph = CSRGraph<integer_t>();
++    my_dist_sep = CSRGraph<integer_t>();
++    std::vector<int> nodes;
++    std::vector<integer_t> ordered, sizes;
++    double ts = 0., tl = 0.;
++    int ierr = METIS_OK;
++    if (member)
++      ierr = metis_tree_subrecursion
++        (g, *comm_, base, k[j], nodes, ordered, sizes, ts, tl);
++    pts1::add("hy_split", ts);
++    pts1::add("hy_leaf", tl);
++    // the first process of every group gets the rows of every node from
++    // the process that numbered them, and the sizes of the nodes
++    std::vector<integer_t> post;
++    const int width = 2 * stride - 1;
++    std::vector<integer_t> all_sizes(std::size_t(nleaves) * width, 0);
++    if (member && rank != base) {
++      comm_->send(nodes, base, 1);
++      comm_->send(ordered, base, 1);
++      comm_->send(sizes, base, 1);
++    }
++    if (member && rank == base) {
++      std::vector<std::vector<int>> gn(k[j]);
++      std::vector<std::vector<integer_t>> go(k[j]);
++      gn[0] = std::move(nodes);
++      go[0] = std::move(ordered);
++      for (int q=1; q<k[j]; q++) {
++        gn[q] = comm_->template recv<int>(base+q, 1);
++        go[q] = comm_->template recv<integer_t>(base+q, 1);
++        auto sq = comm_->template recv<integer_t>(base+q, 1);
++        for (std::size_t i=0; i<sizes.size(); i++) sizes[i] += sq[i];
++      }
++      std::vector<integer_t> start(sizes.size()+1, lo);
++      for (std::size_t i=0; i<sizes.size(); i++) start[i+1] = start[i] + sizes[i];
++      post.resize(sub_n);
++      for (int q=0; q<k[j]; q++) {
++        auto row = go[q].begin();
++        for (auto node : gn[q])
++          for (auto i=start[node]; i<start[node+1]; i++) post[*row++] = i;
++      }
++      std::copy(sizes.begin(), sizes.end(), all_sizes.begin() + j * width);
++    }
++    ierr = comm_->all_reduce(ierr, MPI_MIN);
++    if (ierr != METIS_OK && comm_->is_root())
++      std::cerr << "# ERROR: Metis failed in the hybrid ordering, error code "
++                << ierr << std::endl;
++    comm_->all_reduce(all_sizes, MPI_SUM);
++    pts1::add("hy_gather", 0.);
++    // the permutation: the row at position q of the subgraph of a group
++    // moves to post[q-lo] (as in build_local_tree)
++    {
++      const integer_t n = n_;
++      std::vector<int> rcnts(P), displs(P);
++      if (shm_win_ != MPI_WIN_NULL) {
++        for (int p=0; p<P; p++) {
++          rcnts[p] = sub_graph_ranges[p].second - sub_graph_ranges[p].first;
++          displs[p] = sub_graph_ranges[p].first;
++        }
++        int lrank;
++        MPI_Comm_rank(shm_comm_, &lrank);
++        std::vector<integer_t> gpost(lrank ? 0 : n);
++        if (!rank) std::iota(gpost.begin(), gpost.end(), 0);
++        comm_->gather_v(post.data(), rcnts[rank], gpost.data(),
++                        rcnts.data(), displs.data(), 0);
++        broadcast_to_leaders(gpost.data());
++        if (!lrank)
++          for (integer_t i=0; i<n; i++) {
++            shm_perm_[i] = gpost[shm_perm_[i]];
++            shm_iperm_[shm_perm_[i]] = i;
++          }
++        MPI_Win_sync(shm_win_);
++        MPI_Barrier(shm_comm_);
++        MPI_Win_sync(shm_win_);
++      } else {
++        for (integer_t i=0; i<n; i++) iperm_[perm_[i]] = i;
++        std::size_t maxcnt = 0;
++        for (int p=0; p<P; p++)
++          maxcnt = std::max(maxcnt, std::size_t(sub_graph_ranges[p].second -
++                                                sub_graph_ranges[p].first));
++        const std::size_t chunk = std::max(maxcnt, std::size_t(1) << 23);
++        std::vector<integer_t> buf;
++        for (int p0=0; p0<P; ) {
++          int p1 = p0;
++          std::size_t tot = 0;
++          while (p1 < P) {
++            std::size_t c = sub_graph_ranges[p1].second - sub_graph_ranges[p1].first;
++            if (tot + c > chunk) break;
++            tot += c;
++            p1++;
++          }
++          for (int p=0; p<P; p++) {
++            rcnts[p] = (p >= p0 && p < p1) ?
++              int(sub_graph_ranges[p].second - sub_graph_ranges[p].first) : 0;
++            displs[p] = (p == 0) ? 0 : displs[p-1] + rcnts[p-1];
++          }
++          buf.resize(tot);
++          MPI_Allgatherv
++            (post.data(), rcnts[rank], mpi_type<integer_t>(), buf.data(),
++             rcnts.data(), displs.data(), mpi_type<integer_t>(), comm_->comm());
++          for (int p=p0; p<p1; p++) {
++            auto plo = sub_graph_ranges[p].first;
++            for (int t=0; t<rcnts[p]; t++)
++              perm_[iperm_[plo+t]] = buf[displs[p]+t];
++          }
++          p0 = p1;
++        }
++      }
++    }
++    // the new tree: every leaf of the old one becomes a subtree
++    integer_t total = ns - nleaves;
++    for (integer_t q=0; q<nleaves; q++) total += 2*k[q] - 1;
++    SeparatorTree<integer_t> nt(total);
++    nt.sizes[0] = 0;
++    integer_t id = 0, leaf = 0;
++    // the subtree with kk leaves whose nodes have the sizes sz[0..2kk-2]
++    // (postorder), as in metis_tree_nested_dissection
++    std::function<integer_t(integer_t,const integer_t*)> subtree =
++      [&](integer_t kk, const integer_t* sz) {
++        integer_t a = -1, b = -1;
++        if (kk > 1) {
++          a = subtree(kk/2, sz);
++          b = subtree(kk-kk/2, sz+2*(kk/2)-1);
++        }
++        nt.sizes[id+1] = nt.sizes[id] + sz[2*kk-2];
++        nt.lch[id] = a;
++        nt.rch[id] = b;
++        if (a != -1) nt.parent[a] = nt.parent[b] = id;
++        return id++;
++      };
++    std::function<integer_t(integer_t)> emit = [&](integer_t s) {
++      if (tree_.is_leaf(s)) {
++        auto q = leaf++;
++        return subtree(k[q], all_sizes.data() + q * width);
++      }
++      integer_t a = emit(tree_.lch[s]), b = emit(tree_.rch[s]);
++      nt.sizes[id+1] = nt.sizes[id] + tree_.sizes[s+1] - tree_.sizes[s];
++      nt.lch[id] = a;
++      nt.rch[id] = b;
++      nt.parent[a] = nt.parent[b] = id;
++      return id++;
++    };
++    nt.parent[emit(tree_.root())] = -1;
++    tree_ = std::move(nt);
++    tree_.check();
++    if (pts1::env_int("STRUMPACK_PTS1_KEEP_ROWS", 0)) lab_keep_rows(A);
++    return true;
++  }
++
++  // LAB (not for a pull request): the generalization of the rule of METIS_TREE
++  // for the part that stays. Collective; the permutation is on every
++  // process or in the windows of the nodes. The solver gives the first
++  // leaves of a subtree to the first of its processes, and every solve
++  // sends each right-hand side row from the process that owns it in the
++  // distribution of the matrix to the process that owns it in the tree.
++  // For every separator of the distributed tree, from the root down:
++  // of its two subtrees the one that comes first is the one for which
++  // more rows are on their side of the process in the middle (the
++  // processes are split in proportion to the numbers of leaves). The
++  // separators and the fill do not change, only the positions.
++  template<typename scalar_t,typename integer_t> void
++  MatrixReorderingMPI<scalar_t,integer_t>::lab_keep_rows(const CSRMPI_t& A) {
++    const integer_t ns = tree_.separators();
++    const int P = comm_->size();
++    if (ns < 3) return;
++    // first position and number of leaves of every subtree
++    std::vector<integer_t> first(ns), nl(ns, 1);
++    for (integer_t s=0; s<ns; s++) {
++      if (tree_.is_leaf(s)) first[s] = tree_.sizes[s];
++      else {
++        first[s] = first[tree_.lch[s]];
++        nl[s] = nl[tree_.lch[s]] + nl[tree_.rch[s]];
++      }
++    }
++    const integer_t root = tree_.root(), NL = nl[root];
++    auto perm = perm_data();
++    const integer_t lo = A.begin_row(), hi = A.end_row();
++    std::vector<char> swap(ns, 0);
++    std::vector<integer_t> l0(ns, 0); // leaves before the subtree, after the exchanges
++    std::vector<integer_t> level = {root};
++    long long kept = 0, kept_before = 0;
++    while (!level.empty()) {
++      // the separators of this level, in the order of their positions
++      std::vector<integer_t> seps;
++      for (auto s : level) if (!tree_.is_leaf(s)) seps.push_back(s);
++      if (seps.empty()) break;
++      std::sort(seps.begin(), seps.end(),
++                [&](integer_t a, integer_t b) { return first[a] < first[b]; });
++      const std::size_t m = seps.size();
++      std::vector<integer_t> beg(m), x1(m), x2(m);
++      for (std::size_t k=0; k<m; k++) {
++        auto s = seps[k];
++        beg[k] = first[s];
++        // rows below x1 (x2) belong to the processes of the first
++        // subtree when the left (right) subtree comes first
++        x1[k] = A.dist()[std::size_t(l0[s] + nl[tree_.lch[s]]) * P / NL];
++        x2[k] = A.dist()[std::size_t(l0[s] + nl[tree_.rch[s]]) * P / NL];
++      }
++      // c[4k+0], c[4k+1]: rows of the left subtree below x1, x2;
++      // c[4k+2], c[4k+3]: rows of the right subtree at or above x1, x2
++      std::vector<long long> c(4*m, 0);
++      for (integer_t r=lo; r<hi; r++) {
++        auto q = perm[r];
++        auto k = std::upper_bound(beg.begin(), beg.end(), q) - beg.begin() - 1;
++        if (k < 0) continue;
++        auto s = seps[k];
++        if (q < tree_.sizes[tree_.lch[s]+1]) {
++          if (r < x1[k]) c[4*k]++;
++          if (r < x2[k]) c[4*k+1]++;
++        } else if (q < tree_.sizes[tree_.rch[s]+1]) {
++          if (r >= x1[k]) c[4*k+2]++;
++          if (r >= x2[k]) c[4*k+3]++;
++        }
++      }
++      comm_->all_reduce(c, MPI_SUM);
++      std::vector<integer_t> next;
++      for (std::size_t k=0; k<m; k++) {
++        auto s = seps[k];
++        auto L = tree_.lch[s], R = tree_.rch[s];
++        // left first: left rows below x1 and right rows above; right
++        // first: right rows below x2 and left rows above
++        const long long sizeL = tree_.sizes[L+1] - first[L],
++          sizeR = tree_.sizes[R+1] - first[R];
++        const long long keep_lr = c[4*k] + c[4*k+2],
++          keep_rl = (sizeR - c[4*k+3]) + (sizeL - c[4*k+1]);
++        kept_before += keep_lr;
++        swap[s] = keep_rl > keep_lr;
++        kept += std::max(keep_lr, keep_rl);
++        l0[swap[s] ? R : L] = l0[s];
++        l0[swap[s] ? L : R] = l0[s] + nl[swap[s] ? R : L];
++        next.push_back(L);
++        next.push_back(R);
++      }
++      level.swap(next);
++    }
++    long long nswap = std::count(swap.begin(), swap.end(), 1);
++    if (comm_->is_root() && pts1::stats())
++      std::cout << "#PTS1 KEEP separators=" << (ns - NL) << " exchanged=" << nswap
++                << " rows_on_their_side(sum over the separators)=" << kept
++                << " before=" << kept_before << std::endl;
++    if (!nswap) return;
++    // the new tree, in postorder, and the new first position of every node
++    SeparatorTree<integer_t> nt(ns);
++    std::vector<integer_t> newid(ns), shift(ns);
++    {
++      integer_t id = 0, pos = 0;
++      nt.sizes[0] = 0;
++      std::function<void(integer_t)> emit = [&](integer_t s) {
++        integer_t a = -1, b = -1;
++        if (!tree_.is_leaf(s)) {
++          a = swap[s] ? tree_.rch[s] : tree_.lch[s];
++          b = swap[s] ? tree_.lch[s] : tree_.rch[s];
++          emit(a);
++          emit(b);
++        }
++        newid[s] = id;
++        shift[s] = pos - tree_.sizes[s];
++        pos += tree_.sizes[s+1] - tree_.sizes[s];
++        nt.sizes[id+1] = pos;
++        nt.lch[id] = a == -1 ? -1 : newid[a];
++        nt.rch[id] = b == -1 ? -1 : newid[b];
++        if (a != -1) nt.parent[newid[a]] = nt.parent[newid[b]] = id;
++        id++;
++      };
++      emit(root);
++      nt.parent[newid[root]] = -1;
++    }
++    // new position of every row: that of its node plus its place in it
++    auto move = [&](integer_t q) {
++      auto s = std::upper_bound(tree_.sizes, tree_.sizes+ns+1, q)
++        - tree_.sizes - 1;
++      return q + shift[s];
++    };
++    if (shm_win_ != MPI_WIN_NULL) {
++      int lrank;
++      MPI_Comm_rank(shm_comm_, &lrank);
++      MPI_Win_sync(shm_win_);
++      MPI_Barrier(shm_comm_);
++      if (!lrank)
++        for (integer_t i=0; i<n_; i++) {
++          shm_perm_[i] = move(shm_perm_[i]);
++          shm_iperm_[shm_perm_[i]] = i;
++        }
++      MPI_Win_sync(shm_win_);
++      MPI_Barrier(shm_comm_);
++      MPI_Win_sync(shm_win_);
++    } else
++      for (integer_t i=0; i<n_; i++) perm_[i] = move(perm_[i]);
++    tree_ = std::move(nt);
++    tree_.check();
++  }
++
++  // LAB (not for a pull request): number the rows of every separator of the
++  // distributed tree in the order of a fixed mix (the finalizer of
++  // SplitMix64) of their row number. perm[row] is the position of row.
++  template<typename scalar_t,typename integer_t> void
++  MatrixReorderingMPI<scalar_t,integer_t>::lab_hash_separators
++  (integer_t* perm) {
++    // the separators, in the order of their positions
++    std::vector<integer_t> begin, sep;
++    for (integer_t s=0; s<tree_.separators(); s++)
++      if (!tree_.is_leaf(s) && tree_.sizes[s+1] > tree_.sizes[s]) {
++        begin.push_back(tree_.sizes[s]);
++        sep.push_back(s);
++      }
++    std::vector<std::vector<std::pair<std::uint64_t,integer_t>>>
++      rows(sep.size());
++    for (std::size_t k=0; k<sep.size(); k++)
++      rows[k].reserve(tree_.sizes[sep[k]+1] - tree_.sizes[sep[k]]);
++    for (integer_t r=0; r<n_; r++) {
++      auto k = std::upper_bound(begin.begin(), begin.end(), perm[r])
++        - begin.begin() - 1;
++      if (k < 0 || perm[r] >= tree_.sizes[sep[k]+1]) continue;
++      std::uint64_t z = std::uint64_t(r) + 0x9e3779b97f4a7c15;
++      z = (z ^ (z >> 30)) * 0xbf58476d1ce4e5b9;
++      z = (z ^ (z >> 27)) * 0x94d049bb133111eb;
++      rows[k].emplace_back(z ^ (z >> 31), r);
++    }
++    for (std::size_t k=0; k<sep.size(); k++) {
++      std::sort(rows[k].begin(), rows[k].end());
++      integer_t pos = begin[k];
++      for (auto& kr : rows[k]) perm[kr.second] = pos++;
++    }
++  }
++
++  // LAB (not for a pull request): steps of the nested dissection and shape of the tree.
++  template<typename scalar_t,typename integer_t> void
++  MatrixReorderingMPI<scalar_t,integer_t>::lab_print
++  (const Opts_t& opts, const CSRMPI_t& A) {
++    const int P = comm_->size();
++    const std::string head = " ordering=" + get_name(opts.reordering_method()) +
++      " rows=" + std::to_string(n_) + " P=" + std::to_string(P);
++    pts1::print_steps(*comm_, "#PTS1 ND" + head);
++    // local trees: fronts and levels, rows of the subgraph of this process
++    std::vector<long long> v =
++      {(long long)ltree_.separators(), pts1::amalg_calls(), pts1::amalg_ran()};
++    long long lev = ltree_.levels();
++    comm_->all_reduce(v, MPI_SUM);
++    lev = comm_->all_reduce(lev, MPI_MAX);
++    pts1::amalg_calls() = pts1::amalg_ran() = 0;
++    if (!comm_->is_root()) return;
++    const integer_t ns = tree_.separators();
++    std::vector<int> level(ns, 0);
++    int levels = 0;
++    for (integer_t s=ns-1; s>=0; s--) { // postorder: parents after children
++      if (tree_.parent[s] != -1) level[s] = level[tree_.parent[s]] + 1;
++      levels = std::max(levels, level[s] + 1);
++    }
++    long long leaves = 0, leaf_max = 0, leaf_min = n_, leaf_rows = 0,
++      seps = 0, sep_rows = 0, pairs = 0, larger = 0;
++    std::vector<long long> lcount(levels, 0), lrows(levels, 0), lmax(levels, 0);
++    auto ip = iperm_data();
++    for (integer_t s=0; s<ns; s++) {
++      long long size = tree_.sizes[s+1] - tree_.sizes[s];
++      if (tree_.is_leaf(s)) {
++        leaves++;
++        leaf_rows += size;
++        leaf_max = std::max(leaf_max, size);
++        leaf_min = std::min(leaf_min, size);
++      } else {
++        seps++;
++        sep_rows += size;
++        lcount[level[s]]++;
++        lrows[level[s]] += size;
++        lmax[level[s]] = std::max(lmax[level[s]], size);
++        // rows in the order of the matrix: every row has a larger number
++        // than the row before it; in a mixed order about one in two
++        if (size >= 32 && ip)
++          for (auto k=tree_.sizes[s]+1; k<tree_.sizes[s+1]; k++) {
++            pairs++;
++            if (ip[k] > ip[k-1]) larger++;
++          }
++      }
++    }
++    // hash of the permutation (FNV-1a over the rows in their new order)
++    std::uint64_t hash = 1469598103934665603ULL;
++    if (ip)
++      for (integer_t k=0; k<n_; k++) {
++        hash ^= std::uint64_t(ip[k]);
++        hash *= 1099511628211ULL;
++      }
++    std::cout << "#PTS1 TREE" << head << " perm_hash=" << std::hex << hash << std::dec
++              << " leaves=" << leaves
++              << " leaf_max=" << leaf_max
++              << " leaf_mean=" << (leaves ? double(leaf_rows) / leaves : 0.)
++              << " leaf_min=" << leaf_min
++              << " leaf_max_over_mean="
++              << (leaf_rows ? double(leaf_max) * leaves / leaf_rows : 0.)
++              << " dist_seps=" << seps << " dist_sep_rows=" << sep_rows
++              << " sep_rows_in_matrix_order="
++              << (pairs ? double(larger) / pairs : -1.)
++              << " local_fronts=" << v[0] << " local_levels_max=" << lev
++              << " amalg_calls=" << v[1] << " amalg_ran=" << v[2]
++              << " levels(count:rows:max)=";
++    for (int l=0; l<levels; l++)
++      if (lcount[l])
++        std::cout << (l ? "," : "") << lcount[l] << ":" << lrows[l] << ":" << lmax[l];
++    std::cout << std::endl;
+   }
+ 
+   template<typename scalar_t,typename integer_t> void
+diff --git a/src/sparse/ordering/MatrixReorderingMPI.hpp b/src/sparse/ordering/MatrixReorderingMPI.hpp
+index d59b2d69..48e450a4 100644
+--- a/src/sparse/ordering/MatrixReorderingMPI.hpp
++++ b/src/sparse/ordering/MatrixReorderingMPI.hpp
+@@ -178,6 +178,10 @@ namespace strumpack {
+                           bool metis_leaves);
+     void nested_dissection_print(const SPOptions<scalar_t>& opts,
+                                  integer_t nnz) const;
++    void lab_print(const Opts_t& opts, const CSRMPI_t& A); // LAB
++    void lab_hash_separators(integer_t* perm);             // LAB
++    void lab_keep_rows(const CSRMPI_t& A);                 // LAB
++    bool lab_hybrid(const CSRMPI_t& A);                    // LAB
+ 
+     using MatrixReordering<scalar_t,integer_t>::perm_;
+     using MatrixReordering<scalar_t,integer_t>::iperm_;
+diff --git a/src/sparse/ordering/MetisTreeReordering.hpp b/src/sparse/ordering/MetisTreeReordering.hpp
+index 7719fea6..ea268e7f 100644
+--- a/src/sparse/ordering/MetisTreeReordering.hpp
++++ b/src/sparse/ordering/MetisTreeReordering.hpp
+@@ -40,6 +40,7 @@
+ 
+ #include "sparse/CSRMatrixMPI.hpp"
+ #include "sparse/SeparatorTree.hpp"
++#include "Pts1Lab.hpp"
+ 
+ /*
+  * Nested dissection with METIS (not ParMETIS) that is parallel over
+@@ -322,6 +323,8 @@ namespace strumpack {
+     const int rank = comm.rank();
+     const integer_t n = A.size();
+     MetisTreeGraph<integer_t> g;
++    pts1::Timer lab_steps; // LAB
++    double lab_split = 0., lab_send = 0., lab_leaf = 0.;
+     if (auto Aseq = A.gather_graph()) { // only root
+       g.xadj.reserve(n+1);
+       g.adj.reserve(Aseq->edges());
+@@ -337,6 +340,7 @@ namespace strumpack {
+     // The nodes of the separator tree are numbered in postorder, so a
+     // subtree with k leaves is 2k-1 consecutive nodes ending with its
+     // root, and its first k/2 leaves are the first subtree of the root.
++    pts1::add("mt_gather", lab_steps.lap());
+     std::vector<integer_t> sizes(2*leaves-1);
+     // the nodes whose rows this process numbers, and these rows, node
+     // by node in their new order
+@@ -354,7 +358,9 @@ namespace strumpack {
+         if (rank == p0) {
+           MetisTreeGraph<integer_t> other;
+           nodes.push_back(node + 2*(p1-p0) - 2);
++          lab_steps.lap();
+           int e = g.split(options, ordered, other, sizes[nodes.back()]);
++          lab_split += lab_steps.lap();
+           if (e != METIS_OK) ierr = e;
+           // Which part stays (see the top of this file). The solver
+           // gives the leaves [p0,pm) to the processes below process
+@@ -373,6 +379,7 @@ namespace strumpack {
+           if (pm - p0 < p1 - pm ? n0 > n1 :
+               b1 + (n0 - b0) > b0 + (n1 - b1)) std::swap(g, other);
+           other.send(pm, comm);
++          lab_send += lab_steps.lap();
+         } else if (rank == pm) g.recv(p0, comm);
+         if (rank < pm) p1 = pm;
+         else {
+@@ -381,13 +388,19 @@ namespace strumpack {
+         }
+       }
+       nodes.push_back(node);
++      lab_steps.lap();
+       int e = g.order(options, ordered);
++      lab_leaf = lab_steps.lap();
+       if (e != METIS_OK) ierr = e;
+       sizes[node] = g.rows.size();
+       g = MetisTreeGraph<integer_t>();
+     }
++    pts1::add("mt_split", lab_split);
++    pts1::add("mt_send", lab_send);
++    pts1::add("mt_leaf", lab_leaf);
+     // METIS_OK is 1 and the METIS error codes are negative
+     ierr = comm.all_reduce(ierr, MPI_MIN);
++    pts1::add("mt_recursion_done", lab_steps.lap());
+     if (ierr != METIS_OK) {
+       if (comm.is_root())
+         std::cerr << "# ERROR: Metis nested dissection reordering failed"
+@@ -429,9 +442,68 @@ namespace strumpack {
+         return root;
+       };
+     tree.parent[subtree(leaves, 0)] = -1;
++    pts1::add("mt_perm", lab_steps.lap());
+     return 0;
+   }
+ 
++  /**
++   * LAB (not for a pull request), the hybrid ordering: the recursion of
++   * metis_tree_nested_dissection on the processes [base, base+leaves)
++   * of comm, starting from the graph g of process base. On return, on
++   * each of these processes: the nodes (numbered in postorder in the
++   * subtree with this number of leaves) whose rows it numbered, these
++   * entries of g.rows node by node in their new order, and the sizes of
++   * these nodes (0 for the others). Of the two parts of a separator
++   * the smaller one stays if the first half has fewer processes.
++   */
++  template<typename integer_t> int metis_tree_subrecursion
++  (MetisTreeGraph<integer_t>& g, const MPIComm& comm, int base, int leaves,
++   std::vector<int>& nodes, std::vector<integer_t>& ordered,
++   std::vector<integer_t>& sizes, double& split_time, double& leaf_time) {
++    const int rank = comm.rank() - base;
++    sizes.assign(2*leaves-1, 0);
++    int ierr = METIS_OK;
++    split_time = leaf_time = 0.;
++    if (rank < 0 || rank >= leaves) return ierr;
++    idx_t options[METIS_NOPTIONS];
++    METIS_SetDefaultOptions(options);
++    // STRUMPACK_PTS1_UFACTOR: imbalance METIS allows for the separators
++    // of the groups, in thousandths (its default: 200, each part up to
++    // 20% above half the vertices); the leaves keep the default
++    idx_t split_options[METIS_NOPTIONS];
++    METIS_SetDefaultOptions(split_options);
++    if (auto u = std::getenv("STRUMPACK_PTS1_UFACTOR"))
++      if (*u) split_options[METIS_OPTION_UFACTOR] = std::atoi(u);
++    int p0 = 0, p1 = leaves, node = 0;
++    while (p1 - p0 > 1) {
++      const int pm = p0 + (p1 - p0) / 2;
++      if (rank == p0) {
++        MetisTreeGraph<integer_t> other;
++        nodes.push_back(node + 2*(p1-p0) - 2);
++        double t0 = MPI_Wtime();
++        int e = g.split(split_options, ordered, other, sizes[nodes.back()]);
++        split_time += MPI_Wtime() - t0;
++        if (e != METIS_OK) ierr = e;
++        if (pm - p0 < p1 - pm && g.rows.size() > other.rows.size())
++          std::swap(g, other);
++        other.send(base + pm, comm);
++      } else if (rank == pm) g.recv(base + p0, comm);
++      if (rank < pm) p1 = pm;
++      else {
++        node += 2*(pm-p0) - 1;
++        p0 = pm;
++      }
++    }
++    nodes.push_back(node);
++    double t0 = MPI_Wtime();
++    int e = g.order(options, ordered);
++    leaf_time = MPI_Wtime() - t0;
++    if (e != METIS_OK) ierr = e;
++    sizes[node] = g.rows.size();
++    g = MetisTreeGraph<integer_t>();
++    return ierr;
++  }
++
+ } // end namespace strumpack
+ 
+ #endif // METIS_TREE_REORDERING_HPP
+diff --git a/src/sparse/ordering/PTScotchReordering.hpp b/src/sparse/ordering/PTScotchReordering.hpp
+index 21b48319..5a53c9d1 100644
+--- a/src/sparse/ordering/PTScotchReordering.hpp
++++ b/src/sparse/ordering/PTScotchReordering.hpp
+@@ -37,6 +37,7 @@
+ #include <type_traits>
+ 
+ #include "sparse/CSRMatrixMPI.hpp"
++#include "Pts1Lab.hpp"
+ 
+ namespace strumpack {
+ 
+@@ -68,6 +69,10 @@ namespace strumpack {
+    * tolerance as METIS.
+    */
+   inline std::string get_ptscotch_strategy_string(int stratpar) {
++    // LAB (not for a pull request): STRUMPACK_PTS1_BAL replaces the 20% imbalance
++    // tolerance of the three refinements
++    std::string bal = "0.2";
++    if (auto s = std::getenv("STRUMPACK_PTS1_BAL")) if (*s) bal = s;
+     std::stringstream strategy_string;
+     strategy_string <<
+       "n{"                               // nested dissection
+@@ -75,9 +80,9 @@ namespace strumpack {
+       "ose=s,"                           // simple ordering of distributed separators
+       "osq=s,"                           // centralized subgraphs: ordered later with METIS
+       "sep=m{"                           // parallel multilevel vertex separators
+-      "asc=b{width=3,strat=q{strat=f{bal=0.2}}}," // band FM refinement while uncoarsening
++      "asc=b{width=3,strat=q{strat=f{bal=" << bal << "}}}," // band FM refinement while uncoarsening
+       "low=q{strat=m{vert=120,low=h{pass=10}," // multi-sequential multilevel separator of
+-      "asc=b{width=3,bnd=f{bal=0.2},org=h{pass=10}f{bal=0.2}}}}," // the coarsest graph
++      "asc=b{width=3,bnd=f{bal=" << bal << "},org=h{pass=10}f{bal=" << bal << "}}}}," // the coarsest graph
+       "vert=10000,"                      // coarsen down to 10000 vertices
+       "dvert=100"                        // fold when fewer than 100 vertices per process
+       "}"
+@@ -93,9 +98,21 @@ namespace strumpack {
+    * ordering runs on at most 256 processes. Environment variable
+    * STRUMPACK_PTSCOTCH_NPROCS overrides it.
+    */
+-  inline int ptscotch_nprocs(long long /*n*/, int P) {
++  inline int ptscotch_nprocs(long long n, int P) {
+     if (auto s = std::getenv("STRUMPACK_PTSCOTCH_NPROCS"))
+       if (*s) return std::max(1, std::min(P, std::atoi(s)));
++    // LAB (not for a pull request), the hybrid ordering: PT-Scotch only computes
++    // the top of the tree, down to subgraphs of at most
++    // STRUMPACK_PTS1_HYBRID_ROWS rows (default 700,000: one process
++    // finds their separator with METIS in about a second), on the
++    // smallest power of two of processes that gives such subgraphs
++    if (pts1::env_int("STRUMPACK_PTS1_HYBRID", 0)) {
++      const long long rows =
++        std::max(1, pts1::env_int("STRUMPACK_PTS1_HYBRID_ROWS", 700000));
++      int np = 2;
++      while (np < P && n / np > rows) np *= 2;
++      return std::min(P, np);
++    }
+     return std::min(P, 256);
+   }
+ 
+@@ -172,11 +189,18 @@ namespace strumpack {
+   ptscotch_nested_dissection(const CSRMatrixMPI<scalar_t,integer_t>& A,
+                              MPI_Comm comm, bool build_tree,
+                              std::vector<integer_t>& perm,
+-                             const SPOptions<scalar_t>& opts) {
++                             const SPOptions<scalar_t>& opts,
++                             bool root_only=false) { // LAB
+     // Same random sequence for every ordering, independent of earlier calls
+     // to Scotch in the application.
+     SCOTCH_randomReset();
++    pts1::Timer lab_steps; // LAB
+     const int P = mpi_nprocs(comm), rank = mpi_rank(comm);
++    // LAB (not for a pull request): with the variable
++    // STRUMPACK_LAB_STATS set, process 0 prints the wall time of the
++    // parts of this function
++    const bool lab_stats = std::getenv("STRUMPACK_LAB_STATS");
++    double lab_t[5] = {MPI_Wtime(), 0., 0., 0., 0.};
+     // Order on np processes: groups of k consecutive ranks merge their rows
+     // on the first rank of the group.
+     const int np = ptscotch_nprocs(A.size(), P);
+@@ -226,6 +250,8 @@ namespace strumpack {
+     std::vector<integer_t> local_order(leader ? grows : 0);
+     SeparatorTree<integer_t> sep_tree;
+     integer_t nbsep = 0;
++    lab_t[1] = lab_t[2] = MPI_Wtime();
++    pts1::add("pts_graph", lab_steps.lap());
+     if (leader) {
+       const SCOTCH_Num gnnz = gind.size();
+       SCOTCH_Dgraph graph;
+@@ -259,6 +285,7 @@ namespace strumpack {
+       if (ierr)
+         std::cerr << "# ERROR: PTScotch failed to compute the reordering."
+                   << std::endl;
++      lab_t[2] = MPI_Wtime();
+       ierr = WRAPPER_SCOTCH_dgraphOrderPerm(&graph, &ordeptr, local_order);
+       if (ierr)
+         std::cerr << "# ERROR: PTScotch failed to retrieve the reordering."
+@@ -284,6 +311,8 @@ namespace strumpack {
+     }
+     std::vector<SCOTCH_Num>().swap(gptr);
+     std::vector<SCOTCH_Num>().swap(gind);
++    lab_t[3] = MPI_Wtime();
++    pts1::add("pts_compute", lab_steps.lap());
+     {
+       // every process gets the whole permutation
+       std::vector<int> rcnts(P), displs(P);
+@@ -292,6 +321,12 @@ namespace strumpack {
+         rcnts[p] = (p == g0) ? int(A.dist(g1) - A.dist(g0)) : 0;
+         displs[p] = int(A.dist(g0));
+       }
++      if (root_only) // LAB (not for a pull request): only process 0 gets it
++        MPI_Gatherv
++          (local_order.data(), rcnts[rank], mpi_type<integer_t>(),
++           perm.data(), rcnts.data(), displs.data(), mpi_type<integer_t>(),
++           0, comm);
++      else
+       MPI_Allgatherv
+         (local_order.data(), rcnts[rank], mpi_type<integer_t>(),
+          perm.data(), rcnts.data(), displs.data(), mpi_type<integer_t>(),
+@@ -307,6 +342,17 @@ namespace strumpack {
+       if (leader) MPI_Comm_free(&scomm);
+       MPI_Comm_free(&gcomm);
+     }
++    lab_t[4] = MPI_Wtime();
++    if (lab_stats && rank == 0)
++      std::cout << "#LAB4P ptscotch_procs=" << (P + k - 1) / k
++                << " group=" << k
++                << " merge=" << lab_t[1] - lab_t[0]
++                << " scotch=" << lab_t[2] - lab_t[1]
++                << " tree=" << lab_t[3] - lab_t[2]
++                << " permutation=" << lab_t[4] - lab_t[3]
++                << " dist_separators=" << sep_tree.separators()
++                << std::endl;
++    pts1::add("pts_perm_tree", lab_steps.lap());
+     return sep_tree;
+   }
+ 
+diff --git a/src/sparse/ordering/Pts1Lab.hpp b/src/sparse/ordering/Pts1Lab.hpp
+new file mode 100644
+index 00000000..5ae2021a
+--- /dev/null
++++ b/src/sparse/ordering/Pts1Lab.hpp
+@@ -0,0 +1,96 @@
++// LAB (study only, not for a pull request): step timers, statistics and switches of the
++// ordering study. Everything is selected with environment variables, read at every
++// ordering, and does nothing when they are unset.
++// Statistics:
++//   STRUMPACK_PTS1_STATS=1   per ordering, one "#PTS1 ND" line (steps of the nested
++//       dissection: largest value over the processes / value of process 0, in seconds) and
++//       one "#PTS1 TREE" line (hash of the permutation, leaves, distributed separators per
++//       level, order of the rows inside them, local trees), and one "#PTS1 KEEP" line per
++//       pass of STRUMPACK_PTS1_KEEP_ROWS. The rows each process solves alone and the
++//       right-hand side rows that change process are in the "#LAB4" line of
++//       STRUMPACK_LAB_STATS.
++//   STRUMPACK_PTS1_UROW=1    one "#PTS1 UROW" line per distributed front after its
++//       factorization: rows of U = [U11 U12] whose largest entry right of the pivot is
++//       more than 1e4 times the pivot, and how many of them are in the first half (two
++//       reductions per front: for small diagnostic runs; read once per process).
++// Switches (ordering PTSCOTCH unless said):
++//   STRUMPACK_PTS1_SHARED=1         the permutation is gathered on process 0 only and
++//       stored once per node (needs the shared permutation option of the solver)
++//   STRUMPACK_PTS1_SEP_ORDER=hash   the rows of the distributed separators are numbered in
++//       the mixed order of METIS_TREE
++//   STRUMPACK_PTS1_HYBRID=1         PT-Scotch computes the top of the tree only, on the
++//       smallest power of two of processes that leaves at most
++//       STRUMPACK_PTS1_HYBRID_ROWS (700000) rows per subgraph, or on
++//       STRUMPACK_PTSCOTCH_NPROCS processes; the recursion of METIS_TREE inside each
++//       group of processes
++//   STRUMPACK_PTS1_KEEP_ROWS=1      the subtrees of the distributed tree are exchanged so
++//       that more rows stay on their side of the processes (every ordering with a
++//       distributed tree)
++//   STRUMPACK_PTS1_BAL=0.05         imbalance tolerance of PT-Scotch's separators (0.2)
++//   STRUMPACK_PTS1_UFACTOR=50       imbalance of the METIS separators inside the groups of
++//       the hybrid, in thousandths (METIS default 200)
++//   STRUMPACK_PTS1_LEAFMAP=1        every leaf of the distributed tree stays on one
++//       process (acts only when the tree has one leaf per process)
++#ifndef STRUMPACK_PTS1_LAB_HPP
++#define STRUMPACK_PTS1_LAB_HPP
++
++#include <cstdlib>
++#include <string>
++#include <utility>
++#include <vector>
++#include <iostream>
++#include "misc/MPIWrapper.hpp"
++
++namespace strumpack {
++  namespace pts1 {
++
++    inline bool stats() {
++      return std::getenv("STRUMPACK_PTS1_STATS") != nullptr;
++    }
++    inline int env_int(const char* name, int def) {
++      auto s = std::getenv(name);
++      return (s && *s) ? std::atoi(s) : def;
++    }
++    inline double env_double(const char* name, double def) {
++      auto s = std::getenv(name);
++      return (s && *s) ? std::atof(s) : def;
++    }
++
++    // Steps of this process. Every process must add the same names in the same order.
++    inline std::vector<std::pair<std::string,double>>& steps() {
++      static std::vector<std::pair<std::string,double>> s;
++      return s;
++    }
++    inline void add(const std::string& name, double t) {
++      for (auto& s : steps())
++        if (s.first == name) { s.second += t; return; }
++      steps().emplace_back(name, t);
++    }
++    struct Timer {
++      double t0;
++      Timer() : t0(MPI_Wtime()) {}
++      double lap() { double t = MPI_Wtime(), d = t - t0; t0 = t; return d; }
++    };
++    // Collective. Prints the steps and clears them.
++    inline void print_steps(const MPIComm& comm, const std::string& head) {
++      auto& s = steps();
++      std::vector<double> mx(s.size()), own(s.size());
++      for (std::size_t i=0; i<s.size(); i++) mx[i] = own[i] = s[i].second;
++      if (!mx.empty()) comm.all_reduce(mx.data(), mx.size(), MPI_MAX);
++      if (comm.is_root()) {
++        std::cout << head;
++        for (std::size_t i=0; i<s.size(); i++)
++          std::cout << " " << s[i].first << "=" << mx[i] << "/" << own[i];
++        std::cout << std::endl;
++      }
++      s.clear();
++    }
++
++    // amalgamate_separators: calls, and calls that changed the tree (on this process)
++    inline long long& amalg_calls() { static long long c = 0; return c; }
++    inline long long& amalg_ran() { static long long c = 0; return c; }
++
++  } // end namespace pts1
++} // end namespace strumpack
++
++#endif
