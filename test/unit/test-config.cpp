@@ -1677,6 +1677,20 @@ TEST_CASE("Config adaptive basis output with a Floquet wave vector", "[config][S
                     Catch::Matchers::ContainsSubstring("nonzero Floquet wave vector"));
 }
 
+TEST_CASE("Config element reordering with a partitioning file", "[config][Serial]")
+{
+  json config = {{"Problem", {{"Type", "Electrostatic"}, {"Output", "test_output"}}},
+                 {"Model", {{"Mesh", "test.msh"}, {"Partitioning", "parts.txt"}}},
+                 {"Domains", {{"Materials", {{{"Attributes", {1}}}}}}},
+                 {"Boundaries", json::object()}};
+  CHECK_NOTHROW(IoData(config, false));
+  config["Model"]["ReorderElements"] = true;
+  CHECK_THROWS_WITH(IoData(config, false), Catch::Matchers::ContainsSubstring(
+                                               "\"ReorderElements\" is not supported"));
+  config["Model"].erase("Partitioning");
+  CHECK_NOTHROW(IoData(config, false));
+}
+
 TEST_CASE("Config PML complex frequency shift", "[config][Serial]")
 {
   // For a static PML, the complex frequency shift is equivalent to a different real stretch
