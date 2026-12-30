@@ -19,6 +19,7 @@
 #include "fem/substructure.hpp"
 #include "fem/substructuremodel.hpp"
 #include "linalg/blockcyclic.hpp"
+#include "linalg/lowertriangle.hpp"
 #include "linalg/vector.hpp"
 #include "models/drivensubstructure.hpp"
 #include "models/environmentmodes.hpp"
@@ -527,10 +528,7 @@ void DrivenSubstructuredSweep::LoadModes(const std::string &path)
       continue;
     }
     model.modal.lambda.push_back(m.lambda[q]);
-    model.modal.norm.push_back(m.norm[q]);
-    model.modal.uK.push_back(matched->DualRows(m.uK[q], 1));
-    model.modal.uC.push_back(matched->DualRows(m.uC[q], 1));
-    model.modal.uM.push_back(matched->DualRows(m.uM[q], 1));
+    model.modal.u.push_back(matched->DualRows(m.u[q], 1));
     model.modal.src.insert(model.modal.src.end(), m.src.begin() + q * ne,
                            m.src.begin() + (q + 1) * ne);
     model.modal.port.insert(model.modal.port.end(), m.port.begin() + q * np,
@@ -842,13 +840,16 @@ void DrivenSubstructuredSweep::SampleEnvironment()
   // S_E at ω, the rational model's remainder with the modal part.
   auto full = [&](double omega)
   {
-    auto x = fit.Evaluate(omega);
+    Record r;
+    r.S = fit.Evaluate(omega);
     if (modes)
     {
-      ScaleRecord(x, true);
-      model.AddModalPart(omega, 1.0, x, comm);
+      ScaleRecord(r.S, true);
+      const auto [e0, e1] = TriangleShare(nG, comm);
+      r.S.resize(e1 - e0);
+      model.AddModalPart(omega, 1.0, r, comm);
     }
-    return x;
+    return std::move(r.S);
   };
   auto sample_passivity = [&](double omega)
   {
