@@ -193,7 +193,11 @@ template <OperatorType OperType>
 void MfemWrapperSolver<OperType>::DropSmallEntries()
 {
   const auto nnz_before = A->NNZ();
+  // On the device, hypre replaces the arrays of the matrix that MFEM keeps pointers to. On
+  // the host, it changes them in place.
+  A->HostReadWrite();
   A->DropSmallEntries(drop_small_entries_tol);
+  A->HypreRead();
   const auto nnz_after = A->NNZ();
 #if defined(MFEM_USE_MUMPS)
   if (auto *mumps = dynamic_cast<MumpsSolver *>(pc.get()))

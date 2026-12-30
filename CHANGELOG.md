@@ -384,6 +384,9 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     not match their data, and for truncated binary files, which could crash *Palace* or give
     a wrong mesh. They are now rejected with an error.
     [PR 1409](https://github.com/awslabs/palace/pull/1409).
+  - Fixed `config["Solver"]["Linear"]["DropSmallEntries"]` on GPUs, where the sparse direct
+    solver got a corrupted matrix. With cuDSS, the simulation crashed in the factorization.
+    [PR 1333](https://github.com/awslabs/palace/pull/1333).
 
 #### Documentation
 
