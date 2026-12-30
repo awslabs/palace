@@ -194,10 +194,12 @@ ConfigurePMLSubdomainSolver(const config::LinearSolverData &linear,
     case LinearSolver::STRUMPACK:
 #if defined(MFEM_USE_STRUMPACK)
       // Also maps the elimination tree by factor size, which does not change the accuracy.
+      // LAB (pts-lab2): the ordering of main for "Default".
       pc = std::make_unique<StrumpackComplexSolver>(
-          comm, linear.sym_factorization, SparseCompression::NONE, linear.strumpack_lr_tol,
-          linear.strumpack_butterfly_l, linear.strumpack_lossy_precision,
-          drop_small_entries, linear.reorder_reuse, print);
+          comm, GetStrumpackMainReordering(linear.sym_factorization),
+          SparseCompression::NONE, linear.strumpack_lr_tol, linear.strumpack_butterfly_l,
+          linear.strumpack_lossy_precision, drop_small_entries, linear.reorder_reuse,
+          print);
 #endif
       break;
     case LinearSolver::MUMPS:

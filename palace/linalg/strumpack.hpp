@@ -33,6 +33,30 @@ inline void ConfigureStrumpackPTScotch()
   setenv("SCOTCH_DETERMINISTIC", "1", 0);
 }
 
+// LAB (pts-lab2), not for a pull request: three column orderings of the STRUMPACK coarse
+// solvers (the real-valued StrumpackSolver and StrumpackComplexSolver) can be compared from
+// the configuration. "ColumnOrdering" omitted or "Default": the tree-parallel METIS nested
+// dissection (ReorderingStrategy::METIS_TREE of strumpack_metis_tree.diff), where one
+// process computes the top separators and the processes then order different parts of the
+// graph at the same time. "METIS": METIS on one process (the default of main). "PTScotch":
+// the PT-Scotch ordering as changed by the PT-Scotch separator ordering patch
+// (strumpack_ptscotch_ordering.diff), where PT-Scotch computes the distributed separators
+// and METIS orders the leaves. The mixed precision solver keeps the ordering of main for
+// every value.
+constexpr strumpack::ReorderingStrategy GetStrumpackCoarseDefaultReordering()
+{
+  return strumpack::ReorderingStrategy::METIS_TREE;
+}
+
+// LAB (pts-lab2): the ordering to pass to a StrumpackSolver or StrumpackComplexSolver which
+// must keep the ordering of main for "Default", METIS on one process (the solvers of the
+// mode eigenvalue problems and of the PML regions).
+inline SymbolicFactorization GetStrumpackMainReordering(SymbolicFactorization reorder)
+{
+  return (reorder == SymbolicFactorization::DEFAULT) ? SymbolicFactorization::METIS
+                                                     : reorder;
+}
+
 // Enable the STRUMPACK option which stores the fill-reducing permutation of the distributed
 // solver and its inverse (two integers per matrix row) once per node, in an MPI shared
 // memory window, instead of on every process. Palace enables it in all its STRUMPACK

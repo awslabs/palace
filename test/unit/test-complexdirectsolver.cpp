@@ -31,6 +31,7 @@
 #include "test-helpers.hpp"
 #include "utils/communication.hpp"
 #include "utils/configfile.hpp"
+#include "utils/enum_string.hpp"
 #include "utils/geodata.hpp"
 #include "utils/iodata.hpp"
 #include "utils/units.hpp"
@@ -222,6 +223,58 @@ TEST_CASE("STRUMPACK PT-Scotch column ordering", "[strumpack][Serial][Parallel]"
   CHECK(std::getenv("SCOTCH_DETERMINISTIC") != nullptr);
 }
 #endif
+
+TEST_CASE("STRUMPACK lab column orderings", "[strumpack][Serial][Parallel]")
+{
+  // LAB (pts-lab2): the three column orderings which the lab build compares reach
+  // STRUMPACK in the complex arithmetic solver and in the real-valued solver, and both
+  // solve accurately with each: "Default" is the tree-parallel METIS ordering, "METIS" is
+  // METIS on one process, "PTScotch" is the PT-Scotch ordering (separators by PT-Scotch,
+  // leaves by METIS).
+  MPI_Comm comm = Mpi::World();
+  const bool unsymmetric = GENERATE(false, true);
+  const auto ordering = GENERATE(
+      std::pair{SymbolicFactorization::DEFAULT, strumpack::ReorderingStrategy::METIS_TREE},
+      std::pair{SymbolicFactorization::METIS, strumpack::ReorderingStrategy::METIS}
+#if defined(STRUMPACK_USE_PTSCOTCH)
+      ,
+      std::pair{SymbolicFactorization::PTSCOTCH, strumpack::ReorderingStrategy::PTSCOTCH}
+#endif
+  );
+  const auto reorder = ordering.first;
+  const auto expected = ordering.second;
+  CAPTURE(unsymmetric, ToString(reorder));
+  StrumpackComplexSolver solver(comm, reorder, SparseCompression::NONE, 0.0, 0, 0, false,
+                                true, 0);
+  struct Probe : public StrumpackSolver
+  {
+    using StrumpackSolver::StrumpackSolver;
+    auto Ordering() const { return this->solver_->options().reordering_method(); }
+  };
+  auto real_solver =
+      std::make_unique<Probe>(comm, reorder, SparseCompression::NONE, 0.0, 0, 0, true, 0);
+  CHECK(real_solver->Ordering() == expected);
+  MfemWrapperSolver<ComplexOperator> ref(std::move(real_solver), true, true, false, true);
+  TestComplexDirectSolver(solver, ref, 1.0e-11, unsymmetric);
+  CHECK(solver.GetSolver().options().reordering_method() == expected);
+
+  // The solvers which keep the ordering of main ask for METIS instead of "Default".
+  CHECK(GetStrumpackMainReordering(SymbolicFactorization::DEFAULT) ==
+        SymbolicFactorization::METIS);
+  CHECK(
+      GetStrumpackMainReordering(reorder) ==
+      (reorder == SymbolicFactorization::DEFAULT ? SymbolicFactorization::METIS : reorder));
+
+  // The mixed precision solver keeps the default ordering of STRUMPACK for "Default".
+  struct ProbeMixed : public StrumpackMixedPrecisionSolver
+  {
+    using StrumpackMixedPrecisionSolver::StrumpackMixedPrecisionSolver;
+    auto Ordering() const { return this->solver_->options().reordering_method(); }
+  };
+  ProbeMixed mixed(comm, SymbolicFactorization::DEFAULT, SparseCompression::NONE, 0.0, 0, 0,
+                   true, 0);
+  CHECK(mixed.Ordering() == strumpack::ReorderingStrategy::METIS);
+}
 
 TEST_CASE("STRUMPACK complex arithmetic solver with compression",
           "[strumpack][Serial][Parallel]")

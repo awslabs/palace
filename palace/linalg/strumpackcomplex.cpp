@@ -9,6 +9,7 @@
 #include "linalg/complexcsr.hpp"
 #include "linalg/strumpack.hpp"
 #include "utils/communication.hpp"
+#include "utils/enum_string.hpp"
 
 namespace palace
 {
@@ -19,7 +20,7 @@ namespace
 // Options as for StrumpackSolver: the factorization is used as a preconditioner or direct
 // solver.
 void ConfigureOptions(strumpack::SPOptions<std::complex<double>> &opts,
-                      SymbolicFactorization reorder, int print)
+                      SymbolicFactorization reorder, int print, MPI_Comm comm)
 {
   opts.set_verbose(print > 1);
   opts.set_Krylov_solver(strumpack::KrylovSolver::DIRECT);
@@ -47,9 +48,15 @@ void ConfigureOptions(strumpack::SPOptions<std::complex<double>> &opts,
       break;
     case SymbolicFactorization::PORD:
     case SymbolicFactorization::DEFAULT:
-      // Should have good default.
+      // LAB (pts-lab2): the tree-parallel METIS ordering, as in StrumpackSolver.
+      opts.set_reordering_method(GetStrumpackCoarseDefaultReordering());
       break;
   }
+  // LAB (pts-lab2): one line per solver object names the ordering asked for.
+  Mpi::Print(comm,
+             " LAB pts-lab2: STRUMPACK solver object (complex), \"ColumnOrdering\": "
+             "\"{}\", ordering asked for: {}\n",
+             ToString(reorder), strumpack::get_name(opts.reordering_method()));
   opts.disable_gpu();
 }
 
@@ -96,7 +103,7 @@ void StrumpackComplexSolver::SetOperator(const ComplexOperator &op)
       solver = std::make_unique<
           strumpack::SparseSolverMPIDist<std::complex<double>, HYPRE_BigInt>>(comm,
                                                                               print > 1);
-      ConfigureOptions(solver->options(), reorder, print);
+      ConfigureOptions(solver->options(), reorder, print, comm);
       ConfigureStrumpackCompression(solver->options(), compression, lr_tol, butterfly_l,
                                     lossy_prec);
       EnableStrumpackSharedPermutation(solver->options());

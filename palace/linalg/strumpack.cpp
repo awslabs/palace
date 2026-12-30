@@ -7,6 +7,8 @@
 
 #include <complex>
 #include <type_traits>
+#include "utils/communication.hpp"
+#include "utils/enum_string.hpp"
 
 namespace palace
 {
@@ -116,6 +118,31 @@ StrumpackSolverBase<StrumpackSolverType>::StrumpackSolverBase(
     case SymbolicFactorization::DEFAULT:
       // Should have good default.
       break;
+  }
+  // LAB (pts-lab2): "Default" is the tree-parallel METIS ordering in the real-valued solver
+  // (see GetStrumpackCoarseDefaultReordering); the mixed precision solver keeps main's.
+  // One line per solver object names the ordering asked for (for the mixed precision
+  // solver, that of its single precision solver, which computes the ordering).
+  if constexpr (std::is_same_v<StrumpackSolverType, mfem::STRUMPACKSolver>)
+  {
+    if (reorder == SymbolicFactorization::DEFAULT)
+    {
+      this->SetReorderingStrategy(GetStrumpackCoarseDefaultReordering());
+    }
+    Mpi::Print(comm,
+               " LAB pts-lab2: STRUMPACK solver object (real), \"ColumnOrdering\": \"{}\", "
+               "ordering asked for: {}\n",
+               ToString(reorder),
+               strumpack::get_name(this->solver_->options().reordering_method()));
+  }
+  else
+  {
+    Mpi::Print(
+        comm,
+        " LAB pts-lab2: STRUMPACK solver object (mixed precision), \"ColumnOrdering\": "
+        "\"{}\", ordering asked for: {}\n",
+        ToString(reorder),
+        strumpack::get_name(this->solver_->solver().options().reordering_method()));
   }
   this->SetReorderingReuse(
       reorder_reuse);  // If true repeated calls use same sparsity pattern
