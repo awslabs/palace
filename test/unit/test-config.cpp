@@ -25,6 +25,7 @@
 #include <catch2/matchers/catch_matchers_string.hpp>
 #include "embedded_schema.hpp"
 #include "linalg/ksp.hpp"
+#include "utils/communication.hpp"
 #include "utils/configfile.hpp"
 #include "utils/enum_string.hpp"
 #include "utils/iodata.hpp"
@@ -5059,4 +5060,38 @@ TEST_CASE("Identification v2 CorrectedFrequencies: the sweep's samples it names,
       config::ElectrostaticSolverData(
           json{{"ResponseCorrection", config["Solver"]["SurfaceResponseCorrection"]}}),
       Catch::Matchers::ContainsSubstring("it is refused in the electrostatic block"));
+}
+
+// The problem-type refusal of "CorrectedFrequencies" on every rank, not the root's alone:
+// an eigenmode run with the key stops each process by the key's name.
+TEST_CASE("Identification v2 CorrectedFrequencies: refused by name on every rank of an "
+          "eigenmode run",
+          "[config][Serial][Parallel]")
+{
+  const json config = {{"Problem", {{"Type", "Eigenmode"}, {"Output", "test_output"}}},
+                       {"Model", {{"Mesh", "test.msh"}}},
+                       {"Domains", {{"Materials", {{{"Attributes", {1}}}}}}},
+                       {"Boundaries", json::object()},
+                       {"Solver",
+                        {{"Eigenmode", {{"Target", 1.0}}},
+                         {"SurfaceResponseCorrection",
+                          {{"Library", "fabrication-process.json"},
+                           {"TargetInterfaces", {1}},
+                           {"Developer", true},
+                           {"IdentificationV2", true},
+                           {"CorrectedFrequencies", {2.0}}}}}}};
+  int refused = 0;
+  try
+  {
+    const IoData iodata(config, false);
+  }
+  catch (const std::exception &e)
+  {
+    refused = std::string(e.what()).find("\"CorrectedFrequencies\" names the points of a "
+                                         "driven sweep") != std::string::npos;
+  }
+  CHECK(refused == 1);
+  int ranks_refused = refused;  // every rank's own refusal, summed over the ranks
+  Mpi::GlobalSum(1, &ranks_refused, Mpi::World());
+  CHECK(ranks_refused == Mpi::Size(Mpi::World()));
 }
