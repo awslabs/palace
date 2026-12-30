@@ -444,6 +444,13 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     ([catchorg/Catch2#3239](https://github.com/catchorg/Catch2/issues/3239)), so that the
     unit tests on MFEM's debug device and on GPUs failed.
     [PR 1383](https://github.com/awslabs/palace/pull/1383).
+  - The superbuild and the Spack package build SuperLU_DIST 9.4.0, which has the changes of
+    four of the patches of *Palace* for 9.3.1. The patches of the open pull requests
+    [xiaoyeli/superlu_dist#251](https://github.com/xiaoyeli/superlu_dist/pull/251) to
+    [#254](https://github.com/xiaoyeli/superlu_dist/pull/254) are rebased on it. The
+    superbuild builds LIBXSMM 2.1.1, the version of the updated spack-packages pin, which
+    has three of the patches of *Palace* for the Spack packages.
+    [PR XXXX](https://github.com/awslabs/palace/pull/XXXX).
 
 ## [0.20.0] - 2026-11-23
 
