@@ -353,7 +353,7 @@ ServingPlan PlanServing(const ServingRoute &route)
     PlanDefect("no wiring root (the plan is made on the root)");
   }
   const WiringRoot &w = *route.root;
-  const HandOver &h = route.handover;
+  const HandOver &h = route.handover.Whole();
   const auto &owners = w.handed.owners;
   const std::size_t no = h.owners.size();
   if (owners.size() != no || route.owner_row.size() != no || w.handed.S_um.size() != no ||
