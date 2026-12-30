@@ -704,6 +704,16 @@ double ComputeReferenceLength(const std::unique_ptr<mfem::Mesh> &mesh, MPI_Comm 
   return Lc_local;
 }
 
+void MarkForRefinement(mfem::ParMesh &mesh, NodalFields *fields)
+{
+  const auto record = fields ? fields->TakeRecord() : NodalFields::Record{};
+  mesh.Finalize(/*refine=*/true);
+  if (fields)
+  {
+    fields->Reassign(mesh, record);
+  }
+}
+
 void RefineMesh(const IoData &iodata, std::vector<std::unique_ptr<mfem::ParMesh>> &mesh,
                 NodalFields *fields)
 {

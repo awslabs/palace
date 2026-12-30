@@ -161,6 +161,13 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     current dipoles. The voltages in `port-V.csv` are those of the physical field instead of
     its periodic envelope.
     [PR 1415](https://github.com/awslabs/palace/pull/1415).
+  - Conformal AMR marks the mesh for refinement afresh, from its geometry, after every
+    refinement and on any number of processes. Before, a refinement kept the marks the
+    bisection hands down, except when a rebalance gathered the mesh and marked it afresh, so
+    the adapted mesh depended on the number of processes and on which steps rebalanced. It
+    no longer does: adapted meshes differ from before where a refinement was not followed by
+    a rebalance (on one process, or within `"MaximumImbalance"`), and have better shaped
+    elements there. [PR 1254](https://github.com/awslabs/palace/pull/1254).
 
 #### Performance Improvements
 
