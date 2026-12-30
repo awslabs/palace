@@ -729,10 +729,13 @@ TEST_CASE("ComplexKspSolver sparse direct solver with ComplexCoarseSolve",
     CHECK(pc->GetSolver().Height() == 2 * n);
   }
 
-  // The real-valued approximation, and the real-valued preconditioner matrix of PCMatReal
-  // (also with ComplexCoarseSolve): the real-valued solver, for a matrix of the same size.
-  for (const auto &options : {json{{"ComplexCoarseSolve", false}},
-                              json{{"ComplexCoarseSolve", true}, {"PCMatReal", true}}})
+  // The real-valued approximation (also with small entries dropped), and the real-valued
+  // preconditioner matrix of PCMatReal (also with ComplexCoarseSolve): the real-valued
+  // solver, for a matrix of the same size.
+  for (const auto &options :
+       {json{{"ComplexCoarseSolve", false}},
+        json{{"ComplexCoarseSolve", false}, {"DropSmallEntries", true}},
+        json{{"ComplexCoarseSolve", true}, {"PCMatReal", true}}})
   {
     INFO("options " << options.dump());
     DrivenTestProblem problem(LinearOptions(type, options));

@@ -194,9 +194,14 @@ void MfemWrapperSolver<OperType>::DropSmallEntries()
 {
   const auto nnz_before = A->NNZ();
   // On the device, hypre replaces the arrays of the matrix that MFEM keeps pointers to. On
-  // the host, it changes them in place.
+  // the host, it changes them in place, but not its device copy of the off-diagonal column
+  // map, which is freed here for hypre to create it again.
   A->HostReadWrite();
   A->DropSmallEntries(drop_small_entries_tol);
+#if defined(HYPRE_USING_GPU)
+  hypre_TFree(hypre_ParCSRMatrixDeviceColMapOffd((hypre_ParCSRMatrix *)*A),
+              HYPRE_MEMORY_DEVICE);
+#endif
   A->HypreRead();
   const auto nnz_after = A->NNZ();
 #if defined(MFEM_USE_MUMPS)
