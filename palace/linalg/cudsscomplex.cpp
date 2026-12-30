@@ -31,6 +31,14 @@ namespace palace
 namespace
 {
 
+#if CUDSS_VERSION >= 800
+constexpr auto CUDSS_INDEX_TYPE = CUDSS_R_32I;
+constexpr auto CUDSS_VALUE_TYPE = CUDSS_C_64F;
+#else
+constexpr auto CUDSS_INDEX_TYPE = CUDA_R_32I;
+constexpr auto CUDSS_VALUE_TYPE = CUDA_C_64F;
+#endif
+
 // Device buffer which grows to the largest size requested.
 struct DeviceBuffer
 {
@@ -234,17 +242,17 @@ void CuDSSComplexSolver::SetOperator(const ComplexOperator &op)
     const auto mview = symmetric ? CUDSS_MVIEW_LOWER : CUDSS_MVIEW_FULL;
     const auto nnz = static_cast<std::int64_t>(J.size());
 #if CUDSS_VERSION >= 800
-    PalaceCuDSSCall(cudssMatrixCreateCsr(&d.A, n_glob, n_glob, nnz, d.I.ptr, nullptr,
-                                         d.J.ptr, d.V.ptr, CUDA_R_32I, CUDA_R_32I,
-                                         CUDA_C_64F, mtype, mview, CUDSS_BASE_ZERO));
+    PalaceCuDSSCall(cudssMatrixCreateCsr(
+        &d.A, n_glob, n_glob, nnz, d.I.ptr, nullptr, d.J.ptr, d.V.ptr, CUDSS_INDEX_TYPE,
+        CUDSS_INDEX_TYPE, CUDSS_VALUE_TYPE, mtype, mview, CUDSS_BASE_ZERO));
 #else
     PalaceCuDSSCall(cudssMatrixCreateCsr(&d.A, n_glob, n_glob, nnz, d.I.ptr, nullptr,
-                                         d.J.ptr, d.V.ptr, CUDA_R_32I, CUDA_C_64F, mtype,
-                                         mview, CUDSS_BASE_ZERO));
+                                         d.J.ptr, d.V.ptr, CUDSS_INDEX_TYPE,
+                                         CUDSS_VALUE_TYPE, mtype, mview, CUDSS_BASE_ZERO));
 #endif
-    PalaceCuDSSCall(cudssMatrixCreateDn(&d.B, n_glob, 1, n_glob, nullptr, CUDA_C_64F,
+    PalaceCuDSSCall(cudssMatrixCreateDn(&d.B, n_glob, 1, n_glob, nullptr, CUDSS_VALUE_TYPE,
                                         CUDSS_LAYOUT_COL_MAJOR));
-    PalaceCuDSSCall(cudssMatrixCreateDn(&d.X, n_glob, 1, n_glob, nullptr, CUDA_C_64F,
+    PalaceCuDSSCall(cudssMatrixCreateDn(&d.X, n_glob, 1, n_glob, nullptr, CUDSS_VALUE_TYPE,
                                         CUDSS_LAYOUT_COL_MAJOR));
     if (distributed)
     {
