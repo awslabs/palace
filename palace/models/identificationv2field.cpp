@@ -2503,14 +2503,19 @@ std::vector<char> IndexHeaderBytes(const StoreIndex &index)
 
 // The rows a rank asked for (`asked`: its names, as texts) and of each listed one's checked
 // box parent, in the index's order, then the key refusals of their keys; with `with_files`,
-// then each listed name's checked files, by name. `rows_of`: each name's rows. A listed
-// name `checked` does not hold with its rows' sha256, or without files asked, throws.
+// then the listed names' checked files (`sent`: which), by name. `rows_of`: each name's
+// rows. A listed name whose rows pin other bytes than `checked` holds goes without files
+// and parent, its rows pinning an empty sha256 (refused by its rank), unless kServed sends
+// its kept files: then under the checked sha256. A listed name `checked` does not hold, or
+// kept without the files kHeld asks, throws (a defect).
 void PutRowsAsked(const StoreIndex &index, const CheckedEntries &checked,
                   const std::map<std::string, std::vector<std::size_t>> &rows_of,
                   const std::vector<char> &asked, std::size_t at, std::size_t end,
-                  bool with_files, std::vector<char> &out)
+                  bool with_files, CheckedFilesSent sent, std::vector<char> &out)
 {
   std::set<std::size_t> rows;
+  std::map<std::size_t, const std::string *> pin;  // a row's sha256 sent, if not its own
+  const std::string changed;                       // no bytes hash to it
   std::map<std::string, const EntryFiles *> files;
   while (at < end)
   {
@@ -2521,26 +2526,40 @@ void PutRowsAsked(const StoreIndex &index, const CheckedEntries &checked,
     {
       continue;  // not listed: held refused (LISTING) by its rank
     }
-    if (c == checked.end() ||
-        std::any_of(it->second.begin(), it->second.end(), [&](std::size_t r)
-                    { return index.rows[r].entry_json_sha256 != c->second.sha256; }))
+    if (c == checked.end())
     {
       throw std::runtime_error("the index lists build " + name +
                                ", but the store read before the solve did not check that "
-                               "entry.json (the library changed during the run?)");
+                               "entry.json");
     }
-    if (with_files && !c->second.files)
+    const bool kept = c->second.files.has_value();
+    if (with_files && sent == CheckedFilesSent::kHeld && !kept)
     {
       throw std::runtime_error("the store read before the solve kept no files of build " +
                                name + ", which the section pass holds");
     }
+    const bool served = with_files && sent == CheckedFilesSent::kServed && kept;
+    const bool changes =
+        std::any_of(it->second.begin(), it->second.end(), [&](std::size_t r)
+                    { return index.rows[r].entry_json_sha256 != c->second.sha256; });
     rows.insert(it->second.begin(), it->second.end());
+    for (const auto r : it->second)
+    {
+      if (served || changes)
+      {
+        pin[r] = served ? &c->second.sha256 : &changed;
+      }
+    }
+    if (changes && !served)
+    {
+      continue;  // held refused (JSON-SHA) by its rank: no parent, no files
+    }
     const auto p = rows_of.find(c->second.parent);
     if (!c->second.parent.empty() && p != rows_of.end())
     {
       rows.insert(p->second.begin(), p->second.end());
     }
-    if (with_files)
+    if (with_files && kept)
     {
       files.emplace(name, &*c->second.files);
     }
@@ -2550,8 +2569,9 @@ void PutRowsAsked(const StoreIndex &index, const CheckedEntries &checked,
   for (const auto r : rows)
   {
     const auto &row = index.rows[r];
-    for (const auto *text :
-         {&row.family, &row.key, &row.kind, &row.name, &row.entry_json_sha256, &row.state})
+    const auto p = pin.find(r);
+    const std::string &sha = (p != pin.end()) ? *p->second : row.entry_json_sha256;
+    for (const auto *text : {&row.family, &row.key, &row.kind, &row.name, &sha, &row.state})
     {
       PutText(out, *text);
     }
@@ -2637,7 +2657,7 @@ StoreIndex IndexOfBytes(const std::vector<char> &header, const std::vector<char>
 
 StoreIndex IndexRowsOfNames(const StoreIndex &index, const CheckedEntries &checked,
                             const std::vector<std::string> &names, MPI_Comm comm,
-                            std::map<std::string, EntryFiles> *files)
+                            std::map<std::string, EntryFiles> *files, CheckedFilesSent sent)
 {
   std::vector<char> asked;  // the rank's names (no entry.json is opened for them)
   for (const auto &name : names)
@@ -2666,7 +2686,8 @@ StoreIndex IndexRowsOfNames(const StoreIndex &index, const CheckedEntries &check
       {
         const auto start = rows.size(), at = static_cast<std::size_t>(plan.offsets[q]);
         PutRowsAsked(index, checked, rows_of, all, at,
-                     at + static_cast<std::size_t>(plan.counts[q]), files != nullptr, rows);
+                     at + static_cast<std::size_t>(plan.counts[q]), files != nullptr, sent,
+                     rows);
         counts[q] = static_cast<std::int64_t>(rows.size() - start);
       }
     }
@@ -2750,8 +2771,9 @@ std::vector<std::int64_t> PlacementWork(const fs::path &store, const StoreIndex 
 namespace
 {
 
-// Hold one build: read once (a name the index does not list held refused, LISTING); with
-// `files`, read from its files there (IndexRowsOfNames').
+// Hold one build: read once (a name the index does not list held refused, LISTING; one
+// whose row pins an empty sha256, JSON-SHA); with `files`, read from its files there
+// (IndexRowsOfNames').
 void HoldOne(HeldEntries &held, const fs::path &store, const StoreIndex &index,
              const std::string &name, const StoreReadOptions &options,
              const std::map<std::string, EntryFiles> *files = nullptr)
@@ -2772,6 +2794,15 @@ void HoldOne(HeldEntries &held, const fs::path &store, const StoreIndex &index,
   }
   const auto &row = *std::find_if(index.rows.begin(), index.rows.end(),
                                   [&](const StoreIndexRow &r) { return r.name == name; });
+  if (row.entry_json_sha256.empty())  // IndexRowsOfNames' changed build: never read
+  {
+    StoredBuild build;
+    build.row = row;
+    build.refusal =
+        StoreRefusal{"JSON-SHA", name + ": its row pins other bytes than the store read's"};
+    held.builds.emplace(name, std::move(build));
+    return;
+  }
   const auto sent =
       files ? files->find(name) : std::map<std::string, EntryFiles>::const_iterator();
   if (files && sent == files->end())

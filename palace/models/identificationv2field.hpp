@@ -365,6 +365,17 @@ std::vector<std::int64_t> FirstCandidateRows(const StoreIndex &index,
                                              const std::vector<std::string> &names,
                                              MPI_Comm comm);
 
+// Which checked files IndexRowsOfNames sends with the rows: kHeld, every listed name's (the
+// section pass holds each build from them); kServed, those the root keeps, with the rows
+// pinning the sha256 the store read checked (the served builds' records: a build served
+// from those bytes is described from them, whatever its row says now; a build without
+// kept files is read from the disk).
+enum class CheckedFilesSent : std::uint8_t
+{
+  kHeld,
+  kServed
+};
+
 // M2 (ruling WR-R58): THE INDEX HELD ON THE ROOT ALONE. `index` is the whole index on the
 // root (the other ranks pass an empty one); each rank passes the builds it may read. Each
 // rank gets the index's refusal, Test, R and fields without the two lists; every row of
@@ -372,14 +383,17 @@ std::vector<std::int64_t> FirstCandidateRows(const StoreIndex &index,
 // opens an entry.json), in the index's order; the key refusals of those rows' keys. With
 // `files` (given on every rank or on none), each listed name's checked files too, in the
 // same scatter, into *files. HoldEntries, ServeCandidates and ServeStoredModels read a
-// build of those names from it exactly as from the whole index. Collective; a failed read
-// or parse is thrown after the collectives (on the rank that met it: the caller tells it on
-// every rank), as is (on the root) a listed name `checked` (the root's) does not hold with
-// its row's sha256, or without files where `files` asks them (the library changed during
-// the run).
+// build of those names from it exactly as from the whole index. A listed name whose rows
+// pin other bytes than `checked` (the root's) holds (the library changed during the run) is
+// sent without files and parent, its rows with an empty sha256 that no bytes hash to: it
+// is held refused (JSON-SHA), as a changed entry.json is. Collective; a failed read or
+// parse is thrown after the collectives (on the rank that met it: the caller tells it on
+// every rank), as is (on the root) a listed name `checked` does not hold, or without files
+// where `files` asks them with kHeld (a defect of the program).
 StoreIndex IndexRowsOfNames(const StoreIndex &index, const CheckedEntries &checked,
                             const std::vector<std::string> &names, MPI_Comm comm,
-                            std::map<std::string, EntryFiles> *files = nullptr);
+                            std::map<std::string, EntryFiles> *files = nullptr,
+                            CheckedFilesSent sent = CheckedFilesSent::kHeld);
 
 // Each placement's work (gap of wording W4 of lane p7-4d): the stored triangle count (the
 // rows of T) of its first candidate whose index row is BUILT, read from T's NPY header; 0
@@ -397,7 +411,9 @@ std::vector<std::int64_t> PlacementWork(const fs::path &store, const StoreIndex 
 // exactly `names` (reads the missing, drops the others): a new block assignment
 // re-distributes by it. A name the index does not list is held refused (LISTING). `reads`
 // counts the builds read. With `files` (IndexRowsOfNames'), a listed name is read from its
-// files there and opens no entry.json (none there: a defect, std::logic_error).
+// files there and opens no entry.json (none there: a defect, std::logic_error). A name
+// whose rows pin an empty sha256 (IndexRowsOfNames' changed build) is held refused
+// (JSON-SHA), never read.
 struct HeldEntries
 {
   std::map<std::string, StoredBuild> builds;

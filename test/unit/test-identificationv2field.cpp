@@ -1564,8 +1564,9 @@ TEST_CASE(
       {"rep/p1", "box/a", "sec/c", "files of box/a", "files of rep/p1", "files of sec/c"}};
   CHECK(rows_of(lists[rank % 3], checked, true) == want[rank % 3]);
   // Every rank stops, told the build's name (StopOnAnyRank, as each caller tells it): a
-  // name the store read did not check (box/d), or checked with other bytes, asked by the
-  // last rank alone; one checked without files, asked with them (without them: its rows).
+  // name the store read did not check (box/d), asked by the last rank alone; one checked
+  // without files, asked with them (without them: its rows). One checked with other bytes
+  // than its row pins comes alone, without files (held refused by its rank: below).
   const auto told = [&](const Names &names, const CheckedEntries &c, bool with_files)
   {
     std::string local, text;
@@ -1593,13 +1594,87 @@ TEST_CASE(
             .find("the index lists build box/d,") != npos);
   auto other = checked;
   other.at("box/a").sha256 = "sha256:other bytes";
-  CHECK(told(rank == last ? Names{"box/a"} : Names{}, other, true)
-            .find("the index lists build box/a,") != npos);
+  CHECK(rows_of({"box/a"}, other, true) == Names{"box/a"});
   auto bare = checked;
   bare.at("sec/c").files.reset();
   CHECK(told(rank == last ? Names{"sec/c"} : Names{"box/b"}, bare, true)
             .find("kept no files of build sec/c") != npos);
   CHECK(rows_of({"sec/c"}, bare, false) == Names{"sec/c"});
+}
+
+// The hand-made index of three builds: rep/p1, its box build box/a, a section sec/c. The
+// store read checked box/a and sec/c with other bytes than their rows pin now (the library
+// changed during the run). No store on the disk: a read would refuse them LISTING.
+namespace
+{
+StoreIndex RepinnedIndex(CheckedEntries &checked)
+{
+  StoreIndex whole;
+  for (const auto &[family, key, name, parent] :
+       std::vector<std::array<std::string, 4>>{{"3D", "k1", "rep/p1", ""},
+                                               {"3D", "k3", "box/a", "rep/p1"},
+                                               {"SECTION", "s1", "sec/c", ""}})
+  {
+    whole.rows.push_back({family, key, family == "3D" ? "window-plain" : "", name,
+                          "sha256:" + name, "BUILT", true, std::nullopt});
+    EntryFiles f;
+    f.json = "the bytes of " + name, f.npz = true;
+    checked.emplace(
+        name,
+        CheckedEntry{(name == "rep/p1" ? "sha256:" : "sha256:other ") + name, parent, f});
+  }
+  return whole;
+}
+}  // namespace
+
+TEST_CASE(
+    "IdentificationV2 store: a listed build whose row pins other bytes than the store "
+    "read checked: the pass holds it refused (JSON-SHA) on every rank, the records "
+    "read its checked files",
+    "[identificationv2][Serial][Parallel]")
+{
+  CheckedEntries checked;
+  const StoreIndex whole = RepinnedIndex(checked);
+  const bool root = Mpi::Root(MPI_COMM_WORLD);
+  const std::vector<std::string> asked = {"box/a", "sec/c", "rep/p1"};  // every rank
+  const auto rows_asked =
+      [&](std::map<std::string, EntryFiles> &files, CheckedFilesSent sent)
+  {
+    return IndexRowsOfNames(root ? whole : StoreIndex{}, root ? checked : CheckedEntries{},
+                            asked, MPI_COMM_WORLD, &files, sent);
+  };
+  // THE PASS: box/a and sec/c come without files, their rows pinning no bytes; rep/p1 with
+  // its files; held from them, the two refused JSON-SHA and never read.
+  std::map<std::string, EntryFiles> files;
+  const StoreIndex rows = rows_asked(files, CheckedFilesSent::kHeld);
+  REQUIRE(rows.rows.size() == 3);
+  for (const auto &r : rows.rows)
+  {
+    CHECK(r.entry_json_sha256 == (r.name == "rep/p1" ? "sha256:rep/p1" : ""));
+  }
+  REQUIRE(files.size() == 1);
+  CHECK(files.at("rep/p1").json == checked.at("rep/p1").files->json);
+  HeldEntries held;
+  HoldEntries(held, "/nonexistent-store", rows, asked, StoreReadOptions{}, &files);
+  int refused = 0;
+  for (const auto &name : {"box/a", "sec/c"})
+  {
+    const auto &b = held.builds.at(name);
+    refused += (b.refusal && b.refusal->check == "JSON-SHA") ? 1 : 0;
+  }
+  CHECK(held.reads == 1);  // rep/p1 alone (refused by its own checks: the bytes by hand)
+  Mpi::GlobalSum(1, &refused, MPI_COMM_WORLD);
+  CHECK(refused == 2 * Mpi::Size(MPI_COMM_WORLD));
+  // THE RECORDS: every kept build's files, its rows pinning the checked sha256.
+  std::map<std::string, EntryFiles> kept;
+  const StoreIndex described = rows_asked(kept, CheckedFilesSent::kServed);
+  REQUIRE(described.rows.size() == 3);
+  REQUIRE(kept.size() == 3);
+  for (const auto &r : described.rows)
+  {
+    CHECK(r.entry_json_sha256 == checked.at(r.name).sha256);
+    CHECK(kept.at(r.name).json == checked.at(r.name).files->json);
+  }
 }
 
 TEST_CASE_METHOD(

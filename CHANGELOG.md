@@ -3516,9 +3516,12 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     alone and receives their index rows, their parents' rows and those bytes in one
     exchange, so that no process opens an entry.json in the section pass (each held
     build's entry.npz is still read by its process). Every output is unchanged, at every
-    process count. Stricter: the bytes are the checked ones; an index row whose sha256 is
-    not the one the store read checked (the library changed during the run) is a stop on
-    every process by the build's name.
+    process count. A run serves and describes its section builds from the bytes its store
+    read checked: an entry.json changed on disk under the run changes nothing served from
+    them (the served builds' records are read from them too); an index row that pins other
+    bytes than the store read checked (the library changed during the run) holds its build
+    refused (JSON-SHA), its pieces served by the next candidate or raw and counted, as a
+    changed entry.json is.
 
   - THE SERVING'S ORCHESTRATION IN BYTES (identification v2): the stored 3D models are
     placed in rounds whose size follows a byte law (a stored triangle's bytes counting the
