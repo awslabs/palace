@@ -676,11 +676,14 @@ void FloquetPortData::Initialize(double omega)
     }
     if (order.m == 0 && order.n == 0)
     {
-      // The Robin reference keeps the complex root of an order with loss or gain, also with
-      // Re{γ²} ≤ 0 (Re ε < 0). A lossless evanescent order, or one at cutoff, carries no
-      // power and keeps a zero reference. ComputeIncidentNormalization rejects an order
-      // which carries no power outward as the incident mode.
-      gamma0 = (ModalPower(order, true) != 0.0)
+      // The Robin reference is all that the orders above MaxOrder see of the port medium.
+      // It is the root of this order if it carries power outward, or if Re ε < 0: the
+      // evanescent orders then all have reactances of one sign, and reflect less from the
+      // root than from zero. For Re ε > 0, the reactance of the TM orders has the opposite
+      // sign and can resonate with the root, so the reference of any other evanescent order
+      // is zero. ComputeIncidentNormalization rejects an order which carries no power
+      // outward as the incident mode.
+      gamma0 = (ModalPower(order, true) > 0.0 || mu_eps_port.real() < 0.0)
                    ? mode_assembly::PropagationConstant(order.gamma_sq)
                    : 0.0;
     }
@@ -727,8 +730,8 @@ std::complex<double> FloquetPortData::ComputeDtNFullCoeff(const FloquetOrder &or
                                                           bool is_te) const
 {
   // Return the full DtN coefficient g_full = iλ/(μ|Γ|) (NOT the correction g_full -
-  // g_uniform). The outgoing root covers propagating (iγ), evanescent (|γ|), and lossy
-  // orders alike.
+  // g_uniform). The root covers propagating (iγ) and evanescent (|γ|) orders alike, also
+  // with loss or gain.
   if (order.gamma_sq == 0.0)
   {
     return 0.0;

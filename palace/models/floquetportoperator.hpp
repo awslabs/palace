@@ -102,8 +102,8 @@ public:
 
   // Access the enumerated orders (for CSV column setup).
   const auto &GetOrders() const { return orders; }
-  // Propagation constant of the (0,0) TE mode, the Robin reference iγ₀/μ (complex in a
-  // lossy port medium).
+  // Propagation constant of the (0,0) TE mode, the Robin reference iγ₀/μ (complex in a port
+  // medium with loss or gain), or zero (see Initialize).
   std::complex<double> GetGamma0() const { return gamma0; }
 
   // Check if mode (m, n, is_te) is part of the incident excitation at this port.

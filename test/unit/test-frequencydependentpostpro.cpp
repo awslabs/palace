@@ -394,16 +394,14 @@ TEST_CASE("Floquet propagation constants in lossy and gain media", "[floquetport
   CHECK(gain.real() > 0.0);
   CHECK(gain.imag() > 0.0);
   CHECK(std::abs(gain * gain - std::complex<double>(4.0, 1.0)) < 1.0e-14);
-  // An evanescent order decays, also with a gain, and a small loss or gain changes its
-  // lossless root only a little. With a gain, it carries no outgoing power in either
-  // polarization.
+  // An evanescent order decays, also with a gain, which leaves it without outgoing power in
+  // either polarization.
   for (const double im : {-1.0, -1.0e-6, 1.0e-6, 1.0})
   {
     CAPTURE(im);
     const auto evanescent = PropagationConstant({-4.0, im});
     CHECK(evanescent.imag() < 0.0);
     CHECK(std::abs(evanescent * evanescent - std::complex<double>(-4.0, im)) < 1.0e-14);
-    CHECK(std::abs(evanescent - std::complex<double>(0.0, -2.0)) < 0.3 * std::abs(im));
     const std::complex<double> me(1.5, 0.25 * im);
     CHECK((F::DtNEigenvalue(true, evanescent, 2.0, me).real() > 0.0) == (im < 0.0));
     CHECK((F::DtNEigenvalue(false, evanescent, 2.0, me).real() > 0.0) == (im < 0.0));

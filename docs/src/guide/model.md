@@ -176,9 +176,10 @@ warning identifying the detected frequency intervals where the complete model, a
 terms together, has gain (a negative dissipated power), and whether they overlap the
 requested band. The field solve uses the model as given. This interval search is sampled,
 not an all-frequency passivity certificate. Wave ports and Floquet ports next to a material
-with gain assume that the gain is weak: a field that is evanescent without the gain still
-decays. This can be wrong for a strongly active material, for example at an inverted
-resonance with ``\mathrm{Re}\,\epsilon < 0``.
+with gain assume that the gain is weak: a mode decays away from the port where the square of
+its propagation constant has a negative real part, and propagates away from it otherwise.
+This can be wrong for a strongly active material, for example at an inverted resonance with
+``\mathrm{Re}\,\epsilon < 0``.
 
 A `PoleResidue` term specifies a susceptibility, not a model of the polarization, and so
 not its stored energy: the same susceptibility has realizations with different stored
