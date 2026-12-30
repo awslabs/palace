@@ -343,6 +343,10 @@ public:
                      double length_scale = 1.0);
   ~DrivenSubstructure();
 
+  // Shares the order of the environment with other substructures of the same attributes,
+  // options and bordering, made by the first condensation (see SchurOptions::order).
+  void ShareOrder(std::shared_ptr<NestedDissectionOrder> nd) { order = std::move(nd); }
+
   // Condense the environment at the angular frequency ω (nondimensional): S_E(ω) (see
   // TakeSchur), and ny vectors y of the environment's interior and Γ (its sources and
   // functionals) bordering its system: their condensations onto Γ, y_Γ - A_ΓE A_EE^-1 y_E,
@@ -448,6 +452,7 @@ private:
   EnvironmentCondensation condensation = EnvironmentCondensation::DEFAULT;
   long long leaf_rows = kNestedDissectionLeafRows;
   double compression_tol = 0.0;
+  std::shared_ptr<NestedDissectionOrder> order;
   std::vector<int> region_attrs;
   SubstructureInterface iface;
   // The frequency of the last condensation (-1 before the first).
