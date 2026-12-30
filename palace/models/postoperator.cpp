@@ -2310,13 +2310,22 @@ void PostOperator<solver_t>::MeasureFloquetPortsPlaneWave() const
                     << ": its order must be an output order of the port (MaxOrder)!");
     const std::complex<double> a_inc = std::sqrt(power) * s / std::abs(s);
 
+    // The offset of the illuminated port also moves the reference plane of the incident
+    // wave, with the normal wavenumber k |khat . n| of the plane wave, and that of each
+    // port those of its outgoing orders, as for the excitation of a port (see
+    // MeasureSParameter).
+    const std::complex<double> src_deembed =
+        port_in.GetDeembeddingFactor(measurement_cache.freq.real() / src.c *
+                                     std::abs(src.direction * port_in.GetNormal()));
+
     measurement_cache.floquet_circular_output = false;
     for (const auto &[idx, port] : floquet_port_op)
     {
       auto S_all = (idx == *illuminated) ? S_s : port.GetAllSParameters(*E);
       for (auto &[key, S] : S_all)
       {
-        S /= a_inc;
+        const auto &[m, n, is_te] = key;
+        S *= src_deembed * port.GetDeembeddingFactor(m, n) / a_inc;
       }
       measurement_cache.floquet_port_s[idx] = std::move(S_all);
     }
@@ -2479,15 +2488,22 @@ void PostOperator<solver_t>::MeasureSParameter() const
         (drive_port_type == PortType::LumpedPort)
             ? fem_op->GetLumpedPortOp().GetPort(drive_port_idx).GetExcitationWeight()
             : std::complex<double>{1.0, 0.0};
-    // Per-side wave-port de-embedding factor: exp(i·kₙ·d_offset) when the port is a
-    // wave port with a non-zero offset; 1 otherwise (lumped and Floquet ports have no
-    // offset). Applied independently on the source and observation sides, so cross-type S
-    // (lumped↔wave, Floquet↔wave) gets the correct single-sided phase.
-    const std::complex<double> src_deembed =
-        (drive_port_type == PortType::WavePort)
-            ? std::exp(1i * fem_op->GetWavePortOp().GetPort(drive_port_idx).kn0 *
-                       fem_op->GetWavePortOp().GetPort(drive_port_idx).d_offset)
-            : std::complex<double>{1.0, 0.0};
+    // Per-side de-embedding factor: exp(i·kₙ·d_offset) when the port is a wave port, and
+    // exp(i·γ₀₀·d_offset) of its incident (0,0) order when it is a Floquet port, with a
+    // non-zero offset; 1 otherwise (lumped ports have no offset). Applied independently on
+    // the source and observation sides, so cross-type S (lumped↔wave, Floquet↔wave,
+    // lumped↔Floquet) gets the correct single-sided phase.
+    std::complex<double> src_deembed{1.0, 0.0};
+    if (drive_port_type == PortType::WavePort)
+    {
+      const auto &data = fem_op->GetWavePortOp().GetPort(drive_port_idx);
+      src_deembed = std::exp(1i * data.kn0 * data.d_offset);
+    }
+    else if (drive_port_type == PortType::FloquetPort)
+    {
+      src_deembed =
+          fem_op->GetFloquetPortOp().GetPort(drive_port_idx).GetDeembeddingFactor(0, 0);
+    }
 
     // Next to the excitation of a plane wave, only the Floquet port S-parameters are
     // written (PostOperatorCSV::InitializePortS), so those of the lumped and wave ports are
@@ -2530,14 +2546,18 @@ void PostOperator<solver_t>::MeasureSParameter() const
       }
     }
 
-    // Floquet port S-parameters (already post-processed in MeasureFloquetPorts). Floquet
-    // observation has no d_offset — only the source-side factor applies.
+    // Floquet port S-parameters (already post-processed in MeasureFloquetPorts), with the
+    // source and the observation de-embedding factors: each order with its own propagation
+    // constant.
     for (auto &[port_idx, S_map] : measurement_cache.floquet_port_s)
     {
+      const auto &port = fem_op->GetFloquetPortOp().GetPort(port_idx);
       for (auto &[key, S] : S_map)
       {
+        const auto &[m, n, is_te] = key;
         S /= drive_weight;
         S *= src_deembed;
+        S *= port.GetDeembeddingFactor(m, n);
       }
     }
     PrintFloquetPortS(drive_port_idx);

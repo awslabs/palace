@@ -1,6 +1,6 @@
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
-  "$id": "urn:palace:schema:8-0-0",
+  "$id": "urn:palace:schema:8-1-0",
   "title": "Configuration File Schema",
   "description": "Palace configuration file schema for 3D electromagnetic simulations.",
   "type": "object",
@@ -2254,6 +2254,12 @@
           "type": "integer",
           "description": "Maximum diffraction order index to include. If omitted, Palace starts from `3` and caps each lattice direction at the mesh Nyquist limit `max(1, floor(p \u00d7 \u03c0 / (|b_i| \u00d7 h_max)))`, where `p` is the maximum element order, `b_i` is a reciprocal lattice vector, and `h_max` is the maximum port-boundary element size. `0` includes only the specular `(0, 0)` order.",
           "minimum": 0
+        },
+        "Offset": {
+          "type": "number",
+          "description": "Offset distance used for S-parameter de-embedding for this Floquet port, specified in mesh length units: the reference plane of its S-parameters moves into the model by this distance along the port normal, through the homogeneous medium of the port. Each diffraction order is de-embedded with its own normal propagation constant.",
+          "minimum": 0.0,
+          "default": 0.0
         }
       }
     },

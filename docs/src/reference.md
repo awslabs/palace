@@ -618,8 +618,12 @@ specifying an offset distance ``d`` for each wave port:
 \tilde{S}_{ij} = S_{ij}e^{ik_{n,i}d_i}e^{ik_{n,j}d_j} \,.
 ```
 
-Lumped and Floquet ports have ``d = 0``, so the S-parameters between a wave port and a port of
-another type carry the factor of the wave port once, whichever of the two is excited.
+Floquet ports are de-embedded in the same way, order by order: the S-parameter of the outgoing
+order ``(m,n)`` at a Floquet port ``i`` has the factor ``e^{i\gamma_{mn,i}d_i}`` with the normal
+propagation constant ``\gamma_{mn,i}`` of the order at that port, and the excited specular
+order of a driven Floquet port ``j`` contributes ``e^{i\gamma_{00,j}d_j}``. Lumped ports have
+``d = 0``, so the S-parameters between a wave or Floquet port and a lumped port carry the factor
+of the former once, whichever of the two is excited.
 
 With a [Floquet wave vector](#Floquet-periodic-boundary-conditions) ``\bm{k}_p``, the
 solution and the field output are the periodic envelope ``\bm{E}_p`` of the physical field

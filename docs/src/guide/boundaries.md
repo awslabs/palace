@@ -767,6 +767,13 @@ for implementation details.
     oblique incidence. For the excitation of a single
     [plane wave](../features/planewave.md) instead of a port, the S-parameters are
     normalized to the incident plane wave, which enters through one of the ports.
+    As for wave ports, `"Offset"` moves the reference plane of the S-parameters of the
+    port into the model by a distance ``d`` along its normal: each propagating order is
+    de-embedded with its own normal propagation constant ``\gamma_{mn}``, which depends on
+    the frequency and on the angle of incidence, and the incident wave, the (0,0) order of
+    a driven port or a plane wave which enters through the port, with its own. The
+    reference plane must stay in the homogeneous medium of the port, for example to refer
+    the reflection phase of the unit cell of a metasurface to its surface.
 
     The port boundary must be planar and on the true boundary of the computational domain.
     The medium adjacent to the port must be homogeneous and isotropic. For a

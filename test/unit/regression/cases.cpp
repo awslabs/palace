@@ -4711,6 +4711,53 @@ TEST_CASE("floquet_vacuum_circular_oblique", "[Serial][Parallel][Regression]")
                                   "circular_oblique", opts);
 }
 
+// Adaptive sweep from 1 to 3 GHz of a 5 mm slab of eps_r = 4 between vacuum Floquet ports,
+// 3.75 cm away on each side, at 30 deg incidence in TE, for the excitation of port 1 and
+// for a plane wave which enters through it. The offset of port 1 moves its reference plane
+// to the slab, and that of port 2 moves its own by 1 cm, so the reflection is that of
+// Fresnel with no phase, and the transmission has the phase of the remaining 2.75 cm, at
+// every frequency.
+TEST_CASE("floquet_slab_offset", "[Serial][Parallel][GPU][Regression]")
+{
+  palace::test::RegressionOptions opts;
+  opts.paraview_fields = false;
+  opts.unstored_files = {"domain-E.csv", "error-indicators.csv"};
+  opts.custom_checks["port-floquet-S.csv"] =
+      [](palace::Table &actual, palace::Table &, const std::filesystem::path &)
+  {
+    REQUIRE(actual.n_rows() == 5);
+    REQUIRE(actual.n_cols() == 17);
+    constexpr std::complex<double> imaginary{0.0, 1.0};
+    const double n = 2.0, d = 0.005, gap = 0.0275, theta = std::numbers::pi / 6.0;
+    const double cos_1 = std::cos(theta),
+                 cos_2 = std::sqrt(1.0 - std::pow(std::sin(theta) / n, 2));
+    const double r_12 = (cos_1 - n * cos_2) / (cos_1 + n * cos_2);
+    for (std::size_t row = 0; row < actual.n_rows(); row++)
+    {
+      const double k0 = 2.0 * std::numbers::pi * 1.0e9 * actual[0].data[row] / 299792458.0;
+      const auto q = std::exp(-imaginary * k0 * n * d * cos_2);
+      const auto denominator = 1.0 - r_12 * r_12 * q * q;
+      const auto reflection = r_12 * (1.0 - q * q) / denominator;
+      // The TE unit vectors of the two ports are opposite.
+      const auto transmission =
+          -(1.0 - r_12 * r_12) * q / denominator * std::exp(-imaginary * k0 * cos_1 * gap);
+      for (std::size_t col = 1; col + 1 < actual.n_cols(); col += 2)
+      {
+        const auto &header = actual[col].header_text;
+        INFO("Floquet channel: " << header << " at " << actual[0].data[row] << " GHz");
+        const auto S = std::polar(std::pow(10.0, actual[col].data[row] / 20.0),
+                                  actual[col + 1].data[row] * std::numbers::pi / 180.0);
+        const auto expected = header.starts_with("|S[P1(0;0)TE]") ? reflection
+                              : header.starts_with("|S[P2(0;0)TE]")
+                                  ? transmission
+                                  : std::complex<double>{};
+        CHECK(std::abs(S - expected) < 1.0e-5);
+      }
+    }
+  };
+  palace::test::RunRegressionCase("dielectric_slab", "offset.json", "offset", opts);
+}
+
 // Adaptive sweep of a 5 mm slab with the Lorentz permittivity 2 + f0^2 / (f0^2 - f^2 +
 // i gamma f), f0 = 2 GHz and gamma = 0.2 GHz, between vacuum Floquet ports at normal
 // incidence. Nine frequencies from 1 to 3 GHz cross the resonance and the band of negative

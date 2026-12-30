@@ -473,4 +473,137 @@ TEST_CASE_METHOD(test::SharedTempDir,
   }
 }
 
+// =============================================================================
+// De-embedding of the S-parameters to a reference plane
+// =============================================================================
+TEST_CASE_METHOD(test::SharedTempDir, "Floquet port de-embedding to an interface",
+                 "[floquetport][Serial][Parallel]")
+{
+  // A plane wave incident at 20° from a dielectric, ε = 4, at the excited port 1 (z = 0)
+  // on vacuum (z > L / 2), with port 2 at z = L. Both ports are de-embedded by L / 2 to the
+  // interface, where the S-parameters are the Fresnel coefficients of the interface in
+  // power waves: S11 = r = (λ₁ − λ₂) / (λ₁ + λ₂) and |S21| = 2 √(λ₁ λ₂) / (λ₁ + λ₂), with
+  // the DtN eigenvalues λ = γ (TE) and ω²ε/γ (TM). S21 is then real: its sign depends on
+  // the TE/TM bases of the two ports. Without the offsets, S11 has the phase of the path
+  // to the interface and back, exp(−2i γ₁ L / 2), which the offset of port 1 removes on
+  // both the incident and the reflected waves.
+  using json = nlohmann::json;
+  const bool is_te = GENERATE(true, false);
+  CAPTURE(is_te);
+  MPI_Comm comm = Mpi::World();
+  IoData iodata{Units(1.0e-3, 1.0e-3)};
+  iodata.model.L0 = 1.0e-3;
+  iodata.model.Lc = 1.0;
+  iodata.problem.type = ProblemType::DRIVEN;
+  iodata.solver.order = 3;
+  iodata.solver.driven.sample_f = {100.0};  // GHz
+  iodata.solver.linear.mg_max_levels = 1;
+  iodata.solver.linear.complex_coarse_solve = true;
+  iodata.solver.linear.tol = 1.0e-10;
+  constexpr double eps1 = 4.0, eps2 = 1.0;
+  const double k0 = 2.0 * std::numbers::pi * 1.0e11 * 1.0e-3 / electromagnetics::c0_;
+  const double kF = std::sqrt(eps1) * k0 * std::sin(20.0 * std::numbers::pi / 180.0);
+  constexpr double a = 0.5, L = 0.25;
+  iodata.domains = config::DomainData(
+      json{{"Materials",
+            json::array({{{"Attributes", json::array({1})}, {"Permittivity", eps1}},
+                         {{"Attributes", json::array({2})}, {"Permittivity", eps2}}})}});
+  iodata.boundaries = config::BoundaryData(
+      json{{"Periodic",
+            {{"FloquetWaveVector", json::array({kF, 0.0, 0.0})},
+             {"BoundaryPairs", json::array({{{"DonorAttributes", json::array({5})},
+                                             {"ReceiverAttributes", json::array({3})}},
+                                            {{"DonorAttributes", json::array({2})},
+                                             {"ReceiverAttributes", json::array({4})}}})}}},
+           {"FloquetPort", json::array({{{"Index", 1},
+                                         {"Attributes", json::array({1})},
+                                         {"Excitation", 1},
+                                         {"IncidentPolarization", is_te ? "TE" : "TM"},
+                                         {"MaxOrder", 0},
+                                         {"Offset", 0.5 * L}},
+                                        {{"Index", 2},
+                                         {"Attributes", json::array({6})},
+                                         {"MaxOrder", 0},
+                                         {"Offset", 0.5 * L}}})}});
+  iodata.CheckConfiguration();
+  iodata.model.mesh = (temp_dir / "floquet_interface.mesh").string();
+  if (Mpi::Root(comm))
+  {
+    auto box = mfem::Mesh::MakeCartesian3D(3, 3, 8, mfem::Element::HEXAHEDRON, a, a, L);
+    mfem::Vector center(3);
+    for (int e = 0; e < box.GetNE(); e++)
+    {
+      box.GetElementCenter(e, center);
+      box.SetAttribute(e, (center(2) < 0.5 * L) ? 1 : 2);
+    }
+    box.SetAttributes();
+    std::ofstream ofs(iodata.model.mesh);
+    box.Print(ofs);
+  }
+  Mpi::Barrier(comm);
+  auto smesh = mesh::Load(iodata, comm);
+  iodata.NondimensionalizeInputs(smesh);
+  std::vector<std::unique_ptr<Mesh>> mesh;
+  mesh.push_back(std::make_unique<Mesh>(mesh::Partition(iodata, std::move(smesh), comm)));
+  SpaceOperator space_op(iodata, mesh);
+
+  const double omega = iodata.solver.driven.sample_f.front();
+  auto &floquet_op = space_op.GetFloquetPortOp();
+  floquet_op.Initialize(omega);
+
+  ComplexVector E;
+  {
+    auto K = space_op.GetStiffnessMatrix<ComplexOperator>(Operator::DIAG_ONE);
+    auto C = space_op.GetDampingMatrix<ComplexOperator>(Operator::DIAG_ZERO);
+    auto M = space_op.GetMassMatrix<ComplexOperator>(Operator::DIAG_ZERO);
+    auto A2 = space_op.GetExtraSystemOperator(omega, Operator::DIAG_ZERO);
+    auto A = space_op.GetSystemMatrix(1.0 + 0.0i, 1i * omega, -omega * omega + 0.0i,
+                                      K.get(), C.get(), M.get(), A2.get());
+    auto P = space_op.GetPreconditionerMatrix<ComplexOperator>(
+        1.0 + 0.0i, 1i * omega, -omega * omega + 0.0i, omega);
+    ComplexKspSolver ksp(iodata, space_op.GetNDSpaces(), &space_op.GetH1Spaces());
+    ksp.SetOperators(*A, *P);
+    ComplexVector RHS;
+    RHS.UseDevice(true);
+    E.UseDevice(true);
+    REQUIRE(space_op.GetExcitationVector(1, omega, RHS));
+    E.SetSize(RHS.Size());
+    E = 0.0;
+    ksp.Mult(RHS, E);
+  }
+  GridFunction E_gf(space_op.GetNDSpace(), true);
+  E_gf.Real().SetFromTrueDofs(E.Real());
+  E_gf.Imag().SetFromTrueDofs(E.Imag());
+
+  const auto &port1 = floquet_op.GetPort(1), &port2 = floquet_op.GetPort(2);
+  const auto S1 = port1.GetAllSParameters(E_gf, true);
+  const auto S2 = port2.GetAllSParameters(E_gf);
+  REQUIRE(S1.size() == 2);
+  REQUIRE(S2.size() == 2);
+
+  // The de-embedding factors exp(i γ d) of the specular order at each port, with d in the
+  // nondimensional length units of the solver.
+  const double gamma1 = std::sqrt(eps1 * k0 * k0 - kF * kF);
+  const double gamma2 = std::sqrt(eps2 * k0 * k0 - kF * kF);
+  const auto f1 = port1.GetDeembeddingFactor(0, 0), f2 = port2.GetDeembeddingFactor(0, 0);
+  CHECK(std::abs(f1 - std::exp(0.5i * gamma1 * L)) < 1.0e-12);
+  CHECK(std::abs(f2 - std::exp(0.5i * gamma2 * L)) < 1.0e-12);
+
+  // As in PostOperator::MeasureSParameter: the factor of the driven port 1 on every
+  // S-parameter, and that of the observing port.
+  const auto S11 = S1.at({0, 0, is_te}) * f1 * f1;
+  const auto S21 = S2.at({0, 0, is_te}) * f1 * f2;
+  const double lambda1 = is_te ? gamma1 : eps1 * k0 * k0 / gamma1;
+  const double lambda2 = is_te ? gamma2 : eps2 * k0 * k0 / gamma2;
+  const double r = (lambda1 - lambda2) / (lambda1 + lambda2);
+  const double t = 2.0 * std::sqrt(lambda1 * lambda2) / (lambda1 + lambda2);
+  REQUIRE_THAT(r * r + t * t, WithinRel(1.0, 1.0e-14));
+  CAPTURE(S11, r, S21, t);
+  CHECK(std::abs(S11 - r) < 1.0e-6);
+  CHECK(std::abs(std::abs(S21) - t) < 1.0e-6);
+  CHECK(std::abs(S21.imag()) < 1.0e-6);
+  CHECK(std::abs(S1.at({0, 0, !is_te})) < 1.0e-8);
+  CHECK(std::abs(S2.at({0, 0, !is_te})) < 1.0e-8);
+}
+
 }  // namespace palace

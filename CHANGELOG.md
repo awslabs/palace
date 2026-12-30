@@ -97,6 +97,11 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     a periodic cell, normalized to the incident plane wave: the reflection and transmission
     coefficients of each diffraction order
     [PR 1324](https://github.com/awslabs/palace/pull/1324).
+  - Added `"Offset"` to `config["Boundaries"]["FloquetPort"]`: as for wave ports, the
+    S-parameters of a Floquet port are de-embedded to a reference plane inside the model,
+    each diffraction order with its own normal propagation constant, for the excitations of
+    ports and of plane waves. SchemaVer 8-1-0
+    [PR XXXX](https://github.com/awslabs/palace/pull/XXXX).
 
 #### Interface Changes
 
