@@ -1578,7 +1578,7 @@ TEST_CASE(
     {
       local = e.what();
     }
-    CHECK(!local.empty());
+    CHECK(local.empty() == !root);  // the root's failure: no other rank parses an answer
     try
     {
       StopOnAnyRank(MPI_COMM_WORLD, local);
@@ -1587,6 +1587,7 @@ TEST_CASE(
     {
       text = e.what();
     }
+    CHECK(text.find("end early") == std::string::npos);
     return text;
   };
   const auto npos = std::string::npos;

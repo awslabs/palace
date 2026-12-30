@@ -388,8 +388,9 @@ enum class CheckedFilesSent : std::uint8_t
 // sent without files and parent, its rows with an empty sha256 that no bytes hash to: it
 // is held refused (JSON-SHA), as a changed entry.json is. Collective; a failed read or
 // parse is thrown after the collectives (on the rank that met it: the caller tells it on
-// every rank), as is (on the root) a listed name `checked` does not hold, or without files
-// where `files` asks them with kHeld (a defect of the program).
+// every rank; the other ranks get no rows from a failed root), as is (on the root) a listed
+// name `checked` does not hold, or without files where `files` asks them with kHeld (a
+// defect of the program).
 StoreIndex IndexRowsOfNames(const StoreIndex &index, const CheckedEntries &checked,
                             const std::vector<std::string> &names, MPI_Comm comm,
                             std::map<std::string, EntryFiles> *files = nullptr,

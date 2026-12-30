@@ -2709,16 +2709,18 @@ StoreIndex IndexRowsOfNames(const StoreIndex &index, const CheckedEntries &check
       header.clear(), rows.clear(), std::fill(counts.begin(), counts.end(), 0);
     }
   }
-  auto bytes = static_cast<std::int64_t>(header.size());
+  // The header's size, or -1 where the root failed: the other ranks then parse nothing and
+  // return no rows (the caller tells the root's stop on every rank).
+  auto bytes = failed ? std::int64_t{-1} : static_cast<std::int64_t>(header.size());
   Mpi::Broadcast(1, &bytes, 0, comm);
-  header.resize(static_cast<std::size_t>(bytes));
-  Mpi::Broadcast(static_cast<int>(bytes), header.data(), 0, comm);
+  header.resize(static_cast<std::size_t>(std::max<std::int64_t>(bytes, 0)));
+  Mpi::Broadcast(static_cast<int>(header.size()), header.data(), 0, comm);
   auto scattered = Mpi::ScattervLarge(rows, counts, 0, comm);
   if (failed)
   {
     std::rethrow_exception(failed);
   }
-  return IndexOfBytes(header, scattered, files);
+  return (bytes < 0) ? StoreIndex() : IndexOfBytes(header, scattered, files);
 }
 
 std::vector<std::int64_t> PlacementWork(const fs::path &store, const StoreIndex &index,
