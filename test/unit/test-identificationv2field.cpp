@@ -1677,6 +1677,40 @@ TEST_CASE(
   }
 }
 
+TEST_CASE(
+    "IdentificationV2 store: a listed build whose row pins other bytes than the store "
+    "read checked, asked without files (the blocks), is passed over JSON-SHA on every "
+    "rank, never read",
+    "[identificationv2][Serial][Parallel]")
+{
+  CheckedEntries checked;
+  const StoreIndex whole = RepinnedIndex(checked);
+  const bool root = Mpi::Root(MPI_COMM_WORLD);
+  // A block's names, every rank: box/a's rows come alone (no parent), pinning no bytes.
+  const StoreIndex rows =
+      IndexRowsOfNames(root ? whole : StoreIndex{}, root ? checked : CheckedEntries{},
+                       {"box/a", "box/a", "rep/p1"}, MPI_COMM_WORLD);
+  REQUIRE(rows.rows.size() == 2);
+  for (const auto &r : rows.rows)
+  {
+    CHECK(r.entry_json_sha256 == (r.name == "rep/p1" ? "sha256:rep/p1" : ""));
+  }
+  // Its placement: box/a passed over by its refusal (a read would find no entry.json:
+  // LISTING), none serves: STAMP, raw; rep/p1 not offered.
+  std::vector<Placement> block(1);
+  block[0].owner = 7;
+  block[0].candidates.push_back({"box/a", {0, 0}});
+  HeldEntries held;
+  ServeCandidates(block, held, "/nonexistent-store", rows, StoreReadOptions{});
+  CHECK(block[0].build.empty());
+  CHECK(block[0].fallback == "STAMP");
+  CHECK(block[0].passed_over == std::vector<std::string>{"JSON-SHA"});
+  CHECK(held.reads == 0);
+  int refused = (held.builds.at("box/a").refusal->check == "JSON-SHA") ? 1 : 0;
+  Mpi::GlobalSum(1, &refused, MPI_COMM_WORLD);
+  CHECK(refused == Mpi::Size(MPI_COMM_WORLD));
+}
+
 TEST_CASE_METHOD(
     palace::test::PerRankTempDir,
     "IdentificationV2 store: the product library's box builds are held from the store "
