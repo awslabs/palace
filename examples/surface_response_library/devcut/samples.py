@@ -84,11 +84,8 @@ class ResumeRecord:
 
     def flush(self, now=True):
         if self.dirty and (now or time.time() - self.t >= RESUME_EVERY_S):
-            with open(self.path + ".new", "w") as f:
-                json.dump(dict(self.units, resume_version=RESUME_VERSION, binding=self.binding), f, sort_keys=True)
-                f.flush()
-                os.fsync(f.fileno())
-            os.replace(self.path + ".new", self.path)
+            doc = dict(self.units, resume_version=RESUME_VERSION, binding=self.binding)
+            stepend.replace_whole(self.path, lambda f: json.dump(doc, f, sort_keys=True), mode="w")
             self.dirty, self.t = False, time.time()
 
     def remove(self):
@@ -429,9 +426,7 @@ def make(D, given, solver=None, scratch=None, recipe_version=None, workers=1, pr
         "models": models}
     if named is not None:
         doc["recipe"] = named
-    with open(out + ".partial", "w") as f:
-        json.dump(doc, f, indent=1, sort_keys=True)
-    os.replace(out + ".partial", out)
+    stepend.replace_whole(out, lambda f: json.dump(doc, f, indent=1, sort_keys=True), ".partial", "w")
     record.remove()                                  # the file is whole: the step's record has served
     return doc
 
@@ -528,7 +523,8 @@ def main(argv):
             sum(m["check"] for m in ms), sum(m["check_forced"] for m in ms), s["solver"]))
         rc = 0
     except RAISED as x:
-        print("SAMPLES REFUSED %s %s" % (a.plan_dir, str(x)[:600].replace("\n", " ")))
+        word = "FAILED DISK-FULL" if stepend.disk_full(x) else "REFUSED"   # a full disk: the steps' one word
+        print("SAMPLES %s %s %s" % (word, a.plan_dir, str(x)[:600].replace("\n", " ")))
         rc = 2
     finally:   # the step's last line, for a harness (rc 0 only with the file written whole)
         stepend.print_end("samples", rc, state["done"], state["total"], t0)

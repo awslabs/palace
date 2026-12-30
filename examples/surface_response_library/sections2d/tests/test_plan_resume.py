@@ -20,6 +20,7 @@ import numpy as np
 
 from sections2d import plan as PL
 from sections2d import planfile as PF
+from keys.tests import fulldisk
 from sections2d.tests.test_cover_ref import T_R
 from sections2d.tests.test_plan import population
 from sections2d.tests.test_planfile import station_files
@@ -151,3 +152,29 @@ class Command(unittest.TestCase):
             with mock.patch("sys.stdout", said), mock.patch("sys.stderr", new_callable=io.StringIO):
                 self.assertEqual(PF.main(args + [out]), 2)
             self.assertRegex(said.getvalue().splitlines()[-1], r"^STEP planfile END rc=2 done=0 total=0 wall=\d+$")
+
+
+class FullDisk(unittest.TestCase):
+    def test_a_full_disk_is_disk_full_rc_2_no_temporary_file_left_and_the_next_call_ends_the_file(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            st_dir, rec_dir = station_files(tmp)
+            args = ["--stations", st_dir, "--record", rec_dir, "--out"]
+            with mock.patch("sys.stdout", new_callable=io.StringIO), mock.patch("sys.stderr", new_callable=io.StringIO):
+                self.assertEqual(PF.main(args + [os.path.join(tmp, "ref.json")]), 0)
+            with open(os.path.join(tmp, "ref.json"), "rb") as f:
+                ref = f.read()
+            for suffix in (".new", ".partial"):      # a job's weights or the greedy's state; the plan file's
+                out, said = os.path.join(tmp, "PLAN%s.json" % suffix), io.StringIO()
+                with mock.patch.object(PL, "WEIGHT_JOB", 5), mock.patch.object(PL, "EVERY_S", 0.0):
+                    with mock.patch("sys.stdout", said), mock.patch("sys.stderr", new_callable=io.StringIO):
+                        with fulldisk.full(suffix):
+                            self.assertEqual(PF.main(args + [out, "--nproc", "2"]), 2)
+                lines = said.getvalue().splitlines()
+                self.assertEqual(lines[-2].split()[:3], ["PLANFILE", "FAILED", "DISK-FULL"], lines)
+                self.assertRegex(lines[-1], r"^STEP planfile END rc=2 done=\d+ total=\d+ wall=\d+$")
+                left = [os.path.join(r, f) for r, _, fs in os.walk(tmp) for f in fs if f.endswith((".new", ".partial"))]
+                self.assertEqual(left, [])
+                with mock.patch("sys.stdout", new_callable=io.StringIO), mock.patch("sys.stderr", new_callable=io.StringIO):
+                    self.assertEqual(PF.main(args + [out, "--nproc", "2"]), 0)
+                with open(out, "rb") as f:
+                    self.assertEqual(f.read(), ref)

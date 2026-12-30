@@ -40,6 +40,7 @@ import numpy as np
 from scipy.spatial import cKDTree
 
 from keys import pairs as PR
+from keys import stepend
 from keys.workers import Workers
 
 from . import cover_ref as CR
@@ -61,12 +62,9 @@ def peak_gb():
 
 
 def _replace(path, write):
-    """PATH written by WRITE(file) as PATH.new, then renamed (a stopped writer leaves no half-written PATH)."""
-    with open(path + ".new", "wb") as f:
-        write(f)
-        f.flush()
-        os.fsync(f.fileno())
-    os.replace(path + ".new", path)
+    """PATH written by WRITE(file) as PATH.new, then renamed (stepend.replace_whole: a stopped or failed writer leaves no
+    half-written PATH and no PATH.new)."""
+    stepend.replace_whole(path, write)
 
 
 class ResumeRecord:

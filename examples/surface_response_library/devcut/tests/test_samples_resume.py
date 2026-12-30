@@ -16,6 +16,7 @@ from multiprocessing import get_context
 from unittest import mock
 
 from devcut import samples
+from keys.tests import fulldisk
 from keys.workers import WorkerDied
 from devcut.tests.test_samples import device, plan_dir
 
@@ -233,3 +234,26 @@ class ForcedPass(unittest.TestCase):
                     except samples.Refused as x:
                         got = str(x)
                     self.assertEqual(got, json.loads(json.dumps(want)))
+
+
+class FullDisk(unittest.TestCase):
+    def test_a_full_disk_is_disk_full_rc_2_no_temporary_file_left_and_the_next_call_ends_the_file(self):
+        with tempfile.TemporaryDirectory() as t:
+            dev = device(os.path.join(t, "d.npz"), "a" * 64)
+            ref = run(plan_dir(os.path.join(t, "ref"), [KINDS[k % len(KINDS)] for k in range(12)]), dev, 1)
+            for suffix in (".new", ".partial"):     # the resume record's write; the samples file's
+                D, out = plan_dir(os.path.join(t, "p" + suffix), [KINDS[k % len(KINDS)] for k in range(12)]), []
+                ps = patches(every=0.0)
+                for p in ps:
+                    p.start()
+                try:
+                    with mock.patch("builtins.print", lambda *a, **k: out.append(" ".join(map(str, a)))):
+                        with fulldisk.full(suffix):
+                            rc = samples.main(["--plan-dir", D, "--device", dev, "--workers", "2"])
+                finally:
+                    for p in ps:
+                        p.stop()
+                self.assertEqual((rc, out[-2].split()[:3]), (2, ["SAMPLES", "FAILED", "DISK-FULL"]), out)
+                self.assertRegex(out[-1], r"^STEP samples END rc=2 done=\d+ total=\d+ wall=\d+$")
+                self.assertEqual([f for f in os.listdir(D) if f.endswith((".new", ".partial"))], [])
+                self.assertEqual(run(D, dev, 2), ref)

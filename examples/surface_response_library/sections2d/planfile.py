@@ -25,7 +25,7 @@ one member (its weight the sum of the sets' integer quanta), the ranks are those
 inputs give equal bytes); each representative names 'serves' {label: quanta} and the file 'sets'. One set alone, in
 either form, writes the plan file of before byte for byte (no label is written).
 prints PLANFILE OK <out> reps=N problems=M sha256=<the file's sha256> wall=<s> peak_gb=<GB>
-(rc 0), or PLANFILE REFUSED-INPUT (why) (rc 2); then, the last line, STEP planfile END rc=<n>
+(rc 0), or PLANFILE REFUSED-INPUT (why) or PLANFILE FAILED DISK-FULL (why) (rc 2); then, the last line, STEP planfile END rc=<n>
 done=<members served> total=<members> wall=<s>. A stopped call leaves <out>.resume; the next call
 with the same inputs takes up its work (plan.ResumeRecord); a progress line every minute on stderr.
 """
@@ -94,11 +94,9 @@ def pooled_fields(doc, F, sel, rep_of):
 
 
 def write(out, doc):
-    """PLAN.json as <out>.partial, renamed (sorted keys, one line); returns its sha256."""
+    """PLAN.json as <out>.partial, renamed (sorted keys, one line; stepend.replace_whole); returns its sha256."""
     data = (json.dumps(doc, sort_keys=True) + "\n").encode()
-    with open(out + ".partial", "wb") as f:
-        f.write(data)
-    os.replace(out + ".partial", out)
+    stepend.replace_whole(out, lambda f: f.write(data), ".partial")
     return hashlib.sha256(data).hexdigest()
 
 
@@ -130,11 +128,18 @@ def run_step(a, state):
     try:
         doc, run = plan_sets(sets, a.nproc, a.out + RESUME_SUFFIX, progress)
     except (OSError, ValueError, STN.StationRefused) as err:
-        print("PLANFILE REFUSED-INPUT (%s: %s)" % (type(err).__name__, err))
+        word = "FAILED DISK-FULL" if stepend.disk_full(err) else "REFUSED-INPUT"   # a full disk: the steps' one word
+        print("PLANFILE %s (%s: %s)" % (word, type(err).__name__, err))
         return 2
     finally:
         progress.stop is None or progress.stop.set()   # the progress line's thread ends with the plan
-    sha = write(a.out, doc)
+    try:
+        sha = write(a.out, doc)
+    except OSError as err:
+        if not stepend.disk_full(err):
+            raise
+        print("PLANFILE FAILED DISK-FULL (%s: %s)" % (type(err).__name__, err))
+        return 2
     shutil.rmtree(a.out + RESUME_SUFFIX, ignore_errors=True)  # the file is whole: the plan's resume record has served
     state.update(done=doc["record"]["members"] - doc["record"]["unserved"], total=doc["record"]["members"])
     peak = max(resource.getrusage(w).ru_maxrss for w in (resource.RUSAGE_SELF, resource.RUSAGE_CHILDREN)) / 2**20
