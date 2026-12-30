@@ -42,6 +42,7 @@ SPACK_NAMES = {
     "PETSC": "petsc",
     "SCALAPACK": "netlib-scalapack",
     "SCN": "scnlib",
+    "SCOTCH": "scotch",
     "SLEPC": "slepc",
     "STRUMPACK": "strumpack",
     "SUNDIALS": "sundials",
@@ -62,6 +63,7 @@ ALWAYS = (
     "nlohmann-json",
     "nlohmann-json-schema-validator",
     "scnlib",
+    "scotch",
 )
 
 # Differences that the check allows, as (Spack package, superbuild version, Spack version), so

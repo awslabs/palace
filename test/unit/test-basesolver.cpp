@@ -1251,7 +1251,7 @@ void TestParallelNCSave(MPI_Comm comm, const fs::path &temp_dir, mfem::Element::
       std::istringstream is(text);
       auto coarse = std::make_unique<mfem::Mesh>(is);
       mesh::NondimensionalizeMesh(*coarse, L);
-      auto read = mesh::PartitionNCMeshFile(comm, *kept, std::move(coarse), L, 1.1);
+      auto read = mesh::PartitionNCMeshFile(comm, *kept, std::move(coarse), L);
       REQUIRE(read);
       REQUIRE(mesh::PrintParallelNCMesh(*read, L, path.string() + ".read", false));
       return read;
@@ -1271,7 +1271,7 @@ void TestParallelNCSave(MPI_Comm comm, const fs::path &temp_dir, mfem::Element::
       std::istringstream is(text);
       auto coarse = std::make_unique<mfem::Mesh>(is);
       coarse->UniformRefinement();
-      CHECK_FALSE(mesh::PartitionNCMeshFile(comm, *kept, std::move(coarse), L, 1.1));
+      CHECK_FALSE(mesh::PartitionNCMeshFile(comm, *kept, std::move(coarse), L));
     }
 
     // Through mesh::Load and mesh::Partition, as a restart reads its mesh: in parallel from
