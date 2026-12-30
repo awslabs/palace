@@ -1524,6 +1524,31 @@ std::string RowsRefusedAtRead(const Library &library)
       rows, first->build.row.name, first->refusal->check, first->refusal->what);
 }
 
+CheckedEntries WiredCheckedEntries(const Library &library, const HandOver &handover,
+                                   const std::vector<std::string> &builds,
+                                   const std::filesystem::path &store,
+                                   std::map<std::string, EntryFiles> &files)
+{
+  CheckedEntries checked;
+  for (const auto &entry : library.entries)
+  {
+    checked.emplace(entry.build.row.name, CheckedEntryOf(entry.build));
+  }
+  std::set<std::string> held;  // the section pass's builds: the runs' candidates
+  for (const StationRun &run : handover.runs)
+  {
+    for (const LookupCandidate &c : run.answer.candidates)
+    {
+      if (c.entry < builds.size())
+      {
+        held.insert(builds[c.entry]);
+      }
+    }
+  }
+  KeepEntryFiles(checked, store, held, files);
+  return checked;
+}
+
 WiredLookup WireLookup(MPI_Comm comm, const ResponseCorrection &request,
                        const Version4Run &v4, const WiringRoot *root,
                        const std::filesystem::path &dir)
@@ -1609,7 +1634,6 @@ WiredLookup WireLookup(MPI_Comm comm, const ResponseCorrection &request,
       for (const auto &entry : library->entries)
       {
         names.push_back(entry.build.row.name);
-        out.checked.emplace(entry.build.row.name, CheckedEntryOf(entry.build));
       }
       lookup.emplace(*library, LookupOptions{v4.run, {}}, contacts);
     }
@@ -1728,15 +1752,8 @@ WiredLookup WireLookup(MPI_Comm comm, const ResponseCorrection &request,
   {
     try
     {
-      std::set<std::string> held;
-      for (const StationRun &run : out.handover.Whole().runs)
-      {
-        for (const LookupCandidate &c : run.answer.candidates)
-        {
-          held.insert((c.entry < out.builds.size()) ? out.builds[c.entry] : "");
-        }
-      }
-      KeepEntryFiles(out.checked, v4.store, held, entry_files);
+      out.checked = WiredCheckedEntries(*library, out.handover.Whole(), out.builds,
+                                        v4.store, entry_files);
     }
     catch (const std::exception &e)
     {

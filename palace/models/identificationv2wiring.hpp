@@ -323,6 +323,16 @@ WiredLookup WireLookup(MPI_Comm comm, const ResponseCorrection &request,
                        const Version4Run &v4, const WiringRoot *root,
                        const std::filesystem::path &dir);
 
+// THE STORE READ'S CHECKED ENTRIES (WiredLookup::checked: WireLookup's root, after the
+// hand-over): each entry of the read `library` (every one unrefused: else the wiring stops
+// before) as its checked entry (CheckedEntryOf), by name; the files of the builds the
+// hand-over's runs name (their candidates' entries in `builds`, the index's names by entry
+// index) moved from `files` (SpreadEntryFiles'), those it lacks read now (on the root).
+CheckedEntries WiredCheckedEntries(const Library &library, const HandOver &handover,
+                                   const std::vector<std::string> &builds,
+                                   const std::filesystem::path &store,
+                                   std::map<std::string, EntryFiles> &files);
+
 // A ROW OF THE CHECKED INDEX REFUSED AT THE READ (ruling WR-R75, MAJOR-1): the library is
 // not what its index says (an entry's file missing or changed since the index was written):
 // WireLookup's store read stops by name on every rank, never a candidate that vanishes

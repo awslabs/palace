@@ -15,6 +15,7 @@
 #include <filesystem>
 #include <fstream>
 #include <limits>
+#include <map>
 #include <set>
 #include <stdexcept>
 #include <string>
@@ -811,4 +812,92 @@ TEST_CASE(
   CHECK_THROWS_AS(CheckSectionFrames(library, two, three), std::logic_error);
   three.answers.resize(2);
   CHECK_NOTHROW(CheckSectionFrames(library, two, three));
+}
+
+TEST_CASE(
+    "IdentificationV2 wiring THE STORE READ'S CHECKED ENTRIES: every read entry's sha256 "
+    "and box parent, the files of the hand-over's runs' builds alone; a box build's rows "
+    "and files from them",
+    "[identificationv2][Serial]")
+{
+  // The product library read as the wiring reads it (JSON-only): REP with its box build
+  // BOX (3D), SEC with its OBLIQUE box build SBOX. A hand-made hand-over: one run whose
+  // candidates are SBOX and REP, one with none. The spread's files: every entry's but
+  // SBOX's (a block it left out: read by the root). Every entry is checked by its row's
+  // sha256 with the parent its entry.json names; SBOX and REP alone keep files, the bytes
+  // on the disk. Then a process's rows of SBOX hold
+  // SEC's (R11 runs on them) and its files; BOX asked with files stops by name.
+  const fs::path store =
+      fs::path(PALACE_TEST_DATA_DIR) / "identificationv2" / "p7" / "store-product";
+  StoreReadOptions options;
+  options.json_only = true;
+  const Library library = ReadLibrary(store, options);
+  std::vector<std::string> builds;
+  std::map<std::string, std::string> parent;  // the box builds' parents, by family
+  for (const auto &entry : library.entries)
+  {
+    REQUIRE(!entry.refusal);
+    builds.push_back(entry.build.row.name);
+    const auto &box = entry.build.entry.at("box_of");
+    if (box.is_object())
+    {
+      parent[entry.build.row.family] = box.at("parent").get<std::string>();
+    }
+  }
+  REQUIRE(builds.size() == 4);
+  REQUIRE(parent.size() == 2);  // BOX (3D) and SBOX (SECTION)
+  const auto at = [&](const std::string &family, bool box)
+  {
+    for (std::size_t i = 0; i < builds.size(); i++)
+    {
+      const auto &e = library.entries[i].build;
+      if (e.row.family == family && e.entry.at("box_of").is_object() == box)
+      {
+        return i;
+      }
+    }
+    return builds.size();
+  };
+  const std::size_t rep = at("3D", false), box = at("3D", true), sbox = at("SECTION", true);
+  REQUIRE((rep < 4 && box < 4 && sbox < 4));
+  HandOver h;
+  h.runs.resize(2);
+  h.runs[0].answer.candidates.resize(2);
+  h.runs[0].answer.candidates[0].entry = sbox, h.runs[0].answer.candidates[1].entry = rep;
+  std::map<std::string, EntryFiles> files;
+  for (const auto &name : builds)
+  {
+    if (name != builds[sbox])
+    {
+      files.emplace(name, ReadEntryFiles(store, name));
+    }
+  }
+  const auto checked = WiredCheckedEntries(library, h, builds, store, files);
+  REQUIRE(checked.size() == builds.size());
+  for (std::size_t i = 0; i < builds.size(); i++)
+  {
+    CAPTURE(builds[i]);
+    const auto &c = checked.at(builds[i]);
+    const auto &row = library.entries[i].build.row;
+    CHECK(c.sha256 == row.entry_json_sha256);
+    CHECK(c.parent == ((i == box || i == sbox) ? parent.at(row.family) : ""));
+    const bool kept = (i == sbox || i == rep);
+    REQUIRE(c.files.has_value() == kept);
+    CHECK((!kept || (c.files->json == ReadEntryFiles(store, builds[i]).json &&
+                     c.files->npz && !c.files->npz_unknown)));
+  }
+  const auto index = ReadStoreIndex(store, options);
+  std::map<std::string, EntryFiles> sent;
+  const auto rows = IndexRowsOfNames(index, checked, {builds[sbox]}, MPI_COMM_SELF, &sent);
+  std::set<std::string> names;
+  for (const auto &r : rows.rows)
+  {
+    names.insert(r.name);
+  }
+  CHECK(names == std::set<std::string>{builds[sbox], parent.at("SECTION")});
+  REQUIRE(sent.size() == 1);
+  CHECK(sent.at(builds[sbox]).json == checked.at(builds[sbox]).files->json);
+  std::map<std::string, EntryFiles> none;
+  CHECK_THROWS_AS(IndexRowsOfNames(index, checked, {builds[box]}, MPI_COMM_SELF, &none),
+                  std::runtime_error);
 }
