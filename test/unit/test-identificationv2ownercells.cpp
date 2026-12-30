@@ -12,9 +12,12 @@
 #include <bit>
 #include <cmath>
 #include <cstdint>
+#include <cstdio>
 #include <limits>
 #include <numbers>
+#include <optional>
 #include <random>
+#include <set>
 #include <span>
 #include <stdexcept>
 #include <string>
@@ -704,6 +707,151 @@ TEST_CASE("IdentificationV2 the candidate grid restricted to a process's cell bl
   CellBlocks bad(R, side);
   CHECK_THROWS_AS(bad.Add(lo1, {std::numeric_limits<double>::infinity(), 0.0, 0.0}, r),
                   std::invalid_argument);
+}
+
+TEST_CASE(
+    "IdentificationV2 the candidate grid's cell blocks held as runs: the set a list of "
+    "every block holds",
+    "[identificationv2][Serial]")
+{
+  // The listed form (every block of every box, as the set was once held) is kept here
+  // alone. Random boxes (flat, upright and solid; far apart, overlapping or touching) and
+  // reaches: every block of their region and one more a side is held exactly when the list
+  // holds it (a query of one cell at the block's first cell lists or stops), and every
+  // query of the restricted grid returns the whole grid's list or stops at the first block,
+  // in the order (b_0, b_1, b_2), that the list lacks, naming it. A box of n0 x n1 x n2
+  // blocks adds n0 n1 runs of 32 B.
+  const double R = 0.5, r = R + 1e-9;
+  const std::int64_t side = CellBlocks::SideFor(r, R);
+  const auto floor_div = [](std::int64_t k, std::int64_t s)
+  { return (k >= 0) ? k / s : -((-k + s - 1) / s); };
+  const auto cell = [&](double v) { return static_cast<std::int64_t>(std::floor(v / R)); };
+  std::mt19937_64 gen(13);
+  std::uniform_real_distribution<double> u(0.0, 1.0);
+  std::vector<OwnerSegment> segs;
+  for (int i = 0; i < 80; i++)
+  {
+    OwnerSegment s;
+    s.a = {-16.0 + 32.0 * u(gen), -16.0 + 32.0 * u(gen), -8.0 + 16.0 * u(gen)};
+    s.b = {s.a[0] + 6.0 * (u(gen) - 0.5), s.a[1] + 6.0 * (u(gen) - 0.5),
+           s.a[2] + 2.0 * (u(gen) - 0.5)};
+    segs.push_back(s);
+  }
+  const SegmentGrid whole(segs, R);
+  STATIC_REQUIRE(sizeof(CellBlocks::Run) == 32);
+  int lists = 0, stops = 0;
+  for (int trial = 0; trial < 24; trial++)
+  {
+    CellBlocks blocks(R, side);
+    std::set<std::array<std::int64_t, 3>> listed;
+    std::size_t columns = 0;
+    for (int k = 0; k < 1 + trial % 7; k++)
+    {
+      Point3 lo{}, hi{};
+      for (std::size_t d = 0; d < 3; d++)
+      {
+        lo[d] = -12.0 + 24.0 * u(gen);
+        hi[d] = lo[d] + (((k + d + trial) % 3 == 0) ? 0.0 : 10.0 * u(gen));
+      }
+      const double reach = (k % 2 == 0) ? r : 4.0 * u(gen);
+      blocks.Add(lo, hi, reach);
+      std::array<std::int64_t, 3> b0{}, b1{};
+      for (std::size_t d = 0; d < 3; d++)
+      {
+        b0[d] = floor_div(cell(lo[d] - reach) - 1, side);
+        b1[d] = floor_div(cell(hi[d] + reach) + 1, side);
+      }
+      columns += static_cast<std::size_t>((b1[0] - b0[0] + 1) * (b1[1] - b0[1] + 1));
+      for (auto i0 = b0[0]; i0 <= b1[0]; i0++)
+      {
+        for (auto i1 = b0[1]; i1 <= b1[1]; i1++)
+        {
+          for (auto i2 = b0[2]; i2 <= b1[2]; i2++)
+          {
+            listed.insert({i0, i1, i2});
+          }
+        }
+      }
+    }
+    const SegmentGrid mine(segs, R, blocks);
+    const std::size_t runs = blocks.Runs();
+    CHECK(runs <= columns);
+    CHECK(runs < listed.size());
+    std::array<std::int64_t, 3> lo = *listed.begin(), hi = lo;
+    for (const auto &k : listed)
+    {
+      for (std::size_t d = 0; d < 3; d++)
+      {
+        lo[d] = std::min(lo[d], k[d] - 1), hi[d] = std::max(hi[d], k[d] + 1);
+      }
+    }
+    std::int64_t unlike = 0;
+    for (auto j0 = lo[0]; j0 <= hi[0]; j0++)
+    {
+      for (auto j1 = lo[1]; j1 <= hi[1]; j1++)
+      {
+        for (auto j2 = lo[2]; j2 <= hi[2]; j2++)
+        {
+          const Point3 c{(j0 * side + 0.5) * R, (j1 * side + 0.5) * R,
+                         (j2 * side + 0.5) * R};
+          bool stopped = false;
+          try
+          {
+            (void)mine.Near(c, 0.25 * R);
+          }
+          catch (const std::logic_error &)
+          {
+            stopped = true;
+          }
+          unlike += (stopped == (listed.count({j0, j1, j2}) > 0)) ? 1 : 0;
+        }
+      }
+    }
+    CHECK(unlike == 0);
+    for (int q = 0; q < 400; q++)
+    {
+      const Point3 x{-16.0 + 32.0 * u(gen), -16.0 + 32.0 * u(gen), -16.0 + 32.0 * u(gen)};
+      const double rq = 3.0 * R * u(gen);
+      std::optional<std::array<std::int64_t, 3>> lack;  // the listed form's first lacking
+      std::array<std::int64_t, 3> q0{}, q1{};
+      for (std::size_t d = 0; d < 3; d++)
+      {
+        q0[d] = floor_div(cell(x[d] - rq), side), q1[d] = floor_div(cell(x[d] + rq), side);
+      }
+      for (auto j0 = q0[0]; j0 <= q1[0] && !lack; j0++)
+      {
+        for (auto j1 = q0[1]; j1 <= q1[1] && !lack; j1++)
+        {
+          for (auto j2 = q0[2]; j2 <= q1[2] && !lack; j2++)
+          {
+            if (listed.count({j0, j1, j2}) == 0)
+            {
+              lack = std::array<std::int64_t, 3>{j0, j1, j2};
+            }
+          }
+        }
+      }
+      try
+      {
+        const auto found = mine.Near(x, rq);
+        CHECK(!lack);
+        CHECK(found == whole.Near(x, rq));
+        lists++;
+      }
+      catch (const std::logic_error &e)
+      {
+        REQUIRE(lack);
+        char named[96];
+        std::snprintf(named, sizeof(named), "reads the cell block (%lld, %lld, %lld), ",
+                      static_cast<long long>((*lack)[0]),
+                      static_cast<long long>((*lack)[1]),
+                      static_cast<long long>((*lack)[2]));
+        CHECK(std::string(e.what()).find(named) != std::string::npos);
+        stops++;
+      }
+    }
+  }
+  CHECK((lists > 0 && stops > 0));
 }
 
 // PieceDirection is called or inlined by the owner rules of identificationv2ownercells.cpp

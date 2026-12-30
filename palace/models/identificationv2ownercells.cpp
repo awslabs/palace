@@ -541,13 +541,10 @@ void CellBlocks::Add(const Point3 &lo, const Point3 &hi, double reach)
   {
     for (auto i1 = b0[1]; i1 <= b1[1]; i1++)
     {
-      for (auto i2 = b0[2]; i2 <= b1[2]; i2++)
-      {
-        blocks.push_back({i0, i1, i2});
-      }
+      runs.push_back({i0, i1, b0[2], b1[2]});
     }
   }
-  if (blocks.size() > 2 * compact)  // amortised: the list stays within twice its set
+  if (runs.size() > 2 * compact)  // amortised: the list stays within twice its set
   {
     Compact();
   }
@@ -555,14 +552,55 @@ void CellBlocks::Add(const Point3 &lo, const Point3 &hi, double reach)
 
 void CellBlocks::Compact()
 {
-  std::sort(blocks.begin(), blocks.end());
-  blocks.erase(std::unique(blocks.begin(), blocks.end()), blocks.end());
-  compact = blocks.size();
+  const auto mid = runs.begin() + static_cast<std::ptrdiff_t>(compact);
+  std::sort(mid, runs.end());
+  std::inplace_merge(runs.begin(), mid, runs.end());
+  std::size_t n = 0;
+  for (std::size_t i = 0; i < runs.size(); i++)
+  {
+    const Run r = runs[i];
+    Run *last = (n > 0) ? &runs[n - 1] : nullptr;
+    if (last && (*last)[0] == r[0] && (*last)[1] == r[1] && r[2] <= (*last)[3] + 1)
+    {
+      (*last)[3] = std::max((*last)[3], r[3]);  // overlapping or touching: one run
+    }
+    else
+    {
+      runs[n++] = r;
+    }
+  }
+  runs.resize(n);
+  compact = n;
 }
 
 bool CellBlocks::Holds(const std::array<std::int64_t, 3> &block) const
 {
-  return std::binary_search(blocks.begin(), blocks.end(), block);
+  return !FirstLacking(block[0], block[1], block[2], block[2]).has_value();
+}
+
+std::optional<std::int64_t> CellBlocks::FirstLacking(std::int64_t b0, std::int64_t b1,
+                                                     std::int64_t first,
+                                                     std::int64_t last) const
+{
+  // The run that holds `first`, if any, is the last one whose (b_0, b_1, first b_2) is at
+  // most (b0, b1, first): a column's runs are disjoint and sorted by their first b_2.
+  const Run key{b0, b1, first, std::numeric_limits<std::int64_t>::max()};
+  const auto it = std::upper_bound(runs.begin(), runs.end(), key);
+  if (it != runs.begin())
+  {
+    const Run &r = *std::prev(it);
+    if (r[0] == b0 && r[1] == b1 && r[3] >= first)
+    {
+      return (r[3] >= last) ? std::nullopt : std::optional<std::int64_t>(r[3] + 1);
+    }
+  }
+  return first;
+}
+
+std::size_t CellBlocks::Runs()
+{
+  Compact();
+  return runs.size();
 }
 
 SegmentGrid::SegmentGrid() : h(1.0), only(CellBlocks(1.0, 1))  // any cell: no block
@@ -593,18 +631,19 @@ void SegmentGrid::Fill(std::span<const OwnerSegment> segments)
   std::array<std::int64_t, 3> held_lo{}, held_hi{};
   if (only)
   {
-    if (only->blocks.empty())
+    if (only->runs.empty())
     {
       return;  // no block: no cell, no entry
     }
     held_lo.fill(std::numeric_limits<std::int64_t>::max());
     held_hi.fill(std::numeric_limits<std::int64_t>::min());
-    for (const auto &b : only->blocks)
+    for (const auto &r : only->runs)  // the blocks (r_0, r_1, r_2 ... r_3)
     {
+      const std::array<std::int64_t, 3> first{r[0], r[1], r[2]}, last{r[0], r[1], r[3]};
       for (int d = 0; d < 3; d++)
       {
-        held_lo[d] = std::min(held_lo[d], b[d] * only->side);
-        held_hi[d] = std::max(held_hi[d], b[d] * only->side + only->side - 1);
+        held_lo[d] = std::min(held_lo[d], first[d] * only->side);
+        held_hi[d] = std::max(held_hi[d], last[d] * only->side + only->side - 1);
       }
     }
   }
@@ -687,19 +726,18 @@ std::vector<std::int32_t> SegmentGrid::Near(const Point3 &x, double radius) cons
     {
       for (auto j1 = b0[1]; j1 <= b1[1]; j1++)
       {
-        for (auto j2 = b0[2]; j2 <= b1[2]; j2++)
+        // The first block it reads and the set lacks, column by column: the first in the
+        // order (b_0, b_1, b_2).
+        if (const auto j2 = only->FirstLacking(j0, j1, b0[2], b1[2]))
         {
-          if (!only->Holds({j0, j1, j2}))
-          {
-            char b[256];
-            std::snprintf(b, sizeof(b),
-                          "IDENTIFICATION v2 the candidate grid: a query at (%.17g, %.17g, "
-                          "%.17g) of radius %.17g reads the cell block (%lld, %lld, %lld), "
-                          "which this process's grid does not hold",
-                          x[0], x[1], x[2], radius, static_cast<long long>(j0),
-                          static_cast<long long>(j1), static_cast<long long>(j2));
-            throw std::logic_error(b);
-          }
+          char b[256];
+          std::snprintf(b, sizeof(b),
+                        "IDENTIFICATION v2 the candidate grid: a query at (%.17g, %.17g, "
+                        "%.17g) of radius %.17g reads the cell block (%lld, %lld, %lld), "
+                        "which this process's grid does not hold",
+                        x[0], x[1], x[2], radius, static_cast<long long>(j0),
+                        static_cast<long long>(j1), static_cast<long long>(*j2));
+          throw std::logic_error(b);
         }
       }
     }
