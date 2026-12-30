@@ -257,17 +257,15 @@ TEST_CASE("ExtrudePML numbers the new attributes above the configuration",
           "[pml][geodata][Serial]")
 {
   // The box has the domain attribute 1 and the boundary attribute 1. A material for the
-  // domain attribute 2 and a boundary condition for 5 and a postprocessing surface for 6
-  // (or the other way round), none of which is in the mesh, must not apply to the layer or
-  // its back.
-  const bool swap = GENERATE(false, true);
+  // domain attribute 2, and a periodic boundary with the attributes 5 and 6, none of which
+  // is in the mesh, must not apply to the layer or its back.
   auto mesh = std::make_unique<mfem::Mesh>(MakeBox(mfem::Element::HEXAHEDRON, 2, 1));
   config::DomainData domains;
   domains.attributes = {1, 2};
   domains.pml = {MakePML()};
-  config::BoundaryData boundaries;
-  boundaries.attributes = {swap ? 6 : 5};
-  boundaries.postpro.attributes = {swap ? 5 : 6};
+  const config::BoundaryData boundaries(json{
+      {"Periodic",
+       {{"BoundaryPairs", {{{"DonorAttributes", {6}}, {"ReceiverAttributes", {5}}}}}}}});
   mesh::ExtrudePML(mesh, domains, boundaries);
   REQUIRE(domains.pml.size() == 1);
   CHECK(domains.pml[0].attributes == std::vector<int>{3});

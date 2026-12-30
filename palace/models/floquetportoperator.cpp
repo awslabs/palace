@@ -10,6 +10,7 @@
 #include <mfem.hpp>
 #include "fem/integrator.hpp"
 #include "linalg/densematrix.hpp"
+#include "models/boundaryattributes.hpp"
 #include "models/materialoperator.hpp"
 #include "utils/communication.hpp"
 #include "utils/configfile.hpp"
@@ -1000,8 +1001,14 @@ FloquetPortOperator::FloquetPortOperator(
   Mpi::Print("\nConfiguring {:d} Floquet port boundar{}\n", floquetport.size(),
              (floquetport.size() > 1) ? "ies" : "y");
 
+  const MeshBoundaryAttributes mesh_attrs(*nd_fespace.GetParMesh());
   for (const auto &[idx, data] : floquetport)
   {
+    for (const int attr : data.attributes)
+    {
+      MFEM_VERIFY(mesh_attrs.Contains(attr),
+                  "Unknown Floquet port boundary attribute " << attr << "!");
+    }
     ports.try_emplace(idx, data, periodic, units, mat_op_ref, nd_fespace);
   }
 }

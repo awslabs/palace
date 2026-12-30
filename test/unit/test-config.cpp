@@ -391,6 +391,31 @@ TEST_CASE("Config Interior Boundary Sheets", "[config][Serial]")
   CHECK_FALSE(ValidateConfig(config).empty());
 }
 
+TEST_CASE("Config largest boundary attribute", "[config][Serial]")
+{
+  // The largest number in any list of attributes, at any depth. Other numbers do not count.
+  auto MaxAttribute = [](const json &boundaries)
+  { return config::BoundaryData(boundaries).max_attribute; };
+  CHECK(MaxAttribute(json::object()) == 0);
+  CHECK(MaxAttribute({{"Ground", {{"Attributes", {1, 9, 2}}}}}) == 9);
+  CHECK(MaxAttribute({{"Terminal",
+                       {{{"Index", 10}, {"Attributes", {9}}},
+                        {{"Index", 11}, {"Attributes", {1}}}}}}) == 9);
+  CHECK(MaxAttribute(
+            {{"WavePort",
+              {{{"Index", 10}, {"Attributes", {1}}, {"PolarityAttributes", {2, 9}}}}}}) ==
+        9);
+  CHECK(MaxAttribute({{"SurfaceCurrent",
+                       {{{"Index", 10},
+                         {"Attributes", {1}},
+                         {"Direction", "+X"},
+                         {"Aperture", {{"Attributes", {9}}, {"Direction", "+Z"}}}}}}}) ==
+        9);
+  CHECK(MaxAttribute({{"Postprocessing",
+                       {{"Voltage", {{{"Index", 10}, {"VoltageAttributes", {9}}}}}}}}) ==
+        9);
+}
+
 TEST_CASE("Config Boundary Ports", "[config][Serial]")
 {
   SECTION("Basic passing config with bool excitation")

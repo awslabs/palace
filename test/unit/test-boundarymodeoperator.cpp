@@ -31,6 +31,7 @@
 #include "models/materialoperator.hpp"
 #include "models/modeeigensolver.hpp"
 #include "models/modeoperatorassembly.hpp"
+#include "models/postoperator.hpp"
 #include "models/surfaceterms.hpp"
 #include "models/waveportoperator.hpp"
 #include "test-helpers.hpp"
@@ -3279,6 +3280,71 @@ TEST_CASE("BoundaryModeOperator rejects multiple boundary conditions on an attri
   for (const auto &configure_bcs : configurations)
   {
     CHECK_THROWS_WITH(Construct(configure_bcs), multiple_bc);
+  }
+}
+
+TEST_CASE_METHOD(palace::test::SharedTempDir,
+                 "Boundary mode postprocessing rejects attributes missing from the mesh",
+                 "[boundarymodeoperator][Serial][Parallel]")
+{
+  // The unit square has the boundary attributes 1, 2, 3, and 5: the voltage or the current
+  // on the attribute 4 would be zero.
+  auto serial = mfem::Mesh::MakeCartesian2D(2, 2, mfem::Element::QUADRILATERAL);
+  for (int be = 0; be < serial.GetNBE(); be++)
+  {
+    if (serial.GetBdrAttribute(be) == 4)
+    {
+      serial.SetBdrAttribute(be, 5);
+    }
+  }
+  serial.SetAttributes();
+  auto Construct = [&](const nlohmann::json &postpro)
+  {
+    IoData iodata(Units(1.0, 1.0));
+    iodata.problem.type = ProblemType::BOUNDARYMODE;
+    iodata.problem.output = temp_dir.string();
+    iodata.model.Lc = 1.0;
+    iodata.domains.materials.emplace_back().attributes = {1};
+    iodata.boundaries = config::BoundaryData(
+        {{"PEC", {{"Attributes", {1, 3}}}}, {"Postprocessing", postpro}});
+    iodata.solver.order = 1;
+    iodata.solver.boundary_mode.freq = 1.0;
+    iodata.solver.boundary_mode.n = 1;
+    iodata.CheckConfiguration();
+    std::vector<std::unique_ptr<Mesh>> mesh;
+    mesh.push_back(
+        std::make_unique<Mesh>(std::make_unique<mfem::ParMesh>(Mpi::World(), serial)));
+    MaterialOperator mat_op(iodata, *mesh.back());
+    BoundaryModeOperator mode_op(iodata, mesh, mat_op);
+    PostOperator<ProblemType::BOUNDARYMODE> post_op(iodata, mode_op);
+  };
+  auto Voltage = [](const std::vector<int> &attrs) -> nlohmann::json
+  { return {{"Voltage", {{{"Index", 7}, {"VoltageAttributes", attrs}}}}}; };
+  auto Impedance = [](int voltage_attr, int current_attr) -> nlohmann::json
+  {
+    return {{"Impedance",
+             {{{"Index", 7},
+               {"VoltageAttributes", {voltage_attr}},
+               {"CurrentAttributes", {current_attr}}}}}};
+  };
+  auto NoAttribute = [](const std::string &name)
+  {
+    return ContainsSubstring("No attribute of the " + name +
+                             " of postprocessing index 7 is on the cross-section!");
+  };
+  CHECK_NOTHROW(Construct(Voltage({2})));
+  CHECK_NOTHROW(Construct(Impedance(5, 3)));
+  CHECK_THROWS_WITH(Construct(Voltage({4})), NoAttribute("Voltage \"VoltageAttributes\""));
+  CHECK_THROWS_WITH(Construct(Impedance(4, 3)),
+                    NoAttribute("Impedance \"VoltageAttributes\""));
+  CHECK_THROWS_WITH(Construct(Impedance(5, 4)),
+                    NoAttribute("Impedance \"CurrentAttributes\""));
+
+  // Attributes 4 and 6 of three do not contribute.
+  const auto out = palace::test::CaptureStdout([&] { Construct(Voltage({2, 4, 6})); });
+  if (Mpi::Root(Mpi::World()))
+  {
+    CHECK_THAT(out, ContainsSubstring("Attributes 4, 6 of the Voltage"));
   }
 }
 

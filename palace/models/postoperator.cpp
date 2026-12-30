@@ -7,6 +7,7 @@
 #include <cmath>
 #include <compare>
 #include <complex>
+#include <iterator>
 #include <limits>
 #include <map>
 #include <memory>
@@ -27,6 +28,7 @@
 #include "linalg/operator.hpp"
 #include "linalg/orthog.hpp"
 #include "linalg/rap.hpp"
+#include "models/boundaryattributes.hpp"
 #include "models/curlcurloperator.hpp"
 #include "models/floquetportoperator.hpp"
 #include "models/laplaceoperator.hpp"
@@ -287,7 +289,27 @@ PostOperator<solver_t>::PostOperator(const config::ProblemData &problem,
     };
 
     const auto &pmesh = fem_op->GetNDSpace().GetParMesh();
-    int bdr_attr_max = pmesh.bdr_attributes.Size() ? pmesh.bdr_attributes.Max() : 0;
+    const MeshBoundaryAttributes mesh_attrs(pmesh);
+
+    // Attributes which are not on the cross-section would give zero, so reject them, and
+    // warn if only some of them are not on it, the same as for the paths below.
+    auto MakeMarker = [&](const std::vector<int> &attributes, const char *name, int idx)
+    {
+      std::vector<int> missing;
+      std::ranges::copy_if(attributes, std::back_inserter(missing),
+                           [&](int attr) { return !mesh_attrs.Contains(attr); });
+      MFEM_VERIFY(missing.size() < attributes.size(),
+                  "No attribute of the " << name << " of postprocessing index " << idx
+                                         << " is on the cross-section!");
+      if (!missing.empty())
+      {
+        Mpi::Warning(pmesh.GetComm(),
+                     "Attributes {} of the {} of postprocessing index {:d} are not on the "
+                     "cross-section and do not contribute!\n",
+                     fmt::join(missing, ", "), name, idx);
+      }
+      return mesh::AttrToMarker(mesh_attrs.Max(), attributes, true);
+    };
 
     // Coordinate-path line integrals are split at element boundaries and each piece is
     // integrated with a Gauss rule exact for the field on affine elements, see
@@ -321,11 +343,13 @@ PostOperator<solver_t>::PostOperator(const config::ProblemData &problem,
       auto &cfg = impedance_postpro[idx];
       if (!imp.voltage_attributes.empty())
       {
-        cfg.voltage_marker = mesh::AttrToMarker(bdr_attr_max, imp.voltage_attributes);
+        cfg.voltage_marker =
+            MakeMarker(imp.voltage_attributes, "Impedance \"VoltageAttributes\"", idx);
       }
       if (!imp.current_attributes.empty())
       {
-        cfg.current_marker = mesh::AttrToMarker(bdr_attr_max, imp.current_attributes);
+        cfg.current_marker =
+            MakeMarker(imp.current_attributes, "Impedance \"CurrentAttributes\"", idx);
         cfg.has_current = true;
       }
       if (imp.voltage_path.size() >= 2)
@@ -351,7 +375,8 @@ PostOperator<solver_t>::PostOperator(const config::ProblemData &problem,
       auto &cfg = voltage_postpro[idx];
       if (!vol.voltage_attributes.empty())
       {
-        cfg.voltage_marker = mesh::AttrToMarker(bdr_attr_max, vol.voltage_attributes);
+        cfg.voltage_marker =
+            MakeMarker(vol.voltage_attributes, "Voltage \"VoltageAttributes\"", idx);
       }
       if (vol.voltage_path.size() >= 2)
       {

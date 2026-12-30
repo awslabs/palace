@@ -1085,9 +1085,6 @@ public:
 struct BoundaryPostData
 {
 public:
-  // List of all postprocessing boundary attributes.
-  std::vector<int> attributes = {};
-
   // Boundary postprocessing objects.
   std::map<int, SurfaceFluxData> flux = {};
   std::map<int, InterfaceDielectricData> dielectric = {};
@@ -1133,6 +1130,10 @@ struct BoundaryData
 public:
   // List of all boundary attributes (excluding postprocessing).
   std::vector<int> attributes = {};
+
+  // Largest number in any list of attributes of config["Boundaries"], including
+  // postprocessing. It need not be in the mesh.
+  int max_attribute = 0;
 
   // List of all boundary attributes affected by mesh cracking.
   std::unordered_set<int> cracked_attributes = {};
