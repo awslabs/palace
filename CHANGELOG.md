@@ -450,7 +450,11 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     [#254](https://github.com/xiaoyeli/superlu_dist/pull/254) are rebased on it. The
     superbuild builds LIBXSMM 2.1.1, the version of the updated spack-packages pin, which
     has three of the patches of *Palace* for the Spack packages.
-    [PR XXXX](https://github.com/awslabs/palace/pull/XXXX).
+    [PR 1440](https://github.com/awslabs/palace/pull/1440).
+  - The Spack recipe of *Palace* patches its dependencies only where *Palace* needs it for
+    correct results. The other patches of the superbuild, mostly for performance, are in a
+    second Spack repository, `spack_repo/optional`, which a `spack.yaml` can add, as the CI
+    and the containers do. [PR 1440](https://github.com/awslabs/palace/pull/1440).
 
 ## [0.20.0] - 2026-11-23
 

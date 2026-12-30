@@ -26,10 +26,11 @@ RUN cd "$(spack location --spack-root)" && \
 
 # Set up spack repo and apply patches to builtin spack packages
 RUN mkdir -p /opt/spack-environment && \
-    # Link our local spack repo to /opt/spack-environment
+    # Link our local spack repos to /opt/spack-environment
     ln -s /opt/palace/spack_repo /opt/spack-environment/spack_repo && \
-    # Add it to spack
+    # Add them to spack, last the one that takes precedence
     spack repo add /opt/palace/spack_repo/local && \
+    spack repo add /opt/palace/spack_repo/optional && \
     # Apply patches to builtin repo
     cd $(cd $(spack location --repo builtin) && git rev-parse --show-toplevel) && \
     for patch in /opt/palace/spack_repo/patches/*.diff; do \

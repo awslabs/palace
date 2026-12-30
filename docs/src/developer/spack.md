@@ -288,6 +288,31 @@ one for that dependency as well. You can check that Spack finds it with
 spack info local.mfem | head -n 4
 ```
 
+#### Optional Patches of the Dependencies
+
+The recipe of *Palace* carries only the patches that *Palace* needs to build and to give
+correct results, since it is also the recipe of `spack-packages`. The other
+patches of the superbuild, mostly for performance, are in the packages of a second
+repository, `spack_repo/optional`. A `spack.yaml` cannot list patches, but it can
+list this repository, before the local one so that it takes precedence:
+
+```yaml
+spack:
+  specs:
+    - local.palace@develop
+  repos:
+    - ~/repos/palace/spack_repo/optional
+    - ~/repos/palace/spack_repo/local
+```
+
+The CI jobs and the containers build with both repositories. The
+`build-test-x64-gcc-recipe` job of the `Spack` workflow builds and tests *Palace* with
+the local repository only. When you add a patch, put it in the recipe if *Palace* does
+not build or gives wrong results without it, and in `spack_repo/optional` otherwise.
+Spack applies the patches of `hypre`, `libxsmm` and `mfem` in `spack_repo/optional`
+before those of the recipe, and the ones of `strumpack` and `superlu_dist` after them
+(it sorts the patches by the name of the package that declares them).
+
 #### Dependency Versions
 
 The Spack CI jobs build the dependency versions of the superbuild, in

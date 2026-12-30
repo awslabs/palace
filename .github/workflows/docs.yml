@@ -132,6 +132,7 @@ jobs:
               petsc:
                 require: ~hdf5
             repos:
+            - spack_repo/optional
             - spack_repo/local
             mirrors:
               spack:
