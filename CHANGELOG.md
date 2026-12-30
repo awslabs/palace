@@ -184,11 +184,11 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     multigrid preconditioner as the system operator, instead of the stiffness, damping, and
     mass operators one after the other.
     [PR 1398](https://github.com/awslabs/palace/pull/1398).
-  - PT-Scotch partitions a nonconforming mesh when adaptive refinement rebalances it, and
-    when a restart reads a saved adapted mesh in parallel: into the nodes of the computer,
-    then into the processes of each node. The processes share fewer faces than with
-    consecutive elements, above all between nodes, so the solvers communicate less. Results
-    can change slightly, since refinement can mark different elements.
+  - PT-Scotch, instead of METIS, partitions new meshes, and also adapted meshes when they are
+    rebalanced or read by a restart: first into the nodes of the computer, then into the
+    processes of each node. The processes of an adapted nonconforming mesh share fewer faces
+    than before, above all between nodes, so the solvers communicate less. Results can
+    change slightly, since refinement can mark different elements.
     [PR 1130](https://github.com/awslabs/palace/pull/1130).
 
 #### Bug Fixes

@@ -21,32 +21,6 @@ namespace palace::mesh
 namespace
 {
 
-// The neighbors of each local element through its faces: local elements, then the face
-// neighbors on other processes, numbered after them.
-mfem::Table GetElementGraph(mfem::ParMesh &mesh)
-{
-  const int ne = mesh.GetNE();
-  mfem::Array<mfem::Connection> edges;
-  mesh.ExchangeFaceNbrData();
-  for (int f = 0; f < mesh.GetNumFacesWithGhost(); f++)
-  {
-    const auto info = mesh.GetFaceInformation(f);
-    const int e1 = info.element[0].index, e2 = info.element[1].index;
-    if (info.IsLocal() && e1 != e2)  // A periodic face can connect an element to itself
-    {
-      edges.Append({e1, e2});
-      edges.Append({e2, e1});
-    }
-    else if (info.IsShared())
-    {
-      edges.Append({e1, ne + e2});
-    }
-  }
-  edges.Sort();
-  edges.Unique();
-  return {ne, edges};
-}
-
 // Partition with PT-Scotch a graph, distributed over the processes of comm in blocks of
 // consecutive vertices, into parts with the given weights. Returns false if PT-Scotch fails
 // on this process. When it fails only on some, for lack of memory, the run can abort or
@@ -138,10 +112,9 @@ struct Group
 // Partition each group of elements by itself, without its faces to other groups. part[e] is
 // the group of a local element on input, and its part in the group on output. Returns false
 // on every process if a partition fails.
-bool PartitionGroups(mfem::ParMesh &mesh, const mfem::Table &graph,
-                     const std::vector<Group> &groups, std::vector<int> &part)
+bool PartitionGroups(MPI_Comm comm, mfem::Mesh &mesh, const std::vector<Group> &groups,
+                     std::vector<int> &part)
 {
-  MPI_Comm comm = mesh.GetComm();
   const int P = Mpi::Size(comm), G = static_cast<int>(groups.size()), ne = mesh.GetNE();
   // Number the elements group by group, each group in the order of the processes, and give
   // blocks of consecutive elements to up to 128 processes of the group, evenly spaced. More
@@ -164,17 +137,23 @@ bool PartitionGroups(mfem::ParMesh &mesh, const mfem::Table &graph,
     number[e] = first[g] + next[g]++;
   }
 
-  // Append the numbers of the face neighbors on other processes, from a piecewise constant
-  // field, which is exact up to 2^53.
-  mfem::L2_FECollection fec(0, mesh.Dimension());
-  mfem::ParFiniteElementSpace fespace(&mesh, &fec);
-  mfem::ParGridFunction x(&fespace);
-  std::copy(number.begin(), number.end(), x.HostWrite());
-  x.ExchangeFaceNbrData();
-  const double *y = x.FaceNbrData().HostRead();
-  number.insert(number.end(), y, y + x.FaceNbrData().Size());
+  // On a parallel mesh, append the numbers of the face neighbors on other processes, from a
+  // piecewise constant field, which is exact up to 2^53. ElementToElementTable needs this
+  // exchange, too.
+  if (auto *pmesh = dynamic_cast<mfem::ParMesh *>(&mesh))
+  {
+    mfem::L2_FECollection fec(0, pmesh->Dimension());
+    mfem::ParFiniteElementSpace fespace(pmesh, &fec);
+    mfem::ParGridFunction x(&fespace);
+    std::copy(number.begin(), number.end(), x.HostWrite());
+    x.ExchangeFaceNbrData();
+    const double *y = x.FaceNbrData().HostRead();
+    number.insert(number.end(), y, y + x.FaceNbrData().Size());
+  }
 
-  // Send the graph of each group to these processes.
+  // Send the graph of each group to these processes. A periodic face can connect an element
+  // to itself.
+  const auto &graph = mesh.ElementToElementTable();
   std::vector<std::vector<SCOTCH_Num>> degree(P), neighbors(P), found(P);
   for (int p = 0; p < P; p++)
   {
@@ -184,7 +163,7 @@ bool PartitionGroups(mfem::ParMesh &mesh, const mfem::Table &graph,
       for (int j = 0; j < graph.RowSize(e); j++)
       {
         const auto nbr = number[graph.GetRow(e)[j]];
-        if (nbr >= first[part[e]] && nbr < first[part[e] + 1])
+        if (nbr != number[e] && nbr >= first[part[e]] && nbr < first[part[e] + 1])
         {
           neighbors[p].push_back(static_cast<SCOTCH_Num>(nbr - first[part[e]]));
         }
@@ -237,10 +216,9 @@ bool PartitionGroups(mfem::ParMesh &mesh, const mfem::Table &graph,
 
 }  // namespace
 
-bool PartitionOnNodes(mfem::ParMesh &mesh, MPI_Comm node_comm,
+bool PartitionOnNodes(MPI_Comm comm, MPI_Comm node_comm, mfem::Mesh &mesh,
                       mfem::Array<int> &partitioning)
 {
-  MPI_Comm comm = mesh.GetComm();
   int first = Mpi::Rank(comm);
   Mpi::Broadcast(1, &first, 0, node_comm);
   std::vector<int> firsts(Mpi::Size(comm));
@@ -268,14 +246,13 @@ bool PartitionOnNodes(mfem::ParMesh &mesh, MPI_Comm node_comm,
     weight /= unit;
   }
 
-  const auto graph = GetElementGraph(mesh);
   std::vector<int> node(mesh.GetNE(), 0);
-  if (groups.size() > 1 && !PartitionGroups(mesh, graph, {all}, node))
+  if (groups.size() > 1 && !PartitionGroups(comm, mesh, {all}, node))
   {
     return false;
   }
   auto part = node;
-  if (!PartitionGroups(mesh, graph, groups, part))
+  if (!PartitionGroups(comm, mesh, groups, part))
   {
     return false;
   }
@@ -290,28 +267,37 @@ bool PartitionOnNodes(mfem::ParMesh &mesh, MPI_Comm node_comm,
   return std::ranges::min(count) > 0;
 }
 
-void RebalanceNonconformingMesh(mfem::ParMesh &mesh)
+mfem::Array<int> GetMeshPartitioning(MPI_Comm comm, mfem::Mesh *mesh)
 {
-  MPI_Comm comm = mesh.GetComm(), node_comm;
+  mfem::Mesh empty;
+  mesh = mesh ? mesh : &empty;
+  const int size = Mpi::Size(comm), ne = mesh->GetNE();
+  mfem::Array<int> partitioning(ne);
+  partitioning = 0;
+  if (size == 1)
+  {
+    return partitioning;
+  }
+  MPI_Comm node_comm;
   MPI_Comm_split_type(comm, MPI_COMM_TYPE_SHARED, Mpi::Rank(comm), MPI_INFO_NULL,
                       &node_comm);
-  mfem::Array<int> partitioning;
-  if (PartitionOnNodes(mesh, node_comm, partitioning))
-  {
-    mesh.Rebalance(partitioning);
-  }
-  else
-  {
-    if (mesh.GetGlobalNE() > 10LL * Mpi::Size(comm))  // With fewer it is no surprise
-    {
-      Mpi::Warning(comm,
-                   "PT-Scotch could not partition the adapted mesh, so each process gets "
-                   "consecutive elements, with more communication!\nMeshes above about "
-                   "5e8 elements need Scotch with 64-bit integers.\n");
-    }
-    mesh.Rebalance();
-  }
+  const bool ok = PartitionOnNodes(comm, node_comm, *mesh, partitioning);
   MPI_Comm_free(&node_comm);
+  if (!ok)
+  {
+    const auto [first, total] = Mpi::ExscanCounts(comm, {ne});
+    for (int e = 0; e < ne; e++)
+    {
+      partitioning[e] = static_cast<int>((first[0] + e) * size / total[0]);
+    }
+    if (total[0] > 10LL * size)  // With fewer it is no surprise
+    {
+      Mpi::Warning(comm, "PT-Scotch could not partition the mesh, so each process gets "
+                         "consecutive elements, with more communication!\nMeshes above "
+                         "about 5e8 elements need Scotch with 64-bit integers.\n");
+    }
+  }
+  return partitioning;
 }
 
 }  // namespace palace::mesh

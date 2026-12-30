@@ -1460,7 +1460,7 @@ std::unique_ptr<mfem::ParMesh> PartitionNCMeshFile(MPI_Comm comm, NCMeshFile &fi
   }
   if (Mpi::Size(comm) > 1)
   {
-    RebalanceNonconformingMesh(*mesh);
+    mesh->Rebalance(GetMeshPartitioning(comm, mesh.get()));
   }
   return mesh;
 }

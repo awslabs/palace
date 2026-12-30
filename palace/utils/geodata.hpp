@@ -404,13 +404,6 @@ inline double GetVolume(const mfem::ParMesh &mesh, int attr)
   return GetVolume(mesh, marker);
 }
 
-// Distribute a serial mesh from the root processor across all MPI ranks using METIS
-// partitioning and the MeshPartitioner-based distribution pipeline. The serial mesh need
-// only be valid on the root rank (non-root ranks may pass an empty unique_ptr). The serial
-// mesh is consumed (released) during distribution.
-std::unique_ptr<mfem::ParMesh> DistributeSerialMesh(MPI_Comm comm,
-                                                    std::unique_ptr<mfem::Mesh> &smesh);
-
 // Order-independent (conforming) topological entity counts for a mesh, broken down per
 // geometry. Populated only on the root rank when an adapted mesh is written (see
 // RebalanceMesh and CompleteMeshEntityCounts).
