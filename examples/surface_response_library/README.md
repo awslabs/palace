@@ -340,8 +340,16 @@ GB. `planfile --nproc N` = the one-process peak P + N spawned workers of w each 
 copy): the first chip's whole plan P 5.4 GB, w 1.4 GB: 11.1 GB at N 4, 16.7 GB at N 8. A stopped
 `samples` leaves D/samples.json.resume and a stopped `planfile` leaves PLAN.json.resume/: the same command started again
 makes only what they lack (a resume record of other inputs or code is refused by name: a person removes it); each is
-removed once its file is whole. Both print a progress line every minute on stderr (done of total, rate, expected end).
-A worker that dies (a signal, the memory killer) ends the step by name, WORKER-DIED, within seconds (`keys/workers.py`).
+removed once its file is whole. Both print a progress line every minute on stderr (done of total, rate, expected end; in
+the forced pass eta_known, the end of the FITs known so far). A worker that dies (a signal, the memory killer) ends the
+step by name within seconds: FAILED WORKER-DIED with the work its record keeps, rc 1 (`keys/workers.py`); a full disk:
+FAILED DISK-FULL, rc 2. Each worker leads a process group of its own with the mesher and join processes it starts: the
+step's end kills those groups, and a worker ends its group when the step's process ends (a parent-death signal), so no
+process of the step outlives it; SIGTERM ends a step the same way (STOPPED SIGTERM, then its END line, rc 143). A unit
+that hangs hangs its step (no limit a unit, as before): the launcher's own time limit stops it. A step that printed no
+END line was killed (SIGKILL, or a signal before it began). At W 1 the units run in the step's own process: a kill of that
+process alone leaves its mesher to end at its job's end (its input closed); a launcher that stops the step's whole
+process group leaves nothing.
 
 THE ENTRY STEP'S TWO JSON FILES (the job driver writes them; until it is installed, write them by
 hand from `build-list.tsv` and the harness's run directories: the path with no job driver):
