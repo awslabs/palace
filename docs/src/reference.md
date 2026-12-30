@@ -3898,10 +3898,12 @@ it post-processes; its reduced-order model is built as before). A point not name
 served (no cut, no ledger, no stored model for it; the batch law and its cap count the
 corrected fields only): its rows of `surface-participation.csv` keep their raw `p` and
 `Q`, their corrected columns read NaN, their `reason` reads `frequency not
-corrected (CorrectedFrequencies)` and their summary `DO-NOT-USE` (its resolution is not
-read); `palace.json`'s `SurfaceResponse.V2Serving` counts them (`NotCorrected`) and lists
-each in `Fields` with `Source`, `Frequency`, `Excitation`, `RawTotal` and `Corrected`
-false; the log names them once. A named point's outputs are those of a run that corrects
+corrected (CorrectedFrequencies)`, their summary `DO-NOT-USE` and their `information`
+`resolution not evaluated: frequency not corrected (CorrectedFrequencies)` (its resolution
+is not read); `palace.json`'s `SurfaceResponse.V2Serving` counts them (`NotCorrected`) and
+lists each in `Fields` with `Source`, `Frequency`, `Excitation`, `RawTotal` and `Corrected`
+false; the log names each such frequency once (its corrected cells read NaN). A named
+point's outputs are those of a run that corrects
 every point; the run's once-counts (`Words`, `Records`, `SamplesOutsideElementByDesign`,
 `SamplesUnconvergedAcceptedByImage`, the feet) read the corrected fields only.
 Refused by name on an eigenmode or boundary-mode run and in the electrostatic block; refused
