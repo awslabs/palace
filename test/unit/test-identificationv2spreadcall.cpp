@@ -133,16 +133,18 @@ TEST_CASE("IdentificationV2 spread: a call left before its results leaves every 
   if (Mpi::Root(comm))
   {
     std::mt19937_64 rng(13);
-    const std::vector<std::string> items = Jobs(rng, 23);
+    const std::vector<std::string> items = Jobs(rng, 23), other = Jobs(rng, 23);
     {
       SpreadCall call(spread, SpreadKind::kS2ReadItems, items);  // its replies dropped
     }
-    CHECK(spread.Run(SpreadKind::kS2ReadItems, items) == ReadOnRoot(items));
+    // Other items each time: a reply of the call left, read in place of the next call's,
+    // would differ.
+    CHECK(spread.Run(SpreadKind::kS2ReadItems, other) == ReadOnRoot(other));
     // A throw on the root between the steps: the replies owed are dropped as it leaves.
     CHECK_THROWS_AS(
         [&]()
         {
-          SpreadCall call(spread, SpreadKind::kS2ReadItems, items);
+          SpreadCall call(spread, SpreadKind::kS2ReadItems, other);
           throw std::runtime_error("the root's own work failed");
         }(),
         std::runtime_error);
@@ -349,7 +351,10 @@ TEST_CASE("IdentificationV2 sections: a throw while an S2 batch is with the rank
       S2Batches batches(&spread, bound, Into(v));
       batches.Add(jobs[0]), batches.Add(jobs[1]);
     }
-    CHECK(spread.Run(SpreadKind::kS2ReadItems, jobs) == want);
+    // The jobs in another order: a reply of the batch left, read in place of the Run's,
+    // would differ.
+    const std::vector<std::string> back(jobs.rbegin(), jobs.rend());
+    CHECK(spread.Run(SpreadKind::kS2ReadItems, back) == ReadOnRoot(back));
   }
   spread.Finish();
 }
