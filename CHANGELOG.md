@@ -189,7 +189,8 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     the equivalent real-valued system of twice the size, as SuperLU_DIST, STRUMPACK, and
     MUMPS do. On one V100, a direct solve with 749k complex unknowns peaks at 15.4 GiB of
     GPU memory instead of 29.4 GiB. Results change at the level of the linear solver
-    tolerance. [PR 1333](https://github.com/awslabs/palace/pull/1333).
+    tolerance. SchemaVer 7-1-1
+    [PR 1333](https://github.com/awslabs/palace/pull/1333).
 
 #### Bug Fixes
 
