@@ -1922,9 +1922,8 @@ void KeepEntryFiles(CheckedEntries &checked, const fs::path &store,
     {
       continue;
     }
-    const auto r = read.find(name);
-    c->second.files =
-        (r != read.end()) ? std::move(r->second) : ReadEntryFiles(store, name);
+    auto r = read.extract(name);  // taken out: a second keep of the name reads again
+    c->second.files = r ? std::move(r.mapped()) : ReadEntryFiles(store, name);
   }
 }
 

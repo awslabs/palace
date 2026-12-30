@@ -230,7 +230,7 @@ using CheckedEntries = std::map<std::string, CheckedEntry>;
 // An unrefused build of the store read as its checked entry (no files).
 CheckedEntry CheckedEntryOf(const StoredBuild &build);
 
-// Keep in `checked` the files of each build of `names` it holds: moved from `read` (the
+// Keep in `checked` the files of each build of `names` it holds: taken out of `read` (the
 // store read's, SpreadEntryFiles) where it has them, else read now (ReadEntryFiles, by the
 // caller: the root). A name `checked` does not hold keeps nothing.
 void KeepEntryFiles(CheckedEntries &checked, const fs::path &store,

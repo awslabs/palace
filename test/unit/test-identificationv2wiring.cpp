@@ -814,7 +814,8 @@ TEST_CASE(
   CHECK_NOTHROW(CheckSectionFrames(library, two, three));
 }
 
-TEST_CASE(
+TEST_CASE_METHOD(
+    palace::test::PerRankTempDir,
     "IdentificationV2 wiring THE STORE READ'S CHECKED ENTRIES: every read entry's sha256 "
     "and box parent, the files of the hand-over's runs' builds alone; a box build's rows "
     "and files from them",
@@ -822,11 +823,12 @@ TEST_CASE(
 {
   // The product library read as the wiring reads it (JSON-only): REP with its box build
   // BOX (3D), SEC with its OBLIQUE box build SBOX. A hand-made hand-over: one run whose
-  // candidates are SBOX and REP, one with none. The spread's files: every entry's but
-  // SBOX's (a block it left out: read by the root). Every entry is checked by its row's
-  // sha256 with the parent its entry.json names; SBOX and REP alone keep files, the bytes
-  // on the disk. Then a process's rows of SBOX hold
-  // SEC's (R11 runs on them) and its files; BOX asked with files stops by name.
+  // candidates are SBOX and REP, one whose candidate is REP (a build named by two runs
+  // keeps its bytes once). The spread's files: every entry's but SBOX's (a block it left
+  // out: read by the root from a copy of the store without REP's entry.json). Every entry
+  // is checked by its row's sha256 with the parent its entry.json names; SBOX and REP alone
+  // keep files, the bytes on the disk. Then a process's rows of SBOX hold SEC's (R11 runs
+  // on them) and its files; BOX asked with files stops by name.
   const fs::path store =
       fs::path(PALACE_TEST_DATA_DIR) / "identificationv2" / "p7" / "store-product";
   StoreReadOptions options;
@@ -865,6 +867,11 @@ TEST_CASE(
   h.runs.resize(2);
   h.runs[0].answer.candidates.resize(2);
   h.runs[0].answer.candidates[0].entry = sbox, h.runs[0].answer.candidates[1].entry = rep;
+  h.runs[1].answer.candidates.resize(1);
+  h.runs[1].answer.candidates[0].entry = rep;
+  const fs::path copy = temp_dir / "store";
+  fs::copy(store, copy, fs::copy_options::recursive);
+  REQUIRE(fs::remove(copy / builds[rep] / "entry.json"));
   std::map<std::string, EntryFiles> files;
   for (const auto &name : builds)
   {
@@ -873,7 +880,9 @@ TEST_CASE(
       files.emplace(name, ReadEntryFiles(store, name));
     }
   }
-  const auto checked = WiredCheckedEntries(library, h, builds, store, files);
+  const auto checked = WiredCheckedEntries(library, h, builds, copy, files);
+  CHECK(files.count(builds[rep]) == 0);  // taken out of the store read's map
+  CHECK(files.size() == builds.size() - 2);
   REQUIRE(checked.size() == builds.size());
   for (std::size_t i = 0; i < builds.size(); i++)
   {
