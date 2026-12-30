@@ -1140,7 +1140,7 @@ SectionTest RunSectionTest(const ClaimSweep &w, const std::vector<GammaPiece> &p
                            const std::vector<std::vector<Point3>> &n_metal,
                            const std::vector<std::vector<ChainRun>> &runs,
                            const S2Sources &src, const ItemSet &items, const S2Params &p,
-                           const RootSpread *spread)
+                           const RootSpread *spread, std::size_t s2_bound)
 {
   std::vector<OwnLine> own;
   std::vector<FaceGrid> grids;
@@ -1153,7 +1153,7 @@ SectionTest RunSectionTest(const ClaimSweep &w, const std::vector<GammaPiece> &p
   // The claims' S2 reads in batches (S2Batches: over the ranks where the root's spread is
   // given, the next batch prepared while one is read), each claim's test completed from
   // its results in the claims' order. A waiting claim's test and sweep stay where they are
-  // until then. A batch ends where its jobs reach kSpreadCallBytes.
+  // until then. A batch ends where its jobs reach s2_bound.
   struct Pending
   {
     const ClaimSweep *x;
@@ -1180,7 +1180,7 @@ SectionTest RunSectionTest(const ClaimSweep &w, const std::vector<GammaPiece> &p
       out.ties += r.ties;
     }
   };
-  S2Batches batches(spread, kSpreadCallBytes, take);
+  S2Batches batches(spread, s2_bound, take);
   const auto test = [&](const ClaimSweep &x, std::size_t c, ClaimTest &t, bool read_s2)
   {
     const std::span<const std::int32_t> ctx(
@@ -1261,7 +1261,7 @@ SectionTest RunSectionTest(const ClaimSweep &w, const std::vector<GammaPiece> &p
                         (trunc_cond ? kClaimTruncCond : 0));
     out.items.push_back(section ? std::move(t.items) : std::vector<S2ItemRecord>{});
   }
-  ReadBandContents(out, pieces, own, src, p, spread);
+  ReadBandContents(out, pieces, own, src, p, spread, s2_bound);
   FlagTaperNeighbours(out, pieces, p.D);
   return out;
 }
@@ -1397,7 +1397,7 @@ ClaimSegments ClaimSegmentsOf(const ClaimSweep &w, const std::vector<GammaPiece>
 
 void ReadBandContents(SectionTest &st, const std::vector<GammaPiece> &pieces,
                       const std::vector<OwnLine> &own, const S2Sources &src,
-                      const S2Params &p, const RootSpread *spread)
+                      const S2Params &p, const RootSpread *spread, std::size_t s2_bound)
 {
   const ClaimSweep &w = st.cut.claims;
   const double reach = p.a_drive + 2.0 * std::sqrt(2.0) * kS2EllSR * p.R;
@@ -1424,7 +1424,7 @@ void ReadBandContents(SectionTest &st, const std::vector<GammaPiece> &pieces,
   const ClaimSegments cs = ClaimSegmentsOf(w, pieces);
   // The claims' reads in batches (S2Batches: over the ranks where the root's spread is
   // given, the next batch prepared while one is read), each claim's band filled from its
-  // results in the claims' order; a batch ends where its jobs reach kSpreadCallBytes.
+  // results in the claims' order; a batch ends where its jobs reach s2_bound.
   std::vector<std::pair<std::size_t, ClaimS2Job>> sent;  // by job number
   const auto take = [&](std::size_t first, std::vector<std::string> &&results)
   {
@@ -1447,7 +1447,7 @@ void ReadBandContents(SectionTest &st, const std::vector<GammaPiece> &pieces,
       }
     }
   };
-  S2Batches batches(spread, kSpreadCallBytes, take);
+  S2Batches batches(spread, s2_bound, take);
   const auto prepare = [&](std::size_t c)
   {
     const std::int32_t *c0 = w.context_ids.data() + w.context_ptr[w.context[c]],

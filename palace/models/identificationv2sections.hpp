@@ -16,6 +16,7 @@
 #include "models/identificationv2claims.hpp"
 #include "models/identificationv2geometry.hpp"
 #include "models/identificationv2items.hpp"
+#include "models/identificationv2spread.hpp"
 
 namespace palace::identv2
 {
@@ -322,7 +323,8 @@ struct BandContent
 // by P3B-R34, a section claim with a banded station or a rest or TAPER piece of a cut;
 // TAPER_NB, FlagTaperNeighbours; TRUNC_COND, its context's trunc_cond, note 7.4), a section
 // claim's S2 records and band (the section content's input); counted: the S2 readings and
-// the crossings' ties.
+// the crossings' ties. s2_bound: the bytes of S2 jobs at which a batch of the reads is sent
+// (S2Batches), the same in its band reads; a smaller one only splits the same reads.
 struct SectionTest
 {
   TaperCut cut;
@@ -338,13 +340,16 @@ SectionTest RunSectionTest(const ClaimSweep &w, const std::vector<GammaPiece> &p
                            const std::vector<std::vector<Point3>> &n_metal,
                            const std::vector<std::vector<ChainRun>> &runs,
                            const S2Sources &src, const ItemSet &items, const S2Params &p,
-                           const RootSpread *spread = nullptr);
+                           const RootSpread *spread = nullptr,
+                           std::size_t s2_bound = kSpreadCallBytes);
 
 // The band of every section claim of st (st.band, per claim of st.cut; empty on the
-// others); own: per chain its own line.
+// others); own: per chain its own line. s2_bound (as RunSectionTest's): the bytes of S2
+// jobs at which a batch of the reads is sent (S2Batches).
 void ReadBandContents(SectionTest &st, const std::vector<GammaPiece> &pieces,
                       const std::vector<OwnLine> &own, const S2Sources &src,
-                      const S2Params &p, const RootSpread *spread = nullptr);
+                      const S2Params &p, const RootSpread *spread = nullptr,
+                      std::size_t s2_bound = kSpreadCallBytes);
 
 // TAPER_NB (note 9.5; base 13 taper_neighbours [strata6.py:199-214]; P3B-R16, R17): the
 // bit on every SECTION claim within D (the exact distance of the two claims' sub-segments)
