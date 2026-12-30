@@ -12,10 +12,34 @@ one); wall: whole seconds since the step's start. The step's own lines (OK, REFU
 are written whole (replace_whole); a full disk is the word DISK-FULL in every step."""
 import errno
 import os
+import signal
+import threading
 import time
 
 STEP_NAMES = ("device", "poolpreflight", "plan3d", "samples", "planfile", "buildlist")
 DISK_FULL_ERRNOS = (errno.ENOSPC, errno.EDQUOT)
+SIGTERM_RC = 128 + signal.SIGTERM   # 143: the shell's code of a process ended by SIGTERM
+
+
+class Stopped(SystemExit):
+    """the step stopped by SIGTERM (a launcher's stop): raised in its main thread, it ends the step through the same
+    finally blocks as an error (its workers' process groups killed, no half-written file); its code SIGTERM_RC."""
+
+
+def _stop(signum, frame):
+    signal.signal(signal.SIGTERM, signal.SIG_IGN)   # one stop: a second SIGTERM while the step ends is ignored
+    raise Stopped(SIGTERM_RC)
+
+
+def stop_on_sigterm():
+    """SIGTERM raised as Stopped in this (main) thread from now on; returns the handler before (restore_sigterm's)."""
+    if threading.current_thread() is not threading.main_thread():
+        return None
+    return signal.signal(signal.SIGTERM, _stop) or signal.SIG_DFL   # None: a handler not set from Python
+
+
+def restore_sigterm(before):
+    before is None or signal.signal(signal.SIGTERM, before)
 
 
 def disk_full(x):

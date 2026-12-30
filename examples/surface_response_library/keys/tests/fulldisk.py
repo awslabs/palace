@@ -1,7 +1,7 @@
 # Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
 # SPDX-License-Identifier: Apache-2.0
-"""A FULL DISK PLANTED (for the plan phase's cases): full(SUFFIX) makes every write of a file whose name ends with SUFFIX
-take 200 characters (or bytes), then fail as a full disk does (OSError ENOSPC), half a file left behind it."""
+"""A FULL DISK PLANTED (for the plan phase's cases): full(SUFFIX, ROOM) makes every write of a file whose name ends with
+SUFFIX take ROOM characters (or bytes; 200 by default), then fail as a full disk does (OSError ENOSPC), half a file left."""
 import builtins
 import contextlib
 import errno
@@ -13,8 +13,8 @@ _OPEN = builtins.open
 class _Half:
     """a file that takes 200 characters, then 'No space left on device'."""
 
-    def __init__(self, f):
-        self.f, self.left = f, 200
+    def __init__(self, f, room):
+        self.f, self.left = f, room
 
     def write(self, s):
         if len(s) > self.left:
@@ -35,10 +35,10 @@ class _Half:
 
 
 @contextlib.contextmanager
-def full(suffix):
+def full(suffix, room=200):
     """the disk full for the files ending with SUFFIX while the block runs (every other open as it is)."""
     def opened(f, mode="r", *a, **k):
         g = _OPEN(f, mode, *a, **k)
-        return _Half(g) if isinstance(f, str) and f.endswith(suffix) and "w" in mode else g
+        return _Half(g, room) if isinstance(f, str) and f.endswith(suffix) and "w" in mode else g
     with mock.patch("builtins.open", opened):
         yield

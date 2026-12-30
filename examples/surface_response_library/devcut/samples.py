@@ -517,6 +517,7 @@ def main(argv):
         ap.error("--workers takes 1 or more")
     given = [tuple(x.split("=", 1)) if "=" in x else (None, x) for x in a.device]
     t0, state, rc = time.time(), {"done": 0, "total": 0}, 1
+    before = stepend.stop_on_sigterm()   # a launcher's SIGTERM ends the step as an error does, with its END line
     try:
         s = make(a.plan_dir, given, a.solver, a.scratch, a.recipe, a.workers, state=state)
         ms = s["models"]
@@ -535,6 +536,11 @@ def main(argv):
         print("SAMPLES FAILED %s %s cut=%d of %d kept (%s)" % (type(x).__name__, a.plan_dir, state["done"],
                                                               state["total"], str(x)[:600].replace("\n", " ")))
         raise
+    except stepend.Stopped as x:
+        rc = x.code
+        print("SAMPLES STOPPED SIGTERM %s cut=%d of %d kept" % (a.plan_dir, state["done"], state["total"]))
+        raise
     finally:   # the step's last line, for a harness (rc 0 only with the file written whole)
         stepend.print_end("samples", rc, state["done"], state["total"], t0)
+        stepend.restore_sigterm(before)
     return rc
