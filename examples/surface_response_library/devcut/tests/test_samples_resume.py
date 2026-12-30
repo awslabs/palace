@@ -341,3 +341,22 @@ class ProgressLine(unittest.TestCase):
         cut, fit = out.getvalue().splitlines()
         self.assertRegex(cut, r"^SAMPLES PROGRESS cut done=2 of 10 made=3 rate=3\.00/min eta=\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$")
         self.assertRegex(fit, r"^SAMPLES PROGRESS fit done=2 of 10 made=3 rate=3\.00/min eta_known=\d{4}-\d\d-\d\dT")
+
+
+class RefusedFit(unittest.TestCase):
+    def test_a_refused_fit_ends_its_own_kind_s_chain_the_others_go_on_and_are_kept(self):
+        with tempfile.TemporaryDirectory() as t:
+            dev = device(os.path.join(t, "d.npz"), "a" * 64)
+            D = plan_dir(os.path.join(t, "p"), [KINDS[k % len(KINDS)] for k in range(30)])
+
+            def fit(dev, P, tmp, name, count, table):
+                if name == "r00000":                        # the first model: its kind's forced one
+                    raise samples.Refused("FITWORD: r00000")
+                return fit_standin(dev, P, tmp, name, count, table)
+            with self.assertRaises(samples.Refused) as x:
+                run(D, dev, 2, fit=fit)
+            self.assertEqual(str(x.exception), "FITWORD: r00000")
+            made = samples.entry.load(os.path.join(D, samples.SAMPLES_FILE + samples.RESUME_SUFFIX))["fit"]
+            kinds = {KINDS[int(r) % len(KINDS)] for r in made}
+            self.assertNotIn("0", made)                     # the refused FIT is not kept
+            self.assertGreaterEqual(len(kinds), 2, made)    # the other kinds' chains were made and kept

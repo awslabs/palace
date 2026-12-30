@@ -371,7 +371,9 @@ def next_fits(models, fits):
 def forced_pass(models, record, pool, progress, job):
     """pass_forced on MODELS (draw's) with the FITs it reads, each made once as a unit (JOB(rank): its job): the FITs each
     kind's chain needs next made side by side until no chain needs one, then today's pass_forced once with them (so an
-    error is raised where today's order meets it first)."""
+    error is raised where today's order meets it first). A FIT that returns an error ends its own kind's chain only: the
+    other kinds' chains go on to their ends (more FITs than today's serial pass makes before it stops; each kept in the
+    record, so a restart once the cause is removed does not make them again); the step's word and files are today's."""
     fits = dict(record.units["fit"])
     progress.begin("fit", len(fits), len(fits))
     for need in iter(lambda: next_fits(models, fits), []):
