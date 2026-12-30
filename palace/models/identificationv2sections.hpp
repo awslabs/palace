@@ -138,12 +138,16 @@ std::string S2ReadItemsKernel(std::string_view item);
 // THE S2 READS OF A PASS IN BATCHES OVER THE RANKS (the root's spread where given; each
 // job read by S2ReadItemsKernel): a batch is sent once its jobs reach `bound` bytes, and
 // its results are handed to `take` when the next batch is sent or at Finish, so that the
-// root prepares a batch while the ranks read the one before. take(first, results): the
-// results of the jobs first, first + 1, ... (numbered in the order they were added), batch
-// after batch; an empty job is not read (its result is empty). A batch whose call does not
-// complete is read again on the root, job by job, so that a failure is raised as that read
-// raises it. A pass left by an exception calls Abandon: the batch sent is taken (its
-// failure raised) as it was before the next was prepared, the batch in preparation dropped.
+// root prepares a batch while the ranks read the one before (from 3 processes on: with P
+// processes a batch of W seconds of reads then takes max(p, W / (P - 1)) for p + W / P,
+// p the root's preparation of the next; at 2 the root's share W / 2 is the larger where p
+// is shorter). The last batch, and every batch at 1 or 2 processes, is read by Run, the
+// root reading its share, as soon as it is sent. take(first, results): the results of the
+// jobs first, first + 1, ... (numbered in the order they were added), batch after batch;
+// an empty job is not read (its result is empty). A batch whose call does not complete is
+// read again on the root, job by job, so that a failure is raised as that read raises it.
+// A pass left by an exception calls Abandon: the batch sent is taken (its failure raised)
+// as it was before the next was prepared, the batch in preparation dropped.
 class S2Batches
 {
 public:
@@ -158,7 +162,9 @@ public:
   void Abandon();  // the batch sent taken; the batch in preparation dropped
 
 private:
-  void Send();      // the batch before taken, then the batch prepared sent
+  // The batch before taken, then the batch prepared sent: over the ranks while the root
+  // goes on (pipelined), or to be read by Run, the root reading its share, when taken.
+  void Send(bool pipelined);
   void TakeSent();  // the batch sent, if any: its results to take
 
   const RootSpread *spread_;
@@ -170,7 +176,7 @@ private:
   std::vector<std::string> sent_jobs_;
   std::vector<std::size_t> sent_at_;
   std::unique_ptr<SpreadCall> call_;  // the batch sent over the ranks, where it was
-  bool in_flight_ = false;
+  bool in_flight_ = false, by_run_ = false;
 };
 
 // THE STATION READING OF S2-3..S2-7 for one (claim [lo, hi], item) (note 9.2 (3)-(5); base

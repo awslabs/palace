@@ -778,7 +778,12 @@ void S2Batches::Add(std::string job)
   added_++;
   if (bytes_ >= bound_)
   {
-    Send();
+    const bool pipelined = spread_ && spread_->Size() >= 3;
+    Send(pipelined);
+    if (!pipelined)
+    {
+      TakeSent();  // read now, as the last batch is
+    }
   }
 }
 
@@ -786,7 +791,7 @@ void S2Batches::Finish()
 {
   if (!pending_.empty())
   {
-    Send();
+    Send(false);  // nothing is left to prepare: the root reads its share
   }
   TakeSent();
 }
@@ -797,7 +802,7 @@ void S2Batches::Abandon()
   TakeSent();
 }
 
-void S2Batches::Send()
+void S2Batches::Send(bool pipelined)
 {
   TakeSent();  // a rank takes no block before its reply of the batch before is read
   sent_first_ = added_ - pending_.size(), sent_count_ = pending_.size();
@@ -811,8 +816,8 @@ void S2Batches::Send()
     }
   }
   pending_.clear(), bytes_ = 0;
-  in_flight_ = true;
-  if (spread_ && !sent_jobs_.empty())
+  in_flight_ = true, by_run_ = !pipelined;
+  if (pipelined && !sent_jobs_.empty())
   {
     try
     {
@@ -846,6 +851,18 @@ void S2Batches::TakeSent()
       // read below, job by job
     }
     call_.reset();
+  }
+  else if (by_run_ && spread_ && !sent_jobs_.empty())
+  {
+    try
+    {
+      read = spread_->Run(SpreadKind::kS2ReadItems, sent_jobs_);
+      over_the_ranks = true;
+    }
+    catch (const std::exception &)
+    {
+      // read below, job by job
+    }
   }
   if (!over_the_ranks)
   {
