@@ -8,6 +8,7 @@
 #include <string>
 #include <vector>
 #include <mfem.hpp>
+#include "linalg/nesteddissection.hpp"
 #include "linalg/schursolver.hpp"
 #include "utils/labels.hpp"
 
@@ -94,6 +95,10 @@ struct SchurOptions
   const mfem::ParFiniteElementSpace *space = nullptr;
   std::vector<int> attributes;
   long long leaf_rows = 0;
+
+  // The nested dissection, made by the first factorization that is given it, and used again
+  // by the next ones, of the same rows, pattern and options (none: each makes its own).
+  std::shared_ptr<NestedDissectionOrder> order;
 
   // The number of last rows which border the system, Schur variables which join the root's
   // separator of the hierarchical condensation.
