@@ -190,6 +190,39 @@ TEST_CASE("STRUMPACK complex arithmetic solver", "[strumpack][Serial][Parallel]"
   }(solver.GetSolver().options());
 }
 
+#if defined(STRUMPACK_USE_PTSCOTCH)
+TEST_CASE("STRUMPACK PT-Scotch column ordering", "[strumpack][Serial][Parallel]")
+{
+  // The PT-Scotch column ordering reaches STRUMPACK in the complex arithmetic solver and in
+  // the real-valued solver of the equivalent system, and both solve accurately with it,
+  // with and without the reuse of the reordering.
+  MPI_Comm comm = Mpi::World();
+  const bool unsymmetric = GENERATE(false, true);
+  const bool reorder_reuse = GENERATE(true, false);
+  CAPTURE(unsymmetric, reorder_reuse);
+  StrumpackComplexSolver solver(comm, SymbolicFactorization::PTSCOTCH,
+                                SparseCompression::NONE, 0.0, 0, 0, false, reorder_reuse,
+                                0);
+  struct Probe : public StrumpackSolver
+  {
+    using StrumpackSolver::StrumpackSolver;
+    auto Ordering() const { return this->solver_->options().reordering_method(); }
+  };
+  auto real_solver = std::make_unique<Probe>(comm, SymbolicFactorization::PTSCOTCH,
+                                             SparseCompression::NONE, 0.0, 0, 0, true, 0);
+  CHECK(real_solver->Ordering() == strumpack::ReorderingStrategy::PTSCOTCH);
+  MfemWrapperSolver<ComplexOperator> ref(std::move(real_solver), true, true, false, true);
+  TestComplexDirectSolver(solver, ref, 1.0e-11, unsymmetric);
+  CHECK(solver.GetSolver().options().reordering_method() ==
+        strumpack::ReorderingStrategy::PTSCOTCH);
+
+  // PT-Scotch runs on one thread per process, with deterministic orderings, unless the
+  // user has set these variables.
+  CHECK(std::getenv("SCOTCH_PTHREAD_NUMBER") != nullptr);
+  CHECK(std::getenv("SCOTCH_DETERMINISTIC") != nullptr);
+}
+#endif
+
 TEST_CASE("STRUMPACK complex arithmetic solver with compression",
           "[strumpack][Serial][Parallel]")
 {

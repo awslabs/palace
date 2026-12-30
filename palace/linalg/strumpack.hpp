@@ -8,6 +8,7 @@
 
 #if defined(MFEM_USE_STRUMPACK)
 
+#include <cstdlib>
 #include "linalg/operator.hpp"
 #include "utils/iodata.hpp"
 
@@ -20,6 +21,17 @@ template <typename ScalarType>
 void ConfigureStrumpackCompression(strumpack::SPOptions<ScalarType> &opts,
                                    SparseCompression compression, double lr_tol,
                                    int butterfly_l, int lossy_prec);
+
+// Prepare the PT-Scotch column ordering of STRUMPACK, which calls PT-Scotch without a
+// Scotch context: a Scotch built with threads would then start, and pin, one thread per
+// core in every process, and the orderings could change from run to run. Scotch reads both
+// settings from the environment when an ordering starts. Unless the user has set them, ask
+// for one thread per process and for deterministic orderings.
+inline void ConfigureStrumpackPTScotch()
+{
+  setenv("SCOTCH_PTHREAD_NUMBER", "1", 0);
+  setenv("SCOTCH_DETERMINISTIC", "1", 0);
+}
 
 // Enable the STRUMPACK option which stores the fill-reducing permutation of the distributed
 // solver and its inverse (two integers per matrix row) once per node, in an MPI shared

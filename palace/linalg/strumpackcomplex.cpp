@@ -36,6 +36,7 @@ void ConfigureOptions(strumpack::SPOptions<std::complex<double>> &opts,
       opts.set_reordering_method(strumpack::ReorderingStrategy::SCOTCH);
       break;
     case SymbolicFactorization::PTSCOTCH:
+      ConfigureStrumpackPTScotch();
       opts.set_reordering_method(strumpack::ReorderingStrategy::PTSCOTCH);
       break;
     case SymbolicFactorization::AMD:

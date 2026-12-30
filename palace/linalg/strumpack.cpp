@@ -103,6 +103,7 @@ StrumpackSolverBase<StrumpackSolverType>::StrumpackSolverBase(
       this->SetReorderingStrategy(strumpack::ReorderingStrategy::SCOTCH);
       break;
     case SymbolicFactorization::PTSCOTCH:
+      ConfigureStrumpackPTScotch();
       this->SetReorderingStrategy(strumpack::ReorderingStrategy::PTSCOTCH);
       break;
     case SymbolicFactorization::AMD:

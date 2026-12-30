@@ -196,8 +196,10 @@ int main(int argc, char *argv[])
   }
 
   // Initialize MPI.
-#if defined(MFEM_USE_STRUMPACK) && \
-    (defined(STRUMPACK_USE_PTSCOTCH) || defined(STRUMPACK_USE_SLATE_SCALAPACK))
+  // STRUMPACK built with PT-Scotch does not need MPI_THREAD_MULTIPLE: PT-Scotch runs on one
+  // thread per process (see ConfigureStrumpackPTScotch), and calls MPI from several threads
+  // only if it finds that thread level at run time.
+#if defined(MFEM_USE_STRUMPACK) && defined(STRUMPACK_USE_SLATE_SCALAPACK)
   Mpi::default_thread_required = MPI_THREAD_MULTIPLE;
 #endif
   {
