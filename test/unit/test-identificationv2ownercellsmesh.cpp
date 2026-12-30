@@ -1048,7 +1048,8 @@ TEST_CASE("IdentificationV2 owner cells: coarse faces beside fine ones: the stag
   // fine elements beside coarse flat faces at the chip's ratio S / R = 526 (1 mm at R = 1.9
   // um), a square in the chain's plane (two triangles) and an upright triangle. The stage's
   // own blocks (StageCellBlocks): at most ((3 D + 2 R) / b + 3)^2 runs a face of diameter D
-  // (blocks of b = 4 R), a square of twice the side at most 4.5 times as many, and at most
+  // (blocks of b = 4 R), the list at its peak at most twice the set's runs and one face's,
+  // a square of twice the side at most 4.5 times as many runs, and at most
   // 1 % of what a list of every block would hold; every element's subdivision on them is
   // the whole grid's; every query of the coarse triangles (Near(cK, R + rK)) and of a
   // lattice of their points (Near(x, R + delta)) lists the whole grid's candidates; a set
@@ -1093,10 +1094,11 @@ TEST_CASE("IdentificationV2 owner cells: coarse faces beside fine ones: the stag
     }
     return out;
   };
-  // The listed form's blocks and columns of a set of faces, and the law's runs.
+  // The listed form's blocks and columns of a set of faces, the law's runs and the law's
+  // runs of its largest face.
   const auto counts = [&](const std::vector<TargetElement> &faces)
   {
-    std::array<double, 3> n{0.0, 0.0, 0.0};  // blocks, columns, the law's runs
+    std::array<double, 4> n{0.0, 0.0, 0.0, 0.0};  // blocks, columns, the law, a face's
     for (const auto &t : faces)
     {
       double rK = 0.0, D = 0.0, m[3];
@@ -1123,8 +1125,9 @@ TEST_CASE("IdentificationV2 owner cells: coarse faces beside fine ones: the stag
           D = std::max(D, std::sqrt(dx * dx + dy * dy + dz * dz));
         }
       }
-      n[0] += m[0] * m[1] * m[2], n[1] += m[0] * m[1];
-      n[2] += std::pow((3.0 * D + 2.0 * g.R) / b + 3.0, 2);
+      const double law = std::pow((3.0 * D + 2.0 * g.R) / b + 3.0, 2);
+      n[0] += m[0] * m[1] * m[2], n[1] += m[0] * m[1], n[2] += law;
+      n[3] = std::max(n[3], law);
     }
     return n;
   };
@@ -1141,9 +1144,33 @@ TEST_CASE("IdentificationV2 owner cells: coarse faces beside fine ones: the stag
     CHECK(runs[k] <= n[2]);
     CHECK(runs[k] >= std::pow((k + 1) * S / b, 2));  // the face itself is covered
     CHECK(100.0 * runs[k] <= n[0]);
+    // The list's peak: an Add compacts once the list passes twice the set's runs at the
+    // last compaction, so it holds at most twice those plus one face's runs (here a column
+    // holds one run and the set's runs only grow: twice the set's runs at the end).
+    CHECK(static_cast<double>(held.PeakRuns()) <= n[3] + 2.0 * runs[k]);
   }
+  // The margins: along an axis a box of widened extent E (its extent plus twice its reach)
+  // spans n blocks, E / b + 1/2 < n < E / b + 5/2 (its cells' count and their offset in a
+  // block; b = 4 cells); at twice the side E' = 2 E - 2 R (rK doubles, R does not), so
+  // n' < 2 n + 1 and n' > 2 E / b. The runs (one a column) grow at most (2 + 1 / n)^2 =
+  // 4.02 times (n = 329 or 330 columns an axis): 4.5 is above it and far below a cube's 8;
+  // the listed blocks at least (2 / (1 + 5 b / (2 E)))^3 = 7.70 times (E = 196 b along the
+  // normal, the least of the axes): 7 is below it and far above a square's 4.
   CHECK(runs[1] <= 4.5 * runs[0]);      // of order (S / b)^2
   CHECK(blocks[1] >= 7.0 * blocks[0]);  // the listed form's (S / b)^3
+  // Four copies of the square (eight Adds of one box): the list compacts on its way (at
+  // most three faces' runs at a time); one never compacted would hold all eight faces'.
+  std::vector<TargetElement> copies;
+  for (int c = 0; c < 4; c++)
+  {
+    const auto faces = square(S);
+    copies.insert(copies.end(), faces.begin(), faces.end());
+  }
+  CellBlocks again = StageCellBlocks(copies, g);
+  const auto n_again = counts(copies);
+  CHECK(static_cast<double>(again.PeakRuns()) <=
+        n_again[3] + 2.0 * static_cast<double>(again.Runs()));
+  CHECK(static_cast<double>(again.PeakRuns()) < n_again[1]);
   CHECK(static_cast<double>(StageCellBlocks({upright}, g).Runs()) <= counts({upright})[2]);
   auto elements = HandElements();
   for (const auto &t : square(S))

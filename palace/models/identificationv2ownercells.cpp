@@ -544,6 +544,7 @@ void CellBlocks::Add(const Point3 &lo, const Point3 &hi, double reach)
       runs.push_back({i0, i1, b0[2], b1[2]});
     }
   }
+  peak = std::max(peak, runs.size());
   if (runs.size() > 2 * compact)  // amortised: the list stays within twice its set
   {
     Compact();

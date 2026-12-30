@@ -247,6 +247,9 @@ public:
   static std::int64_t SideFor(double radius, double cell);
   // The runs that hold the set (the set made compact first).
   std::size_t Runs();
+  // The most runs the list has held (its length after an Add's runs are pushed, before
+  // that Add's compaction): the list's peak, read by the unit cases alone.
+  std::size_t PeakRuns() const { return peak; }
 
 private:
   friend class SegmentGrid;
@@ -264,6 +267,7 @@ private:
   std::int64_t side;
   std::vector<Run> runs;  // sorted, disjoint and not touching up to `compact`
   std::size_t compact = 0;
+  std::size_t peak = 0;  // the most runs the list has held
 };
 
 // The candidate grid (design note 4.1): a uniform grid of cell R with the origin 0 over the
