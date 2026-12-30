@@ -774,7 +774,7 @@ void AddMaxwellBatch(MaxwellRunRecord &record, const MaxwellServing &served,
       raw.push_back(batch_raw[F]);
     }
   }
-  if (raw.empty())  // points not corrected alone: no serving ran for them
+  if (!corrected.empty() && raw.empty())  // points not corrected alone: no serving ran
   {
     AddFieldsInOrder(record, batch_raw, corrected, nullptr, joule);
     return;
