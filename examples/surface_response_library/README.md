@@ -349,7 +349,7 @@ process of the step outlives it; SIGTERM ends a step the same way (STOPPED SIGTE
 that hangs hangs its step (no limit a unit, as before): the launcher's own time limit stops it. A step that printed no
 END line was killed (SIGKILL, or a signal before it began). At W 1 the units run in the step's own process: a SIGTERM
 or a kill of that process alone leaves a mesher it was running to end by itself (its input closed); a launcher that stops
-the step's whole process group or session (the slot tool stops the session) leaves nothing.
+the step's whole process group, or every process it started, leaves nothing.
 
 THE ENTRY STEP'S TWO JSON FILES (the job driver writes them; until it is installed, write them by
 hand from `build-list.tsv` and the harness's run directories: the path with no job driver):
