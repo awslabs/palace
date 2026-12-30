@@ -124,6 +124,11 @@ NestedDissectionOrder Dissect(MPI_Comm comm, int n_loc, const std::vector<int> &
              Mpi::Size(comm), leaf_rows, seconds, memory_reporting::FormatBytes(grow[0]),
              memory_reporting::FormatBytes(grow[1] / Mpi::Size(comm)), leaves, separators,
              largest, tree.size.empty() ? 0 : tree.size[0]);
+  if (options.hierarchical)
+  {
+    // Only MUMPS takes the order of the whole system, which rank 0 holds.
+    std::vector<int>().swap(tree.perm);
+  }
   return tree;
 }
 
@@ -203,7 +208,13 @@ MakeSchurFactorization(MPI_Comm comm, HYPRE_BigInt n_glob, int n_loc,
     std::vector<int> perm;
     if (options.nested_dissection || options.hierarchical)
     {
-      auto tree = Dissect(comm, n_loc, coo.irn, coo.jcn, rows, schur_vars, options);
+      auto order =
+          options.order ? options.order : std::make_shared<NestedDissectionOrder>();
+      auto &tree = *order;
+      if (tree.leaf.empty())
+      {
+        tree = Dissect(comm, n_loc, coo.irn, coo.jcn, rows, schur_vars, options);
+      }
       if (options.hierarchical)
       {
         return std::make_unique<HierarchicalSchurSolverT<T>>(
@@ -212,7 +223,7 @@ MakeSchurFactorization(MPI_Comm comm, HYPRE_BigInt n_glob, int n_loc,
             options.border, options.keep,
             options.keep ? std::move(rows) : std::vector<int>{});
       }
-      perm = std::move(tree.perm);
+      perm = tree.perm;
     }
     // Without internal variables, the Schur complement is the matrix itself, which a
     // partial factorization does not take (MUMPS's analysis fails on it):
