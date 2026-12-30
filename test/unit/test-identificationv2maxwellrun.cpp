@@ -892,12 +892,13 @@ TEST_CASE_METHOD(
 }
 
 // THE POINTS NOT CORRECTED ("CorrectedFrequencies"): the fixture above, five fields, the
-// second and fourth handed by their raw energies alone, at the cap 1, 2 and the byte law's
-// against the five served: the corrected fields' rows, Fields entries and per-owner rows
-// equal to the bit, every row in its field's place, the others' rows in the form of
-// kNotCorrectedCells with the reason and DO-NOT-USE, their p raw the served run's,
-// palace.json's NotCorrected 2 and their entries Corrected false; three served (the law
-// and the cap count corrected fields only). NotCorrectedRows' two forms by hand.
+// second and fourth handed by their raw energies alone, at the cap 1, 2 and the byte law's,
+// and two runs that END on points not corrected (1,0,1,0,0 at the cap 1; 1,1,0 at the cap
+// 2: after the last full batch) against the five served: the corrected fields' rows, Fields
+// entries and per-owner rows equal to the bit, every row in its field's place, the others'
+// rows in the form of kNotCorrectedCells with the reason and DO-NOT-USE, their p raw the
+// served run's, palace.json's NotCorrected their count and their entries Corrected false;
+// the law and the cap count corrected fields only. NotCorrectedRows' two forms by hand.
 TEST_CASE_METHOD(
     palace::test::PerRankTempDir,
     "IdentificationV2 Maxwell run THE POINTS NOT CORRECTED: five fields, the second and "
@@ -955,14 +956,16 @@ TEST_CASE_METHOD(
       RouteIdentification(seam, iodata, pmesh, {1.9 / 3.8, 1.9, profile, "um"}, &mx_run);
   REQUIRE(route);
   const double volt = iodata.units.Dimensionalize<Units::ValueType::VOLTAGE>(1.0);
-  const auto serve = [&](std::size_t cap, const std::string &tag, bool skip)
+  // `flags`: one a field (1 corrected; 0 a point not corrected), the fields 1.. in order.
+  const auto serve = [&](std::size_t cap, const std::string &tag, std::vector<char> flags)
   {
     SurfaceParticipationTable table((temp_dir / (tag + "-table.csv")).string(), "Driven", 2,
                                     BuiltInParticipationVerdictBars(), true);
     MaxwellRunRecord record;
     MaxwellFieldBatch batch(iodata, request, mat_op, surf, pmesh, *route, table, record,
                             cap);
-    for (std::size_t F = 0; F < 5; F++)
+    std::size_t added = 0;  // the corrected fields added so far
+    for (std::size_t F = 0; F < flags.size(); F++)
     {
       const int k = static_cast<int>(F % 3);
       mfem::VectorFunctionCoefficient pattern(
@@ -986,10 +989,10 @@ TEST_CASE_METHOD(
       raw.energies.domain = 10.0 * raw.energies.interfaces[1].energy;
       raw.frequency = 5.0 + 0.25 * static_cast<double>(F);
       raw.excitation = 1;
-      if (skip && (F == 1 || F == 3))
+      if (!flags[F])
       {
         batch.AddNotCorrected(raw);
-        CHECK((cap != 2 || batch.Served() == (F >= 2 ? 2u : 0u)));  // the cap: corrected
+        CHECK((cap != 2 || batch.Served() == 2 * (added / 2)));  // the cap: corrected
         continue;
       }
       std::array<std::unique_ptr<mfem::ParGridFunction>, 2> parts;
@@ -1000,10 +1003,11 @@ TEST_CASE_METHOD(
         *parts[p] *= volt;
       }
       batch.Add(std::move(parts), raw);
-      CHECK((cap != 2 || !skip || batch.Served() == (F >= 2 ? 2u : 0u)));
+      added++;
+      CHECK((cap != 2 || batch.Served() == 2 * (added / 2)));
     }
     batch.Finish();
-    CHECK(batch.Served() == (skip ? 3 : 5));
+    CHECK(batch.Served() == added);
     if (Mpi::Root(Mpi::World()))
     {
       WriteServedOwnersTable((temp_dir / (tag + "-owners.csv")).string(), record.owners,
@@ -1012,10 +1016,18 @@ TEST_CASE_METHOD(
     }
     table.FinishLevel(1, 1000, true, Mpi::World());
   };
-  serve(kMaxwellFieldsByLaw, "all", false);
-  serve(1, "one", true);
-  serve(2, "two", true);
-  serve(kMaxwellFieldsByLaw, "law", true);
+  const std::map<std::string, std::vector<char>> runs = {
+      {"one", {1, 0, 1, 0, 1}},
+      {"two", {1, 0, 1, 0, 1}},
+      {"law", {1, 0, 1, 0, 1}},
+      {"one-end", {1, 0, 1, 0, 0}},  // the run ends on points not corrected
+      {"two-end", {1, 1, 0}}};       // ... after its last full batch
+  serve(kMaxwellFieldsByLaw, "all", {1, 1, 1, 1, 1});
+  serve(1, "one", runs.at("one"));
+  serve(2, "two", runs.at("two"));
+  serve(kMaxwellFieldsByLaw, "law", runs.at("law"));
+  serve(1, "one-end", runs.at("one-end"));
+  serve(2, "two-end", runs.at("two-end"));
   if (Mpi::Root(Mpi::World()))
   {
     const auto text = [&](const std::string &name)
@@ -1049,40 +1061,73 @@ TEST_CASE_METHOD(
     const auto all_meta = nlohmann::json::parse(text("all-meta.json"));
     REQUIRE(all.size() > 1);
     CHECK(!all_meta.contains("NotCorrected"));
-    for (const std::string tag : {"one", "two", "law"})
+    // The table's columns by their header's text (cells are padded).
+    const auto columns = [&](const std::string &header, const std::string &name, bool part)
+    {
+      std::vector<std::size_t> out;
+      std::stringstream s(header);
+      std::size_t c = 0;
+      for (std::string value; std::getline(s, value, ','); c++)
+      {
+        const auto first = value.find_first_not_of(' ');
+        const auto trimmed =
+            (first == std::string::npos)
+                ? std::string()
+                : value.substr(first, value.find_last_not_of(' ') - first + 1);
+        if (part ? trimmed.find(name) != std::string::npos : trimmed == name)
+        {
+          out.push_back(c);
+        }
+      }
+      return out;
+    };
+    for (const auto &[tag, flags] : runs)
     {
       CAPTURE(tag);
+      const int n = static_cast<int>(flags.size());
       const auto part = lines(tag + "-table.csv");
-      REQUIRE(part.size() == all.size());
-      CHECK(part[0] == all[0]);
-      for (std::size_t i = 1; i < all.size(); i++)
+      std::vector<std::string> expected;  // the all run's rows of this run's points
+      for (const auto &line : all)
+      {
+        if (expected.empty() || point(line) <= n)
+        {
+          expected.push_back(line);
+        }
+      }
+      REQUIRE(part.size() == expected.size());
+      CHECK(part[0] == expected[0]);
+      std::size_t rows_not_corrected = 0;
+      for (std::size_t i = 1; i < part.size(); i++)
       {
         CAPTURE(i);
-        REQUIRE(point(part[i]) == point(all[i]));  // every row in its field's place
-        if (point(all[i]) % 2 == 1)
+        REQUIRE(point(part[i]) == point(expected[i]));  // every row in its field's place
+        if (flags[point(part[i]) - 1])
         {
-          CHECK(part[i] == all[i]);  // a corrected point: to the bit
+          CHECK(part[i] == expected[i]);  // a corrected point: to the bit
           continue;
         }
+        rows_not_corrected++;
         CHECK(part[i].find(kFrequencyNotCorrected) != std::string::npos);
         CHECK(part[i].find("DO-NOT-USE") != std::string::npos);
-        CHECK(cell(part[i], 9) == cell(all[i], 9));  // its p raw: the served run's
+        CHECK(cell(part[i], 9) == cell(expected[i], 9));  // its p raw: the served run's
         const double p_corrected = std::stod(cell(part[i], 10));
         CHECK((kNotCorrectedCells == NotCorrectedCells::RAW
                    ? cell(part[i], 10) == cell(part[i], 9)
                    : std::isnan(p_corrected)));
       }
+      CHECK(rows_not_corrected > 0);
       const auto meta = nlohmann::json::parse(text(tag + "-meta.json"));
-      CHECK(meta.at("NotCorrected") == 2);
-      REQUIRE(meta.at("Fields").size() == 5);
-      for (std::size_t F = 0; F < 5; F++)
+      CHECK(meta.at("NotCorrected") ==
+            static_cast<int>(std::count(flags.begin(), flags.end(), 0)));
+      REQUIRE(meta.at("Fields").size() == flags.size());
+      for (std::size_t F = 0; F < flags.size(); F++)
       {
         CAPTURE(F);
         const auto &entry = meta.at("Fields")[F];
         CHECK(entry.at("Source") == static_cast<int>(F) + 1);
-        CHECK((F % 2 == 1 ? entry.at("Corrected") == false
-                          : entry == all_meta.at("Fields")[F]));
-        if (F % 2 == 1)  // a point not corrected: the served run's point and raw total in J
+        CHECK((flags[F] ? entry == all_meta.at("Fields")[F]
+                        : entry.at("Corrected") == false));
+        if (!flags[F])  // a point not corrected: the served run's point and raw total in J
         {
           for (const char *key : {"Source", "Frequency", "Excitation", "RawTotal"})
           {
@@ -1091,7 +1136,22 @@ TEST_CASE_METHOD(
           }
         }
       }
-      CHECK(text(tag + "-owners.csv") == text("all-owners.csv"));
+      // The per-owner file: the all run's rows of this run's corrected sources, in order.
+      const auto owners = lines(tag + "-owners.csv");
+      const auto all_owners = lines("all-owners.csv");
+      REQUIRE(!all_owners.empty());
+      const auto source = columns(all_owners[0], "source", false);
+      REQUIRE(source.size() == 1);
+      std::vector<std::string> kept = {all_owners[0]};
+      for (std::size_t i = 1; i < all_owners.size(); i++)
+      {
+        const int s = static_cast<int>(std::stod(cell(all_owners[i], source[0])));
+        if (s <= n && flags[s - 1])
+        {
+          kept.push_back(all_owners[i]);
+        }
+      }
+      CHECK(owners == kept);
     }
   }
   // NotCorrectedRows' two forms by hand: a target entry and an interface outside them.
