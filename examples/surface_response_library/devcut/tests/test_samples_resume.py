@@ -18,6 +18,7 @@ from unittest import mock
 import numpy as np
 
 from devcut import samples
+from keys import stepend
 from keys.tests import fulldisk
 from keys.workers import WorkerDied
 from devcut.tests.test_samples import device, plan_dir
@@ -360,3 +361,28 @@ class RefusedFit(unittest.TestCase):
             kinds = {KINDS[int(r) % len(KINDS)] for r in made}
             self.assertNotIn("0", made)                     # the refused FIT is not kept
             self.assertGreaterEqual(len(kinds), 2, made)    # the other kinds' chains were made and kept
+
+
+class NoScratchLeft(unittest.TestCase):
+    def test_a_stop_as_the_workers_start_or_as_they_are_closed_leaves_no_scratch_folder(self):
+        real_close = samples.Workers.close
+
+        def close_then_stop(pool):   # a stop that lands in the finally once the workers are closed
+            real_close(pool)
+            raise stepend.Stopped(stepend.SIGTERM_RC)
+        with tempfile.TemporaryDirectory() as t:
+            dev, scratch = device(os.path.join(t, "d.npz"), "a" * 64), os.path.join(t, "scratch")
+            os.mkdir(scratch)
+            for where, p in (("start", mock.patch.object(samples, "Workers", side_effect=stepend.Stopped(143))),
+                             ("close", mock.patch.object(samples.Workers, "close", close_then_stop))):
+                with self.subTest(where=where):
+                    D, ps = plan_dir(os.path.join(t, where), [KINDS[k % len(KINDS)] for k in range(6)]), patches() + [p]
+                    for q in ps:
+                        q.start()
+                    try:
+                        with open(os.devnull, "w") as quiet, self.assertRaises(stepend.Stopped):
+                            samples.make(D, [(None, dev)], "MUMPS", scratch, workers=2, progress=samples.Progress(quiet))
+                    finally:
+                        for q in ps:
+                            q.stop()
+                    self.assertEqual(os.listdir(scratch), [])

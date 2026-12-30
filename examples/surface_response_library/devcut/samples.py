@@ -26,7 +26,6 @@ import json
 import os
 import shutil
 import sys
-import tempfile
 import threading
 import time
 
@@ -398,13 +397,15 @@ def make(D, given, solver=None, scratch=None, recipe_version=None, workers=1, pr
     rows = plan_rows(D)
     devs, labels = bind_devices(D, rows, given)
     record, progress = ResumeRecord(out + RESUME_SUFFIX, resume_binding(D, rows, devs, solver, named)), progress or Progress()
-    state, tmp = {} if state is None else state, tempfile.mkdtemp(prefix="samples-", dir=scratch)
+    state, tmp = {} if state is None else state, stepend.scratch_name("samples-", scratch)   # made in the try below
     row_of, dev_of = {r["rank"]: (r, label) for r, label in zip(rows, labels)}, {d["label"]: d["path"] for d in devs}
 
     def job(kind, k, count=False):
         return kind, k, row_of[k][0]["name"], dev_of[row_of[k][1]], os.path.join(D, row_of[k][0]["problem"]), tmp, count, solver
-    workers_pool = Workers(workers, _unit) if workers > 1 else None   # forked before any device load or thread
+    workers_pool = None
     try:
+        os.mkdir(tmp, 0o700)
+        workers_pool = Workers(workers, _unit) if workers > 1 else None   # forked before any device load or thread
         progress.start()
         progress.begin("cut", len(record.units["cut"]), len(rows))
         errors = run_units([job("cut", k) for k in row_of if k not in record.units["cut"]], record, workers_pool, progress)
@@ -417,11 +418,13 @@ def make(D, given, solver=None, scratch=None, recipe_version=None, workers=1, pr
         forced_pass(models, record, workers_pool, progress, lambda k: job("fit", k, count[k]))   # CHECK_PASS_RULE
         progress.line()
     finally:
-        state.update(done=len(record.units["cut"]), total=len(rows))   # the models cut, kept in the record however it ends
-        progress.stop.set()
-        workers_pool is None or workers_pool.close()
-        _DEVICES.clear()                             # this process's devices (W = 1) are this call's only
-        shutil.rmtree(tmp, ignore_errors=True)
+        try:
+            state.update(done=len(record.units["cut"]), total=len(rows))   # the models cut, kept in the record however it ends
+            progress.stop.set()
+            workers_pool is None or workers_pool.close()
+            _DEVICES.clear()                             # this process's devices (W = 1) are this call's only
+        finally:   # the scratch removed even if a stop lands above
+            shutil.rmtree(tmp, ignore_errors=True)
     pool = os.path.join(D, POOL_FILE)
     doc = {"samples_version": SAMPLES_VERSION, "solver": solver, "devices": devs, "plan": {
         "build_list_sha256": sha256(os.path.join(D, "build-list.tsv")), "models": len(rows),

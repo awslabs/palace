@@ -32,7 +32,6 @@ import pickle
 import resource
 import shutil
 import sys
-import tempfile
 import threading
 import time
 
@@ -297,19 +296,21 @@ def weight_pass(finder, w, served, r_R, nproc=1, resume=None, progress=None):
     keys = {lo: resume.job(lo, hi) for lo, hi in jobs} if resume is not None else {}
     todo, pool, tmp, hi_of = [j for j in jobs if keys.get(j[0]) is None], None, None, dict(jobs)
     progress and progress.begin("weights", len(jobs) - len(todo), len(jobs))
-    if todo and nproc > 1:
-        d = os.path.join(resume.path, "store") if resume is not None else tempfile.mkdtemp(prefix="plan-store-")
-        tmp = None if resume is not None else d
-        pool = Workers(nproc, _store_keys, "spawn", store_open, (write_store(d, finder, w, served, r_R),))
     try:
+        if todo and nproc > 1:   # the store's folder named first and made by write_store inside this try
+            d = os.path.join(resume.path, "store") if resume is not None else stepend.scratch_name("plan-store-")
+            tmp = None if resume is not None else d
+            pool = Workers(nproc, _store_keys, "spawn", store_open, (write_store(d, finder, w, served, r_R),))
         for lo, k in pool.run(todo) if pool else ((j[0], np.array(_keys(j), np.int64)) for j in todo):
             keys[lo] = k
             resume is None or resume.put_job(lo, hi_of[lo], k)
             if progress:
                 progress.done, progress.made = progress.done + 1, progress.made + 1
     finally:
-        pool is None or pool.close()
-        tmp is None or shutil.rmtree(tmp, ignore_errors=True)
+        try:
+            pool is None or pool.close()
+        finally:   # the scratch store removed even if a stop lands above
+            tmp is None or shutil.rmtree(tmp, ignore_errors=True)
     return np.concatenate([keys[lo] for lo, _ in jobs]).astype(np.int64) if jobs else np.zeros(0, np.int64)
 
 

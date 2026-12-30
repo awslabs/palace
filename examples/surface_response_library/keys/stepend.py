@@ -13,8 +13,10 @@ are written whole (replace_whole); a full disk is the word DISK-FULL in every st
 import errno
 import os
 import signal
+import tempfile
 import threading
 import time
+import uuid
 
 STEP_NAMES = ("device", "poolpreflight", "plan3d", "samples", "planfile", "buildlist")
 DISK_FULL_ERRNOS = (errno.ENOSPC, errno.EDQUOT)
@@ -53,6 +55,12 @@ def hold_stops():
 def disk_full(x):
     """X a write's error of a full disk or a full quota (the steps' one word for it: DISK-FULL)."""
     return isinstance(x, OSError) and x.errno in DISK_FULL_ERRNOS
+
+
+def scratch_name(prefix, parent=None):
+    """a new folder's path under PARENT (default the system's temporary directory), named and not made: the caller makes
+    it (os.mkdir) inside the try whose finally removes it, so that a stop at any point between leaves no folder."""
+    return os.path.join(parent or tempfile.gettempdir(), prefix + uuid.uuid4().hex[:16])
 
 
 def replace_whole(path, write, suffix=".new", mode="wb"):

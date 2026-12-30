@@ -20,6 +20,7 @@ import numpy as np
 
 from sections2d import plan as PL
 from sections2d import planfile as PF
+from keys import stepend
 from keys import workers as W
 from keys.tests import fulldisk
 from sections2d.tests.test_cover_ref import T_R
@@ -254,3 +255,13 @@ class GreedyCache(unittest.TestCase):
                     self.assertTrue(os.path.isfile(os.path.join(d, "greedy.npz")))
                     st["stop"] = False
                     self.assertEqual(greedy_of(inst, ball, 3, PL.ResumeRecord(d, {"after": after})), want)
+
+
+class NoScratchStoreLeft(unittest.TestCase):
+    def test_a_stop_as_the_weight_pass_s_workers_start_leaves_no_scratch_store(self):
+        with tempfile.TemporaryDirectory() as t, mock.patch.object(tempfile, "tempdir", t), \
+                mock.patch.object(PL, "write_store", lambda d, *a: os.makedirs(d, exist_ok=True) or d), \
+                mock.patch.object(PL, "Workers", side_effect=stepend.Stopped(stepend.SIGTERM_RC)):
+            with self.assertRaises(stepend.Stopped):
+                PL.weight_pass(None, np.ones(5, np.int64), np.zeros(5, bool), 1.0, nproc=2)
+            self.assertEqual(os.listdir(t), [])
