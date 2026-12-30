@@ -608,6 +608,8 @@ bool AnyRankFailed(MPI_Comm comm, const std::string &local_error, std::string &t
   return failed;
 }
 
+}  // namespace
+
 // THE CELLS THE OWNER CELLS' QUERIES READ ON THIS PROCESS: SubdivideElement queries
 // Near(cK, R + rK) at each flat triangle's centre and Near(c, R + delta) at a leaf's centre
 // (a point of that triangle): both points lie in the box of the element's corners within a
@@ -656,8 +658,6 @@ CellBlocks StageCellBlocks(const std::vector<TargetElement> &elements,
   }
   return blocks;
 }
-
-}  // namespace
 
 OwnerCellsResult RunOwnerCells(MPI_Comm comm, const std::vector<TargetEntry> &entries,
                                const std::vector<TargetElement> &elements,
