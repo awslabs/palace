@@ -348,17 +348,19 @@ the screened quasistatic system
 
 with a screening angular frequency $\nu$ well below the sweep band, where $\nu/2\pi$ is set by
 [`"AdaptiveCircuitSynthesisAnchorFreq"`](../config/reference.md#config-solver-driven) (by
-default one tenth of the lowest sweep frequency). This is the system of the lossless DC-limit
-model of the device at the imaginary frequency $s = \nu$: the damping terms, which vanish at DC,
-are left out, and frequency-dependent boundaries and materials enter $\bm{K}$ at their static
-limit. An inductive `"RationalImpedance"` keeps its DC term, and the capacitive $s^2$ term of the
+default one tenth of the lowest sweep frequency). This is the system of the quasistatic model of the
+device at the imaginary frequency $s = \nu$: the damping terms of ports and boundaries, which vanish
+at DC, are left out, and frequency-dependent boundaries enter $\bm{K}$ at their static limit.
+An inductive `"RationalImpedance"` keeps its DC term, and the capacitive $s^2$ term of the
 polynomial part of the Robin coefficient of a `"RationalImpedance"`, which ``\widehat{\bm{C}}``
-has, enters with $\nu^2\bm{M}$. A `"Conductivity"` term, which vanishes at DC for a
+has, enters with $\nu^2\bm{M}$. A `"Conductivity"` boundary, whose term vanishes at DC for a
 normal conductor, enters at $s = \nu$ instead, where it is real and positive and a good conductor
 nearly PEC. The `"MattisBardeen"` and `"TabulatedConductivity"` terms of its conductor have the
 conductivity $\sigma_1(\nu) + |\sigma_2(\nu)|$ there, with constant $\sigma_1$ and $\omega\sigma_2$
-outside a table. The frequency-dependent `"Permittivity"` terms of materials, the wave-port terms,
-and the second-order `"Absorbing"` term, a pole at $\omega = 0$ with no static limit, are left out.
+outside a table. The `"Conductivity"` and the frequency-dependent `"Permittivity"` terms of a
+material also enter at $s = \nu$. For a superconductor with little loss and the London depth
+$\lambda$, their sum is $1/\lambda^2$, as with `"LondonDepth"`. The wave-port terms and the
+second-order `"Absorbing"` term, a pole at $\omega = 0$ with no static limit, are left out.
 Leaving out a wave port is its DC limit for a TEM or quasi-TEM mode, but not for other modes, whose
 term tends to the real $k_c\bm{M}_p$ below cutoff. As in ``\widehat{\bm{C}}``, a
 frequency-dependent material enters $\bm{M}$ with its high-frequency permittivity
@@ -412,8 +414,17 @@ compensate at DC, so that the identity does not hold with it. With a `"Conductiv
 the identity holds only approximately: the anchor system has its term at $s = \nu$, while the
 synthesized matrices have a fit of this term over the sweep band, with its constant and quadratic
 parts in $\widehat{\bm{L}}^{-1}$ and $\widehat{\bm{C}}$, its linear part in
-$\widehat{\bm{R}}^{-1}$, and its poles, if any, in auxiliary states, which the identity leaves
-out.
+$\widehat{\bm{R}}^{-1}$, and its poles, if any, in auxiliary states, which the identity leaves out.
+With the `"Conductivity"` or the frequency-dependent terms of a material, the identity holds only
+with their part of $\widehat{\bm{R}}^{-1}$ and with their auxiliary states at $s = \nu$. Without
+these, the error is small at a low $\nu$ for a `"Debye"` or `"Lorentz"` dielectric and for a
+conductivity $\sigma \ll \nu\varepsilon$, but not for a more conductive substrate, a
+`"DjordjevicSarkar"` dielectric, a metal, or a `"Drude"` superconductor. With a `"Conductivity"`,
+the error of the anchor field is of first order in $\nu$, and that of the static inductance of
+second order, so that the static inductance needs a lower $\nu$ with a conductive substrate. In the
+sweep band, a lower $\nu$ makes the anchor of a conductor worse, as the skin depth at $\nu$ is then
+further from that in the band: a port which is not excited also needs a screening frequency within
+the band.
 
 An anchor is needed only when the quasistatic response of the port is not already in the basis.
 The samples of each excitation index span, to a very good approximation, the quasistatic response
@@ -436,12 +447,11 @@ a list of screening frequencies. The lowest, which should stay well below the sw
 the quasistatic anchor `anchor_<idx>_re` above, and each other frequency $\nu_k$, in ascending
 order, adds the screened response $\bm{x}(\nu_k) = (\bm{K} + \nu_k^2\bm{M})^{-1}\bm{b}_p$ of
 the port as a further column, `anchor_<idx>_nu<k>_re` with $k = 1, 2, \ldots$: the response at
-$s = \nu_k$ of the lossless DC-limit model above, which is that of the device only when it has
-neither damping nor frequency-dependent terms other than `"Conductivity"` boundaries, to the
-accuracy above of a superconductor. When the
-synthesized matrices are the Galerkin projection of these symmetric systems, as for the identity
-above, the synthesized circuit reproduces the screened response of the port, on the rows and
-columns of the basis of
+$s = \nu_k$ of the quasistatic model above, which is that of the device only when its ports
+and boundaries have neither damping nor frequency-dependent terms other than `"Conductivity"`, to
+the accuracy above of a superconductor. When the synthesized matrices are the Galerkin projection of
+these symmetric systems, as for the identity above, the synthesized circuit reproduces the screened
+response of the port, on the rows and columns of the basis of
 $\mathrm{Re}\,\widehat{\bm{L}}^{-1} + \kappa^2\,\mathrm{Re}\,\widehat{\bm{C}}$,
 
 ```math

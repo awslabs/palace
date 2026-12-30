@@ -43,7 +43,8 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     response to the reduced basis as the column `anchor_<index>_re`, with the screening
     frequency, or a list of them, set by `Solver.Driven.AdaptiveCircuitSynthesisAnchorFreq`.
     SchemaVer 6-4-0
-    [PR 1157](https://github.com/awslabs/palace/pull/1157).
+    [PR 1157](https://github.com/awslabs/palace/pull/1157),
+    [PR 1425](https://github.com/awslabs/palace/pull/1425).
   - Incident plane wave excitations (`Domains.PlaneWave`) for driven simulations, with the
     total-field/scattered-field formulation, in the uniform and adaptive frequency sweeps.
     The outputs use the total field, the far field the scattered field, and with a far-field
