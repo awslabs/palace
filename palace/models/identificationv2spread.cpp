@@ -155,6 +155,71 @@ std::string AnswerBlock(SpreadKind kind, std::string_view block, bool &failed) n
   }
 }
 
+// K blocks of contiguous items, each of at least one item and of about equal bytes: block
+// b is items [lo[b], lo[b + 1]).
+std::vector<std::size_t> BlockStarts(std::span<const std::string> items, std::size_t K)
+{
+  const std::size_t n = items.size();
+  std::uint64_t total = 0;
+  for (const auto &s : items)
+  {
+    total += s.size() + sizeof(std::uint64_t);
+  }
+  std::vector<std::size_t> lo(K + 1, n);
+  lo[0] = 0;
+  std::uint64_t so_far = 0;
+  for (std::size_t i = 0, b = 1; i < n && b < K; i++)
+  {
+    so_far += items[i].size() + sizeof(std::uint64_t);
+    if (so_far * K >= total * b || n - (i + 1) == K - b)
+    {
+      lo[b++] = i + 1;
+    }
+  }
+  return lo;
+}
+
+// Block b packed: its count of items, then the items.
+std::string PackBlock(std::span<const std::string> items,
+                      const std::vector<std::size_t> &lo, std::size_t b)
+{
+  SpreadWriter w;
+  w.Put<std::uint64_t>(lo[b + 1] - lo[b]);
+  for (std::size_t i = lo[b]; i < lo[b + 1]; i++)
+  {
+    w.PutBytes(items[i]);
+  }
+  return std::move(w.out);
+}
+
+// Block b's reply taken: its items' results in their places, or its failure's text.
+void TakeReply(const std::vector<std::size_t> &lo, std::size_t b, const std::string &reply,
+               bool failed, std::vector<std::string> &results,
+               std::vector<std::string> &failures)
+{
+  if (failed)
+  {
+    failures[b] = reply.empty() ? "identification v2 spread: a kernel failed" : reply;
+    return;
+  }
+  try
+  {
+    SpreadReader r{reply};
+    if (r.Get<std::uint64_t>() != lo[b + 1] - lo[b])
+    {
+      throw std::runtime_error("identification v2 spread: a block's results are short");
+    }
+    for (std::size_t i = lo[b]; i < lo[b + 1]; i++)
+    {
+      results[i] = std::string(r.Bytes());
+    }
+  }
+  catch (const std::exception &e)
+  {
+    failures[b] = e.what();
+  }
+}
+
 }  // namespace
 
 std::string SpreadKernel(SpreadKind kind, std::string_view item)
@@ -247,67 +312,24 @@ std::vector<std::string> RootSpread::Run(SpreadKind kind,
     throw std::logic_error(
         "identification v2 spread: Run is the root's, while the spread is open");
   }
+  if (call_open_)
+  {
+    throw std::logic_error("identification v2 spread: Run while a call's replies are owed");
+  }
   const std::size_t n = items.size();
   std::vector<std::string> results(n);
   if (n == 0)
   {
     return results;
   }
-  // K blocks of contiguous items, each of at least one item and of about equal bytes:
-  // block b is items [lo[b], lo[b + 1]); blocks 0 .. K - 2 go to ranks 1 .. K - 1 and the
-  // root answers the last.
+  // K blocks of contiguous items of about equal bytes: blocks 0 .. K - 2 go to ranks
+  // 1 .. K - 1 and the root answers the last.
   const std::size_t K = std::min<std::size_t>(static_cast<std::size_t>(size_), n);
-  std::uint64_t total = 0;
-  for (const auto &s : items)
-  {
-    total += s.size() + sizeof(std::uint64_t);
-  }
-  std::vector<std::size_t> lo(K + 1, n);
-  lo[0] = 0;
-  std::uint64_t so_far = 0;
-  for (std::size_t i = 0, b = 1; i < n && b < K; i++)
-  {
-    so_far += items[i].size() + sizeof(std::uint64_t);
-    if (so_far * K >= total * b || n - (i + 1) == K - b)
-    {
-      lo[b++] = i + 1;
-    }
-  }
-  const auto pack = [&](std::size_t b)
-  {
-    SpreadWriter w;
-    w.Put<std::uint64_t>(lo[b + 1] - lo[b]);
-    for (std::size_t i = lo[b]; i < lo[b + 1]; i++)
-    {
-      w.PutBytes(items[i]);
-    }
-    return std::move(w.out);
-  };
+  const std::vector<std::size_t> lo = BlockStarts(items, K);
+  const auto pack = [&](std::size_t b) { return PackBlock(items, lo, b); };
   std::vector<std::string> failures;  // by block: the text of its first failure
   const auto take = [&](std::size_t b, const std::string &reply, bool failed)
-  {
-    if (failed)
-    {
-      failures[b] = reply.empty() ? "identification v2 spread: a kernel failed" : reply;
-      return;
-    }
-    try
-    {
-      SpreadReader r{reply};
-      if (r.Get<std::uint64_t>() != lo[b + 1] - lo[b])
-      {
-        throw std::runtime_error("identification v2 spread: a block's results are short");
-      }
-      for (std::size_t i = lo[b]; i < lo[b + 1]; i++)
-      {
-        results[i] = std::string(r.Bytes());
-      }
-    }
-    catch (const std::exception &e)
-    {
-      failures[b] = e.what();
-    }
-  };
+  { TakeReply(lo, b, reply, failed, results, failures); };
   // Blocks 0 .. sent - 1 are with their ranks, and the replies of blocks 0 .. read - 1 are
   // in. Any exception (an allocation in a pack, a reply the root cannot hold) is raised as
   // SpreadFailure once the reply of every block sent is received and dropped: every rank
@@ -351,6 +373,111 @@ std::vector<std::string> RootSpread::Run(SpreadKind kind,
     drop();
     throw SpreadFailure("identification v2 spread: an unknown exception on the root");
   }
+  for (const auto &text : failures)  // the first block in the items' order
+  {
+    if (!text.empty())
+    {
+      throw SpreadFailure(text);
+    }
+  }
+  return results;
+}
+
+SpreadCall::SpreadCall(const RootSpread &spread, SpreadKind kind,
+                       std::span<const std::string> items)
+  : spread_(spread), kind_(kind), items_(items)
+{
+  if (spread_.rank_ != 0 || spread_.finished_)
+  {
+    throw std::logic_error(
+        "identification v2 spread: a call is the root's, while the spread is open");
+  }
+  if (spread_.call_open_)
+  {
+    throw std::logic_error(
+        "identification v2 spread: a call while a call's replies are owed");
+  }
+  // K blocks to ranks 1 .. K; with no other rank one block, the root's, answered by
+  // Results.
+  const std::size_t K =
+      std::min<std::size_t>(static_cast<std::size_t>(spread_.size_) - 1, items_.size());
+  lo_ = BlockStarts(items_, std::max<std::size_t>(K, 1));
+  spread_.call_open_ = open_ = true;
+  try
+  {
+    for (; sent_ < K; sent_++)
+    {
+      const std::string block = PackBlock(items_, lo_, sent_);
+      SendBlock(spread_.comm_, static_cast<int>(sent_) + 1,
+                {static_cast<std::int64_t>(kind_), static_cast<std::int64_t>(block.size())},
+                block);
+    }
+  }
+  catch (const std::exception &e)
+  {
+    Close();
+    throw SpreadFailure(e.what());
+  }
+  catch (...)
+  {
+    Close();
+    throw SpreadFailure("identification v2 spread: an unknown exception on the root");
+  }
+}
+
+SpreadCall::~SpreadCall()
+{
+  if (open_)
+  {
+    Close();
+  }
+}
+
+void SpreadCall::Close() noexcept
+{
+  for (; read_ < sent_; read_++)
+  {
+    DropReply(spread_.comm_, static_cast<int>(read_) + 1);
+  }
+  spread_.call_open_ = open_ = false;
+}
+
+std::vector<std::string> SpreadCall::Results()
+{
+  if (!open_)
+  {
+    throw std::logic_error("identification v2 spread: a call's results are taken once");
+  }
+  std::vector<std::string> results, failures;  // failures by block: its first failure
+  try
+  {
+    results.resize(items_.size());
+    failures.resize(lo_.size() - 1);
+    if (spread_.size_ == 1 && !items_.empty())
+    {
+      bool failed = false;
+      const std::string own = AnswerBlock(kind_, PackBlock(items_, lo_, 0), failed);
+      TakeReply(lo_, 0, own, failed, results, failures);
+    }
+    while (read_ < sent_)
+    {
+      const std::size_t b = read_++;  // its reply is received whole, returned or not
+      std::array<std::int64_t, 2> head = {0, 0};
+      const std::string reply = RecvBlock(spread_.comm_, static_cast<int>(b) + 1, head);
+      TakeReply(lo_, b, reply, head[0] != 0, results, failures);
+    }
+  }
+  catch (const std::exception &e)
+  {
+    Close();
+    throw SpreadFailure(e.what());
+  }
+  catch (...)
+  {
+    Close();
+    throw SpreadFailure("identification v2 spread: an unknown exception on the root");
+  }
+  Close();                           // every reply is in
   for (const auto &text : failures)  // the first block in the items' order
   {
     if (!text.empty())

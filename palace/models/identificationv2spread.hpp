@@ -8,6 +8,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
+#include <span>
 #include <stdexcept>
 #include <string>
 #include <string_view>
@@ -226,9 +227,46 @@ public:
   int Size() const { return size_; }
 
 private:
+  friend class SpreadCall;
   MPI_Comm comm_;
   int size_ = 1, rank_ = 0;
   bool finished_ = false;
+  mutable bool call_open_ = false;  // a SpreadCall's replies are owed (Run waits for none)
+};
+
+// A CALL OF THE ROOT'S SPREAD IN TWO STEPS, so that the root goes on with its own work
+// while the other ranks answer: the constructor sends every block (contiguous items of
+// about equal bytes, block b to rank b + 1, over min(ranks - 1, items) ranks: the root
+// keeps none) and Results receives the replies and returns each item's result in the
+// items' order, by the same kernels on the same packed items as Run. A failure is raised
+// by Results as Run raises it (SpreadFailure once every reply is in), and an exception in
+// the constructor once the replies of the blocks it sent are received and dropped. Where
+// Results is not reached (an exception on the root in between), the destructor receives
+// and drops every reply owed, so that no rank is left waiting. The items are the caller's
+// and stay where they are until Results. With one rank, Results answers every item on the
+// root. One call of a spread is open at a time: a rank answers no other block before its
+// reply is read, so a second call, or a Run, while one is open is a std::logic_error; and
+// the root makes no other MPI call on the spread's communicator while one is open.
+class SpreadCall
+{
+public:
+  SpreadCall(const RootSpread &spread, SpreadKind kind, std::span<const std::string> items);
+  ~SpreadCall();
+  SpreadCall(const SpreadCall &) = delete;
+  SpreadCall &operator=(const SpreadCall &) = delete;
+
+  std::vector<std::string> Results();
+
+private:
+  // Receives and drops every reply still owed (nothing allocated) and closes the call.
+  void Close() noexcept;
+
+  const RootSpread &spread_;
+  SpreadKind kind_;
+  std::span<const std::string> items_;
+  std::vector<std::size_t> lo_;  // block b: items [lo_[b], lo_[b + 1]), with rank b + 1
+  std::size_t sent_ = 0, read_ = 0;
+  bool open_ = false;
 };
 
 }  // namespace palace::identv2
