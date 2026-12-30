@@ -405,12 +405,14 @@ download_patch(STRUMPACK_PATCH_FILES "${CMAKE_BINARY_DIR}/extern/STRUMPACK-patch
 # - the fronts are numbered in postorder after the amalgamation of a separator tree, which
 #   the PT-Scotch ordering can reach;
 # - statistics lines of the ordering and of the mapping of the elimination tree, printed
-#   only with the environment variable STRUMPACK_LAB_STATS
+#   only with the environment variable STRUMPACK_LAB_STATS, and (pts-lab3) the switches of
+#   the ordering study for the PT-Scotch separator ordering, each an environment variable
+#   (see ConfigureStrumpackLabSwitches in palace/linalg/strumpack.hpp)
 list(APPEND STRUMPACK_PATCH_FILES
   "${CMAKE_SOURCE_DIR}/extern/patch/STRUMPACK/strumpack_metis_tree.diff"
   "${CMAKE_SOURCE_DIR}/extern/patch/STRUMPACK/strumpack_ptscotch_ordering.diff"
   "${CMAKE_SOURCE_DIR}/extern/patch/STRUMPACK/strumpack_amalgamation_order.diff"
-  "${CMAKE_SOURCE_DIR}/extern/patch/STRUMPACK/strumpack_lab_stats.diff"
+  "${CMAKE_SOURCE_DIR}/extern/patch/STRUMPACK/strumpack_lab_switches.diff"
 )
 
 include(ExternalProject)

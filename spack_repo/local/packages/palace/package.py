@@ -312,8 +312,9 @@ class Palace(CMakePackage, CudaPackage, ROCmPackage):
             # LAB (pts-lab2), not for a pull request: the tree-parallel METIS ordering, the
             # PT-Scotch separator ordering patch (METIS orders the leaves), the numbering
             # of the fronts after the amalgamation of a separator tree, and statistics
-            # lines (see cmake/ExternalSTRUMPACK.cmake), from the commits of this branch
-            # which add the files.
+            # lines with (pts-lab3) the switches of the ordering study (see
+            # cmake/ExternalSTRUMPACK.cmake), from the commits of this branch which add
+            # the files.
             patch(
                 "https://raw.githubusercontent.com/awslabs/palace/"
                 "5878ebbc47aa5555e0aa0796aa194ea5d3f8dc40/extern/patch/STRUMPACK/"
@@ -337,9 +338,9 @@ class Palace(CMakePackage, CudaPackage, ROCmPackage):
             ),
             patch(
                 "https://raw.githubusercontent.com/awslabs/palace/"
-                "e2bc4fd50d53e338c75891d6947d9a1268686ebf/extern/patch/STRUMPACK/"
-                "strumpack_lab_stats.diff",
-                sha256="29bb0faa35eb44608145be57de574fbfbeff80711f63c80dd22ce8d0ff1b2675",
+                "e332c54eba66b1f0cd14dc4d683a52d16eab2991/extern/patch/STRUMPACK/"
+                "strumpack_lab_switches.diff",
+                sha256="cb00b0cf553604548a0c1d305f95afb35dd36c00f1d3bbd98efca3772915706d",
                 when="@8.1.0",
             ),
         ],
