@@ -1795,8 +1795,8 @@ WavePortData::ModePairing WavePortData::LocalModePairing(const mfem::Vector &e_p
         *lf = std::make_unique<mfem::LinearForm>(&port_nd_fespace->Get());
       }
       AssembleModeForms(*port_E0t, *port_E0n, mat_op,
-                        static_cast<const mfem::ParSubMesh &>(port_mesh->Get()), kn0, omega0,
-                        *port_ur, *port_ui, *port_ur_scalar, *port_ui_scalar,
+                        static_cast<const mfem::ParSubMesh &>(port_mesh->Get()), kn0,
+                        omega0, *port_ur, *port_ui, *port_ur_scalar, *port_ui_scalar,
                         floquet_phase.GetWave(omega0));
     }
     return {{dot(*port_ur), dot(*port_ui)}, {dot(*port_ur_scalar), dot(*port_ui_scalar)}};
@@ -2687,12 +2687,12 @@ WavePortData::AssembleModalShape(const ModeSolve &mode, FiniteElementSpace &nd_f
   auto Assemble = [&](bool full, int phase_sign)
   {
     const auto wave = floquet_phase.GetWave(mode.omega.real(), phase_sign);
-    auto cr =
-        MakeModeHCoefficient<ValueType::REAL>(full, attr_list, Et, En, mat_op, port_submesh,
-                                              submesh_parent_elems, mode.kn, mode.omega, wave);
-    auto ci =
-        MakeModeHCoefficient<ValueType::IMAG>(full, attr_list, Et, En, mat_op, port_submesh,
-                                              submesh_parent_elems, mode.kn, mode.omega, wave);
+    auto cr = MakeModeHCoefficient<ValueType::REAL>(full, attr_list, Et, En, mat_op,
+                                                    port_submesh, submesh_parent_elems,
+                                                    mode.kn, mode.omega, wave);
+    auto ci = MakeModeHCoefficient<ValueType::IMAG>(full, attr_list, Et, En, mat_op,
+                                                    port_submesh, submesh_parent_elems,
+                                                    mode.kn, mode.omega, wave);
     return AssembleNxHVector(
         nd_fespace, nd_dbc_tdof_list, attr_marker, *cr, *ci,
         full ? GetModeEdgeIntegrator(Et, En, mode.kn, mode.omega, false) : nullptr,
