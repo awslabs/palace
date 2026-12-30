@@ -133,12 +133,17 @@ UniformElementData::UniformElementData(const std::array<double, 3> &input_dir,
                                   ? mesh::GetProjectedInterval(mesh, attr_marker, axis)
                                   : std::pair<double, double>{d_min, d_max};
   const double extent = x_max - x_min;
+  // Structured meshes have edges at 1/4, 1/2, and 3/4 of the extent, to within the error of
+  // the mesh generator (about 1e-12 of the extent for Gmsh). The cuts are just below, so
+  // that the elements sharing such an edge agree on its side.
+  constexpr double cut_shift = 1.0e-6;
   std::array<double, 3> section;
   std::array<mfem::Vector, 3> centroid;
   for (int i = 0; i < 3; i++)
   {
-    section[i] = mesh::GetCrossSection(mesh, attr_marker, axis,
-                                       x_min + 0.25 * (i + 1) * extent, centroid[i]);
+    section[i] =
+        mesh::GetCrossSection(mesh, attr_marker, axis,
+                              x_min + (0.25 * (i + 1) - cut_shift) * extent, centroid[i]);
     MFEM_VERIFY(section[i] > 0.0,
                 fmt::format("{} has no cross-section normal to its axis at {:d}% of its "
                             "extent: the element is not a strip along its direction!",
