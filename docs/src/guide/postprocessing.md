@@ -16,7 +16,10 @@ element parameters. In addition, each simulation type will write a file called
 as well as lumped element energies, for each step of the simulation (eigenmode, frequency,
 or time step, for examples). For a frequency-dependent dielectric, electric energy includes
 polarization storage according to the [material model](model.md#Energy-and-postprocessing),
-evaluated at the real part of the frequency for eigenmodes.
+evaluated at the real part of the frequency for eigenmodes. The lumped capacitor and
+inductor energies, `E_cap` and `E_ind`, are time averages in the frequency domain and
+instantaneous in transient simulations: ``\frac{1}{2}CV^2`` and ``\Phi^2 / (2L)``, with the
+flux linkage ``\Phi = \int V\,dt`` of the port.
 
 Models containing lumped or wave port boundaries, terminals, or surface current excitations
 will automatically postprocess quantities related to those boundaries. This is described in

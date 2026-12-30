@@ -823,7 +823,8 @@ WavePortData::WavePortData(const config::WavePortData &data,
                            mfem::ParFiniteElementSpace &h1_fespace,
                            const mfem::Array<int> &dbc_attr)
   : mat_op(mat_op), excitation(data.excitation), active(data.active),
-    include_in_synthesis(data.include_in_synthesis), port_linear(linear)
+    include_in_synthesis(data.include_in_synthesis), port_linear(linear),
+    port_eig_tol(data.eig_tol)
 {
   port_linear.max_it = data.ksp_max_its;
   port_linear.tol = data.ksp_tol;
@@ -992,9 +993,10 @@ WavePortData::WavePortData(const config::WavePortData &data,
   n_target_sq =
       has_target ? data.target * data.target : port_mat_op->GetMaxMuEpsilon() * 1.1;
 
-  // Configure a communicator for the processes which have elements for this port.
+  // Configure a communicator for the processes which own true dofs of this port. A process
+  // with port elements can own none (#1317), and ARPACK needs unknowns on every process.
   MPI_Comm comm = nd_fespace.GetComm();
-  int color = (port_nd_fespace->GetVSize() > 0 || port_h1_fespace->GetVSize() > 0)
+  int color = (port_nd_fespace->GetTrueVSize() + port_h1_fespace->GetTrueVSize() > 0)
                   ? 0
                   : MPI_UNDEFINED;
   MPI_Comm_split(comm, color, Mpi::Rank(comm), &port_comm);
@@ -1011,7 +1013,7 @@ WavePortData::WavePortData(const config::WavePortData &data,
   {
     mode_solver = std::make_unique<ModeEigenSolver>(
         *port_mat_op, &port_normal, *port_surface_terms, *port_nd_fespace, *port_h1_fespace,
-        port_dbc_tdof_list, mode_idx, data.max_size, data.eig_tol,
+        port_dbc_tdof_list, mode_idx, data.max_size, port_eig_tol,
         EigenvalueSolver::WhichType::LARGEST_MAGNITUDE, port_linear, data.eigen_solver,
         data.verbose, port_comm);
   }
@@ -1103,7 +1105,7 @@ void WavePortData::SetSynthesisEigTol(double eig_tol, double ksp_tol)
 {
   mode_solver->SetSynthesisTol(eig_tol, ksp_tol);
   // Invalidate both the cached real-ω solve (omega0 == 0 initially, physical ω > 0) and the
-  // complex mode cache so the next solve re-runs the cross-section EVP at the tightened
+  // complex mode cache so the next solve re-runs the cross-section EVP at the new
   // tolerance instead of reusing a result computed at the old one.
   omega0 = -1.0;
   mode_cache.converged = false;
@@ -1232,7 +1234,7 @@ void WavePortData::Initialize(double omega)
     else
     {
       MFEM_ASSERT(e0.Size() == 0,
-                  "Unexpected non-empty port FE space in wave port boundary mode solve!");
+                  "Unexpected wave port eigenvector off the port communicator!");
     }
     e0.Real().Read();  // Ensure memory is allocated on device before aliasing
     e0.Imag().Read();
@@ -1475,7 +1477,7 @@ void WavePortData::WarnEvanescent(std::complex<double> kn, std::complex<double> 
 void WavePortData::WarnRoundoff(std::complex<double> kn, double omega)
 {
   // The estimate is the same on all ranks, and collective on the FE space communicator (e0
-  // is empty on the ranks without port elements).
+  // is empty on the ranks without true port dofs).
   if (warned_roundoff)
   {
     return;
@@ -1498,7 +1500,7 @@ void WavePortData::WarnRoundoff(std::complex<double> kn, double omega)
 void WavePortData::WarnNonPassiveFarfield(std::complex<double> kn, double omega)
 {
   // kₙ is the same on all ranks, and the check is collective on the FE space communicator
-  // (e0 is empty on the ranks without port elements).
+  // (e0 is empty on the ranks without true port dofs).
   if (warned_non_passive_farfield || !mode_solver->IsAffectedByNonPassiveFarfield(kn, e0))
   {
     return;
@@ -2512,46 +2514,42 @@ WavePortData::AssembleModalShape(const ModeSolve &mode, FiniteElementSpace &nd_f
                                  const mfem::Array<int> &nd_dbc_tdof_list)
 {
   // The field of the mode, back-transformed from its eigenvector (Eₙ = ẽₙ/(i·kₙ)) on the
-  // port ranks; zero size elsewhere, where the n×H assembly below still takes part. The
-  // raw reactions are paired with the n×H vectors of this same field, so the arbitrary
-  // EVP scale/phase of the mode cancels in W = (−iω/R) s sᵀ.
+  // port_comm ranks; zero size elsewhere, where the scatter and the sums below still take
+  // part. The raw reactions are paired with the n×H vectors of this same field, so the
+  // arbitrary EVP scale/phase of the mode cancels in W = (−iω/R) s sᵀ.
   MFEM_ASSERT(mode.converged, "The modal shape needs a converged mode!");
   ModalShape shape;
   GridFunction Et(*port_nd_fespace, true), En(*port_h1_fespace, true);
-  std::complex<double> R[2] = {0.0, 0.0};
-  if (port_comm != MPI_COMM_NULL)
+  const int nd = port_nd_fespace->GetTrueVSize();
+  const int h1 = port_h1_fespace->GetTrueVSize();
+  const MPI_Comm comm = port_mesh->GetComm();
+  const auto &port_submesh = static_cast<const mfem::ParSubMesh &>(port_mesh->Get());
+  ComplexVector e(mode.e), et_view, en_view;
+  mode_assembly::ApplyVDBackTransform(e, mode.kn, nd, h1, et_view, en_view);
+  DistributeModeField(e, nd, h1, Et, En);
+  std::complex<double> R[2];
+  R[0] = AssembleReaction<true>(Et, En, mat_op, port_submesh, submesh_parent_elems, mode.kn,
+                                mode.omega, port_nd_fespace->Get(), comm);
+  R[1] = AssembleReaction<false>(Et, En, mat_op, port_submesh, submesh_parent_elems,
+                                 mode.kn, mode.omega, port_nd_fespace->Get(), comm);
+  if (second_order_farfield_edges)
   {
-    const int nd = port_nd_fespace->GetTrueVSize();
-    const int h1 = port_h1_fespace->GetTrueVSize();
-    const auto &submesh = static_cast<const mfem::ParSubMesh &>(port_mesh->Get());
-    ComplexVector e(mode.e), et_view, en_view;
-    mode_assembly::ApplyVDBackTransform(e, mode.kn, nd, h1, et_view, en_view);
-    DistributeModeField(e, nd, h1, Et, En);
-    R[0] = AssembleReaction<true>(Et, En, mat_op, submesh, submesh_parent_elems, mode.kn,
-                                  mode.omega, port_nd_fespace->Get(), port_comm);
-    R[1] = AssembleReaction<false>(Et, En, mat_op, submesh, submesh_parent_elems, mode.kn,
-                                   mode.omega, port_nd_fespace->Get(), port_comm);
-    if (second_order_farfield_edges)
-    {
-      // The term along the edges on second-order absorbing boundaries of the full form.
-      mfem::Vector sr(port_nd_fespace->Get().GetVSize()), si(sr.Size());
-      sr = 0.0;
-      si = 0.0;
-      AddModeEdgeForms(Et, En, mode.kn, mode.omega, sr, si);
-      std::complex<double> R_edge = {sr * Et.Real() - si * Et.Imag(),
-                                     sr * Et.Imag() + si * Et.Real()};
-      Mpi::GlobalSum(1, &R_edge, port_comm);
-      R[0] += R_edge;
-    }
+    // The term along the edges on second-order absorbing boundaries of the full form.
+    mfem::Vector sr(port_nd_fespace->Get().GetVSize()), si(sr.Size());
+    sr = 0.0;
+    si = 0.0;
+    AddModeEdgeForms(Et, En, mode.kn, mode.omega, sr, si);
+    std::complex<double> R_edge = {sr * Et.Real() - si * Et.Imag(),
+                                   sr * Et.Imag() + si * Et.Real()};
+    Mpi::GlobalSum(1, &R_edge, comm);
+    R[0] += R_edge;
   }
-  Mpi::Broadcast(2, R, port_root, port_mesh->GetComm());
   shape.R_full = R[0];
   shape.R_scalar = R[1];
   if (!(std::abs(R[0]) > 0.0) || !(std::abs(R[1]) > 0.0))
   {
     return shape;
   }
-  const auto &port_submesh = static_cast<const mfem::ParSubMesh &>(port_mesh->Get());
   for (const bool full : {true, false})
   {
     auto cr =
