@@ -19,9 +19,10 @@ struct SubstructureInterface;
 // The modes of the environment of a driven substructuring held on its interface Γ: the
 // eigenpairs (λ, φ), λ = iω, of the quadratic pencil K + λC + λ²M with every true DOF but
 // the environment's interior essential, whose eigenvalues are the poles of the condensation
-// S_E(ω) onto Γ and of the condensed sources. With a mode's couplings u(ω) = A_ΓE(ω) φ to Γ
-// and its normalization n = φᵀ (2λM + C) φ (the pencil being complex symmetric), its term
-// of S_E(ω) is -u(ω) u(ω)ᵀ / ((iω - λ) n).
+// S_E(ω) onto Γ and of the condensed sources. With a mode's eigenvector normalized, φᵀ (2λM
+// + C) φ = 1 (the pencil being complex symmetric), and its coupling u = A_ΓE(λ) φ to Γ,
+// both at the pole, its term of S_E(ω) is -u uᵀ / (iω - λ), the pole's residue: the rest of
+// S_E(ω) is smooth there.
 //
 // SLEPc's quadratic eigensolver finds the modes above a frequency ω by shift-and-invert at
 // iω through the environment's factorization there, applied by FGMRES with the essential
@@ -37,15 +38,13 @@ public:
 
   struct Options
   {
-    // The number of modes and the eigensolver's subspace and iterations (-1: SLEPc's
-    // defaults), its tolerance, the least quality factor of the modes (none at 0.5 or
-    // less), whether the quadratic problem is solved by its linearization, and the
+    // The number of modes, the eigensolver's iterations (-1: SLEPc's default), its
+    // tolerance, the least quality factor of the modes (none at 0.5 or less), and the
     // verbosity of the eigensolver.
-    int num_modes = 1, max_size = -1, max_it = -1, verbose = 0;
+    int num_modes = 1, max_it = -1, verbose = 0;
     // The bottom of the region searched (0: the shift's frequency, see
     // EigenvalueSolver::SetMinQualityFactor).
     double tol = 1.0e-6, min_q = 0.0, bottom = 0.0;
-    bool linear = true;
     // The quality factor below which the modes of a quadratic problem converge to the
     // tolerance times loose_ratio, being set aside (none at 0, see
     // EigenvalueSolver::SetLooseQualityFactor).
@@ -54,11 +53,11 @@ public:
 
   struct Mode
   {
-    // The eigenvalue λ = iω (nondimensional), and the normalization n = φᵀ (2λM + C) φ.
-    std::complex<double> lambda, norm;
-    // The couplings of φ to the DOFs of Γ of this process, in interface order (see
-    // SubstructureInterface): u(ω) = A_ΓE(ω) φ = uK + iω uC - ω² uM.
-    std::vector<std::complex<double>> uK, uC, uM;
+    // The eigenvalue λ = iω (nondimensional).
+    std::complex<double> lambda;
+    // The coupling u = A_ΓE(λ) φ to the DOFs of Γ of this process, in interface order (see
+    // SubstructureInterface).
+    std::vector<std::complex<double>> u;
     // The pairings φᵀ v (not conjugated) with the vectors given to Solve, on every
     // process.
     std::vector<std::complex<double>> pairings;

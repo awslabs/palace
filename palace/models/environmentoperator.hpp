@@ -134,12 +134,9 @@ public:
 
   // A rational model: its number of records, their coefficients c_k(ω), y += R_Γᵀ S_k R_Γ x
   // for record k, and v = R_Γᵀ g_k of an excitation (false if it has no sources in the
-  // environment). With a modal part (see DrivenSubstructureModel::ModalPart), the records
-  // are followed by its terms, kModalTerms a mode: the products u_p u_qᵀ of its couplings
-  // (made symmetric, six), with no sources, then its couplings u_p as the sources'
-  // (three), with none of S_E, for p, q of K, C and M.
-  static constexpr int kModalTerms = 9;
-  std::size_t NumRecords() const { return records.size() + kModalTerms * modal_u.size(); }
+  // environment). The modes of a modal part (see DrivenSubstructureModel::ModalPart) are
+  // the last records, of S_k = u uᵀ and of the coefficients of their poles.
+  std::size_t NumRecords() const { return records.size(); }
   std::vector<std::complex<double>> Coefficients(double omega) const;
   void RecordAddMult(std::size_t k, const ComplexVector &x, ComplexVector &y) const;
 
@@ -193,17 +190,9 @@ private:
     std::vector<std::complex<double>> c;
   };
 
-  // The couplings uK, uC and uM of the modal part's modes on the current interface, all of
-  // Γ on every process.
-  std::vector<std::array<std::vector<std::complex<double>>, 3>> modal_u;
-  // The couplings p and q of the product of a modal term t < 6 (see NumRecords).
-  static std::array<int, 2> ModalPair(int t);
-  // rows += the rows of Γ of this process of Σ_m coef(m) u_m(ω), on the current interface.
-  void AddModalRows(double omega,
-                    const std::function<std::complex<double>(std::size_t)> &coef,
-                    std::vector<std::complex<double>> &rows) const;
-  // The values on all of Γ of the product of modal term k (see NumRecords) with x on all of
-  // Γ.
+  // The couplings u of the modal part's modes on the current interface, all of Γ on every
+  // process, and u (uᵀ x) of the mode of record k for x on all of Γ.
+  std::vector<std::vector<std::complex<double>>> modal_u;
   template <typename T>
   std::vector<std::complex<double>> ModalProduct(std::size_t k,
                                                  const std::vector<T> &x) const;
