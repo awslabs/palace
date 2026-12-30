@@ -85,8 +85,10 @@ jobs:
       matrix:
         include:
           - {runner: arm64}
-          - {runner: x64}
-          - {runner: gpu, target: x86_64_v3}
+          # TEMPORARY (lab branch only): the x64 and GPU containers are not built, so
+          # that the arm64 container publishes without waiting for the other runners.
+          # - {runner: x64}
+          # - {runner: gpu, target: x86_64_v3}
     runs-on: [self-hosted, '${{ matrix.runner }}']
     steps:
       # Two events bypass the paths-filter:
