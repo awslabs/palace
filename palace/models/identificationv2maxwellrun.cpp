@@ -1073,16 +1073,30 @@ void MaxwellFieldBatch::Finish()
   }
   if (!request.corrected_frequencies.empty())  // the run's points named and counted
   {
-    std::string list;
+    std::vector<double> points;  // one entry a frequency (its excitations' fields once)
     for (const double f : not_corrected)
+    {
+      if (std::find(points.begin(), points.end(), f) == points.end())
+      {
+        points.push_back(f);
+      }
+    }
+    std::string list;
+    for (const double f : points)
     {
       list += fmt::format(" {:.9g}", f);
     }
-    Mpi::Print(mesh.GetComm(),
-               "Identification v2 serving: {} of {} post-processed fields corrected "
-               "(CorrectedFrequencies); not corrected:{} (their rows read raw)\n",
-               served, served + not_corrected.size(),
-               list.empty() ? std::string(" none") : list + " GHz");
+    Mpi::Print(
+        mesh.GetComm(),
+        "Identification v2 serving: {} of {} post-processed fields corrected "
+        "(CorrectedFrequencies){}\n",
+        served, served + not_corrected.size(),
+        list.empty()
+            ? std::string()
+            : fmt::format("; not corrected:{} GHz (their corrected cells "
+                          "read {})",
+                          list,
+                          kNotCorrectedCells == NotCorrectedCells::RAW ? "raw" : "NaN"));
   }
   if (served == 0)  // M2 m7: no converged mode (or no field): a word, no serving
   {

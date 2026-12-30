@@ -1894,7 +1894,7 @@ public:
     // ("CorrectedFrequencies", GHz): empty (the key absent), every post-processed point;
     // else the named sample frequencies, matched and snapped to the sweep's samples as
     // "Save" is, and their sample indices in corrected_indices (sorted; SolverData). The
-    // other points are not served: their rows read raw, named and counted
+    // other points are not served: their corrected cells read NaN, named and counted
     // (palace/models/identificationv2maxwellrun.hpp). A driven run only (IoData).
     std::vector<double> corrected_frequencies;
     std::vector<std::size_t> corrected_indices;
