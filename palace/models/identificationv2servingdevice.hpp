@@ -184,12 +184,12 @@ void DeviceCellEnergies(const cutcell::PartitionCellRules &rules,
 // DeviceCells::record of field f0 + i) whose cells are `cells` (SameCellGeometry) on one
 // space: what DeviceCellRules(fespace, cells, f0) once and DeviceCellEnergies(rules,
 // fespace, q[i], epsilon, record[i], to_joule, f0 + i, records) for each i set, BIT FOR
-// BIT, by cutcell::StreamPartitionCellEnergies (each element's rules built, read by every
-// field's sums and dropped), with the same stage lines in the same order (the build's
+// BIT, by cutcell::StreamPartitionCellEnergies (a block of elements' rules built, read by
+// every field's sums and dropped), with the same stage lines in the same order (the build's
 // seconds without the energies'). Every field's refusals before the build; a throw of the
 // build or of an integrand on any rank is told on every rank before the reductions.
-// Memory: one element's rules, per field 48 B a slot this process meets and its records.
-// Collective.
+// Memory: one block's rules (less than cutcell::kCellRulesBlockBytes beyond the element
+// that closes it), per field 48 B a slot this process meets and its records. Collective.
 void DeviceCellEnergiesStreamed(
     const mfem::ParFiniteElementSpace &fespace, std::span<const cutcell::CellIntegrand> q,
     const cutcell::Permittivity &epsilon, const DeviceCells &cells,

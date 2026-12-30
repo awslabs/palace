@@ -3597,6 +3597,20 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     and its index M bytes on every other rank". Every output is unchanged, at every process
     count.
 
+  - THE SECTION TEST'S READS PREPARED WHILE THE PROCESSES READ THE BATCH BEFORE
+    (identification v2): the section test's S2 reads go over the waiting processes in
+    batches of at most 64 MiB of jobs; the root prepared a batch (the claims' grids, the
+    segments near each claim, the packing) and then waited while the processes read it, so
+    that neither worked while the other did. From three processes on, a batch is now sent
+    when it is full and its results are taken when the next one is full (`SpreadCall`, the
+    spread's call in two steps; `S2Batches`): the root prepares the next batch while the
+    others read the one before, reading no share of it itself; the last batch, and every
+    batch at one or two processes, is read as before, the root reading its share. A batch
+    whose call does not complete is read on the root job by job, as before; a throw while a
+    batch is with the processes takes that batch first, so that the stop raised is the one
+    of before. The root holds at most two batches' jobs, and a record of about 100 bytes a
+    job of the pass. Every output is unchanged, at every process count.
+
   - A PRESCRIBED POTENTIAL'S TRACE FILE IS READ ONCE (decision 2595): the root process
     reads the file's bytes and broadcasts them, and every process parses the same bytes;
     before, every process opened and parsed the file of every source (on a library leg a
@@ -3909,6 +3923,42 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     its seam: its discontinuous nodes are kept, straight (order 1), instead of removed with
     the seam they hold, which left the elements across the seam with the wrong geometry;
     every other mesh is read as before.
+  - THE SERVING'S CELL LEDGERS AND CLASS TABLE MADE CHEAPER, WITH EVERY OUTPUT UNCHANGED:
+    the run holding a sample's foot is found in cells over its chain's arclength for a list
+    of 48 runs or more (the walk's run: the list's first, in its order, holding the foot);
+    the Maxwell serving keeps one class table a batch (formed and broadcast whole once; each
+    field's record columns set on the first process and broadcast alone); the cell ledgers'
+    keyed samples are kept through the key's pass and through the fields' ledgers, and a
+    field's terms formed by the key's pass are kept for its ledger (8 bytes a keyed sample a
+    field, from the pass through the stored models' stage; nothing when every stored model
+    is placed), each sample accepted by its image counted once as before; a cell ledger's
+    labels of a box are read from the box's own range. On two processes the device pieces'
+    line says "the one rank". A read of kept terms formed on another cut, on another keyed
+    list or for another field or part stops by name on every process, as does a defect in
+    forming a field's classes in the Maxwell serving's ledgers. The Maxwell key's pass keeps
+    a field's terms while the kept fields' terms fit what the batch law leaves of its share
+    of the node's headroom; a field past it forms them again at its ledger, to the bit.
+  - THE MAXWELL CELLS' CUT-CELL RULES STREAMED IN BLOCKS OF ELEMENTS, WITH EVERY OUTPUT
+    UNCHANGED: the rules that the fields of one cell geometry share are built a block of
+    elements at a time (a block closes at the first element that brings its rules to 4 MiB
+    on a process); every field's sums then take the block's elements in the build's order
+    and the block is dropped, in place of the build and every field's energies alternating
+    at each element. The Maxwell cells' stage takes 6 to 9 percent less time than with
+    the rules built and dropped element by element (two matched pairs of desktop runs, 16
+    fields at 8 processes), for one block of rules more a process (under 4 MiB and the
+    element that closes it).
+  - THE OWNER CELLS' CANDIDATE GRID HELD AS RUNS OF CELL BLOCKS, WITH EVERY OUTPUT
+    UNCHANGED: a process's grid holds the same set of cell blocks as before, now as runs
+    along one axis (per column of blocks, the intervals it holds), so that a flat element
+    of size S costs of order (S / b)^2 runs for blocks of size b, where every block was
+    listed before (of order (S / b)^3: a coarse face is widened by its own radius along its
+    normal too), and a query checks one run a column of the blocks it reads; the runs added
+    since the last compaction alone are sorted and merged. A face about 1 mm across at
+    R = 1.9 um (blocks of 7.6 um) costs about 110 thousand runs instead of 22 million
+    listed blocks, in the owner cells' stage of the matching and in the serving's cut.
+    Every answer and every stop of the grid (the same block named in the same words) is as
+    before. The log adds one line for the owner cells' stage of the matching: the process
+    high-water mark before and after it and its seconds.
 
 #### Bug Fixes
 
@@ -4094,6 +4144,12 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     [PR 1249](https://github.com/awslabs/palace/pull/1249).
   - The superbuild applies STRUMPACK's patches again, and rebuilds it, when the content
     of a patch file changes; before, only a change of the list of patches did.
+  - The superbuild compiles fmt at C++20, the standard Palace is built at; it used the
+    compiler's default (C++17 on GCC 14). fmt's big-integer type has another layout under
+    the two standards, and the linker could pair libfmt's code with an inline fmt function
+    compiled in a Palace object: the 18th significant digit of a floating-point value
+    written with 18 or more digits (`{:.17e}`) followed stray stack bytes and could differ
+    between runs (by one unit; the value read back was the same).
 
 ## [0.20.0] - 2026-11-23
 

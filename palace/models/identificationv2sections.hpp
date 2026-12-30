@@ -5,7 +5,10 @@
 #define PALACE_MODELS_IDENTIFICATION_V2_SECTIONS_HPP
 
 #include <array>
+#include <cstddef>
 #include <cstdint>
+#include <functional>
+#include <memory>
 #include <span>
 #include <string>
 #include <string_view>
@@ -13,6 +16,7 @@
 #include "models/identificationv2claims.hpp"
 #include "models/identificationv2geometry.hpp"
 #include "models/identificationv2items.hpp"
+#include "models/identificationv2spread.hpp"
 
 namespace palace::identv2
 {
@@ -20,6 +24,7 @@ namespace palace::identv2
 // The root's spread (identificationv2spread.hpp): where one is given, the S2 reads of the
 // section test are answered over the ranks; else by the caller alone. The same kernel.
 class RootSpread;
+class SpreadCall;
 
 //
 // THE SECTION TEST OF C2, PART ONE: THE S2 READING AND THE TAPER CUT (P3b design note 9.2,
@@ -130,6 +135,53 @@ S2Crossing NearestCrossing(const OwnLine &own, double q, const S2Segments &segs,
 // hi as vectors) to the packed readings, one an item: ReadStations' own arithmetic on the
 // job's numbers, wherever it runs.
 std::string S2ReadItemsKernel(std::string_view item);
+
+// THE S2 READS OF A PASS IN BATCHES OVER THE RANKS (the root's spread where given; each
+// job read by S2ReadItemsKernel): a batch is sent once its jobs reach `bound` bytes, and
+// its results are handed to `take` when the next batch is sent or at Finish, so that the
+// root prepares a batch while the ranks read the one before (from 3 processes on: with P
+// processes a batch of W seconds of reads then takes max(p, W / (P - 1)) for p + W / P,
+// p the root's preparation of the next; at 2 the root's share W / 2 is the larger where p
+// is shorter). The last batch, and every batch at 1 or 2 processes, is read by Run, the
+// root reading its share, as soon as it is sent. take(first, results): the results of the
+// jobs first, first + 1, ... (numbered in the order they were added), batch after batch;
+// an empty job is not read (its result is empty). A batch whose call does not complete is
+// read again on the root, job by job, so that a failure is raised as that read raises it.
+// A pass left by an exception calls Abandon: the batch sent is taken (its failure raised)
+// as it was before the next was prepared, the batch in preparation dropped. MEMORY: the
+// root holds at most two batches' jobs (one with the ranks, one in preparation: at most
+// 2 x (bound + the largest job)), and a caller that takes by job number (RunSectionTest,
+// ReadBandContents) a record of about 100 bytes a job of the pass, to the pass's end.
+class S2Batches
+{
+public:
+  using Take = std::function<void(std::size_t first, std::vector<std::string> &&results)>;
+  S2Batches(const RootSpread *spread, std::size_t bound, Take take);
+  ~S2Batches();
+  S2Batches(const S2Batches &) = delete;
+  S2Batches &operator=(const S2Batches &) = delete;
+
+  void Add(std::string job);
+  void Finish();   // the last batch sent and every batch taken (more may be added after)
+  void Abandon();  // the batch sent taken; the batch in preparation dropped
+
+private:
+  // The batch before taken, then the batch prepared sent: over the ranks while the root
+  // goes on (pipelined), or to be read by Run, the root reading its share, when taken.
+  void Send(bool pipelined);
+  void TakeSent();  // the batch sent, if any: its results to take
+
+  const RootSpread *spread_;
+  std::size_t bound_, bytes_ = 0, added_ = 0;
+  Take take_;
+  std::vector<std::string> pending_;  // the batch in preparation
+  // The batch sent: its first job's number, its size, its jobs that read and their places.
+  std::size_t sent_first_ = 0, sent_count_ = 0;
+  std::vector<std::string> sent_jobs_;
+  std::vector<std::size_t> sent_at_;
+  std::unique_ptr<SpreadCall> call_;  // the batch sent over the ranks, where it was
+  bool in_flight_ = false, by_run_ = false;
+};
 
 // THE STATION READING OF S2-3..S2-7 for one (claim [lo, hi], item) (note 9.2 (3)-(5); base
 // 13 station_reading [s2r14.py:111-151]): d at the chain's grid every R / 32 over [lo - 2
@@ -274,7 +326,8 @@ struct BandContent
 // by P3B-R34, a section claim with a banded station or a rest or TAPER piece of a cut;
 // TAPER_NB, FlagTaperNeighbours; TRUNC_COND, its context's trunc_cond, note 7.4), a section
 // claim's S2 records and band (the section content's input); counted: the S2 readings and
-// the crossings' ties.
+// the crossings' ties. s2_bound: the bytes of S2 jobs at which a batch of the reads is sent
+// (S2Batches), the same in its band reads; a smaller one only splits the same reads.
 struct SectionTest
 {
   TaperCut cut;
@@ -290,13 +343,16 @@ SectionTest RunSectionTest(const ClaimSweep &w, const std::vector<GammaPiece> &p
                            const std::vector<std::vector<Point3>> &n_metal,
                            const std::vector<std::vector<ChainRun>> &runs,
                            const S2Sources &src, const ItemSet &items, const S2Params &p,
-                           const RootSpread *spread = nullptr);
+                           const RootSpread *spread = nullptr,
+                           std::size_t s2_bound = kSpreadCallBytes);
 
 // The band of every section claim of st (st.band, per claim of st.cut; empty on the
-// others); own: per chain its own line.
+// others); own: per chain its own line. s2_bound (as RunSectionTest's): the bytes of S2
+// jobs at which a batch of the reads is sent (S2Batches).
 void ReadBandContents(SectionTest &st, const std::vector<GammaPiece> &pieces,
                       const std::vector<OwnLine> &own, const S2Sources &src,
-                      const S2Params &p, const RootSpread *spread = nullptr);
+                      const S2Params &p, const RootSpread *spread = nullptr,
+                      std::size_t s2_bound = kSpreadCallBytes);
 
 // TAPER_NB (note 9.5; base 13 taper_neighbours [strata6.py:199-214]; P3B-R16, R17): the
 // bit on every SECTION claim within D (the exact distance of the two claims' sub-segments)

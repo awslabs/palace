@@ -228,9 +228,15 @@ std::vector<OwnerSegment> BuildOwnerSegments(std::span<const OwnerRecord> owners
 // r) reads for every x with lo <= x <= hi and every r <= reach (its own arithmetic,
 // monotone), and one cell more a side (a point a few ulp off the box moves a cell index by
 // at most one). std::invalid_argument for a side below 1 or a box that is not finite.
+// THE SET IS HELD AS RUNS: per column (b_0, b_1) of blocks, the maximal intervals of b_2
+// it holds. A box of n0 x n1 x n2 blocks adds n0 n1 runs and a query's check searches n0 n1
+// columns, where a list of every block would cost n0 n1 n2 (a coarse face's box, widened by
+// its own radius along its normal too, is about as deep as it is wide). A run is a set of
+// blocks and a join is a union of integers: the set is the one such a list would hold.
 class CellBlocks
 {
 public:
+  using Run = std::array<std::int64_t, 4>;  // b_0, b_1, the first b_2 and the last
   CellBlocks(double cell, std::int64_t side);
   void Add(const Point3 &lo, const Point3 &hi, double reach);
   // The block side of a set whose queries are Near(x, radius) on cells of size `cell`: the
@@ -239,16 +245,29 @@ public:
   // stage's Near(c, R + rK) with rK above delta) meets more blocks an axis: a cost, never
   // a value (Near checks every block it meets before it reads).
   static std::int64_t SideFor(double radius, double cell);
+  // The runs that hold the set (the set made compact first).
+  std::size_t Runs();
+  // The most runs the list has held (its length after an Add's runs are pushed, before
+  // that Add's compaction): the list's peak, read by the unit cases alone.
+  std::size_t PeakRuns() const { return peak; }
 
 private:
   friend class SegmentGrid;
+  // The runs added since the last compaction alone are sorted, then merged with the
+  // compacted ones (which are not sorted again), and a column's runs that overlap or touch
+  // are joined: Add compacts whenever the list passes twice its compacted length.
   void Compact();
   std::array<std::int64_t, 3> BlockOf(const std::array<std::int64_t, 3> &k) const;
   bool Holds(const std::array<std::int64_t, 3> &block) const;  // once compact
+  // The first block of column (b0, b1) with b_2 in [first, last] that the set lacks, or
+  // none (once compact).
+  std::optional<std::int64_t> FirstLacking(std::int64_t b0, std::int64_t b1,
+                                           std::int64_t first, std::int64_t last) const;
   double h;
   std::int64_t side;
-  std::vector<std::array<std::int64_t, 3>> blocks;  // sorted and unique up to `compact`
+  std::vector<Run> runs;  // sorted, disjoint and not touching up to `compact`
   std::size_t compact = 0;
+  std::size_t peak = 0;  // the most runs the list has held
 };
 
 // The candidate grid (design note 4.1): a uniform grid of cell R with the origin 0 over the

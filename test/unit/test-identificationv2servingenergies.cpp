@@ -1881,4 +1881,48 @@ TEST_CASE(
   CHECK(text.find(name) != std::string::npos);  // on every rank
 }
 
+// THE KEY'S PASS'S KEPT TERMS UNDER THE BATCH LAW (KeptTermsFields, pure): a count read
+// wrong passes every output (terms kept or formed again at the ledger are the same bits),
+// so the count is held to known answers: the running sum of the fields' own bytes with the
+// stored models' chunk's growth by kChunkResidentShare of them (x 1.05) within the slack.
+TEST_CASE("IdentificationV2 serving THE KEPT TERMS' SLACK: the fields that keep their "
+          "terms by known answer, the boundaries, and more slack never fewer fields",
+          "[identificationv2][Serial]")
+{
+  const double T = 1024.0 * 1024.0;  // a field's terms: 1 MiB on the node with the most
+  const double grown = 1.0 + kChunkResidentShare;  // 1.05: T a field takes 1.05 T
+  const std::vector<double> four(4, T);
+  // The slack exactly three fields' terms x 1.05: three of four keep theirs; a byte less,
+  // or three fields' terms alone (the chunk's growth not counted): two.
+  CHECK(KeptTermsFields(grown * (3.0 * T), four) == 3);
+  CHECK(KeptTermsFields(grown * (3.0 * T) - 1.0, four) == 2);
+  CHECK(KeptTermsFields(3.0 * T, four) == 2);
+  CHECK(KeptTermsFields(grown * (4.0 * T), four) == 4);
+  // One field: kept within the slack, else not; no field: none.
+  CHECK(KeptTermsFields(grown * T, std::vector<double>{T}) == 1);
+  CHECK(KeptTermsFields(grown * T - 1.0, std::vector<double>{T}) == 0);
+  CHECK(KeptTermsFields(T, std::vector<double>{T}) == 0);
+  CHECK(KeptTermsFields(T, std::vector<double>{}) == 0);
+  // Fields of no terms' bytes: kept at a slack of 0, none below it.
+  CHECK(KeptTermsFields(0.0, std::vector<double>(3, 0.0)) == 3);
+  CHECK(KeptTermsFields(-1.0, std::vector<double>(3, 0.0)) == 0);
+  // No law read (infinity): every field; a slack that is not a number: none.
+  CHECK(KeptTermsFields(std::numeric_limits<double>::infinity(), four) == 4);
+  CHECK(KeptTermsFields(std::numeric_limits<double>::quiet_NaN(), four) == 0);
+  // Fields of unequal bytes: the run from the first; a smaller field after it is not kept.
+  const std::vector<double> mixed = {T, 3.0 * T, T};
+  CHECK(KeptTermsFields(2.5 * T, mixed) == 1);
+  CHECK(KeptTermsFields(grown * (4.0 * T), mixed) == 2);
+  CHECK(KeptTermsFields(4.0 * T, mixed) == 1);
+  // More slack: as many fields or more.
+  std::size_t last = 0;
+  for (const double s : {-T, 0.0, 0.5 * T, T, 2.0 * T, 4.5 * T, 5.0 * T, 1.0e30})
+  {
+    const std::size_t kept = KeptTermsFields(s, mixed);
+    CHECK(kept >= last);
+    last = kept;
+  }
+  CHECK(last == 3);
+}
+
 }  // namespace palace::identv2
