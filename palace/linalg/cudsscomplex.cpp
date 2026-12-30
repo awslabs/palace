@@ -301,7 +301,7 @@ void CuDSSComplexSolver::Mult(const ComplexVector &x, ComplexVector &y) const
 {
   auto &d = *data;
   const std::size_t bytes = d.n_loc * sizeof(std::complex<double>);
-  const bool device = mfem::Device::Allows(mfem::Backend::DEVICE_MASK);
+  const bool device = mfem::Device::Allows(mfem::Backend::CUDA_MASK);
   if (x.UseDevice() && device)
   {
     x.Get(static_cast<std::complex<double> *>(d.b.ptr), d.n_loc, true);
