@@ -10,6 +10,7 @@
 #include <map>
 #include <span>
 #include <string>
+#include <utility>
 #include <vector>
 #include <mpi.h>
 #include "models/identificationv2ownercellsboxes.hpp"
@@ -87,6 +88,24 @@ CellClassTable CellClassTableOf(const HandOver &handover, const HandedStations &
                                 const ServingPlan &plan, const ServedEnergies &served,
                                 std::size_t parts);
 void BroadcastCellClassTable(MPI_Comm comm, CellClassTable &table);
+// ONE FIELD'S TABLE READ IN PLACE: CellClassTableOf at parts 1 over the records of `served`
+// whose field is `field` alone, each read as part 0 of its own part word, its record
+// indices the whole list's: member for member and defect for defect the table of a list of
+// those records alone with its indices mapped to the whole list's (no copy of the records).
+CellClassTable CellClassTableOfField(const HandOver &handover,
+                                     const HandedStations &stations,
+                                     const ServingPlan &plan, const ServedEnergies &served,
+                                     std::int32_t field);
+// ANOTHER FIELD ON THE SAME TABLE: on a table CellClassTableOfField formed from this plan
+// and the same served covers and runs, field `field`'s record columns (owner_record,
+// run_record, owner_record_by, run_served) set by the same loops; every other member reads
+// no record and is left: the table CellClassTableOfField would form. std::logic_error: a
+// table not of parts 1 of this plan's owners; a record's defect as CellClassTableOf's.
+void SetCellClassTableField(const ServingPlan &plan, const ServedEnergies &served,
+                            std::int32_t field, CellClassTable &table);
+// The record columns alone from the root (parts and the four columns above): every other
+// member is the root's already on every rank (a whole table broadcast before). Collective.
+void BroadcastCellClassRecords(MPI_Comm comm, CellClassTable &table);
 
 // THE CLASSES OF A SAMPLE (W4b; contract 3.4, 4): P4's labels kept (kPartOutside,
 // kPartUncertified and the raw causes of ownercellsmesh.hpp); the index of a root's record
@@ -115,6 +134,45 @@ struct SampleKey
   bool in_cover = false, wedge = false, clipped = false;
 };
 
+// THE RUN HOLDING A FOOT, BY CELLS. The runs of ONE chain in a list, in the list's order:
+// run p spans [lo[p], hi[p]] of the chain's arclength and is closed at its end where
+// closed[p] != 0. Walk(s): the list's order, first the runs that hold s with the end open,
+// then the closed runs that hold it with the end closed (Holds: the one predicate; on a
+// closed chain the offset from lo folded into [0, length)); the position of the first, -1:
+// none. First(s) == Walk(s) for every s: each run is registered, in the list's order, in
+// every cell of the chain's arclength its span can touch (an open chain: the cell index is
+// a non-decreasing function of s and a run takes cell(lo) to cell(hi); a closed chain: the
+// arc from lo to hi and one more cell at each end, a cell being at least 2^-24 of the
+// length (at most 2^24 runs), far above the fold's rounding (a few ulp of eight lengths)),
+// so every run that holds s is among its cell's candidates, which are asked Holds in the
+// same two passes. A list the cells cannot place (a bound not finite or, on a closed chain,
+// beyond four lengths; a closed chain without a positive finite length; more than 32
+// registrations a run and 1024; more than 2^24 runs) is walked, as is a foot beyond four
+// lengths of a closed chain. std::logic_error: not one span and one flag a run.
+class RunCells
+{
+public:
+  RunCells(std::vector<double> lo, std::vector<double> hi, std::vector<std::uint8_t> closed,
+           bool chain_closed, double length);
+  static bool Holds(double s, double lo, double hi, bool chain_closed, double length,
+                    bool closed_end);
+  std::int64_t Walk(double s) const;
+  std::int64_t First(double s) const;
+  bool Walked() const { return walk; }
+
+private:
+  std::size_t Cell(double x) const;  // x - start >= 0 (an open chain), x in [0, length)
+  std::vector<double> lo, hi;
+  std::vector<std::uint8_t> closed;
+  bool chain_closed = false, walk = true;
+  double length = 0.0, start = 0.0, stop = 0.0, width = 0.0;
+  std::size_t cells = 0;
+  std::vector<std::int32_t> off, at;  // a cell's candidates: positions, in the list's order
+};
+// The classifier's lists of at least this many runs answer by their cells (shorter ones are
+// walked: the same run either way; the count weighs a list's cells against its walk).
+inline constexpr std::size_t kRunCellsLeast = 48;
+
 // THE CLASSIFIER (W4b). Key(c, x): P4's label c of a sample (its owner as the cut decided
 // it, never decided again) and its physical point x (mesh units): c < 0 kept; tier 4
 // CONTENT; the foot on owner c (FootOnOwner; none: NO-FOOT); tier 1 (a section home):
@@ -130,12 +188,13 @@ struct SampleKey
 // s_hi; a raw sub-interval [d0, d1] of offsets from s_lo holds it when d0 <= d < d1, the
 // span's last closed. Unit(key, f): the unit of Class(key, f) (W4d): an IN record's
 // slot_unit, a run's record's run_unit; -1 for every other class. A run's sub-interval
-// [e_i, e_(i+1)) holds the foot's offset as a raw one does (the last closed). It keeps
-// references to its arguments. It never reads an owner's canonical key end (direction and
-// metal side) apart: that end flips with a last-bit move of p_min (MINORS 144); the case A
-// STORED MODEL'S UNITS IN A BOX flips it and reads every class and energy bit for bit.
-// `grid`: the candidate grid the feet are found on (the batch's: SurfaceCells::grid), the
-// caller's, alive as long as this.
+// [e_i, e_(i+1)) holds the foot's offset as a raw one does (the last closed). A list of
+// kRunCellsLeast runs or more finds that run by its RunCells (First: the walk's run). It
+// keeps references to its arguments. It never reads an owner's canonical key end (direction
+// and metal side) apart: that end flips with a last-bit move of p_min (MINORS 144); the
+// case A STORED MODEL'S UNITS IN A BOX flips it and reads every class and energy bit for
+// bit. `grid`: the candidate grid the feet are found on (the batch's: SurfaceCells::grid),
+// the caller's, alive as long as this.
 class CellClassifier
 {
 public:
@@ -146,10 +205,13 @@ public:
   std::int32_t Class(const SampleKey &key, std::size_t f) const;
   std::int64_t Unit(const SampleKey &key, std::size_t f) const;
   const owners::SegmentGrid &Grid() const { return grid; }
+  const CellClassTable &Table() const { return table; }
 
 private:
-  std::int64_t RunHolding(std::span<const std::int64_t> runs,
-                          const owners::Foot &foot) const;
+  // `list` names the runs for their cells: -1 the home runs of the foot's chain, else the
+  // handed owner whose runs they are.
+  std::int64_t RunHolding(std::span<const std::int64_t> runs, const owners::Foot &foot,
+                          std::int64_t list) const;
   double RunOffset(std::int64_t r, const owners::Foot &foot) const;
   bool InRawInterval(std::int64_t r, const owners::Foot &foot) const;
   std::int64_t RunUnit(std::int64_t r, const owners::Foot &foot) const;
@@ -160,6 +222,15 @@ private:
   const owners::SegmentGrid &grid;
   std::map<std::int64_t, std::int64_t> owner_of_row;
   std::map<std::int32_t, std::vector<std::int64_t>> home_runs;  // chain -> its runs
+  // A list's runs on one chain and their cells, by (list, chain), formed at the list's
+  // first foot of that chain (Key's reader: one thread) and kept while this lives.
+  struct RunList
+  {
+    std::vector<std::int64_t> run;
+    RunCells cells;
+  };
+  mutable std::map<std::pair<std::int64_t, std::int32_t>, RunList> run_lists;
+  RunList RunListOf(std::span<const std::int64_t> runs, std::int32_t chain) const;
   double to_um;
 };
 
@@ -184,13 +255,69 @@ using SurfaceDensity =
 // rank is told on every rank (std::runtime_error, the same text). `density_part` (none:
 // nothing) is called on every rank before part f's first density, outside its terms: the
 // caller's collective work for that part (W6b: Palace's E of the part); its throw on any
-// rank is told on every rank as the density's. Collective.
+// rank is told on every rank as the density's. `keys` and `terms` (none: the call's own):
+// the keyed samples and the parts' terms kept from one call to the next (below); the call's
+// part f is the caller's part first_part + f.
+// Collective.
 using DensityPart = std::function<void(std::size_t f)>;
-std::vector<owners::CellLedger> ServingCellLedgers(MPI_Comm comm, const SurfaceCells &cells,
-                                                   const CellClassifier &classify,
-                                                   std::size_t parts,
-                                                   const SurfaceDensity &density,
-                                                   const DensityPart &density_part = {});
+// THE KEYED SAMPLES KEPT FROM ONE CALL TO THE NEXT (`keys`): a sample's key reads the cut,
+// the geometry, the grid, the hand-over and the members of the classifier's table that read
+// no record (CellClassifier::Key), and which samples are keyed reads the cut and the
+// entries: a call given formed keys keys nothing and books every term as the call that
+// formed them. They hold the table and the cells they were formed on: a call with another
+// table object or other cells is a std::logic_error told on every rank. The caller keeps
+// them while that table's members that read no record stay as they were (the batch's one
+// table: only its record columns change).
+struct LedgerKeyedSample
+{
+  std::size_t sample = 0;
+  std::int32_t entry = 0;
+  int be = -1;
+  Point3 x{};
+  SampleKey key;
+  std::int32_t type_whole = -1;  // its Type's whole slot where it stands for it
+  bool own = true;               // booked in its own slot (a boxed entry's whole: not)
+};
+struct LedgerKeys
+{
+  bool formed = false;
+  const CellClassTable *table = nullptr;  // the table and the cells they were formed on
+  const SurfaceCells *cells = nullptr;
+  std::vector<LedgerKeyedSample> keyed;
+  std::vector<std::pair<std::size_t, std::int32_t>> box_shares;  // (keyed, its share slot)
+  int e_area = 0;                                                // the ranks' area scale
+  std::uint64_t list_print = 0;  // the keyed list's fingerprint (KeyedListPrint): a guard
+};
+// A PART'S TERMS KEPT (`terms`, by the call's part): its terms (weight x density at each
+// keyed sample, in their order) and this rank's samples accepted by their image while they
+// were formed (SamplesOutsideByDesignOnRank, SamplesUnconvergedOnRank). A part not formed
+// is formed by the call and left there; a formed part is read (no density_part, no density)
+// and its image counts added back to the rank's: the counts, terms and ledgers of a call
+// that formed them. A formed part keeps the cut, its keyed list's fingerprint and the
+// caller's index of the part (first_part + the call's part) it was formed for: a read of
+// terms of another number of keyed samples, cut, keyed list or part is a std::logic_error
+// told on every rank.
+struct LedgerPartTerms
+{
+  bool formed = false;
+  std::vector<double> term;
+  std::int64_t outside = 0, unconverged = 0;
+  const SurfaceCells *cells = nullptr;  // the cut they were formed on
+  std::uint64_t list_print = 0;         // their keyed list's fingerprint
+  std::int64_t part = -1;               // the caller's index of their part
+};
+using LedgerTerms = std::vector<LedgerPartTerms>;
+// The keyed list's fingerprint: SplitMix64's finalizer folded over each keyed sample's
+// index, entry, own slot and Type's whole slot, in the list's order. A GUARD ONLY: no
+// value, count or choice reads it; two lists alike in it can only let a wrong read pass,
+// never stop a right one (the same list always gives the same print).
+std::uint64_t KeyedListPrint(std::span<const LedgerKeyedSample> keyed,
+                             const owners::OwnerCellsResult &cut);
+std::vector<owners::CellLedger>
+ServingCellLedgers(MPI_Comm comm, const SurfaceCells &cells, const CellClassifier &classify,
+                   std::size_t parts, const SurfaceDensity &density,
+                   const DensityPart &density_part = {}, LedgerKeys *keys = nullptr,
+                   LedgerTerms *terms = nullptr, std::size_t first_part = 0);
 // The ledgers' slot of THE TYPE'S WHOLE (WR-R37): 2 n + t for n target entries and an
 // entry's type t (TargetEntry::type, InterfaceDielectric as an integer); std::logic_error
 // for a type that is not one.

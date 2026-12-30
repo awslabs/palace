@@ -3908,6 +3908,21 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     its seam: its discontinuous nodes are kept, straight (order 1), instead of removed with
     the seam they hold, which left the elements across the seam with the wrong geometry;
     every other mesh is read as before.
+  - THE SERVING'S CELL LEDGERS AND CLASS TABLE MADE CHEAPER, WITH EVERY OUTPUT UNCHANGED:
+    the run holding a sample's foot is found in cells over its chain's arclength for a list
+    of 48 runs or more (the walk's run: the list's first, in its order, holding the foot);
+    the Maxwell serving keeps one class table a batch (formed and broadcast whole once; each
+    field's record columns set on the first process and broadcast alone); the cell ledgers'
+    keyed samples are kept through the key's pass and through the fields' ledgers, and a
+    field's terms formed by the key's pass are kept for its ledger (8 bytes a keyed sample a
+    field, from the pass through the stored models' stage; nothing when every stored model
+    is placed), each sample accepted by its image counted once as before; a cell ledger's
+    labels of a box are read from the box's own range. On two processes the device pieces'
+    line says "the one rank". A read of kept terms formed on another cut, on another keyed
+    list or for another field or part stops by name on every process, as does a defect in
+    forming a field's classes in the Maxwell serving's ledgers. The Maxwell key's pass keeps
+    a field's terms while the kept fields' terms fit what the batch law leaves of its share
+    of the node's headroom; a field past it forms them again at its ledger, to the bit.
 
 #### Bug Fixes
 

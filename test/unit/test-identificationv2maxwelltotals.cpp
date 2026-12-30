@@ -498,9 +498,10 @@ TEST_CASE("IdentificationV2 the device pieces kept by the ranks but the root, in
   }
   const int n = size - 1;  // ranks 1 .. n keep 2 .. n + 1 pieces and 1 .. n sites
   CHECK(line ==
-        fmt::format("Identification v2 serving, the device pieces kept by the {} "
-                    "ranks but the root (whose lists are whole): pieces 2 at least, "
+        fmt::format("Identification v2 serving, the device pieces kept by {} but the root "
+                    "(whose lists are whole): pieces 2 at least, "
                     "{} at most, {} in all, of 10; sites 1 at least, {} at most, {} "
                     "in all, of 4",
-                    n, n + 1, n * (n + 3) / 2, n, n * (n + 1) / 2));
+                    (n == 1) ? std::string("the one rank") : fmt::format("the {} ranks", n),
+                    n + 1, n * (n + 3) / 2, n, n * (n + 1) / 2));
 }
