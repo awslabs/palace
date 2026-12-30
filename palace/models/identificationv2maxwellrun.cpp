@@ -36,6 +36,7 @@
 #include "utils/constants.hpp"
 #include "utils/enum_string.hpp"
 #include "utils/iodata.hpp"
+#include "utils/memoryreporting.hpp"
 #include "utils/timer.hpp"
 
 namespace palace::identv2
@@ -389,11 +390,14 @@ void MaxwellServingOnRoot(const ResponseCorrection &request, const ServingRoute 
 
 }  // namespace
 
-MaxwellServing ServeMaxwellRun(
-    const IoData &iodata, const ResponseCorrection &request, const MaterialOperator &mat_op,
-    const SurfacePostOperator &surf, mfem::ParMesh &mesh, const ServingRoute &route,
-    std::span<const MaxwellSolvedField> fields, std::span<const MaxwellFieldRaw> raw,
-    const std::map<int, std::string> &types, const std::set<int> &regions)
+MaxwellServing ServeMaxwellRun(const IoData &iodata, const ResponseCorrection &request,
+                               const MaterialOperator &mat_op,
+                               const SurfacePostOperator &surf, mfem::ParMesh &mesh,
+                               const ServingRoute &route,
+                               std::span<const MaxwellSolvedField> fields,
+                               std::span<const MaxwellFieldRaw> raw,
+                               const std::map<int, std::string> &types,
+                               const std::set<int> &regions, ServedBuildRecords *held)
 {
   if (raw.size() != fields.size())
   {
@@ -424,7 +428,7 @@ MaxwellServing ServeMaxwellRun(
   WalkMesh walk(mesh);
   MaxwellServing out;
   out.solve = ServeMaxwellSolvedRun(mesh, route, solved, inputs.run, walk, inputs.feet,
-                                    inputs.port_points);
+                                    inputs.port_points, held);
   MPI_Comm comm = mesh.GetComm();
   nlohmann::json counts;  // collective on every rank; the record's keys on the root alone
   NoteSamplesAcceptedByImage(comm, counts);  // E-21b
@@ -765,7 +769,8 @@ void ServeMaxwellBatch(const IoData &iodata, const ResponseCorrection &request,
                        mfem::ParMesh &mesh, const ServingRoute &route,
                        std::span<const MaxwellSolvedField> fields,
                        std::span<const MaxwellFieldRaw> raw,
-                       SurfaceParticipationTable &table, MaxwellRunRecord &record)
+                       SurfaceParticipationTable &table, MaxwellRunRecord &record,
+                       ServedBuildRecords *held)
 {
   std::map<int, std::string> types;
   for (const auto &[idx, data] : surf.eps_surfs)
@@ -782,7 +787,7 @@ void ServeMaxwellBatch(const IoData &iodata, const ResponseCorrection &request,
   }
   const MaxwellServing served =
       ServeMaxwellRun(iodata, request, mat_op, surf, mesh, route, fields, raw, types,
-                      surf.GetRegionInterfaces(indices));
+                      surf.GetRegionInterfaces(indices), held);
   // The batch's rows and record on the root; a defect there is told on every rank before
   // the run goes on (ruling WM-R58 m10).
   std::string local_error;
@@ -804,18 +809,72 @@ void ServeMaxwellBatch(const IoData &iodata, const ResponseCorrection &request,
   StopOnAnyRank(mesh.GetComm(), local_error);
 }
 
+std::size_t MaxwellBatchFields(double headroom_bytes, double field_bytes,
+                               double chunk_bytes, double triangles, long ranks,
+                               const ChunkBytes &bytes, double share)
+{
+  const double n = static_cast<double>(std::max(1L, ranks));
+  if (!(headroom_bytes > 0.0))
+  {
+    return 1;  // nothing read, or nothing left: one field a batch
+  }
+  std::size_t k = kMaxwellFieldsPerBatch;
+  for (; k > 1; k--)
+  {
+    const double a_triangle = bytes.once + 2.0 * static_cast<double>(k) * bytes.a_part;
+    const double round = n * std::max(chunk_bytes, triangles * a_triangle);
+    if (static_cast<double>(k) * field_bytes + round <= share * headroom_bytes)
+    {
+      break;
+    }
+  }
+  return k;
+}
+
 MaxwellFieldBatch::MaxwellFieldBatch(
     const IoData &iodata, const ResponseCorrection &request, const MaterialOperator &mat_op,
     const SurfacePostOperator &surf, mfem::ParMesh &mesh, const ServingRoute &route,
     SurfaceParticipationTable &table, MaxwellRunRecord &record, std::size_t cap)
   : iodata(iodata), request(request), mat_op(mat_op), surf(surf), mesh(mesh), route(route),
-    table(table), record(record), cap(std::max<std::size_t>(cap, 1))
+    table(table), record(record), cap(cap)
 {
+}
+
+std::size_t MaxwellFieldBatch::FieldsByLaw(const mfem::ParGridFunction &re,
+                                           const mfem::ParGridFunction &im)
+{
+  MPI_Comm comm = mesh.GetComm();
+  const long field = 8L * (static_cast<long>(re.Size()) + im.Size());
+  const auto most = memory_reporting::ComputeNodeMemoryStats("a held field", field, comm);
+  StoreReadOptions options;
+  options.developer = request.developer;
+  options.run = StoreRunKind::kMaxwell;
+  const double triangles = MeanPlacementTriangles(route, options, comm);
+  const NodeHeadroom node = GetNodeHeadroom(comm);
+  const double chunk = ChunkRankBytes(node.bytes, node.resident_least, node.ranks);
+  const std::size_t k = MaxwellBatchFields(node.bytes, static_cast<double>(most.max), chunk,
+                                           triangles, node.ranks);
+  Mpi::Print(comm,
+             "Identification v2 Maxwell batch law: the held fields and one round of the "
+             "stored models may take 1 / {:.0f} of the headroom at the first field ({:.0f} "
+             "bytes on the node with the least, -1 not read: the least total {:.0f}, "
+             "available {:.0f}, the resident {:.0f} to {:.0f}); a field's two vectors {} "
+             "bytes on the node with the most; a round: {} ranks x the larger of a rank's "
+             "chunk {:.0f} bytes and the mean placement's {:.1f} stored triangles at the "
+             "batch's parts: {} fields a batch (at most {})\n",
+             1.0 / kHeadroomShare, node.bytes, node.total, node.available,
+             node.resident_least, node.resident_most, most.max, node.ranks, chunk,
+             triangles, k, kMaxwellFieldsPerBatch);
+  return k;
 }
 
 void MaxwellFieldBatch::Add(std::array<std::unique_ptr<mfem::ParGridFunction>, 2> parts,
                             const MaxwellFieldRaw &raw)
 {
+  if (cap == kMaxwellFieldsByLaw)  // the run's first field: the batch law, once
+  {
+    cap = FieldsByLaw(*parts[0], *parts[1]);
+  }
   held.push_back(std::move(parts));
   raw_held.push_back(raw);
   if (held.size() >= cap)
@@ -841,7 +900,7 @@ void MaxwellFieldBatch::Serve()
       "bytes over the ranks)\n",
       served, served + held.size() - 1, held.size(), cap, bytes);
   ServeMaxwellBatch(iodata, request, mat_op, surf, mesh, route, fields, raw_held, table,
-                    record);
+                    record, &records_held);
   served += held.size();
   held.clear(), raw_held.clear();
 }

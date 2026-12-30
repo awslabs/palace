@@ -112,12 +112,15 @@ struct MaxwellServedSolve
 // whole field PORT-IN-CELL of the rank's `port_points` (mesh units): the point's class
 // (OwnerOfPoint's owner, SampleLabelOf, the classifier) naming a served record. Every
 // field has both parts on one Nedelec space (else std::invalid_argument). A defect on any
-// rank is told on every rank. Collective.
+// rank is told on every rank. `held` (null: this call's own): the served builds' records
+// the run holds over its batches (ReadServedBuildRecords reads the builds it lacks).
+// Collective.
 MaxwellServedSolve ServeMaxwellSolvedRun(mfem::ParMesh &mesh, const ServingRoute &route,
                                          std::span<const MaxwellSolvedField> fields,
                                          const SolvedRun &run, WalkMesh &walk,
                                          const MaxwellFeet &feet,
-                                         std::span<const Point3> port_points = {});
+                                         std::span<const Point3> port_points = {},
+                                         ServedBuildRecords *held = nullptr);
 
 // THE DEVICE CELLS' ENERGIES OF EVERY WHOLE FIELD (rulings WM-R20, WM-R21; the wiring's
 // WR-R34): field F's cells cells_of(F) (a throw on any rank told on every rank); the

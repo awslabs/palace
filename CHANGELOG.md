@@ -19,6 +19,22 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
 
 #### Interface Changes
 
+  - KEYS AND HASHES IN THE CSV OUTPUT TABLES WRITTEN AS WORDS: every cell of a key or hash
+    column writes a full SHA-256 digest as `sha256:` followed by its 64 hexadecimal digits
+    (several keys of one cell joined by `+`, each so; `-`, `MIXED` and the other words as
+    before): `key hash` of `surface-response-uncovered-energy-by-key.csv`, `stored key` of
+    `surface-response-owners.csv`, `key` of `surface-response-maxwell-runs.csv`, and
+    `DeviceKeyHash` / `ServedKeyHash` of `surface-response-impedance-features.csv` and
+    `surface-response-impedance-rule-features.csv`. A bare digest can read as a number:
+    pandas' `read_csv` crashes on one such as `314e1592...` (digits, `e`, an exponent that
+    overflows), quoted or not, and reads others as wrong numbers. Every other output is
+    unchanged; `palace.json` and the records keep the bare digests. A reader that joins a
+    table's key to them strips the prefix. `scripts/check-csv-text-cells` reports any
+    column of a run's CSV tables that mixes numbers and words, holds a word that begins
+    like a number (a cell is a number only when it is finite with an exponent of at most
+    3 digits), or mixes words with the words pandas reads as missing or non-finite (`nan`,
+    `inf`, `NA`, `None`, ...); every line is read, a `#` line too.
+
   - THE STORED 3D MODELS OF IDENTIFICATION v2 PLACED BY THE SOLVED FIELD, ASKED BY THE KEY:
     with `"StoredModelPlacing": "ByEnergy"`, after the solve, each field (each source) keeps
     the 3D owners holding the largest shares of its own thin near-edge energy until those
@@ -3491,6 +3507,17 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     [PR 1298](https://github.com/awslabs/palace/pull/1298).
 
 #### Performance Improvements
+
+  - THE SERVING'S ORCHESTRATION IN BYTES (identification v2): the stored 3D models are
+    placed in rounds whose size follows a byte law (a stored triangle's bytes counting the
+    field parts; a process's round 5 % of what the node with the least holds over the most
+    processes on a node, at least 64 MiB, never above 1 / 12 of the least headroom over
+    them), not a process's whole block at once; a Maxwell run's fields a batch (at most 16)
+    are set once by the same headroom (one field a batch where nothing can be read); the
+    served models' records (MA's and the stored entries') are read once a run over the
+    processes, not on the root at every batch; a placement list's work is read over the
+    processes. Every output is unchanged, at every process count and batch. A stop of the
+    serving names its cause on every process, not on the root alone.
 
   - THE MATCHING BEFORE THE SOLVE SPREAD OVER THE WAITING PROCESSES (identification v2):
     while the root process runs the matching's stages, the other processes, which only

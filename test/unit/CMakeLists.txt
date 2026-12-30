@@ -162,6 +162,7 @@ add_executable(unit-tests
   ${CMAKE_CURRENT_SOURCE_DIR}/test-identificationv2edgesplits.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/test-identificationv2foldspread.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/test-identificationv2providerspread.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/test-identificationv2servingsolve.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/test-identificationv2handoverindex.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/test-initialguess.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/test-interfaceownership.cpp
@@ -231,6 +232,7 @@ add_executable(unit-tests
   ${CMAKE_CURRENT_SOURCE_DIR}/test-surfaceterms.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/test-tablecsv.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/test-tablecsv-append.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/test-tablecsv-keys.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/test-timeaverage.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/test-translationalmortarstrip.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/test-vector.cpp

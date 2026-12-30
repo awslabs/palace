@@ -1181,7 +1181,7 @@ void WriteCoverageByKeyRows(std::ostream &output, const std::string &keys,
     }
     std::replace(reason.begin(), reason.end(), ',', ';');
     // Evaluation 0: the raw field (the partition's field; the fixed-trace evaluation's).
-    output << keys << ",0," << row.key << ',' << row.kind << ','
+    output << keys << ",0," << CsvKey(row.key) << ',' << row.kind << ','
            << (reason.empty() ? "-" : reason) << ',' << (row.method_gap ? 1 : 0) << ','
            << features << ',' << portions << ','
            << CoverageNumber(units.Dimensionalize<VT::LENGTH>(length));
