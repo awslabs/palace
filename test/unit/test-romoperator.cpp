@@ -3481,6 +3481,120 @@ TEST_CASE_METHOD(palace::test::SharedTempDir,
   CHECK_FALSE(post_op.HasReducedPostprocessing());
 }
 
+// The reduced surface fluxes, interface energies, and probes against the full evaluation at
+// a frequency other than that of the run-time check, for all flux and interface types, with
+// vacuum in one half of the domain and a lossy dielectric in the other.
+TEST_CASE_METHOD(palace::test::SharedTempDir,
+                 "RomOperator reduced flux, interface, and probe postprocessing",
+                 "[postoperator][romoperator][Serial][Parallel]")
+{
+  MPI_Comm comm = Mpi::World();
+  json setup_json = ReducedPostprocessingSetup(temp_dir);
+  setup_json["Domains"]["Materials"] =
+      json::array({{{"Attributes", {1, 2, 3}}, {"Permittivity", 1.0}},
+                   {{"Attributes", {4, 5, 6}}, {"Permittivity", 4.0}, {"LossTan", 0.1}}});
+#if defined(MFEM_USE_GSLIB)
+  setup_json["Domains"]["Postprocessing"]["Probe"] =
+      json::array({{{"Index", 1}, {"Center", {0.4, 0.3, 0.2}}},
+                   {{"Index", 2}, {"Center", {2.3, 1.6, 0.7}}}});
+#endif
+  const std::vector<int> faces = {2, 3, 5, 8, 11, 17, 20};
+  auto surfaces = [&faces](const std::vector<std::string> &types)
+  {
+    json s = json::array();
+    for (const auto &type : types)
+    {
+      s.push_back({{"Index", s.size() + 1}, {"Attributes", faces}, {"Type", type}});
+    }
+    return s;
+  };
+  json dielectric = surfaces({"Default", "MA", "MS", "SA"});
+  for (auto &d : dielectric)
+  {
+    d.update({{"Thickness", 1.0e-3}, {"Permittivity", 10.0}, {"LossTan", 1.0e-2}});
+  }
+  setup_json["Boundaries"]["Postprocessing"] = {
+      {"SurfaceFlux", surfaces({"Electric", "Magnetic", "Power"})},
+      {"Dielectric", dielectric}};
+  IoData iodata(setup_json, false);
+  auto mesh = LoadScaleParMesh2(iodata, comm);
+  SpaceOperator space_op(iodata, mesh);
+  RomOperator rom_op(iodata, space_op, 4);
+  DrivenPostOperatorTest post_op(iodata, space_op);
+  const double omega_front = iodata.solver.driven.sample_f.front();
+  const double omega_back = iodata.solver.driven.sample_f.back();
+  ComplexVector E(space_op.GetNDSpace().GetTrueVSize());
+  ComplexVector B(space_op.GetCurlMatrix().Height());
+  E.UseDevice(true);
+  B.UseDevice(true);
+  for (int seed : {42, 44})
+  {
+    linalg::SetRandom(comm, E.Real(), seed);
+    linalg::SetRandom(comm, E.Imag(), seed + 1);
+    rom_op.UpdatePROM(E, fmt::format("sample_{:d}", seed));
+  }
+  const auto &basis = rom_op.GetBasis();
+  REQUIRE(basis.size() == 4);
+  post_op.ConfigureReducedPostprocessing(rom_op, iodata.solver.driven.adaptive_tol);
+  REQUIRE(post_op.HasReducedPostprocessing());
+
+  Eigen::VectorXcd y(4);
+  y << std::complex<double>(1.0, -0.25), std::complex<double>(-0.5, 0.75),
+      std::complex<double>(0.3, 0.6), std::complex<double>(0.1, -0.9);
+  E = 0.0;
+  for (std::size_t i = 0; i < basis.size(); i++)
+  {
+    linalg::AXPY(y(i).real(), basis[i], E.Real());
+    linalg::AXPY(y(i).imag(), basis[i], E.Imag());
+  }
+  post_op.MeasureAndPrintReduced(1, 0, &E, omega_front, y, rom_op);
+  REQUIRE(post_op.HasReducedPostprocessing());
+  post_op.MeasureAndPrintReduced(1, 1, nullptr, omega_back, y, rom_op);
+  const Measurement reduced = post_op.GetMeasurement();
+  space_op.GetCurlMatrix().Mult(E.Real(), B.Real());
+  space_op.GetCurlMatrix().Mult(E.Imag(), B.Imag());
+  B *= -1.0 / (1i * omega_back);
+  post_op.MeasureAndPrintAll(1, 1, E, B, omega_back);
+  const Measurement &full = post_op.GetMeasurement();
+
+  auto check = [](std::complex<double> x, std::complex<double> x_full)
+  {
+    CAPTURE(x, x_full);
+    CHECK(std::abs(x_full) > 0.0);
+    CHECK(std::abs(x - x_full) <= 1.0e-10 * std::abs(x_full));
+  };
+  REQUIRE(full.surface_flux_i.size() == 3);
+  REQUIRE(reduced.surface_flux_i.size() == 3);
+  for (std::size_t i = 0; i < 3; i++)
+  {
+    CAPTURE(i);
+    check(reduced.surface_flux_i[i].Phi, full.surface_flux_i[i].Phi);
+  }
+  REQUIRE(full.interface_eps_i.size() == 4);
+  REQUIRE(reduced.interface_eps_i.size() == 4);
+  for (std::size_t i = 0; i < 4; i++)
+  {
+    CAPTURE(i);
+    check(reduced.interface_eps_i[i].energy, full.interface_eps_i[i].energy);
+    check(reduced.interface_eps_i[i].energy_participation,
+          full.interface_eps_i[i].energy_participation);
+    check(reduced.interface_eps_i[i].quality_factor,
+          full.interface_eps_i[i].quality_factor);
+  }
+#if defined(MFEM_USE_GSLIB)
+  REQUIRE(full.probe_E_field.size() == 6);
+  REQUIRE(full.probe_B_field.size() == 6);
+  REQUIRE(reduced.probe_E_field.size() == 6);
+  REQUIRE(reduced.probe_B_field.size() == 6);
+  for (std::size_t i = 0; i < 6; i++)
+  {
+    CAPTURE(i);
+    check(reduced.probe_E_field[i], full.probe_E_field[i]);
+    check(reduced.probe_B_field[i], full.probe_B_field[i]);
+  }
+#endif
+}
+
 // Driven setup on cube_mesh_3_2_1_tet.msh for the excitation weight tests: an excited RLC
 // lumped port 1, with the excitation weight a = amplitude exp(i phase) when it is not the
 // default, and a passive resistive lumped port 2.
