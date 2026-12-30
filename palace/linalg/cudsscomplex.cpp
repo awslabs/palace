@@ -162,6 +162,17 @@ CuDSSComplexSolver::CuDSSComplexSolver(MPI_Comm comm, MatrixSymmetry sym,
 #endif
     PalaceCuDSSCall(cudssSetCommLayer(d.handle, comm_lib));
   }
+#if defined(MFEM_USE_OPENMP)
+  // Null picks the library from the environment variable CUDSS_THREADING_LIB.
+  const char *threading_lib = std::getenv("CUDSS_THREADING_LIB");
+#if defined(MFEM_CUDSS_THREADING_LIB)
+  if (!threading_lib)
+  {
+    threading_lib = MFEM_CUDSS_THREADING_LIB;
+  }
+#endif
+  PalaceCuDSSCall(cudssSetThreadingLayer(d.handle, threading_lib));
+#endif
   PalaceCuDSSCall(cudssConfigCreate(&d.config));
 }
 
