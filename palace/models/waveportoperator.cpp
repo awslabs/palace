@@ -668,15 +668,8 @@ std::complex<double> FarfieldEdgeScale(const MaterialOperator &mat_op,
   std::complex<double> r = 1.0;
   if (data.material >= 0)
   {
-    const auto m = static_cast<std::size_t>(data.material);
-    auto eps = mat_op.EvaluateFrequencyDependentWavePermittivity(
-                   m, std::complex<double>(0.0, 1.0) * omega) /
-               mat_op.GetFrequencyDependentPermittivityHighFrequency(m);
-    if (eps.imag() == 0.0)
-    {
-      eps.imag(-0.0);
-    }
-    r = std::sqrt(eps);
+    r = mat_op.EvaluateFrequencyDependentWaveScale(static_cast<std::size_t>(data.material),
+                                                   std::complex<double>(0.0, 1.0) * omega);
   }
   return data.coeff / (2.0 * omega * omega * r);
 }

@@ -926,7 +926,7 @@ TEST_CASE_METHOD(palace::test::PerRankTempDir,
 // Circuit synthesis must realize the absorbing boundary next to a frequency-dependent
 // material: after eliminating the aux states, the fit of each of its terms reproduces
 // f(ω)·VᵀMV over the band, with f = ω·r(ω) for the damping and (0.5/ω)/r(ω) for the
-// curl-curl matrix, r = √(ε(iω)/ε∞).
+// curl-curl matrix, r = √(iω ε(iω))/√(iω ε∞).
 TEST_CASE_METHOD(palace::test::PerRankTempDir,
                  "RomOperator synthesis realizes the dispersive absorbing boundary",
                  "[romoperator][Serial][Parallel]")

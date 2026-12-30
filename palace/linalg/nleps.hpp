@@ -188,6 +188,9 @@ private:
   // Whether the linear eigenvalue solver solves for μ = -λ² rather than λ.
   bool linear_squared = false;
 
+  // Whether T(λ) is complex symmetric.
+  bool symmetric = false;
+
   // Set the initial guesses from the linear eigenvalue solver results.
   void SetInitialGuess();
 
@@ -217,6 +220,10 @@ public:
   void SetPreconditionerUpdate(std::function<std::unique_ptr<ComplexOperator>(
                                    std::complex<double>, std::complex<double>,
                                    std::complex<double>, std::complex<double>)>) override;
+
+  // Set whether T(λ) = K + λ C + λ² M + A2(λ) is complex symmetric, as without a Floquet
+  // wave vector: the solver then uses the exact left vector for its eigenvalue correction.
+  void SetSymmetric(bool is_symmetric) { symmetric = is_symmetric; }
 
   // Set the update frequency of the preconditioner.
   void SetPreconditionerLag(int preconditioner_update_freq,

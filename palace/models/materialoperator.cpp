@@ -840,6 +840,14 @@ MaterialOperator::EvaluateFrequencyDependentWavePermittivity(std::size_t materia
   return EvaluateFrequencyDependentPermittivity(material_idx, s) + fd.sigma / s;
 }
 
+std::complex<double>
+MaterialOperator::EvaluateFrequencyDependentWaveScale(std::size_t material_idx,
+                                                      std::complex<double> s) const
+{
+  return std::sqrt(s * EvaluateFrequencyDependentWavePermittivity(material_idx, s)) /
+         std::sqrt(s * GetFrequencyDependentPermittivityHighFrequency(material_idx));
+}
+
 bool MaterialOperator::HasStoredElectricEnergy(std::size_t material_idx) const
 {
   return permittivity::HasStoredEnergy(

@@ -353,10 +353,12 @@ model of the device at the imaginary frequency $s = \nu$: the damping terms, whi
 are left out, and frequency-dependent boundaries and materials enter $\bm{K}$ at their static
 limit. An inductive `"RationalImpedance"` keeps its DC term, and the capacitive $s^2$ term of the
 polynomial part of the Robin coefficient of a `"RationalImpedance"`, which ``\widehat{\bm{C}}``
-has, enters with $\nu^2\bm{M}$. A `"Conductivity"` term, which vanishes at DC, enters at
-$s = \nu$ instead, where it is real and positive and a good conductor nearly PEC.
-Frequency-dependent `"Permittivity"` terms vanish at DC, and the wave-port terms and the
-second-order `"Absorbing"` term, a pole at $\omega = 0$ with no static limit, are left out.
+has, enters with $\nu^2\bm{M}$. A `"Conductivity"` term, which vanishes at DC for a
+normal conductor, enters at $s = \nu$ instead, where it is real and positive and a good conductor
+nearly PEC. The `"MattisBardeen"` and `"TabulatedConductivity"` terms of its conductor have the
+conductivity $\sigma_1(\nu) + |\sigma_2(\nu)|$ there, with constant $\sigma_1$ and $\omega\sigma_2$
+outside a table. The frequency-dependent `"Permittivity"` terms of materials, the wave-port terms,
+and the second-order `"Absorbing"` term, a pole at $\omega = 0$ with no static limit, are left out.
 Leaving out a wave port is its DC limit for a TEM or quasi-TEM mode, but not for other modes, whose
 term tends to the real $k_c\bm{M}_p$ below cutoff. As in ``\widehat{\bm{C}}``, a
 frequency-dependent material enters $\bm{M}$ with its high-frequency permittivity
@@ -435,7 +437,8 @@ the quasistatic anchor `anchor_<idx>_re` above, and each other frequency $\nu_k$
 order, adds the screened response $\bm{x}(\nu_k) = (\bm{K} + \nu_k^2\bm{M})^{-1}\bm{b}_p$ of
 the port as a further column, `anchor_<idx>_nu<k>_re` with $k = 1, 2, \ldots$: the response at
 $s = \nu_k$ of the lossless DC-limit model above, which is that of the device only when it has
-neither damping nor frequency-dependent terms other than `"Conductivity"` boundaries. When the
+neither damping nor frequency-dependent terms other than `"Conductivity"` boundaries, to the
+accuracy above of a superconductor. When the
 synthesized matrices are the Galerkin projection of these symmetric systems, as for the identity
 above, the synthesized circuit reproduces the screened response of the port, on the rows and
 columns of the basis of
@@ -573,7 +576,8 @@ dispersion differs per boundary type:
     needed. The projected boundary form carries the negative sign of the second-order
     coefficient. Next to a frequency-dependent material, the first- and second-order
     scalars ``\omega r(\omega)`` and ``0.5/(\omega r(\omega))`` are fitted instead, with
-    ``r = \sqrt{\epsilon_\mathrm{wave}/\epsilon_\infty}``; this response is generally not rational.
+    ``r = \sqrt{s\epsilon_\mathrm{wave}} / \sqrt{s\epsilon_\infty}`` at ``s = i\omega``; this response
+    is generally not rational.
   - **Surface conductivity.** The boundary term is ``(i\omega / Z(\omega))\,\bm{M}_b`` with the
     skin-depth surface impedance ``Z(\omega)`` (and an optional finite-thickness correction). The
     leading ``i`` is carried by the (purely imaginary) projected boundary mass, so the scalar that is

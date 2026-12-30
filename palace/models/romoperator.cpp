@@ -1474,13 +1474,13 @@ void RomOperator::AddLumpedPortAnchorModesForSynthesis(const std::vector<double>
   // of the port node (see below), where K₀ = K + A2(0) is the static system stiffness: the
   // ω → 0 limit of the system matrix A(ω) = K + iωC − ω²M + A2(ω) without its mass term.
   // Damping (iωC) vanishes in this limit, and so do the frequency-dependent terms A2(ω) of
-  // frequency-dependent permittivity (whose ε∞ is part of M), and of surface conductivity,
-  // which enters at s = ν instead, where a good conductor is nearly PEC; an inductive
-  // rational surface impedance (Zs ~ s·L as s → 0) keeps a finite DC Robin term,
-  // the capacitive (s²) terms of the rational surface impedances, which synthesis puts in
-  // the capacitance matrix, are evaluated at s = ν with the screening term ν²M, and the
-  // wave ports (whose DC limit this is for TEM modes only) and the second-order
-  // farfield pole at ω = 0 are omitted (see
+  // frequency-dependent permittivity (whose ε∞ is part of M), and of the conductivity of a
+  // normal conductor. Surface conductivity enters at s = ν instead, where a good conductor
+  // is nearly PEC; an inductive rational surface impedance (Zs ~ s·L as s → 0) keeps a
+  // finite DC Robin term, the capacitive (s²) terms of the rational surface impedances,
+  // which synthesis puts in the capacitance matrix, are evaluated at s = ν with the
+  // screening term ν²M, and the wave ports (whose DC limit this is for TEM modes only) and
+  // the second-order farfield pole at ω = 0 are omitted (see
   // SpaceOperator::AddExtraSystemBdrCoefficients(QuasistaticLimit, ...)). When no port or
   // boundary inductance is negative, the positive mass coefficient makes the (real part of
   // the) system positive definite — unlike the driven system at real frequency ω, which is
