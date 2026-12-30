@@ -3909,6 +3909,16 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     forming a field's classes in the Maxwell serving's ledgers. The Maxwell key's pass keeps
     a field's terms while the kept fields' terms fit what the batch law leaves of its share
     of the node's headroom; a field past it forms them again at its ledger, to the bit.
+  - THE SERVING'S LARGE TABLES WRITTEN ONE ROW AT A TIME, AND EVERY TABLE'S CELLS FORMATTED
+    WITHOUT A FORMAT STRING A CELL: the per-owner file (surface-response-owners.csv) and the
+    Maxwell run checks are written row by row through one checked write (a temporary file
+    renamed over the path: no half file), each row by the tables' own formatter, so that one
+    row is held while writing where the whole table, its text and a copy of the text were
+    held (about three times the file's bytes, on the root); their columns are found once. A
+    table's cells (tablecsv.cpp) are formatted by one routine that gives fmt the column's
+    width and precision as arguments instead of building and parsing a format string for
+    every cell. No byte of any table changes; a table of 1,000,000 rows and 28 columns is
+    written in 5.6 s where it took 12.2 s (one core).
 
 #### Bug Fixes
 
