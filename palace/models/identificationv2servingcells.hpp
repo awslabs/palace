@@ -309,7 +309,7 @@ struct LedgerPartTerms
 using LedgerTerms = std::vector<LedgerPartTerms>;
 // The keyed list's fingerprint: SplitMix64's finalizer folded over each keyed sample's
 // index, entry, own slot and Type's whole slot, in the list's order. A GUARD ONLY: no
-// value, count or decision reads it; two lists alike in it can only let a wrong read pass,
+// value, count or choice reads it; two lists alike in it can only let a wrong read pass,
 // never stop a right one (the same list always gives the same print).
 std::uint64_t KeyedListPrint(std::span<const LedgerKeyedSample> keyed,
                              const owners::OwnerCellsResult &cut);
