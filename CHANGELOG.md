@@ -4117,6 +4117,12 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     [PR 1249](https://github.com/awslabs/palace/pull/1249).
   - The superbuild applies STRUMPACK's patches again, and rebuilds it, when the content
     of a patch file changes; before, only a change of the list of patches did.
+  - The superbuild compiles fmt at C++20, the standard Palace is built at; it used the
+    compiler's default (C++17 on GCC 14). fmt's big-integer type has another layout under
+    the two standards, and the linker could pair libfmt's code with an inline fmt function
+    compiled in a Palace object: the 18th significant digit of a floating-point value
+    written with 18 or more digits (`{:.17e}`) followed stray stack bytes and could differ
+    between runs (by one unit; the value read back was the same).
 
 ## [0.20.0] - 2026-11-23
 
