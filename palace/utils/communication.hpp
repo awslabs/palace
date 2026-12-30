@@ -8,6 +8,10 @@
 #include <complex>
 #include <cstdint>
 #include <limits>
+#include <numeric>
+#include <type_traits>
+#include <utility>
+#include <vector>
 #include <fmt/color.h>
 #include <fmt/format.h>
 #include <fmt/printf.h>
@@ -360,6 +364,54 @@ public:
   {
     MPI_Allgatherv(sendbuf, sendcount, mpi::DataType<T>(), recvbuf, recvcounts, displs,
                    mpi::DataType<T>(), comm);
+  }
+
+  // Send lists of trivially copyable records to every process. Returns the records
+  // received, ordered by source process, and their offsets per source (P + 1).
+  template <typename T>
+  static std::vector<T> ExchangeRecords(MPI_Comm comm,
+                                        const std::vector<std::vector<T>> &send,
+                                        std::vector<int> &recv_displs)
+  {
+    static_assert(std::is_trivially_copyable_v<T>);
+    const int P = static_cast<int>(send.size());
+    std::vector<int> send_counts(P), send_displs(P + 1, 0), recv_counts(P);
+    for (int p = 0; p < P; p++)
+    {
+      send_counts[p] = static_cast<int>(send[p].size());
+      send_displs[p + 1] = send_displs[p] + send_counts[p];
+    }
+    MPI_Alltoall(send_counts.data(), 1, MPI_INT, recv_counts.data(), 1, MPI_INT, comm);
+    recv_displs.assign(P + 1, 0);
+    std::partial_sum(recv_counts.begin(), recv_counts.end(), recv_displs.begin() + 1);
+    std::vector<T> sbuf, rbuf(recv_displs[P]);
+    sbuf.reserve(send_displs[P]);
+    for (const auto &s : send)
+    {
+      sbuf.insert(sbuf.end(), s.begin(), s.end());
+    }
+    MPI_Datatype type;
+    MPI_Type_contiguous(sizeof(T), MPI_BYTE, &type);
+    MPI_Type_commit(&type);
+    MPI_Alltoallv(sbuf.data(), send_counts.data(), send_displs.data(), type, rbuf.data(),
+                  recv_counts.data(), recv_displs.data(), type, comm);
+    MPI_Type_free(&type);
+    return rbuf;
+  }
+
+  // Exclusive prefix sums over the processes, and totals, of a few counts.
+  static std::pair<std::vector<long long>, std::vector<long long>>
+  ExscanCounts(MPI_Comm comm, std::vector<long long> counts)
+  {
+    std::vector<long long> offsets(counts.size(), 0), totals = counts;
+    MPI_Exscan(counts.data(), offsets.data(), static_cast<int>(counts.size()),
+               MPI_LONG_LONG, MPI_SUM, comm);
+    if (Root(comm))
+    {
+      std::fill(offsets.begin(), offsets.end(), 0);
+    }
+    GlobalSum(static_cast<int>(totals.size()), totals.data(), comm);
+    return {offsets, totals};
   }
 
   // Print methods only print on the root process of MPI_COMM_WORLD or a given MPI_Comm.

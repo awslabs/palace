@@ -175,6 +175,14 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
   - Uniform driven frequency sweeps assemble the frequency-independent lumped port and
     surface current excitation once per excitation, on the excited boundary attributes
     only. [PR 1373](https://github.com/awslabs/palace/pull/1373).
+  - When adaptive refinement rebalances a nonconforming mesh, PT-Scotch partitions its
+    elements into the nodes of the computer, then those of each node into its processes,
+    instead of giving each process consecutive elements. The processes share fewer faces,
+    above all between nodes, so that the solvers communicate less. Results can change
+    slightly, since refinement can mark different elements. The roots of the refinement tree
+    are no longer kept on one process, so saving the adapted mesh can move elements again.
+    PT-Scotch (CeCILL-C license) is a new required dependency.
+    [PR 1130](https://github.com/awslabs/palace/pull/1130).
 
 #### Bug Fixes
 
@@ -435,6 +443,8 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     ([catchorg/Catch2#3239](https://github.com/catchorg/Catch2/issues/3239)), so that the
     unit tests on MFEM's debug device and on GPUs failed.
     [PR 1383](https://github.com/awslabs/palace/pull/1383).
+  - *Palace* now depends on PT-Scotch, which the superbuild builds and the Spack package
+    takes as `scotch+mpi`. [PR 1130](https://github.com/awslabs/palace/pull/1130).
 
 ## [0.20.0] - 2026-11-23
 

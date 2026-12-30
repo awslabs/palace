@@ -7,7 +7,8 @@
 
 # Force build order
 if(PALACE_BUILD_EXTERNAL_DEPS)
-  list(APPEND PALACE_DEPENDENCIES mfem libCEED json json_schema_validator fmt eigen scn)
+  list(APPEND PALACE_DEPENDENCIES mfem libCEED json json_schema_validator fmt eigen scn
+    scotch)
   if(PALACE_WITH_PARMETIS)
     list(APPEND PALACE_DEPENDENCIES parmetis)
   endif()

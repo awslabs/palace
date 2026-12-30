@@ -282,6 +282,8 @@ source code for these dependencies is downloaded during the build process:
   - [METIS](http://glaros.dtc.umn.edu/gkhome/metis/metis/overview)
   - [ParMETIS](http://glaros.dtc.umn.edu/gkhome/metis/parmetis/overview) (optional, when
     `PALACE_WITH_PARMETIS=ON`)
+  - [Scotch and PT-Scotch](https://gitlab.inria.fr/scotch/scotch) (7.0.18 or later, built
+    with CMake, `BUILD_PTSCOTCH=ON` and `INSTALL_METIS_HEADERS=OFF`)
   - [Hypre](https://github.com/hypre-space/hypre)
   - [SuperLU_DIST](https://github.com/xiaoyeli/superlu_dist) (optional, when
     `PALACE_WITH_SUPERLU=ON`)

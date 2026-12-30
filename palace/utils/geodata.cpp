@@ -29,6 +29,7 @@
 #include "utils/nodalfields.hpp"
 #include "utils/omp.hpp"
 #include "utils/outputdir.hpp"
+#include "utils/partition.hpp"
 #include "utils/prettyprint.hpp"
 #include "utils/timer.hpp"
 #include "utils/units.hpp"
@@ -3171,13 +3172,31 @@ double RebalanceMesh(const IoData &iodata, std::unique_ptr<mfem::ParMesh> &mesh,
   MPI_Comm comm = mesh->GetComm();
 
   // If there is more than one processor, may perform rebalancing: a nonconforming mesh
-  // before it is saved, with whole refinement-tree roots, so that the save need not move
-  // them.
+  // before it is saved, so that each process prints about as many elements.
   const double ratio = GetImbalanceRatio(*mesh);
   const double tol = iodata.model.refinement.maximum_imbalance;
   if (ratio > tol && mesh->Nonconforming())
   {
-    RebalanceRootAligned(*mesh, tol);
+    MPI_Comm node_comm;
+    MPI_Comm_split_type(comm, MPI_COMM_TYPE_SHARED, Mpi::Rank(comm), MPI_INFO_NULL,
+                        &node_comm);
+    mfem::Array<int> partitioning;
+    if (PartitionOnNodes(*mesh, node_comm, partitioning))
+    {
+      mesh->Rebalance(partitioning);
+    }
+    else
+    {
+      if (mesh->GetGlobalNE() > 10LL * Mpi::Size(comm))  // With fewer it is no surprise
+      {
+        Mpi::Warning(comm,
+                     "PT-Scotch could not partition the adapted mesh, so each process gets "
+                     "consecutive elements, with more communication!\nMeshes above about "
+                     "5e8 elements need Scotch with 64-bit integers.\n");
+      }
+      mesh->Rebalance();
+    }
+    MPI_Comm_free(&node_comm);
     if (fields)
     {
       fields->Update();

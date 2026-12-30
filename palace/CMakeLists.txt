@@ -712,6 +712,15 @@ if(PALACE_WITH_CUDSS)
   target_include_directories(${LIB_TARGET_NAME} PUBLIC ${CUDSS_INCLUDE_DIR})
 endif()
 
+# Link PT-Scotch. It needs MPI_C, but MPI is not a valid target because we only specify CXX as
+# language for palace.
+if(NOT TARGET MPI::MPI_C AND TARGET MPI::MPI_CXX)
+  add_library(MPI::MPI_C ALIAS MPI::MPI_CXX)
+endif()
+find_package(SCOTCH 7.0.18 REQUIRED CONFIG)
+message(STATUS "Found PT-Scotch: ${SCOTCH_VERSION}")
+target_link_libraries(${LIB_TARGET_NAME} PUBLIC SCOTCH::ptscotch SCOTCH::ptscotcherr)
+
 # Link METIS and ParMETIS (must come after SuperLU_DIST, STRUMPACK, MUMPS for static linking)
 if(PALACE_WITH_PARMETIS)
   target_link_libraries(${LIB_TARGET_NAME} PUBLIC ParMETIS::ParMETIS)

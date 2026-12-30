@@ -85,64 +85,14 @@ struct MeshData : public mfem::Mesh
   }
 };
 
-// Send lists of trivially copyable records to every process. Returns the records received,
-// ordered by source process, and their offsets per source (P + 1).
-template <typename T>
-std::vector<T> ExchangeRecords(MPI_Comm comm, const std::vector<std::vector<T>> &send,
-                               std::vector<int> &recv_displs)
-{
-  static_assert(std::is_trivially_copyable_v<T>);
-  const int P = static_cast<int>(send.size());
-  std::vector<int> send_counts(P), send_displs(P + 1, 0), recv_counts(P);
-  for (int p = 0; p < P; p++)
-  {
-    send_counts[p] = static_cast<int>(send[p].size());
-    send_displs[p + 1] = send_displs[p] + send_counts[p];
-  }
-  MPI_Alltoall(send_counts.data(), 1, MPI_INT, recv_counts.data(), 1, MPI_INT, comm);
-  recv_displs.assign(P + 1, 0);
-  std::partial_sum(recv_counts.begin(), recv_counts.end(), recv_displs.begin() + 1);
-  std::vector<T> sbuf, rbuf(recv_displs[P]);
-  sbuf.reserve(send_displs[P]);
-  for (const auto &s : send)
-  {
-    sbuf.insert(sbuf.end(), s.begin(), s.end());
-  }
-  MPI_Datatype type;
-  MPI_Type_contiguous(sizeof(T), MPI_BYTE, &type);
-  MPI_Type_commit(&type);
-  MPI_Alltoallv(sbuf.data(), send_counts.data(), send_displs.data(), type, rbuf.data(),
-                recv_counts.data(), recv_displs.data(), type, comm);
-  MPI_Type_free(&type);
-  return rbuf;
-}
-
-// Exclusive prefix sums over the processes, and totals, of a few counts.
-std::pair<std::vector<long long>, std::vector<long long>>
-ExscanCounts(MPI_Comm comm, std::vector<long long> counts)
-{
-  std::vector<long long> offsets(counts.size(), 0), totals = counts;
-  MPI_Exscan(counts.data(), offsets.data(), static_cast<int>(counts.size()), MPI_LONG_LONG,
-             MPI_SUM, comm);
-  if (Mpi::Root(comm))
-  {
-    std::fill(offsets.begin(), offsets.end(), 0);
-  }
-  Mpi::GlobalSum(static_cast<int>(totals.size()), totals.data(), comm);
-  return {offsets, totals};
-}
-
 // For each root of the refinement tree: the own leaves under it, which come consecutively
-// in the mesh, in the order of the roots; whether all its leaves are own; the process with
-// most of its leaves; the index of its first leaf in the order of the processes and their
-// leaves; and its number of leaves. The home process of a root on several processes finds
-// the last three.
+// in the mesh, in the order of the roots; whether all its leaves are own; and the process
+// with most of its leaves, which the home process of a root on several processes finds.
 struct RootLeaves
 {
   int leaves = 0;
   bool whole = true;
   int target = -1;
-  long long first = 0, total = 0;
 };
 
 std::vector<RootLeaves> GetRootLeaves(const mfem::ParMesh &mesh, bool &split)
@@ -162,14 +112,11 @@ std::vector<RootLeaves> GetRootLeaves(const mfem::ParMesh &mesh, bool &split)
     r.whole = r.whole && (el.ref_type || el.rank == rank);
   };
   std::vector<RootLeaves> roots(NCMeshData::RootState(*mesh.pncmesh).Size());
-  long long first = ExscanCounts(comm, {mesh.GetNE()}).first[0];
   split = false;
-  for (std::size_t i = 0; i < roots.size(); first += roots[i++].leaves)
+  for (std::size_t i = 0; i < roots.size(); i++)
   {
     Count(static_cast<int>(i), roots[i]);
     roots[i].target = rank;
-    roots[i].first = first;
-    roots[i].total = roots[i].leaves;
     split = split || (roots[i].leaves && !roots[i].whole);
   }
   Mpi::GlobalOr(1, &split, comm);
@@ -177,20 +124,19 @@ std::vector<RootLeaves> GetRootLeaves(const mfem::ParMesh &mesh, bool &split)
   {
     return roots;
   }
-  std::vector<std::vector<std::array<long long, 4>>> share(P);  // root, process, leaves,
-  for (std::size_t i = 0; i < roots.size(); i++)                // first leaf
+  std::vector<std::vector<std::array<long long, 3>>> share(P);  // root, process, leaves
+  for (std::size_t i = 0; i < roots.size(); i++)
   {
     if (roots[i].leaves && !roots[i].whole)
     {
-      share[i % P].push_back({(long long)i, rank, roots[i].leaves, roots[i].first});
+      share[i % P].push_back({(long long)i, rank, roots[i].leaves});
     }
   }
   std::vector<int> displs;
-  const auto in = ExchangeRecords(comm, share, displs);
+  const auto in = Mpi::ExchangeRecords(comm, share, displs);
   struct Best
   {
-    long long rank = -1, leaves = 0, first = std::numeric_limits<long long>::max(),
-              total = 0;
+    long long rank = -1, leaves = 0;
   };
   std::unordered_map<long long, Best> best;  // the most leaves, then the lowest process
   for (const auto &s : in)
@@ -200,26 +146,21 @@ std::vector<RootLeaves> GetRootLeaves(const mfem::ParMesh &mesh, bool &split)
     {
       std::tie(b.rank, b.leaves) = std::tie(s[1], s[2]);
     }
-    b.first = std::min(b.first, s[3]);
-    b.total += s[2];
   }
-  std::vector<std::vector<std::array<long long, 3>>> reply(P);
+  std::vector<std::vector<int>> reply(P);
   for (int p = 0; p < P; p++)
   {
     for (int i = displs[p]; i < displs[p + 1]; i++)
     {
-      const auto &b = best[in[i][0]];
-      reply[p].push_back({b.rank, b.first, b.total});
+      reply[p].push_back(static_cast<int>(best[in[i][0]].rank));
     }
   }
-  const auto replies = ExchangeRecords(comm, reply, displs);
+  const auto replies = Mpi::ExchangeRecords(comm, reply, displs);
   for (std::size_t i = 0; i < roots.size(); i++)
   {
     if (roots[i].leaves && !roots[i].whole)
     {
-      const auto &r = replies[displs[i % P]++];
-      roots[i].target = static_cast<int>(r[0]);
-      std::tie(roots[i].first, roots[i].total) = std::tie(r[1], r[2]);
+      roots[i].target = replies[displs[i % P]++];
     }
   }
   return roots;
@@ -291,7 +232,7 @@ FileVertices NumberFileVertices(const mfem::ParMesh &mesh)
     }
   }
   const auto [voff, vtot] =
-      ExscanCounts(comm, {(long long)own[0].size(), (long long)own[1].size()});
+      Mpi::ExscanCounts(comm, {(long long)own[0].size(), (long long)own[1].size()});
   fv.vtot = vtot;
   for (int k = 0; k < 2; k++)
   {
@@ -408,42 +349,6 @@ int RootProcess(long long first, long long leaves, long long total, int P)
 }
 
 }  // namespace
-
-void RebalanceRootAligned(mfem::ParMesh &mesh, double tol)
-{
-  MPI_Comm comm = mesh.GetComm();
-  const int P = Mpi::Size(comm);
-  bool split;
-  const auto roots = GetRootLeaves(mesh, split);
-  const long long total = mesh.GetGlobalNE();
-  mfem::Array<int> part(mesh.GetNE());
-  std::vector<long long> load(P, 0);
-  for (std::size_t i = 0, e = 0; i < roots.size(); e += roots[i++].leaves)
-  {
-    if (roots[i].leaves)
-    {
-      const int r = RootProcess(roots[i].first, roots[i].total, total, P);
-      std::fill_n(part.begin() + e, roots[i].leaves, r);
-      load[r] += roots[i].leaves;
-    }
-  }
-  // Accept the snapped partition when its largest load is within half of the tolerance of
-  // the mean, and its largest over its smallest (as for MaximumImbalance) within the
-  // tolerance, so that no process is empty and the next rebalance is not due at once.
-  long long max_load = 0, min_load;
-  MPI_Reduce_scatter_block(load.data(), &max_load, 1, MPI_LONG_LONG, MPI_SUM, comm);
-  min_load = max_load;
-  Mpi::GlobalMax(1, &max_load, comm);
-  Mpi::GlobalMin(1, &min_load, comm);
-  if (max_load <= (1.0 + 0.5 * (tol - 1.0)) * total / P && max_load <= tol * min_load)
-  {
-    mesh.Rebalance(part);
-  }
-  else
-  {
-    mesh.Rebalance();
-  }
-}
 
 void ScaleNCMeshCoordinates(mfem::Mesh &mesh, double length_scale)
 {
@@ -568,7 +473,7 @@ bool PrintParallelNCMesh(const mfem::ParMesh &orig, double length_scale,
     }
   }
   const auto [eoff, etot] =
-      ExscanCounts(comm, {(long long)root.size(), (long long)sub.size()});
+      Mpi::ExscanCounts(comm, {(long long)root.size(), (long long)sub.size()});
   std::vector<long long> fid(E.Size(), -1);  // the number of an element in the file
   for (std::size_t k = 0; k < root.size(); k++)
   {
@@ -963,7 +868,7 @@ std::vector<T> GatherRecords(MPI_Comm comm, std::vector<T> records)
   std::vector<std::vector<T>> send(Mpi::Size(comm));
   send[0] = std::move(records);
   std::vector<int> displs;
-  return ExchangeRecords(comm, send, displs);
+  return Mpi::ExchangeRecords(comm, send, displs);
 }
 
 // The child of a refined element which holds a corner of it, or a face, as MFEM derefines
@@ -1006,7 +911,7 @@ bool ReadFileNodes(mfem::ParMesh &mesh, const NCMeshFile &file, double length_sc
   {
     n[c] = static_cast<long long>(dofs[c].size());
   }
-  const auto [off, tot] = ExscanCounts(comm, n);
+  const auto [off, tot] = Mpi::ExscanCounts(comm, n);
   bool ok = fv.ok && std::accumulate(tot.begin(), tot.end(), 0LL) == file.ndofs;
   for (int v : fv.own[0])  // the top-level vertices are numbered as in the file
   {
@@ -1041,7 +946,7 @@ bool ReadFileNodes(mfem::ParMesh &mesh, const NCMeshFile &file, double length_sc
     }
   }
   std::vector<int> displs;
-  const auto asked = ExchangeRecords(comm, ask, displs);
+  const auto asked = Mpi::ExchangeRecords(comm, ask, displs);
   const int nval = file.byvdim ? file.vdim : 1;  // per line
   std::vector<std::vector<double>> answer(P);
   std::vector<double> v;
@@ -1057,7 +962,7 @@ bool ReadFileNodes(mfem::ParMesh &mesh, const NCMeshFile &file, double length_sc
       }
     }
   }
-  const auto values = ExchangeRecords(comm, answer, displs);
+  const auto values = Mpi::ExchangeRecords(comm, answer, displs);
   std::vector<int> cursor(displs.begin(), displs.end() - 1);
   auto *fes = x.ParFESpace();
   auto *X = x.HostWrite();
@@ -1252,7 +1157,7 @@ std::shared_ptr<NCMeshFile> ReadNCMeshCoarse(MPI_Comm comm, const std::string &p
   }
   lines.clear();
   std::vector<int> displs;
-  const auto recv = ExchangeRecords(comm, send, displs);
+  const auto recv = Mpi::ExchangeRecords(comm, send, displs);
   send.clear();
   const auto own = std::equal_range(file.part.begin(), file.part.end(), rank);
   const int k0 = int(own.first - file.part.begin()),
@@ -1361,7 +1266,7 @@ std::shared_ptr<NCMeshFile> ReadNCMeshCoarse(MPI_Comm comm, const std::string &p
       faces[std::max(b.v[0], 0) % P].push_back(b);
     }
   }
-  const auto in = ExchangeRecords(comm, faces, displs);
+  const auto in = Mpi::ExchangeRecords(comm, faces, displs);
   faces.clear();
   std::map<std::array<int, 4>, int> attribute;
   std::vector<Face> boundary;
