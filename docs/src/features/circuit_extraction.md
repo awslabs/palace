@@ -357,10 +357,8 @@ has, enters with $\nu^2\bm{M}$. A `"Conductivity"` term, which vanishes at DC fo
 normal conductor, enters at $s = \nu$ instead, where it is real and positive and a good conductor
 nearly PEC. The `"MattisBardeen"` and `"TabulatedConductivity"` terms of its conductor have the
 conductivity $\sigma_1(\nu) + |\sigma_2(\nu)|$ there, with constant $\sigma_1$ and $\omega\sigma_2$
-outside a table. For a cold superconductor, $\sqrt{\sigma}$ is then within 1% of its exact value for
-$\nu$ below 0.15 of the gap frequency $2\Delta/h$, and up to 30% too small near the gap and above it.
-The frequency-dependent `"Permittivity"` terms of materials, the wave-port terms, and the
-second-order `"Absorbing"` term, a pole at $\omega = 0$ with no static limit, are left out.
+outside a table. The frequency-dependent `"Permittivity"` terms of materials, the wave-port terms,
+and the second-order `"Absorbing"` term, a pole at $\omega = 0$ with no static limit, are left out.
 Leaving out a wave port is its DC limit for a TEM or quasi-TEM mode, but not for other modes, whose
 term tends to the real $k_c\bm{M}_p$ below cutoff. As in ``\widehat{\bm{C}}``, a
 frequency-dependent material enters $\bm{M}$ with its high-frequency permittivity
