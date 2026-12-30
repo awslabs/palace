@@ -143,6 +143,14 @@ protected:
   //   Bt = -(kn/omega)(z_hat x Et) + (1/(i*omega))(grad_t(Ez) x z_hat)
   std::unique_ptr<GridFunction> En, Bt_inplane;
 
+  // Mode analysis: z_hat x Bt = (kn Et - i grad_t(Ez))/omega, which, unlike Bt, lies in the
+  // ND space, for the magnetic energy, with the discrete gradient from the H1 space. With
+  // the B = curl(E)/(i omega) of the mode postprocessing (MeasureAndPrintAll), of the
+  // opposite sign to Faraday's law for exp(i omega t), it is -z_hat x Bt of the physical
+  // field, which has the same energy.
+  std::unique_ptr<GridFunction> zxBt;
+  std::unique_ptr<Operator> Grad;
+
   // Driven problems with plane wave excitations: the scattered fields E_s = E - E_inc and
   // B_s, used for the far field and written for visualization. E and B are the total
   // field.
@@ -152,6 +160,10 @@ protected:
   bool enable_paraview_output = false;
   bool enable_gridfunction_output = false;
   bool field_coefficients_initialized = false;
+
+  // Whether the ParaView boundary output has one copy of each interior boundary element for
+  // each of its sides (InteriorBoundaryOutput::TWO_SIDED).
+  bool two_sided_bdr_output = false;
 
   // How many / which fields to output.
   int output_delta_post = 0;                          // printing rate (TRANSIENT)
@@ -243,6 +255,8 @@ protected:
   // One immutable boundary lattice/trace plan is shared by every compatible ParaView
   // evaluator built for this PostOperator setup.
   std::shared_ptr<const FaceSamplingPlan> bdr_sampling_plan;
+  // Unit normals of the two-sided boundary output, into the side of each cell.
+  Vector bdr_output_normals;
   // Save-generation-scoped physical ND/RT/scalar traces shared by every compatible
   // boundary point evaluator. The cache keeps canonical side traces device-resident;
   // individual fields retain their legacy output routing.
@@ -342,6 +356,9 @@ protected:
   mutable InterpolationOperator interp_op;  // E & B fields: mutates during measure
 
   mutable Measurement measurement_cache;
+
+  // Flux linkage of each inductive lumped port at the current time step (transient only).
+  std::map<int, double> lumped_port_flux_linkage;
 
   // Reduced-coordinate outputs for adaptive online postprocessing: the electric energy
   // form, the factor R of the curls of the basis vectors (the time-averaged magnetic energy
@@ -566,8 +583,11 @@ public:
   double MeasureAndPrintAll(int step, const Vector &a, const Vector &b, int idx)
     requires(solver_t == ProblemType::MAGNETOSTATIC);
 
+  // The flux linkage Φ = ∫ V dt of each inductive lumped port, from the time integrator,
+  // gives the inductor energy Φ² / (2 L).
   double MeasureAndPrintAll(int step, const Vector &e, const Vector &b, double time,
-                            double J_coef)
+                            double J_coef,
+                            const std::map<int, double> &lumped_port_flux_linkage)
     requires(solver_t == ProblemType::TRANSIENT);
 
   // Mode analysis: complex E-field tangential (ND) and normal (H1) eigenvectors,

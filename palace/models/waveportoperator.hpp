@@ -69,6 +69,23 @@ public:
   double omega0;
   mfem::Vector port_normal;
 
+  // Whether the cross-section has edges on a second-order absorbing boundary (on any
+  // process). The mode solve has the term of the second-order condition on these edges,
+  // and the port boundary condition its term along them (GetModeEdgeIntegrator).
+  bool second_order_farfield_edges = false;
+
+  // The edges of the cross-section on second-order absorbing boundaries, for each element
+  // of the port submesh: its local edges there, the coefficient μ⁻¹c of the absorbing
+  // boundary for the material of the element (with its high-frequency permittivity), and
+  // its frequency-dependent permittivity model, if any (see GetModeEdgeIntegrator).
+  struct FarfieldEdges
+  {
+    std::vector<int> edges;
+    double coeff = 0.0;
+    int material = -1;
+  };
+  std::unordered_map<int, FarfieldEdges> farfield_edges;
+
   // Unconjugated modal reactions R = ∫_Γ (n×H_mode)·E_mode = sᵀe, recomputed each
   // Initialize(). Scale the rank-1 terms of the modal correction W_full − W_scalar added to
   // the local boundary mass: W = (−iω/R) s sᵀ. `modal_reaction` uses the full modal n×H
@@ -132,6 +149,7 @@ private:
   // Port-local linear solver configuration and boundary mode eigenvalue problem solver.
   // The local copy allows per-port overrides without changing the full 3D linear solver.
   config::LinearSolverData port_linear;
+  const double port_eig_tol;
   std::unique_ptr<ModeEigenSolver> mode_solver;
   ComplexVector e0;
 
@@ -142,11 +160,24 @@ private:
   bool warned_evanescent = false;
   void WarnEvanescent(std::complex<double> kn, std::complex<double> omega);
 
+  // Warn once if roundoff may perturb the propagation constant of the selected mode at a
+  // real frequency, with its raw eigenvector in e0
+  // (ModeEigenSolver::EstimateRoundoffError).
+  bool warned_roundoff = false;
+  void WarnRoundoff(std::complex<double> kn, double omega);
+
+  // Warn once if the selected mode has field, at a real frequency, on edges of second-order
+  // absorbing boundaries which are not passive for it, with its raw eigenvector in e0
+  // (ModeEigenSolver::IsAffectedByNonPassiveFarfield).
+  bool warned_non_passive_farfield = false;
+  void WarnNonPassiveFarfield(std::complex<double> kn, double omega);
+
   // Warn once if the unconjugated reaction of the normalized mode is small.
   bool warned_reaction = false;
   void WarnReaction();
 
-  // Communicator for processes which have elements for this port.
+  // Communicator for the processes which own true dofs of this port (null elsewhere), and
+  // the lowest of their ranks in the FE space communicator.
   MPI_Comm port_comm = MPI_COMM_NULL;
   int port_root = 0;
 
@@ -192,6 +223,7 @@ public:
   [[nodiscard]] constexpr bool HasExcitation() const { return excitation != 0; }
   [[nodiscard]] bool HasVoltageCoords() const { return has_voltage_coords; }
 
+  const ModeEigenSolver &GetModeSolver() const { return *mode_solver; }
   const auto &GetAttrList() const { return attr_list; }
   const auto &GetAttrMarker() const { return attr_marker; }
 
@@ -220,6 +252,7 @@ public:
   // fit—and the eigenvalues derived from it—depend on the MPI partition). Invalidates the
   // cached real-ω solve so the next Initialize re-solves at the new tolerance.
   void SetSynthesisEigTol(double eig_tol, double ksp_tol);
+  void RestoreEigTol() { SetSynthesisEigTol(port_eig_tol, port_linear.tol); }
 
   // Configure exact offline snapshot collection before any adaptive HDM or synthesis
   // reference solve, then enable guarded reduced evaluation after offline training.
@@ -276,6 +309,27 @@ public:
   GetModeExcitationCoefficientReal(bool include_gradient = true) const;
   std::unique_ptr<mfem::VectorCoefficient>
   GetModeExcitationCoefficientImag(bool include_gradient = true) const;
+
+  // The term of the second-order absorbing boundary condition along the edges of the port
+  // on such boundaries, which the absorbing faces beyond the port give the port boundary
+  // condition, in the full n×H form s of the mode: scale/(2ω² r) ∫ μ⁻¹c (t·w)(v·t) dl,
+  // with w = ∇ₜEₙ + ikₙEₜ, t = n_p × n_a for the outward normals n_p of the port and n_a of
+  // the absorbing face, and the scale r(ω) = (ε(ω)/ε∞)^½ of the second-order condition next
+  // to a frequency-dependent material (1 otherwise). Null where the port has no such edges.
+  // For the parent ND space (a boundary integrator over the port faces), of the real or
+  // imaginary part, for the mode of the most recent Initialize, or for a given mode.
+  std::unique_ptr<mfem::LinearFormIntegrator> GetModeEdgeIntegrator(bool imag,
+                                                                    double scale) const;
+  std::unique_ptr<mfem::LinearFormIntegrator>
+  GetModeEdgeIntegrator(const GridFunction &Et, const GridFunction &En,
+                        std::complex<double> kn, std::complex<double> omega,
+                        bool imag) const;
+
+  // Add the term of GetModeEdgeIntegrator to the full n×H forms of a mode on the port ND
+  // space, sr + i si.
+  void AddModeEdgeForms(const GridFunction &Et, const GridFunction &En,
+                        std::complex<double> kn, std::complex<double> omega,
+                        mfem::Vector &sr, mfem::Vector &si) const;
 
   std::unique_ptr<mfem::VectorCoefficient>
   GetModeFieldCoefficientReal(double scaling = 1.0) const;
@@ -362,6 +416,13 @@ public:
       data.SetSynthesisEigTol(eig_tol, ksp_tol);
     }
   }
+  void RestoreEigTol()
+  {
+    for (auto &[idx, data] : ports)
+    {
+      data.RestoreEigTol();
+    }
+  }
 
   // Compute the modes of all ports at a real frequency, cached: the modal state for the
   // excitations and postprocessing. A no-op when there are no wave ports.
@@ -431,6 +492,13 @@ public:
   // excited port boundaries.
   void AddExcitationBdrCoefficients(int excitation_idx, double omega,
                                     SumVectorCoefficient &fbr, SumVectorCoefficient &fbi);
+
+  // Add the integrators of the term of the excited wave ports along their edges on
+  // second-order absorbing boundaries (WavePortData::GetModeEdgeIntegrator) to the real and
+  // imaginary parts of the right-hand side, with the marker of GetExcitationBdrMarker.
+  void AddExcitationEdgeIntegrators(int excitation_idx, double omega,
+                                    mfem::LinearForm &rhs_r, mfem::LinearForm &rhs_i,
+                                    mfem::Array<int> &marker);
 
   // Marker array over the parent mesh boundary attributes for all wave ports excited by
   // the given excitation index (empty if none), to restrict the right-hand side boundary

@@ -18,9 +18,11 @@
 #include <tuple>
 #include <vector>
 #include "drivers/boundarymodesolver.hpp"
+#include "fem/bilinearform.hpp"
 #include "fem/coefficient.hpp"
 #include "fem/errorindicator.hpp"
 #include "fem/face_sampling_plan.hpp"
+#include "fem/integrator.hpp"
 #include "fem/interpolator.hpp"
 #include "linalg/operator.hpp"
 #include "linalg/orthog.hpp"
@@ -133,9 +135,11 @@ PostOperator<solver_t>::PostOperator(const config::ProblemData &problem,
           }
           else if constexpr (solver_t == ProblemType::BOUNDARYMODE)
           {
-            // Mode analysis: E on ND space, B (Hz) on L2 curl space.
+            // Mode analysis: in-plane fields on the ND space, out-of-plane E on the H1
+            // space and B on the L2 curl space.
             return DomainPostOperator(domains.postpro, fem_op_.GetMaterialOp(),
-                                      fem_op_.GetNDSpace(), fem_op_.GetCurlSpace());
+                                      fem_op_.GetNDSpace(), fem_op_.GetH1Space(),
+                                      fem_op_.GetCurlSpace());
           }
           else
           {
@@ -181,6 +185,14 @@ PostOperator<solver_t>::PostOperator(const config::ProblemData &problem,
   {
     En = std::make_unique<GridFunction>(fem_op->GetH1Space(), true);
     Bt_inplane = std::make_unique<GridFunction>(fem_op->GetNDSpace(), true);
+    zxBt = std::make_unique<GridFunction>(fem_op->GetNDSpace(), true);
+    // Not the cached interpolator of the ND space (GetDiscreteInterpolator): with
+    // multigrid, it is that of the auxiliary H1 space hierarchy of the Hiptmair smoother
+    // (ModeEigenSolver), and asking for it with another H1 space would reset it.
+    DiscreteLinearOperator grad(fem_op->GetH1Space(), fem_op->GetNDSpace());
+    grad.AddDomainInterpolator<GradientInterpolator>();
+    Grad = std::make_unique<ParOperator>(grad.PartialAssemble(), fem_op->GetH1Space(),
+                                         fem_op->GetNDSpace(), true);
   }
 
   // Add wave port boundary mode postprocessing, if available.
@@ -220,7 +232,7 @@ PostOperator<solver_t>::PostOperator(const config::ProblemData &problem,
         {
           phi += 2.0 * std::numbers::pi;
         }
-        farfield_back.emplace(idx, std::make_pair(theta, phi));
+        farfield_back.emplace(src.excitation, std::make_pair(theta, phi));
       }
     }
   }
@@ -228,6 +240,8 @@ PostOperator<solver_t>::PostOperator(const config::ProblemData &problem,
   // Prepare for saving fields
   enable_paraview_output = problem.output_formats.paraview;
   enable_gridfunction_output = problem.output_formats.gridfunction;
+  two_sided_bdr_output =
+      (problem.output_formats.interior_boundaries == InteriorBoundaryOutput::TWO_SIDED);
   if (solver_t == ProblemType::DRIVEN)
   {
     output_save_indices = solver.driven.save_indices;
@@ -567,8 +581,8 @@ void PostOperator<solver_t>::SetupFieldCoefficients()
     const int bdr_attr_max = pmesh.bdr_attributes.Size() ? pmesh.bdr_attributes.Max() : 0;
     mfem::Array<int> marker(bdr_attr_max);
     marker = 1;
-    bdr_sampling_plan =
-        std::make_shared<FaceSamplingPlan>(mesh, marker, paraview_refine_order);
+    bdr_sampling_plan = std::make_shared<FaceSamplingPlan>(
+        mesh, marker, paraview_refine_order, two_sided_bdr_output);
     bdr_trace_cache =
         std::make_shared<BoundaryPhysicalTraceCache>(mesh, marker, bdr_sampling_plan);
   };
@@ -926,6 +940,19 @@ void PostOperator<solver_t>::InitializeParaviewDataCollection(
   paraview_bdr->SetCompressionLevel(0);
   paraview_bdr->SetHighOrderOutput(use_ho);
   paraview_bdr->SetLevelsOfDetail(refine_ho);
+  if (bdr_sampling_plan && bdr_sampling_plan->TwoSided())
+  {
+    // One cell for each side of the interior boundary elements, with the domain attribute
+    // of the side and the unit normal pointing into it.
+    paraview_bdr->SetBoundaryOutputCells(bdr_sampling_plan->OutputBdrElements(),
+                                         bdr_sampling_plan->OutputDomainAttributes());
+    const auto normals = bdr_sampling_plan->OutputNormals();
+    bdr_output_normals.SetSize(static_cast<int>(normals.size()));
+    std::copy(normals.begin(), normals.end(), bdr_output_normals.begin());
+    paraview_bdr->RegisterBoundaryPointField(
+        "Normal", bdr_output_normals, bdr_sampling_plan->OutputBases(),
+        fem_op->GetNDSpace().GetParMesh().SpaceDimension());
+  }
 
   // Register libCEED domain and boundary visualization fields lazily: ParaView Save()
   // evaluates one field at a time into a reusable device-capable buffer and then writes
@@ -1925,7 +1952,9 @@ void PostOperator<solver_t>::MeasureDomainFieldEnergy() const
     // every process), the energies with it, and the participations in the total, are
     // left empty.
     const double omega = measurement_cache.freq.real();
-    const auto [energy, material] = dom_post_op.GetElectricFieldEnergies(field, omega);
+    // Mode analysis adds the out-of-plane E.
+    const auto [energy, material] =
+        dom_post_op.GetElectricFieldEnergies(field, omega, En.get());
     measurement_cache.domain_E_field_energy_all = energy;
     measurement_cache.domain_E_field_energy_material = material;
 
@@ -1935,7 +1964,8 @@ void PostOperator<solver_t>::MeasureDomainFieldEnergy() const
           Measurement::DomainData{idx, std::nullopt, std::nullopt});
       if (dom_post_op.HasStoredDomainElectricFieldEnergy(idx))
       {
-        d.energy = dom_post_op.GetDomainElectricFieldEnergy(idx, field, omega);
+        d.energy = dom_post_op.GetDomainElectricFieldEnergy(
+            idx, field, omega, DomainPostOperator::ElectricEnergy::STORED, En.get());
         if (energy)
         {
           d.participation_ratio = ParticipationRatio(*d.energy, *energy);
@@ -1959,15 +1989,16 @@ void PostOperator<solver_t>::MeasureDomainFieldEnergy() const
     // A broken magnetostatic solution has no grid function, but its L-vector.
     auto &field = A ? *A : *B;
     const bool use_l = (a_l.Size() > 0);
+    // Mode analysis adds the in-plane B.
     auto energy = use_l ? dom_post_op.GetMagneticFieldEnergy(a_l, field.GetComm())
-                        : dom_post_op.GetMagneticFieldEnergy(field);
+                        : dom_post_op.GetMagneticFieldEnergy(field, zxBt.get());
     measurement_cache.domain_H_field_energy_all = energy;
 
     for (const auto &[idx, data] : dom_post_op.M_i)
     {
       auto energy_i =
           use_l ? dom_post_op.GetDomainMagneticFieldEnergy(idx, a_l, field.GetComm())
-                : dom_post_op.GetDomainMagneticFieldEnergy(idx, field);
+                : dom_post_op.GetDomainMagneticFieldEnergy(idx, field, zxBt.get());
       measurement_cache.domain_H_field_energy_i.emplace_back(
           Measurement::DomainData{idx, energy_i, ParticipationRatio(energy_i, energy)});
     }
@@ -2099,6 +2130,21 @@ void PostOperator<solver_t>::MeasureLumpedPorts(
       vi.P = port_powers.at(idx);
       vi.V = port_voltages.at(idx);
       vi.I = (std::abs(vi.V) > 0.0) ? std::conj(vi.P / vi.V) : 0.0;
+
+      // Instantaneous stored energies of the reactive branches: E_cap = 1/2 C v(t)² and
+      // E_ind = 1/2 L i_L(t)² = Φ² / (2 L), with the flux linkage Φ = ∫ v dt integrated by
+      // the time stepper.
+      if (std::abs(data.C) > 0.0)
+      {
+        vi.capacitor_energy = 0.5 * std::abs(data.C) * std::norm(vi.V);
+        measurement_cache.lumped_port_capacitor_energy += vi.capacitor_energy;
+      }
+      if (std::abs(data.L) > 0.0)
+      {
+        const double phi = lumped_port_flux_linkage.at(idx);
+        vi.inductor_energy = 0.5 * phi * phi / std::abs(data.L);
+        measurement_cache.lumped_port_inductor_energy += vi.inductor_energy;
+      }
     }
   }
 }
@@ -2137,11 +2183,12 @@ void PostOperator<solver_t>::MeasureLumpedPortsEig() const
       // from which the mode coupling quality factor is computed as:
       //                         Q_mj = Re{ω_m} / |κ_mj|.
       // P_mj = 1/2 ∫ |E_t|² / R_s dS is the boundary term of the damping matrix, so for
-      // active ports with R_j > 0, ∑_j |κ_mj| = 2 Im{ω_m} when the ports are the only
-      // loss. The voltage estimate 1/2 R_j |I_mj|² = |V_mj|² / (2 R_j) is smaller when the
-      // port field does not match the uniform or coaxial port mode, and zero when the mode
-      // voltage cancels. Inactive ports are not in the damping matrix and report the loss
-      // which the port termination would add.
+      // active ports with R_j > 0, ∑_j |κ_mj| = 2 Im{ω_m} to round-off when the ports are
+      // the only loss, with Im{ω_m} from the energy balance of the eigenvector. The voltage
+      // estimate 1/2 R_j |I_mj|² = |V_mj|² / (2 R_j) is smaller when the port field does
+      // not match the uniform or coaxial port mode, and zero when the mode voltage cancels.
+      // Inactive ports are not in the damping matrix and report the loss which the port
+      // termination would add.
       if (std::abs(data.R) > 0.0)
       {
         std::complex<double> I_mj = vi.I_RLC[0];
@@ -2208,13 +2255,10 @@ void PostOperator<solver_t>::MeasureFloquetPorts() const
       return;
     }
     // Floquet port S-parameters are normalized to the incident Floquet mode of a port, so
-    // they are not computed for the excitations with a plane wave.
-    for (const auto &[idx, src] : fem_op->GetPlaneWaveOp())
+    // they are only computed with S-parameters (see MeasureSParameters).
+    if (!fem_op->GetPortExcitations().HasSParameters())
     {
-      if (idx == measurement_cache.ex_idx)
-      {
-        return;
-      }
+      return;
     }
     // Determine if the excitation uses circular polarization (for output basis).
     bool circular_output = false;
@@ -2232,7 +2276,10 @@ void PostOperator<solver_t>::MeasureFloquetPorts() const
       bool is_driving = (data.excitation == measurement_cache.ex_idx);
       auto S_all = data.GetAllSParameters(*E, is_driving);
 
-      // For circular excitation, rotate TE/TM output to RHC/LHC basis.
+      // For circular excitation, rotate TE/TM output to RHC/LHC basis, which rotate by the
+      // right-hand rule about the direction of propagation of the outgoing wave: RHC is
+      // (ê_TE − iσ ê_TM)/√2, with σ the orientation of the TE/TM pair about the port
+      // normal (FloquetPortData::GetOrientation).
       // Unitary: |S_RHC|² + |S_LHC|² = |S_TE|² + |S_TM|² (energy conserved).
       if (circular_output)
       {
@@ -2249,8 +2296,9 @@ void PostOperator<solver_t>::MeasureFloquetPorts() const
           auto it_tm = S_all.find({m, n, false});
           auto s_te = (it_te != S_all.end()) ? it_te->second : 0.0;
           auto s_tm = (it_tm != S_all.end()) ? it_tm->second : 0.0;
-          circ[{m, n, true}] = (s_te + 1i * s_tm) * inv_sqrt2;   // RHC
-          circ[{m, n, false}] = (s_te - 1i * s_tm) * inv_sqrt2;  // LHC
+          const std::complex<double> i_sigma = 1i * data.GetOrientation(m, n);
+          circ[{m, n, true}] = (s_te + i_sigma * s_tm) * inv_sqrt2;   // RHC
+          circ[{m, n, false}] = (s_te - i_sigma * s_tm) * inv_sqrt2;  // LHC
         }
         S_all = std::move(circ);
       }
@@ -2427,7 +2475,9 @@ void PostOperator<solver_t>::MeasureFarField() const
     {
       if (idx == measurement_cache.ex_idx)
       {
-        measurement_cache.farfield.E0 = fem_op->GetPlaneWaveOp().GetSource(idx).amplitude;
+        const auto &plane_wave_op = fem_op->GetPlaneWaveOp();
+        measurement_cache.farfield.E0 =
+            plane_wave_op.GetSource(*plane_wave_op.GetExcitationPlaneWave(idx)).amplitude;
         measurement_cache.farfield.thetaphi_back = thetaphi;
         measurement_cache.farfield.E_back = rE[i];
       }
@@ -3075,14 +3125,15 @@ double PostOperator<solver_t>::MeasureAndPrintAll(int step, const Vector &a,
 }
 
 template <ProblemType solver_t>
-double PostOperator<solver_t>::MeasureAndPrintAll(int step, const Vector &e,
-                                                  const Vector &b, double time,
-                                                  double J_coef)
+double PostOperator<solver_t>::MeasureAndPrintAll(
+    int step, const Vector &e, const Vector &b, double time, double J_coef,
+    const std::map<int, double> &lumped_port_flux_linkage)
   requires(solver_t == ProblemType::TRANSIENT)
 {
   BlockTimer bt0(Timer::POSTPRO);
   SetEGridFunction(e);
   SetBGridFunction(b);
+  this->lumped_port_flux_linkage = lumped_port_flux_linkage;
 
   measurement_cache = {};
   measurement_cache.Jcoeff_excitation = J_coef;
@@ -3177,14 +3228,19 @@ std::optional<double> PostOperator<solver_t>::MeasureAndPrintAll(
     const int nd_sz = nd_fs.GetTrueVSize();
     const int l2_sz = l2_fs.GetTrueVSize();
     ComplexVector b(l2_sz);
+    b.UseDevice(true);
 
     // Get Et true DOFs.
     Vector etr(nd_sz), eti(nd_sz);
+    etr.UseDevice(true);
+    eti.UseDevice(true);
     E->Real().GetTrueDofs(etr);
     E->Imag().GetTrueDofs(eti);
 
     // Apply curl: curl(Et_r) and curl(Et_i).
     Vector curl_etr(l2_sz), curl_eti(l2_sz);
+    curl_etr.UseDevice(true);
+    curl_eti.UseDevice(true);
     Curl.Mult(etr, curl_etr);
     Curl.Mult(eti, curl_eti);
 
@@ -3209,6 +3265,19 @@ std::optional<double> PostOperator<solver_t>::MeasureAndPrintAll(
     Bt_inplane->Imag().ProjectCoefficient(bt_imag_coeff);
     Bt_inplane->Real().ExchangeFaceNbrData();
     Bt_inplane->Imag().ExchangeFaceNbrData();
+  }
+  // z_hat x Bt from the true dofs of Et and En, exact in the ND space.
+  {
+    ComplexVector w(et.Size()), grad_en(et.Size());
+    w.UseDevice(true);
+    grad_en.UseDevice(true);
+    Grad->Mult(en.Real(), grad_en.Real());
+    Grad->Mult(en.Imag(), grad_en.Imag());
+    w = et;
+    w *= kn / omega;
+    w.AXPY(std::complex<double>(0.0, -1.0 / omega), grad_en);
+    zxBt->Real().SetFromTrueDofs(w.Real());
+    zxBt->Imag().SetFromTrueDofs(w.Imag());
   }
 
   measurement_cache = {};
@@ -3381,6 +3450,23 @@ std::optional<double> PostOperator<solver_t>::MeasureAndPrintAll(
   };
   std::set<int> filled_voltage_postpro;
 
+  // The current I = ∮ H · t dl needs Ht = μ⁻¹ Bt. The tangential values of the elements
+  // sharing an edge differ, so take their mean, which does not depend on the partitioning.
+  std::unique_ptr<GridFunction> Ht_inplane;
+  if (HasCurrent())
+  {
+    const auto &mat_op = fem_op->GetMaterialOp();
+    Ht_inplane = std::make_unique<GridFunction>(fem_op->GetNDSpace(), true);
+    ModeInPlaneHCoefficient ht_real_coeff(mat_op, E->Real(), E->Imag(), En->Real(),
+                                          En->Imag(), kn.real(), kn.imag(), omega, true);
+    ModeInPlaneHCoefficient ht_imag_coeff(mat_op, E->Real(), E->Imag(), En->Real(),
+                                          En->Imag(), kn.real(), kn.imag(), omega, false);
+    Ht_inplane->Real().ProjectDiscCoefficient(ht_real_coeff,
+                                              mfem::GridFunction::ARITHMETIC);
+    Ht_inplane->Imag().ProjectDiscCoefficient(ht_imag_coeff,
+                                              mfem::GridFunction::ARITHMETIC);
+  }
+
   // Compute impedance for each configured entry. P is the Poynting power of the
   // power-normalized mode (|P| ≈ 1), computed by the caller on the mode eigensolver.
   for (const auto &[idx, cfg] : impedance_postpro)
@@ -3410,7 +3496,7 @@ std::optional<double> PostOperator<solver_t>::MeasureAndPrintAll(
     if (cfg.has_current)
     {
       auto I = ComputeCurrent(cfg.current_path, cfg.has_current_path, cfg.current_marker,
-                              cfg.current_integrator.get(), *Bt_inplane);
+                              cfg.current_integrator.get(), *Ht_inplane);
       if (std::abs(I) > 1e-30)
       {
         result.Z_VI = V / I;

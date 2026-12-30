@@ -10,7 +10,7 @@ if(PALACE_BUILD_EXTERNAL_DEPS)
   Include(FetchContent)
   FetchContent_Declare(Catch2
     GIT_REPOSITORY https://github.com/catchorg/Catch2.git
-    GIT_TAG        v3.8.1
+    GIT_TAG        v3.16.0
   )
   FetchContent_MakeAvailable(Catch2)
 else()
@@ -35,19 +35,23 @@ add_executable(unit-tests
   ${CMAKE_CURRENT_SOURCE_DIR}/test-coefficient.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/test-communication.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/test-complexdirectsolver.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/test-conductivitymodel.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/test-config.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/test-constants.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/test-curlcurloperator.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/test-densematrix.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/test-device.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/test-divfree.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/test-domainpostoperator.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/test-domainsubmesh.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/test-eigenmode.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/test-eigenmodedriver.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/test-energybalance.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/test-errorestimator.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/test-floquetport.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/test-frequencydependentpostpro.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/test-geodata.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/test-gmg.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/test-helpers.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/test-initialguess.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/test-iterative.cpp
@@ -58,8 +62,11 @@ add_executable(unit-tests
   ${CMAKE_CURRENT_SOURCE_DIR}/test-materialoperator.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/test-memoryreporting.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/test-meshio.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/test-mms-driven.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/test-mms-driven-analytic.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/test-mms-electrostatic.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/test-mms-electrostatic-analytic.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/test-mms-magnetostatic.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/test-nleps.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/test-nondimensionalize.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/test-orthog.cpp
@@ -73,6 +80,8 @@ add_executable(unit-tests
   ${CMAKE_CURRENT_SOURCE_DIR}/test-rap.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/test-romoperator.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/test-schema.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/test-sensitivity.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/test-shapederivative.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/test-smoother.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/test-solver.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/test-spaceoperator.cpp
@@ -87,6 +96,7 @@ add_executable(unit-tests
   ${CMAKE_CURRENT_SOURCE_DIR}/test-surfaceterms.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/test-tablecsv.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/test-timeaverage.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/test-timeoperator.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/test-vector.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/test-waveportimpedance.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/test-waveportoperator.cpp
@@ -99,6 +109,7 @@ if(PALACE_WITH_ENZYME)
   # Clang plugin (ClangEnzymeFlags) applies only here, not to the rest of unit-tests.
   add_library(enzyme-unit-tests OBJECT
     ${CMAKE_CURRENT_SOURCE_DIR}/test-enzyme.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/test-mms-driven-enzyme.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/test-mms-electrostatic-enzyme.cpp
   )
   target_link_libraries(enzyme-unit-tests
@@ -330,13 +341,18 @@ catch_discover_tests(unit-tests
     ENVIRONMENT "${PALACE_TESTS_OMP_ENV};$<${SHOULD_SET_LLVM_PROFILE_FILE}:LLVM_PROFILE_FILE=${CMAKE_BINARY_DIR}/coverage/regression/coverage-%p.profraw>"
 )
 
-# Long regression tests: full-mesh Palace solves that take 10+ minutes
-# even at modest rank counts (transmon eigenmodes). Tagged
-# `[Regression][Long]` and registered as `long-*` ctest entries with
-# label `long`. Default `palace-unit-tests` and
-# `ctest -L "^regression$"` runs skip them; the long-tests CI workflow
-# (triggered by the `trigger-long-tests` PR label) selects them via
-# `ctest -L "^long$"`.
+# Long tests: cases too slow to run on every PR, tagged `[Long]`. These
+# are regression cases whose full-mesh Palace solves take 10+ minutes even
+# at modest rank counts (transmon eigenmodes, driven and eigenmode
+# simulations of a 17-transmon processor), tagged `[Regression][Long]`,
+# and unit tests such as the analytic MMS convergence studies. They are
+# registered only as `long-*` ctest entries with label `long`, run on
+# PALACE_REGRESSION_NUMPROC processes here and on PALACE_TEST_NUMPROC
+# (the runner's core count in CI) in the installed test tree, so a `[Long]`
+# case must also be tagged `[Parallel]` and must tolerate any rank count.
+# Default `palace-unit-tests` and `ctest -L "^regression$"` runs skip
+# them; the long-tests CI workflow (triggered by the `trigger-long-tests`
+# PR label) selects them via `ctest -L "^long$"`.
 catch_discover_tests(unit-tests
   TEST_PREFIX "long-"
   TEST_SPEC "[Long]"

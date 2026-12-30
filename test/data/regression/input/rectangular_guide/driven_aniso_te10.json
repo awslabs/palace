@@ -1,0 +1,71 @@
+{
+  "Problem": {
+    "Type": "Driven",
+    "Verbose": 2,
+    "Output": "postpro/aniso_te10"
+  },
+  "Model": {
+    "Mesh": "mesh/guide.mesh",
+    "L0": 1.0
+  },
+  "Domains": {
+    "Materials": [
+      {
+        "Attributes": [
+          1
+        ],
+        "Permeability": [
+          2.0,
+          3.0,
+          1.0
+        ]
+      }
+    ]
+  },
+  "Boundaries": {
+    "PEC": {
+      "Attributes": [
+        2,
+        3,
+        4,
+        5
+      ]
+    },
+    "WavePort": [
+      {
+        "Index": 1,
+        "Attributes": [
+          1
+        ],
+        "Excitation": true
+      },
+      {
+        "Index": 2,
+        "Attributes": [
+          6
+        ]
+      }
+    ]
+  },
+  "Solver": {
+    "Order": 2,
+    "Device": "CPU",
+    "Driven": {
+      "Samples": [
+        {
+          "Type": "Point",
+          "Freq": [
+            0.5
+          ]
+        }
+      ],
+      "SaveStep": 0
+    },
+    "Linear": {
+      "Type": "Default",
+      "KSPType": "GMRES",
+      "Tol": 1e-10,
+      "MaxIts": 200
+    }
+  }
+}

@@ -23,6 +23,7 @@
 #include "linalg/vector.hpp"
 #include "models/surfaceterms.hpp"
 #include "utils/communication.hpp"
+#include "utils/configfile.hpp"
 #include "utils/filesystem.hpp"
 #include "utils/units.hpp"
 
@@ -142,6 +143,9 @@ private:
   std::vector<double> z;
 
 public:
+  // Add the sample with coefficients c at a frequency which is not a support point yet. A
+  // sample whose snapshot is in the span of the previous ones adds the support point, but
+  // no direction to the snapshot matrix.
   void AddSolutionSample(double omega, const Eigen::VectorXcd &c);
   // Location of the maximum error in the range of the samples. With a communicator, the
   // search is split over its processes (same result).
@@ -273,6 +277,8 @@ protected:
   std::vector<double> sweep_omega_samples;
   double sweep_omega_min = 0.0;
   double sweep_omega_max = 0.0;
+  // The conductor terms of the model, for the errors of the eigenvalue estimates.
+  std::vector<config::PermittivityTermData> conductor_terms;
   // Synthesis-side fit configuration derived from AdaptiveTol. The AAA order and SVD rank
   // cutoff are internal guards so users only configure the adaptive sweep tolerance.
   double waveport_synthesis_tol = 0.0;
@@ -325,7 +331,7 @@ protected:
   // region, so the plane waves with the same one share them.
   struct PlaneWaveTerm
   {
-    std::vector<int> excitations;       // Plane waves (excitation indices) of the term
+    std::vector<int> plane_waves;       // Indices of the plane waves of the term
     const Vector *tf_marker;            // True-dof marker of P_T (not owned)
     mfem::Array<int> tdofs, elements;   // Local layer true dofs and elements
     std::array<Eigen::MatrixXcd, 3> U;  // Rows of U_X on tdofs, for X = K, C, M
@@ -489,6 +495,20 @@ protected:
   // removal and this table for frequency-domain S-parameter normalization.
   void PrintPortReferenceData(const Units &units, const fs::path &post_dir,
                               const NormalizedMatrices &matrices) const;
+
+  // Rows of the reference admittance of wave port `port_idx` in its load, on the total
+  // labels of which the first `num_basis` are those of the basis vectors: its terminal
+  // waveport_<index>_re, then its auxiliary states, whose labels start with
+  // waveport_<index>_.
+  static std::vector<long> WavePortLoadRows(const std::vector<std::string> &labels,
+                                            std::size_t num_basis, int port_idx);
+
+  // Reference admittance of a wave port from its load Y(s) = L⁻¹/s + R⁻¹ + s·C: the
+  // admittance at the terminal rows[0] with the other basis vectors held at zero, after the
+  // elimination of the auxiliary states rows[1:].
+  static std::complex<double>
+  WavePortReferenceAdmittance(const NormalizedMatrices::PortLoad &load,
+                              const std::vector<long> &rows, std::complex<double> s);
 
   // Sample kₙ,ₚ(ω) on the sweep band, fit a quadratic, run AAA on the residual when
   // augmenting, and pack the result. The dense-grid residual is captured for both
@@ -809,8 +829,8 @@ public:
     // operator at the complex eigenfrequency.
     double error_abs = -1.0;   // ‖(K + iωC − ω²M + A2(ω)) u‖₂ / ‖u‖₂
     double error_bkwd = -1.0;  // error_abs / (‖K‖₂ + |ω|‖C‖₂ + |ω|²‖M‖₂)
-    // False when a wave port mode did not converge at ω: the errors are then NaN, not
-    // evaluated.
+    // False when the errors are not evaluated, NaN: a wave port mode did not converge at
+    // ω, or the conductor terms are not accurate there.
     bool errors_available = true;
   };
   static std::vector<EigenvalueEstimate>

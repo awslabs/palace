@@ -54,6 +54,10 @@ public:
 
   // Enable MFEM GLVis grid function output format.
   bool gridfunction = false;
+
+  // Representation of interior boundary faces in the ParaView boundary output: the average
+  // of the traces of the two sides, or one copy of the face for each side.
+  InteriorBoundaryOutput interior_boundaries = InteriorBoundaryOutput::AVERAGE;
 };
 
 struct ProblemData
@@ -425,8 +429,36 @@ public:
   double omega_upper = 0.0;
 };
 
-using PermittivityTermData = std::variant<DrudeData, DebyeData, LorentzData,
-                                          PermittivityPoleData, DjordjevicSarkarData>;
+struct MattisBardeenData
+{
+public:
+  // Superconductor in the dirty limit: χ(s) = σ(ω)/(ε₀s), with σ(ω) = σₙ r(ħω/Δ, kB T/Δ)
+  // of Mattis and Bardeen. Normal-state conductivity σₙ/ε₀, gap Δ/ħ, and temperature
+  // kB T/ħ, as angular rates.
+  double sigma_n = 0.0;
+  double omega_gap = 0.0;
+  double omega_T = 0.0;
+};
+
+struct TabulatedConductivityData
+{
+public:
+  // Conductor with tabulated σ(ω) = σ₁ - iσ₂: χ(s) = σ(ω)/(ε₀s). Strictly increasing
+  // angular frequencies ω, and σ₁/ε₀ and σ₂/ε₀ as angular rates.
+  std::vector<double> omega = {}, sigma1 = {}, sigma2 = {};
+};
+
+using PermittivityTermData =
+    std::variant<DrudeData, DebyeData, LorentzData, PermittivityPoleData,
+                 DjordjevicSarkarData, MattisBardeenData, TabulatedConductivityData>;
+
+// The object form of a frequency-dependent relative permittivity, ε(s) = ε∞ + Σₖ χₖ(s).
+struct PermittivityModelData
+{
+public:
+  double eps_inf = 1.0;
+  std::vector<PermittivityTermData> terms = {};
+};
 
 struct MaterialData
 {
@@ -516,6 +548,10 @@ public:
 struct PlaneWaveData
 {
 public:
+  // Excitation index (positive), shared with the ports. An excitation has at most one
+  // plane wave.
+  int excitation = 0;
+
   // Volume attributes of the total-field region, inside the Huygens surface. The plane wave
   // is injected on the boundary of this region, which must be surrounded by vacuum.
   std::vector<int> attributes = {};
@@ -610,6 +646,10 @@ struct ConductivityData
 public:
   // Electrical conductivity of the conductor [S/m].
   double sigma = 0.0;
+
+  // Optional relative permittivity of the conductor, for the displacement and polarization
+  // currents in its surface impedance (a number is ε∞ without terms).
+  std::optional<PermittivityModelData> permittivity;
 
   // Conductor relative permeability.
   double mu_r = 1.0;
@@ -1129,6 +1169,8 @@ public:
   // recovered fluxes, and interface dielectric energies sum the contributions of both faces
   // (when cracked, the faces are exterior boundaries anyway).
   std::vector<int> GetSheetAttributes() const;
+  // Donor and receiver attributes of all the periodic boundary pairs.
+  std::vector<int> GetPeriodicAttributes() const;
 
   // Return the boundary attributes of boundary conditions whose faces, where they meet a 2D
   // cross-section of the mesh (the face of a wave port, or the cross-section of a boundary
@@ -1141,7 +1183,9 @@ public:
   std::vector<int> GetMeshCrackAttributes(std::optional<bool> crack_bdr_elements) const;
 
   BoundaryData() = default;
-  BoundaryData(const json &boundaries);
+  // With the plane waves of config["Domains"], there are no S-parameters, and the
+  // excitation indices of the ports are kept as given.
+  BoundaryData(const json &boundaries, const std::map<int, PlaneWaveData> &plane_wave = {});
 };
 
 // Solver Configuration.
@@ -1230,6 +1274,10 @@ public:
   // Compute and set a starting vector for the eigenvalue solver.
   bool init_v0 = true;
   bool init_v0_const = false;
+
+  // Minimum quality factor of the eigenmodes searched for in problems with damping (SLEPc
+  // only, values <= 0.5 disable the restriction).
+  double min_q = 0.54;
 
   // Orthogonalize basis vectors using a mass matrix inner product, instead of generating
   // using a standard ℓ² (Euclidean) norm.
@@ -1415,7 +1463,10 @@ public:
   // level.
   int mg_smooth_it = 1;
 
-  // Order of polynomial smoothing for geometric multigrid.
+  // Order of polynomial smoothing for geometric multigrid, of the pre- and post-smoothers
+  // of symmetric V-cycles. One-sided V-cycles smooth once per level at twice this order,
+  // scaled by the default order of the level relative to the finest one (see
+  // GetOneSidedSmoothOrders).
   int mg_smooth_order = -1;
 
   // Safety factors for eigenvalue estimates associated with Chebyshev smoothing for
@@ -1426,6 +1477,12 @@ public:
   // Smooth based on 4th-kind Chebyshev polynomials for geometric multigrid, otherwise
   // use standard 1st-kind polynomials.
   bool mg_smooth_cheby_4th = true;
+
+  // Symmetric or one-sided V-cycles for geometric multigrid, which pre-smooth but do not
+  // post-smooth (for the GMRES and FGMRES Krylov solvers), or a choice between them on the
+  // first two linear solves (see BaseKspSolver::SetAutoMultigridCycle), the default for
+  // eigenmode problems.
+  MultigridCycle mg_cycle = MultigridCycle::DEFAULT;
 
   // For frequency domain applications, precondition linear systems with a real-valued
   // approximation to the system matrix.
@@ -1566,6 +1623,23 @@ public:
   SolverData(const json &solver);
 };
 
+struct SensitivityData
+{
+public:
+  // Compute the derivatives with respect to the material properties, the lumped ports, and
+  // the design parameters of the table of their velocities at the input mesh's nodes.
+  bool enabled = false;
+  std::string velocities = "";
+
+  // Write the gradients of the outputs with respect to the positions of the mesh nodes.
+  bool gradient = false;
+
+  bool empty() const { return !enabled; }
+
+  SensitivityData() = default;
+  SensitivityData(const json &sensitivity);
+};
+
 // Calculate the number of steps from [start, end) in increments of delta > 0, for end >=
 // start. Will only include end if it is a multiple of delta beyond start.
 int GetNumSteps(double start, double end, double delta);
@@ -1576,7 +1650,8 @@ ParseStringAsDirection(std::string str, bool required = true);
 
 // Validation functions for cross-field checks. Return empty string if valid, otherwise
 // return all error messages concatenated.
-std::optional<std::string> Validate(const BoundaryData &boundaries);
+std::optional<std::string> Validate(const BoundaryData &boundaries,
+                                    const std::map<int, PlaneWaveData> &plane_wave = {});
 
 }  // namespace palace::config
 

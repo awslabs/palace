@@ -16,26 +16,14 @@ element parameters. In addition, each simulation type will write a file called
 as well as lumped element energies, for each step of the simulation (eigenmode, frequency,
 or time step, for examples). For a frequency-dependent dielectric, electric energy includes
 polarization storage according to the [material model](model.md#Energy-and-postprocessing),
-evaluated at the real part of the frequency for eigenmodes.
+evaluated at the real part of the frequency for eigenmodes. The lumped capacitor and
+inductor energies, `E_cap` and `E_ind`, are time averages in the frequency domain and
+instantaneous in transient simulations: ``\frac{1}{2}CV^2`` and ``\Phi^2 / (2L)``, with the
+flux linkage ``\Phi = \int V\,dt`` of the port.
 
-Models containing lumped or wave port boundaries or surface current excitations will
-automatically postprocess quantities related to those boundaries. This is described in
+Models containing lumped or wave port boundaries, terminals, or surface current excitations
+will automatically postprocess quantities related to those boundaries. This is described in
 [Ports and surface currents](#Ports-and-surface-currents).
-
-## Resolved configuration record
-
-At startup *Palace* writes a fully-resolved copy of the run configuration to the output
-directory specified by
-[`config["Problem"]["Output"]`](../config/reference.md#config-problem-output), named after
-the input file with a `_resolved.json` suffix (for example, `cavity.json` produces
-`cavity_resolved.json`). Every implicit default and `"Default"` sentinel is replaced with the
-concrete value *Palace* actually used, so the file is a complete, self-contained record of
-the run. It passes schema validation and can be supplied directly to *Palace* to reproduce
-the same simulation deterministically. A small number of options whose default is delegated
-to an external library (for example the sparse direct solver `"ColumnOrdering"` and the GMRES
-`"PCSide"`) remain `"Default"`, since *Palace* does not select a concrete value for them. The
-same resolved configuration can be printed without running a simulation by passing
-`--dry-run`.
 
 The participation ratios for bulk dielectrics and interface dielectric layers can be
 computed for simulations involving the electric field. For model boundaries, the integrated
@@ -52,6 +40,39 @@ on the 3D computational domain as well as 2D domain boundaries and material inte
 written to disk when requested using the relevant parameters under
 [`config["Solver"]`](../config/reference.md#config-solver). These fields are meant to be visualized with
 [ParaView](https://www.paraview.org/) or [GLVis](https://glvis.org/).
+
+## Resolved configuration record
+
+At startup *Palace* writes a fully-resolved copy of the run configuration to the output
+directory specified by
+[`config["Problem"]["Output"]`](../config/reference.md#config-problem-output), named after
+the input file with a `_resolved.json` suffix (for example, `cavity.json` produces
+`cavity_resolved.json`). Every implicit default and `"Default"` sentinel is replaced with the
+concrete value *Palace* actually used, so the file is a complete, self-contained record of
+the run. It passes schema validation and can be supplied directly to *Palace* to reproduce
+the same simulation deterministically. A small number of options whose default is delegated
+to an external library (for example the sparse direct solver `"ColumnOrdering"` and the GMRES
+`"PCSide"`) remain `"Default"`, since *Palace* does not select a concrete value for them. The
+same resolved configuration can be printed without running a simulation by passing
+`--dry-run`.
+
+## Preprocessed mesh
+
+When
+[`config["Model"]["ExportPrerefinedMesh"]`](../config/reference.md#config-model-exportprerefinedmesh)
+is enabled, *Palace* saves the mesh after preprocessing, before it adds interface boundary
+elements and cracks interior boundaries, to the output directory. The file is named after
+the input mesh with a `_preprocessed` suffix (for example, `cavity.msh` produces
+`cavity_preprocessed.meshgz`), and is compressed as an
+[adapted mesh](#Adaptive-mesh-refinement) is, or written uncompressed as `.mesh` without
+`zlib`. `SaveAdaptIterations` leaves it in the top-level output directory. Nothing is saved
+for a nonconforming mesh, or with `"AddInterfaceBoundaryElements": false` when no boundary
+is cracked.
+
+The saved mesh can be the mesh of another simulation with another output directory, for
+example to compare results with and without cracking. That simulation repeats the
+preprocessing which its configuration asks for, such as refinement boxes and spheres, serial
+uniform refinement, or the extrusion of PML regions.
 
 ## Ports and surface currents
 
@@ -74,6 +95,17 @@ currents, computed from the field phasors. The current of a lumped port is ``V/Z
 through its own `"R"`, `"L"`, and `"C"`, and not the current delivered to the model. Quadratic
 quantities (powers, energies, Poynting vectors) are time averages over one period, and each
 excited port delivers 1 W of time-averaged incident power.
+
+Electrostatic and magnetostatic simulations write their excitations to `terminal-V.csv`
+(terminal voltages), `terminal-I.csv` (surface current sources), and `terminal-Phi.csv`
+(flux loops). A terminal voltage or source current is one unit in the non-dimensional unit
+system, about 19.41 V or 51.5 mA, and the energies and fields of each terminal or surface
+current source are those of this voltage or current (see
+[Electrostatic problems](problem.md#Electrostatic-problems) and
+[Magnetostatic problems](problem.md#Magnetostatic-problems)). For a flux loop,
+`terminal-Phi.csv` gives the imposed fluxoid in webers, which is the magnetic flux through
+the hole for a perfectly conducting film (see [Flux boundary](boundaries.md#Flux-boundary),
+also for grouped excitations).
 
 ## Domain postprocessing
 
@@ -99,10 +131,13 @@ These include:
 
 ### Limits of stored-energy accounting
 
-Boundary-mode energies contain only the transverse electric and longitudinal magnetic
-components, not the full modal energy. The electric energy includes the polarization
-energy of a frequency-dependent material that has a stored energy; for a material without
-one, it is not reported (see [Energy and postprocessing](model.md#Energy-and-postprocessing)).
+Boundary-mode energies include all the components of the fields. They are the energies per
+unit length of the guide multiplied by the characteristic length of the model in meters
+([`config["Model"]["Lc"]`](../config/reference.md#config-model-lc) times `L0`, by default
+the largest dimension of the mesh), in J: divide by this length for the energies per unit
+length. The electric energy includes the polarization energy of a frequency-dependent
+material that has a stored energy; for a material without one, it is not reported (see
+[Energy and postprocessing](model.md#Energy-and-postprocessing)).
 Lumped L/C energies use the circuit voltage and branch current, which can differ from the
 energy stored in the boundary sheet when the port field is not uniform. The energy stored
 in `"Impedance"`, `"RationalImpedance"` and `"Conductivity"` boundaries and, in the
@@ -227,11 +262,17 @@ continuous. Similarly, at a material interface:
 
 Forcing these quantities into a continuous H1 space would select, average, or smooth values
 across interfaces and would discard the distinction between the two element-side traces.
-The L2 domain fields instead preserve the element-local result. The separate boundary
-visualization has one tuple per geometric interface point: primary fields are the average of
-the two traces, energy density and Poynting output average the corresponding per-side
-quantities, and surface charge/current use their oriented jump definitions. Exterior
-boundaries use the single adjacent element trace.
+The L2 domain fields instead preserve the element-local result. By default, the separate
+boundary visualization has one tuple per geometric interface point: primary fields are the
+average of the two traces, energy density and Poynting output average the corresponding
+per-side quantities, and the surface charge and current are the totals of the two sides,
+``Q_s = \bm{D}_1 \cdot \bm{n}_1 + \bm{D}_2 \cdot \bm{n}_2`` and
+``\bm{J}_s = \bm{n}_1 \times \bm{H}_1 + \bm{n}_2 \times \bm{H}_2``, where
+``\bm{n}_k`` is the unit normal pointing into side ``k``. Exterior boundaries use the single
+adjacent element trace. With
+[`config["Problem"]["OutputFormats"]["InteriorBoundaries"]`](../config/reference.md#config-problem-outputformats)
+set to `"TwoSided"`, each side of an interior boundary is written separately instead (see
+below).
 
 Also, at the final step of the simulation the following element-wise quantities are written
 for visualization:
@@ -260,6 +301,30 @@ well as:
     (V/m), the port mode normalized to 1 W of time-averaged power, which is the incident
     field of an excitation of the port
 
+On interior boundaries, the electric and magnetic fields are discontinuous, and their
+average (above) can differ from the fields on both sides. On a thin metal sheet, for
+example, the normal electric fields on the two faces of the sheet have nearly equal
+magnitudes and opposite signs, and their average nearly vanishes. With
+[`config["Problem"]["OutputFormats"]["InteriorBoundaries"]`](../config/reference.md#config-problem-outputformats)
+set to `"TwoSided"`, the boundary data collection has one cell for each side of an interior
+boundary element, as for a mesh cracked along it, with the fields, energy densities, and
+Poynting vector of that side, and the surface charge ``\bm{D} \cdot \bm{n}`` and surface
+current ``\bm{n} \times \bm{H}`` with the unit normal ``\bm{n}`` pointing into that side.
+The two cells of an interior boundary element coincide. Exterior boundary elements have a
+single cell, as by default. The collection then also includes:
+
+  - Domain attribute of the side of each cell: `DomainAttribute` (cell field)
+  - Unit normal pointing into the side of each cell: `Normal`
+
+For example, the fields on the substrate side of a metal sheet are those of the cells with
+the boundary attribute of the sheet (`attribute`) and the domain attribute of the substrate
+(`DomainAttribute`), which a ParaView `Threshold` filter on these two cell fields selects,
+and their normal electric field is `dot(E_real, Normal)` and `dot(E_imag, Normal)` in a
+ParaView `Calculator`. Where both sides of an interior boundary have the same domain
+attribute, as for an air bridge in vacuum, its two cells are told apart by `Normal`. The
+interior boundaries are written twice, which increases the size of the boundary data
+collection by up to a factor of two.
+
 ## Adaptive mesh refinement
 
 At the start of an adaptive mesh refinement (AMR) iteration, if
@@ -270,9 +335,13 @@ The results in the top level directory will always be those from the most recent
 solve.
 
 When [`config["Model"]["Refinement"]["SaveAdaptMesh"]`](../config/reference.md#config-model-refinement)
-is enabled and adaptation was performed, *Palace* saves the adapted mesh to disk and also
-records a `SavedAdaptedMesh` block in `palace.json` summarizing its topology. When *Palace*
-is built with `zlib`, the saved mesh is gzip-compressed and written with a `.meshgz`
+is enabled, *Palace* saves the mesh of the final solve to disk and also records a
+`SavedAdaptedMesh` block in `palace.json` summarizing its topology. With adaptation, this is
+the final adapted mesh. When no adaptation iteration runs (`"MaxIts": 0`, or when the initial
+solve already meets `"Tol"` or exceeds `"MaxSize"`), it is the mesh of the initial solve,
+saved after that solve; it differs from the input mesh when *Palace* refined it, for example
+with refinement boxes, and a simulation can then use it as its mesh without refining it
+again. When *Palace* is built with `zlib`, the saved mesh is gzip-compressed and written with a `.meshgz`
 extension; without `zlib` it is written uncompressed as `.mesh`. MFEM detects the compression
 from the file contents when reading, so either file can be used directly as a restart mesh. A
 nonconforming mesh is written by all processes in parallel: the file keeps the refinement

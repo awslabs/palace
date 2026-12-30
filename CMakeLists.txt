@@ -160,6 +160,14 @@ endif()
 list(APPEND CMAKE_MODULE_PATH "${CMAKE_SOURCE_DIR}/cmake")
 include(ArchitectureHelpers)
 
+# Warn about known bugs of the compilers before the dependencies are built with them
+include(${CMAKE_SOURCE_DIR}/palace/cmake/CheckCompilerFeatureSupport.cmake)
+foreach(LANG C CXX Fortran)
+  if(CMAKE_${LANG}_COMPILER_LOADED)
+    check_gcc_pr124802(${LANG})
+  endif()
+endforeach()
+
 # Intel classic compilers no longer supported (prior to CMake 3.20, the new compilers are
 # detected as Clang instead of IntelLLVM)
 if(CMAKE_C_COMPILER_ID STREQUAL "Intel" OR CMAKE_CXX_COMPILER_ID STREQUAL "Intel")

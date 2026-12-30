@@ -781,10 +781,11 @@ CrackSides InheritCrackSides(int dim, const std::vector<mfem::Geometry::Type> &f
   MFEM_VERIFY(cf.embeddings.Size() >= ne,
               "Invalid coarse-to-fine transformations for interior boundary sides!");
 
-  // The embeddings of mfem::Mesh::GetRefinementTransforms give the geometry of the fine
-  // element, but the point matrices are those of the parent geometry, which differ for the
-  // tetrahedra of a refined pyramid: a parent is a pyramid if any of its fine elements is,
-  // and otherwise has their geometry.
+  // The point matrices of mfem::Mesh::GetRefinementTransforms are those of the parent
+  // geometry, which the embeddings do not always give (those of a nonconforming mesh have
+  // the geometry of the fine element, which differs for the tetrahedra of a refined
+  // pyramid): a parent is a pyramid if any of its fine elements is, and otherwise has their
+  // geometry.
   const bool find_coarse_geoms = coarse_geoms.empty();
   if (find_coarse_geoms)
   {
@@ -823,12 +824,15 @@ CrackSides InheritCrackSides(int dim, const std::vector<mfem::Geometry::Type> &f
     const int nv_f = static_cast<int>(ft.verts.size());
     const int ne_f = static_cast<int>(ft.edges.size());
 
-    // The vertices of the fine element are the first columns of its point matrix (which
-    // has as many columns as the parent geometry has vertices).
-    MFEM_VERIFY(static_cast<int>(emb.matrix) < cf.point_matrices[coarse_geom].SizeK() &&
-                    cf.point_matrices[coarse_geom].SizeJ() >= nv_f,
+    // The vertices of the fine element are the first columns of its point matrix, which
+    // has as many columns as the parent geometry has vertices or, for the tetrahedra of a
+    // pyramid in the uniform refinement of a conforming mesh by MFEM after 4.10, as the
+    // fine element has.
+    MFEM_VERIFY(static_cast<int>(emb.matrix) < cf.point_matrices[coarse_geom].SizeK(),
                 "Unexpected refinement point matrix for interior boundary sides!");
     const mfem::DenseMatrix &pm = cf.point_matrices[coarse_geom](emb.matrix);
+    MFEM_VERIFY(pm.Width() >= nv_f,
+                "Unexpected refinement point matrix for interior boundary sides!");
     pts.resize(nv_f);
     for (int i = 0; i < nv_f; i++)
     {

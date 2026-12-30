@@ -46,9 +46,10 @@ struct LinearSolverData;
 // solved via shift-and-invert on sigma = -kn_target^2. Frequency-independent matrices
 // (Atn, Btn = -Atn^T, Btt) come either from a BoundaryModeOperator (2D domain path) or
 // local assembly (3D wave-port submesh path). Frequency-dependent Att/Ann blocks are
-// evaluated from the shared mode_assembly component bank. The solver builds the block
-// system, drives KSP + EPS, and returns eigenpairs; wave-port projection is delegated to
-// WavePortReducedModel.
+// evaluated from the shared mode_assembly component bank, as are the frequency-dependent
+// boundary terms of second-order absorbing boundaries in all four blocks, which make B
+// depend on frequency. The solver builds the block system, drives KSP + EPS, and returns
+// eigenpairs; wave-port projection is delegated to WavePortReducedModel.
 
 class ModeEigenSolver
 {
@@ -87,7 +88,7 @@ public:
   ~ModeEigenSolver() = default;
 
   // Solve the shifted GEP with shift sigma = -kn_target^2. Ranks configured without a
-  // solver (WavePort non-port ranks with empty FE spaces) contribute to assembly only
+  // solver (WavePort ranks without true port dofs) contribute to assembly only
   // and return num_converged = 0. omega may be complex (eigenmode nonlinear solve, where
   // the cross-section EVP is solved at the genuinely complex eigenvalue ω = -i·λ); the
   // shift sigma stays real (a pure algebraic centering). For real omega (imag = 0) the
@@ -127,6 +128,57 @@ public:
   // Heuristic classifier: |Im kn| < 0.1*|Re kn| and Re kn > 0.
   static bool IsPropagating(std::complex<double> kn);
 
+  // Whether a mode at a real frequency gains energy along the guide, Im{kn} > 0 beyond the
+  // tolerance of the eigenvalue solve, on a cross-section with edges on second-order
+  // absorbing boundaries: as in 3D, these are not passive for a mode whose effective index
+  // exceeds √2 times the refractive index of the material there.
+  bool GainsEnergy(std::complex<double> kn) const;
+
+  // Whether a mode of the most recent Solve, at a real frequency, with the propagation
+  // constant kn and the eigenvector e = [eₜ; ẽₙ] (of GetEigenvector), has field on edges of
+  // second-order absorbing boundaries which are not passive for it: when it gains energy
+  // (GainsEnergy), or when its effective index is above their passivity limit
+  // (mode_assembly::ModeOperatorModel::IsAboveSecondOrderFarfieldPassivityLimit) and the
+  // share |eᴴ T e| / (|kₙ|² |eₜᴴ Btt eₜ|) of their terms T in the mode, about their part
+  // of kₙ²/|kₙ|², exceeds 1% of its loss |Im{kₙ}|/|kₙ|: then its loss may be
+  // underestimated. MPI collective on the FE space communicator. The explanation for a
+  // warning about such a mode is SecondOrderFarfieldGainHint.
+  bool IsAffectedByNonPassiveFarfield(std::complex<double> kn,
+                                      const ComplexVector &e) const;
+  static const char *SecondOrderFarfieldGainHint();
+
+  // Estimate of the relative error from roundoff of the propagation constant of a mode of
+  // the most recent Solve with the eigenvector e = [eₜ; ẽₙ] (of GetEigenvector, empty on
+  // processes without unknowns), MPI collective on the FE space communicator:
+  //   0.3 ε |e|ᵀ|C||e| / (|eₜᴴ Cₜₜ eₜ| + |ω|² |e|ᵀ|M||e|)
+  // for the constant terms C of the mode matrix, with the curl-curl term, its permittivity
+  // terms M, and the magnitudes |·| of the entries of these matrices and of e. The
+  // curl-curl term vanishes on gradients: on the transverse field of a quasi-TEM mode,
+  // nearly a gradient, its roundoff, of order ε |C||e| and largest on the smallest
+  // elements, competes with the terms of order kₙ² and ω²ε which set the mode.
+  //
+  // For the TEM mode of a parallel-plate guide on rectangles of width h along the plates,
+  // the estimate is 1.2, 5.6 and 13.9 times ε/(kₙ h)² for elements of order 1, 2 and 3.
+  // This is 1.2, 1.06 and 0.99 times the first-order bound of the relative change of kₙ
+  // when each entry of the curl-curl matrix is perturbed by a rounding error, ε/2 of its
+  // magnitude, which is reached when these changes all add up. The rounding errors of a
+  // solve partly cancel, differently on each platform: its error should not be much above
+  // the estimate, is often well below it, and has no lower bound. The solves fail when the
+  // estimate exceeds about 0.2.
+  //
+  // The transverse field of a mode which is not quasi-TEM is not a gradient, and the term
+  // |eₜᴴ Cₜₜ eₜ| then keeps the estimate small at all frequencies (0.3 ε for the first
+  // mode of a hollow guide on two first-order elements): such perturbations barely change
+  // the mode. The estimate does not cover the errors of a linear solver which are not of
+  // this kind: with SuperLU_DIST, which pivots statically and is used without iterative
+  // refinement, the error of that mode is up to 0.7 times the estimate of the TEM mode of
+  // the same guide without the PEC sides, depending on the partition. Above
+  // ROUNDOFF_ERROR_WARNING, the mode solvers warn with RoundoffErrorHint.
+  double EstimateRoundoffError(const ComplexVector &e) const;
+  static constexpr double ROUNDOFF_ERROR_WARNING = 1.0e-5;
+  static const char *RoundoffErrorHint();
+
+  double GetEigTol() const { return eig_tol; }
   int GetNDTrueVSize() const { return nd_size; }
   int GetH1TrueVSize() const { return h1_size; }
 
@@ -198,12 +250,16 @@ private:
   std::unique_ptr<mfem::HypreParMatrix> owned_Btnr, owned_Btni;
   std::unique_ptr<mfem::HypreParMatrix> owned_Bttr;
 
+  // Frequency-independent block B operator B₀ = [Btt, 0; Btn, 0], which is B, except with
+  // second-order absorbing boundaries on the cross-section, which make B depend on
+  // frequency (see mode_assembly::ModeOperatorModel).
   std::unique_ptr<ComplexOperator> opB;
 
-  // Frequency-dependent block A operator and sparse-direct preconditioner operator
-  // (rebuilt each Solve). The latter is assembled collectively on the FE space
-  // communicator before non-port ranks return from Solve.
-  std::unique_ptr<ComplexOperator> opA, direct_pc_op;
+  // Frequency-dependent block A operator, the block B operator when it depends on frequency
+  // (null otherwise), and sparse-direct preconditioner operator (rebuilt each Solve). These
+  // are assembled collectively on the FE space communicator before non-port ranks return
+  // from Solve.
+  std::unique_ptr<ComplexOperator> opA, opB_omega, direct_pc_op;
 
   // Eigenvalue and linear solvers (null on processes without solver_comm).
   std::unique_ptr<EigenvalueSolver> eigen;
@@ -225,8 +281,9 @@ private:
   // ordering regardless of eigensolver backend.
   std::vector<int> mode_perm;
 
-  // Evaluate frequency-dependent Att and Ann from shared components, then build block A
-  // (MPI collective on the FE-space communicator). Omega may be complex.
+  // Evaluate frequency-dependent Att and Ann from shared components, then build block A,
+  // and block B when it depends on frequency (MPI collective on the FE-space
+  // communicator). Omega may be complex.
   void AssembleFrequencyDependent(std::complex<double> omega, double sigma);
 
   using ComplexHypreParMatrix = std::tuple<std::unique_ptr<mfem::HypreParMatrix>,

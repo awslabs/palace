@@ -34,6 +34,9 @@ class Mesh;
 // quadratic (energy density, Poynting) slices are scaled by the owner-supplied
 // quadratic_weight (the time-average weight for complex peak phasors) in addition to the
 // unit scalings, while the linear surface charge/current slices carry only the latter.
+// The packed result follows the output layout of the sampling plan: the fields of an
+// interior face average the two sides, and its charge and current sum them, unless the
+// plan is two-sided, with a separate cell for each side (see FaceSamplingPlan).
 class BoundaryDerivedFieldBundle
 {
 public:

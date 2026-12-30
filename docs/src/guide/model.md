@@ -18,6 +18,26 @@ coordinates are in ``\mu``m, this is the default value). All other entries in th
 configuration file which have units of length should be specified in units of
 `config["Model"]["L0"]` m.
 
+A 2D mesh is the cross-section of a slab whose depth in the third direction is the
+characteristic length [`config["Model"]["Lc"]`](../config/reference.md#config-model-lc),
+which by default is the largest dimension of the mesh, and so changes with its extent (the
+log prints it in meters). The terminals, current sources, and ports of the configuration
+span this depth, and the results are those of the slab: divide the capacitances, energies,
+powers, and fluxes by the depth in meters for their values per unit length. A source
+current spans the depth too, so the inductances and magnetic energies of a 2D magnetostatic
+model vary inversely with it: multiply the inductances by the depth for values that do not
+depend on it (in H·m). The `"R"`, `"L"`, and `"C"` of a lumped port are those of the port
+over the whole depth, so the same values give different results for another depth: a port
+with `"R": 50` in a slab 0.25 m deep gives the same S-parameters and energies as one with
+`"R": 12.5` in a slab 1 m deep. The surface values `"Rs"`, `"Ls"`, and `"Cs"` of a port do
+not depend on the depth.
+
+In a [`"BoundaryMode"`](problem.md#Mode-analysis-problems) simulation, the mesh is the
+cross-section of a line: the effective indices, impedances, voltages, and the
+per-unit-length inductances and capacitances of `mode-Z.csv` do not depend on the depth,
+while the energies in `domain-E.csv` and the fluxes in `surface-F.csv` are still those of
+the slab.
+
 MFEM supports a [wide variety](https://mfem.org/mesh-formats/) of mesh formats. In
 addition, *Palace* has built-in support for
 [Nastran (`.nas`, `.bdf`)](https://docs.plm.automation.siemens.com/tdoc/scnastran/2020_1/help/#uid:index_element)
@@ -115,6 +135,14 @@ and `DampingFrequency` give ``\gamma = 2\pi f``, so a damping specified as an in
     term is ``\mathrm{Strength}\,\ln((s+\omega_\mathrm{hi})/(s+\omega_\mathrm{lo}))``, with
     the natural logarithm, so a static increment ``\Delta\epsilon`` corresponds to
     ``\mathrm{Strength} = \Delta\epsilon/\ln(\omega_\mathrm{hi}/\omega_\mathrm{lo})``.
+  - `MattisBardeen`: the complex conductivity of Mattis and Bardeen of a superconductor in
+    the local (dirty) limit, with positive `NormalConductivity` in S/m, nonnegative
+    `Temperature` in K, and either the `Gap` ``\Delta(T)`` in eV or the
+    `CriticalTemperature` in K, from which the weak-coupling BCS theory gives
+    ``\Delta(T)``.
+  - `TabulatedConductivity`: a complex conductivity with `Sigma1` (nonnegative) and
+    `Sigma2` in S/m at strictly increasing `Frequency` points in GHz, interpolated with
+    monotone cubic splines of ``\sigma_1`` and ``\omega\sigma_2`` in ``\log\omega``.
 
 The `PoleResidue` rates are in rad/s, unlike the GHz and ns of the typed terms. For example,
 the Debye term ``\Delta\epsilon/(1+s\tau)`` is ``r/(s-p)`` with ``p = -1/\tau`` and
@@ -165,6 +193,26 @@ needed. *Palace* warns about each material with no stored energy when it reads t
 configuration; this is not a statement that the material has gain, and it does not change
 the field solve.
 
+The conductor terms, `MattisBardeen` and `TabulatedConductivity`, describe a
+superconductor or another conductor by its complex conductivity
+``\sigma(\omega) = \sigma_1 - i\sigma_2``, ``\chi(s) = \sigma(\omega)/(\epsilon_0 s)``,
+usually with a `HighFrequencyLimit` of 1. They are supported for driven simulations,
+including wave ports, adaptive frequency sweeps, and circuit synthesis, and for
+boundary-mode and eigenmode simulations. The conductivity is given at real frequencies,
+which must lie within a table: the simulated frequencies, or the range from `Target` to
+`TargetUpper` of an eigenmode simulation. *Palace* warns of an eigenmode which converges
+outside a table, where the conductivity is held constant. At the complex frequencies of the
+eigenvalue problem, ``\sigma`` is continued from the real part of the frequency to first
+order,
+``\sigma(\mathrm{Re}\,\omega) + i\,\mathrm{Im}\,\omega\,\sigma'(\mathrm{Re}\,\omega)``,
+which is accurate to second order in ``\mathrm{Im}\,\omega/\mathrm{Re}\,\omega``, so to
+``O(1/Q^2)`` for a mode of quality factor ``Q``, and less near the gap of a Mattis-Bardeen
+superconductor, where the conductivity changes on the scale of the frequency. *Palace*
+warns of the eigenmodes with ``Q < 10`` or above the gap frequency ``2\Delta/h`` of a
+`MattisBardeen` term, where the continuation is not accurate. The stored energy of the
+conductor terms is the kinetic energy of the carriers, ``\sigma_2/(\omega\epsilon_0)`` as
+a susceptibility, ``-\mathrm{Re}\,\chi``, as for a `Drude` term.
+
 The object form requires scalar permittivity and cannot be combined with `LossTan`;
 ordinary `Conductivity` remains additive. The high-frequency value uses the ordinary
 permittivity mass matrix. Exact zero poles use the ordinary conductivity coefficient, and
@@ -172,7 +220,7 @@ all nonlinear terms on a material share one unit vector-mass operator.
 
 Transient problems are not supported with this material model. Electrostatic problems use
 the static permittivity ``\epsilon(0)``, so they reject a pole at zero frequency (a `Drude`
-term or a `PoleResidue` term with a zero pole), and magnetostatic
+or conductor term, or a `PoleResidue` term with a zero pole), and magnetostatic
 problems do not use the permittivity. Numeric wave ports, boundary-mode problems, Floquet
 ports, and Absorbing boundaries next to the material use ``\epsilon(i\omega)`` at each
 frequency. The eigenmode divergence-free projection is disabled: its fixed
@@ -185,16 +233,20 @@ which does not guarantee the modes nearest the target or all the requested modes
 [Eigenmode problems](problem.md#Eigenmode-problems).
 In adaptive circuit synthesis, the pole terms of the volume permittivity are realized
 exactly by auxiliary states, in the reduced-basis directions that the synthesis rank
-cutoff retains. `DjordjevicSarkar` terms are fit over the frequency sweep, and so are
-wave ports and `Absorbing` boundaries next to the material: the complete complex
-wave-port propagation constant, and the absorbing-boundary scalars of the wave
+cutoff retains. `DjordjevicSarkar` and conductor terms are fit over the frequency sweep,
+and so are wave ports and `Absorbing` boundaries next to the material: the complete
+complex wave-port propagation constant, and the absorbing-boundary scalars of the wave
 permittivity (``\epsilon(i\omega)`` with the material `Conductivity` included). These
 responses are in general not rational, and near a material resonance the fits may not
 meet `AdaptiveTol`. *Palace* prints each fit residual and warns when it exceeds the
 effective synthesis fit tolerance. Only the rational volume terms are realized exactly;
-the material-dependent port and absorbing-boundary responses and native
-`DjordjevicSarkar` response are fits. Their real-band fit control does not certify
-complex-plane or resonance accuracy.
+the material-dependent port and absorbing-boundary responses and the native
+`DjordjevicSarkar` and conductor responses are fits. Their real-band fit control does not
+certify complex-plane or resonance accuracy. A Mattis-Bardeen conductivity changes abruptly
+at the gap frequency ``2\Delta/h``, which *Palace* warns of when it lies inside the band:
+split the band there. The interpolant of a `TabulatedConductivity` is only once
+continuously differentiable, which the fits represent less well than a smooth conductivity:
+sample it densely, or use a `MattisBardeen` or `Drude` term where possible.
 
 ### Energy and postprocessing
 

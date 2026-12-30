@@ -9,8 +9,8 @@
 #
 #   ctest --test-dir <prefix>/share/palace/test -L "^regression$"
 #
-# The "long" label also runs the unit tests on MFEM's debug device, on 1 and 2 processes
-# (see the end of this file).
+# The "debug" label runs the unit tests on MFEM's debug device, on 1 and 2 processes, and
+# the "long" label runs them too (see the end of this file).
 #
 # It is fully generic -- nothing is baked at build time, so it never needs
 # regeneration. Everything is taken at `ctest` time:
@@ -126,12 +126,13 @@ _palace_register(SPEC "[Regression]${_palace_tag_filter}~[Long]" LABEL regressio
 _palace_register(SPEC "[Long]${_palace_tag_filter}" LABEL long
   PREFIX long NUMPROC ${_palace_np} ARGS ${_palace_args})
 
-# Run the unit tests on MFEM's debug device with the long cases, always on the CPU
-# (PALACE_TEST_DEVICE does not apply). Without a GPU, the debug device fails on a host access
-# to data whose valid copy is on the device (operator[] and operator() do not synchronize),
-# which on a GPU would read stale data, and it runs libCEED on its CPU backend.
+# Run the unit tests on MFEM's debug device, always on the CPU (PALACE_TEST_DEVICE does not
+# apply): alone with the "debug" label, which a job of every pull request selects, and with
+# the long cases. Without a GPU, the debug device fails on a host access to data whose valid
+# copy is on the device (operator[] and operator() do not synchronize), which on a GPU would
+# read stale data, and it runs libCEED on its CPU backend.
 foreach(_palace_debug_np 1 2)
-  _palace_register(SPEC "~[Regression]~[Long]" LABEL long
+  _palace_register(SPEC "~[Regression]~[Long]" LABEL "long;debug"
     PREFIX debug-np${_palace_debug_np} NUMPROC ${_palace_debug_np}
     ARGS ${_palace_solver_args} --device debug --skip-benchmarks)
 endforeach()

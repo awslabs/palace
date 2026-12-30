@@ -31,6 +31,7 @@
 #include "models/spaceoperator.hpp"
 #include "test-helpers.hpp"
 #include "utils/communication.hpp"
+#include "utils/constants.hpp"
 #include "utils/geodata.hpp"
 #include "utils/iodata.hpp"
 #include "utils/omp.hpp"
@@ -57,6 +58,28 @@ fs::path WriteBoxMesh(const fs::path &dir)
   {
     auto mesh =
         mfem::Mesh::MakeCartesian3D(2, 2, 2, mfem::Element::HEXAHEDRON, 1.0, 0.8, 0.6);
+    std::ofstream out(path);
+    mesh.Print(out);
+  }
+  Mpi::Barrier(Mpi::World());
+  return path;
+}
+
+// The box of WriteBoxMesh, of attribute 1 below z = 0.3 cm and 2 above.
+fs::path WriteLayeredBoxMesh(const fs::path &dir)
+{
+  const auto path = dir / "layered-box.mesh";
+  if (Mpi::Root(Mpi::World()))
+  {
+    auto mesh =
+        mfem::Mesh::MakeCartesian3D(2, 2, 2, mfem::Element::HEXAHEDRON, 1.0, 0.8, 0.6);
+    for (int e = 0; e < mesh.GetNE(); e++)
+    {
+      mfem::Vector center;
+      mesh.GetElementCenter(e, center);
+      mesh.SetAttribute(e, (center(2) < 0.3) ? 1 : 2);
+    }
+    mesh.SetAttributes();
     std::ofstream out(path);
     mesh.Print(out);
   }
@@ -91,6 +114,20 @@ Eigenvalues RunEigenmode(json config, const fs::path &dir, const std::string &na
     out.backward_error.push_back(eig.table[4].data[i]);
   }
   return out;
+}
+
+// The column with the given header of a CSV file of the output.
+std::vector<double> ReadColumn(const fs::path &file, const std::string &header)
+{
+  TableWithCSVFile csv(file.string(), /*load_existing_file=*/true);
+  for (const auto &col : csv.table)
+  {
+    if (col.header_text == header)
+    {
+      return col.data;
+    }
+  }
+  return {};
 }
 
 json BoxConfig(const fs::path &mesh, const json &permittivity, const json &boundaries,
@@ -993,6 +1030,205 @@ TEST_CASE_METHOD(
     CAPTURE(found_all.f[k], found_all.backward_error[k]);
     CHECK(found_all.backward_error[k] <= 1.0e-8);
     CHECK(found_all.f[k].imag() > 0.0);  // Lossy
+  }
+}
+
+TEST_CASE_METHOD(test::SharedTempDir,
+                 "Eigenmode driver: a conductor term against the exact two-fluid model",
+                 "[eigenmodedriver][Serial][Parallel]")
+{
+  // The slab of the partially filled cavity as a two-fluid conductor, with a London depth
+  // of 0.6 cm and a normal-fluid conductivity of 1e-3 S/m: exactly, with "LondonDepth" and
+  // "Conductivity", and as a TabulatedConductivity term of the same σ(ω) = σ_c - i/(μ₀λ²ω),
+  // which the nonlinear eigensolver continues to the complex eigenfrequencies from their
+  // real part to first order. The eigenfrequencies agree to second order in Im f / Re f.
+  constexpr double lambda = 0.6, sigma_c = 1.0e-3, L0 = 1.0e-2;
+  const auto mesh = WriteSlabMesh(temp_dir);
+  auto exact = SlabConfig(mesh, 2, 8.0, "Default");
+  auto table = exact;
+  exact["Domains"]["Materials"][1] = {{"Attributes", {2}},
+                                      {"Permittivity", slab_eps_inf},
+                                      {"Conductivity", sigma_c},
+                                      {"LondonDepth", lambda}};
+  const double omega_sigma2 =
+      1.0 / (electromagnetics::mu0_ * (lambda * L0) * (lambda * L0));
+  const std::vector<double> frequency = {1.0, 100.0};  // GHz
+  json sigma1 = json::array(), sigma2 = json::array();
+  for (double f : frequency)
+  {
+    sigma1.push_back(sigma_c);
+    sigma2.push_back(omega_sigma2 / (2.0 * std::numbers::pi * 1.0e9 * f));
+  }
+  table["Domains"]["Materials"][1] = {
+      {"Attributes", {2}},
+      {"Permittivity",
+       {{"HighFrequencyLimit", slab_eps_inf},
+        {"Terms", json::array({{{"Type", "TabulatedConductivity"},
+                                {"Frequency", frequency},
+                                {"Sigma1", sigma1},
+                                {"Sigma2", sigma2}}})}}}};
+  auto by_frequency = [](auto a, auto b) { return a.real() < b.real(); };
+  auto f_exact = RunEigenmode(exact, temp_dir, "exact").f;
+  std::vector<std::complex<double>> f_table;
+  const auto out =
+      test::CaptureStdout([&] { f_table = RunEigenmode(table, temp_dir, "table").f; });
+  std::ranges::sort(f_exact, by_frequency);
+  std::ranges::sort(f_table, by_frequency);
+  REQUIRE(f_exact.size() >= 2);
+  REQUIRE(f_table.size() == f_exact.size());
+  for (std::size_t k = 0; k < f_exact.size(); k++)
+  {
+    CAPTURE(k, f_exact[k], f_table[k]);
+    CHECK(f_exact[k].imag() > 0.0);
+    CHECK(std::abs(f_table[k] - f_exact[k]) <= 1.0e-8 * std::abs(f_exact[k]));
+    CHECK(std::abs(f_table[k].imag() - f_exact[k].imag()) <= 1.0e-6 * f_exact[k].imag());
+  }
+  // Inside the table, at Q ≈ 6000, the conductor term is accurate.
+  CHECK(out.find("which holds its conductivity constant") == std::string::npos);
+  CHECK(out.find("from its real part to first order") == std::string::npos);
+}
+
+TEST_CASE_METHOD(test::SharedTempDir, "Eigenmode driver: warnings of the conductor terms",
+                 "[eigenmodedriver][Serial][Parallel]")
+{
+  // The two-fluid slab of the previous test, whose modes lie at 8.07 and 10.8 GHz, as a
+  // table over 7 to 9 GHz, which contains Target to TargetUpper (8 to 9 GHz) but not the
+  // second mode, and the slab as a Mattis-Bardeen conductor with the gap 2Δ/h = 2 GHz,
+  // above which the first-order continuation of σ to the complex eigenfrequencies is
+  // inaccurate.
+  constexpr double lambda = 0.6, sigma_c = 1.0e-3, L0 = 1.0e-2;
+  const auto mesh = WriteSlabMesh(temp_dir);
+  auto Output = [&](const json &term, double target_upper, const std::string &name)
+  {
+    auto config = SlabConfig(mesh, 2, 8.0, "Default");
+    config["Solver"]["Eigenmode"]["TargetUpper"] = target_upper;
+    config["Domains"]["Materials"][1] = {
+        {"Attributes", {2}},
+        {"Permittivity",
+         {{"HighFrequencyLimit", slab_eps_inf}, {"Terms", json::array({term})}}}};
+    return test::CaptureStdout([&] { RunEigenmode(config, temp_dir, name); });
+  };
+  const double omega_sigma2 =
+      1.0 / (electromagnetics::mu0_ * (lambda * L0) * (lambda * L0));
+  const std::vector<double> frequency = {7.0, 9.0};  // GHz
+  json sigma1 = json::array(), sigma2 = json::array();
+  for (double f : frequency)
+  {
+    sigma1.push_back(sigma_c);
+    sigma2.push_back(omega_sigma2 / (2.0 * std::numbers::pi * 1.0e9 * f));
+  }
+  const auto table = Output({{"Type", "TabulatedConductivity"},
+                             {"Frequency", frequency},
+                             {"Sigma1", sigma1},
+                             {"Sigma2", sigma2}},
+                            9.0, "table");
+  const auto mb = Output({{"Type", "MattisBardeen"},
+                          {"NormalConductivity", sigma_c},
+                          {"Temperature", 0.005},
+                          {"Gap", 4.136e-6}},
+                         24.0, "mb");
+  if (Mpi::Root(Mpi::World()))
+  {
+    CAPTURE(table, mb);
+    CHECK(table.find("Eigenmode 2 lies outside the frequencies of a TabulatedConductivity "
+                     "permittivity term, which holds its conductivity constant there") !=
+          std::string::npos);
+    CHECK(table.find("from its real part to first order") == std::string::npos);
+    CHECK(
+        mb.find("The conductivity of the conductor permittivity terms is continued to the "
+                "complex frequency of eigenmodes 1, 2 from its real part to first order") !=
+        std::string::npos);
+  }
+}
+
+TEST_CASE_METHOD(test::SharedTempDir,
+                 "Eigenmode driver: divergence-free projection with losses",
+                 "[eigenmodedriver][Serial][Parallel]")
+{
+  // A box with two dielectric layers. The eigenvectors are divergence-free with respect to
+  // the mass matrix of the problem: with the complex permittivity ε (1 - i tan δ) where the
+  // loss tangents differ, and with the charge of the capacitance of a lumped port, which
+  // the projection of the eigenvalue solve must keep. The modes, their backward errors and
+  // their energies are then those of the solve without the projection, also for the SLP
+  // solver, whose iterates are projected. With a conductivity, the projection would change
+  // the eigenvalues, and it is disabled: that case guards the condition which disables it.
+  const std::string losses =
+      GENERATE(as<std::string>(), "LossTan", "CapacitivePort", "SLP", "Conductivity");
+  CAPTURE(losses);
+  const auto mesh = WriteLayeredBoxMesh(temp_dir);
+  json lower = {{"Attributes", {1}}, {"Permittivity", 2.0}},
+       upper = {{"Attributes", {2}}, {"Permittivity", 4.0}};
+  json boundaries = {{"PEC", {{"Attributes", {1, 2, 3, 4, 5, 6}}}}};
+  json eigenmode = {{"N", 2}, {"Target", 10.0}, {"Tol", 1.0e-11}};
+  if (losses == "Conductivity")
+  {
+    lower["Conductivity"] = 0.3;
+  }
+  else if (losses == "CapacitivePort")
+  {
+    // A uniform loss tangent, for a finite Q.
+    lower["LossTan"] = upper["LossTan"] = 0.01;
+    boundaries = {
+        {"PEC", {{"Attributes", {1, 2, 4, 5, 6}}}},
+        {"LumpedPort",
+         {{{"Index", 1}, {"C", 1.0e-13}, {"Attributes", {3}}, {"Direction", "+Y"}}}}};
+  }
+  else
+  {
+    lower["LossTan"] = 0.01;
+    upper["LossTan"] = 0.002;
+    if (losses == "SLP")
+    {
+#if !defined(PALACE_WITH_SLEPC)
+      SKIP("SLP requires the SLEPc eigensolver");
+#endif
+      // A finite conductivity on the top wall makes the problem nonlinear.
+      boundaries = {{"PEC", {{"Attributes", {1, 2, 3, 4, 5}}}},
+                    {"Conductivity", {{{"Attributes", {6}}, {"Conductivity", 5.8e7}}}}};
+      eigenmode["N"] = 1;
+      eigenmode["NonlinearType"] = "SLP";
+      eigenmode["MaxIts"] = 10;
+    }
+  }
+  auto Config = [&](bool divfree)
+  {
+    json config = {
+        {"Problem", {{"Type", "Eigenmode"}, {"Verbose", 0}}},
+        {"Model", {{"Mesh", mesh.string()}, {"L0", 1.0e-2}}},
+        {"Domains",
+         {{"Materials", {lower, upper}},
+          {"Postprocessing", {{"Energy", {{{"Index", 1}, {"Attributes", {1}}}}}}}}},
+        {"Boundaries", boundaries},
+        {"Solver",
+         {{"Order", 2},
+          {"Device", "CPU"},
+          {"Eigenmode", eigenmode},
+          {"Linear", {{"Type", "Default"}, {"Tol", 1.0e-12}, {"MaxIts", 100}}}}}};
+    if (!divfree)
+    {
+      config["Solver"]["Linear"]["DivFreeMaxIts"] = 0;
+    }
+    return config;
+  };
+  const auto modes = RunEigenmode(Config(true), temp_dir, "projection");
+  const auto reference = RunEigenmode(Config(false), temp_dir, "reference");
+  const std::size_t n = eigenmode["N"];
+  REQUIRE(modes.f.size() >= n);
+  REQUIRE(reference.f.size() >= n);
+  const auto energy = ReadColumn(temp_dir / "projection" / "domain-E.csv", "E_elec[1] (J)");
+  const auto energy_ref =
+      ReadColumn(temp_dir / "reference" / "domain-E.csv", "E_elec[1] (J)");
+  REQUIRE(energy.size() >= n);
+  REQUIRE(energy_ref.size() >= n);
+  auto Q = [](std::complex<double> f) { return std::abs(f) / (2.0 * std::abs(f.imag())); };
+  for (std::size_t i = 0; i < n; i++)
+  {
+    const auto f = modes.f[i], f_ref = reference.f[i];
+    CAPTURE(i, f, f_ref, modes.backward_error[i], energy[i], energy_ref[i]);
+    CHECK(std::abs(f.real() - f_ref.real()) <= 1.0e-10 * f_ref.real());
+    CHECK(std::abs(Q(f) - Q(f_ref)) <= 1.0e-10 * Q(f_ref));
+    CHECK(modes.backward_error[i] <= 1.0e-10);
+    CHECK(std::abs(energy[i] / energy_ref[i] - 1.0) <= 1.0e-8);
   }
 }
 

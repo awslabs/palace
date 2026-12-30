@@ -8,7 +8,7 @@ inputs:
   spack-packages-commit:
     description: 'spack-packages commit used by the builtin Spack repository'
     required: false
-    default: 'fd6c02f892f5b1b4564f3f26a12214fe304ac615'
+    default: '83a7913e7f6e0f46b403dca3f1bba7598d3d188e'
   target:
     description: >-
       Spack microarchitecture to build for (e.g. x86_64_v3, neoverse_v2).
@@ -21,14 +21,6 @@ inputs:
 runs:
   using: composite
   steps:
-    # Spack v1.2 vendors archspec 0.2.6, which does not know neoverse_v3
-    # (Graviton5). Extend it with spack_repo/archspec until Spack ships an
-    # archspec that includes archspec/archspec-json#168. The container build sets
-    # the same variable in PalaceDockerfile.
-    - name: Extend archspec
-      shell: bash
-      run: echo "ARCHSPEC_EXTENSION_CPU_DIR=$GITHUB_WORKSPACE/spack_repo/archspec" >> "$GITHUB_ENV"
-
     # .git is excluded from the build context, so describe the version here and
     # pass it to the build. Runs before any step that edits tracked files (e.g.
     # the target pin rewrites spack.yaml), which would mark the version -dirty.
@@ -94,7 +86,7 @@ runs:
       continue-on-error: true
       shell: bash
       run: |
-        for ppa in apptainer/ppa ubuntu-toolchain-r/test; do
+        for ppa in apptainer/ppa; do
           key_file="$GITHUB_ACTION_PATH/apt-keys/${ppa/\//-}.asc"
           pinned=$(gpg --show-keys --with-colons "$key_file" | awk -F: '/^fpr/ {print $10; exit}')
           if ! current=$(curl -fsS --max-time 15 --retry 1 "https://api.launchpad.net/1.0/~${ppa%/*}/+archive/ubuntu/${ppa#*/}" |
@@ -214,7 +206,6 @@ runs:
             --build-arg "PALACE_TARGET=$PALACE_TARGET" \
             --build-arg "SPACK_PACKAGES_COMMIT=$SPACK_PACKAGES_COMMIT" \
             --build-arg "PALACE_GIT_COMMIT_ID=$PALACE_GIT_COMMIT_ID" \
-            --build-context "apt-keys=$GITHUB_ACTION_PATH/apt-keys" \
             -t "$IMAGE_NAME" .
         }
 

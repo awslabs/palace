@@ -258,6 +258,51 @@ SurfacePostOperator::FarFieldData::FarFieldData(const config::FarFieldPostData &
     interior = !mesh.GetFaceInformation(f).IsBoundary();
   }
   Mpi::GlobalOr(1, &interior, mesh.GetComm());
+  if (!interior)
+  {
+    return;
+  }
+
+  // The side of a face of an interior surface is undefined when the face lies on a plane
+  // through the center of the bounding box, as for a single plane across a periodic cell:
+  // it would then depend on the element numbering.
+  mfem::Vector bbmin, bbmax;
+  mesh::GetAxisAlignedBoundingBox(mesh, marker, true, bbmin, bbmax);
+  mfem::Vector x0(bbmin);
+  x0 += bbmax;
+  x0 *= 0.5;
+  const double tol = 1.0e-6 * bbmin.DistanceTo(bbmax);
+  const int sdim = mesh.SpaceDimension();
+  bool undefined = false;
+  for (int i = 0; i < mesh.GetNBE() && !undefined; i++)
+  {
+    if (!marker[mesh.GetBdrAttribute(i) - 1])
+    {
+      continue;
+    }
+    int f, o;
+    mesh.GetBdrElementFace(i, &f, &o);
+    if (mesh.GetFaceInformation(f).IsBoundary())
+    {
+      continue;
+    }
+    mfem::IsoparametricTransformation T;
+    mesh.GetBdrElementTransformation(i, &T);
+    const auto &ip = mfem::Geometries.GetCenter(T.GetGeometryType());
+    T.SetIntPoint(&ip);
+    double n_data[3], dx_data[3];
+    mfem::Vector n(n_data, sdim), dx(dx_data, sdim);
+    BdrGridFunctionCoefficient::GetNormal(T, n, false);
+    T.Transform(ip, dx);
+    dx -= x0;
+    undefined = (std::abs(n * dx) <= tol);
+  }
+  Mpi::GlobalOr(1, &undefined, mesh.GetComm());
+  MFEM_VERIFY(!undefined,
+              "A face of the interior far-field surface lies on a plane through the center "
+              "of the bounding box of the surface, which leaves the side it is traced from "
+              "undefined: use an exterior boundary, a plane on each side of the structure, "
+              "or a closed surface!");
 }
 
 SurfacePostOperator::SurfacePostOperator(const config::BoundaryPostData &postpro,
@@ -1003,6 +1048,7 @@ std::vector<std::array<std::complex<double>, 3>> SurfacePostOperator::GetFarFiel
   // everything at the end. We make them std::vector<std::array<double, 3>>
   // because we want a very simple memory layout so that we can reduce
   // everything with two MPI calls.
+  const auto k_F = mat_op.GetFloquetWaveVector(omega.real());
   std::vector<std::array<double, 3>> integrals_r(theta_phi_pairs.size());
   std::vector<std::array<double, 3>> integrals_i(theta_phi_pairs.size());
 
@@ -1016,7 +1062,7 @@ std::vector<std::array<std::complex<double>, 3>> SurfacePostOperator::GetFarFiel
     const auto *ir =
         &mfem::IntRules.Get(fe->GetGeomType(), fem::DefaultIntegrationOrder::Get(*T));
 
-    AddStrattonChuIntegrandAtElement(E, B, mat_op, c0, omega.real(), omega.imag(),
+    AddStrattonChuIntegrandAtElement(E, B, mat_op, c0, omega.real(), omega.imag(), k_F,
                                      r_naughts, *T, *ir, integrals_r, integrals_i);
   }
 

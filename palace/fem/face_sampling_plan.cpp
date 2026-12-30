@@ -225,9 +225,10 @@ std::atomic<long long> FaceSamplingPlan::builds{0};
 std::atomic<long long> FaceSamplingPlan::reuses{0};
 
 FaceSamplingPlan::FaceSamplingPlan(const Mesh &mesh_,
-                                   const mfem::Array<int> &bdr_attr_marker, int lod_)
+                                   const mfem::Array<int> &bdr_attr_marker, int lod_,
+                                   bool two_sided_)
   : mesh(&mesh_), mesh_sequence(mesh_.Get().GetSequence()),
-    nodes_sequence(mesh_.Get().GetNodesSequence()), lod(lod_)
+    nodes_sequence(mesh_.Get().GetNodesSequence()), lod(lod_), two_sided(two_sided_)
 {
   MFEM_VERIFY(lod >= 0, "Boundary face sampling level of detail must be non-negative!");
   marker.assign(bdr_attr_marker.begin(), bdr_attr_marker.end());
@@ -320,6 +321,34 @@ FaceSamplingPlan::FaceSamplingPlan(const Mesh &mesh_,
     buffer_bases[i] = num_points;
     num_points += nq;
     entries.push_back(std::move(entry));
+  }
+
+  // Output layout: the cells of the boundary elements share the trace layout, and the
+  // side-B cells of the interior boundary elements follow when two-sided.
+  num_output_points = num_points;
+  output_bases = buffer_bases;
+  output_bdr_elems.resize(pmesh.GetNBE());
+  std::iota(output_bdr_elems.begin(), output_bdr_elems.end(), 0);
+  output_domain_attrs.assign(pmesh.GetNBE(), 0);
+  for (const auto &entry : entries)
+  {
+    output_domain_attrs[entry.bdr_elem] = pmesh.GetAttribute(entry.elem_a);
+  }
+  if (two_sided)
+  {
+    for (auto &entry : entries)
+    {
+      if (entry.elem_b < 0)
+      {
+        continue;
+      }
+      entry.output_base_b = num_output_points;
+      output_bases.push_back(num_output_points);
+      output_bdr_elems.push_back(entry.bdr_elem);
+      output_domain_attrs.push_back(entry.ghost_b ? entry.ghost_attr
+                                                  : pmesh.GetAttribute(entry.elem_b));
+      num_output_points += static_cast<int>(entry.points_a.size());
+    }
   }
 
   // Coalesce only NC coarse-owner leaf routes. A group is activated only when the
@@ -445,6 +474,52 @@ FaceSamplingPlan::FaceSamplingPlan(const Mesh &mesh_,
   }
 
   ++builds;
+}
+
+std::vector<double> FaceSamplingPlan::OutputNormals() const
+{
+  // The normal of the boundary element Jacobian (mfem::CalcOrtho) points out of FET.Elem1
+  // when the boundary element and its face have the same orientation (flip), and into it
+  // otherwise. Side A takes the normal into FET.Elem1, side B the opposite one, as the
+  // surface charge and current of the boundary output.
+  const mfem::ParMesh &pmesh = mesh->Get();
+  const int sdim = pmesh.SpaceDimension();
+  const int rdim = pmesh.Dimension() - 1;
+  std::vector<double> normals(static_cast<std::size_t>(sdim) * num_output_points, 0.0);
+  mfem::DenseMatrix J(sdim, rdim);
+  mfem::Vector n(sdim);
+  for (const auto &entry : entries)
+  {
+    const int nq = static_cast<int>(entry.points_a.size());
+    MFEM_VERIFY(entry.face_jacobians.size() == static_cast<std::size_t>(sdim * rdim * nq),
+                "Face sampling plan has an invalid Jacobian descriptor!");
+    for (int side = 0; side < 2; side++)
+    {
+      const int base = OutputBase(entry, side);
+      if (base < 0)
+      {
+        continue;
+      }
+      const double sign = ((side == 0) == entry.flip) ? -1.0 : 1.0;
+      for (int q = 0; q < nq; q++)
+      {
+        for (int d = 0; d < rdim; d++)
+        {
+          for (int c = 0; c < sdim; c++)
+          {
+            J(c, d) = entry.face_jacobians[(c + sdim * d) * nq + q];
+          }
+        }
+        mfem::CalcOrtho(J, n);
+        n *= sign / n.Norml2();
+        for (int c = 0; c < sdim; c++)
+        {
+          normals[static_cast<std::size_t>(c) * num_output_points + base + q] = n(c);
+        }
+      }
+    }
+  }
+  return normals;
 }
 
 bool FaceSamplingPlan::Matches(const Mesh &other, const mfem::Array<int> &bdr_attr_marker,

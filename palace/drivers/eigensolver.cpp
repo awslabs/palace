@@ -7,15 +7,20 @@
 #include <array>
 #include <complex>
 #include <functional>
+#include <map>
 #include <numbers>
+#include <optional>
 #include <vector>
 #include <mfem.hpp>
+#include <nlohmann/json.hpp>
 #include "drivers/fluxerrorestimator.hpp"
 #include "fem/errorindicator.hpp"
 #include "fem/fieldtransfer.hpp"
 #include "fem/mesh.hpp"
+#include "fem/shapederivativeform.hpp"
 #include "linalg/arpack.hpp"
 #include "linalg/divfree.hpp"
+#include "linalg/energybalance.hpp"
 #include "linalg/errorestimator.hpp"
 #include "linalg/floquetcorrection.hpp"
 #include "linalg/ksp.hpp"
@@ -26,8 +31,10 @@
 #include "linalg/vector.hpp"
 #include "models/lumpedportoperator.hpp"
 #include "models/postoperator.hpp"
+#include "models/sensitivity.hpp"
 #include "models/spaceoperator.hpp"
 #include "utils/communication.hpp"
+#include "utils/enum_string.hpp"
 #include "utils/iodata.hpp"
 #include "utils/permittivitymodel.hpp"
 #include "utils/timer.hpp"
@@ -39,6 +46,40 @@ using namespace std::complex_literals;
 
 namespace
 {
+
+// The properties of a material which the eigenmodes depend on.
+std::vector<MaterialProperty> GetMaterialProperties(const config::MaterialData &material)
+{
+  auto IsNonzero = [](const auto &tensor)
+  { return std::ranges::any_of(tensor.s, [](double v) { return v != 0.0; }); };
+  std::vector<MaterialProperty> properties = {MaterialProperty::PERMITTIVITY};
+  if (IsNonzero(material.tandelta))
+  {
+    properties.push_back(MaterialProperty::LOSS_TANGENT);
+  }
+  if (IsNonzero(material.sigma))
+  {
+    properties.push_back(MaterialProperty::CONDUCTIVITY);
+  }
+  properties.push_back(MaterialProperty::PERMEABILITY);
+  if (material.lambda_L > 0.0)
+  {
+    properties.push_back(MaterialProperty::LONDON_DEPTH);
+  }
+  return properties;
+}
+
+// The unconjugated product xᵀ A x.
+std::complex<double> TransposeProduct(MPI_Comm comm, const ComplexOperator &A,
+                                      const ComplexVector &x, ComplexVector &y)
+{
+  A.Mult(x, y);
+  std::complex<double> dot = {
+      linalg::LocalDot(x.Real(), y.Real()) - linalg::LocalDot(x.Imag(), y.Imag()),
+      linalg::LocalDot(x.Real(), y.Imag()) + linalg::LocalDot(x.Imag(), y.Real())};
+  Mpi::GlobalSum(1, &dot, comm);
+  return dot;
+}
 
 // Add the eigenpair (λ, x) to the combinations v = Σᵢ xᵢ / ‖xᵢ‖ and, if v_lambda is given,
 // v_lambda = Σᵢ λᵢ xᵢ / ‖xᵢ‖, from which the next adaptation iteration starts. Returns
@@ -229,7 +270,7 @@ EigenSolver::Solve(const std::vector<std::unique_ptr<Mesh>> &mesh) const
     for (std::size_t m = 0; m < mat_op.NumFrequencyDependentPermittivityMaterials(); m++)
     {
       if (mat_op.HasFrequencyDependentPermittivitySupport(m) &&
-          mat_op.HasDjordjevicSarkarPermittivity(m))
+          mat_op.HasNonRationalPermittivity(m))
       {
         poles_only = false;
       }
@@ -285,6 +326,13 @@ EigenSolver::Solve(const std::vector<std::unique_ptr<Mesh>> &mesh) const
   const bool exact_poles = poles_only && !pole_ops.empty();
   const bool hybrid_seed =
       has_A2 && nonlinear_type == NonlinearEigenSolver::HYBRID && !exact_poles;
+  // Unrefined, the eigenpairs are those of the interpolation of the nonlinear problem, and
+  // their derivatives are not those of the problem.
+  MFEM_VERIFY(
+      iodata.sensitivity.empty() || !hybrid_seed ||
+          iodata.solver.eigenmode.refine_nonlinear,
+      "Eigenmode sensitivities need the eigenpairs of the nonlinear problem refined "
+      "(config[\"Solver\"][\"Eigenmode\"][\"RefineNonlinear\"])!");
   const bool seed_poles = hybrid_seed && !pole_ops.empty();
   if (hybrid_seed || nonlinear_type == NonlinearEigenSolver::SLP)
   {
@@ -578,13 +626,40 @@ EigenSolver::Solve(const std::vector<std::unique_ptr<Mesh>> &mesh) const
       eigen->SetOperators(*K, *M, scale);
     }
   }
-  eigen->SetNumModes(iodata.solver.eigenmode.n, iodata.solver.eigenmode.max_size);
+  const int max_size = subspace_growth.GetMaxSize(iodata.solver.eigenmode.n,
+                                                  iodata.solver.eigenmode.max_size,
+                                                  space_op.GetNDSpace().GlobalTrueVSize());
+  eigen->SetNumModes(iodata.solver.eigenmode.n, max_size);
   const double tol =
       hybrid_seed ? iodata.solver.eigenmode.linear_tol : iodata.solver.eigenmode.tol;
-  eigen->SetTol(tol);
+  // The seed solve of the hybrid eigensolver keeps its tolerance with the grown subspace:
+  // the refinement of its eigenpairs sets their error.
+  const double eps_tol =
+      hybrid_seed ? tol
+                  : SubspaceGrowth::GetTol(tol, max_size, iodata.solver.eigenmode.max_size);
+  if (max_size > iodata.solver.eigenmode.max_size)
+  {
+    Mpi::Print(
+        " Krylov subspace of {:d} vectors and tolerance {:.2e}: a previous solve took "
+        "more than {:d} cycles\n",
+        max_size, eps_tol, SubspaceGrowth::max_cycles);
+  }
+  eigen->SetTol(eps_tol);
   eigen->SetMaxIter(iodata.solver.eigenmode.max_it);
   Mpi::Print(" Scaling γ = {:.3e}, δ = {:.3e}\n", eigen->GetScalingGamma(),
              eigen->GetScalingDelta());
+
+  // For problems with damping, exclude the strongly damped and growing modes from the
+  // search, whose slow convergence can stall the others.
+  const bool q_region = type == EigenSolverBackend::SLEPC &&
+                        nonlinear_type != NonlinearEigenSolver::SLP && (C || has_A2) &&
+                        iodata.solver.eigenmode.min_q > 0.5;
+  if (q_region)
+  {
+    Mpi::Print(" Eigenvalue search excludes modes with |Q| < {:.3g}\n",
+               iodata.solver.eigenmode.min_q);
+    eigen->SetMinQualityFactor(iodata.solver.eigenmode.min_q);
+  }
 
   // If desired, use an M-inner product for orthogonalizing the eigenvalue subspace. The
   // constructed matrix just references the real SPD part of the mass matrix (no copy is
@@ -608,14 +683,15 @@ EigenSolver::Solve(const std::vector<std::unique_ptr<Mesh>> &mesh) const
       !space_op.GetMaterialOp().HasWaveVector() &&
       !space_op.GetMaterialOp().HasLondonDepth() &&
       !space_op.GetMaterialOp().HasFrequencyDependentPermittivity() &&
-      !space_op.GetMaterialOp().HasPML())
+      !space_op.GetMaterialOp().HasPML() && !space_op.GetMaterialOp().HasConductivity())
   {
     Mpi::Print(" Configuring divergence-free projection\n");
     constexpr int divfree_verbose = 0;
     divfree = std::make_unique<DivFreeSolver<ComplexVector>>(
-        space_op.GetMaterialOp(), space_op.GetNDSpace(), space_op.GetH1Spaces(),
-        space_op.GetAuxBdrTDofLists(), iodata.solver.linear.divfree_tol,
-        iodata.solver.linear.divfree_max_it, divfree_verbose);
+        space_op.GetMaterialOp(), space_op.GetMassBdrCoefficient(), space_op.GetNDSpace(),
+        space_op.GetH1Spaces(), space_op.GetAuxBdrTDofLists(), *M,
+        iodata.solver.linear.divfree_tol, iodata.solver.linear.divfree_max_it,
+        divfree_verbose);
     eigen->SetDivFreeProjector(*divfree);
   }
   else if (iodata.solver.linear.divfree_max_it > 0 &&
@@ -624,6 +700,19 @@ EigenSolver::Solve(const std::vector<std::unique_ptr<Mesh>> &mesh) const
     Mpi::Print(" Skipping divergence-free projection for frequency-dependent permittivity: "
                "the fixed ε∞ projector does not enforce ∇·(ε(ω)E) = 0 at material "
                "interfaces.\n");
+  }
+  else if (iodata.solver.linear.divfree_max_it > 0 &&
+           space_op.GetMaterialOp().HasConductivity() &&
+           !space_op.GetMaterialOp().HasWaveVector() &&
+           !space_op.GetMaterialOp().HasLondonDepth() && !space_op.GetMaterialOp().HasPML())
+  {
+    // With the conductivity, the eigenvectors satisfy ∇·((iωε + σ)E) = 0, and projecting
+    // the vectors of the eigenvalue solve with ∇·(εE) = 0 at the interfaces of conductive
+    // regions changes its modes: for example by a relative 8e-4 in the frequency and 5.5e-3
+    // in the Q of eig.csv for a cavity half filled with σ = 0.2 ωε.
+    Mpi::Print(" Skipping divergence-free projection for conductivity: the projector with "
+               "the permittivity does not enforce ∇·((iωε + σ)E) = 0 at the interfaces of "
+               "conductive regions.\n");
   }
 
   // If using Floquet BCs, a correction term (kp x E) needs to be added to the B field.
@@ -636,11 +725,8 @@ EigenSolver::Solve(const std::vector<std::unique_ptr<Mesh>> &mesh) const
   }
 
   // With adaptive mesh refinement, the SLEPc Krylov-Schur solver can start from the
-  // eigenvectors of the previous solve (warm start). Its more accurate first Krylov cycle
-  // can cost more than a warm start saves on solves of two cycles: the eigenvectors are
-  // kept only if the last solve without a warm start took three cycles or more, and only if
-  // the adaptation goes on.
-  constexpr int min_cold_its = 3;
+  // eigenvectors of the previous solve (warm start), if the adaptation goes on and
+  // WarmStartGate allows it.
   const auto &eigenmode = iodata.solver.eigenmode;
   const auto &refinement = iodata.model.refinement;
   const int adapt_it = num_solves++;
@@ -691,6 +777,7 @@ EigenSolver::Solve(const std::vector<std::unique_ptr<Mesh>> &mesh) const
       {
         eigen->SetInitialSpace(v);  // Copies the vector
       }
+      eigen->SetWarmStart(true);
 
       // A warm-started solve converges after few linear solves, and their error, kept in
       // the Krylov vectors through the restarts, is not seen by the error estimate of the
@@ -702,10 +789,13 @@ EigenSolver::Solve(const std::vector<std::unique_ptr<Mesh>> &mesh) const
     }
     else
     {
-      if (adapt_it > 0 && can_warm_start && last_cold_its < min_cold_its)
+      if (adapt_it > 0 && can_warm_start && !warm_start_gate.Next(q_region))
       {
-        Mpi::Print(" No warm start: the last solve without one took {:d} Krylov cycle{}\n",
-                   last_cold_its, (last_cold_its > 1) ? "s" : "");
+        const int its = warm_start_gate.GetLastColdIterations();
+        Mpi::Print(
+            " No warm start: the last solve without one took {:d} Krylov cycle{}{}\n", its,
+            (its > 1) ? "s" : "",
+            (q_region && its == 2) ? ", and a warm start after one took two or more" : "");
       }
       Mpi::Print(" Using {} starting vector\n",
                  eigenmode.init_v0_const ? "constant" : "random");
@@ -812,10 +902,8 @@ EigenSolver::Solve(const std::vector<std::unique_ptr<Mesh>> &mesh) const
   BlockTimer bt1(Timer::EPS);
   Mpi::Print("\n");
   int num_conv = eigen->Solve();
-  if (num_warm == 0)
-  {
-    last_cold_its = eigen->GetNumIterations();
-  }
+  warm_start_gate.Update(num_warm > 0, eigen->GetNumIterations());
+  subspace_growth.Update(q_region, eigen->GetNumIterations());
   {
     std::complex<double> lambda = (num_conv > 0) ? eigen->GetEigenvalue(0) : 0.0;
     Mpi::Print(" Found {:d} converged eigenvalue{}{}\n", num_conv,
@@ -886,13 +974,19 @@ EigenSolver::Solve(const std::vector<std::unique_ptr<Mesh>> &mesh) const
     eigen->SetBMat(*KM);
     eigen->RescaleEigenvectors(num_report);
   }
-  std::vector<std::complex<double>> eigenvalues(num_report);
+  std::vector<std::complex<double>> eigenvalues(num_report), omegas(num_report);
   std::vector<double> errors_bkwd(num_report), errors_abs(num_report);
+  // Modes whose eigenvalue differs from the energy balance by more than 10 times the
+  // tolerance, and modes for which the eigenvalue is kept, by reason.
+  const double tol_eb = 10.0 * iodata.solver.eigenmode.tol;
+  std::vector<int> modes_eb;
+  double max_error_eb = 0.0;
+  std::map<EnergyBalanceStatus, std::vector<int>> modes_kept;
 
   // Combine the converged eigenvectors to start the next adaptation iteration: only the
   // combinations follow the refinement and rebalancing of the mesh.
   const bool combine_eigenvectors =
-      can_warm_start && last_cold_its >= min_cold_its && adapt_it < refinement.max_it;
+      can_warm_start && warm_start_gate.Next(q_region) && adapt_it < refinement.max_it;
   ComplexVector v_comb, v_comb_lambda;
   int num_combined = 0;
   if (combine_eigenvectors)
@@ -918,16 +1012,72 @@ EigenSolver::Solve(const std::vector<std::unique_ptr<Mesh>> &mesh) const
   }
   ComplexVector E(Curl.Width());
   E.UseDevice(true);
-  for (int i = 0; i < num_report; i++)
   {
-    eigenvalues[i] = eigen->GetEigenvalue(i);
-    errors_bkwd[i] = eigen->GetError(i, EigenvalueSolver::ErrorType::BACKWARD);
-    errors_abs[i] = eigen->GetError(i, EigenvalueSolver::ErrorType::ABSOLUTE);
-    if (stage_eigenvectors)
+    // The frequency reported for each mode keeps the real part of the eigenvalue and takes
+    // the imaginary part from the energy balance of the eigenvector, with the operators of
+    // the problem it solves (the frequency-dependent terms of a nonlinear problem
+    // included): see GetEnergyBalanceFrequency.
+    ComplexVector y(Curl.Width());
+    y.UseDevice(true);
+    // As funcA2_full, with no value where a wave port mode solve does not converge, instead
+    // of an error after the eigenvalue solve.
+    const ExtraSystemMatrixFunction funcA2_eb = [&space_op](std::complex<double> lambda)
+        -> std::optional<std::unique_ptr<ComplexOperator>>
     {
+      auto A2 = space_op.TryGetExtraSystemOperator(lambda / 1i, Operator::DIAG_ZERO);
+      if (!A2.available)
+      {
+        return std::nullopt;
+      }
+      return std::move(A2.A2);
+    };
+    for (int i = 0; i < num_report; i++)
+    {
+      eigenvalues[i] = eigen->GetEigenvalue(i);
+      errors_bkwd[i] = eigen->GetError(i, EigenvalueSolver::ErrorType::BACKWARD);
+      errors_abs[i] = eigen->GetError(i, EigenvalueSolver::ErrorType::ABSOLUTE);
       eigen->GetEigenvector(i, E);
-      E.Get(eigenvectors[i].data(), E.Size(), false);
+
+      // Linear EVP has eigenvalue μ = -λ² = ω², quadratic EVP solves for eigenvalue λ = iω.
+      const std::complex<double> omega =
+          (!has_C && !has_A2) ? std::sqrt(eigenvalues[i]) : eigenvalues[i] / 1i;
+      const auto eb = GetEnergyBalanceFrequency(space_op.GetComm(), E, omega, *K, C.get(),
+                                                *M, has_A2 ? &funcA2_eb : nullptr, y);
+      omegas[i] = eb.omega;
+      if (eb.status != EnergyBalanceStatus::CONVERGED)
+      {
+        modes_kept[eb.status].push_back(i + 1);
+      }
+      if (i < num_requested)
+      {
+        // Relative difference of the eigenvalue and the frequency of the mode, that of
+        // their imaginary parts (a NaN is listed, but not kept as the maximum).
+        const double error_eb = std::abs(omega - omegas[i]) / std::abs(omegas[i]);
+        if (!(error_eb <= tol_eb))
+        {
+          modes_eb.push_back(i + 1);
+          max_error_eb = std::max(max_error_eb, error_eb);
+        }
+      }
+      if (stage_eigenvectors)
+      {
+        E.Get(eigenvectors[i].data(), E.Size(), false);
+      }
     }
+  }
+  // The linear solver, its operator and its preconditioner are no longer needed: the
+  // eigenvalue solvers compute the eigenvectors in Solve (see RescaleEigenvectors). Release
+  // them, so that the sensitivities and the postprocessing do not add to their memory.
+  ksp.reset();
+  P.reset();
+  A.reset();
+
+  // The sensitivities at the frequencies of the modes, as reported: their imaginary parts
+  // are those of the energy balance, which keeps the quality factor of a weakly damped mode
+  // accurate.
+  if (!iodata.sensitivity.empty())
+  {
+    PostprocessSensitivities(space_op, *eigen, C.get(), *M, has_A2, omegas);
   }
 
   // The target window is checked with the configuration; a mode may converge outside it.
@@ -956,14 +1106,49 @@ EigenSolver::Solve(const std::vector<std::unique_ptr<Mesh>> &mesh) const
       }
     }
   }
+  // A mode may also converge outside the tables of the conductor terms, which hold the
+  // conductivity constant there, or where its first-order continuation to the complex
+  // frequency of the mode is inaccurate.
+  const auto conductor_terms =
+      permittivity::ConductorTerms(iodata.domains, iodata.boundaries);
+  std::vector<int> modes_table, modes_continuation;
+  for (int i = 0; i < num_report && !conductor_terms.empty(); i++)
+  {
+    switch (permittivity::GetConductorTermAccuracy(conductor_terms, eigenvalues[i] / 1i))
+    {
+      case permittivity::ConductorTermAccuracy::OUTSIDE_TABLE:
+        modes_table.push_back(i + 1);
+        break;
+      case permittivity::ConductorTermAccuracy::INACCURATE_CONTINUATION:
+        modes_continuation.push_back(i + 1);
+        break;
+      case permittivity::ConductorTermAccuracy::ACCURATE:
+        break;
+    }
+  }
+  if (!modes_table.empty())
+  {
+    const bool plural = modes_table.size() > 1;
+    Mpi::Warning("Eigenmode{} {} {} outside the frequencies of a TabulatedConductivity "
+                 "permittivity term, which holds its conductivity constant there, so that "
+                 "{} not accurate!\n",
+                 plural ? "s" : "", fmt::join(modes_table, ", "), plural ? "lie" : "lies",
+                 plural ? "they are" : "it is");
+  }
+  if (!modes_continuation.empty())
+  {
+    Mpi::Warning("The conductivity of the conductor permittivity terms is continued to the "
+                 "complex frequency of eigenmode{} {} from its real part to first order, "
+                 "which is not accurate at Q < 10 or above the gap frequency 2Δ/h of a "
+                 "MattisBardeen term!\n",
+                 (modes_continuation.size() > 1) ? "s" : "",
+                 fmt::join(modes_continuation, ", "));
+  }
 
   if (stage_eigenvectors)
   {
     eigen.reset();
     KM.reset();
-    ksp.reset();
-    P.reset();
-    A.reset();
     divfree.reset();
     Kp.reset();
     Cp.reset();
@@ -996,20 +1181,10 @@ EigenSolver::Solve(const std::vector<std::unique_ptr<Mesh>> &mesh) const
   std::vector<int> longitudinal;
   for (int i = 0; i < num_report; i++)
   {
-    // Get the eigenvalue and relative error.
-    std::complex<double> omega = eigenvalues[i];
+    // Get the frequency of the mode and the errors of the eigenpair.
+    std::complex<double> omega = omegas[i];
     double error_bkwd = errors_bkwd[i];
     double error_abs = errors_abs[i];
-    if (!has_C && !has_A2)
-    {
-      // Linear EVP has eigenvalue μ = -λ² = ω².
-      omega = std::sqrt(omega);
-    }
-    else
-    {
-      // Quadratic EVP solves for eigenvalue λ = iω.
-      omega /= 1i;
-    }
 
     // Compute B = -1/(iω) ∇ x E on the true dofs, and set the internal GridFunctions in
     // PostOperator for all postprocessing operations.
@@ -1062,6 +1237,61 @@ EigenSolver::Solve(const std::vector<std::unique_ptr<Mesh>> &mesh) const
         (longitudinal.size() > 1) ? "have" : "has", longitudinal_tol);
   }
   post_op.MeasureFinalize(indicator);
+  if (!modes_kept.empty())
+  {
+    std::string reasons;
+    for (const auto &[status, modes] : modes_kept)
+    {
+      const char *reason = "";
+      switch (status)
+      {
+        case EnergyBalanceStatus::NO_ROOT:
+          reason = "no decay rate balances the imaginary part of the energy balance at the "
+                   "frequency of the eigenvalue";
+          break;
+        case EnergyBalanceStatus::NOT_CONVERGED:
+          reason = "the energy balance did not converge with the frequency-dependent terms";
+          break;
+        case EnergyBalanceStatus::NOT_EVALUATED:
+          reason = "the frequency-dependent terms could not be evaluated near the "
+                   "eigenvalue (a wave port mode solve did not converge)";
+          break;
+        case EnergyBalanceStatus::UNBALANCED:
+          reason = "the eigenvector does not balance its magnetic and electric energies at "
+                   "the frequency of the eigenvalue, so that it does not solve the problem "
+                   "there (as for a spurious gradient field)";
+          break;
+        case EnergyBalanceStatus::CONVERGED:
+          break;
+      }
+      reasons += fmt::format("\n Mode{} {}: {}", (modes.size() > 1) ? "s" : "",
+                             fmt::join(modes, ", "), reason);
+    }
+    Mpi::Warning("Im{{f}} and Q of the following modes are those of the eigenvalue, not of "
+                 "the energy balance of the eigenvector:{}\n",
+                 reasons);
+  }
+  if (!modes_eb.empty())
+  {
+    // The absolute error of an eigenvalue is shared by its real and imaginary parts, while
+    // the energy balance of the eigenvector, which gives the imaginary part of the reported
+    // frequency, is not affected by the error of the eigenvalue.
+    const bool unrefined = hybrid_seed && !iodata.solver.eigenmode.refine_nonlinear;
+    const bool plural = modes_eb.size() > 1;
+    Mpi::Warning("The eigenvalue{} of mode{} {} differ{} from the energy balance of the "
+                 "eigenvector{} by {}a relative {:.2e}, more than 10 times "
+                 "config[\"Solver\"][\"Eigenmode\"][\"Tol\"]: {}!\n",
+                 plural ? "s" : "", plural ? "s" : "", fmt::join(modes_eb, ", "),
+                 plural ? "" : "s", plural ? "s" : "", plural ? "up to " : "", max_error_eb,
+                 unrefined
+                     ? "the eigenpairs of the nonlinear problem are not refined "
+                       "(config[\"Solver\"][\"Eigenmode\"][\"RefineNonlinear\"]), and the "
+                       "frequencies are not accurate"
+                     : "the eigenvalues are not converged to the tolerance. Im{f} and Q "
+                       "are those of the energy balance, while Re{f}, that of the "
+                       "eigenvalue, can be off by a similar amount, which a smaller "
+                       "config[\"Solver\"][\"Linear\"][\"Tol\"] reduces");
+  }
   if (num_combined > 0 && ContinueAdaptation(adapt_it, space_op.GlobalTrueVSize(),
                                              indicator.Norml2(space_op.GetComm())))
   {
@@ -1078,6 +1308,335 @@ EigenSolver::Solve(const std::vector<std::unique_ptr<Mesh>> &mesh) const
     prev_num_eigenvectors = num_combined;
   }
   return {indicator, space_op.GlobalTrueVSize()};
+}
+
+void EigenSolver::PostprocessSensitivities(
+    SpaceOperator &space_op, const EigenvalueSolver &eigen, const ComplexOperator *C,
+    const ComplexOperator &M, bool has_A2,
+    const std::vector<std::complex<double>> &omega) const
+{
+  // T(λ) = K + λ C + λ² M + A2(λ), with λ = iω, is complex symmetric, so its left
+  // eigenvectors are its right ones: a simple eigenvalue changes by
+  // dλ = -xᵀ ∂T x / xᵀ T'(λ) x where T is holomorphic (see below where it is not), and no
+  // adjoint solve is needed. At fixed R, L and C of the lumped ports, the per-square values
+  // R q_e, L q_e and C / q_e of each element e change with its shape, through
+  // q_e = n w_e / l_e (see LumpedPortData).
+  const DesignVelocities velocities(design_velocities.get(), iodata, space_op.GetMesh());
+  std::unique_ptr<NodalGradients> gradients;
+  if (iodata.sensitivity.gradient)
+  {
+    gradients = std::make_unique<NodalGradients>(iodata, space_op.GetMesh());
+  }
+  const int n_modes = static_cast<int>(omega.size());
+  Mpi::Print("\nComputing the sensitivities of {:d} mode{}\n", n_modes,
+             (n_modes > 1) ? "s" : "");
+  const auto comm = space_op.GetComm();
+  const int size = space_op.GetNDSpace().GetTrueVSize();
+  ComplexVector x(size), y(size);
+  x.UseDevice(true);
+  y.UseDevice(true);
+
+  // The R, L and C of each element of the active lumped ports, and the derivatives of the
+  // logarithms of their per-square values with respect to the design parameters.
+  constexpr std::array<const char *, 3> port_elements = {"R", "L", "C"};
+  struct PortTerm
+  {
+    int idx, elem, element;
+  };
+  std::vector<PortTerm> port_terms;
+  const auto &lumped_port_op = space_op.GetLumpedPortOp();
+  for (const auto &[idx, data] : lumped_port_op)
+  {
+    if (!data.active)
+    {
+      continue;
+    }
+    for (std::size_t e = 0; e < data.elems.size(); e++)
+    {
+      for (int k = 0; k < 3; k++)
+      {
+        if (std::abs(std::array{data.R, data.L, data.C}[k]) > 0.0)
+        {
+          port_terms.push_back({idx, static_cast<int>(e), k});
+        }
+      }
+    }
+  }
+  std::vector<std::vector<double>> dlogc;
+  if (velocities.Size() > 0 && !port_terms.empty())
+  {
+    dlogc = velocities.Differentiate(
+        [&](const mfem::ParMesh &moved)
+        {
+          std::vector<double> logc;
+          std::unique_ptr<LumpedPortData> port;
+          for (std::size_t t = 0; t < port_terms.size(); t++)
+          {
+            const auto &term = port_terms[t];
+            if (t == 0 || term.idx != port_terms[t - 1].idx)
+            {
+              port = std::make_unique<LumpedPortData>(
+                  iodata.boundaries.lumpedport.at(term.idx), space_op.GetMaterialOp(),
+                  moved);
+            }
+            const double q = port->GetToSquare(*port->elems[term.elem]);
+            const double c =
+                std::array{port->R * q, port->L * q, port->C / q}[term.element];
+            logc.push_back(std::log(std::abs(c)));
+          }
+          return logc;
+        });
+  }
+
+  // xᵀ dT x for each port term is that of GetLumpedPortDerivatives at a0 = a1 = a2 = 1,
+  // times λ, 1 or λ² for R, L or C.
+  std::vector<std::unique_ptr<ComplexOperator>> port_ops(port_terms.size());
+  {
+    std::array<std::unique_ptr<ComplexOperator>, 3> dT;
+    for (std::size_t t = 0; t < port_terms.size(); t++)
+    {
+      const auto &term = port_terms[t];
+      if (t == 0 || term.idx != port_terms[t - 1].idx ||
+          term.elem != port_terms[t - 1].elem)
+      {
+        dT = space_op.GetLumpedPortDerivatives(term.idx, term.elem, 1.0, 1.0, 1.0);
+      }
+      port_ops[t] = std::move(dT[term.element]);
+    }
+  }
+
+  // The derivatives of ω of each mode with respect to each design parameter, then to
+  // relative changes of the properties of each material and of the R, L and C of each
+  // lumped port.
+  std::vector<std::string> names = velocities.GetNames();
+
+  // The derivatives of the K, C and M parts of T, which xᵀ dT x combines with 1, λ and λ²
+  // for each mode, and those of A2(ω) for each mode.
+  struct MaterialTerm
+  {
+    const std::vector<int> *attributes;
+    MaterialProperty property;
+    std::array<std::unique_ptr<ComplexOperator>, 3> parts;
+  };
+  std::vector<MaterialTerm> material_terms;
+  for (std::size_t k = 0; k < iodata.domains.materials.size(); k++)
+  {
+    const auto &material = iodata.domains.materials[k];
+    for (const auto property : GetMaterialProperties(material))
+    {
+      auto &term = material_terms.emplace_back(&material.attributes, property);
+      for (int j = 0; j < 3; j++)
+      {
+        term.parts[j] = space_op.GetSystemMaterialDerivative(
+            property, material.attributes, (j == 0) ? 1.0 : 0.0, (j == 1) ? 1.0 : 0.0,
+            (j == 2) ? 1.0 : 0.0, std::nullopt);
+      }
+      names.push_back(MaterialDerivativeName(k, ToString(property)));
+    }
+  }
+  std::map<std::pair<int, int>, std::size_t> port_names;
+  for (const auto &term : port_terms)
+  {
+    if (port_names.try_emplace({term.idx, term.element}, names.size()).second)
+    {
+      names.push_back(LumpedPortDerivativeName(term.idx, port_elements[term.element]));
+    }
+  }
+
+  // The derivatives with respect to a relative change of the width of each port element,
+  // to which its per-square values R q_e and L q_e are proportional and C / q_e inversely
+  // so, for the clients of the gradients to chain with the changes of q_e = n w_e / l_e.
+  std::map<std::pair<int, int>, std::size_t> width_names;
+  for (const auto &term : port_terms)
+  {
+    if (width_names.try_emplace({term.idx, term.elem}, names.size()).second)
+    {
+      names.push_back(LumpedPortWidthDerivativeName(term.idx, term.elem));
+    }
+  }
+  std::vector<std::vector<std::complex<double>>> domega(
+      names.size(), std::vector<std::complex<double>>(n_modes, 0.0));
+  std::vector<bool> degenerate(n_modes, false);
+
+  // f = Re{ω} / 2π and Q = |ω| / 2 |Im{ω}|, with dQ = ar Re{dω} + ai Im{dω}: {Q, ar, ai}.
+  // The quality factor of a mode without losses is not defined.
+  const double GHz = iodata.units.Dimensionalize<Units::ValueType::FREQUENCY>(1.0) /
+                     (2.0 * std::numbers::pi);
+  auto QualityFactor = [](std::complex<double> w) -> std::optional<std::array<double, 3>>
+  {
+    if (w.imag() == 0.0)
+    {
+      return std::nullopt;
+    }
+    const double Q = 0.5 * std::abs(w) / std::abs(w.imag());
+    return std::array{Q, Q * w.real() / std::norm(w),
+                      Q * (w.imag() / std::norm(w) - 1.0 / w.imag())};
+  };
+  for (int m = 0; m < n_modes; m++)
+  {
+    for (int k = 0; k < n_modes; k++)
+    {
+      if (k != m && std::abs(omega[k] - omega[m]) < 1.0e-6 * std::abs(omega[m]))
+      {
+        Mpi::Warning("Mode {:d} is degenerate, so its derivatives are not defined!\n",
+                     m + 1);
+        degenerate[m] = true;
+        break;
+      }
+    }
+    if (degenerate[m])
+    {
+      continue;
+    }
+    const std::complex<double> lambda = 1i * omega[m], lambda2 = lambda * lambda;
+    eigen.GetEigenvector(m, x);
+    // The derivatives d_r and d_i of xᵀ T x along the real and imaginary axes of λ. A2 is
+    // not holomorphic where it has the conductor terms of a conductivity boundary, which
+    // are continued from real frequencies to first order, so its two derivatives are taken.
+    std::complex<double> d_r = 2.0 * lambda * TransposeProduct(comm, M, x, y);
+    if (C)
+    {
+      d_r += TransposeProduct(comm, *C, x, y);
+    }
+    std::complex<double> d_i = 1i * d_r;
+    if (has_A2)
+    {
+      // Fourth-order central differences of xᵀ A2(λ) x along each axis.
+      const double h = 1.0e-3 * std::abs(lambda);
+      auto A2 = [&](std::complex<double> t)
+      {
+        auto A = space_op.GetExtraSystemMatrix((lambda + t) / 1i, Operator::DIAG_ZERO);
+        return A ? TransposeProduct(comm, *A, x, y) : 0.0;
+      };
+      auto Difference = [&](std::complex<double> e)
+      {
+        return (8.0 * (A2(h * e) - A2(-h * e)) - (A2(2.0 * h * e) - A2(-2.0 * h * e))) /
+               (12.0 * h);
+      };
+      d_r += Difference(1.0);
+      d_i += Difference(1i);
+    }
+
+    // For r = xᵀ ∂T x, dλ = dλ_r + i dλ_i solves r + d_r dλ_r + d_i dλ_i = 0, two real
+    // equations, so that dω = -i dλ is real-linear in r: dω = a Re{r} + b Im{r}. For a
+    // holomorphic T, d_i = i d_r, and dω = i r / d_r.
+    const double det = d_r.real() * d_i.imag() - d_i.real() * d_r.imag();
+    auto Solve = [&](std::complex<double> r)
+    {
+      const double dl_r = (d_i.real() * r.imag() - d_i.imag() * r.real()) / det;
+      const double dl_i = (d_r.imag() * r.real() - d_r.real() * r.imag()) / det;
+      return std::complex<double>(dl_i, -dl_r);
+    };
+    const std::complex<double> a = Solve(1.0), b = Solve(1i);
+    auto Omega = [&](std::complex<double> r) { return a * r.real() + b * r.imag(); };
+    auto Product = [&](const ComplexOperator *dT) -> std::complex<double>
+    { return dT ? TransposeProduct(comm, *dT, x, y) : 0.0; };
+    std::size_t k = 0;
+    if (velocities.Size() > 0 || gradients)
+    {
+      const auto dT = space_op.GetSystemShapeDerivative(1.0, lambda, lambda2, omega[m]);
+      Vector gr, gi;
+      GetComplexShapeGradient(*dT[0], *dT[1], x, gr, gi);
+      const auto dr = velocities.Contract(gr), di = velocities.Contract(gi);
+      for (std::size_t p = 0; p < velocities.Size(); p++)
+      {
+        domega[k++][m] = a * dr[p] + b * di[p];
+      }
+      if (gradients)
+      {
+        // The real and imaginary parts of the gradient of ω, a gr + b gi, and that of Q.
+        Vector dwr(gr), dwi(gr);
+        dwr *= a.real();
+        dwr.Add(b.real(), gi);
+        dwi *= a.imag();
+        dwi.Add(b.imag(), gi);
+        gradients->Add({{"Quantity", "Frequency"}, {"Mode", m + 1}}, dwr, GHz);
+        if (const auto q = QualityFactor(omega[m]))
+        {
+          dwr *= (*q)[1];
+          dwr.Add((*q)[2], dwi);
+          gradients->Add({{"Quantity", "QualityFactor"}, {"Mode", m + 1}}, dwr, 1.0);
+        }
+      }
+    }
+    for (const auto &term : material_terms)
+    {
+      auto r = Product(term.parts[0].get()) + lambda * Product(term.parts[1].get()) +
+               lambda2 * Product(term.parts[2].get());
+      if (has_A2)
+      {
+        const auto dA2 = space_op.GetSystemMaterialDerivative(
+            term.property, *term.attributes, 0.0, 0.0, 0.0, omega[m]);
+        r += Product(dA2.get());
+      }
+      domega[k++][m] = Omega(r);
+    }
+    const std::array<std::complex<double>, 3> port_scale = {lambda, 1.0, lambda2};
+    for (std::size_t t = 0; t < port_terms.size(); t++)
+    {
+      const auto &term = port_terms[t];
+      const auto dw = Omega(port_scale[term.element] * Product(port_ops[t].get()));
+      for (std::size_t p = 0; p < dlogc.size(); p++)
+      {
+        domega[p][m] += dw * dlogc[p][t];
+      }
+      domega[port_names.at({term.idx, term.element})][m] += dw;
+      domega[width_names.at({term.idx, term.elem})][m] += (term.element == 2) ? -dw : dw;
+    }
+  }
+
+  // The derivatives of a degenerate mode are not defined.
+  std::vector<int> modes(n_modes);
+  auto f = nlohmann::json::array(), Q = nlohmann::json::array();
+  std::vector<std::array<double, 2>> aQ(n_modes, {0.0, 0.0});
+  for (int m = 0; m < n_modes; m++)
+  {
+    const auto w = omega[m];
+    modes[m] = m + 1;
+    f.push_back(w.real() * GHz);
+    if (const auto q = QualityFactor(w))
+    {
+      Q.push_back((*q)[0]);
+      aQ[m] = {(*q)[1], (*q)[2]};
+    }
+    else
+    {
+      Q.push_back(nullptr);
+    }
+  }
+  nlohmann::json df = nlohmann::json::object(), dQ = nlohmann::json::object();
+  for (std::size_t k = 0; k < names.size(); k++)
+  {
+    auto &dfk = df[names[k]], &dQk = dQ[names[k]];
+    dfk = nlohmann::json::array();
+    dQk = nlohmann::json::array();
+    for (int m = 0; m < n_modes; m++)
+    {
+      const auto dw = domega[k][m];
+      if (degenerate[m])
+      {
+        dfk.push_back(nullptr);
+      }
+      else
+      {
+        dfk.push_back(GHz * dw.real());
+      }
+      if (Q[m].is_null() || degenerate[m])
+      {
+        dQk.push_back(nullptr);
+      }
+      else
+      {
+        dQk.push_back(aQ[m][0] * dw.real() + aQ[m][1] * dw.imag());
+      }
+    }
+  }
+  const nlohmann::json sensitivities = {
+      {"Frequency",
+       {{"Unit", "GHz"}, {"Modes", modes}, {"Value", f}, {"Derivatives", std::move(df)}}},
+      {"QualityFactor",
+       {{"Unit", ""}, {"Modes", modes}, {"Value", Q}, {"Derivatives", std::move(dQ)}}}};
+  WriteSensitivities(sensitivities, post_dir, comm, gradients.get());
 }
 
 }  // namespace palace

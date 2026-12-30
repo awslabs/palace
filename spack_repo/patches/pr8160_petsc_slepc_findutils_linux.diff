@@ -1,0 +1,28 @@
+diff --git a/repos/spack_repo/builtin/packages/petsc/package.py b/repos/spack_repo/builtin/packages/petsc/package.py
+index eb542204bd..739ac8ac24 100644
+--- a/repos/spack_repo/builtin/packages/petsc/package.py
++++ b/repos/spack_repo/builtin/packages/petsc/package.py
+@@ -319,7 +319,8 @@ class Petsc(Package, CudaPackage, ROCmPackage):
+         depends_on("python@2.6:2.8,3.4:")
+         depends_on("python@3.4:", when="@3.18:")
+         depends_on("python@:3.12", when="@:3.21")  # import xdrlib
+-        depends_on("findutils", when="@3.24: +fortran-bindings")
++        # The generator of the Fortran bindings runs find and xargs, which macOS always has
++        depends_on("findutils", when="@3.24: +fortran-bindings platform=linux")
+ 
+     # Other dependencies
+     # petsc-3.8+ uses default (float) metis with any (petsc) precision
+diff --git a/repos/spack_repo/builtin/packages/slepc/package.py b/repos/spack_repo/builtin/packages/slepc/package.py
+index 5e97359a54..181f641053 100644
+--- a/repos/spack_repo/builtin/packages/slepc/package.py
++++ b/repos/spack_repo/builtin/packages/slepc/package.py
+@@ -81,7 +81,8 @@ class Slepc(Package, CudaPackage, ROCmPackage):
+     # NOTE: make sure PETSc and SLEPc use the same python.
+     depends_on("python@2.6:2.8,3.4:", type="build")
+     depends_on("gmake", type="build")
+-    depends_on("findutils", type="build", when="@3.24: %petsc+fortran-bindings")
++    # The generator of the Fortran bindings runs find and xargs, which macOS always has
++    depends_on("findutils", type="build", when="@3.24: platform=linux %petsc+fortran-bindings")
+ 
+     # Cannot mix release and development versions of SLEPc and PETSc:
+     depends_on("petsc@main", when="@main")

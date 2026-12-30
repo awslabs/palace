@@ -20,7 +20,7 @@ index 10dd69af..72eac4ff 100644
 +    # The parallel CuDSSSolver of 4.10.0 does not set the device communicator that cuDSS 0.8
 +    # needs in the MGMN mode, so cuDSS crashes or hangs: mfem/mfem#5758
 +    patch(
-+        "https://github.com/mfem/mfem/pull/5758.patch?full_index=1",
++        "https://github.com/mfem/mfem/commit/6e14f8141825ad1e26c1b65c0655d73552b49c0c.patch?full_index=1",
 +        sha256="40dc11b96e7c396a1eda82830ee44a0a74b3966418249b4345bd312c389d0af6",
 +        when="@4.10.0+cudss+mpi ^cudss@0.8:",
 +    )

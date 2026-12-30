@@ -1685,8 +1685,9 @@ TEST_CASE_METHOD(test::SharedTempDir,
   const double interface_energy =
       0.5 * RefSurfaceCoefficientIntegral(pmesh, legacy, marker);
   DomainPostOperator domain_post(iodata.domains.postpro, mat_op, fem_op.GetNDSpace(),
-                                 fem_op.GetCurlSpace());
-  const double domain_energy = domain_post.GetElectricFieldEnergy(E, 0.0);
+                                 fem_op.GetH1Space(), fem_op.GetCurlSpace());
+  const double domain_energy = domain_post.GetElectricFieldEnergy(
+      E, 0.0, DomainPostOperator::ElectricEnergy::STORED, &En);
   const double participation = interface_energy / domain_energy;
 
   const auto &cache = post_op.Cache();
@@ -2904,7 +2905,10 @@ TEST_CASE("SurfaceFunctional FarField", "[surfacefunctional][Serial][Parallel][G
   MPI_Comm comm = MPI_COMM_WORLD;
   auto elem_type = GENERATE(mfem::Element::TETRAHEDRON, mfem::Element::HEXAHEDRON);
   auto order = GENERATE(1, 2);
-  CAPTURE(elem_type, order);
+  // With a Floquet wave vector, the fields are envelopes and both paths add the Floquet
+  // phase.
+  auto floquet = GENERATE(false, true);
+  CAPTURE(elem_type, order, floquet);
   fem::DefaultIntegrationOrder::p_trial = order;
   fem::DefaultIntegrationOrder::q_order_jac = true;
   fem::DefaultIntegrationOrder::q_order_extra_pk = 0;
@@ -2917,6 +2921,10 @@ TEST_CASE("SurfaceFunctional FarField", "[surfacefunctional][Serial][Parallel][G
   vacuum.attributes = {1};
   dielectric.attributes = {2};  // Isotropic (far-field requirement)
   config::PeriodicBoundaryData periodic;
+  if (floquet)
+  {
+    periodic.wave_vector = {0.9, -0.6, 0.4};
+  }
   MaterialOperator mat_op({vacuum, dielectric}, periodic, ProblemType::DRIVEN, *mesh);
 
   mfem::ND_FECollection nd_fec(order, 3);
@@ -2998,8 +3006,8 @@ TEST_CASE("SurfaceFunctional FarField", "[surfacefunctional][Serial][Parallel][G
     const auto *ir =
         &mfem::IntRules.Get(fe->GetGeomType(), fem::DefaultIntegrationOrder::Get(*T));
     AddStrattonChuIntegrandAtElement(E, B, mat_op, mat_op.GetLightSpeed(), omega_re,
-                                     omega_im, r_naughts, *T, *ir, integrals_r,
-                                     integrals_i);
+                                     omega_im, mat_op.GetFloquetWaveVector(omega_re),
+                                     r_naughts, *T, *ir, integrals_r, integrals_i);
   }
   Mpi::GlobalSum(3 * r_naughts.size(), integrals_r.data()->data(), comm);
   Mpi::GlobalSum(3 * r_naughts.size(), integrals_i.data()->data(), comm);
@@ -3134,12 +3142,14 @@ TEST_CASE("SurfaceFunctional FarField", "[surfacefunctional][Serial][Parallel][G
   CHECK(Norm(Interior(6, E0, B1)) <= 1.0e-12 * lower);
 
   // The materials are checked at setup: both sides need the same isotropic material, with
-  // the same speed of light.
+  // the same speed of light. They are checked before the side of the faces, which a single
+  // plane leaves undefined (the bounding box of the surface is centered on it).
   config::BoundaryPostData postpro;
   postpro.farfield.attributes = {7};
   postpro.farfield.thetaphis.emplace_back();
-  CHECK_NOTHROW(
-      SurfacePostOperator(postpro, ProblemType::DRIVEN, mat_op, nd_fespace, nd_fespace));
+  CHECK_THROWS_WITH(
+      SurfacePostOperator(postpro, ProblemType::DRIVEN, mat_op, nd_fespace, nd_fespace),
+      Catch::Matchers::ContainsSubstring("lies on a plane through the center"));
   for (int side : {1, 2})
   {
     CAPTURE(side);
@@ -4382,7 +4392,8 @@ TEST_CASE("Far field of a frequency-dependent exterior medium",
       const auto *ir = &mfem::IntRules.Get(nd_fespace.Get().GetBE(i)->GetGeomType(),
                                            fem::DefaultIntegrationOrder::Get(*T));
       AddStrattonChuIntegrandAtElement(E, B, mat_op, c0, omega.real(), omega.imag(),
-                                       r_naughts, *T, *ir, legacy_r, legacy_i);
+                                       mat_op.GetFloquetWaveVector(omega.real()), r_naughts,
+                                       *T, *ir, legacy_r, legacy_i);
     }
     Mpi::GlobalSum(3 * r_naughts.size(), legacy_r.data()->data(), comm);
     Mpi::GlobalSum(3 * r_naughts.size(), legacy_i.data()->data(), comm);

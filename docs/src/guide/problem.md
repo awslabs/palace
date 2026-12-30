@@ -12,7 +12,7 @@ SPDX-License-Identifier: Apache-2.0
 For eigenmode simulations,
 [`config["Problem"]["Type"]: "Eigenmode"`](../config/reference.md#config-problem),
 the user should specify a nonzero (but arbitrarily small) frequency above which to search
-for eigenmodes. The computed eigenvalues are written to an ASCII file named `eig.csv`, in
+for eigenmodes. The computed eigenfrequencies are written to an ASCII file named `eig.csv`, in
 the directory specified by
 [`config["Problem"]["Output"]`](../config/reference.md#config-problem). Also in
 this file are the mode quality factors and errors (absolute and backward) computed for each
@@ -21,11 +21,43 @@ eigenpair, and, for models with
 field energy of each mode in the PML regions, which identifies the spurious modes of the
 layer.
 
+The real part of each frequency, `Re{f}`, is that of the eigenvalue, while its imaginary
+part, `Im{f}`, and the quality factor `Q` are computed from the energy balance of the
+eigenvector: the decay rate at which the power the mode dissipates balances the decay of
+its stored energy ([reference](../reference.md#Eigenmode-calculations)). The eigenvalue
+solver computes an eigenvalue to within an absolute error which is shared by its real and
+imaginary parts, and for a weakly damped mode, whose imaginary part is a fraction
+``1/(2Q)`` of the frequency, the quality factor of the eigenvalue can be far less accurate
+than its backward error suggests. *Palace* warns when an eigenvalue differs from the energy
+balance of its eigenvector by more than ten times
+[`config["Solver"]["Eigenmode"]["Tol"]`](../config/reference.md#config-solver-eigenmode),
+relative to the frequency: the eigenvalues are then not converged to the tolerance, and a
+smaller [`config["Solver"]["Linear"]["Tol"]`](../config/reference.md#config-solver-linear)
+reduces the error of `Re{f}`.
+
 With adaptive mesh refinement, the eigenvalue solves of later adaptation iterations can
 start from the eigenmodes of the previous one, transferred to the refined mesh, and then
 need fewer Krylov restarts. Setting
 [`config["Solver"]["Eigenmode"]["StartVector"]`](../config/reference.md#config-solver-eigenmode-startvector)
 to `false` turns this off.
+
+For problems with damping, the SLEPc eigenvalue solver does not search for strongly damped
+or growing modes with a quality factor `|Q|` below
+[`config["Solver"]["Eigenmode"]["MinQ"]`](../config/reference.md#config-solver-eigenmode-minq),
+whose slow convergence would delay the other modes. ARPACK and the `"SLP"` nonlinear solver
+search for all modes, and the `"Hybrid"` nonlinear solver restricts only its initial guess,
+so its refinement can still return a mode below `MinQ`. Structures whose wanted modes have
+quality factors close to 0.5 need a lower `MinQ`: otherwise these modes are not found, and
+the solve can end with fewer modes than requested. With adaptive mesh refinement, a solve
+which starts from the eigenmodes of the previous adaptation iteration then accepts an
+eigenpair at its first Krylov restart only if its error estimate is below a tenth of the
+tolerance: the eigenvalue errors of damped modes can be several times their error
+estimates, and without the strongly damped Ritz values nothing else delays these first
+acceptances. After a solve which takes more than 10 Krylov cycles, as on a dense cluster of
+modes, the later solves use 6 more basis vectors than the default
+[`config["Solver"]["Eigenmode"]["MaxSize"]`](../config/reference.md#config-solver-eigenmode-maxsize),
+and converge to a tenth of the tolerance: with more vectors, the error estimates can fall
+below the tolerance well before the eigenvalue errors do.
 
 With a [frequency-dependent permittivity](model.md#Frequency-dependent-permittivity), the
 eigenvalue problem is nonlinear in the frequency. When the `Drude`, `Debye`, `Lorentz`, and
@@ -57,14 +89,26 @@ boundaries next to a frequency-dependent material, and `DjordjevicSarkar` terms.
 With any of them, for constant and frequency-dependent materials alike, the nonlinear
 eigensolver of `"NonlinearType"` is used. With `"Hybrid"`, its starting values come from the
 same linearization of the pole terms of the materials, with only the other
-frequency-dependent terms interpolated between `Target` and `TargetUpper`. It returns
-converged modes, but not always the ones nearest the target: a small error for a returned
-mode does not show that no lower mode was missed. Changing `Target`, `TargetUpper`, or the
-number of modes changes its starting values. It can also converge fewer modes than were
-requested, for example near a material resonance with a wave port or an absorbing boundary
-next to the material, or with `"SLP"` or `"PEPLinear": false`, which do not linearize the
-pole terms; the solve then stops with an error. A wave port or an absorbing boundary next
-to a frequency-dependent material can make it miss modes nearest the target also without a
+frequency-dependent terms interpolated between `Target` and `TargetUpper`. The iteration
+from a starting value converges to a mode which need not be the one the starting value
+approximates. The starting values are refined in turn until the requested number of modes is
+found: with more of them than requested modes, those with an error within 100 times the
+smallest come first, nearest the target first in each group. Each starting value left which
+is nearer the target than the last of these modes, in frequency and in the complex plane, or
+equal to the starting value of that mode, is then refined once, and the nearest modes found
+are returned, with all those found of a degenerate last mode. An attempt ends when it stalls
+(see `NonlinearMaxIts`). A starting value which stalls before the requested number of modes
+is found is refined again: without this end before a random start if fewer modes are found,
+and otherwise once, with it, as a starting value left, if it is nearer the target. These are
+converged modes, but not always the ones nearest the target: a mode which no starting value
+leads to is missed, such as a strongly damped mode far from the real frequencies where the
+interpolated terms are accurate, and a small error for a returned mode does not show that no
+lower mode was missed. Changing `Target`, `TargetUpper`, or the number of modes changes its
+starting values. It can also converge fewer modes than were requested, for example near a
+material resonance with a wave port or an absorbing boundary next to the material, or with
+`"SLP"` or `"PEPLinear": false`, which do not linearize the pole terms; the converged modes
+are then postprocessed, with a warning. A wave port or an absorbing boundary next to a
+frequency-dependent material can make it miss modes nearest the target also without a
 resonance, as with a `Debye` or `Drude` material, and *Palace* warns of such a boundary on
 this route. A wave port mode solve at a complex frequency that does not converge is fatal.
 
@@ -81,6 +125,12 @@ the electromagnetic modes above them: place `Target` above the frequency of the 
 pass it. *Palace* warns which of the computed modes have a magnetic energy below
 ``10^{-8}`` of their electric field energy with ``\epsilon_\infty`` (with the permittivity
 of the constant materials), as these fields do, and keeps them in `eig.csv`.
+
+The divergence-free projection is also disabled when a material has a conductivity: the
+eigenvectors then satisfy ``\nabla\cdot((i\omega\epsilon+\sigma)\bm{E}) = 0``, and the
+projection with the permittivity alone at the interfaces of conductive regions would change
+the eigenvalues. Without it, the eigenvalue solve can take more linear solves when the
+computed modes are far from `Target`.
 
 Calculations related to
 [energy-participation ratio (EPR) quantization](https://www.nature.com/articles/s41534-021-00461-8)
@@ -199,8 +249,8 @@ Additionally, surface current excitation time histories are written to `surface-
 
 ## Electrostatic problems
 
-For electrostatic simulations,
-([`config["Problem"]["Type"]: "Electrostatic"`](../config/reference.md#config-problem),
+For electrostatic simulations
+([`config["Problem"]["Type"]: "Electrostatic"`](../config/reference.md#config-problem)),
 the user should specify a number of terminal boundaries
 ([`config["Boundaries"]["Terminal"]`](../config/reference.md#config-boundaries-terminal))
 as well as boundaries which are grounded
@@ -212,6 +262,15 @@ which are written to an ASCII file named `terminal-C.csv` and `terminal-Cinv.csv
 respectively, in the directory specified by
 [`config["Problem"]["Output"]`](../config/reference.md#config-problem). The mutual
 capacitance matrix is also computed and written to `terminal-Cm.csv` in the same directory.
+
+The unit voltage is not 1 V but one unit of voltage in the
+[non-dimensional unit system](../developer/notes.md#Non-dimensional-unit-system) of *Palace*,
+``V_{inc} = \sqrt{Z_0 \cdot 1\text{ W}} \approx 19.41\text{ V}``, where ``Z_0`` is the
+impedance of free space. It is written to `terminal-V.csv`. The capacitances do not depend
+on it, but the energies, fields, and fluxes computed for each terminal (`domain-E.csv`,
+`probe-E.csv`, `surface-F.csv`, and the visualization output) are those of this voltage. To
+scale them to 1 V, divide fields and fluxes by ``V_{inc}/(1\text{ V}) \approx 19.41`` and
+energies and energy densities by ``(V_{inc}/(1\text{ V}))^2 \approx 376.7``.
 
 ## Magnetostatic problems
 
@@ -227,6 +286,15 @@ which are expected to carry current should be labeled as perfectly conducting (P
 prescribes a zero magnetic flux, or
 [magnetic insulation](https://doc.comsol.com/5.5/doc/com.comsol.help.comsol/comsol_ref_acdc.17.74.html),
 boundary condition.
+
+Like the unit voltage of [electrostatic problems](#Electrostatic-problems), the unit current
+is not 1 A but one unit of current in the non-dimensional unit system,
+``I_{inc} = \sqrt{1\text{ W}/Z_0} \approx 51.5\text{ mA}``. It is written to
+`terminal-I.csv`. The inductances do not depend on it, but the energies, fields, and fluxes
+computed for each current source (`domain-E.csv`, `probe-B.csv`, `surface-F.csv`, and the
+visualization output) are those of this current. To scale them to 1 A, multiply fields and
+fluxes by ``(1\text{ A})/I_{inc} \approx 19.41`` and energies and energy densities by
+``((1\text{ A})/I_{inc})^2 \approx 376.7``.
 
 The treatment of the *inactive* current ports during each step of the sweep is controlled
 by [`config["Solver"]["Magnetostatic"]["InactivePorts"]`](../config/reference.md#config-solver-magnetostatic).
@@ -370,3 +438,19 @@ the complex mode voltages are written to `mode-V.csv`.
 
 Domain energy postprocessing for energy participation ratios is also available, as described
 in [Domain postprocessing](postprocessing.md#Domain-postprocessing).
+
+The mode solve loses accuracy when the smallest elements of the cross-section are many
+orders of magnitude smaller than the wavelength, for example for thin superconducting strips
+meshed with elements of a few nanometers, at a few GHz. The propagation constant of a
+quasi-TEM mode, whose transverse field is nearly a gradient, is set by terms of order
+``k_n^2``, which are summed with the curl-curl term, of order ``1 / h^2`` on the smallest
+elements of size ``h``: the relative error of ``k_n`` from roundoff is proportional to the
+machine precision divided by ``(k_n h)^2``, with a factor which grows with the order of the
+elements and with their aspect ratio. After the solve, *Palace* estimates how large this
+error can be, and warns when the estimate exceeds ``10^{-5}`` for a postprocessed mode, as
+wave ports do for their mode. The linear solves of the eigenvalue solve stop converging when
+the estimate reaches about ``0.2``, and a `"BoundaryMode"` simulation fails when a linear
+solve of its eigenvalue solve does not converge. When the materials do not depend on
+frequency, the effective index, impedance, and per-unit-length inductance and capacitance of
+a quasi-TEM line barely change with frequency, and can be computed at a higher frequency.
+Otherwise, avoid elements much smaller than needed.

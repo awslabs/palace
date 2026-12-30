@@ -284,6 +284,17 @@ TEST_CASE("PostOperator", "[idempotent][Serial]")
       CHECK_FALSE(m->lumped_port_vi.at(1).inductive_energy_participation);
     }
   }
+  // The polarization basis of the Floquet port S-parameters selects the columns of
+  // port-floquet-S.csv, so it survives the unit conversions.
+  for (bool circular : {false, true})
+  {
+    Measurement floquet;
+    floquet.floquet_circular_output = circular;
+    const auto dim = Measurement::Dimensionalize(units, floquet);
+    const auto back = Measurement::Nondimensionalize(units, dim);
+    CHECK(dim.floquet_circular_output == circular);
+    CHECK(back.floquet_circular_output == circular);
+  }
   auto check_port_data = [&](const auto &c, const auto &dc, const auto &ndc)
   {
     CAPTURE(c, dc, ndc);
@@ -844,7 +855,7 @@ TEST_CASE_METHOD(test::SharedTempDir, "Field export",
     E = 0.0;
     B = 0.0;
     std::function<double(double)> J_coef = [](double x) -> double { return x; };
-    post_op.MeasureAndPrintAll(0, E, B, 0.0, J_coef(0.0));
+    post_op.MeasureAndPrintAll(0, E, B, 0.0, J_coef(0.0), {});
     check_files("transient", 0, post_op.GetPadDigitsDefault(),
                 {"E", "B", "S", "U_e", "U_m"});
   }

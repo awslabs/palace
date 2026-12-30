@@ -67,14 +67,18 @@ boundary conditions, can be applied using the `"Absorbing"` boundary keyword und
 first-order absorbing boundary condition is a special case of the above impedance boundary
 and is available for eigenmode or frequency or time domain driven simulation types. The
 second-order absorbing boundary condition is only available for frequency domain
-simulations; its boundary curl operator requires a 3D mesh. It neglects the term depending
-on the divergence of the tangential field (see
+simulations; its boundary curl operator requires a 3D mesh, except in the 2D eigenvalue
+problems of [mode analysis](problem.md#Mode-analysis-problems) and of wave ports, where it
+applies to the field of the mode on the edges of the cross-section. It neglects the term
+depending on the divergence of the tangential field (see
 [Other boundary conditions](../reference.md#Other-boundary-conditions)), so that it only
 improves on the first-order condition for TE fields, with the electric field tangential to
 the boundary: for TM plane waves, the two conditions are the same. It is also not passive for
 fields whose tangential wavenumber on the boundary exceeds ``\sqrt{2}`` times the
-wavenumber in the material, like evanescent fields of guided modes below the light line or
-of Floquet periodic structures. *Palace* warns when the part of the
+wavenumber in the material, like evanescent fields of guided modes below the light line, as
+on the edges of a cross-section where the effective index of a mode exceeds ``\sqrt{2}``
+times the refractive index of the material, or of Floquet periodic structures. *Palace*
+warns when the part of the
 [Floquet wave vector](../config/reference.md#config-boundaries-periodic-floquetwavevector)
 tangential to an absorbing boundary exceeds this limit at the lowest frequency of the
 simulation.
@@ -485,8 +489,8 @@ A finite conductivity boundary condition can be specified using the
 [`"Conductivity"`](../config/reference.md#config-boundaries-conductivity) boundary
 keyword. This boundary condition models the effect of a boundary with non-infinite
 conductivity (an imperfect conductor) for conductors with thickness much larger than the
-skin depth. It is available only for frequency domain driven and eigenmode simulations. For more
-information see the
+skin depth. It is available for frequency domain driven, eigenmode, and boundary mode
+simulations. For more information see the
 [Other boundary conditions](../reference.md#Other-boundary-conditions) section of the
 reference.
 
@@ -497,6 +501,18 @@ conductor: as a single sheet by default, or as independent surfaces with `"Crack
 computational domain (only one conductor surface), the
 [`"External"`](../config/reference.md#config-boundaries-conductivity) flag should be set
 for the thickness correction.
+
+The conductor can also be given a relative permittivity,
+[`"Permittivity"`](../config/reference.md#config-boundaries-conductivity), a number or the
+object form of a [frequency-dependent permittivity](model.md#Frequency-dependent-permittivity),
+which adds its displacement and polarization currents to the conductivity in the surface
+impedance. With a `"MattisBardeen"` or `"TabulatedConductivity"` term, this models
+superconducting films without resolving the penetration depth in the mesh, when the film is
+wide compared to its thickness. The energy stored in the films, the kinetic energy of the
+carriers and the magnetic energy inside the films, is in none of the domain energies:
+participation ratios and other energy-based outputs miss it, and the magnetic energy of an
+eigenmode falls short of its electric energy by it (see
+[Limits of stored-energy accounting](postprocessing.md#Limits-of-stored-energy-accounting)).
 
 ## Interior boundaries
 
@@ -657,7 +673,11 @@ for implementation details.
     intersect the wave port boundary will be considered as PEC in the 2D boundary mode
     analysis. Impedance (`"Impedance"`), absorbing (`"Absorbing"`), and conductivity
     (`"Conductivity"`) boundaries are treated as Robin boundary conditions in the wave port
-    eigenvalue problem, matching the standalone boundary mode solver.
+    eigenvalue problem, matching the standalone boundary mode solver. With a second-order
+    absorbing boundary condition, the port mode has its term on the edges of the cross-section,
+    and the wave port boundary condition its term along the edges where the port meets the
+    absorbing boundary, which the absorbing boundary beyond the port would give, so that the
+    port is matched to its mode there too.
     [`config["Boundaries"]["WavePortPEC"`](../config/reference.md#config-boundaries-waveportpec)
     allows forcing specific boundary attributes to act as PEC in the wave port solve,
     overriding any other boundary condition (e.g. impedance or absorbing) that may be
@@ -729,7 +749,13 @@ for implementation details.
     `S[P<port>(<m>,<n>)<pol>][<exc>]` where `<port>` is the port index, `(<m>,<n>)` is
     the diffraction order, `<pol>` is the polarization (TE/TM or RHC/LHC for circular
     excitation), and `<exc>` is the excitation index. Values of `nan` are given to non-propagating
-    modes.
+    modes. The circular polarizations `"RHC"` and `"LHC"` rotate by the right-hand and
+    left-hand rule about the direction of propagation (the IEEE convention, for the time
+    dependence ``e^{i\omega t}``): that of the incident wave into the domain, and that of
+    each outgoing wave out of it. A transparent structure keeps the handedness of a circular
+    wave, and reflection at normal incidence on an isotropic structure reverses it. The TE
+    and TM parts of a circular wave carry the same power, so that it is circular also at
+    oblique incidence.
 
     The port boundary must be planar and on the true boundary of the computational domain.
     The medium adjacent to the port must be homogeneous and isotropic. For a
@@ -764,6 +790,10 @@ The `Excitation` settings can either be specified as non-negative integers or bo
     same time. In the special, but common, case that each excitation consists of only a single port,
     the port index and excitation index must be equal. This avoids ambiguity in the scattering
     matrix.
+
+[Plane waves](../features/planewave.md) share the excitation indices of the ports. There is no
+scattering matrix with plane waves, so the excitation indices of the ports are then kept as
+given: they are not promoted to the port `"Index"`, and need not match it.
 
 For frequency domain driven simulations only, it is possible to specify multiple excitations in the
 same simulation using different positive integers ("multi-excitation"). These excitations are
@@ -817,7 +847,8 @@ available for lumped ports.
     Any `"Index"` of [`"LumpedPort"`](../config/reference.md#config-boundaries-lumpedport),
     [`"WavePort"`](../config/reference.md#config-boundaries-waveport),
     [`"FloquetPort"`](../config/reference.md#config-boundaries-floquetport),
-    [`"SurfaceCurrent"`](../config/reference.md#config-boundaries-surfacecurrent), or
+    [`"SurfaceCurrent"`](../config/reference.md#config-boundaries-surfacecurrent),
+    [`"FluxLoop"`](../config/reference.md#config-boundaries-fluxloop), or
     [`"Terminal"`](../config/reference.md#config-boundaries-terminal) must be unique, including between
     different boundary conditions types (e.g. you can not have a lumped port and wave port both with
     `Index: 5`).
@@ -829,8 +860,13 @@ driven simulations is a surface current excitation, specified under
 [`config["Boundaries"]["SurfaceCurrent"]`](../config/reference.md#config-boundaries-surfacecurrent).
 This is the excitation used for magnetostatic simulation types as well. This option
 prescribes a unit source surface current excitation on the given boundary in order to
-excite the model. It does does not prescribe any boundary condition to the model and only
-affects the source term on the right hand side.
+excite the model: a total current of ``\sqrt{1\text{ W}/Z_0} \approx 51.5`` mA, one unit of
+current in the non-dimensional unit system (see
+[Magnetostatic problems](problem.md#Magnetostatic-problems)), split equally between the
+elements of a multielement source. This is the peak current in driven simulations, and it
+is multiplied by the excitation waveform in transient simulations. It does not prescribe
+any boundary condition to the model and only affects the source term on the right hand
+side.
 
 ## Flux boundary
 
@@ -856,8 +892,12 @@ both port types. Every surface-current element must provide an oriented `"Apertu
 `"Attributes"` and a Cartesian `"Direction"`, and all current ports must be `"Open"` when
 inactive; see [Magnetostatic problems](problem.md#Magnetostatic-problems) for details. The
 `"FluxAmounts"` entries are nondimensional internal excitation amplitudes, analogous to
-unit-current excitations for current-driven magnetostatic solves. Palace reports
-`terminal-Phi.csv` in physical webers.
+unit-current excitations for current-driven magnetostatic solves. One unit of
+`"FluxAmounts"` is ``\mu_0 I_c L_c``, with ``I_c = \sqrt{1\text{ W}/Z_0} \approx 51.5`` mA
+and ``L_c`` the characteristic length in meters printed in the log (by default the extent
+of the mesh), so the same amounts impose a different fluxoid when the mesh extent or
+[`config["Model"]["Lc"]`](../config/reference.md#config-model-lc) changes (the inductances
+do not). Palace reports the imposed fluxoids in webers in `terminal-Phi.csv`.
 
 Each `"FluxLoop"` is its own excitation by default, so the loops are driven one at a time to
 assemble the inductance matrix. The `"Excitation"` keyword takes the same boolean or

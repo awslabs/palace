@@ -46,21 +46,112 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     [PR 1157](https://github.com/awslabs/palace/pull/1157).
   - Incident plane wave excitations (`Domains.PlaneWave`) for driven simulations, with the
     total-field/scattered-field formulation, in the uniform and adaptive frequency sweeps.
-    The outputs use the total field, the far field the scattered field, and with a
-    far-field surface the bistatic and monostatic radar cross sections are written
-    (`farfield-rcs.csv`, `rcs-monostatic.csv`). See the new example
-    `examples/rcs_coated_sphere`. SchemaVer 6-5-0
-    [PR 1212](https://github.com/awslabs/palace/pull/1212).
+    The outputs use the total field, the far field the scattered field, and with a far-field
+    surface the bistatic and monostatic radar cross sections are written
+    (`farfield-rcs.csv`, `rcs-monostatic.csv`). Each plane wave has an `"Index"` and an
+    `"Excitation"`, which it can share with ports, and an excitation has at most one plane
+    wave. The `"PlaneWave"` lists of the `"Excitations"` in `palace.json` hold the `"Index"`
+    of the plane waves. With plane waves, there are no S-parameters, so the ports keep their
+    excitation indices (`"Excitation": true` is excitation 1), and a warning names the ports
+    excited with a plane wave. See the new example `examples/rcs_coated_sphere`.
+    SchemaVer 6-5-0 [PR 1212](https://github.com/awslabs/palace/pull/1212),
+    [PR 1370](https://github.com/awslabs/palace/pull/1370).
+  - Added `MattisBardeen` and `TabulatedConductivity` terms to frequency-dependent
+    `Permittivity` objects, for superconductors and other conductors with a complex
+    conductivity `σ(ω) = σ₁ - iσ₂`, in driven, boundary mode, and eigenmode simulations,
+    and an optional `"Permittivity"` of the conductor on finite conductivity boundaries,
+    which models superconducting films by their surface impedance. SchemaVer 6-7-0
+    [PR 1309](https://github.com/awslabs/palace/pull/1309).
+  - Added shape and material sensitivities. With the `"Sensitivity"` section, *Palace*
+    writes the derivatives of the capacitance and inductance matrices (electrostatic and
+    magnetostatic simulations), and of the frequencies and quality factors of the eigenmodes,
+    with respect to design parameters, the material properties and the lumped port elements
+    to `sensitivity.json`, with no adjoint solve. The design parameters are given by a table
+    of their velocities at the nodes of the input mesh, for example from DeviceLayout.jl,
+    which *Palace* carries through its refinement of the mesh, so that the derivatives are
+    those of simulations on morphed input meshes, at fixed lumped port elements and source
+    currents. With `"Gradient"`, it also writes the gradients of the outputs with respect to
+    the positions of the mesh nodes, for any number of parameters. SchemaVer 7-1-0.
+    [PR 1127](https://github.com/awslabs/palace/pull/1127).
+  - Added `config["Problem"]["OutputFormats"]["InteriorBoundaries"]`. With `"TwoSided"`, the
+    ParaView boundary output writes each side of an interior boundary, such as a metal
+    sheet, as its own cell with the fields of that side instead of their average, tagged by
+    `DomainAttribute` and `Normal`. The default, `"Average"`, is unchanged. SchemaVer 6-8-0
+    [PR 1358](https://github.com/awslabs/palace/pull/1358).
+  - Extended the Method of Manufactured Solutions (MMS) verification to the magnetostatic
+    and driven operators, following the five tests of Garcia-Doñoro et al. (2016): optimal
+    convergence and polynomial exactness on hexahedra and tetrahedra with anisotropic
+    materials, for the mass and curl-curl terms and for PEC, PMC and impedance boundaries.
+    [PR 1361](https://github.com/awslabs/palace/pull/1361).
+  - The configuration schema declares that the `"Index"` of `LumpedPort`, `WavePort`,
+    `FloquetPort`, `SurfaceCurrent`, `FluxLoop`, and `Terminal` entries share one pool of
+    indices, with the custom keyword `"x-palace-index-pool"`, for tools which write
+    configuration files. [PR 1370](https://github.com/awslabs/palace/pull/1370).
 
 #### Interface Changes
 
+  - `Im{f}` and `Q` in `eig.csv` are computed from the energy balance of the eigenvectors
+    instead of the eigenvalues, whose error is amplified by up to 2Q in the quality factor.
+    A warning is printed when an eigenvalue differs from the energy balance by more than 10
+    times `Solver.Eigenmode.Tol`. [PR 1320](https://github.com/awslabs/palace/pull/1320).
   - Eigenmode simulations now postprocess the converged modes, with a warning, when fewer than
     `Solver.Eigenmode.N` modes converge within `Solver.Eigenmode.MaxIts` iterations,
     instead of aborting without output.
     [PR 1048](https://github.com/awslabs/palace/pull/1048).
+  - For problems with damping, the SLEPc eigenvalue solver no longer searches for modes with
+    `|Q|` below `config["Solver"]["Eigenmode"]["MinQ"]` (new, default `0.54`), which could
+    stall the others. With adaptive mesh refinement, warm starts also follow two-cycle cold
+    solves and accept eigenpairs at their first restart only below `Tol / 10`, and solves
+    after one of over 10 cycles use 6 more basis vectors and `Tol / 10`. SchemaVer 6-6-0
+    [PR 1205](https://github.com/awslabs/palace/pull/1205).
+  - `"BoundaryMode"` simulations now stop when a boundary attribute is given more than one
+    boundary condition, as the other simulation types do, instead of adding the terms of
+    each. `"WavePortPEC"` still overrides the other boundary conditions of an attribute.
+    [PR 1298](https://github.com/awslabs/palace/pull/1298).
+  - `config["Model"]["Refinement"]["SaveAdaptMesh"]` now saves the mesh of the final solve
+    also when no adaptation iteration runs (`"MaxIts": 0`, or the initial solve meets
+    `"Tol"` or exceeds `"MaxSize"`), so that a mesh refined with boxes can be reused.
+    SchemaVer 6-7-1 [PR 1348](https://github.com/awslabs/palace/pull/1348).
+  - `"BoundaryMode"` simulations now fail, without postprocessing, when a linear solve of
+    the mode eigenvalue solve does not converge. They and wave ports also warn, with an
+    estimate of the relative error, when roundoff limits the accuracy of a quasi-TEM mode
+    on elements much smaller than the wavelength, such as on thin superconducting strips at
+    a few GHz. [PR 1357](https://github.com/awslabs/palace/pull/1357).
+  - `config["Model"]["ExportPrerefinedMesh"]` now saves the mesh to the output directory, as
+    an adapted mesh is saved (`<mesh>_preprocessed.meshgz`, or `.mesh` without `zlib`),
+    instead of next to the input mesh, where the write could fail or replace the mesh
+    exported by another simulation. `SaveAdaptIterations` leaves it in the top-level output
+    directory. SchemaVer 6-7-3 [PR 1344](https://github.com/awslabs/palace/pull/1344).
+  - Eigenmode simulations with GMRES or FGMRES now choose the V-cycles of their geometric
+    multigrid preconditioners on the first two linear solves: symmetric ones, or one-sided
+    ones, which only pre-smooth, at twice the smoothing order of each level.
+    `config["Solver"]["Linear"]["MGCycleType"]` (`"Symmetric"`, `"OneSided"` or `"Auto"`)
+    sets them. SchemaVer 6-9-0 [PR 1233](https://github.com/awslabs/palace/pull/1233).
+  - The `"Index"` of `config["Boundaries"]["Postprocessing"]["Impedance"]` and
+    `config["Boundaries"]["Postprocessing"]["Voltage"]` entries must be positive, as every
+    other `"Index"`. `config["Domains"]["Materials"]`, `config["Boundaries"]["Terminal"]`,
+    the `"Elements"` of a lumped port and the `"FluxAmounts"` of a flux loop need at least
+    one entry, so they cannot be empty. A `"VoltagePath"` needs at least two points, and a
+    `"CurrentPath"` at least three. SchemaVer 7-0-0
+    [PR 1370](https://github.com/awslabs/palace/pull/1370).
+  - A far-field surface (`Boundaries.Postprocessing.FarField`) on a periodic boundary (a
+    donor or receiver attribute of `Boundaries.Periodic`) is now an error: it cuts through
+    the periodic structure, and its integral is not a far field. So is an interior far-field
+    surface with a face on a plane through the center of its bounding box, such as a single
+    plane across a periodic cell: the side its faces are traced from is then undefined.
+    [PR 1295](https://github.com/awslabs/palace/pull/1295).
 
 #### Performance Improvements
 
+  - At `Problem.Verbose: 0`, mesh reports show the global element count and omit the
+    detailed quality statistics. [PR 1316](https://github.com/awslabs/palace/pull/1316).
+  - Added STRUMPACK patches for
+    [pghysels/STRUMPACK#176](https://github.com/pghysels/STRUMPACK/pull/176),
+    [pghysels/STRUMPACK#177](https://github.com/pghysels/STRUMPACK/pull/177) and
+    [pghysels/STRUMPACK#178](https://github.com/pghysels/STRUMPACK/pull/178): selective
+    inversion is decided per triangular factor, skips fronts stored with ZFP, and does not
+    invert a factor U whose condition number has a lower bound above the limit.
+    [PR 1359](https://github.com/awslabs/palace/pull/1359).
   - Added a STRUMPACK patch for
     [pghysels/STRUMPACK#173](https://github.com/pghysels/STRUMPACK/pull/173), selective
     inversion: the solves with the fronts distributed over several processes use products
@@ -76,9 +167,91 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     of each process is selected, and its context created, before `MPI_Init`, so that MPI
     libraries which set up the communication between the GPUs of a node in `MPI_Init`,
     like Open MPI 5, can do so. [PR 1260](https://github.com/awslabs/palace/pull/1260).
+  - When the real and imaginary parts of a complex-valued matrix have the same sparsity
+    pattern, the local rows for the sparse direct solvers in complex arithmetic add the two
+    parts in place, so each row sorts half as many entries. For a matrix with 749k unknowns
+    on one process, this step takes 1.6 s instead of 3.6 s.
+    [PR 1334](https://github.com/awslabs/palace/pull/1334).
+  - Uniform driven frequency sweeps assemble the frequency-independent lumped port and
+    surface current excitation once per excitation, on the excited boundary attributes
+    only. [PR 1373](https://github.com/awslabs/palace/pull/1373).
 
 #### Bug Fixes
 
+  - Fixed the stored energies of lumped capacitors and inductors in transient simulations,
+    `E_cap` and `E_ind` in `domain-E.csv`, which were always zero. The inductor energy uses
+    the flux linkage of each inductive lumped port, integrated in time together with the
+    fields. With capacitive lumped ports, the transient interface participation ratios in
+    `surface-Q.csv` now include `E_cap` in their normalization, as in the frequency domain.
+    [PR 1367](https://github.com/awslabs/palace/pull/1367).
+  - Fixed the current of the voltage-current impedance `Z_VI` (and so `L_VI` and `C_VI`) of
+    boundary mode simulations in magnetic materials: the current is now the line integral of
+    the in-plane magnetic field `H_t = μ⁻¹ B_t`, instead of `B_t`, which was only correct
+    for `μ_r = 1`: for a CPW on a substrate with `μ_r = 2`, `Z_VI` was 28% lower than
+    `Z_PV`. `H_t` is projected onto the edge elements with the mean of the values of the
+    elements sharing each edge, so `Z_VI` also changes slightly for `μ_r = 1`.
+    [PR 1374](https://github.com/awslabs/palace/pull/1374).
+  - Fixed the exact wave port mode solves in the online sweep of adaptive driven
+    simulations with circuit synthesis (`"AdaptiveCircuitSynthesis"`), which used the
+    tolerances of the synthesis, 1e-11 for the eigenvalue solve and 1e-12 for its linear
+    solves, instead of the configured `"EigenTol"` and `"KSPTol"` of the ports.
+    [PR 1384](https://github.com/awslabs/palace/pull/1384).
+  - Fixed the circuit synthesis (`"AdaptiveCircuitSynthesis"`) with wave ports on
+    nonconforming meshes, for example after adaptive mesh refinement. The port modes in the
+    synthesized circuit were wrong, and so were `Y_ref` and `Z_ref` in
+    `rom-port-reference.csv`, and the circuit reduced to its ports did not reproduce the
+    S-parameters of the simulation. `port-S.csv` and `rom-coupled-S.csv` were not affected.
+    [PR 1416](https://github.com/awslabs/palace/pull/1416).
+  - Fixed coordinate-path line integrals (wave port `"VoltagePath"`, and the `"VoltagePath"`
+    and `"CurrentPath"` of `config["Boundaries"]["Postprocessing"]["Impedance"]` and
+    `["Voltage"]`) which aborted with "LineIntegrator failed to locate a quadrature point in
+    its element!" when a path passes within round-off of a mesh vertex. The elements around
+    the vertex then compute crossing parameters which differ by round-off, and a quadrature
+    point of the resulting sliver sub-interval can lie just outside the element it is
+    assigned to. Such a point is now accepted when the element maps its projection to within
+    the tolerance with which the sub-interval is assigned to the element, also on meshes
+    refined towards the vertex. [PR 1386](https://github.com/awslabs/palace/pull/1386).
+  - Fixed wrong results of the x86 containers, for example of adaptive driven sweeps with a
+    frequency-dependent PML: the containers are built with GCC 16, which Spack builds,
+    instead of GCC 15.2, which miscompiles complex arithmetic for x86 targets with FMA
+    ([GCC PR 124802](https://gcc.gnu.org/PR124802)), and the Spack package conflicts with
+    GCC 15.0 to 15.2 and the GCC 16.0 snapshots on x86.
+    [PR 1349](https://github.com/awslabs/palace/pull/1349).
+  - Fixed adaptive frequency sweeps which aborted with "Minimal rational interpolation sample
+    in the span of the previous ones". Near high-Q resonances, where the samples are
+    dominated by the same few modes, the state of a new sample can be in the span of those
+    of the previous samples to round-off: such a sample is now a support point of the
+    interpolation which selects the samples, but adds no direction to it, as before 0.20.0.
+    [PR 1360](https://github.com/awslabs/palace/pull/1360).
+  - Fixed the eigenvectors of eigenmode simulations with loss tangents which vary between
+    materials or directions, or with a lumped port or impedance boundary which has only a
+    capacitance: the divergence-free projection of the eigenvalue solve removed part of
+    them. This changed the energies (by 16% for a domain of a test cavity with a capacitive
+    lumped port), the errors in `eig.csv` and its `Im{f}` and `Q` from the energy balance,
+    and kept `"NonlinearType": "SLP"` from converging; the eigenvalues were right.
+    [PR 1340](https://github.com/awslabs/palace/pull/1340).
+  - Fixed the eigenmodes of simulations with a conductivity in a material: the
+    divergence-free projection of the eigenvalue solve changed them, for example by a
+    relative 8e-4 in the frequency and 5.5e-3 in `Q` for a cavity half filled with
+    σ = 0.2 ωε, and it is now disabled with a conductivity, as `"DivFreeTol"` documents.
+    SchemaVer 6-7-2
+    [PR 1340](https://github.com/awslabs/palace/pull/1340).
+  - Added a STRUMPACK patch for
+    [pghysels/STRUMPACK#180](https://github.com/pghysels/STRUMPACK/pull/180): the
+    distributed STRUMPACK solver crashed in its reordering for matrices with 2³¹ or more
+    nonzeros. [PR 1356](https://github.com/awslabs/palace/pull/1356).
+  - Fixed the abort `Column abs_P1_0_0_TM_exc1 not found in table` of driven simulations
+    whose Floquet port excitation has a circular `"IncidentPolarization"` (`"RHC"` or
+    `"LHC"`). [PR 1351](https://github.com/awslabs/palace/pull/1351).
+  - Fixed the handedness of circular Floquet port polarizations at normal incidence on a
+    port whose outward normal points along a negative coordinate axis: its `"RHC"`
+    excitation was left-handed, and its outputs were labeled with the opposite handedness,
+    so that vacuum turned an RHC wave into an LHC one between two ports. Linear TE/TM
+    results do not change. [PR 1351](https://github.com/awslabs/palace/pull/1351).
+  - Fixed the circular Floquet port excitation at oblique incidence θ, which was elliptical
+    with an axial ratio of 1/cos θ: its TE and TM parts had the same tangential field, not
+    the same power. Through vacuum at 45°, 2.9% of its power (-15.4 dB) came out with the
+    opposite handedness. [PR 1351](https://github.com/awslabs/palace/pull/1351).
   - Fixed the S-parameters of Floquet ports in `port-floquet-S.csv` for the excitation of a
     wave port with a nonzero `"Offset"`, which lacked the de-embedding factor
     exp(i kₙ d) of the excited wave port: their phase was off by kₙ d, and for a lossy wave
@@ -127,26 +300,141 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     conditions, nonsymmetric material tensors), whose transpose was taken equal to the
     operator itself: the transposes are now assembled from the transposed integrators.
     [PR 1212](https://github.com/awslabs/palace/pull/1212).
+  - Fixed the quasi-Newton refinement of the `"Hybrid"` nonlinear eigenvalue solver
+    returning unconverged eigenpairs when eigenvectors of distinct eigenvalues are linearly
+    dependent, and modes farther from the target than those of its other guesses: once
+    `"N"` modes are found, each guess left nearer the target is refined once, at some extra
+    cost, and all those found of a degenerate last mode are returned. An attempt which
+    stalls now ends early, `"MaxRestart"` also bounds the convergences of a guess below the
+    target, and a `"PreconditionerLag"` of `0` is taken as `1`. SchemaVer 6-6-1
+    [PR 1299](https://github.com/awslabs/palace/pull/1299).
+  - Fixed the reference admittance `Y_ref` of wave ports in `rom-port-reference.csv`, which
+    depended on round-off and on the basis: the ports of a symmetric line differed by up to
+    about 130%. It is now the admittance of the port's load at its terminal with the other
+    basis vectors held at zero, so that `|Y_ref| = 1/Z_0` at the center of the band; for
+    hybrid modes, it can be several times its value in version 0.19.0.
+    [PR 1217](https://github.com/awslabs/palace/pull/1217).
+  - `"BoundaryMode"` simulations and wave port modes apply the second-order absorbing
+    boundary condition (`"Absorbing"` with `"Order": 2`) on the edges of the cross-section,
+    and wave ports its term along these edges, which changes their results (in a guide with
+    absorbing sides, |S11| goes from −37 to −79 dB). Modes on non-passive edges warn.
+    [PR 1298](https://github.com/awslabs/palace/pull/1298).
+  - Fixed the boundary-mode `Sn` output for materials whose out-of-plane permeability
+    differs from the in-plane one: the in-plane magnetic field of the mode was computed with
+    the out-of-plane inverse permeability, so that `Sn` did not integrate to the mode power.
+    [PR 1298](https://github.com/awslabs/palace/pull/1298).
+  - Fixed the modes of `"BoundaryMode"` simulations and wave ports with an anisotropic
+    permeability, which changes their results: for μ = diag(μx, μy, μz), the mode with E
+    along y had the kₙ of μy instead of μx (TM01 of `cylinder_driven_wave_tm_aniso` goes
+    from 75.2 to 90.19 1/m, against 90.22). A μ tilted from the normal now warns.
+    [PR 1298](https://github.com/awslabs/palace/pull/1298).
+  - Fixed the domain energies of boundary mode simulations, which omitted the out-of-plane
+    electric field and the in-plane magnetic flux density: the magnetic energy of a
+    quasi-TEM mode was nearly zero, and the electric energy of a mode with a longitudinal
+    field was incomplete (a TM mode of a hollow guide lost 36% to 41% of it).
+    [PR 1308](https://github.com/awslabs/palace/pull/1308).
+  - Fixed the surface impedance of finite conductivity boundaries with a thickness of more
+    than about 700 skin depths, which was NaN and aborted the solve.
+    [PR 1309](https://github.com/awslabs/palace/pull/1309).
+  - Added an MFEM patch for [mfem/mfem#5817](https://github.com/mfem/mfem/pull/5817): on
+    nonconforming meshes with prisms, some edges inside refined faces were not constrained
+    in parallel, so the number of unknowns depended on the partition, and the multigrid
+    preconditioner could diverge and give spurious eigenmodes, for example on prism layers
+    refined with `config["Model"]["Refinement"]["Boxes"]`.
+    [PR 1352](https://github.com/awslabs/palace/pull/1352).
+  - Fixed `"BoundaryMode"` simulations aborting with "Error indicator size does not match
+    the number of local mesh elements!" when none of the requested modes is propagating,
+    for example below cutoff (a regression of PR 1048, not in version 0.20.0).
+    [PR 1355](https://github.com/awslabs/palace/pull/1355).
+  - Fixed the PML quadrature unit test hanging on 3 or more MPI processes.
+    [PR 1366](https://github.com/awslabs/palace/pull/1366).
+  - Fixed two unit tests that failed on some numbers of MPI processes because they checked
+    the values of each process: the boundary mode `Sn` test and the libCEED diagonal check.
+    [PR 1369](https://github.com/awslabs/palace/pull/1369).
+  - Fixed the phase normalization of eigenmodes, wave port modes, and quasi-Newton initial
+    guesses, which gave `NaN` for a vector with exactly zero mean, and a size assertion of
+    the quasi-Newton refinement which failed in Debug builds. A quasi-Newton attempt now
+    ends when its residual is not finite.
+    [PR 1375](https://github.com/awslabs/palace/pull/1375).
+  - Fixed ARPACK wave port mode solves aborting when a process has port elements but owns
+    none of their unknowns, which can happen with `"Order": 1`
+    ([#1317](https://github.com/awslabs/palace/issues/1317)).
+    [PR 1382](https://github.com/awslabs/palace/pull/1382).
+  - Fixed far-field extraction with a Floquet wave vector
+    (`Boundaries.Periodic.FloquetWaveVector`): the Stratton-Chu integral took the periodic
+    envelopes of the fields, without their Floquet phase.
+    [PR 1295](https://github.com/awslabs/palace/pull/1295).
+  - Fixed the COMSOL mesh reader (`.mphbin`, `.mphtxt`) for files whose counts or indices do
+    not match their data, and for truncated binary files, which could crash *Palace* or give
+    a wrong mesh. They are now rejected with an error.
+    [PR 1409](https://github.com/awslabs/palace/pull/1409).
 
 #### Documentation
 
   - Added the microstrip patch antenna example and a PML section to the dipole antenna
     example, and described the PML in the boundary conditions guide.
     [PR 1048](https://github.com/awslabs/palace/pull/1048).
+  - Added the superconducting line example, which reproduces the propagation of
+    picosecond pulses on a Nb microstrip with the Mattis-Bardeen conductivity of the films,
+    meshed or as surface impedance boundaries.
+    [PR 1309](https://github.com/awslabs/palace/pull/1309).
+  - Documented that the unit voltage of electrostatic terminals and the unit current of
+    magnetostatic sources are units of the non-dimensional unit system, about 19.41 V and
+    51.5 mA (written to `terminal-V.csv` and `terminal-I.csv`), that the energies and fields
+    of each terminal or source are those of this voltage or current, that the unit of the
+    `"FluxAmounts"` of flux loops depends on the characteristic length, and that a 2D model
+    is a slab whose depth is the characteristic length.
+    [PR 1313](https://github.com/awslabs/palace/pull/1313).
+  - Added magnetostatic and driven sections, with convergence figures and data, to the
+    numerical verification page, and generalized the MMS data and plot scripts
+    (`docs/generate_mms_data.jl`, `docs/generate_mms_plots.jl`) to every MMS problem.
+    [PR 1361](https://github.com/awslabs/palace/pull/1361).
 
 #### Build system
 
+  - The superbuild and CMake warn about the C, C++, and Fortran compilers with
+    [GCC PR 124802](https://gcc.gnu.org/PR124802), which miscompiles complex arithmetic for
+    x86 targets with FMA, such as `-march=x86-64-v3` (the default of the amd64v3 compiler
+    packages of Ubuntu 26.04) or `-march=native`: GCC 15.1 and 15.2, and the development
+    snapshots before the fix, when the flags enable vectorization and
+    `-ffp-contract=fast`. Unless cross-compiling, they run a test of the bug, which sees a
+    fix that a distribution backported. Use GCC 14, or 15.3 and later, or compile with
+    `-ffp-contract=off`. The LAPACK of the amd64v3 packages of Ubuntu 26.04, compiled with
+    GCC 15.2, has the bug too (in `zlaqr5`), whatever compiles Palace.
+    [PR 1346](https://github.com/awslabs/palace/pull/1346).
+  - The required `build-test-arm64-gcc` job of pull requests also runs the unit tests on
+    MFEM's debug device, on 1 and 2 processes (the `debug` label of the installed tests),
+    which fails on a host access to data whose valid copy is on the device. They ran only
+    in the long tests, after the merge.
+    [PR 1337](https://github.com/awslabs/palace/pull/1337).
   - Concurrent runs of the tests no longer overwrite or delete each other's temporary
     files, which made them fail or hang, or register fewer installed tests. Without
     `--regression-run-dir`, each run of `palace-unit-tests` stages its regression cases in
     a new temporary directory, which keeps only the stages of failing cases.
     [PR 1307](https://github.com/awslabs/palace/pull/1307).
-  - The superbuild builds the versions of hypre (v3.2.1), MUMPS (5.9.2), PETSc, and SLEPc
-    (v3.26.1) that the Spack build uses with the updated spack-packages pin.
-    [PR 1274](https://github.com/awslabs/palace/pull/1274).
+  - The superbuild builds the versions of hypre (v3.2.1), MUMPS (5.9.2), PETSc (v3.26.2),
+    and SLEPc (v3.26.1) that the Spack build uses with the updated spack-packages pin.
+    [PR 1274](https://github.com/awslabs/palace/pull/1274),
+    [PR 1343](https://github.com/awslabs/palace/pull/1343).
   - Fixed the LIBXSMM build on macOS with `SDKROOT` set, with
     [libxsmm/libxsmm#1116](https://github.com/libxsmm/libxsmm/pull/1116).
     [PR 1249](https://github.com/awslabs/palace/pull/1249).
+  - Fixed the hypre build with CUDA 13.5, with
+    [hypre-space/hypre#1650](https://github.com/hypre-space/hypre/pull/1650).
+    [PR 1362](https://github.com/awslabs/palace/pull/1362).
+  - Added long regression cases on the 17-transmon processor of the DemoQPU17 example of
+    DeviceLayout.jl: `qpu17_driven_uniform`, `qpu17_driven_synth` (adaptive sweep with
+    circuit synthesis), and `qpu17_eigenmode`. Their mesh is gzip-compressed, so they are
+    skipped when MFEM is built without zlib.
+    [PR 1342](https://github.com/awslabs/palace/pull/1342).
+  - The Spack package builds MFEM with exceptions, which the unit tests need, when it
+    builds the tests (`--test root`), without `^mfem+exceptions`.
+    [PR 1383](https://github.com/awslabs/palace/pull/1383).
+  - The Spack package does not build the unit tests with Catch2 3.16.1 and later, which pass
+    the extra arguments of `catch_discover_tests` to the test as one
+    ([catchorg/Catch2#3239](https://github.com/catchorg/Catch2/issues/3239)), so that the
+    unit tests on MFEM's debug device and on GPUs failed.
+    [PR 1383](https://github.com/awslabs/palace/pull/1383).
 
 ## [0.20.0] - 2026-11-23
 

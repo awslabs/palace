@@ -33,6 +33,10 @@ inputs:
     description: 'Additional test cases to run after test-cases (space-separated list)'
     required: false
     default: ''
+  debug-device-unit-tests:
+    description: 'Also run the unit tests on the debug device of MFEM, on 1 and 2 processes'
+    required: false
+    default: 'false'
 
 runs:
   using: 'composite'
@@ -147,6 +151,12 @@ runs:
         ADDITIONAL="${{ inputs.additional-test-cases }}"
         if [[ -n "$ADDITIONAL" ]]; then
           run_cases "$ADDITIONAL"
+        fi
+
+        # The unit tests on MFEM's debug device (label "debug"): a host access to data whose
+        # valid copy is on the device fails there. The slowest case takes 8 min.
+        if [[ "${{ inputs.debug-device-unit-tests }}" == "true" ]]; then
+          run_ctest --timeout 1800 -L "^debug$"
         fi
 
         end_timer "Run Integration Tests"

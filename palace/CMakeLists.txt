@@ -186,6 +186,10 @@ endif()
 # Add extra CMake modules
 list(APPEND CMAKE_MODULE_PATH "${CMAKE_SOURCE_DIR}/cmake")
 
+# Warn about known bugs of the C++ compiler
+include(CheckCompilerFeatureSupport)
+check_gcc_pr124802(CXX)
+
 # Find MPI
 find_package(MPI REQUIRED)
 if(PALACE_WITH_ARPACK OR PALACE_WITH_STRUMPACK OR PALACE_WITH_MUMPS)
@@ -454,7 +458,6 @@ if(PALACE_BUILD_ID)
 endif()
 
 # Check C++ compiler support for constexpr std::sqrt and std::filesystem
-include(CheckCompilerFeatureSupport)
 if(NOT DEFINED STD_FS_LIBRARIES_CACHE)
   check_std_fs_support(STD_FS_SUPPORT STD_FS_LIBRARIES)
   if(NOT STD_FS_SUPPORT)

@@ -8,10 +8,10 @@ permissions:
   pull-requests: read
 
 on:
-  # pull_request_target runs this workflow as it is on main, also for pull requests from
-  # forks and for those that branched off before a change to it. It never checks out the code
-  # of the pull request.
-  pull_request_target:
+  # Not pull_request_target, which GitHub blocks in public repositories by default. The
+  # cleanup does not need it: Documenter deploys previews only for pull requests from this
+  # repository.
+  pull_request:
     types: [closed]
   schedule:
     - cron: '0 3 * * 0'  # Weekly, Sunday 3 AM UTC
@@ -26,8 +26,12 @@ jobs:
   # deployment finishing after its pull request closed brought back.
   # A run that loses a race with a deployment leaves gh-pages alone; the next run catches up.
   cleanup:
-    # Runs started by Dependabot get a read-only token; the weekly run catches up.
-    if: github.actor != 'dependabot[bot]'
+    # Runs started by Dependabot and those of pull requests from forks get a read-only
+    # token; the weekly run catches up.
+    if: >-
+      github.actor != 'dependabot[bot]' &&
+      (github.event_name != 'pull_request' ||
+      github.event.pull_request.head.repo.full_name == github.repository)
     runs-on: ubuntu-latest
     steps:
       # Only the tree is needed: fetch gh-pages without its files.
