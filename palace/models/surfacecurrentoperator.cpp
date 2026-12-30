@@ -3,7 +3,7 @@
 
 #include "surfacecurrentoperator.hpp"
 
-#include <fmt/ranges.h>
+#include <algorithm>
 #include "fem/coefficient.hpp"
 #include "utils/communication.hpp"
 #include "utils/geodata.hpp"
@@ -167,7 +167,6 @@ mfem::Array<int> SurfaceCurrentOperator::GetAttrList() const
 void SurfaceCurrentOperator::SetUpFloquetPhase(const MaterialOperator &mat_op,
                                                const PeriodicContinuation &continuation)
 {
-  std::vector<int> cut;
   for (auto &[idx, data] : sources)
   {
     mfem::Array<int> attr_list;
@@ -175,14 +174,15 @@ void SurfaceCurrentOperator::SetUpFloquetPhase(const MaterialOperator &mat_op,
     {
       attr_list.Append(elem.source->GetAttrList());
     }
-    auto directions = continuation.GetDirections(attr_list);
-    if (HasComponent(mat_op.GetWaveVector(), directions.cut))
-    {
-      cut.push_back(idx);
-    }
-    data.floquet_phase = FloquetPhase(mat_op, std::move(directions.all));
+    auto boundary = continuation.Unfold(attr_list);
+    MFEM_VERIFY(
+        boundary.shifts.empty() ||
+            std::ranges::none_of(
+                data.elements, [](const auto &elem)
+                { return dynamic_cast<const CoaxialElementData *>(elem.source.get()); }),
+        "Coaxial surface current " << idx << " is cut by the sides of the unit cell!");
+    data.floquet_phase = FloquetPhase(mat_op, std::move(boundary));
   }
-  PeriodicContinuation::WarnCut("surface currents", cut);
 }
 
 void SurfaceCurrentOperator::AddExcitationBdrCoefficients(SumVectorCoefficient &fb,
@@ -201,14 +201,14 @@ void SurfaceCurrentOperator::AddExcitationBdrCoefficients(SumVectorCoefficient &
       AddExcitationBdrCoefficients(data, fb);
       continue;
     }
-    const auto k = data.floquet_phase.GetWaveVector(omega);
+    const auto wave = data.floquet_phase.GetWave(omega);
     for (const auto &elem : data.elements)
     {
       const double Jinc = elem.current_fraction / elem.source->GetGeometryWidth();
       fb.AddCoefficient(std::make_unique<FloquetPhaseCoefficient>(
-          elem.source->GetModeCoefficient(-Jinc), k, 1.0, false));
+          elem.source->GetModeCoefficient(-Jinc), wave, 1.0, false));
       fbi.AddCoefficient(std::make_unique<FloquetPhaseCoefficient>(
-          elem.source->GetModeCoefficient(-Jinc), k, 1.0, true));
+          elem.source->GetModeCoefficient(-Jinc), wave, 1.0, true));
     }
   }
 }

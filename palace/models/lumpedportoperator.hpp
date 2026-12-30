@@ -82,10 +82,10 @@ protected:
   void InitializeLinearForms(mfem::ParFiniteElementSpace &nd_fespace) const;
 
   // Assemble the linear form of the port voltage, with the real or imaginary part of the
-  // phase exp(i k·x) for a wave vector which is not empty.
+  // given wave, if any.
   std::unique_ptr<mfem::LinearForm>
-  AssembleVoltageForm(mfem::ParFiniteElementSpace &nd_fespace, const mfem::Vector &k = {},
-                      bool imag = false) const;
+  AssembleVoltageForm(mfem::ParFiniteElementSpace &nd_fespace,
+                      const FloquetPhase::Wave &wave = {}, bool imag = false) const;
   SurfaceModeCoefficient GetModeCoefficient(const LumpedElementData &elem,
                                             double coeff) const;
 

@@ -638,14 +638,17 @@ coordinates. At periodic boundaries:
     lattice vector along the port describes another port.
   - The mode of such a wave port depends on the component of ``\bm{k}_p`` along this
     direction, but is calculated without it. A warning is printed if it is not zero.
-  - Ports and surface currents which a periodic boundary cuts into separate parts also take
-    the phase of the part of ``\bm{k}_p`` perpendicular to the direction across the cut. If
-    there is a component across it, a warning is printed. To avoid this, choose the unit
-    cell so that it does not cut a port.
+  - The parts of a port or surface current which is cut by the sides of the cell are joined
+    across them. Its phase is that of the copy which contains the part with the lowest
+    corner (the lowest ``x``, then ``y``, then ``z`` coordinate). A uniform lumped port can
+    only be cut along its `"Direction"`, and a coaxial one not at all.
+  - Elements or areas of the same port which do not touch each other are joined each by
+    itself, so the sides of the cell must not separate them. The same holds for the two
+    `"PolarityAttributes"` of a wave port.
 
 Wave ports which touch second-order absorbing boundaries do not include the phase, and a
-warning is printed. A port without the full phase of ``\bm{k}_p`` loses power, as it only
-partly couples to its own mode, and its phase to other ports is wrong.
+warning is printed. They lose power, as they only partly couple to their own mode, and their
+phase to other ports is wrong.
 
 ## Adaptive driven solver and reduced-order modeling
 

@@ -2078,16 +2078,15 @@ void RomOperator::SolvePROM(double omega, std::optional<int> only_excitation)
     }
     const int excitation_idx = idx;
 
-    // Wave-port excitation RHS2(ω) = −2iω sqrt(2) Σ_p s_full,p over the ports excited by
-    // this excitation index (see WavePortOperator::AddExcitationBdrCoefficients), from the
-    // pairings Vᵀs_full,p at this frequency.
-    // The sources whose Floquet phase depends on frequency are assembled and projected
-    // here.
+    // The sources whose Floquet phase depends on frequency are not part of RHS1.
     Eigen::VectorXcd b = (1i * omega) * RHS1r.col(k);
     if (ComplexVector s; space_op.GetFloquetSourceVector(excitation_idx, omega, s))
     {
       b += ProjectVectors(space_op.GetComm(), V, {&s}).col(0);
     }
+    // Wave-port excitation RHS2(ω) = −2iω sqrt(2) Σ_p s_full,p over the ports excited by
+    // this excitation index (see WavePortOperator::AddExcitationBdrCoefficients), from the
+    // pairings Vᵀs_full,p at this frequency.
     for (const auto &[port_idx, port_data] : space_op.GetWavePortOp())
     {
       if (port_data.excitation == excitation_idx)

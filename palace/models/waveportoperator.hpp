@@ -76,7 +76,7 @@ public:
   bool second_order_farfield_edges = false;
 
   // The Floquet phase of the mode as a source and projection of the solution, if it has one
-  // (set by WavePortOperator).
+  // (set by SetUpFloquetPhase).
   FloquetPhase floquet_phase;
 
   // The edges of the cross-section on second-order absorbing boundaries, for each element
@@ -194,8 +194,10 @@ private:
   std::unique_ptr<mfem::LinearForm> port_sr_scalar, port_si_scalar;
 
   // With a Floquet phase, the forms above have that of a projection, and these the opposite
-  // one of a source.
-  std::unique_ptr<mfem::LinearForm> port_ur, port_ui, port_ur_scalar, port_ui_scalar;
+  // one of a source. Only the reduced model uses them: they are assembled by the first
+  // LocalModePairing after each Initialize.
+  mutable std::unique_ptr<mfem::LinearForm> port_ur, port_ui, port_ur_scalar,
+      port_ui_scalar;
 
   // libCEED surface functional for port power computation, replacing per-call boundary
   // LinearForm assembly in the legacy path when supported.
@@ -235,6 +237,10 @@ public:
   const ModeEigenSolver &GetModeSolver() const { return *mode_solver; }
   const auto &GetAttrList() const { return attr_list; }
   const auto &GetAttrMarker() const { return attr_marker; }
+
+  // Give the port the phase of the Floquet wave vector of the materials, for its boundary
+  // on the parent mesh.
+  void SetUpFloquetPhase(UnfoldedBoundary boundary);
 
   void Initialize(double omega);
 

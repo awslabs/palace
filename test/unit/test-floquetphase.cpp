@@ -1,6 +1,7 @@
 // Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
 // SPDX-License-Identifier: Apache-2.0
 
+#include <algorithm>
 #include <array>
 #include <cmath>
 #include <complex>
@@ -17,6 +18,7 @@
 #include "models/materialoperator.hpp"
 #include "models/spaceoperator.hpp"
 #include "utils/communication.hpp"
+#include "utils/geodata.hpp"
 #include "utils/iodata.hpp"
 
 namespace palace
@@ -101,19 +103,22 @@ IoData MakeConfig(const std::array<double, 3> &k, double fref)
   return iodata;
 }
 
-// The field along y with the phase exp(i sign k·x).
-GridFunction MakeField(SpaceOperator &space_op, const mfem::Vector &k, int sign)
+// The field along y with the phase exp(i sign k·x). If it is joined across the sides of the
+// cell along x, the half x > 0.5 has the phase of its copy in the cell before.
+GridFunction MakeField(SpaceOperator &space_op, const mfem::Vector &k, int sign,
+                       bool joined = false)
 {
   GridFunction F(space_op.GetNDSpace(), true);
   for (const bool imag : {false, true})
   {
-    mfem::VectorFunctionCoefficient f(3,
-                                      [&](const mfem::Vector &x, mfem::Vector &v)
-                                      {
-                                        v = 0.0;
-                                        v(1) = imag ? std::sin(sign * (k * x))
-                                                    : std::cos(sign * (k * x));
-                                      });
+    mfem::VectorFunctionCoefficient f(
+        3,
+        [&](const mfem::Vector &x, mfem::Vector &v)
+        {
+          const double phase = sign * (k * x - (joined && x(0) > 0.5 ? k(0) : 0.0));
+          v = 0.0;
+          v(1) = imag ? std::sin(phase) : std::cos(phase);
+        });
     (imag ? F.Imag() : F.Real()).ProjectCoefficient(f);
   }
   return F;
@@ -134,7 +139,7 @@ std::complex<double> Pairing(SpaceOperator &space_op, const ComplexVector &RHS,
 
 }  // namespace
 
-TEST_CASE("Directions in which a boundary continues in the neighboring cells",
+TEST_CASE("Boundaries which go on in the neighboring cells",
           "[floquetphase][Serial][Parallel][GPU]")
 {
   const int order = GENERATE(1, 3);
@@ -146,29 +151,59 @@ TEST_CASE("Directions in which a boundary continues in the neighboring cells",
   mfem::H1_FECollection fec(order, 3);
   mfem::ParFiniteElementSpace fespace(&pmesh, &fec);
   const PeriodicContinuation continuation(fespace);
-  auto Directions = [&](std::initializer_list<int> attributes)
-  { return continuation.GetDirections(mfem::Array<int>(attributes)); };
+  auto Unfold = [&](std::initializer_list<int> attributes)
+  { return continuation.Unfold(mfem::Array<int>(attributes)); };
+  // Whether the faces of a boundary beyond a plane, and only these, have a translation.
+  auto CheckShifts = [&](std::initializer_list<int> attributes, int dir, double plane,
+                         const mfem::Vector &shift)
+  {
+    const auto shifts = Unfold(attributes).shifts;
+    const auto marker =
+        mesh::AttrToMarker(9, mfem::Array<int>(attributes), /*skip_invalid*/ true);
+    for (int be = 0; be < pmesh.GetNBE(); be++)
+    {
+      mfem::Vector c(3), s({0.0, 0.0, 0.0});
+      auto &T = *pmesh.GetBdrElementTransformation(be);
+      T.Transform(mfem::Geometries.GetCenter(T.GetGeometryType()), c);
+      if (const auto it = shifts.find(be); it != shifts.end())
+      {
+        s = it->second;
+      }
+      const double x = (dir == 0 && oblique) ? c(0) - 0.5 * c(1) : c(dir);
+      if (marker[pmesh.GetBdrAttribute(be) - 1] && x > plane)
+      {
+        s -= shift;
+      }
+      CHECK_THAT(s.Norml2(), WithinAbs(0.0, 1.0e-12));
+    }
+  };
 
   // Inside of the cell, and on one side of it.
   for (const auto &attributes : {std::initializer_list<int>{8}, {7}, {9}, {7, 8}, {8, 9}})
   {
-    CHECK(Directions(attributes).all.empty());
+    CHECK(Unfold(attributes).continued.empty());
+    CHECK(Unfold(attributes).shifts.empty());
   }
   // Through the cell along x, and in the whole plane.
-  auto directions = Directions({7, 8, 9});
-  REQUIRE(directions.all.size() == 1);
-  CHECK_THAT(std::abs(directions.all[0](0)), WithinAbs(1.0, 1.0e-12));
-  CHECK(directions.cut.empty());
-  directions = Directions({1, 7, 8, 9});
-  REQUIRE(directions.all.size() == 2);
-  CHECK_THAT(directions.all[0](2), WithinAbs(0.0, 1.0e-12));
-  CHECK_THAT(directions.all[1](2), WithinAbs(0.0, 1.0e-12));
-  CHECK(directions.cut.empty());
-  // Two parts which only meet across the side of the cell.
-  directions = Directions({7, 9});
-  REQUIRE(directions.all.size() == 1);
-  REQUIRE(directions.cut.size() == 1);
-  CHECK_THAT(std::abs(directions.cut[0](0)), WithinAbs(1.0, 1.0e-12));
+  auto boundary = Unfold({7, 8, 9});
+  REQUIRE(boundary.continued.size() == 1);
+  CHECK_THAT(std::abs(boundary.continued[0](0)), WithinAbs(1.0, 1.0e-12));
+  CHECK(boundary.shifts.empty());
+  boundary = Unfold({1, 7, 8, 9});
+  REQUIRE(boundary.continued.size() == 2);
+  CHECK_THAT(boundary.continued[0](2), WithinAbs(0.0, 1.0e-12));
+  CHECK_THAT(boundary.continued[1](2), WithinAbs(0.0, 1.0e-12));
+  CHECK(boundary.shifts.empty());
+  // Two parts which only meet across the side of the cell: the second one is moved by a
+  // period along x.
+  CHECK(Unfold({7, 9}).continued.empty());
+  CheckShifts({7, 9}, 0, 0.5, mfem::Vector({-1.0, 0.0, 0.0}));
+  // The rest of the plane goes through the cell along x, and is cut along y. The period
+  // along y counts without its component along x.
+  boundary = Unfold({1});
+  REQUIRE(boundary.continued.size() == 1);
+  CHECK_THAT(std::abs(boundary.continued[0](0)), WithinAbs(1.0, 1.0e-12));
+  CheckShifts({1}, 1, 0.5, mfem::Vector({0.0, -1.0, 0.0}));
 }
 
 TEST_CASE(
@@ -190,7 +225,7 @@ TEST_CASE(
   auto mesh = MakeCell();
   SpaceOperator space_op(iodata.solver, iodata.domains, iodata.boundaries,
                          iodata.problem.type, iodata.units, mesh);
-  auto k = space_op.GetWavePortOp().GetPort(1).floquet_phase.GetWaveVector(1.0);
+  auto k = space_op.GetWavePortOp().GetPort(1).floquet_phase.GetWave(1.0).k;
   REQUIRE(k.Size() == 3);
   k -= mfem::Vector({strip ? 0.0 : 0.4, 0.3, 0.2});
   CHECK_THAT(k.Norml2(), WithinAbs(0.0, 1.0e-12));
@@ -199,14 +234,17 @@ TEST_CASE(
 // Ports and current sources are defined for the physical field E = F exp(-i k·x), where the
 // solution F is its envelope. The work of a source on the field of the opposite wave vector
 // and the voltage of a uniform field are then independent of k. A strip which goes on in
-// the neighboring cells along x takes only the part of k across it.
+// the neighboring cells along x takes only the part of k across it, and one which is cut
+// by the sides of the cell has the phase of its joined parts.
 TEST_CASE("Ports and current sources have the Floquet phase",
           "[floquetphase][Serial][Parallel][GPU]")
 {
   constexpr double omega = 1.4, tol = 1.0e-4;
   const bool scaled = GENERATE(false, true);
-  const bool strip = GENERATE(false, true);
-  CAPTURE(scaled, strip);
+  const auto attributes =
+      GENERATE(std::vector<int>{8}, std::vector<int>{7, 8, 9}, std::vector<int>{7, 9});
+  const bool strip = (attributes.size() == 3), cut = (attributes.size() == 2);
+  CAPTURE(scaled, attributes);
   const std::array<double, 3> k0 = {0.9, -0.6, 0.3};
   mfem::Vector k({strip ? 0.0 : k0[0], k0[1], k0[2]});
   if (scaled)
@@ -214,11 +252,6 @@ TEST_CASE("Ports and current sources have the Floquet phase",
     k *= omega / 1.2;
   }
   auto iodata = MakeConfig(k0, scaled ? 1.2 : 0.0);
-  std::vector<int> attributes = {8};
-  if (strip)
-  {
-    attributes = {7, 8, 9};
-  }
   auto mesh = MakeCell();
   auto Excitation = [&](SpaceOperator &space_op)
   {
@@ -244,7 +277,7 @@ TEST_CASE("Ports and current sources have the Floquet phase",
     SpaceOperator space_op(iodata.solver, iodata.domains, iodata.boundaries,
                            iodata.problem.type, iodata.units, mesh);
     // -∫ J·E dS for a unit current over the length 1/2.
-    auto F = MakeField(space_op, k, -1);
+    auto F = MakeField(space_op, k, -1, cut);
     const auto work = Pairing(space_op, Excitation(space_op), F);
     CHECK_THAT(std::abs(work + 0.5), WithinAbs(0.0, tol));
   }
@@ -261,12 +294,12 @@ TEST_CASE("Ports and current sources have the Floquet phase",
                            iodata.problem.type, iodata.units, mesh);
     const auto &port = space_op.GetLumpedPortOp().GetPort(1);
     // The envelope of a uniform field has the voltage of the length 1/2, also in a batch.
-    auto F = MakeField(space_op, k, 1);
+    auto F = MakeField(space_op, k, 1, cut);
     CHECK_THAT(std::abs(port.GetVoltage(F, omega) - 0.5), WithinAbs(0.0, tol));
     CHECK_THAT(std::abs(space_op.GetLumpedPortOp().GetVoltages(F, omega).at(1) - 0.5),
                WithinAbs(0.0, tol));
     // The source on the opposite field is real, and the same as without a wave vector.
-    auto F_opposite = MakeField(space_op, k, -1);
+    auto F_opposite = MakeField(space_op, k, -1, cut);
     const auto work = Pairing(space_op, Excitation(space_op), F_opposite);
     auto iodata0 = MakeConfig({0.0, 0.0, 0.0}, 0.0);
     iodata0.boundaries.lumpedport = iodata.boundaries.lumpedport;
@@ -278,6 +311,49 @@ TEST_CASE("Ports and current sources have the Floquet phase",
     const auto work0 = Pairing(space_op0, RHS0, F0);
     CHECK(std::abs(work0) > 0.1);
     CHECK_THAT(std::abs(work - work0), WithinAbs(0.0, tol * std::abs(work0)));
+  }
+}
+
+// The same for a wave port: with the phase, the work of its source on the field of the
+// opposite wave vector and the S-parameter of the envelope of a uniform field are those
+// without a wave vector.
+TEST_CASE("Wave ports have the Floquet phase", "[floquetphase][Serial][Parallel]")
+{
+  constexpr double omega = 8.0;
+  const auto attributes =
+      GENERATE(std::vector<int>{8}, std::vector<int>{7, 8, 9}, std::vector<int>{7, 9});
+  const bool strip = (attributes.size() == 3), cut = (attributes.size() == 2);
+  CAPTURE(attributes);
+  auto mesh = MakeCell();
+  auto Measure = [&](const std::array<double, 3> &k0)
+  {
+    auto iodata = MakeConfig(k0, 0.0);
+    iodata.boundaries.waveport.emplace(
+        1, config::WavePortData(
+               json{{"Index", 1}, {"Attributes", attributes}, {"Excitation", 1}}));
+    for (int attr : {1, 7, 8, 9})
+    {
+      if (std::ranges::find(attributes, attr) == attributes.end())
+      {
+        iodata.boundaries.pec.attributes.push_back(attr);
+      }
+    }
+    SpaceOperator space_op(iodata.solver, iodata.domains, iodata.boundaries,
+                           iodata.problem.type, iodata.units, mesh);
+    ComplexVector RHS;
+    REQUIRE(space_op.GetExcitationVector(1, omega, RHS));
+    const mfem::Vector k({strip ? 0.0 : k0[0], k0[1], k0[2]});
+    auto F = MakeField(space_op, k, 1, cut), F_opposite = MakeField(space_op, k, -1, cut);
+    return std::array{Pairing(space_op, RHS, F_opposite),
+                      space_op.GetWavePortOp().GetPort(1).GetSParameter(F)};
+  };
+  const auto values = Measure({0.9, -0.6, 0.3}), values0 = Measure({0.0, 0.0, 0.0});
+  for (int i : {0, 1})
+  {
+    CAPTURE(i);
+    CHECK(std::abs(values0[i]) > 0.1);
+    CHECK_THAT(std::abs(values[i] - values0[i]),
+               WithinAbs(0.0, 1.0e-3 * std::abs(values0[i])));
   }
 }
 

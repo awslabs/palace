@@ -117,7 +117,7 @@ void CurrentDipoleOperator::SetUpFloquetPhase(const MaterialOperator &mat_op)
 {
   for (auto &[idx, dipole] : dipoles)
   {
-    dipole.floquet_phase = FloquetPhase(mat_op, {});
+    dipole.floquet_phase = FloquetPhase(mat_op);
   }
 }
 
@@ -139,8 +139,7 @@ void CurrentDipoleOperator::AddExcitationDomainIntegrators(mfem::LinearForm &rhs
     if (dipole.floquet_phase)
     {
       MFEM_VERIFY(rhs_imag, "A current dipole with a Floquet phase is complex!");
-      const auto phase =
-          EvalFloquetPhase(dipole.floquet_phase.GetWaveVector(omega), dipole.center);
+      const auto phase = dipole.floquet_phase.GetWave(omega).Eval(dipole.center);
       dipole.coef.SetScale(-dipole.moment * phase.real());
       dipole.coef_imag.SetScale(-dipole.moment * phase.imag());
       rhs_imag->AddDomainIntegrator(new mfem::VectorFEDomainLFIntegrator(dipole.coef_imag));

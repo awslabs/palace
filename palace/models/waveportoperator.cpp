@@ -280,7 +280,7 @@ public:
 // the ∇ₜEₙ longitudinal-gradient term is dropped, leaving the scalar-admittance part
 // -1/(iωμ) ik_n Eₜ only, which matches the sparse local boundary mass i·k_n·M_{μ⁻¹} stamped
 // on the LHS, and is used to form the modal correction W_full − W_scalar. Multiplied by
-// exp(i k·x) for the given wave vector, if any (FloquetPhase).
+// the given wave, if any (FloquetPhase).
 template <ValueType Type, bool IncludeGradient = true>
 class BdrSubmeshHVectorCoefficient : public mfem::VectorCoefficient
 {
@@ -292,7 +292,7 @@ private:
   mfem::IsoparametricTransformation T_loc;
   std::complex<double> kn;
   std::complex<double> omega;
-  const mfem::Vector k_phase;
+  const FloquetPhase::Wave wave;
 
 public:
   BdrSubmeshHVectorCoefficient(const GridFunction &Et, const GridFunction &En,
@@ -300,10 +300,10 @@ public:
                                const mfem::ParSubMesh &submesh,
                                const std::unordered_map<int, int> &submesh_parent_elems,
                                std::complex<double> kn, std::complex<double> omega,
-                               const mfem::Vector &k_phase = {})
+                               const FloquetPhase::Wave &wave = {})
     : mfem::VectorCoefficient(Et.Real().VectorDim()), Et(Et), En(En), mat_op(mat_op),
       submesh(submesh), submesh_parent_elems(submesh_parent_elems), kn(kn), omega(omega),
-      k_phase(k_phase)
+      wave(wave)
   {
   }
 
@@ -416,8 +416,7 @@ public:
         mat_op.GetInvPermeability(attr), &normal);
     nu.Mult(Ure, MUre);
     nu.Mult(Uim, MUim);
-    const std::complex<double> inv_omega =
-        EvalFloquetPhase(k_phase, *T_submesh, ip) / omega;
+    const std::complex<double> inv_omega = wave.Eval(*T_submesh, ip) / omega;
     const double a = inv_omega.real(), b = inv_omega.imag();
     V.SetSize(vdim);
     if constexpr (Type == ValueType::REAL)
@@ -445,12 +444,12 @@ public:
 // evaluates the mode field, transformation, and shape functions once per quadrature point
 // instead of once per form (the per-call overhead of the generic grid function evaluation
 // dominates the per-frequency wave port refresh on GPU builds). The mode is multiplied by
-// exp(i k·x) for the given wave vector, if any (FloquetPhase).
+// the given wave, if any (FloquetPhase).
 void AssembleModeForms(const GridFunction &Et, const GridFunction &En,
                        const MaterialOperator &mat_op, const mfem::ParSubMesh &submesh,
                        std::complex<double> kn, double omega, mfem::LinearForm &sr,
                        mfem::LinearForm &si, mfem::LinearForm &sr_scalar,
-                       mfem::LinearForm &si_scalar, const mfem::Vector &k_phase = {})
+                       mfem::LinearForm &si_scalar, const FloquetPhase::Wave &wave = {})
 {
   const mfem::ParFiniteElementSpace &nd_fes = *Et.Real().ParFESpace();
   const mfem::ParFiniteElementSpace &h1_fes = *En.Real().ParFESpace();
@@ -561,9 +560,9 @@ void AssembleModeForms(const GridFunction &Et, const GridFunction &En,
         U[0][d] = U[2][d] - dUi[d];
         U[1][d] = U[3][d] + dUr[d];
       }
-      if (k_phase.Size() > 0)
+      if (wave)
       {
-        const auto phase = EvalFloquetPhase(k_phase, T, ip);
+        const auto phase = wave.Eval(T, ip);
         for (int d = 0; d < sdim; d++)
         {
           for (int k : {0, 2})
@@ -821,17 +820,17 @@ MakeModeHCoefficient(bool include_gradient, const mfem::Array<int> &attr_list,
                      const MaterialOperator &mat_op, const mfem::ParSubMesh &port_submesh,
                      const std::unordered_map<int, int> &submesh_parent_elems,
                      std::complex<double> kn, std::complex<double> omega,
-                     const mfem::Vector &k_phase = {})
+                     const FloquetPhase::Wave &wave = {})
 {
   if (include_gradient)
   {
     return std::make_unique<
         RestrictedVectorCoefficient<BdrSubmeshHVectorCoefficient<Type, true>>>(
-        attr_list, Et, En, mat_op, port_submesh, submesh_parent_elems, kn, omega, k_phase);
+        attr_list, Et, En, mat_op, port_submesh, submesh_parent_elems, kn, omega, wave);
   }
   return std::make_unique<
       RestrictedVectorCoefficient<BdrSubmeshHVectorCoefficient<Type, false>>>(
-      attr_list, Et, En, mat_op, port_submesh, submesh_parent_elems, kn, omega, k_phase);
+      attr_list, Et, En, mat_op, port_submesh, submesh_parent_elems, kn, omega, wave);
 }
 
 }  // namespace
@@ -1362,25 +1361,28 @@ void WavePortData::Initialize(double omega)
     Mpi::GlobalSum(1, &modal_reaction_scalar, port_nd_fespace->GetComm());
 
     // The integrals above are those of the mode itself. From here on, the forms project the
-    // solution, which is the envelope of the field with a Floquet wave vector. As a source
-    // of it, the mode has the opposite phase.
+    // solution, which is the envelope of the field with a Floquet wave vector. Those of the
+    // mode as a source of it are assembled when they are needed (LocalModePairing).
     if (floquet_phase)
     {
-      for (auto *lf : {&port_ur, &port_ui, &port_ur_scalar, &port_ui_scalar})
-      {
-        if (!*lf)
-        {
-          *lf = std::make_unique<mfem::LinearForm>(&port_nd_fespace->Get());
-        }
-      }
       AssembleModeForms(*port_E0t, *port_E0n, mat_op, port_submesh, kn0, omega0, *port_sr,
                         *port_si, *port_sr_scalar, *port_si_scalar,
-                        floquet_phase.GetWaveVector(omega0, -1));
-      AssembleModeForms(*port_E0t, *port_E0n, mat_op, port_submesh, kn0, omega0, *port_ur,
-                        *port_ui, *port_ur_scalar, *port_ui_scalar,
-                        floquet_phase.GetWaveVector(omega0));
+                        floquet_phase.GetWave(omega0, -1));
+      port_ur.reset();
     }
   }
+}
+
+void WavePortData::SetUpFloquetPhase(UnfoldedBoundary boundary)
+{
+  // The mode is evaluated on the elements of the port mesh.
+  std::unordered_map<int, mfem::Vector> shifts;
+  for (auto &[be, shift] : boundary.shifts)
+  {
+    shifts.emplace(submesh_parent_elems.at(be), std::move(shift));
+  }
+  boundary.shifts = std::move(shifts);
+  floquet_phase = FloquetPhase(mat_op, std::move(boundary));
 }
 
 void WavePortData::ConfigureReducedModelTraining(std::size_t max_samples,
@@ -1590,7 +1592,7 @@ WavePortData::GetModeExcitationCoefficientReal(bool include_gradient, int phase_
   const auto &port_submesh = static_cast<const mfem::ParSubMesh &>(port_mesh->Get());
   return MakeModeHCoefficient<ValueType::REAL>(
       include_gradient, attr_list, *port_E0t, *port_E0n, mat_op, port_submesh,
-      submesh_parent_elems, kn0, omega0, floquet_phase.GetWaveVector(omega0, phase_sign));
+      submesh_parent_elems, kn0, omega0, floquet_phase.GetWave(omega0, phase_sign));
 }
 
 std::unique_ptr<mfem::VectorCoefficient>
@@ -1599,7 +1601,7 @@ WavePortData::GetModeExcitationCoefficientImag(bool include_gradient, int phase_
   const auto &port_submesh = static_cast<const mfem::ParSubMesh &>(port_mesh->Get());
   return MakeModeHCoefficient<ValueType::IMAG>(
       include_gradient, attr_list, *port_E0t, *port_E0n, mat_op, port_submesh,
-      submesh_parent_elems, kn0, omega0, floquet_phase.GetWaveVector(omega0, phase_sign));
+      submesh_parent_elems, kn0, omega0, floquet_phase.GetWave(omega0, phase_sign));
 }
 
 std::unique_ptr<mfem::LinearFormIntegrator>
@@ -1786,6 +1788,17 @@ WavePortData::ModePairing WavePortData::LocalModePairing(const mfem::Vector &e_p
   };
   if (source && floquet_phase)
   {
+    if (!port_ur)
+    {
+      for (auto *lf : {&port_ur, &port_ui, &port_ur_scalar, &port_ui_scalar})
+      {
+        *lf = std::make_unique<mfem::LinearForm>(&port_nd_fespace->Get());
+      }
+      AssembleModeForms(*port_E0t, *port_E0n, mat_op,
+                        static_cast<const mfem::ParSubMesh &>(port_mesh->Get()), kn0, omega0,
+                        *port_ur, *port_ui, *port_ur_scalar, *port_ui_scalar,
+                        floquet_phase.GetWave(omega0));
+    }
     return {{dot(*port_ur), dot(*port_ui)}, {dot(*port_ur_scalar), dot(*port_ui_scalar)}};
   }
   return {{dot(*port_sr), dot(*port_si)}, {dot(*port_sr_scalar), dot(*port_si_scalar)}};
@@ -1926,9 +1939,9 @@ std::complex<double> WavePortData::GetVoltage(GridFunction &E) const
   if (floquet_phase)
   {
     // The voltage of the field F exp(-i k·x), where F is the solution.
-    const auto k = floquet_phase.GetWaveVector(omega0);
-    auto Cos = [&k](const mfem::Vector &x) { return EvalFloquetPhase(k, x).real(); };
-    auto Sin = [&k](const mfem::Vector &x) { return EvalFloquetPhase(k, x).imag(); };
+    const auto wave = floquet_phase.GetWave(omega0);
+    auto Cos = [&wave](auto &T, const auto &ip) { return wave.Eval(T, ip).real(); };
+    auto Sin = [&wave](auto &T, const auto &ip) { return wave.Eval(T, ip).imag(); };
     std::complex<double> V(voltage_integrator->LocalIntegrate(port_E->Real(), Cos) +
                                voltage_integrator->LocalIntegrate(port_E->Imag(), Sin),
                            voltage_integrator->LocalIntegrate(port_E->Imag(), Cos) -
@@ -2089,7 +2102,7 @@ void WavePortOperator::SetUpBoundaryProperties(const config::BoundaryData &bound
     // The mode of a port which continues in the neighboring cells depends on the component
     // of the Floquet wave vector in this direction, which the mode solve does not include.
     const PeriodicContinuation continuation(h1_fespace);
-    std::vector<int> no_phase, no_component, cut;
+    std::vector<int> no_phase, no_component;
     for (auto &[idx, data] : ports)
     {
       if (data.second_order_farfield_edges)
@@ -2097,16 +2110,12 @@ void WavePortOperator::SetUpBoundaryProperties(const config::BoundaryData &bound
         no_phase.push_back(idx);
         continue;
       }
-      auto directions = continuation.GetDirections(data.GetAttrList());
-      if (HasComponent(mat_op.GetWaveVector(), directions.cut))
-      {
-        cut.push_back(idx);
-      }
-      else if (HasComponent(mat_op.GetWaveVector(), directions.all))
+      auto boundary = continuation.Unfold(data.GetAttrList());
+      if (HasComponent(mat_op.GetWaveVector(), boundary.continued))
       {
         no_component.push_back(idx);
       }
-      data.floquet_phase = FloquetPhase(mat_op, std::move(directions.all));
+      data.SetUpFloquetPhase(std::move(boundary));
     }
     if (!no_phase.empty())
     {
@@ -2116,7 +2125,6 @@ void WavePortOperator::SetUpBoundaryProperties(const config::BoundaryData &bound
           "boundaries!\n",
           fmt::join(no_phase, ", "));
     }
-    PeriodicContinuation::WarnCut("wave ports", cut);
     if (!no_component.empty())
     {
       Mpi::Warning(
@@ -2678,13 +2686,13 @@ WavePortData::AssembleModalShape(const ModeSolve &mode, FiniteElementSpace &nd_f
   }
   auto Assemble = [&](bool full, int phase_sign)
   {
-    const auto k = floquet_phase.GetWaveVector(mode.omega.real(), phase_sign);
+    const auto wave = floquet_phase.GetWave(mode.omega.real(), phase_sign);
     auto cr =
         MakeModeHCoefficient<ValueType::REAL>(full, attr_list, Et, En, mat_op, port_submesh,
-                                              submesh_parent_elems, mode.kn, mode.omega, k);
+                                              submesh_parent_elems, mode.kn, mode.omega, wave);
     auto ci =
         MakeModeHCoefficient<ValueType::IMAG>(full, attr_list, Et, En, mat_op, port_submesh,
-                                              submesh_parent_elems, mode.kn, mode.omega, k);
+                                              submesh_parent_elems, mode.kn, mode.omega, wave);
     return AssembleNxHVector(
         nd_fespace, nd_dbc_tdof_list, attr_marker, *cr, *ci,
         full ? GetModeEdgeIntegrator(Et, En, mode.kn, mode.omega, false) : nullptr,

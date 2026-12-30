@@ -836,13 +836,13 @@ example to drive a pair of ports differentially. By linearity, the solution is t
 sum of the solutions with each port excited alone. With a Floquet wave vector, the phase is
 that of the physical field, so that ports without `"ExcitationPhase"` are driven in phase
 wherever they are in the unit cell. Ports which [continue in the neighboring
-cells](../reference.md#Scattering-Parameters) or are cut by its sides are an exception. A
-phase of 180 degrees gives the same fields as reversing `"Direction"`. With the phase, the
-voltage, current, incident voltage and incident current of the port change sign, and its
-S-parameters do not. Reversing `"Direction"` also reverses the voltage reference of the
-port, so these keep their sign, and the S-parameters between this port and the others change
-sign. Both settings require a nonzero `"Excitation"` on the same port, and are an error
-otherwise. They are only available for lumped ports.
+cells](../reference.md#Scattering-Parameters) are an exception. A phase of 180 degrees gives
+the same fields as reversing `"Direction"`. With the phase, the voltage, current, incident
+voltage and incident current of the port change sign, and its S-parameters do not. Reversing
+`"Direction"` also reverses the voltage reference of the port, so these keep their sign, and
+the S-parameters between this port and the others change sign. Both settings require a
+nonzero `"Excitation"` on the same port, and are an error otherwise. They are only available
+for lumped ports.
 
   - *Scattering parameters*: When every excitation drives a single port, the S-parameters
     are normalized by the weight of the driven port, so they do not depend on

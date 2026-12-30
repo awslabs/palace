@@ -145,10 +145,10 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     plane across a periodic cell: the side its faces are traced from is then undefined.
     [PR 1295](https://github.com/awslabs/palace/pull/1295).
   - With a Floquet wave vector, lumped ports which share an excitation index are now driven
-    in phase, unless `"ExcitationPhase"` is set, or they go through the unit cell or are cut
-    by its sides. Before, they followed the phase of the wave vector. The same holds for
-    surface currents and current dipoles. The voltages in `port-V.csv` are those of the
-    physical field instead of its periodic envelope.
+    in phase, unless `"ExcitationPhase"` is set, or they go through the unit cell. Before,
+    they followed the phase of the wave vector. The same holds for surface currents and
+    current dipoles. The voltages in `port-V.csv` are those of the physical field instead of
+    its periodic envelope.
     [PR 1415](https://github.com/awslabs/palace/pull/1415).
 
 #### Performance Improvements
