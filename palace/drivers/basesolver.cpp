@@ -418,6 +418,14 @@ void BaseSolver::SolveEstimateMarkRefine(std::vector<std::unique_ptr<Mesh>> &mes
       {
         design_velocities->Update();
       }
+      if (fine_mesh.Conforming())
+      {
+        // Marked afresh, so the marks are the same with any rebalance and number of
+        // processes. The marking reorders the nodes: the design velocities are reassigned,
+        // but nothing else may live on the mesh across it, so the eigenvalue warm start is
+        // limited to nonconforming meshes.
+        mesh::MarkForRefinement(fine_mesh, design_velocities.get());
+      }
       UpdateAfterMeshChange(*mesh.back());
       for (mfem::Array<int> extra;
            fine_mesh.Nonconforming() && AddMarkedElements(*mesh.back(), extra);

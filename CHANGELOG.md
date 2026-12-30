@@ -144,6 +144,13 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     surface with a face on a plane through the center of its bounding box, such as a single
     plane across a periodic cell: the side its faces are traced from is then undefined.
     [PR 1295](https://github.com/awslabs/palace/pull/1295).
+  - Conformal AMR marks the mesh for refinement afresh, from its geometry, after every
+    refinement and on any number of processes. Before, a refinement kept the marks the
+    bisection hands down, except when a rebalance gathered the mesh and marked it afresh, so
+    the adapted mesh depended on the number of processes and on which steps rebalanced. It
+    no longer does: adapted meshes differ from before where a refinement was not followed by
+    a rebalance (on one process, or within `"MaximumImbalance"`), and have better shaped
+    elements there. [PR 1254](https://github.com/awslabs/palace/pull/1254).
 
 #### Performance Improvements
 

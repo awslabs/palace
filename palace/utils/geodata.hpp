@@ -104,6 +104,14 @@ double ComputeReferenceLength(const std::unique_ptr<mfem::Mesh> &mesh, MPI_Comm 
 void RefineMesh(const IoData &iodata, std::vector<std::unique_ptr<mfem::ParMesh>> &mesh,
                 NodalFields *fields = nullptr);
 
+// Mark a conforming mesh of simplices for refinement afresh, from its geometry only
+// (Mesh::Finalize with refine), as after each conformal refinement of the AMR loop: the
+// marks, and so the next refinement, are then the same for any number of processes and any
+// rebalance (mfem#5761). The marking reorders the vertices of the elements: the design
+// velocities `fields`, if any, are reassigned at their positions, and nothing else may live
+// on the mesh across this call. Collective.
+void MarkForRefinement(mfem::ParMesh &mesh, NodalFields *fields = nullptr);
+
 // Print parallel mesh statistics (element/vertex/edge/face counts, element size h, and
 // shape regularity kappa). When `full` is true, also prints the (refinement-invariant)
 // mesh curvature order and bounding box; pass false to print only the statistics that
