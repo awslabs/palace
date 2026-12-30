@@ -71,18 +71,29 @@ std::string CsvKey(std::string_view cell)
   return fmt::format("{0:>{1}s}", header_text, w);
 }
 
-[[nodiscard]] auto Column::format_row(std::size_t i, const ColumnOptions &defaults,
-                                      const std::optional<std::size_t> &width) const
+namespace
 {
-  auto width_ = width.value_or(col_width(defaults));
+
+// Cell `i` of `col` appended to `buf`: THE FORMATTER OF A TABLE'S CELLS (Column::format_row
+// returns its text, Table::append_row appends it). A width and a precision are given to fmt
+// as arguments of a fixed specification, which writes what the specification with them
+// written in writes; a float column whose sign is neither '+' nor none, and an infinite
+// float cell, are formatted by the specification built as text.
+template <typename Buffer>
+void AppendCell(Buffer &buf, const Column &col, std::size_t i,
+                const ColumnOptions &defaults, const std::optional<std::size_t> &width)
+{
+  const auto out = std::back_inserter(buf);
+  const auto width_ = width.value_or(col.col_width(defaults));
   // If data available format double.
-  if (print_as_text && i < text.size())
+  if (col.print_as_text && i < col.text.size())
   {
-    return fmt::format("{:>{}}", text[i], width_);
+    fmt::format_to(out, "{:>{}}", col.text[i], width_);
+    return;
   }
-  if ((i >= 0) && (i < data.size()))
+  if (i < col.data.size())
   {
-    auto val = data[i];
+    const auto val = col.data[i];
     // A non-finite cell is written as a BARE token ("nan", "+inf" / "-inf"; "inf" / "-inf"
     // in an integer column), never padded to the column width: a reader that takes only a
     // bare token as missing (pandas' default read_csv, which paladin's upload uses) would
@@ -90,32 +101,52 @@ std::string CsvKey(std::string_view cell)
     // (lane L4, decision 1829 C1). The trimmed token is the one printed before.
     if (std::isnan(val))
     {
-      return std::string("nan");
+      fmt::format_to(out, "nan");
+      return;
     }
-    if (print_as_int && std::isinf(val))
+    if (col.print_as_int && std::isinf(val))
     {
-      return std::string(std::signbit(val) ? "-inf" : "inf");
+      fmt::format_to(out, "{}", std::signbit(val) ? "-inf" : "inf");
+      return;
     }
-    if (print_as_int)
+    if (col.print_as_int)
     {  // Quick-fix to force int printing
-      auto fmt_str = fmt::format("{{:>{width}d}}", fmt::arg("width", width_));
-      return fmt::format(fmt::runtime(fmt_str), int(val));
+      fmt::format_to(out, "{:>{}d}", int(val), width_);
+      return;
     }
-    else
+    const std::string &sign = col.fmt_sign ? *col.fmt_sign : defaults.fmt_sign;
+    const auto prec = col.float_precision.value_or(defaults.float_precision);
+    if (std::isfinite(val) && sign == "+")
     {
-      auto sign = fmt_sign.value_or(defaults.fmt_sign);
-      auto prec = float_precision.value_or(defaults.float_precision);
-      auto fmt_str = fmt::format("{{:>{sign:s}{width}.{prec}e}}", fmt::arg("sign", sign),
-                                 fmt::arg("width", width_), fmt::arg("prec", prec));
-      auto cell = fmt::format(fmt::runtime(fmt_str), val);
-      if (std::isinf(val))
-      {
-        cell.erase(0, cell.find_first_not_of(' '));
-      }
-      return cell;
+      fmt::format_to(out, "{:>+{}.{}e}", val, width_, prec);
+      return;
     }
+    if (std::isfinite(val) && sign.empty())
+    {
+      fmt::format_to(out, "{:>{}.{}e}", val, width_, prec);
+      return;
+    }
+    auto fmt_str = fmt::format("{{:>{sign:s}{width}.{prec}e}}", fmt::arg("sign", sign),
+                               fmt::arg("width", width_), fmt::arg("prec", prec));
+    auto cell = fmt::format(fmt::runtime(fmt_str), val);
+    if (std::isinf(val))
+    {
+      cell.erase(0, cell.find_first_not_of(' '));
+    }
+    fmt::format_to(out, "{}", cell);
+    return;
   }
-  return fmt::format("{0:>{1}s}", defaults.empty_cell_val, width_);
+  fmt::format_to(out, "{0:>{1}s}", defaults.empty_cell_val, width_);
+}
+
+}  // namespace
+
+[[nodiscard]] auto Column::format_row(std::size_t i, const ColumnOptions &defaults,
+                                      const std::optional<std::size_t> &width) const
+{
+  fmt::memory_buffer buf;
+  AppendCell(buf, *this, i, defaults, width);
+  return std::string(buf.data(), buf.size());
 }
 
 Column::Column(std::string name_, std::string header_text_, long column_group_idx_,
@@ -215,7 +246,7 @@ void Table::append_row(T &buf, std::size_t row_j) const
     {
       fmt::format_to(std::back_inserter(buf), "{:s}", print_col_separator);
     }
-    fmt::format_to(std::back_inserter(buf), "{:s}", cols[i].format_row(row_j, col_options));
+    AppendCell(buf, cols[i], row_j, col_options, {});
   }
   fmt::format_to(std::back_inserter(buf), "{:s}", print_row_separator);
 }
