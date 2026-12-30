@@ -6,6 +6,7 @@
 #if defined(MFEM_USE_STRUMPACK)
 
 #include <complex>
+#include <cstdlib>
 #include <type_traits>
 #include "utils/communication.hpp"
 #include "utils/enum_string.hpp"
@@ -47,6 +48,23 @@ void ConfigureStrumpackCompression(strumpack::SPOptions<ScalarType> &opts,
                                    SparseCompression compression, double lr_tol,
                                    int butterfly_l, int lossy_prec)
 {
+  // LAB (pts-lab2), not for a pull request: a "STRUMPACKButterflyLevels" of 1000 or more
+  // carries a lab switch in its thousands (the rest is the number of butterfly levels).
+  // 2000: STRUMPACK prints statistics lines, "#LAB4" per symbolic factorization (rows which
+  // every process solves alone, rows of a right-hand side which change owner), "#LAB4T" per
+  // ordering (wall time of its parts) and "#LAB4P" per PT-Scotch ordering (wall time of its
+  // parts). The STRUMPACK lab patch reads an environment variable, set here on every
+  // process of the solver; it stays set for the run. The lines change no result.
+  {
+    const int lab = butterfly_l / 1000;
+    butterfly_l %= 1000;
+    if (lab & 2)
+    {
+      setenv("STRUMPACK_LAB_STATS", "1", 1);
+      Mpi::Print(" LAB pts-lab2: this STRUMPACK solver object prints the statistics lines "
+                 "(#LAB4, #LAB4T, #LAB4P)\n");
+    }
+  }
   opts.set_compression(GetCompressionType(compression));
   switch (compression)
   {
