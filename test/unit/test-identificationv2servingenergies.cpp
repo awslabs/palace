@@ -1836,7 +1836,7 @@ TEST_CASE(
     "[identificationv2][Serial][Parallel]")
 {
   // The last rank's one placement is served by a stored model (its record's word) and
-  // takes candidate -1 (none): every rank stops; the root's text names the placement.
+  // takes candidate -1 (none): every rank stops, the placement and its rank named.
   auto serial = DeviceBox(2);
   mfem::ParMesh mesh(MPI_COMM_WORLD, serial);
   const int P = Mpi::Size(MPI_COMM_WORLD), rank = Mpi::Rank(MPI_COMM_WORLD);
@@ -1866,10 +1866,7 @@ TEST_CASE(
       }(),
       std::runtime_error);
   CHECK(text.rfind("IDENTIFICATION v2 STOP in the serving: ", 0) == 0);
-  if (Mpi::Root(MPI_COMM_WORLD))
-  {
-    CHECK(text.find(name) != std::string::npos);
-  }
+  CHECK(text.find(name) != std::string::npos);  // on every rank
 }
 
 }  // namespace palace::identv2

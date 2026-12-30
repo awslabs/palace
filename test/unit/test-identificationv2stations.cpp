@@ -2213,6 +2213,59 @@ TEST_CASE("IdentificationV2 stations: a vertex's message for a run its owner doe
   const std::vector<int> rank_of = root ? std::vector<int>{} : std::vector<int>{0};
   const std::vector<std::int64_t> global =
       root ? std::vector<std::int64_t>{} : std::vector<std::int64_t>{0};
-  CHECK_THROWS_AS(StationsOnMesh(mesh, list, rank_of, 2, 1.0, tau, global),
-                  std::logic_error);
+  std::string text;  // every rank's: the stretch and the root named
+  try
+  {
+    StationsOnMesh(mesh, list, rank_of, 2, 1.0, tau, global);
+  }
+  catch (const std::runtime_error &e)
+  {
+    text = e.what();
+  }
+  CHECK_THAT(text, Catch::Matchers::StartsWith("IDENTIFICATION v2 STOP in the serving: "));
+  CHECK_THAT(text, Catch::Matchers::ContainsSubstring(
+                       "names stretch 0 of the whole list, which rank 0 it was sent to"));
+}
+
+TEST_CASE(
+    "IdentificationV2 stations: a run its non-root owner counts short of the boxes stops "
+    "the run on every rank, named",
+    "[identificationv2][Parallel]")
+{
+  // The deal's own check as DealServedStretches makes it: on the last rank one own run
+  // (index 7 of the whole list) inside every rank's vertex box, its count one rank short;
+  // every rank stops with the run, its owner and both counts named.
+  const int P = Mpi::Size(MPI_COMM_WORLD), rank = Mpi::Rank(MPI_COMM_WORLD);
+  if (P < 2)
+  {
+    return;
+  }
+  std::vector<double> boxes;
+  for (int r = 0; r < P; r++)
+  {
+    boxes.insert(boxes.end(), {0.0, 0.0, 0.0, 1.0, 1.0, 1.0});
+  }
+  DealtStretches mine;
+  std::vector<std::int64_t> went;
+  if (rank == P - 1)
+  {
+    ServedStretch s;
+    s.stretch.polyline = {0.4, 0.5, 0.5, 0.6, 0.5, 0.5};
+    mine.list = {s}, mine.global = {7}, mine.rank_of = {rank}, went = {P - 2};
+  }
+  const double tau = kInFaceToleranceOverR * 1.0;
+  std::string text;
+  try
+  {
+    StopOnAnyRank(MPI_COMM_WORLD, DealtRunsNotDealt(mine, went, boxes, tau, rank));
+  }
+  catch (const std::runtime_error &e)
+  {
+    text = e.what();
+  }
+  CAPTURE(rank, P);
+  CHECK_THAT(text, Catch::Matchers::ContainsSubstring(
+                       "the section pass's run 7 (rank " + std::to_string(P - 1) +
+                       ") is needed by the vertices of " + std::to_string(P - 1) +
+                       " other ranks and was dealt to " + std::to_string(P - 2)));
 }

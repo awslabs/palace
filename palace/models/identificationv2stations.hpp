@@ -223,7 +223,8 @@ std::vector<std::int64_t> StretchWork(const std::vector<SectionStretch> &stretch
 // index of stretch i there (increasing; a vertex's message names its stretch by it). A
 // stretch left out of the part fails the box test of every vertex of the rank, so the
 // stations are the whole list's, bit for bit. A message naming a stretch its owner does
-// not hold stops the run on every rank (std::logic_error).
+// not hold stops the run on every rank, the first such stretch and its rank named
+// (std::runtime_error, StopOnAnyRank).
 struct StretchStations
 {
   std::vector<double> breakpoints;
