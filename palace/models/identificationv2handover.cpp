@@ -8,6 +8,8 @@
 #include <bit>
 #include <chrono>
 #include <climits>
+#include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <map>
 #include <numeric>
@@ -709,6 +711,11 @@ struct Writer
   template <class T>
   void Put(const std::vector<T> &v)
   {
+    PutValues(std::span<const T>(v));
+  }
+  template <class T>
+  void PutValues(std::span<const T> v)
+  {
     Put<std::uint64_t>(v.size());
     out.append(reinterpret_cast<const char *>(v.data()), v.size() * sizeof(T));
   }
@@ -925,24 +932,162 @@ HandOver UnpackHandOver(std::string_view bytes)
   return h;
 }
 
-HandOver BroadcastHandOver(MPI_Comm comm, const std::function<HandOver()> &work,
-                           const HandOverPolicy &policy)
+std::string PackHandOverIndex(const RouteHandOver &h)
+{
+  Writer w;
+  w.Put<std::uint64_t>(h.OwnerCount());
+  std::vector<std::uint8_t> claim_kind(h.RunCount());
+  for (std::size_t r = 0; r < claim_kind.size(); r++)
+  {
+    claim_kind[r] = h.RunClaimKind(r);
+  }
+  w.Put(claim_kind);
+  w.PutValues(h.OwnerRunsOff()), w.PutValues(h.OwnerRuns());
+  return std::move(w.out);
+}
+
+RouteHandOver UnpackHandOverIndex(std::string_view bytes)
+{
+  Reader r{bytes};
+  RouteHandOver h;
+  h.index_ = true;
+  h.owner_count_ = r.Get<std::uint64_t>();
+  h.claim_kind_ = r.Values<std::uint8_t>();
+  h.owner_runs_off_ = r.Values<std::int64_t>(), h.owner_runs_ = r.Values<std::int64_t>();
+  if (r.at != bytes.size())
+  {
+    throw std::runtime_error(std::string(kLookupSite) +
+                             ": bytes after the hand-over's index");
+  }
+  // The index's shape, read through its own accessors (so that a read of the broadcast's
+  // index that could answer wrong is a stop the broadcast tells on every rank): the owners'
+  // count + 1 non-decreasing offsets from 0 to the owner runs' count, each owner run a run.
+  const auto off = h.OwnerRunsOff();
+  const auto runs = h.OwnerRuns();
+  bool shaped = off.size() == h.OwnerCount() + 1 && off.front() == 0 &&
+                off.back() == static_cast<std::int64_t>(runs.size());
+  for (std::size_t o = 1; shaped && o < off.size(); o++)
+  {
+    shaped = off[o - 1] <= off[o];
+  }
+  for (std::size_t k = 0; shaped && k < runs.size(); k++)
+  {
+    shaped = runs[k] >= 0 && runs[k] < static_cast<std::int64_t>(h.RunCount());
+  }
+  if (!shaped)
+  {
+    throw std::runtime_error(std::string(kLookupSite) +
+                             ": the hand-over's index is not an owner-to-run index of " +
+                             std::to_string(h.OwnerCount()) + " owners and " +
+                             std::to_string(h.RunCount()) + " runs");
+  }
+  return h;
+}
+
+namespace
+{
+
+// A read the held form cannot answer (the whole on a rank that holds the index; any read of
+// an unset form): a defect, never an empty answer.
+[[noreturn]] void HandOverReadStop(const std::source_location &reader, const char *read,
+                                   const char *held)
+{
+  int rank = -1;
+  MPI_Comm_rank(MPI_COMM_WORLD, &rank);
+  std::fprintf(stderr,
+               "IDENTIFICATION v2 STOP: %s read by %s (%s:%u) on rank %d, which holds %s: "
+               "aborting all ranks\n",
+               read, reader.function_name(), reader.file_name(),
+               static_cast<unsigned>(reader.line()), rank, held);
+  std::fflush(stderr);
+  MPI_Abort(MPI_COMM_WORLD, 1);
+  std::abort();
+}
+
+[[noreturn]] void WholeReadOnIndex(const std::source_location &reader)
+{
+  HandOverReadStop(reader,
+                   "the hand-over's whole (owners, runs, records, wedge nodes, its pack)",
+                   "its index only");
+}
+
+}  // namespace
+
+void RouteHandOver::UnsetRead(const std::source_location &reader)
+{
+  HandOverReadStop(reader, "the hand-over", "it unset (made by default or moved from)");
+}
+
+RouteHandOver::RouteHandOver(RouteHandOver &&other) noexcept
+  : whole_(std::exchange(other.whole_, std::nullopt)),
+    index_(std::exchange(other.index_, false)), owner_count_(other.owner_count_),
+    claim_kind_(std::move(other.claim_kind_)),
+    owner_runs_off_(std::move(other.owner_runs_off_)),
+    owner_runs_(std::move(other.owner_runs_))
+{
+}
+
+RouteHandOver &RouteHandOver::operator=(RouteHandOver &&other) noexcept
+{
+  if (this != &other)
+  {
+    whole_ = std::exchange(other.whole_, std::nullopt);
+    index_ = std::exchange(other.index_, false), owner_count_ = other.owner_count_;
+    claim_kind_ = std::move(other.claim_kind_);
+    owner_runs_off_ = std::move(other.owner_runs_off_);
+    owner_runs_ = std::move(other.owner_runs_);
+  }
+  return *this;
+}
+
+const HandOver &RouteHandOver::Whole(std::source_location reader) const
+{
+  Held(reader);
+  if (!whole_)
+  {
+    WholeReadOnIndex(reader);
+  }
+  return *whole_;
+}
+
+HandOver &RouteHandOver::Whole(std::source_location reader)
+{
+  Held(reader);
+  if (!whole_)
+  {
+    WholeReadOnIndex(reader);
+  }
+  return *whole_;
+}
+
+RouteHandOver BroadcastHandOver(MPI_Comm comm, const std::function<HandOver()> &work,
+                                const HandOverPolicy &policy)
 {
   int rank = 0;
   MPI_Comm_rank(comm, &rank);
   std::string bytes;
-  std::array<std::int64_t, 2> head = {0, 0};  // 0 a hand-over, 1 a stop; the byte count
+  RouteHandOver held;
+  std::array<std::int64_t, 2> head = {0, 0};  // 0 the index, 1 a stop; the byte count
   if (rank == 0)
   {
-    // Every stop the root can raise is told to every rank before any other collective.
+    // Every stop the root can raise is told to every rank before any other collective. The
+    // root holds its own packed bytes unpacked (the form every rank held before); every
+    // other rank is sent the index.
     try
     {
-      const auto h = work();
-      bytes = HandOverStop(h, policy);
-      head[0] = bytes.empty() ? 0 : 1;
-      if (bytes.empty())
       {
-        bytes = PackHandOver(h);
+        const auto h = work();
+        bytes = HandOverStop(h, policy);
+        head[0] = bytes.empty() ? 0 : 1;
+        if (bytes.empty())
+        {
+          bytes = PackHandOver(h);
+        }
+      }
+      if (head[0] == 0)
+      {
+        held = RouteHandOver(UnpackHandOver(bytes));
+        bytes = PackHandOverIndex(held);
       }
     }
     catch (const std::exception &e)
@@ -966,7 +1111,28 @@ HandOver BroadcastHandOver(MPI_Comm comm, const std::function<HandOver()> &work,
   {
     throw std::runtime_error(bytes);
   }
-  return UnpackHandOver(bytes);
+  // Every other rank reads its index; a failure there (a defect) is told on every rank.
+  std::string unread;
+  if (rank != 0)
+  {
+    try
+    {
+      held = UnpackHandOverIndex(bytes);
+    }
+    catch (const std::exception &e)
+    {
+      unread = e.what();
+    }
+  }
+  int failed = unread.empty() ? 0 : 1;
+  MPI_Allreduce(MPI_IN_PLACE, &failed, 1, MPI_INT, MPI_MAX, comm);
+  if (failed != 0)
+  {
+    throw std::runtime_error(std::string(kLookupSite) +
+                             ": the hand-over's index not read on " +
+                             (unread.empty() ? "another rank" : "this rank: " + unread));
+  }
+  return held;
 }
 
 namespace

@@ -1042,7 +1042,8 @@ TEST_CASE_METHOD(palace::test::PerRankTempDir,
       plan.emplace_back().run = s.owner;
       plan.back().stretch = s;
     }
-    const auto all = MaxwellRunChecksOnRoot(comm, rows, h, nullptr, plan, {}, t);
+    const RouteHandOver held(h);
+    const auto all = MaxwellRunChecksOnRoot(comm, rows, held, nullptr, plan, {}, t);
     for (const auto &x : all)
     {
       CHECK(x.cause != "-");  // no record at its field: NOT-USED (M1 MINOR-5)

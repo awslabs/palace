@@ -231,7 +231,7 @@ std::string MaxwellRunGroups(std::span<const MaxwellRunPiece> pieces,
 
 std::vector<MaxwellRunCheck>
 MaxwellRunChecksOnRoot(MPI_Comm comm, const std::vector<MaxwellRunCheck> &rows,
-                       const HandOver &h, const LookupStations *stations,
+                       const RouteHandOver &h, const LookupStations *stations,
                        std::span<const ServedStretch> plan,
                        std::span<const ServedRecord> whole, double t_um)
 {
@@ -272,11 +272,11 @@ MaxwellRunChecksOnRoot(MPI_Comm comm, const std::vector<MaxwellRunCheck> &rows,
       }
     }
     std::map<std::int64_t, std::pair<std::string, bool>> groups;  // once a run
-    for (std::size_t i = 0; i < out.size(); i++)
+    for (std::size_t i = 0; Mpi::Root(comm) && i < out.size(); i++)
     {
       auto &x = out[i];
       const auto s = of_run.find(x.run);
-      if (x.run < 0 || static_cast<std::size_t>(x.run) >= h.runs.size() ||
+      if (x.run < 0 || static_cast<std::size_t>(x.run) >= h.Whole().runs.size() ||
           s == of_run.end() || s->second->stretch.polyline != x.polyline ||
           s->second->stretch.xi0 != x.xi0 || s->second->stretch.xi1 != x.xi1 ||
           (i > 0 && out[i - 1].field == x.field && out[i - 1].run == x.run))
@@ -285,7 +285,7 @@ MaxwellRunChecksOnRoot(MPI_Comm comm, const std::vector<MaxwellRunCheck> &rows,
             fmt::format("run {} at field {} is not the plan's stretch of that run once",
                         x.run, x.field));
       }
-      const StationRun &k = h.runs[static_cast<std::size_t>(x.run)];
+      const StationRun &k = h.Whole().runs[static_cast<std::size_t>(x.run)];
       x.claim = k.claim_kind, x.stretch = k.stretch, x.s_lo = k.s_lo, x.s_hi = k.s_hi;
       auto g = groups.find(x.run);
       if (g == groups.end())

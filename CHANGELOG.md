@@ -3567,6 +3567,21 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     floating-point multiply, add or subtract in any unit whose last `-ffp-contract=` value
     is not `off` or that is compiled with `-ffast-math` or a like flag.
 
+  - THE MATCHING'S HAND-OVER HELD AS AN INDEX OFF THE ROOT (identification v2): every
+    process held the whole hand-over through every solve and the serving (on a full chip
+    about 230 MB on every process), though off the root only its counts, its runs' claim
+    kinds and its owner-to-run index are read. The root now holds the whole hand-over and
+    every other process that index alone (`RouteHandOver`, every member private: the index
+    read through `OwnerCount`, `RunCount`, `RunClaimKind`, `OwnerRunsOff` and `OwnerRuns` on
+    every process, the whole through `Whole()`, which on a process holding the index writes
+    a line naming its reader and ends the job); the broadcast sends the index. A route
+    hand-over made by default or moved from is unset: any read of it ends the job the same
+    way. An index of a wrong shape (its owner-to-run offsets or runs) is a stop named on
+    every process. The hand-over's dump arrays are made on the root alone, a failure there
+    a stop told on every process. The line reads "the hand-over holds N bytes on the root
+    and its index M bytes on every other rank". Every output is unchanged, at every process
+    count.
+
   - A PRESCRIBED POTENTIAL'S TRACE FILE IS READ ONCE (decision 2595): the root process
     reads the file's bytes and broadcasts them, and every process parses the same bytes;
     before, every process opened and parsed the file of every source (on a library leg a

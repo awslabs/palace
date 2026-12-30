@@ -75,7 +75,8 @@ CellClassTable FieldClassTable(const ServingRoute &route, const ServingPlan &pla
       index.push_back(static_cast<std::int64_t>(k));
     }
   }
-  CellClassTable t = CellClassTableOf(route.handover, route.root->stations, plan, one, 1);
+  CellClassTable t =
+      CellClassTableOf(route.handover.Whole(), route.root->stations, plan, one, 1);
   for (auto *v : {&t.owner_record, &t.run_record})
   {
     for (auto &k : *v)
