@@ -345,11 +345,21 @@ the forced pass eta_known, the end of the FITs known so far). A worker that dies
 step by name within seconds: FAILED WORKER-DIED with the work its record keeps, rc 1 (`keys/workers.py`); a full disk:
 FAILED DISK-FULL, rc 2. Each worker leads a process group of its own with the mesher and join processes it starts: the
 step's end kills those groups, and a worker ends its group when the step's process ends (a parent-death signal), so no
-process of the step outlives it; SIGTERM ends a step the same way (STOPPED SIGTERM, then its END line, rc 143). A unit
-that hangs hangs its step (no limit a unit, as before): the launcher's own time limit stops it. A step that printed no
-END line was killed (SIGKILL, or a signal before it began). At W 1 the units run in the step's own process: a SIGTERM
-or a kill of that process alone leaves a mesher it was running to end by itself (its input closed); a launcher that stops
-the step's whole process group, or every process it started, leaves nothing.
+process of the step outlives it; a stop signal ends a step the same way, with its word and its END line (below). A unit
+that hangs hangs its step (no limit a unit, as before): the launcher's own time limit stops it. At W 1 the units run in
+the step's own process: a stop ends the mesher it was running before the step ends; a SIGKILL of that process alone
+leaves the mesher to end by itself (its input closed); a launcher that kills the step's whole process group, or every
+process it started, leaves nothing. A stop that comes once the step's file is renamed is ignored (the step ends as it
+would have, rc 0); a step killed between that rename and its record's removal is ended by the same command again (rc 0,
+the record removed, when the record's binding is that command's). What a launcher sees:
+
+| sent to the step | its last lines | exit code |
+| --- | --- | --- |
+| SIGTERM (a launcher's stop) | `STOPPED SIGTERM`, `END rc=143` | 143 |
+| SIGINT (Ctrl-C; a job that ignores SIGINT, as a background job does, keeps ignoring it) | `STOPPED SIGINT`, `END rc=130` | 130 |
+| SIGHUP (its terminal closed; under nohup ignored) | `STOPPED SIGHUP`, `END rc=129` | 129 |
+| SIGKILL of the step's process | no END line (a step with no END line was killed); its workers end their groups; the record kept: the same command continues | 137 |
+| SIGKILL of a worker | `FAILED WORKER-DIED` with the work its record keeps, `END rc=1` | 1 |
 
 THE ENTRY STEP'S TWO JSON FILES (the job driver writes them; until it is installed, write them by
 hand from `build-list.tsv` and the harness's run directories: the path with no job driver):

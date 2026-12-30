@@ -529,8 +529,8 @@ def check_extract(path, s, m, first, meshes):
 
 def main(argv):
     """the samples step's command line (python -m devcut.build_library samples ...); one line (SAMPLES OK, REFUSED (rc 2),
-    FAILED DISK-FULL (rc 2), FAILED WORKER-DIED / WORKER-ERROR / a unit's own error (rc 1): the models cut kept), then
-    its END line."""
+    FAILED DISK-FULL (rc 2), FAILED WORKER-DIED / WORKER-ERROR / a unit's own error (rc 1), STOPPED <SIGTERM, SIGINT or
+    SIGHUP> (rc 143, 130, 129): the models cut kept), then its END line."""
     import argparse
     ap = argparse.ArgumentParser(prog="python -m devcut.build_library samples", description=__doc__.split("\n")[0])
     ap.add_argument("--plan-dir", required=True, type=os.path.abspath)
@@ -546,9 +546,9 @@ def main(argv):
     given = [tuple(x.split("=", 1)) if "=" in x else (None, x) for x in a.device]
     t0, state, rc = time.time(), {"done": 0, "total": 0}, 1
     def stopped(x):   # the stop's word, with the models cut that the record keeps; its code
-        print("SAMPLES STOPPED SIGTERM %s cut=%d of %d kept" % (a.plan_dir, state["done"], state["total"]))
+        print("SAMPLES STOPPED %s %s cut=%d of %d kept" % (x.signame, a.plan_dir, state["done"], state["total"]))
         return x.code
-    before = stepend.stop_on_sigterm()   # a launcher's SIGTERM ends the step as an error does, with its END line
+    before = stepend.stop_on_signals()   # a stop signal ends the step as an error does, with its END line
     try:
         rc = run_step(a, given, state)
     except stepend.Stopped as x:   # wherever it came (the work, a word's handler)
@@ -562,7 +562,7 @@ def main(argv):
             raise
         finally:
             stepend.print_end("samples", rc, state["done"], state["total"], t0)
-            stepend.restore_sigterm(before)
+            stepend.restore_signals(before)
     return rc
 
 

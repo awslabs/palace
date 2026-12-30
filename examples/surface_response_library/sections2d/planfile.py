@@ -26,7 +26,8 @@ inputs give equal bytes); each representative names 'serves' {label: quanta} and
 either form, writes the plan file of before byte for byte (no label is written).
 prints PLANFILE OK <out> reps=N problems=M sha256=<the file's sha256> wall=<s> peak_gb=<GB>
 (rc 0), or PLANFILE REFUSED-INPUT (why) or PLANFILE FAILED DISK-FULL (why) (rc 2), or PLANFILE FAILED WORKER-DIED (why)
-phase=<p> done=<k> of <n> kept (rc 1; a job's own error alike, with its traceback); then, the last line, STEP planfile END rc=<n>
+phase=<p> done=<k> of <n> kept (rc 1; a job's own error alike, with its traceback), or PLANFILE STOPPED <SIGTERM, SIGINT
+or SIGHUP> phase=<p> done=<k> of <n> kept (rc 143, 130, 129); then, the last line, STEP planfile END rc=<n>
 done=<members served> total=<members> wall=<s>. A stopped call leaves <out>.resume; the next call
 with the same inputs takes up its work (plan.ResumeRecord); a progress line every minute on stderr.
 """
@@ -138,9 +139,9 @@ def main(argv=None):
     t0, state, rc = time.time(), {"phase": "fold", "done": 0, "total": 0}, 1
 
     def stopped(x):   # the stop's word, with the phase it reached and the work its record keeps; its code
-        print("PLANFILE STOPPED SIGTERM phase=%s done=%d of %d kept" % (state["phase"], state["done"], state["total"]))
+        print("PLANFILE STOPPED %s phase=%s done=%d of %d kept" % (x.signame, state["phase"], state["done"], state["total"]))
         return x.code
-    before = stepend.stop_on_sigterm()   # a launcher's SIGTERM ends the step as an error does, with its END line
+    before = stepend.stop_on_signals()   # a stop signal ends the step as an error does, with its END line
     try:
         rc = run_step(a, state)
     except stepend.Stopped as x:   # wherever it came (the plan, a word's handler, run_step's finally)
@@ -154,7 +155,7 @@ def main(argv=None):
             raise
         finally:
             stepend.print_end("planfile", rc, state["done"], state["total"], t0)
-            stepend.restore_sigterm(before)
+            stepend.restore_signals(before)
     return rc
 
 

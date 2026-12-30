@@ -395,12 +395,12 @@ class WholeBesideRecord(unittest.TestCase):
         with tempfile.TemporaryDirectory() as t:
             dev, D = device(os.path.join(t, "d.npz"), "a" * 64), plan_dir(os.path.join(t, "p"), list(KINDS) * 4)
             rec = os.path.join(D, samples.SAMPLES_FILE + samples.RESUME_SUFFIX)
-            before = stepend.stop_on_sigterm()
+            before = stepend.stop_on_signals()
             try:
                 with mock.patch.object(samples.ResumeRecord, "remove", ended_here):
                     ref = run(D, dev, 1, every=0.0)   # make ends: the stop after the file's rename is ignored
             finally:
-                stepend.restore_sigterm(before)
+                stepend.restore_signals(before)
             self.assertTrue(os.path.isfile(rec))
             self.assertEqual(run(D, dev, 2), ref)   # the restart: the file whole, untouched; its record removed
             self.assertFalse(os.path.exists(rec))

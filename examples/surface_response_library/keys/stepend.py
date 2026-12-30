@@ -20,37 +20,48 @@ import uuid
 
 STEP_NAMES = ("device", "poolpreflight", "plan3d", "samples", "planfile", "buildlist")
 DISK_FULL_ERRNOS = (errno.ENOSPC, errno.EDQUOT)
-SIGTERM_RC = 128 + signal.SIGTERM   # 143: the shell's code of a process ended by SIGTERM
+SIGTERM_RC = 128 + signal.SIGTERM   # 143: the shell's code of a process ended by SIGTERM (SIGINT 130, SIGHUP 129)
+STOP_SIGNALS = (signal.SIGTERM, signal.SIGINT, signal.SIGHUP)   # a launcher's stop, Ctrl-C, a terminal closed
 
 
 class Stopped(SystemExit):
-    """the step stopped by SIGTERM (a launcher's stop): raised in its main thread, it ends the step through the same
-    finally blocks as an error (its workers' process groups killed, no half-written file); its code SIGTERM_RC."""
+    """the step stopped by a stop signal (STOP_SIGNALS): raised in its main thread, it ends the step through the same
+    finally blocks as an error (its workers' process groups killed, no half-written file); its code 128 + the signal
+    (SIGTERM_RC for SIGTERM), its signal's name SIGNAME (the STOPPED word's)."""
+
+    def __init__(self, code=SIGTERM_RC, signame="SIGTERM"):
+        super().__init__(code)
+        self.signame = signame
 
 
 def _stop(signum, frame):
-    signal.signal(signal.SIGTERM, signal.SIG_IGN)   # one stop: a second SIGTERM while the step ends is ignored
-    raise Stopped(SIGTERM_RC)
+    hold_stops()   # one stop: another stop signal while the step ends is ignored
+    raise Stopped(128 + signum, signal.Signals(signum).name)
 
 
-def stop_on_sigterm():
-    """SIGTERM raised as Stopped in this (main) thread from now on; returns the handler before (restore_sigterm's)."""
+def stop_on_signals():
+    """the stop signals raised as Stopped in this (main) thread from now on: SIGTERM always, SIGINT and SIGHUP unless
+    ignored already (a background job's SIGINT, nohup's SIGHUP stay ignored); returns the handlers before
+    (restore_signals')."""
     if threading.current_thread() is not threading.main_thread():
         return None
-    return signal.signal(signal.SIGTERM, _stop) or signal.SIG_DFL   # None: a handler not set from Python
+    return {s: signal.signal(s, _stop) or signal.SIG_DFL for s in STOP_SIGNALS   # None: a handler not set from Python
+            if s == signal.SIGTERM or signal.getsignal(s) is not signal.SIG_IGN}
 
 
-def restore_sigterm(before):
-    before is None or signal.signal(signal.SIGTERM, before)
+def restore_signals(before):
+    for s, handler in (before or {}).items():
+        signal.signal(s, handler)
 
 
 def hold_stops():
-    """a stop (SIGTERM) ignored from here where the step's own handler is set (stop_on_sigterm's, from the main thread;
+    """the stop signals ignored from here where the step's own handler is set (stop_on_signals', from the main thread;
     elsewhere nothing changes): what is left of the step, its END line above all, is not cut; a step's finally begins
     with it inside a try of its own, so that a stop which comes before it takes effect is raised there and still ends
-    with the END line (restore_sigterm sets the handler before back)."""
-    if threading.current_thread() is threading.main_thread() and signal.getsignal(signal.SIGTERM) is _stop:
-        signal.signal(signal.SIGTERM, signal.SIG_IGN)
+    with the END line (restore_signals sets the handlers before back)."""
+    if threading.current_thread() is threading.main_thread():
+        for s in [s for s in STOP_SIGNALS if signal.getsignal(s) is _stop]:
+            signal.signal(s, signal.SIG_IGN)
 
 
 def disk_full(x):

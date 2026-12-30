@@ -7,7 +7,8 @@
 
 MODULE's main(ARGS) is run as the command runs it (its return the exit code); SIGNAL (TERM, INT, HUP) is sent to this
 process when its main thread first reaches the one line of MODULE's file whose text holds NEEDLE (sys.settrace: the
-handler then runs where Python next checks for signals, as a launcher's stop that lands there would)."""
+handler then runs where Python next checks for signals, as a launcher's stop that lands there would). The environment's
+PLANTED_IGNORED (TERM, INT, HUP) is ignored before the command starts, as a launcher's job may inherit it (nohup)."""
 import importlib
 import os
 import signal
@@ -32,6 +33,8 @@ def plant(path, needle, signum):
 
 if __name__ == "__main__":
     module, needle, sig, args = sys.argv[1], sys.argv[2], sys.argv[3], sys.argv[4:]
+    if os.environ.get("PLANTED_IGNORED"):
+        signal.signal(getattr(signal, "SIG" + os.environ["PLANTED_IGNORED"]), signal.SIG_IGN)
     mod = importlib.import_module(module)
     plant(os.path.abspath(mod.__file__), needle, getattr(signal, "SIG" + sig))
     raise SystemExit(mod.main(args))

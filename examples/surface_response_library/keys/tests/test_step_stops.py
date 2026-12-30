@@ -15,10 +15,12 @@ LIB = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))
 FINALLY_FIRST, END_LINE = "stepend.hold_stops()", 'stepend.print_end("'
 
 
-def planted(module, needle, sig, args):
-    """(exit code, stdout lines) of MODULE's command run with SIG planted at NEEDLE's line."""
+def planted(module, needle, sig, args, ignored=None):
+    """(exit code, stdout lines) of MODULE's command run with SIG planted at NEEDLE's line (IGNORED: a signal the
+    launcher's job ignores)."""
+    env = dict(os.environ, **({"PLANTED_IGNORED": ignored} if ignored else {}))
     p = subprocess.run([sys.executable, "-B", "-m", "keys.tests.planted", module, needle, sig] + args, cwd=LIB,
-                       capture_output=True, text=True, timeout=300)
+                       capture_output=True, text=True, timeout=300, env=env)
     return p.returncode, p.stdout.splitlines()
 
 
@@ -57,3 +59,16 @@ class StopAtTheEnd(unittest.TestCase):
                 self.assertEqual((rc, [x.split()[:4] for x in out if " END " in x]),
                                  (2, [["STEP", name, "END", "rc=2"]]), out)
                 self.assertTrue(out[-2].startswith(word + " REFUSED"), out)
+
+    def test_sigint_and_sighup_are_stops_too_unless_the_launcher_ignores_them(self):
+        work = {"samples": "s = make(a.plan_dir", "planfile": "sets = BL.sets_of(a)"}
+        for module, name, word, args in self.STEPS:
+            for sig, code in (("INT", 130), ("HUP", 129), ("TERM", 143)):
+                with self.subTest(step=name, sig=sig), tempfile.TemporaryDirectory() as t:
+                    rc, out = planted(module, work[name], sig, args(t))
+                    self.assertEqual((rc, out[-2].split()[:3], out[-1].split()[:4]),
+                                     (code, [word, "STOPPED", "SIG" + sig], ["STEP", name, "END", "rc=%d" % code]), out)
+            for sig in ("INT", "HUP"):   # inherited as ignored (a background job's SIGINT, nohup's SIGHUP): still ignored
+                with self.subTest(step=name, ignored=sig), tempfile.TemporaryDirectory() as t:
+                    rc, out = planted(module, work[name], sig, args(t), ignored=sig)
+                    self.assertEqual((rc, out[-1].split()[:4]), (2, ["STEP", name, "END", "rc=2"]), out)
