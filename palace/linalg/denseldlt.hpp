@@ -12,15 +12,6 @@
 namespace palace
 {
 
-// The time a process takes in the stages of a front's elimination (see EliminateFront): the
-// blocks' factorizations with the solves below them, the exchanges of their factors along
-// the process rows and of their products along the process columns, and the updates of each
-// panel and of the rest of the front.
-struct FrontSeconds
-{
-  double blocks = 0.0, exchanges = 0.0, panels = 0.0, rest = 0.0;
-};
-
 // What the elimination of all the rows of a matrix keeps for its solves (see
 // EliminateFront), by row on every process of the grid: D's diagonal and subdiagonal, and
 // the row each row was interchanged with.
@@ -39,12 +30,12 @@ struct LdltFactors
 // and sends L21 and D along the process rows; the panel's columns are updated by their
 // process columns, and the rest of the lower triangle by each process's own products, as in
 // SUMMA. That leaves the Schur complement F_BB - F_BV F_VV^-1 F_VB in the trailing block.
-// Returns the flops, with the stages' times if asked for. With kept, each block's
+// With kept, each block's
 // interchanges also apply to the columns before it, so that F_VV holds L for the solves.
 // Collective on the grid's communicator.
 template <typename T>
-double EliminateFront(const BlockCyclicGrid &grid, std::vector<T> &F, int nv, int nb,
-                      FrontSeconds *seconds = nullptr, LdltFactors<T> *kept = nullptr);
+void EliminateFront(const BlockCyclicGrid &grid, std::vector<T> &F, int nv, int nb,
+                    LdltFactors<T> *kept = nullptr);
 
 // Solves with the factors an elimination kept (EliminateFront with kept, F holding at least
 // the first nv columns), for right-hand sides B of [V, B]: nv + nb rows by nrhs on the
@@ -63,16 +54,13 @@ void FrontBackward(const BlockCyclicGrid &grid, const std::vector<T> &F, int nv,
 // EliminateFront).
 long double FrontMadds(int nv, int nb, int mb);
 
-// A process's tiles of a front's L21 in block low-rank form (see EliminateFrontBlr):
-// compressed, kept dense and dropped (within the threshold of zero), the compressed ones'
-// ranks added up, and the entries stored against those of the dense tiles.
+// A process's tiles of the fronts' L21 in block low-rank form (see EliminateFrontBlr):
+// those compressed, kept dense and dropped (within the threshold of zero), and the entries
+// stored against those of the dense tiles.
 struct BlrStats
 {
-  long long compressed = 0, dense = 0, dropped = 0, rank_sum = 0;
-  double stored_entries = 0.0, dense_entries = 0.0;
-  // The compressed and dense tiles, and the compressed ones' ranks, by the third of V of
-  // their panel.
-  std::array<long long, 3> compressed_by = {}, dense_by = {}, rank_by = {};
+  std::array<long long, 3> tiles = {};
+  std::array<double, 2> entries = {};
 };
 
 // EliminateFront with each panel's L21 compressed in block low-rank form, the grid's blocks
@@ -80,12 +68,11 @@ struct BlrStats
 // the row's tiles (CompressTile) within tol of the panel's largest entry, but for the tiles
 // of the last nborder rows, which border the system and stay dense; the rest of the front
 // is updated a pair of tiles at a time by U_I (S_I D S_J^T) U_J^T. That leaves the Schur
-// complement within about tol of the exact one. Returns the flops, with the stages' times
-// and the tiles' statistics if asked for. Collective on the grid's communicator.
+// complement within about tol of the exact one. The tiles add to
+// stats, if given. Collective on the grid's communicator.
 template <typename T>
-double EliminateFrontBlr(const BlockCyclicGrid &grid, std::vector<T> &F, int nv, int nb,
-                         int nborder, double tol, FrontSeconds *seconds = nullptr,
-                         BlrStats *stats = nullptr);
+void EliminateFrontBlr(const BlockCyclicGrid &grid, std::vector<T> &F, int nv, int nb,
+                       int nborder, double tol, BlrStats *stats = nullptr);
 
 // A tile A (m x n, column-major, leading dimension lda) compressed to U S, U of r
 // orthonormal columns and S r x n, within thr in the spectral norm: a randomized range

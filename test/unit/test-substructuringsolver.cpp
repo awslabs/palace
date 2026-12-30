@@ -8519,10 +8519,9 @@ void CheckEliminateLeadingBlr()
     BlrStats st;
     const auto S = target.GatherToRoot(
         EliminateLeadingBlr(grid, std::move(F), nv, nborder, tol, target, &st));
-    long long counts[3] = {st.compressed, st.dense, st.dropped};
-    double entries[2] = {st.stored_entries, st.dense_entries};
-    Mpi::GlobalSum(3, counts, comm);
-    Mpi::GlobalSum(2, entries, comm);
+    auto &[counts, entries] = st;
+    Mpi::GlobalSum(3, counts.data(), comm);
+    Mpi::GlobalSum(2, entries.data(), comm);
     stored.push_back(static_cast<long long>(entries[0]));
     // The errors and scales of the bulk and of all of S.
     double err[4] = {0.0, 0.0, 0.0, 0.0};
