@@ -6,10 +6,12 @@
 
 #include <array>
 #include <map>
+#include <ostream>
 #include <set>
 #include <span>
 #include <string>
 #include <vector>
+#include <fmt/format.h>
 #include "linalg/vector.hpp"
 #include "models/identificationv2handover.hpp"
 #include "models/identificationv2servingsolve.hpp"
@@ -27,6 +29,7 @@ class IoData;
 class LaplaceOperator;
 class MaterialOperator;
 class SurfacePostOperator;
+class Table;
 }  // namespace palace
 
 namespace palace::identv2
@@ -64,6 +67,28 @@ double InterfaceDensityAt(mfem::Coefficient &coefficient, mfem::ParMesh &mesh,
 inline constexpr std::array<const char *, kServedByCount> kServedByNames = {
     "3D models", "section owners", "NOT-BUILT",      "DRIVE", "SLOTS", "CONDUCTORS",
     "raw",       "UNANCHORED",     "MODEL-MALFORMED"};
+
+// A TABLE WRITTEN ONE ROW AT A TIME (the per-owner and the per-run file of a chip are
+// gigabytes of text, which a table held whole and formatted at once holds about three times
+// over): `table` holds the columns (declared by insert, no row); a row's cells are given to
+// its columns as to a TableWithCSVFile's (`column << value`, one cell a column), then
+// EndRow writes the row to `os` by Table::append_row (the tables' one formatter) and
+// empties the columns; the constructor writes the header. The bytes on `os` are those
+// WriteFullTableTrunc writes for the table holding every row: a cell's text depends on its
+// column and its value only. std::logic_error at EndRow: a column without its one cell,
+// with two, or a text column given a number. A failed stream takes no more rows (its writer
+// reports the failure).
+class TableRowStream
+{
+public:
+  TableRowStream(Table &table, std::ostream &os);
+  void EndRow();
+
+private:
+  Table &table_;
+  std::ostream &os_;
+  fmt::memory_buffer row_;
+};
 
 // THE PER-OWNER FILE OF A MAXWELL RUN (lane idv2-wire-mx, named edit E-23; M2 m4):
 // WriteServedOwnersTable's file with, where `source_points` is not empty (one a source:

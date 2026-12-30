@@ -30,6 +30,7 @@
 #include "utils/iodata.hpp"
 #include "utils/labels.hpp"
 #include "utils/memoryreporting.hpp"
+#include "utils/outputfile.hpp"
 #include "utils/tablecsv.hpp"
 
 namespace palace::identv2
@@ -631,12 +632,42 @@ ServeElectrostaticRun(const IoData &iodata, const ResponseCorrection &request,
   return out;
 }
 
+TableRowStream::TableRowStream(Table &table, std::ostream &os) : table_(table), os_(os)
+{
+  table_.append_header(row_);
+  os_.write(row_.data(), static_cast<std::streamsize>(row_.size()));
+  row_.clear();
+}
+
+void TableRowStream::EndRow()
+{
+  for (const Column &column : table_)
+  {
+    if (column.data.size() != 1 || column.text.size() != (column.print_as_text ? 1 : 0))
+    {
+      throw std::logic_error(fmt::format(
+          "identification v2 serving: a table's row with {} cells in column {}{}",
+          column.data.size(), column.name, column.print_as_text ? " (text)" : ""));
+    }
+  }
+  if (os_)
+  {
+    table_.append_row(row_, 0);
+    os_.write(row_.data(), static_cast<std::streamsize>(row_.size()));
+    row_.clear();
+  }
+  for (Column &column : table_)
+  {
+    column.data.clear();
+    column.text.clear();
+  }
+}
+
 void WriteServedOwnersTable(const std::string &path, const ServedSolve &solve,
                             std::span<const SourceRawEnergies> raw,
                             std::span<const std::array<double, 2>> source_points)
 {
-  TableWithCSVFile file(path);
-  auto &table = file.table;
+  Table table;
   table.insert(Column::Integer("source", "source"));
   table.insert(Column::Integer("owner_h", "owner h (hand-over index)"));  // WR-R47 (2)
   table.insert(Column::Integer("owner_c", "owner c (canonical index)"));
@@ -692,59 +723,103 @@ void WriteServedOwnersTable(const std::string &path, const ServedSolve &solve,
     table.insert(fmt::format("box_served_{}", solve.boxed_entries[j]),  // WR-R42
                  fmt::format("served in box {} (J)", solve.boxed_entries[j]));
   }
+  // The rows' checks first, in the rows' order: a refused table touches no file.
   for (std::size_t k = 0; k < solve.records.size(); k++)
   {
-    const ServedRecord &served = solve.records[k];
-    const OwnerRecord &r = served.record;
+    const OwnerRecord &r = solve.records[k].record;
     const auto f = static_cast<std::size_t>(r.field.field);
     if (f >= raw.size())
     {
       throw std::logic_error(fmt::format(
           "identification v2 serving: a record of part {} of {} sources", f, raw.size()));
     }
-    table["source"] << static_cast<double>(raw[f].source);
-    table["owner_h"] << static_cast<double>(r.owner);
-    table["owner_c"] << static_cast<double>(solve.owner_c[k]);
-    table["row"] << static_cast<double>(r.row);
-    table["run"] << static_cast<double>(served.run);
-    table["by"] << std::string(kCauseNames.at(static_cast<std::size_t>(r.by)));
-    table["word"] << (r.word.empty() ? std::string("-") : r.word);
-    const StoredEntryName &entry = solve.stored_entry[k];
-    for (const auto &[name, text] :
-         {std::pair{"entry_list", &entry.list}, std::pair{"entry_key", &entry.key},
-          std::pair{"entry_build", &entry.build}})
-    {
-      table[name] << (text->empty() ? std::string("-") : CsvKey(*text));
-    }
-    for (std::size_t T = 0; T < kServedTypes; T++)
-    {
-      table[fmt::format("served_{}", kServedTypeNames[T])] << r.served[T];
-      table[fmt::format("thin_{}", kServedTypeNames[T])] << r.thin[T];
-    }
-    for (std::size_t T = 0; T < kServedTypes; T++)
-    {
-      table[fmt::format("holds_{}", kServedTypeNames[T])] << (served.holds[T] ? 1.0 : 0.0);
-    }
-    if (!source_points.empty())  // named edit E-23
-    {
-      table["frequency"] << source_points[f][0];
-      table["excitation"] << source_points[f][1];
-      table["residual"] << r.residual;
-      table["departure"] << r.departure;
-    }
-    table["cell_device"] << r.cell_device;
-    table["cell_device_d"] << r.cell_device_d;
-    table["cell_stored"] << r.cell_stored;
-    table["pieces_without_d"] << static_cast<double>(r.pieces_without_d);
-    table["cell_word"] << (served.cell_word.empty() ? std::string("-") : served.cell_word);
+    static_cast<void>(kCauseNames.at(static_cast<std::size_t>(r.by)));
     for (std::size_t j = 0; j < solve.boxed_entries.size(); j++)
     {
-      table[fmt::format("box_{}", solve.boxed_entries[j])] << solve.box_thin[j].at(k);
-      table[fmt::format("box_served_{}", solve.boxed_entries[j])]
-          << solve.box_served[j].at(k);
+      static_cast<void>(solve.box_thin[j].at(k));
+      static_cast<void>(solve.box_served[j].at(k));
     }
   }
-  file.WriteFullTableTrunc();
+  // Each column found once by its name (the rows' cells go to them directly).
+  Column &source = table["source"], &owner_h = table["owner_h"],
+         &owner_c = table["owner_c"], &row = table["row"], &run = table["run"],
+         &by = table["by"], &word = table["word"], &cell_device = table["cell_device"],
+         &cell_device_d = table["cell_device_d"], &cell_stored = table["cell_stored"],
+         &pieces_without_d = table["pieces_without_d"], &cell_word = table["cell_word"];
+  const std::array<Column *, 3> entry_col = {&table["entry_list"], &table["entry_key"],
+                                             &table["entry_build"]};
+  std::array<Column *, kServedTypes> served_col{}, thin_col{}, holds_col{};
+  for (std::size_t T = 0; T < kServedTypes; T++)
+  {
+    served_col[T] = &table[fmt::format("served_{}", kServedTypeNames[T])];
+    thin_col[T] = &table[fmt::format("thin_{}", kServedTypeNames[T])];
+    holds_col[T] = &table[fmt::format("holds_{}", kServedTypeNames[T])];
+  }
+  std::array<Column *, 4> point_col{};  // frequency, excitation, residual, departure
+  if (!source_points.empty())
+  {
+    point_col = {&table["frequency"], &table["excitation"], &table["residual"],
+                 &table["departure"]};
+  }
+  std::vector<std::array<Column *, 2>> box_col;
+  for (int b : solve.boxed_entries)
+  {
+    box_col.push_back(
+        {&table[fmt::format("box_{}", b)], &table[fmt::format("box_served_{}", b)]});
+  }
+  auto write_rows = [&](std::ostream &os)
+  {
+    TableRowStream rows(table, os);
+    for (std::size_t k = 0; k < solve.records.size(); k++)
+    {
+      const ServedRecord &served = solve.records[k];
+      const OwnerRecord &r = served.record;
+      const auto f = static_cast<std::size_t>(r.field.field);
+      source << static_cast<double>(raw[f].source);
+      owner_h << static_cast<double>(r.owner);
+      owner_c << static_cast<double>(solve.owner_c[k]);
+      row << static_cast<double>(r.row);
+      run << static_cast<double>(served.run);
+      by << std::string(kCauseNames.at(static_cast<std::size_t>(r.by)));
+      word << (r.word.empty() ? std::string("-") : r.word);
+      const StoredEntryName &entry = solve.stored_entry[k];
+      const std::array<const std::string *, 3> entry_text = {&entry.list, &entry.key,
+                                                             &entry.build};
+      for (std::size_t e = 0; e < entry_text.size(); e++)
+      {
+        *entry_col[e] << (entry_text[e]->empty() ? std::string("-")
+                                                 : CsvKey(*entry_text[e]));
+      }
+      for (std::size_t T = 0; T < kServedTypes; T++)
+      {
+        *served_col[T] << r.served[T];
+        *thin_col[T] << r.thin[T];
+      }
+      for (std::size_t T = 0; T < kServedTypes; T++)
+      {
+        *holds_col[T] << (served.holds[T] ? 1.0 : 0.0);
+      }
+      if (!source_points.empty())  // a Maxwell run's
+      {
+        *point_col[0] << source_points[f][0];
+        *point_col[1] << source_points[f][1];
+        *point_col[2] << r.residual;
+        *point_col[3] << r.departure;
+      }
+      cell_device << r.cell_device;
+      cell_device_d << r.cell_device_d;
+      cell_stored << r.cell_stored;
+      pieces_without_d << static_cast<double>(r.pieces_without_d);
+      cell_word << (served.cell_word.empty() ? std::string("-") : served.cell_word);
+      for (std::size_t j = 0; j < box_col.size(); j++)
+      {
+        *box_col[j][0] << solve.box_thin[j][k];
+        *box_col[j][1] << solve.box_served[j][k];
+      }
+      rows.EndRow();
+    }
+  };
+  WriteOutputFile(path, write_rows);
 }
 
 void WriteServedOwnersTable(const std::string &path, const ServedSolve &solve,
