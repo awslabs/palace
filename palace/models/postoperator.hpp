@@ -562,12 +562,13 @@ public:
                      const ComplexVector *b_s = nullptr)
     requires(solver_t == ProblemType::DRIVEN);
 
-  // Configure and evaluate the exact reduced-coordinate default output path (domain
-  // energies plus port S-parameters). Unsupported configured measurements leave the path
-  // disabled and use full postprocessing. The wave port S-parameters use the mode pairings
-  // of the last RomOperator::SolvePROM, which must be at omega. The expanded solution e is
-  // needed only when ReducedPostprocessingNeedsField is true, otherwise e may be nullptr.
-  // tol is the PROM tolerance. interface_energy is the output of
+  // Configure and evaluate the exact reduced-coordinate output path: domain energies, port
+  // voltages and S-parameters, surface fluxes, interface dielectric energies, and probes.
+  // Unsupported configured measurements leave the path disabled and use full
+  // postprocessing. The wave port S-parameters use the mode pairings of the last
+  // RomOperator::SolvePROM, which must be at omega. The expanded solution e is needed only
+  // when ReducedPostprocessingNeedsField is true, otherwise e may be nullptr. tol is the
+  // PROM tolerance. interface_energy is the output of
   // GetInterfaceElectricFieldEnergyMatrices for the basis of rom_op if it is already known.
   void ConfigureReducedPostprocessing(const RomOperator &rom_op, double tol,
                                       std::map<int, Eigen::MatrixXd> interface_energy = {})
