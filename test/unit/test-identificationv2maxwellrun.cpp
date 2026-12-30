@@ -1113,6 +1113,9 @@ TEST_CASE_METHOD(
         rows_not_corrected++;
         CHECK(part[i].find(kFrequencyNotCorrected) != std::string::npos);
         CHECK(part[i].find("DO-NOT-USE") != std::string::npos);
+        // Its own information sentence, not the boxed target entry's.
+        CHECK(part[i].find(kParticipationV2ResolutionNotCorrected) != std::string::npos);
+        CHECK(part[i].find(kParticipationV2ResolutionNotEvaluated) == std::string::npos);
         CHECK(cell(part[i], 9) == cell(expected[i], 9));  // its p raw: the served run's
         // Every corrected cell of the row (a Type row's too).
         for (const std::size_t c : corrected_columns)
@@ -1180,6 +1183,8 @@ TEST_CASE_METHOD(
     CHECK(rows[0].p_raw == 0.25);
     CHECK(rows[0].q_raw == 1.0 / (0.25 * 0.01));
     CHECK(rows[0].reason == kFrequencyNotCorrected);
+    CHECK(ParticipationInformation(rows[0]).find(kParticipationV2ResolutionNotCorrected) !=
+          std::string::npos);
     CHECK(rows[0].version4_route);
     CHECK((cells == NotCorrectedCells::RAW
                ? rows[0].p_corrected == 0.25 && rows[0].q_corrected == rows[0].q_raw &&

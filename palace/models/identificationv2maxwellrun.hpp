@@ -173,8 +173,7 @@ enum class NotCorrectedCells : char
   NOT_A_NUMBER
 };
 inline constexpr NotCorrectedCells kNotCorrectedCells = NotCorrectedCells::NOT_A_NUMBER;
-inline constexpr const char *kFrequencyNotCorrected =
-    "frequency not corrected (CorrectedFrequencies)";
+inline constexpr const char *kFrequencyNotCorrected = kParticipationFrequencyNotCorrected;
 std::vector<SurfaceParticipationRow>
 NotCorrectedRows(const MaxwellFieldRaw &raw, const std::map<int, std::string> &types,
                  const std::set<int> &regions, std::span<const owners::TargetEntry> entries,
