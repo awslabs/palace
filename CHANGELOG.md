@@ -29,8 +29,11 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     `frequency not corrected (CorrectedFrequencies)` and the summary `DO-NOT-USE`;
     `palace.json`'s `V2Serving` counts them (`NotCorrected`) and lists each in `Fields`
     with `Corrected: false`; the log names them. A named point's outputs are those of a
-    run that corrects every point. Refused by name on any other problem type, empty, in
-    the electrostatic block, and at load where the run holds no new route. SchemaVer 9-2-0
+    run that corrects every point. Refused by name on an eigenmode or boundary-mode run,
+    in the electrostatic block, and at load where the run holds no new route; on an
+    electrostatic, magnetostatic or transient run the whole `SurfaceResponseCorrection`
+    block is refused already, and an empty list by the configuration schema. SchemaVer
+    9-2-0
 
   - THE STORED 3D MODELS OF IDENTIFICATION v2 PLACED BY THE SOLVED FIELD: after the solve,
     each field (each source) keeps the 3D owners holding the largest shares of its own thin

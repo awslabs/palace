@@ -3904,9 +3904,11 @@ each in `Fields` with `Source`, `Frequency`, `Excitation`, `RawTotal` and `Corre
 false; the log names them once. A named point's outputs are those of a run that corrects
 every point; the run's once-counts (`Words`, `Records`, `SamplesOutsideElementByDesign`,
 `SamplesUnconvergedAcceptedByImage`, the feet) read the corrected fields only.
-Refused by name on any other problem type, empty and in the electrostatic block; refused at
-load, before the mesh, where the run holds no new route (the switch off, or a library that is
-not Version-4).
+Refused by name on an eigenmode or boundary-mode run and in the electrostatic block; refused
+at load, before the mesh, where the run holds no new route (the switch off, or a library that
+is not Version-4). On an electrostatic, magnetostatic or transient run the whole
+`"SurfaceResponseCorrection"` block is refused already (it serves driven, eigenmode and
+boundary-mode runs); an empty list is refused by the configuration schema.
 
 ### Coverage of the response correction
 
