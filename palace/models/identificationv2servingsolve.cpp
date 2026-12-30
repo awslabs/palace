@@ -331,7 +331,7 @@ ServedSolve ServeSolvedRun(mfem::ParMesh &mesh, const ServingRoute &route,
                          : DensityPart();
     LedgerTerms one_terms;
     owners::CellLedger ledger = std::move(
-        ServingCellLedgers(comm, cells, classify, 1, one, one_part, &pass_keys, &one_terms)
+        ServingCellLedgers(comm, cells, classify, 1, one, one_part, &pass_keys, &one_terms, F)
             .at(0));
     part_terms.resize(std::max(part_terms.size(), F + 1));
     part_terms[F] = std::move(one_terms.at(0));

@@ -185,7 +185,7 @@ MaxwellServedSolve ServeMaxwellSolvedRun(mfem::ParMesh &mesh, const ServingRoute
         (in_pass || !field_terms.at(F).empty()) ? &field_terms[F] : nullptr;
     owners::CellLedger ledger =
         std::move(ServingCellLedgers(comm, cells, classify, 1, density, field_part,
-                                     in_pass ? &pass_keys : &final_keys, terms)
+                                     in_pass ? &pass_keys : &final_keys, terms, F)
                       .at(0));
     if (!in_pass)
     {
