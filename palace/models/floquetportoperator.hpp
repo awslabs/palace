@@ -107,8 +107,8 @@ public:
   const mfem::Vector &GetNormal() const { return port_normal; }
   // Area of the port, the area of the unit cell.
   double GetArea() const { return port_area; }
-  // Propagation constant of the (0,0) TE mode, the Robin reference iγ₀/μ (complex in a
-  // lossy port medium).
+  // Propagation constant of the (0,0) TE mode, the Robin reference iγ₀/μ (complex in a port
+  // medium with loss or gain), or zero (see Initialize).
   std::complex<double> GetGamma0() const { return gamma0; }
 
   // Check if mode (m, n, is_te) is part of the incident excitation at this port.
@@ -148,12 +148,6 @@ public:
   // Static utility functions (public for testability).
   static void ComputeReciprocalLattice(const mfem::Vector &a1, const mfem::Vector &a2,
                                        mfem::Vector &b1, mfem::Vector &b2);
-  // The outgoing propagation constant γ = √(γ²) for e^{iωt − iγ n·r} at the port at a real
-  // frequency: the principal root (Re{γ} ≥ 0, outgoing), which is the positive root for a
-  // lossless propagating order, decays for a passive lossy medium, and grows for a gain
-  // medium; −i|γ| (decaying) for a lossless evanescent order, on the branch cut.
-  static std::complex<double> OutgoingPropagationConstant(std::complex<double> gamma_sq);
-
   // DtN eigenvalue λ of a mode, TE: γ, TM: ω²με/γ, so that the mode's tangential
   // magnetic field is (λ / (ωμ)) n × e and its time-averaged power through the port is
   // |e|² Re{λ} |Γ| / (2ωμ) per unit amplitude.
@@ -267,7 +261,8 @@ private:
 
   // The real power per unit amplitude of a mode at the current frequency, Re{λ} (up to the
   // factor |Γ| / (2ωμ)): positive for a mode which carries power, also in a lossy medium
-  // where Re{γ²} ≤ 0, and zero for a lossless evanescent mode and at cutoff.
+  // where Re{γ²} ≤ 0, zero for a lossless evanescent mode and at cutoff, and negative for
+  // an evanescent mode in a medium with gain.
   double ModalPower(const FloquetOrder &order, bool is_te) const;
 
   // Compute the full DtN coefficient g_full (NOT the correction g_full - g_uniform).
