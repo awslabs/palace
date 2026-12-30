@@ -157,6 +157,21 @@ double ChunkRankBytes(double headroom_bytes, double resident_bytes, long ranks)
   return std::max(bytes, 1.0);
 }
 
+std::size_t KeptTermsFields(double slack_bytes, std::span<const double> field_bytes)
+{
+  double sum = 0.0;
+  std::size_t kept = 0;
+  for (; kept < field_bytes.size(); kept++)
+  {
+    sum += field_bytes[kept];
+    if (!(sum <= slack_bytes))  // beyond the slack (or not a number): kept no further
+    {
+      break;
+    }
+  }
+  return kept;
+}
+
 // A defect raised on some ranks (an exception's text), told on every rank before the next
 // collective: the root throws with the texts gathered on it, every other rank with the text
 // of the lowest rank that has one (sent from it): each names a cause in one text.

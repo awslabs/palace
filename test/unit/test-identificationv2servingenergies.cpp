@@ -1764,4 +1764,43 @@ TEST_CASE("IdentificationV2 serving THE NODES' HEADROOM: NodeHeadroomOf by known
   CHECK(static_cast<double>(GetNodeHeadroom(comm).ranks) == hand[5]);  // its own reading
 }
 
+// THE KEY'S PASS'S KEPT TERMS UNDER THE BATCH LAW (KeptTermsFields, pure): a count read
+// wrong passes every output (terms kept or formed again at the ledger are the same bits),
+// so the count is held to known answers: the running sum of the fields' own bytes within
+// the slack.
+TEST_CASE("IdentificationV2 serving THE KEPT TERMS' SLACK: the fields that keep their "
+          "terms by known answer, the boundaries, and more slack never fewer fields",
+          "[identificationv2][Serial]")
+{
+  const double T = 1024.0 * 1024.0;  // a field's terms: 1 MiB on the node with the most
+  const std::vector<double> four(4, T);
+  // The slack exactly three fields' terms: three of four keep theirs; a byte less: two.
+  CHECK(KeptTermsFields(3.0 * T, four) == 3);
+  CHECK(KeptTermsFields(3.0 * T - 1.0, four) == 2);
+  CHECK(KeptTermsFields(4.0 * T, four) == 4);
+  // One field: kept within the slack, else not; no field: none.
+  CHECK(KeptTermsFields(T, std::vector<double>{T}) == 1);
+  CHECK(KeptTermsFields(T - 1.0, std::vector<double>{T}) == 0);
+  CHECK(KeptTermsFields(T, std::vector<double>{}) == 0);
+  // Fields of no terms' bytes: kept at a slack of 0, none below it.
+  CHECK(KeptTermsFields(0.0, std::vector<double>(3, 0.0)) == 3);
+  CHECK(KeptTermsFields(-1.0, std::vector<double>(3, 0.0)) == 0);
+  // No law read (infinity): every field; a slack that is not a number: none.
+  CHECK(KeptTermsFields(std::numeric_limits<double>::infinity(), four) == 4);
+  CHECK(KeptTermsFields(std::numeric_limits<double>::quiet_NaN(), four) == 0);
+  // Fields of unequal bytes: the run from the first; a smaller field after it is not kept.
+  const std::vector<double> mixed = {T, 3.0 * T, T};
+  CHECK(KeptTermsFields(2.5 * T, mixed) == 1);
+  CHECK(KeptTermsFields(4.0 * T, mixed) == 2);
+  // More slack: as many fields or more.
+  std::size_t last = 0;
+  for (const double s : {-T, 0.0, 0.5 * T, T, 2.0 * T, 4.5 * T, 5.0 * T, 1.0e30})
+  {
+    const std::size_t kept = KeptTermsFields(s, mixed);
+    CHECK(kept >= last);
+    last = kept;
+  }
+  CHECK(last == 3);
+}
+
 }  // namespace palace::identv2
