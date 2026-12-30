@@ -3902,7 +3902,8 @@ corrected (CorrectedFrequencies)` and their summary `DO-NOT-USE` (its resolution
 read); `palace.json`'s `SurfaceResponse.V2Serving` counts them (`NotCorrected`) and lists
 each in `Fields` with `Source`, `Frequency`, `Excitation`, `RawTotal` and `Corrected`
 false; the log names them once. A named point's outputs are those of a run that corrects
-every point; the run's once-counts (`Words`, `Records`, the feet) read the corrected fields.
+every point; the run's once-counts (`Words`, `Records`, `SamplesOutsideElementByDesign`,
+`SamplesUnconvergedAcceptedByImage`, the feet) read the corrected fields only.
 Refused by name on any other problem type, empty and in the electrostatic block; refused at
 load, before the mesh, where the run holds no new route (the switch off, or a library that is
 not Version-4).
