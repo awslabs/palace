@@ -638,6 +638,41 @@ TEST_CASE_METHOD(palace::test::PerRankTempDir, "TableCSV_ReloadWithoutTrailingSe
   CHECK(ReadFileToString(path) == reloaded.table.format_table());
 }
 
+// A reloaded table with NULL cells in its last row, as a multi-excitation sweep which
+// stopped before its last solve leaves it, must be rewritten whole when they are filled:
+// the number of rows does not change.
+TEST_CASE_METHOD(palace::test::PerRankTempDir, "TableCSV_ReloadPartialLastRow",
+                 "[tablecsv][Serial]")
+{
+  if (!Mpi::Root(Mpi::World()))
+  {
+    return;
+  }
+  const auto path = temp_dir / "partial.csv";
+  {
+    TableWithCSVFile out(path);
+    out.table.col_options.float_precision = 9;
+    out.table.insert("idx", "f (GHz)", -1);
+    out.table.insert("v_1", "V1 (V)", 1);
+    out.table.insert("v_2", "V2 (V)", 2);
+    for (int i = 0; i < 2; i++)
+    {
+      out.table["idx"] << 0.25 * i;
+      out.table["v_1"] << 2.0 * i;
+    }
+    out.table["v_2"] << 3.0;
+    out.WriteTableIncremental();
+  }
+
+  TableWithCSVFile reloaded(path, true);
+  REQUIRE(reloaded.table.n_rows() == 2);
+  REQUIRE(reloaded.table.n_complete_rows() == 1);
+  reloaded.table.col_options.float_precision = 9;
+  reloaded.table[2] << 4.0;
+  reloaded.WriteTableIncremental();
+  CHECK(ReadFileToString(path) == reloaded.table.format_table());
+}
+
 // A table with columns but no rows still writes the header, matching a whole-file write,
 // and later rows land in the file as usual.
 TEST_CASE_METHOD(palace::test::PerRankTempDir, "TableCSV_EmptyTableWritesHeaderOnly",

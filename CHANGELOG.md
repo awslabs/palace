@@ -277,6 +277,9 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
   - Fixed the abort `Column abs_P1_0_0_TM_exc1 not found in table` of driven simulations
     whose Floquet port excitation has a circular `"IncidentPolarization"` (`"RHC"` or
     `"LHC"`). [PR 1351](https://github.com/awslabs/palace/pull/1351).
+  - Fixed the restart (`config["Solver"]["Driven"]["Restart"]`) of a uniform driven sweep with
+    several excitations at its last solve: the simulation completed, but the results of this
+    solve were missing in the CSV files. [PR 1441](https://github.com/awslabs/palace/pull/1441).
   - Fixed the handedness of circular Floquet port polarizations at normal incidence on a
     port whose outward normal points along a negative coordinate axis: its `"RHC"`
     excitation was left-handed, and its outputs were labeled with the opposite handedness,
