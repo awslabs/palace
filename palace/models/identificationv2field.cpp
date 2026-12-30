@@ -2681,12 +2681,25 @@ StoreIndex IndexRowsOfNames(const StoreIndex &index, const CheckedEntries &check
       {
         rows_of[index.rows[r].name].push_back(r);
       }
-      for (std::size_t q = 0; q < counts.size(); q++)
+      const auto put = [&](std::size_t q, std::vector<char> &out)
       {
-        const auto start = rows.size(), at = static_cast<std::size_t>(plan.offsets[q]);
+        const auto at = static_cast<std::size_t>(plan.offsets[q]);
         PutRowsAsked(index, checked, rows_of, all, at,
                      at + static_cast<std::size_t>(plan.counts[q]), files != nullptr, sent,
-                     rows);
+                     out);
+      };
+      std::size_t whole = 0;  // the parts' bytes: made once to be counted, reserved once
+      for (std::size_t q = 0; q < counts.size(); q++)
+      {
+        std::vector<char> part;
+        put(q, part);
+        whole += part.size();
+      }
+      rows.reserve(whole);
+      for (std::size_t q = 0; q < counts.size(); q++)
+      {
+        const auto start = rows.size();
+        put(q, rows);
         counts[q] = static_cast<std::int64_t>(rows.size() - start);
       }
     }
