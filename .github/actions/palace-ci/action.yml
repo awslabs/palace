@@ -108,11 +108,14 @@ runs:
           MATH_LIBS="${{ inputs.math-libs || 'intel-oneapi-mkl' }}"
           MPI_IMPL="intel-oneapi-mpi"
           C_CXX_COMPILER="intel-oneapi-compilers"
+          # Not a requirement, because GCC builds bison (see below).
+          C_CXX_RULE="prefer"
           FORTRAN_COMPILER="intel-oneapi-compilers"
         else
           MATH_LIBS="${{ inputs.math-libs || 'openblas' }}"
           MPI_IMPL="openmpi"
           C_CXX_COMPILER="${{ inputs.toolchain }}"
+          C_CXX_RULE="require"
           # As of version 1.2.0-alpha, the spack concretizer hangs when using flang.
           # Also https://github.com/libxsmm/libxsmm/issues/996
           # TODO: Try again in the future to see if we can use it.
@@ -149,9 +152,9 @@ runs:
             lapack:
               require: ${MATH_LIBS}
             c:
-              require: [${C_CXX_COMPILER}]
+              ${C_CXX_RULE}: [${C_CXX_COMPILER}]
             cxx:
-              require: [${C_CXX_COMPILER}]
+              ${C_CXX_RULE}: [${C_CXX_COMPILER}]
             fortran:
               require: [${FORTRAN_COMPILER}]
             # Metis is verify fragile
@@ -166,6 +169,8 @@ runs:
         # The Intel compiler has problems with C/C++/Fortran interop in MUMPS.
         # Fixes: for_main.c:(.text+0x19): undefined reference to `MAIN__'
         # libffi 3.5.2's configure trips icx on a gcc-only option.
+        # Spack does not build bison, which PT-Scotch needs, with oneAPI
+        # (https://github.com/spack/spack/issues/37172).
         if [[ "${{ inputs.toolchain }}" == "intel-oneapi" ]]; then
           # oneAPI components are not redistributable so they can never come
           # from the buildcache; use the apt-installed copies (see setup-runner)
@@ -177,6 +182,8 @@ runs:
               require: fflags=-nofor-main
             libffi:
               require: "@:3.4.8"
+            bison:
+              require: "%gcc"
             intel-oneapi-mkl:
               buildable: false
               externals:

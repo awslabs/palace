@@ -184,6 +184,12 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     multigrid preconditioner as the system operator, instead of the stiffness, damping, and
     mass operators one after the other.
     [PR 1398](https://github.com/awslabs/palace/pull/1398).
+  - PT-Scotch partitions a nonconforming mesh when adaptive refinement rebalances it, and
+    when a restart reads a saved adapted mesh in parallel: into the nodes of the computer,
+    then into the processes of each node. The processes share fewer faces than with
+    consecutive elements, above all between nodes, so the solvers communicate less. Results
+    can change slightly, since refinement can mark different elements.
+    [PR 1130](https://github.com/awslabs/palace/pull/1130).
 
 #### Bug Fixes
 
@@ -444,6 +450,8 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     ([catchorg/Catch2#3239](https://github.com/catchorg/Catch2/issues/3239)), so that the
     unit tests on MFEM's debug device and on GPUs failed.
     [PR 1383](https://github.com/awslabs/palace/pull/1383).
+  - *Palace* now requires PT-Scotch, which the superbuild builds and the Spack package takes
+    as `scotch+mpi`. [PR 1130](https://github.com/awslabs/palace/pull/1130).
 
 ## [0.20.0] - 2026-11-23
 

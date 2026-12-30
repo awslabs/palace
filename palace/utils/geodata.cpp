@@ -29,6 +29,7 @@
 #include "utils/nodalfields.hpp"
 #include "utils/omp.hpp"
 #include "utils/outputdir.hpp"
+#include "utils/partition.hpp"
 #include "utils/prettyprint.hpp"
 #include "utils/timer.hpp"
 #include "utils/units.hpp"
@@ -546,8 +547,7 @@ std::unique_ptr<mfem::ParMesh> Partition(IoData &iodata, std::unique_ptr<mfem::M
   if (auto nc_file = std::move(iodata.nc_mesh_file))
   {
     pmesh = PartitionNCMeshFile(comm, *nc_file, std::move(smesh),
-                                iodata.units.GetMeshLengthRelativeScale(),
-                                refinement.maximum_imbalance);
+                                iodata.units.GetMeshLengthRelativeScale());
     nc_file.reset();
     if (pmesh)
     {
@@ -3171,13 +3171,12 @@ double RebalanceMesh(const IoData &iodata, std::unique_ptr<mfem::ParMesh> &mesh,
   MPI_Comm comm = mesh->GetComm();
 
   // If there is more than one processor, may perform rebalancing: a nonconforming mesh
-  // before it is saved, with whole refinement-tree roots, so that the save need not move
-  // them.
+  // before it is saved, so that each process prints about as many elements.
   const double ratio = GetImbalanceRatio(*mesh);
   const double tol = iodata.model.refinement.maximum_imbalance;
   if (ratio > tol && mesh->Nonconforming())
   {
-    RebalanceRootAligned(*mesh, tol);
+    RebalanceNonconformingMesh(*mesh);
     if (fields)
     {
       fields->Update();
