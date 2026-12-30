@@ -624,7 +624,7 @@ public:
   std::unique_ptr<OperType> GetPreconditionerMatrix(ScalarType a0, ScalarType a1,
                                                     ScalarType a2, A3Type a3);
 
-  // The driven system operator A = K + iω C - ω² (Mr + i Mi) + A2(ω), with
+  // The system operator A = K + iω C - ω² (Mr + i Mi) + A2(ω) at a real frequency ω, with
   // A2(ω) = GetExtraSystemOperator(ω), applied through the finest level of
   // P = GetPreconditionerMatrix<ComplexOperator>(1, iω, -ω², ω), which assembles the same
   // terms, plus the matrix-free terms of A2. It refers to P, which must outlive it. Returns
