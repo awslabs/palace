@@ -452,8 +452,8 @@ the equivalent real-valued system. The static pivoting of SuperLU_DIST can be un
 this indefinite matrix, so the accuracy of its factorization is checked: an inaccurate
 factorization is repeated with tiny pivot replacement and iterative refinement, and a
 warning suggests STRUMPACK or MUMPS if it is still inaccurate. Simulations with PML regions
-therefore require a sparse direct solver (SuperLU_DIST, STRUMPACK, or MUMPS), and AMS is not
-supported with PML regions.
+therefore require a sparse direct solver (SuperLU_DIST, STRUMPACK, MUMPS, or cuDSS), and AMS
+is not supported with PML regions.
 
 The coarse-level solve uses the real-valued approximation of the operator, in which the PML
 terms are those of the magnitudes of the stretch factors and do not absorb. A
