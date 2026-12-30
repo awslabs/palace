@@ -9,6 +9,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <functional>
+#include <memory>
 #include <span>
 #include <unordered_map>
 #include <utility>
@@ -354,6 +355,16 @@ std::vector<std::array<double, 2>> CellEnergies(const mfem::ParGridFunction &phi
 using CellIntegrand =
     std::function<double(mfem::ElementTransformation &T, const mfem::DenseMatrix &eps)>;
 CellIntegrand PotentialDensity(const mfem::ParGridFunction &phi);
+// The same integrand on a given table of reference gradients (ReferenceValueTable::
+// Gradients; the one-argument form makes its own of kCellIntegrandTableBytes): the
+// integrands of potentials on one space may share ONE table, the gradients depending on the
+// point alone. At an own element of an H1 simplex on a scalar space the element's values
+// are taken once, its reference gradients kept and an element of one Jacobian
+// (HasPointIndependentJacobian) inverted once: GridFunction::GetGradient's calls in its
+// order on the same bits, so the value is today's to the bit; any other transformation is
+// evaluated by GetGradient itself. A null table: std::invalid_argument. phi is referenced.
+CellIntegrand PotentialDensity(const mfem::ParGridFunction &phi,
+                               std::shared_ptr<ReferenceValueTable> gradients);
 std::vector<std::array<double, 2>>
 PartitionCellEnergies(const mfem::ParFiniteElementSpace &fespace, const CellIntegrand &q,
                       const Permittivity &epsilon, const std::vector<Segment> &segments,
