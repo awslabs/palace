@@ -273,10 +273,13 @@ void CuDSSComplexSolver::SetOperator(const ComplexOperator &op)
   }
   PalaceCuDSSCall(cudssExecute(d.handle, CUDSS_PHASE_FACTORIZATION, d.config, d.solver_data,
                                d.A, d.X, d.B));
+  MFEM_STREAM_SYNC;  // The factorization can be asynchronous
   int info = 0;
   std::size_t size_written = 0;
   PalaceCuDSSCall(cudssDataGet(d.handle, d.solver_data, CUDSS_DATA_INFO, &info,
                                sizeof(info), &size_written));
+  info = std::abs(info);
+  Mpi::GlobalMax(1, &info, comm);
   MFEM_VERIFY(info == 0, "cuDSS numerical factorization failed (info = " << info << ")!");
   if (print > 0)
   {
