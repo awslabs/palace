@@ -254,6 +254,43 @@ class FullDisk(unittest.TestCase):
                     for p in ps:
                         p.stop()
                 self.assertEqual((rc, out[-2].split()[:3]), (2, ["SAMPLES", "FAILED", "DISK-FULL"]), out)
-                self.assertRegex(out[-1], r"^STEP samples END rc=2 done=\d+ total=\d+ wall=\d+$")
+                self.assertRegex(out[-1], r"^STEP samples END rc=2 done=\d+ total=12 wall=\d+$")
                 self.assertEqual([f for f in os.listdir(D) if f.endswith((".new", ".partial"))], [])
                 self.assertEqual(run(D, dev, 2), ref)
+
+
+class FailedWord(unittest.TestCase):
+    def command(self, D, dev, cut, out):
+        ps = patches(cut=cut, every=0.0)
+        for p in ps:
+            p.start()
+        try:
+            with mock.patch("builtins.print", lambda *a, **k: out.append(" ".join(map(str, a)))):
+                return samples.main(["--plan-dir", D, "--device", dev, "--workers", "2"])
+        finally:
+            for p in ps:
+                p.stop()
+
+    def test_a_dead_worker_and_a_unit_s_own_error_are_named_with_the_models_cut_its_record_keeps(self):
+        with tempfile.TemporaryDirectory() as t:
+            dev = device(os.path.join(t, "d.npz"), "a" * 64)
+            for what in ("WORKER-DIED", "RuntimeError"):
+                D, out = plan_dir(os.path.join(t, what), [KINDS[k % len(KINDS)] for k in range(10)]), []
+
+                def cut(dev, P, tmp, name):
+                    if name == "r00006":
+                        time.sleep(0.5)                 # the units before it recorded first
+                        if what == "WORKER-DIED":
+                            os.kill(os.getpid(), signal.SIGKILL)
+                        raise RuntimeError("a unit's own error")
+                    return cut_standin(dev, P, tmp, name)
+                with self.subTest(what=what), mock.patch("keys.workers.WATCH_S", 0.2):
+                    if what == "RuntimeError":
+                        with self.assertRaises(RuntimeError):
+                            self.command(D, dev, cut, out)
+                    else:
+                        self.assertEqual(self.command(D, dev, cut, out), 1)
+                    kept = len(samples.entry.load(os.path.join(D, samples.SAMPLES_FILE + samples.RESUME_SUFFIX))["cut"])
+                    self.assertGreater(kept, 0)
+                    self.assertTrue(out[-2].startswith("SAMPLES FAILED %s %s cut=%d of 10 kept (" % (what, D, kept)), out)
+                    self.assertRegex(out[-1], r"^STEP samples END rc=1 done=%d total=10 wall=\d+$" % kept)

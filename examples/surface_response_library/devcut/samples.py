@@ -33,7 +33,7 @@ import time
 import numpy as np
 
 from keys import stepend
-from keys.workers import Workers
+from keys.workers import WorkerDied, WorkerError, Workers
 
 from . import build, buildlist, cut, entry, gates, jgap, localdev, recipe, window
 
@@ -402,7 +402,6 @@ def make(D, given, solver=None, scratch=None, recipe_version=None, workers=1, pr
         progress.start()
         progress.begin("cut", len(record.units["cut"]), len(rows))
         errors = run_units([job("cut", k) for k in row_of if k not in record.units["cut"]], record, workers_pool, progress)
-        state.update(done=len(record.units["cut"]), total=len(rows))
         progress.line()
         if errors:
             raise errors[min(errors)]
@@ -412,6 +411,7 @@ def make(D, given, solver=None, scratch=None, recipe_version=None, workers=1, pr
         forced_pass(models, record, workers_pool, progress, lambda k: job("fit", k, count[k]))   # R183 (3)
         progress.line()
     finally:
+        state.update(done=len(record.units["cut"]), total=len(rows))   # the models cut, kept in the record however it ends
         progress.stop.set()
         workers_pool is None or workers_pool.close()
         _DEVICES.clear()                             # this process's devices (W = 1) are this call's only
@@ -500,7 +500,9 @@ def check_extract(path, s, m, first, meshes):
 
 
 def main(argv):
-    """the samples step's command line (python -m devcut.build_library samples ...); one line, exit 0 or 2."""
+    """the samples step's command line (python -m devcut.build_library samples ...); one line (SAMPLES OK, REFUSED (rc 2),
+    FAILED DISK-FULL (rc 2), FAILED WORKER-DIED / WORKER-ERROR / a unit's own error (rc 1): the models cut kept), then
+    its END line."""
     import argparse
     ap = argparse.ArgumentParser(prog="python -m devcut.build_library samples", description=__doc__.split("\n")[0])
     ap.add_argument("--plan-dir", required=True, type=os.path.abspath)
@@ -526,6 +528,13 @@ def main(argv):
         word = "FAILED DISK-FULL" if stepend.disk_full(x) else "REFUSED"   # a full disk: the steps' one word
         print("SAMPLES %s %s %s" % (word, a.plan_dir, str(x)[:600].replace("\n", " ")))
         rc = 2
+    except (WorkerDied, WorkerError) as x:   # by its word; the models cut before it are kept in the step's record
+        print("SAMPLES FAILED %s %s cut=%d of %d kept (%s)" % (str(x).split(":")[0], a.plan_dir, state["done"],
+                                                              state["total"], str(x)[:600].replace("\n", " ")))
+    except Exception as x:   # a unit's own error: named here, then raised as before (its traceback; rc 1)
+        print("SAMPLES FAILED %s %s cut=%d of %d kept (%s)" % (type(x).__name__, a.plan_dir, state["done"],
+                                                              state["total"], str(x)[:600].replace("\n", " ")))
+        raise
     finally:   # the step's last line, for a harness (rc 0 only with the file written whole)
         stepend.print_end("samples", rc, state["done"], state["total"], t0)
     return rc

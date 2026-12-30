@@ -25,7 +25,8 @@ one member (its weight the sum of the sets' integer quanta), the ranks are those
 inputs give equal bytes); each representative names 'serves' {label: quanta} and the file 'sets'. One set alone, in
 either form, writes the plan file of before byte for byte (no label is written).
 prints PLANFILE OK <out> reps=N problems=M sha256=<the file's sha256> wall=<s> peak_gb=<GB>
-(rc 0), or PLANFILE REFUSED-INPUT (why) or PLANFILE FAILED DISK-FULL (why) (rc 2); then, the last line, STEP planfile END rc=<n>
+(rc 0), or PLANFILE REFUSED-INPUT (why) or PLANFILE FAILED DISK-FULL (why) (rc 2), or PLANFILE FAILED WORKER-DIED (why)
+phase=<p> done=<k> of <n> kept (rc 1; a job's own error alike, with its traceback); then, the last line, STEP planfile END rc=<n>
 done=<members served> total=<members> wall=<s>. A stopped call leaves <out>.resume; the next call
 with the same inputs takes up its work (plan.ResumeRecord); a progress line every minute on stderr.
 """
@@ -41,6 +42,7 @@ import time
 import numpy as np
 
 from keys import stepend
+from keys.workers import WorkerDied, WorkerError
 from keys.plan3d import MATCHING_TOLERANCE_R, PLANNING_MARGIN
 
 from . import buildlist as BL
@@ -114,6 +116,12 @@ def main(argv=None):
     return rc
 
 
+def reached(progress):
+    """(phase, done, total) where a plan stopped, by its Progress (weights: its jobs; greedy: the members served of those
+    to serve; fold: before either)."""
+    return progress.phase, progress.done, progress.total
+
+
 def run_step(a, state):
     """the command's work: PLAN.json from the sets of A, or a refusal by name (rc 2); STATE: members served of total."""
     try:
@@ -131,8 +139,15 @@ def run_step(a, state):
         word = "FAILED DISK-FULL" if stepend.disk_full(err) else "REFUSED-INPUT"   # a full disk: the steps' one word
         print("PLANFILE %s (%s: %s)" % (word, type(err).__name__, err))
         return 2
+    except (WorkerDied, WorkerError) as err:   # by its word; the work made before it is kept in <out>.resume
+        print("PLANFILE FAILED %s (%s) phase=%s done=%d of %d kept" % (str(err).split(":")[0], err, *reached(progress)))
+        return 1
+    except Exception as err:   # a job's own error: named here, then raised as before (its traceback; rc 1)
+        print("PLANFILE FAILED %s (%s) phase=%s done=%d of %d kept" % (type(err).__name__, err, *reached(progress)))
+        raise
     finally:
         progress.stop is None or progress.stop.set()   # the progress line's thread ends with the plan
+        state.update(done=progress.done, total=progress.total)   # a stop part-way: the units of the phase it reached
     try:
         sha = write(a.out, doc)
     except OSError as err:

@@ -5,7 +5,8 @@
     STEP <name> END rc=<n> done=<k> total=<n> wall=<s>
 
 rc: the step's exit code (0 only with its output written whole; a step stopped part-way exits non-zero); done of total:
-the step's own units (devcut samples: models cut of the plan's models; sections2d.planfile: members served of members;
+the step's own units (devcut samples: models cut of the plan's models; sections2d.planfile: members served of members, or,
+stopped part-way, the units of the phase it reached as its FAILED line names them;
 keys.plan3d: models listed; sections2d.buildlist: rows listed; devcut device and keys.poolpreflight: files written of
 one); wall: whole seconds since the step's start. The step's own lines (OK, REFUSED, FAILED) come before it. A step's files
 are written whole (replace_whole); a full disk is the word DISK-FULL in every step."""

@@ -20,6 +20,7 @@ import numpy as np
 
 from sections2d import plan as PL
 from sections2d import planfile as PF
+from keys import workers as W
 from keys.tests import fulldisk
 from sections2d.tests.test_cover_ref import T_R
 from sections2d.tests.test_plan import population
@@ -178,3 +179,39 @@ class FullDisk(unittest.TestCase):
                     self.assertEqual(PF.main(args + [out, "--nproc", "2"]), 0)
                 with open(out, "rb") as f:
                     self.assertEqual(f.read(), ref)
+
+
+class Dying(W.Workers):
+    """the weight pass's workers, every one killed before its first job (the memory killer's way)."""
+
+    def run(self, jobs):
+        for p in self.procs:
+            os.kill(p.pid, signal.SIGKILL)
+        yield from super().run(jobs)
+
+
+class FailedWord(unittest.TestCase):
+    def test_a_job_s_own_error_and_a_dead_worker_are_named_with_the_jobs_the_record_keeps(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            st_dir, rec_dir = station_files(tmp)
+            out = os.path.join(tmp, "PLAN.json")
+            args, keys0, made = ["--stations", st_dir, "--record", rec_dir, "--out", out], PL._keys, []
+
+            def keys(job):
+                made.append(job)
+                if len(made) > 1:
+                    raise Stop("a job's own error")
+                return keys0(job)
+            said = io.StringIO()
+            with mock.patch.object(PL, "WEIGHT_JOB", 1), mock.patch.object(PL, "EVERY_S", 0.0), \
+                    mock.patch("sys.stdout", said), mock.patch("sys.stderr", new_callable=io.StringIO):
+                with mock.patch.object(PL, "_keys", keys), self.assertRaises(Stop):
+                    PF.main(args)
+                with mock.patch.object(PL, "Workers", Dying), mock.patch.object(W, "WATCH_S", 0.2):
+                    self.assertEqual(PF.main(args + ["--nproc", "2"]), 1)
+                lines = said.getvalue().splitlines()
+                self.assertRegex(lines[-4], r"^PLANFILE FAILED Stop \(a job's own error\) phase=weights done=1 of \d+ kept$")
+                self.assertRegex(lines[-3], r"^STEP planfile END rc=1 done=1 total=\d+ wall=\d+$")
+                self.assertRegex(lines[-2], r"^PLANFILE FAILED WORKER-DIED \(WORKER-DIED: .*\) phase=weights done=1 of \d+ kept$")
+                self.assertRegex(lines[-1], r"^STEP planfile END rc=1 done=1 total=\d+ wall=\d+$")
+                self.assertEqual(PF.main(args), 0)
