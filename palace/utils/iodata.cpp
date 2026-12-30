@@ -474,6 +474,11 @@ void IoData::CheckConfiguration()
     }
   }
 
+  MFEM_VERIFY(!model.reorder_elements || model.partitioning.empty(),
+              "\"ReorderElements\" is not supported with a \"Partitioning\" file, which "
+              "does not record the order of the elements! Remove \"ReorderElements\", and "
+              "make the file from a mesh exported without it.");
+
   // Mixed current/flux inductance extraction has one complete-matrix contract: every
   // parallel current element supplies its oriented aperture, and every current port remains
   // open during the flux excitations. Reject partial or silently overridden configurations

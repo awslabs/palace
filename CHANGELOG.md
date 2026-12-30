@@ -144,6 +144,10 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     surface with a face on a plane through the center of its bounding box, such as a single
     plane across a periodic cell: the side its faces are traced from is then undefined.
     [PR 1295](https://github.com/awslabs/palace/pull/1295).
+  - `"ReorderElements"` with a `"Partitioning"` file in `config["Model"]` is now an error:
+    the file was applied to the reordered elements, which could scatter the partition. Remove
+    `"ReorderElements"`, and make the file from a mesh exported without it.
+    [PR 1433](https://github.com/awslabs/palace/pull/1433).
 
 #### Performance Improvements
 
