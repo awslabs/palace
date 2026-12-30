@@ -23,3 +23,14 @@ class Strumpack(BuiltinStrumpack):
         if self.spec.satisfies("@8.1.0: ~slate"):
             args.append(self.define("STRUMPACK_PBLAS_BLOCKSIZE", "128"))
         return args
+
+    @run_after("install")
+    def check_ptscotch(self):
+        # The CMake build of STRUMPACK only warns when it does not find Scotch or
+        # PT-Scotch, and then builds without their column orderings
+        if self.spec.satisfies("+scotch+mpi"):
+            for config in find(self.prefix, "StrumpackConfig.h"):
+                with open(config) as f:
+                    if "#define STRUMPACK_USE_PTSCOTCH" in f.read():
+                        return
+            raise InstallError("STRUMPACK was built without the PT-Scotch column ordering")
