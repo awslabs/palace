@@ -1268,3 +1268,83 @@ TEST_CASE("IdentificationV2 Maxwell run THE BATCH LAW: the fields a batch from t
     last = k;
   }
 }
+
+// THE DRIVEN SWEEPS' CHOICE (AddDrivenSweepPoint, which both sweeps call): a Linear sweep
+// of five samples with "CorrectedFrequencies" naming the samples 0, 3 and 4, walked as a
+// sweep walks its post-processed points: the corrected points' sources are exactly the
+// named indices + 1, each with its parts made once; the others hold their raw energies
+// alone, each in its place with its own sample's frequency.
+TEST_CASE("IdentificationV2 Maxwell run THE DRIVEN SWEEPS' CHOICE: a Linear sweep's named "
+          "samples 0, 3, 4 corrected, their sources the indices + 1",
+          "[identificationv2][Serial]")
+{
+  const nlohmann::json correction = {{"Library", "fabrication-process.json"},
+                                     {"TargetInterfaces", {1}},
+                                     {"Developer", true},
+                                     {"IdentificationV2", true},
+                                     {"CorrectedFrequencies", {6.0, 2.0, 5.0}}};
+  const nlohmann::json config = {
+      {"Problem", {{"Type", "Driven"}, {"Output", "test_output"}}},
+      {"Model", {{"Mesh", "test.msh"}}},
+      {"Domains", {{"Materials", {{{"Attributes", {1}}}}}}},
+      {"Boundaries", nlohmann::json::object()},
+      {"Solver",
+       {{"Driven",
+         {{"Samples",
+           {{{"Type", "Linear"}, {"MinFreq", 2.0}, {"MaxFreq", 6.0}, {"FreqStep", 1.0}}}}}},
+        {"SurfaceResponseCorrection", correction}}}};
+  const IoData iodata(config, false);
+  const auto &request = *iodata.solver.surface_response_correction;
+  REQUIRE(request.corrected_indices == std::vector<std::size_t>{0, 3, 4});
+  struct Energy
+  {
+    double energy, loss_tangent;
+  };
+  struct Cached
+  {
+    double domain;
+    std::map<int, Energy> interfaces;
+  };
+  struct Recorder  // the batch's two calls, in order
+  {
+    std::vector<std::pair<int, bool>> points;  // source, corrected
+    std::vector<double> frequencies;
+    void Add(std::array<std::unique_ptr<mfem::ParGridFunction>, 2>,
+             const MaxwellFieldRaw &raw)
+    {
+      points.emplace_back(raw.energies.source, true);
+      frequencies.push_back(raw.frequency);
+    }
+    void AddNotCorrected(const MaxwellFieldRaw &raw)
+    {
+      points.emplace_back(raw.energies.source, false);
+      frequencies.push_back(raw.frequency);
+    }
+  };
+  const auto &samples = iodata.solver.driven.sample_f;
+  REQUIRE(samples.size() == 5);
+  Recorder batch;
+  int parts_made = 0;
+  std::vector<int> corrected_sources;
+  for (std::size_t omega_i = 0; omega_i < samples.size(); omega_i++)
+  {
+    const Cached cached{4.0, {{1, {1.0 + omega_i, 0.01}}}};
+    const bool corrected = AddDrivenSweepPoint(
+        batch, request, omega_i, cached, 2.0 + omega_i, 1,
+        [&]
+        {
+          parts_made++;
+          return std::array<std::unique_ptr<mfem::ParGridFunction>, 2>{};
+        });
+    if (corrected)
+    {
+      corrected_sources.push_back(static_cast<int>(omega_i) + 1);
+    }
+  }
+  CHECK(corrected_sources == std::vector<int>{1, 4, 5});  // the named indices + 1
+  CHECK(parts_made == 3);
+  const std::vector<std::pair<int, bool>> expected = {
+      {1, true}, {2, false}, {3, false}, {4, true}, {5, true}};
+  CHECK(batch.points == expected);
+  CHECK(batch.frequencies == std::vector<double>{2.0, 3.0, 4.0, 5.0, 6.0});
+}

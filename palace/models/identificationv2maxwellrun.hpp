@@ -230,6 +230,27 @@ MaxwellFieldRaw MaxwellFieldRawOf(const CachedEnergies &cached, int point, doubl
   return raw;
 }
 
+// THE DRIVEN SWEEPS' CHOICE (the uniform and the adaptive sweep both call it): the point
+// post-processed at the sweep's sample `sample` (Driven "Samples"' index; the point and
+// source sample + 1) into `batch`: its raw energies of `cached` alone (AddNotCorrected)
+// when `request`'s "CorrectedFrequencies" does not name that sample, else with its parts
+// (`parts()`, made then only). True when the point is corrected.
+template <typename Batch, typename CachedEnergies, typename MakeParts>
+bool AddDrivenSweepPoint(Batch &batch, const ResponseCorrection &request,
+                         std::size_t sample, const CachedEnergies &cached, double frequency,
+                         int excitation, MakeParts &&parts)
+{
+  const auto raw =
+      MaxwellFieldRawOf(cached, static_cast<int>(sample) + 1, frequency, excitation);
+  if (!request.CorrectsSample(sample))
+  {
+    batch.AddNotCorrected(raw);
+    return false;
+  }
+  batch.Add(parts(), raw);
+  return true;
+}
+
 // ONE BATCH OF A MAXWELL RUN ON THE NEW ROUTE (MX5b; QM5 (A)): ServeMaxwellRun over
 // `fields` with `raw` (the types of `surf`'s interfaces and the regions among those `raw`
 // measured: PostOperator::GetInterfaceTypes' and GetRegionInterfaces' rules), its rows into
