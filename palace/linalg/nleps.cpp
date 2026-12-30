@@ -569,7 +569,9 @@ int QuasiNewtonSolver::Solve()
     opP = (*funcP)(1.0 + 0.0i, eig, eig * eig,
                    eig / std::complex<double>(0.0, 1.0));  // ω = λ/i
     opInv->SetOperators(*opA, *opP);
-    opInv->SetAbsTol(1.0e-12);
+    // The linear solver tests the preconditioned residual, which can be much smaller than
+    // the true one: an absolute tolerance near rtol would end the last solves too early.
+    opInv->SetAbsTol(std::min(1.0e-12, 1.0e-4 * rtol));
 
     // Linear solve with the extended operator of the deflated problem.
     auto deflated_solve = [&](const ComplexVector &b1, const Eigen::VectorXcd &b2,
