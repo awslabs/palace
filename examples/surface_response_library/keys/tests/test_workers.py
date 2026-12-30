@@ -131,7 +131,14 @@ class NoProcessLeft(unittest.TestCase):
         t0 = time.time()
         while any(alive(p) for p in pids) and time.time() - t0 < 15:
             time.sleep(0.1)
-        self.assertEqual([p for p in pids if alive(p)], [], "processes of the step left on the host")
+        left = [p for p in pids if alive(p)]
+        for p in left:                                  # a failing case leaves nothing: those processes' own groups
+            try:
+                g = os.getpgid(p)
+                os.killpg(g, signal.SIGKILL) if g != os.getpgrp() else os.kill(p, signal.SIGKILL)
+            except OSError:
+                pass
+        self.assertEqual(left, [], "processes of the step left on the host")
 
     def test_after_a_dead_worker_and_after_a_job_s_error(self):
         for what, error in (("die", W.WorkerDied), ("raise", ValueError)):
