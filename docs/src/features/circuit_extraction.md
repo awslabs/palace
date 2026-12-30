@@ -421,7 +421,10 @@ these, the error is small at a low $\nu$ for a `"Debye"` or `"Lorentz"` dielectr
 conductivity $\sigma \ll \nu\varepsilon$, but not for a more conductive substrate, a
 `"DjordjevicSarkar"` dielectric, a metal, or a `"Drude"` superconductor. With a `"Conductivity"`,
 the error of the anchor field is of first order in $\nu$, and that of the static inductance of
-second order, so that a conductive substrate needs a lower $\nu$.
+second order, so that the static inductance needs a lower $\nu$ with a conductive substrate. In the
+sweep band, a lower $\nu$ makes the anchor of a conductor worse, as the skin depth at $\nu$ is then
+further from that in the band: a port which is not excited also needs a screening frequency within
+the band.
 
 An anchor is needed only when the quasistatic response of the port is not already in the basis.
 The samples of each excitation index span, to a very good approximation, the quasistatic response
