@@ -978,6 +978,145 @@ std::map<int, Eigen::MatrixXd> SurfacePostOperator::GetInterfaceElectricFieldEne
   return energy;
 }
 
+std::map<int, Eigen::MatrixXd> SurfacePostOperator::GetSurfacePowerFluxMatrices(
+    int num_e, const std::function<mfem::ParGridFunction &(int)> &e, int num_b,
+    const std::function<mfem::ParGridFunction &(int)> &b) const
+{
+  // From (e × h) ⋅ n = e ⋅ (h × n), P = Aᵀ H with the samples w e_j in the columns of A and
+  // μ⁻¹ b_k × n in those of H, one block of rows per quadrature point and evaluated side.
+  // The sides, their weights, and the orientation follow BdrSurfaceFluxCoefficient.
+  struct Surface
+  {
+    const SurfaceFluxData &data;
+    std::vector<int> bdr_elems;
+    Eigen::MatrixXd A, H;
+  };
+  auto &mesh = *nd_fespace.GetParMesh();
+  mesh.ExchangeFaceNbrData();
+  const int sdim = mesh.SpaceDimension();
+  const int bdr_attr_max = mesh.bdr_attributes.Size() ? mesh.bdr_attributes.Max() : 0;
+  mfem::FaceElementTransformations FET;
+  mfem::IsoparametricTransformation T1, T2, Tb;
+  mfem::Vector normal(sdim), x(sdim), b_q(sdim), h_q(sdim);
+
+  // Call f(T, w, row) for every quadrature point and evaluated side of a surface, with the
+  // transformation T of the element on this side, the signed weight w, and the first row of
+  // the block. Sets the normal, and returns the number of rows.
+  auto ForEachSample = [&](const Surface &surface, auto &&f)
+  {
+    const bool two_sided = surface.data.two_sided;
+    int row = 0;
+    for (int i : surface.bdr_elems)
+    {
+      const auto geom = mesh.GetBdrElementGeometry(i);
+      const auto &ir =
+          mfem::IntRules.Get(geom, fem::DefaultIntegrationOrder::Get(mesh, geom));
+      mesh.GetBdrElementTransformation(i, &Tb);
+      for (int q = 0; q < ir.GetNPoints(); q++)
+      {
+        const auto &ip = ir.IntPoint(q);
+        Tb.SetIntPoint(&ip);
+        const bool ori = BdrGridFunctionCoefficient::GetBdrElementNeighborTransformations(
+            i, mesh, FET, T1, T2, &ip);
+        BdrGridFunctionCoefficient::GetNormal(Tb, normal, ori);
+        double w = ip.weight * Tb.Weight();
+        if (!two_sided)
+        {
+          // Outward from the given center.
+          Tb.Transform(ip, x);
+          x -= surface.data.center;
+          w *= (x * normal < 0.0) ? -1.0 : 1.0;
+        }
+        f(*FET.Elem1, (FET.Elem2 && !two_sided) ? 0.5 * w : w, row);
+        row += sdim;
+        if (FET.Elem2)
+        {
+          f(*FET.Elem2, two_sided ? -w : 0.5 * w, row);
+          row += sdim;
+        }
+      }
+    }
+    return row;
+  };
+
+  std::map<int, Surface> surfaces;
+  for (const auto &[idx, data] : flux_surfs)
+  {
+    if (data.type != SurfaceFlux::POWER)
+    {
+      continue;
+    }
+    auto &surface = surfaces.try_emplace(idx, Surface{data, {}, {}, {}}).first->second;
+    const mfem::Array<int> attr_marker = mesh::AttrToMarker(bdr_attr_max, data.attr_list);
+    for (int i = 0; i < mesh.GetNBE(); i++)
+    {
+      if (attr_marker[mesh.GetBdrAttribute(i) - 1])
+      {
+        surface.bdr_elems.push_back(i);
+      }
+    }
+    const int rows =
+        ForEachSample(surface, [](mfem::ElementTransformation &, double, int) {});
+    surface.A.resize(rows, num_e);
+    surface.H.resize(rows, num_b);
+  }
+  if (surfaces.empty())
+  {
+    return {};
+  }
+  for (int j = 0; j < num_e; j++)
+  {
+    auto &e_j = e(j);
+    e_j.ExchangeFaceNbrData();
+    for (auto &[idx, surface] : surfaces)
+    {
+      auto &A = surface.A;
+      ForEachSample(surface,
+                    [&](mfem::ElementTransformation &T, double w, int row)
+                    {
+                      mfem::Vector a(&A(row, j), sdim);
+                      e_j.GetVectorValue(T, T.GetIntPoint(), a);
+                      a *= w;
+                    });
+    }
+  }
+  for (int k = 0; k < num_b; k++)
+  {
+    auto &b_k = b(k);
+    b_k.ExchangeFaceNbrData();
+    for (auto &[idx, surface] : surfaces)
+    {
+      auto &H = surface.H;
+      ForEachSample(surface,
+                    [&](mfem::ElementTransformation &T, double, int row)
+                    {
+                      mfem::Vector hxn(&H(row, k), sdim);
+                      if (sdim == 2)
+                      {
+                        // B and H are scalars, out of the plane.
+                        const double h_z = mat_op.GetInvPermeabilityZZ(T.Attribute) *
+                                           b_k.GetValue(T, T.GetIntPoint());
+                        hxn(0) = -h_z * normal(1);
+                        hxn(1) = h_z * normal(0);
+                        return;
+                      }
+                      b_k.GetVectorValue(T, T.GetIntPoint(), b_q);
+                      mat_op.GetInvPermeability(T.Attribute).Mult(b_q, h_q);
+                      linalg::Cross3(h_q, normal, hxn);
+                    });
+    }
+  }
+
+  std::map<int, Eigen::MatrixXd> P;
+  for (const auto &[idx, surface] : surfaces)
+  {
+    auto &P_i = P[idx];
+    P_i = surface.A.transpose() * surface.H;
+    Mpi::GlobalSum(static_cast<int>(P_i.size()), P_i.data(), nd_fespace.GetComm());
+  }
+  return P;
+}
+
 double
 SurfacePostOperator::GetLocalSurfaceIntegral(mfem::Coefficient &f,
                                              const mfem::Array<int> &attr_marker) const

@@ -378,7 +378,8 @@ protected:
 
   // Precomputed forms for the remaining reduced outputs: surface fluxes (linear in the
   // basis for ELECTRIC and MAGNETIC, a bilinear form of E and curl(E) over the basis for
-  // POWER), interface dielectric energies, and probes of E and curl(E).
+  // POWER), interface dielectric energies, and probes of E and curl(E). The forms of B are
+  // in the coordinates R y of the orthonormal curls, like those of the magnetic energy.
   struct ReducedSurfaceFluxForm
   {
     SurfaceFlux type;
