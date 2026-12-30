@@ -160,3 +160,76 @@ class NoProcessLeft(unittest.TestCase):
                 os.kill(p.pid, sig)                     # the parent alone: its workers are in groups of their own
                 p.join()
                 self.gone(pids)
+
+
+def dies_alone(job):
+    """a job that ends its worker at once (no child: its group is empty once the worker is waited for) or sleeps."""
+    if job == "die":
+        os._exit(9)
+    time.sleep(600)
+
+
+class Recorded:
+    """the parent's kills of groups and its waits that reap (os.waitpid; os.waitid without WNOWAIT), in their order."""
+
+    def __init__(self):
+        self.calls, self.killpg, self.waitpid, self.waitid = [], os.killpg, os.waitpid, os.waitid
+
+    def kill(self, pgid, sig):
+        self.calls.append(("killpg", pgid))
+        return self.killpg(pgid, sig)
+
+    def wait(self, pid, options):
+        out = self.waitpid(pid, options)
+        out[0] and self.calls.append(("reaped", out[0]))
+        return out
+
+    def waitid_(self, idtype, ident, options):
+        out = self.waitid(idtype, ident, options)
+        out is not None and not options & os.WNOWAIT and self.calls.append(("reaped", out.si_pid))
+        return out
+
+    def patches(self):
+        return [mock.patch.object(os, n, f) for n, f in (("killpg", self.kill), ("waitpid", self.wait),
+                                                         ("waitid", self.waitid_))]
+
+
+@unittest.skipUnless(os.path.isdir("/proc/self"), "the process table is read from /proc (Linux)")
+class OnlyHeldIdsKilled(unittest.TestCase):
+    def run_patched(self, rec, body):
+        ps = rec.patches()
+        [p.start() for p in ps]
+        try:
+            return body()
+        finally:
+            [p.stop() for p in ps]
+
+    def test_each_group_killed_before_its_worker_is_waited_for_its_child_included(self):
+        rec = Recorded()
+        with tempfile.TemporaryDirectory() as d, mock.patch.object(W, "WATCH_S", 0.2):
+            def body():
+                w = W.Workers(2, with_child)
+                with self.assertRaises(W.WorkerDied):
+                    list(w.run([(d, "busy", 2), (d, "die", 2)]))
+                w.close()
+                return w
+            w = self.run_patched(rec, body)
+            pids = started(d, 2)
+            for p in w.procs:   # the kill of its group, then its one wait (the watch waited for none)
+                self.assertEqual([c for c in rec.calls if c[1] == p.pid], [("killpg", p.pid), ("reaped", p.pid)])
+            NoProcessLeft.gone(self, pids)   # the dead worker's child, left in its group, killed with it
+
+    def test_a_worker_waited_for_before_close_is_never_signalled(self):
+        rec = Recorded()
+        with mock.patch.object(W, "WATCH_S", 0.2):
+            def body():
+                w = W.Workers(2, dies_alone)
+                with self.assertRaises(W.WorkerDied) as x:
+                    list(w.run(["die", 600]))
+                self.assertIn("exit code 9", str(x.exception))
+                dead = [p for p in w.procs if p.exitcode is not None]   # someone waits for it: its id is free
+                w.close()
+                return dead
+            dead = self.run_patched(rec, body)
+        self.assertEqual(len(dead), 1)
+        self.assertNotIn(("killpg", dead[0].pid), rec.calls)

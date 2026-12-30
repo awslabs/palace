@@ -46,6 +46,30 @@ class WorkerError(RuntimeError):
     """a worker's result or error that could not be sent back (WORKER-ERROR)."""
 
 
+def _exit_code(p):
+    """worker P's exit code once it has ended (-N: ended by signal N), None while it runs: read by waitid with WNOWAIT,
+    which does not wait for it (reap it), so an ended worker keeps its process id, and its group's, until close()."""
+    try:
+        info = os.waitid(os.P_PID, p.pid, os.WEXITED | os.WNOHANG | os.WNOWAIT)
+    except ChildProcessError:   # waited for already: its code as multiprocessing read it
+        return p._popen.returncode if p._popen.returncode is not None else "unknown"
+    if info is None:
+        return None
+    return info.si_status if info.si_code == os.CLD_EXITED else -info.si_status
+
+
+def _held(p):
+    """True while worker P's process id is still its own: started, not waited for by multiprocessing (its returncode
+    None) and a child of this process that no one has waited for (waitid WNOWAIT finds it)."""
+    if p._popen is None or p._popen.returncode is not None:
+        return False
+    try:
+        os.waitid(os.P_PID, p.pid, os.WEXITED | os.WNOHANG | os.WNOWAIT)
+    except ChildProcessError:
+        return False
+    return True
+
+
 def _serve(fn, tasks, results, init, initargs, parent):
     _own_group(parent)
     if init is not None:
@@ -84,23 +108,25 @@ class Workers:
                     ok, value = pickle.loads(self.results.get(timeout=WATCH_S))
                     break
                 except queue.Empty:
-                    dead = [p for p in self.procs if not p.is_alive()]
+                    dead = [c for c in map(_exit_code, self.procs) if c is not None]   # read, never waited for
                     if dead:
                         raise WorkerDied("WORKER-DIED: a worker of the step ended (exit code %s) with jobs not made"
-                                         % dead[0].exitcode)
+                                         % dead[0])
             if not ok:
                 raise value
             yield value
 
     def close(self):
         """every worker's process group killed (the worker, busy or not, with the mesher and join processes it started; a
-        worker that died alone leaves its group to this kill) and the workers waited for; jobs not taken are dropped."""
+        worker that died alone leaves its group to this kill), then the workers waited for; jobs not taken are dropped.
+        A group is signalled only while its worker is not yet waited for (the watch reads an end without waiting): its
+        id is then still held by that worker, so no id that is not ours can be signalled."""
         self.tasks.cancel_join_thread()
-        for p in self.procs:
+        for p in [p for p in self.procs if _held(p)]:
             try:
                 os.killpg(p.pid, signal.SIGKILL)
             except (ProcessLookupError, PermissionError):   # no group of its own yet (it starts none before it has one)
-                p.is_alive() and p.kill()
+                p.kill()
         for p in self.procs:
             p.join()
         self.tasks.close()
