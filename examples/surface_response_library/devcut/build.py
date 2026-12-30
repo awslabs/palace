@@ -334,8 +334,20 @@ def depth_refusal(rec):
     return None
 
 
-def build_at_depth(mdir, R, kind, profile, levels, keep_meshes, zkeep_r, refused, cap_um=None, check_level=None,
-                   front_decided=None, wall_end_um=None, wall_row_um=None, far=None, first_try=False, seed_decided=None):
+def build_at_depth(*args, **kwargs):
+    """_build_at_depth(STARTED, *ARGS, **KWARGS)'s build record, with every mesh worker that build started stopped in a
+    finally however it ends (a return, an error, a stop: a SystemExit), before its caller removes the model's folder: no
+    mesher outlives its build (a front or seed build again is a build of its own, its worker stopped alike)."""
+    started = []
+    try:
+        return _build_at_depth(started, *args, **kwargs)
+    finally:
+        for w in started:
+            w.stop()
+
+
+def _build_at_depth(started, mdir, R, kind, profile, levels, keep_meshes, zkeep_r, refused, cap_um=None, check_level=None,
+                    front_decided=None, wall_end_um=None, wall_row_um=None, far=None, first_try=False, seed_decided=None):
     """the meshes of one cut model (MODEL_DIR/device.npz and row.json from devcut.cut) by the recipe at the depth ladder's rung
     ZKEEP_R (REFUSED: the rungs the graded sweep refused before it; devcut.build.build_model walks the ladder): the window
     builder's inputs at that rung, the base and the one retry, the levels asked and, for a cut of the junction-gap class, its gap
@@ -421,6 +433,7 @@ def build_at_depth(mdir, R, kind, profile, levels, keep_meshes, zkeep_r, refused
                     **({"join_seed": seed} if seed is not None else {}),   # every join by the seed way
                     **({"join_next_seeds": nxt} if nxt else {}),   # the seeds left (none in the first try or a closed way)
                     **({"far": dict(far)} if far else {}))   # the far recipe (no "form": the class switch decides)
+    started.append(w)   # stopped by build_at_depth's finally whatever ends this build
 
     def by_the_front(e):   # P10BC-R185 (1): the model built again in a cleared window, every join by the front
         if front_decided is not None:   # the front's build never raises it: a second decision is the code's own fault
