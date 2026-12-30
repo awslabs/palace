@@ -42,5 +42,3 @@ spack:
     # also needs C17 because C23 breaks its bundled fnmatch.c.
     gmake:
       require: cflags=-std=gnu17
-    mfem:
-      require: "+exceptions"

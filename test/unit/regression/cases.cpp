@@ -872,6 +872,64 @@ palace::test::CustomCheck TestFloquetSParams(double rtol, double atol, bool line
   };
 }
 
+// The Floquet port S-parameters of a plane wave against those of the Floquet port
+// excitation with the same incident wave, as complex values in the same run: the column
+// S[..][pw_ex] against S[..][port_ex], for the orders which carry power (not NaN) and are
+// not negligible (above -200 dB in either).
+palace::test::CustomCheck TestFloquetPlaneWave(int port_ex, int pw_ex, double atol)
+{
+  return [port_ex, pw_ex, atol](palace::Table &actual, palace::Table &,
+                                const std::filesystem::path &)
+  {
+    auto Find = [&actual](const std::string &header) -> const palace::Column *
+    {
+      for (const auto &column : actual)
+      {
+        if (column.header_text == header)
+        {
+          return &column;
+        }
+      }
+      return nullptr;
+    };
+    const std::string port_tag = "][" + std::to_string(port_ex) + "]";
+    const std::string pw_tag = "][" + std::to_string(pw_ex) + "]";
+    std::size_t n_compared = 0;
+    for (const auto &column : actual)
+    {
+      const auto &header = column.header_text;
+      const auto pos = header.find(port_tag + "| (dB)");
+      if (header.rfind("|S[", 0) != 0 || pos == std::string::npos)
+      {
+        continue;
+      }
+      const std::string mode = header.substr(3, pos - 3);
+      const auto *abs_pw = Find("|S[" + mode + pw_tag + "| (dB)");
+      const auto *arg_port = Find("arg(S[" + mode + port_tag + ") (deg.)");
+      const auto *arg_pw = Find("arg(S[" + mode + pw_tag + ") (deg.)");
+      REQUIRE(abs_pw);
+      REQUIRE(arg_port);
+      REQUIRE(arg_pw);
+      for (std::size_t row = 0; row < actual.n_rows(); row++)
+      {
+        const double db_port = column.data[row], db_pw = abs_pw->data[row];
+        INFO("row " << row + 1 << ", mode " << mode);
+        CHECK(std::isnan(db_port) == std::isnan(db_pw));
+        if (std::isnan(db_port) || std::isnan(db_pw) || db_port < -200.0 || db_pw < -200.0)
+        {
+          continue;
+        }
+        auto S = [](double db, double deg)
+        { return std::polar(std::pow(10.0, db / 20.0), deg * std::numbers::pi / 180.0); };
+        CHECK(std::abs(S(db_port, arg_port->data[row]) - S(db_pw, arg_pw->data[row])) <=
+              atol);
+        n_compared++;
+      }
+    }
+    CHECK(n_compared > 0);
+  };
+}
+
 // Reciprocity of the coupling between a wave port and the specular order of a Floquet port,
 // compared as complex values: S[w][f] of port-S.csv, with the Floquet port excited, and
 // S[Pf(0;0)..][w] of port-floquet-S.csv, with the wave port excited, are equal for a
@@ -4052,6 +4110,36 @@ TEST_CASE("dielectric_grating_adaptive", "[Serial][Parallel][GPU][Regression]")
                                   "adaptive", opts);
 }
 
+// The cell of dielectric_grating_uniform on a structured hexahedral mesh at 12 GHz (the
+// specular orders and the orders (+-1, 0)), with a total-field region |z| < 1 cm around the
+// bar, illuminated at 30 deg from below in TE by its Floquet port 1 (excitation 1) and by a
+// plane wave (excitation 3), and from above in TM by its Floquet port 2 (excitation 2) and
+// by a plane wave (excitation 4). The polarizations of the plane waves are along the TE and
+// TM unit vectors of the ports. The S-parameters of the plane waves are normalized to them,
+// and agree with those of the port excitations to the discretization error of the incident
+// field (below 2e-3 here); all satisfy the power balance.
+TEST_CASE("dielectric_grating_planewave", "[Serial][Parallel][GPU][Regression]")
+{
+  palace::test::RegressionOptions opts;
+  opts.rtol = 1.0e-3;
+  opts.atol = 1.0e-16;
+  opts.excluded_columns = {"Maximum", "Minimum"};
+  opts.paraview_fields = false;
+  auto check_ref = TestFloquetSParams(opts.rtol, opts.atol);
+  auto check_te = TestFloquetPlaneWave(1, 3, 2.0e-3);
+  auto check_tm = TestFloquetPlaneWave(2, 4, 2.0e-3);
+  opts.custom_checks["port-floquet-S.csv"] =
+      [check_ref, check_te, check_tm](palace::Table &actual, palace::Table &reference,
+                                      const std::filesystem::path &path)
+  {
+    check_ref(actual, reference, path);
+    check_te(actual, reference, path);
+    check_tm(actual, reference, path);
+  };
+  palace::test::RunRegressionCase("dielectric_grating", "dielectric_grating_planewave.json",
+                                  "planewave", opts);
+}
+
 // Mixed Floquet + lumped/wave port S-parameter tests: all port families share the unit
 // time-averaged incident power normalization, so cross-type S needs no bridge factor. Use
 // custom checks to verify power balance (sum |S|^2 = 1 for the lossless structure). Floquet
@@ -4617,28 +4705,30 @@ TEST_CASE("farfield_interior", "[Serial][Parallel][GPU][Regression]")
 // it propagates, |E_mn| = lambda |r E| / (A cos theta_mn): the reflected order from the
 // face below the slab, and the scattered part of the transmitted order (the transmitted
 // wave less the incident one) from the face above it, both against the Fresnel solution.
-// This checks the Floquet phase of the far field through a solve.
+// This checks the Floquet phase of the far field through a solve. The Floquet port
+// S-parameters, normalized to the plane wave, are the Fresnel reflection and transmission
+// with the phase of the vacuum between the slab and the ports, 3.75 cm on each side.
 TEST_CASE("farfield_planewave_slab", "[Serial][Parallel][GPU][Regression]")
 {
+  constexpr std::complex<double> imaginary{0.0, 1.0};
+  const double frequency = 2.0e9, c0 = 299792458.0, wavelength = c0 / frequency;
+  const double k0 = 2.0 * std::numbers::pi / wavelength, n = 2.0, d = 0.005;
+  const double area = 0.04 * 0.01, theta = std::numbers::pi / 6.0, gap = 0.0375;
+  const double cos_1 = std::cos(theta),
+               cos_2 = std::sqrt(1.0 - std::pow(std::sin(theta) / n, 2));
+  const double r_12 = (cos_1 - n * cos_2) / (cos_1 + n * cos_2);  // TE
+  const auto q = std::exp(-imaginary * k0 * n * d * cos_2);
+  const auto denominator = 1.0 - r_12 * r_12 * q * q;
+  const auto reflection = r_12 * (1.0 - q * q) / denominator;
+  const auto transmission = (1.0 + r_12) * (1.0 - r_12) * q / denominator;
   palace::test::RegressionOptions opts;
   opts.paraview_fields = false;
   opts.unstored_files = {"domain-E.csv", "error-indicators.csv"};
   opts.custom_checks["farfield-rE.csv"] =
-      [](palace::Table &actual, palace::Table &, const std::filesystem::path &)
+      [=](palace::Table &actual, palace::Table &, const std::filesystem::path &)
   {
     REQUIRE(actual.n_rows() == 2);
     REQUIRE(actual.n_cols() == 10);
-    constexpr std::complex<double> imaginary{0.0, 1.0};
-    const double frequency = 2.0e9, c0 = 299792458.0, wavelength = c0 / frequency;
-    const double k0 = 2.0 * std::numbers::pi / wavelength, n = 2.0, d = 0.005;
-    const double area = 0.04 * 0.01, theta = std::numbers::pi / 6.0;
-    const double cos_1 = std::cos(theta),
-                 cos_2 = std::sqrt(1.0 - std::pow(std::sin(theta) / n, 2));
-    const double r_12 = (cos_1 - n * cos_2) / (cos_1 + n * cos_2);  // TE
-    const auto q = std::exp(-imaginary * k0 * n * d * cos_2);
-    const auto denominator = 1.0 - r_12 * r_12 * q * q;
-    const auto reflection = r_12 * (1.0 - q * q) / denominator;
-    const auto transmission = (1.0 + r_12) * (1.0 - r_12) * q / denominator;
     const auto scattered = transmission - std::exp(-imaginary * k0 * cos_1 * d);
     for (std::size_t row = 0; row < 2; row++)
     {
@@ -4654,6 +4744,26 @@ TEST_CASE("farfield_planewave_slab", "[Serial][Parallel][GPU][Regression]")
       const double expected =
           std::abs((theta_mn < 0.5 * std::numbers::pi) ? scattered : reflection);
       CHECK_THAT(amplitude, Catch::Matchers::WithinRel(expected, 1.0e-3));
+    }
+  };
+  // The TE unit vector k_t x n of port 2, whose outward normal is +z, is opposite to that
+  // of port 1, so the transmitted TE amplitude is -t. The TM channels vanish.
+  opts.custom_checks["port-floquet-S.csv"] =
+      [=](palace::Table &actual, palace::Table &, const std::filesystem::path &)
+  {
+    REQUIRE(actual.n_rows() == 1);
+    REQUIRE(actual.n_cols() == 9);
+    const auto vacuum = std::exp(-2.0 * imaginary * k0 * cos_1 * gap);
+    for (std::size_t col = 1; col + 1 < actual.n_cols(); col += 2)
+    {
+      const auto &header = actual[col].header_text;
+      INFO("Floquet channel: " << header);
+      const auto S = std::polar(std::pow(10.0, actual[col].data[0] / 20.0),
+                                actual[col + 1].data[0] * std::numbers::pi / 180.0);
+      const auto expected = (header == "|S[P1(0;0)TE][1]| (dB)")   ? reflection * vacuum
+                            : (header == "|S[P2(0;0)TE][1]| (dB)") ? -transmission * vacuum
+                                                                   : std::complex<double>{};
+      CHECK(std::abs(S - expected) < 1.0e-4);
     }
   };
   palace::test::RunRegressionCase("dielectric_slab", "farfield_planewave.json",

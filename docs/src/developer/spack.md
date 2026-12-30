@@ -46,10 +46,10 @@ spack:
 
 The `path` field should point to wherever you've cloned the *Palace* repository
 on your system. The `specs` section defines what you want to install, and you
-can customize this with variants. For instance, if you need the test suite
-built, you would change the spec to `palace@develop+tests`. Spack's variant
-system is quite flexible, so you can enable or disable features as needed for
-your development work.
+can customize this with variants. Spack's variant system is quite flexible, so
+you can enable or disable features as needed for your development work. To also
+build the unit tests, concretize and install with `--test root`, which builds
+MFEM with exceptions, as the tests need.
 
 Before running the installation, it's sometimes worth taking advantage of
 packages that are already installed on your system. Spack calls these "external
