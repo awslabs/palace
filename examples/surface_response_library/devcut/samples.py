@@ -411,7 +411,7 @@ def make(D, given, solver=None, scratch=None, recipe_version=None, workers=1, pr
         models = draw([dict(rank=r["rank"], name=r["name"], label=label, **record.units["cut"][r["rank"]])
                        for r, label in zip(rows, labels)])
         count = {m["rank"]: m["count"] for m in models}
-        forced_pass(models, record, workers_pool, progress, lambda k: job("fit", k, count[k]))   # R183 (3)
+        forced_pass(models, record, workers_pool, progress, lambda k: job("fit", k, count[k]))   # CHECK_PASS_RULE
         progress.line()
     finally:
         state.update(done=len(record.units["cut"]), total=len(rows))   # the models cut, kept in the record however it ends
