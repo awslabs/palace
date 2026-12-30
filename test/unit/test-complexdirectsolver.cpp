@@ -622,14 +622,19 @@ json LinearOptions(const std::string &type, json options)
 }  // namespace
 
 TEST_CASE("ComplexKspSolver sparse direct solver with ComplexCoarseSolve",
-          "[strumpack][superlu][mumps][cudss][Serial][Parallel]")
+          "[strumpack][superlu][mumps][cudss][Serial][Parallel][GPU]")
 {
   // ConfigurePreconditionerSolver uses the complex arithmetic solvers where they apply,
   // and they solve the ComplexParOperator of a simulation (assembled again for a new
   // operator after the previous assembly was released, essential boundary conditions
   // eliminated) as the equivalent real-valued system of twice the size does.
   MPI_Comm comm = Mpi::World();
-  const auto type = GENERATE(from_range(SparseDirectSolverTypes()));
+  const auto types = SparseDirectSolverTypes();
+  if (types.empty())
+  {
+    SKIP("No sparse direct solver for this device");
+  }
+  const auto type = GENERATE_COPY(from_range(types));
   INFO("type " << type);
 
   // Reference: the solution with the real-valued approximation of the preconditioner
@@ -741,14 +746,19 @@ TEST_CASE("ComplexKspSolver sparse direct solver with ComplexCoarseSolve",
 }
 
 TEST_CASE("ComplexCoarseSolver zero imaginary part",
-          "[strumpack][superlu][mumps][cudss][Serial][Parallel]")
+          "[strumpack][superlu][mumps][cudss][Serial][Parallel][GPU]")
 {
   // The solver which ConfigurePreconditionerSolver builds for ComplexCoarseSolve factors
   // the real part alone, in real arithmetic, when the imaginary part is exactly zero, the
   // complex-valued matrix in complex arithmetic otherwise, and follows the operators it is
   // given, with one solver at a time.
   MPI_Comm comm = Mpi::World();
-  const auto type = GENERATE(from_range(SparseDirectSolverTypes()));
+  const auto types = SparseDirectSolverTypes();
+  if (types.empty())
+  {
+    SKIP("No sparse direct solver for this device");
+  }
+  const auto type = GENERATE_COPY(from_range(types));
   INFO("type " << type);
   DrivenTestProblem problem(LinearOptions(type, json{{"ComplexCoarseSolve", true}}));
   auto ksp = problem.MakeKspSolver();
@@ -949,7 +959,7 @@ TEST_CASE("ComplexLocalCSR drops small entries",
 }
 
 TEST_CASE("Complex arithmetic solvers drop small entries",
-          "[strumpack][superlu][mumps][cudss][Serial][Parallel]")
+          "[strumpack][superlu][mumps][cudss][Serial][Parallel][GPU]")
 {
   // With DropSmallEntries, each solver in complex arithmetic factors the matrix without
   // its small entries, for the same solution as without it: the solution is exactly zero
@@ -959,7 +969,12 @@ TEST_CASE("Complex arithmetic solvers drop small entries",
   // pattern of the factored matrix then changes with the values of the matrix, also when
   // the reordering is reused.
   MPI_Comm comm = Mpi::World();
-  const auto type = GENERATE(from_range(SparseDirectSolverTypes()));
+  const auto types = SparseDirectSolverTypes();
+  if (types.empty())
+  {
+    SKIP("No sparse direct solver for this device");
+  }
+  const auto type = GENERATE_COPY(from_range(types));
   INFO("type " << type);
   auto MakeSolver = [&](bool drop_small_entries) -> std::unique_ptr<Solver<ComplexOperator>>
   {
