@@ -3586,13 +3586,15 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     (identification v2): the section test's S2 reads go over the waiting processes in
     batches of at most 64 MiB of jobs; the root prepared a batch (the claims' grids, the
     segments near each claim, the packing) and then waited while the processes read it, so
-    that neither worked while the other did. A batch is now sent when it is full and its
-    results are taken when the next one is full (`SpreadCall`, the spread's call in two
-    steps; `S2Batches`): the root prepares the next batch while the processes read the one
-    before, and reads no share of a batch itself. A batch whose call does not complete is
-    read on the root job by job, as before; a throw while a batch is with the processes
-    takes that batch first, so that the stop raised is the one of before. The root holds at
-    most two batches' jobs. Every output is unchanged, at every process count.
+    that neither worked while the other did. From three processes on, a batch is now sent
+    when it is full and its results are taken when the next one is full (`SpreadCall`, the
+    spread's call in two steps; `S2Batches`): the root prepares the next batch while the
+    others read the one before, reading no share of it itself; the last batch, and every
+    batch at one or two processes, is read as before, the root reading its share. A batch
+    whose call does not complete is read on the root job by job, as before; a throw while a
+    batch is with the processes takes that batch first, so that the stop raised is the one
+    of before. The root holds at most two batches' jobs. Every output is unchanged, at every
+    process count.
 
   - A PRESCRIBED POTENTIAL'S TRACE FILE IS READ ONCE (decision 2595): the root process
     reads the file's bytes and broadcasts them, and every process parses the same bytes;
