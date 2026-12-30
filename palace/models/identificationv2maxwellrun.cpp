@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <cmath>
 #include <iterator>
 #include <limits>
@@ -25,6 +26,7 @@
 #include "models/identificationv2library.hpp"
 #include "models/identificationv2ownercellsmesh.hpp"
 #include "models/identificationv2resolution.hpp"
+#include "models/identificationv2serving.hpp"
 #include "models/identificationv2servingtotals.hpp"
 #include "models/identificationv2walk.hpp"
 #include "models/identificationv2walkmeshtables.hpp"
@@ -917,6 +919,15 @@ void MaxwellFieldBatch::Serve()
                     record, &records_held, kept_terms_bytes);
   served += held.size();
   held.clear(), raw_held.clear();
+  // THE BATCH'S END: its lists and held fields are freed; their pages go back to the
+  // system before the next batch's solves (a memory step: no value reads it).
+  const auto started = std::chrono::steady_clock::now();
+  const double given = GiveBackFreedMemory(mesh.GetComm());
+  PrintServingStage(mesh.GetComm(),
+                    fmt::format("the batch's end ({:.3f} GB given back to the system, "
+                                "summed over the ranks)",
+                                given / 1e9),
+                    started);
 }
 
 void MaxwellFieldBatch::Finish()

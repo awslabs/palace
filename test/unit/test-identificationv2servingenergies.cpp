@@ -1764,6 +1764,111 @@ TEST_CASE("IdentificationV2 serving THE NODES' HEADROOM: NodeHeadroomOf by known
   CHECK(static_cast<double>(GetNodeHeadroom(comm).ranks) == hand[5]);  // its own reading
 }
 
+TEST_CASE(
+    "IdentificationV2 serving THE RUN'S ROUNDS BY WHERE THE CELLS ARE: a rank's round "
+    "within the budget, the rounds' most near the most in all",
+    "[identificationv2][Serial]")
+{
+  using I = std::vector<int>;
+  using W = std::vector<std::int64_t>;
+  std::array<double, 2> load = {0.0, 0.0};
+  // Two ranks, two placements each of 10 triangles (one a round by the budget), one whose
+  // cells rank 0 holds and one rank 1's: the consecutive cut would put both rank-0-cell
+  // placements in round 0 (20 there, 40 summed); the schedule pairs them apart (20 = the
+  // most in all).
+  CHECK(ScheduleRounds(I{0, 0, 1, 1}, W{10, 10, 10, 10}, I{0, 1, 0, 1}, 2, 10, &load) ==
+        W{0, 1, 1, 0});
+  CHECK((load[0] == 20.0 && load[1] == 20.0));
+  // Every placement's cells on one rank: nothing to gain (the sum is the most in all); a
+  // new round opens only where the rank has room in none.
+  CHECK(ScheduleRounds(I{0, 1, 2, 3}, W{10, 10, 10, 10}, I{0, 0, 0, 0}, 4, 100, &load) ==
+        W{0, 0, 0, 0});
+  CHECK((load[0] == 40.0 && load[1] == 40.0));
+  // A placement above the budget is a round of its own on its rank, never cut; the largest
+  // first.
+  CHECK(ScheduleRounds(I{0, 0}, W{5, 50}, I{1, 0}, 2, 10) == W{1, 0});
+  CHECK(ScheduleRounds(I{}, W{}, I{}, 3, 10, &load).empty());
+  CHECK((load[0] == 0.0 && load[1] == 0.0));
+  CHECK_THROWS_AS(ScheduleRounds(I{0}, W{1}, I{2}, 2, 10), std::logic_error);
+  CHECK_THROWS_AS(ScheduleRounds(I{0, 1}, W{1}, I{0, 0}, 2, 10), std::logic_error);
+  // A sweep: one round a placement, a rank's round within the budget or one placement
+  // alone, the rounds' most summed never below the most in all, the same answer twice.
+  std::uint64_t x = 2024;
+  const auto next = [&](std::uint64_t m)
+  {
+    x = x * 6364136223846793005ULL + 1442695040888963407ULL;
+    return (x >> 33) % m;
+  };
+  for (int trial = 0; trial < 30; trial++)
+  {
+    const int ranks = 1 + trial % 6;
+    const std::int64_t budget = 30 + 7 * (trial % 4);
+    I owner, cell;
+    W w;
+    for (int k = 0; k < 5 + 9 * trial; k++)
+    {
+      owner.push_back(static_cast<int>(next(ranks)));
+      cell.push_back(static_cast<int>(next(ranks)));
+      w.push_back(1 + static_cast<std::int64_t>(next((trial % 5 == 0) ? 60 : 25)));
+    }
+    const auto round = ScheduleRounds(owner, w, cell, ranks, budget, &load);
+    REQUIRE(round.size() == w.size());
+    CHECK(ScheduleRounds(owner, w, cell, ranks, budget) == round);
+    std::map<std::pair<std::int64_t, int>, std::pair<std::int64_t, int>>
+        in;  // (round, rank)
+    for (std::size_t k = 0; k < w.size(); k++)
+    {
+      REQUIRE((round[k] >= 0 && round[k] < static_cast<std::int64_t>(w.size())));
+      auto &held = in[{round[k], owner[k]}];
+      held.first += w[k], held.second++;
+    }
+    for (const auto &[key, held] : in)
+    {
+      CHECK((held.first <= budget || held.second == 1));
+    }
+    CHECK(load[0] >= load[1]);
+  }
+}
+
+TEST_CASE(
+    "IdentificationV2 serving THE RUN'S ROUNDS: a stored model's record that takes no "
+    "candidate stops the run on every rank, named",
+    "[identificationv2][Serial][Parallel]")
+{
+  // The last rank's one placement is served by a stored model (its record's word) and
+  // takes candidate -1 (none): every rank stops, the placement and its rank named.
+  auto serial = DeviceBox(2);
+  mfem::ParMesh mesh(MPI_COMM_WORLD, serial);
+  const int P = Mpi::Size(MPI_COMM_WORLD), rank = Mpi::Rank(MPI_COMM_WORLD);
+  std::vector<ServedPlacement> block((rank == P - 1) ? 1 : 0);
+  std::vector<PlacementServing> out(block.size());
+  for (auto &o : out)
+  {
+    o.by = ServedBy::kStoredModel;
+  }
+  const HeldEntries held;
+  ChunkRounds made;
+  const std::string name = "placement 0 of rank " + std::to_string(P - 1) +
+                           " is served by a stored model and takes candidate -1 of 0";
+  std::string text;
+  CHECK_THROWS_AS(
+      [&]()
+      {
+        try
+        {
+          RoundsOfBlocks(mesh, block, out, held, Settings(), made);
+        }
+        catch (const std::runtime_error &e)
+        {
+          text = e.what();
+          throw;
+        }
+      }(),
+      std::runtime_error);
+  CHECK(text.rfind("IDENTIFICATION v2 STOP in the serving: ", 0) == 0);
+  CHECK(text.find(name) != std::string::npos);  // on every rank
+}
+
 // THE KEY'S PASS'S KEPT TERMS UNDER THE BATCH LAW (KeptTermsFields, pure): a count read
 // wrong passes every output (terms kept or formed again at the ledger are the same bits),
 // so the count is held to known answers: the running sum of the fields' own bytes within
