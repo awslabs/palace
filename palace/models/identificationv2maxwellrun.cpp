@@ -1098,7 +1098,7 @@ void MaxwellFieldBatch::Finish()
                           list,
                           kNotCorrectedCells == NotCorrectedCells::RAW ? "raw" : "NaN"));
   }
-  if (served == 0)  // M2 m7: no converged mode (or no field): a word, no serving
+  if (served == 0)  // no converged mode (or no field): a word, no serving
   {
     const std::string word = "Identification v2: no field to serve (no converged mode or "
                              "no post-processed field): nothing is corrected";

@@ -81,10 +81,9 @@ struct MaxwellRunInputs
   // the ranks, in double; the bar's basis 2 n 2^-53 is printed with it.
   double l5_terms = 0.0;
 };
-// THE MAXWELL ROUTE'S REFUSALS AT LOAD (M2 m6, m7; rulings WM-R58, WM-R60): first, a
-// request with "CorrectedFrequencies" where the run holds no new route (`route_held`
-// false: the switch off, or a library that is not Version-4): refused by name; else ""
-// unless
+// THE MAXWELL ROUTE'S REFUSALS AT LOAD: first, a request with "CorrectedFrequencies"
+// where the run holds no new route (`route_held` false: the switch off, or a library that
+// is not Version-4): refused by name; else "" unless
 // an eigenmode or driven run holds the new route (`route_held`: the library check's own
 // reading of the library's seam, a Version-4 library with the switch on); else the named
 // refusal of the first that holds: the old route's keys given (by name), CorrectionMode
