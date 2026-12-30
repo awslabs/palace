@@ -72,6 +72,9 @@ struct SolvedRun
   ServingRunSettings settings;
   StoreReadOptions options;
   PlacingSettings placing;  // where the stored 3D models are placed (the serving's rule)
+  // The bytes the Maxwell serving's key's pass may keep of its fields' terms (each field's
+  // node sum, KeptTermsFields): the batch law's slack; infinity (no law read): all of them.
+  double kept_terms_bytes = std::numeric_limits<double>::infinity();
 };
 
 // MA'S NUMBERS OF ONE PART (WR-R12 QA; J, over the SERVED records): beyond, the thin MA
@@ -111,6 +114,32 @@ struct StoredEntryName
 std::vector<StoredEntryName> StoredEntriesOf(std::span<const ServedRecord> records,
                                              const ServedEnergies &served,
                                              const StoreIndex &index);
+// THE SERVED BUILDS' RECORDS HELD BY A RUN (the stored entries read once a run, not once a
+// batch): on the root, per build name its MA record (MaRecordOf) and its StoredEntryName
+// (its index row's list and key); `store` the store they were read from (empty before the
+// first read). An object of the run holds it (a Maxwell run's batches; an electrostatic
+// serving's one call), never the process: a new run reads again.
+struct ServedBuildRecords
+{
+  fs::path store;
+  std::map<std::string, std::optional<MaRecord>> ma;
+  std::map<std::string, StoredEntryName> entry;
+};
+// THE SERVED BUILDS NOT YET HELD READ OVER THE RANKS (collective): the builds of the served
+// records of `served` absent from `held` (the root's list in the order met), the i-th read
+// JSON-only by rank i mod the ranks (ReadStoredBuild, MaRecordOf; the index on the root
+// alone, a rank's rows by IndexRowsOfNames); the answers kept on the root with each
+// build's index list and key. A held store other than route.store, a build not in the
+// index or refused at its read, an answer naming no listed build or a listed build left
+// unanswered: std::logic_error on every rank. Its stage line.
+void ReadServedBuildRecords(MPI_Comm comm, const ServingRoute &route,
+                            const StoreReadOptions &options, const ServedEnergies &served,
+                            ServedBuildRecords &held);
+// Per record its StoredEntryName from `held` (on the root; std::logic_error: a served
+// record's build not held): StoredEntriesOf on the index the builds were read with.
+std::vector<StoredEntryName> StoredEntriesOf(std::span<const ServedRecord> records,
+                                             const ServedEnergies &served,
+                                             const ServedBuildRecords &held);
 // MA'S NUMBERS OF PART f from the root's records after V2TotalsOf (record.thin[MA] is
 // theta_MA(k)) and the ledger of that part (theta_e(k) per MA entry e: slot e, a boxed
 // entry's slot n + e): `ma` by

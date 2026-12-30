@@ -65,7 +65,7 @@ struct DevicePieces
   const mfem::ParMesh *cut_for = nullptr;
 };
 DevicePieces DevicePiecesOf(const owners::BroadcastGeometry &geometry,
-                            const CellClassTable &table, const HandOver &handover,
+                            const CellClassTable &table, const RouteHandOver &handover,
                             std::span<const std::int64_t> owner_row,
                             const CellClassifier &classify, double to_um,
                             const mfem::ParMesh *cut_for = nullptr);

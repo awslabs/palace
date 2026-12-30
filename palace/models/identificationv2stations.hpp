@@ -216,7 +216,15 @@ std::vector<std::int64_t> StretchWork(const std::vector<SectionStretch> &stretch
 // a stretch's polyline and sends their arclengths to the stretch's owner rank (`rank_of`,
 // per stretch of the list: OwnerBlocks's); the owner makes the breakpoints
 // (StationBreakpoints) and the stations (MakeStations at `order`, the device field's). Per
-// stretch of the list, on its owner rank (elsewhere empty). Collective.
+// stretch of the list, on its owner rank (elsewhere empty). Collective. A RANK'S PART OF
+// THE LIST: with `global` given, the list is the rank's part of the pass's whole list (its
+// own stretches whole and, of every other stretch whose StretchVertexBox meets its
+// MeshVertexBox, the polyline and the span), in the whole list's order, global[i] the
+// index of stretch i there (increasing; a vertex's message names its stretch by it). A
+// stretch left out of the part fails the box test of every vertex of the rank, so the
+// stations are the whole list's, bit for bit. A message naming a stretch its owner does
+// not hold stops the run on every rank, the first such stretch and its rank named
+// (std::runtime_error, StopOnAnyRank).
 struct StretchStations
 {
   std::vector<double> breakpoints;
@@ -225,7 +233,16 @@ struct StretchStations
 std::vector<StretchStations> StationsOnMesh(mfem::ParMesh &mesh,
                                             const std::vector<SectionStretch> &stretches,
                                             std::span<const int> rank_of, int order,
-                                            double length_scale, double tau);
+                                            double length_scale, double tau,
+                                            std::span<const std::int64_t> global = {});
+
+// The box a vertex is tested against before a stretch's polyline is read: the polyline's
+// hull widened by `tau` (um; x y z low, then high; +inf / -inf with no point).
+std::array<double, 6> StretchVertexBox(std::span<const double> polyline, double tau);
+
+// The hull of this rank's mesh vertices as StationsOnMesh reads them (WalkVertex over
+// `length_scale`: um; low, then high; +inf / -inf on a rank with no vertex).
+std::array<double, 6> MeshVertexBox(mfem::ParMesh &mesh, double length_scale);
 
 // THE 1D WALK'S SETTINGS (the lane's contract 5; mesh units): tau = kInFaceToleranceOverR R
 // (the seeds' and the probes' offsets 2 tau), delta_out = kDeltaOutOverR R (the box reach
@@ -285,6 +302,10 @@ struct StretchApplication
   // readable run and are left with none (the check blind there). Counts in double, summed
   // over the stretch's pieces of places (WR-R75).
   double unread_runs = 0.0, unread_places = 0.0, blind_groups = 0.0;
+  // THE WALLS CENSUS'S KNOTS READ FROM THEIR WALKED LEAVES (WalkedKnotEdges): per station
+  // one value a knot of the wall, its leaf's longest edge where that leaf alone holds the
+  // knot, NaN where the census locates it; read and freed by the census's section hook.
+  std::vector<std::vector<double>> knot_edges;
 };
 // ONE STATION'S CONTACT CHECK (rulings WR-R27 (2), WR-R32; the Maxwell route's unit): the
 // potential at the wall's contact knots from `wall`'s pieces (the piece holding the knot's

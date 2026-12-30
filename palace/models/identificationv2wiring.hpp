@@ -298,19 +298,19 @@ WiringRoot WiringRootOf(const EdgeClassification &classification, const ChainSet
 // rank): the root reads the store once (ReadLibrary, JSON-only) and runs the lookup of the
 // handed owners inside BroadcastHandOver (a stop of the policies or an exception of the
 // root's work reaches every rank as one named stop); the hand-over's dump
-// (HandOverDumpFiles and WiringDumpFiles) into dir / "handover" by the root; the wiring's
-// line. It returns what is handed on, on every rank alike (review MINOR-7): the
-// hand-over as broadcast and its owners' OwnerList rows (the root's
-// HandedOwners::owner_row, broadcast; std::logic_error on every rank where their count is
-// not the hand-over's owners'); a full run's named stop (kVersion4MaxwellParkedModeStop) is
-// the caller's, after the serving plan (W2). root: the root's WiringRoot
-// (nullptr elsewhere, or where the preflight formed nothing). builds: the index's build
-// names by entry index (what LookupCandidate::entry indexes), ON THE ROOT ALONE (empty
-// elsewhere: the root's serving plan alone reads them; ruling WR-R75, MAJOR-3);
-// handover_bytes: the hand-over's packed size, the bytes each rank holds (contract 2).
+// (HandOverDumpFiles and WiringDumpFiles) into dir / "handover" by the root (a stop there
+// is told on every rank); the wiring's line. It returns what is handed on: the route
+// hand-over as broadcast (the whole on the root, its index on every other rank) and its
+// owners' OwnerList rows on every rank (the root's HandedOwners::owner_row, broadcast;
+// std::logic_error on every rank where their count is not the hand-over's owners'); a full
+// run's named stop (kVersion4MaxwellParkedModeStop) is the caller's, after the serving plan
+// (W2). root: the root's WiringRoot (nullptr elsewhere, or where the preflight formed
+// nothing). builds: the index's build names by entry index (what LookupCandidate::entry
+// indexes), ON THE ROOT ALONE (empty elsewhere: the root's serving plan alone reads them);
+// handover_bytes: the root's packed hand-over's size (contract 2).
 struct WiredLookup
 {
-  HandOver handover;
+  RouteHandOver handover;
   std::vector<std::int64_t> owner_row;
   std::vector<std::string> builds;
   std::size_t handover_bytes = 0;

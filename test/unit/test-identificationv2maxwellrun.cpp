@@ -752,7 +752,7 @@ TEST_CASE_METHOD(
 TEST_CASE_METHOD(
     palace::test::PerRankTempDir,
     "IdentificationV2 Maxwell run A BATCH BOUNDARY CHANGES NO OUTPUT: 17 fields "
-    "at the cap 1 and 16, every file byte for byte",
+    "at the cap 1, 16 and the byte law's, every file byte for byte",
     "[identificationv2][Serial][Parallel]")
 {
   const auto dir = std::filesystem::path(PALACE_TEST_DATA_DIR) / "identificationv2";
@@ -812,6 +812,7 @@ TEST_CASE_METHOD(
     MaxwellRunRecord record;
     MaxwellFieldBatch batch(iodata, request, mat_op, surf, pmesh, *route, table, record,
                             cap);
+    std::vector<std::size_t> after;  // the fields served after each Add
     for (std::size_t F = 0; F < 17; F++)
     {
       const int k = static_cast<int>(F % 3);
@@ -844,6 +845,7 @@ TEST_CASE_METHOD(
         *parts[p] *= volt;
       }
       batch.Add(std::move(parts), raw);
+      after.push_back(batch.Served());
       CHECK((cap != 16 || F != 15 || batch.Served() == 16));  // the cap's >= (MU1)
     }
     batch.Finish();
@@ -857,9 +859,42 @@ TEST_CASE_METHOD(
       std::ofstream(temp_dir / (tag + "-meta.json")) << record.metadata.dump(1);
     }
     table.FinishLevel(1, 1000, true, Mpi::World());
+    return after;
   };
-  serve(1, "one");
-  serve(16, "sixteen");
+  // THE LAW DECIDED ONCE: its line printed once, at the first field of the law's run, never
+  // where the cap is given; the cap then fixed: the fields served in whole batches of the
+  // first batch's size.
+  std::vector<std::size_t> after;
+  const auto law_lines = [&](std::size_t cap, const std::string &tag)
+  {
+    const std::string out = test::CaptureStdout([&] { after = serve(cap, tag); });
+    const std::string line = "Identification v2 Maxwell batch law:";
+    int n = 0;
+    for (auto at = out.find(line); at != std::string::npos; at = out.find(line, at + 1))
+    {
+      n++;
+    }
+    Mpi::Broadcast(1, &n, 0, Mpi::World());  // the root's log, on every rank
+    return n;
+  };
+  CHECK(law_lines(1, "one") == 0);
+  for (std::size_t F = 0; F < after.size(); F++)
+  {
+    CHECK(after[F] == F + 1);
+  }
+  CHECK(law_lines(16, "sixteen") == 0);
+  CHECK(law_lines(kMaxwellFieldsByLaw, "law") == 1);  // the byte law's batch
+  std::size_t k = 1;
+  while (k < after.size() && after[k - 1] == 0)
+  {
+    k++;
+  }
+  for (std::size_t F = 0; F < after.size(); F++)
+  {
+    CAPTURE(F, k);
+    CHECK(after[F] == (F + 1) / k * k);
+  }
+  CHECK(after.size() == 17);
   if (!Mpi::Root(Mpi::World()))
   {
     return;
@@ -875,6 +910,7 @@ TEST_CASE_METHOD(
     CAPTURE(file);
     CHECK(!text("one-" + file).empty());
     CHECK(text("one-" + file) == text("sixteen-" + file));
+    CHECK(text("one-" + file) == text("law-" + file));
   }
 }
 
@@ -986,4 +1022,78 @@ TEST_CASE(
   }
   CHECK(record.owners.box_thin == std::vector<std::vector<double>>{{0.0, 2.0, 1.0, 3.0}});
   CHECK(record.owners.box_served == std::vector<std::vector<double>>{{0.5, 2.5, 1.5, 3.5}});
+}
+
+TEST_CASE("IdentificationV2 Maxwell run THE BATCH LAW: the fields a batch from the node's "
+          "headroom by known answer, a round counted as the larger of the chunk and the "
+          "mean placement",
+          "[identificationv2][Serial]")
+{
+  const double chunk = 64.0 * 1024.0 * 1024.0, field = 97666368.0, mean = 15508.0;
+  // A chip node of 192 ranks and 1.45e12 B of headroom: sixteen fields, the ceiling.
+  CHECK(MaxwellBatchFields(1.45e12, field, chunk, mean, 192) == kMaxwellFieldsPerBatch);
+  // Smaller nodes: fewer fields; one where even one field's round is beyond the share.
+  CHECK(MaxwellBatchFields(2.6e11, field, chunk, mean, 192) == 10);
+  CHECK(MaxwellBatchFields(2.3e11, field, chunk, mean, 192) == 9);
+  CHECK(MaxwellBatchFields(2.0e11, field, chunk, mean, 192) == 7);
+  CHECK(MaxwellBatchFields(1.5e11, field, chunk, mean, 192) == 1);
+  // Nothing read or nothing left: one field a batch.
+  CHECK(MaxwellBatchFields(-1.0, field, chunk, mean, 192) == 1);
+  CHECK(MaxwellBatchFields(0.0, field, chunk, mean, 192) == 1);
+  // Small placements: the round is each rank's chunk (8 x 64 MiB), not the placements alone
+  // (which would allow 15 fields here).
+  CHECK(MaxwellBatchFields(2.0e10, 1.0e8, chunk, 1000.0, 8) == 11);
+  // A run that holds less has more headroom: never fewer fields.
+  std::size_t last = 0;
+  for (const double H : {1.0e11, 1.5e11, 2.0e11, 2.3e11, 2.6e11, 1.0e12, 1.45e12})
+  {
+    const std::size_t k = MaxwellBatchFields(H, field, chunk, mean, 192);
+    CHECK(k >= last);
+    last = k;
+  }
+}
+
+// THE LAW'S SLACK FOR THE KEY'S PASS'S TERMS (MaxwellBatchSlack; KeptTermsFields): a slack
+// read wrong passes every output (terms kept or formed again are the same bits), so it is
+// held to the law's own sum: at least 0 at the law's k where a field fits, below 0 past it.
+TEST_CASE("IdentificationV2 Maxwell run THE LAW'S SLACK: what the batch law leaves of its "
+          "share at its k by known answer, and k fields that fit without their terms "
+          "keeping the terms of k - 1",
+          "[identificationv2][Serial]")
+{
+  const double chunk = 64.0 * 1024.0 * 1024.0, field = 97666368.0, mean = 15508.0;
+  // 2.6e11 B: ten fields (the law's case above); the slack 2.6e11 / 12 less ten fields'
+  // vectors and a round of 192 ranks x 15,508 triangles x (2,048 + 20 x 224) B.
+  const double H = 2.6e11;
+  const std::size_t k = MaxwellBatchFields(H, field, chunk, mean, 192);
+  REQUIRE(k == 10);
+  const double slack = MaxwellBatchSlack(H, field, chunk, mean, 192, k);
+  CHECK_THAT(slack, Catch::Matchers::WithinAbs(1252647978.6666641, 1.0));
+  // THE CASE: ten fields fit without their terms; with each field's terms T and the stored
+  // models' chunk's growth by kChunkResidentShare of them (x 1.05), the share holds nine
+  // fields' terms, not ten: nine keep theirs, the tenth forms them at its ledger.
+  const double grown = 1.0 + kChunkResidentShare;
+  const double T = slack / 9.5, round = 192.0 * mean * (2048.0 + 20.0 * 224.0);
+  CHECK(10.0 * field + round + grown * 9.0 * T <= kHeadroomShare * H);
+  CHECK(10.0 * field + round + grown * 10.0 * T > kHeadroomShare * H);
+  CHECK(KeptTermsFields(slack, std::vector<double>(k, T)) == k - 1);
+  CHECK(KeptTermsFields(slack, std::vector<double>(k, slack / 11.0)) == k);
+  // Ten fields' terms alone fit (10 x slack / 10.2 < slack): nine kept, the growth counted.
+  CHECK(KeptTermsFields(slack, std::vector<double>(k, slack / 10.2)) == k - 1);
+  CHECK(MaxwellBatchFields(H, field, chunk, mean, 192) == k);  // the law's k: unchanged
+  // The slack is the law's sum: at least 0 at its k where a field fits, below 0 at k + 1.
+  for (const double h : {2.0e11, 2.3e11, 2.6e11})
+  {
+    const std::size_t kh = MaxwellBatchFields(h, field, chunk, mean, 192);
+    CHECK(MaxwellBatchSlack(h, field, chunk, mean, 192, kh) >= 0.0);
+    CHECK(MaxwellBatchSlack(h, field, chunk, mean, 192, kh + 1) < 0.0);
+  }
+  // At the ceiling (sixteen fields) the slack may hold more: at least 0.
+  CHECK(MaxwellBatchFields(1.0e12, field, chunk, mean, 192) == kMaxwellFieldsPerBatch);
+  CHECK(MaxwellBatchSlack(1.0e12, field, chunk, mean, 192, kMaxwellFieldsPerBatch) >= 0.0);
+  // No field fits (one a batch): below 0, no field keeps its terms; nothing read: infinity.
+  CHECK(MaxwellBatchSlack(1.5e11, field, chunk, mean, 192, 1) < 0.0);
+  CHECK(MaxwellBatchSlack(0.0, field, chunk, mean, 192, 1) < 0.0);
+  CHECK(MaxwellBatchSlack(-1.0, field, chunk, mean, 192, 1) ==
+        std::numeric_limits<double>::infinity());
 }

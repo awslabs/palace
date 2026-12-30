@@ -1416,7 +1416,8 @@ file): one row a served or raw record of each source, keyed by `owner h (hand-ov
 index)` (the identification's hand-over), `owner c (canonical index)` (the axis of the
 owner cells' arrays; -1 for a section home's run, keyed by its `run`), the `OwnerList
 row`, the `run`; `served by` and `word`; the stored entry that served it by `stored list`
-(`Entries3D` or `Sections`), `stored key` and `stored build` (`-`: not served); per Type
+(`Entries3D` or `Sections`), `stored key` (written `sha256:<digits>`) and `stored build`
+(`-`: not served); per Type
 `served` and `thin` (J); the cell form's energies and word; and per boxed target entry its
 `thin in box` and `served in box` (J), so that a boxed row reads by hand as its raw energy
 minus the records' thin energy in the box plus their served energy in it. Per Type
@@ -3126,7 +3127,7 @@ Beside them a CANDIDATE is written, marked `CANDIDATE: NOT OF RECORD`:
 `surface-response-impedance-candidate.csv` (per mode or frequency and interface: the
 participation of record, the coverage status the record printed for it, and the
 candidate's), `surface-response-impedance-features.csv` (per
-candidate feature: device law, law status, both key hashes) and
+candidate feature: device law, law status, both key hashes, written `sha256:<digits>`) and
 `surface-response-impedance-law.csv` (per corrected patch and source: the on-metal law reading
 L of the conductor-consistency probes) and the candidate's conductor-consistency records
 `surface-response-impedance-conductor-consistency-records.json`, always in the diagnostics
@@ -3202,7 +3203,7 @@ conductor) and `ServedImpedanceLength` (the k features' length in metres). The r
 "k of n feature(s) on impedance sheets are corrected by perfect-conductor models (m Missing,
 as for a perfect conductor)", and its coverage banner adds that line when k > 0; and
 `surface-response-impedance-rule-features.csv` (per feature: device law, law status, both key
-hashes, the model that corrects it or `-`) is written in the diagnostics directory
+hashes (`sha256:<digits>`), the model that corrects it or `-`) is written in the diagnostics directory
 (`Diagnostics.Directory`, or `impedance-rule` when it is unset). A preflight's manifest of
 record is the served identification, with an `ImpedanceMetalRule` block. Under `"Apply"` an
 override (a developer option) may un-serve any metal and may serve only what the rule
@@ -3745,12 +3746,31 @@ participations are unchanged, and none of the corrections above is applied. Afte
 solve, the surface participations are corrected by post-processing alone, by the same
 route as an electrostatic run's: each near-edge owner is served by a stored model, by its
 section runs, or left raw and counted by a word. The fields are held in volts and served
-in batches of at most 16 (a memory cap, not physics: the held fields take 16 fields x 2
-vectors x the field's size; each batch prints its bytes): an eigenmode run's converged
-modes, a batch when 16 are held and the rest after its mode loop; a driven run's
+in batches of at most 16, their size set once at the first field by a byte law (a memory
+cap, not physics; no output depends on it): the held fields' two vectors and one round of
+the stored models may take 1 / 12 of the headroom of the node with the least (its memory,
+or its scheduler's cgroup limit where one is set, less its ranks' resident memory, never
+above its available memory; one field a batch where nothing can be read); the run's log
+prints the law's numbers once, in the line `Identification v2 Maxwell batch law: ...` (the
+headroom, a field's bytes, a process's chunk, the fields a batch). An eigenmode run's
+converged modes, a batch when it is full and the rest after its mode loop; a driven run's
 post-processed fields (a uniform sweep's solved field a step, an adaptive sweep's field
 expanded at each output frequency, of every excitation; its reduced post-processing is
-not used on this route); what belongs to the mesh is still formed once a batch. A run with
+not used on this route); what belongs to the mesh is still formed once a batch. The stored
+models are placed in rounds on each process (every route): a round holds at most 5 % of
+what the node with the least holds (its processes' resident memory), over the most
+processes on a node, at least 64 MiB, never more than 1 / 12 of the least headroom over
+them (a model larger than that is a round of its own); the stored models' stage line says
+so (`chunks of at most N stored triangles a rank (the byte law: ...)` and `R rounds of the
+walk, A placements above a chunk`); the rounds are formed on the root by where each
+model's cells are (its centre located): a round's walk and line integrals wait for their
+slowest process, so models whose cells one process holds go to different rounds where the
+budget allows; the served models' records are read once for all the run's batches. The
+section runs that serve owners without a stored model are dealt from the root: a process
+holds its own runs and the outline of those its mesh's vertices can meet (each run's count
+of processes is tested again against every process's box without the root's grid: a run
+the grid leaves out stops the run on every process, named). A Maxwell batch gives its
+freed memory back to the system at its end (the log says how much). A run with
 no converged mode serves nothing and says so.
 
 The stored models are electrostatic. A Maxwell field drives them through its potential on
@@ -3985,7 +4005,11 @@ value does not exist):
     sets a status). A `Type` whose interfaces are all
     untargeted has a `NOT-TARGET` row: ``W = 0``, shares and factor `nan`.
   - `surface-response-uncovered-energy-by-key.csv`: one row per Missing-class key (the
-    identification's feature `Hash`): `class` (`Missing`, `Unboxable`, `PlacementRejected`),
+    identification's feature `Hash`, written `sha256:` and its 64 hexadecimal digits, keys
+    joined by `+`; every key or hash cell of an output table is written so, since a bare
+    digest can read as a number; `palace.json` and the JSON records keep the bare digest: a
+    reader that joins them strips `sha256:`): `class` (`Missing`, `Unboxable`,
+    `PlacementRejected`),
     `reason` (the placement rejection's class), `method gap` (1 for Unboxable and
     placement-rejected keys), `features`, `portions`, `length (m)`, then per target
     interface `raw within-R energy[k] (J)` and `raw share of W[k]`. Where portions of

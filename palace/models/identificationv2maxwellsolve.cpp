@@ -26,6 +26,7 @@
 #include "models/identificationv2servingplacingpass.hpp"
 #include "models/identificationv2wiring.hpp"
 #include "utils/communication.hpp"
+#include "utils/memoryreporting.hpp"
 
 namespace palace::identv2
 {
@@ -42,46 +43,6 @@ double Positive(double x, const char *what)
                                             what, x));
   }
   return x;
-}
-
-// THE MA RECORDS OF THE SERVED BUILDS (the root's; W6a's reading in ServeSolvedRun): each
-// served record's build's entry read once, JSON only (MaRecordOf), by build name; with
-// `stored`, per record the stored entry that served it (StoredEntriesOf on the same index:
-// the per-owner file's entry columns, WR-R47 (2)).
-std::map<std::string, std::optional<MaRecord>>
-MaRecordsOf(const ServingRoute &route, const StoreReadOptions &options,
-            const ServedEnergies &served, std::vector<StoredEntryName> *stored = nullptr)
-{
-  std::map<std::string, std::optional<MaRecord>> ma;
-  StoreReadOptions json = options;
-  json.json_only = true;
-  const StoreIndex index = ReadStoreIndex(route.store, json);
-  for (const ServedRecord &k : served.records)
-  {
-    const std::string &name = RecordServed(k.record) ? ServedBuildOf(k, served) : "";
-    if (name.empty() || ma.count(name) > 0)
-    {
-      continue;
-    }
-    const auto row = std::find_if(index.rows.begin(), index.rows.end(),
-                                  [&](const StoreIndexRow &r) { return r.name == name; });
-    if (index.refusal || row == index.rows.end())
-    {
-      throw std::logic_error("a served build is not in the store's index: " + name);
-    }
-    const StoredBuild build = ReadStoredBuild(route.store, index, *row, false, json);
-    if (build.refusal)
-    {
-      throw std::logic_error("a served build's entry is refused at its second read: " +
-                             name);
-    }
-    ma.emplace(name, MaRecordOf(build.entry));
-  }
-  if (stored != nullptr)
-  {
-    *stored = StoredEntriesOf(served.records, served, index);
-  }
-  return ma;
 }
 
 // The feet of the run's reads that are no anchor (WM-R5), summed over ranks in double.
@@ -103,7 +64,8 @@ MaxwellServedSolve ServeMaxwellSolvedRun(mfem::ParMesh &mesh, const ServingRoute
                                          std::span<const MaxwellSolvedField> fields,
                                          const SolvedRun &run, WalkMesh &walk,
                                          const MaxwellFeet &feet,
-                                         std::span<const Point3> port_points)
+                                         std::span<const Point3> port_points,
+                                         ServedBuildRecords *held)
 {
   MPI_Comm comm = mesh.GetComm();
   const bool root = Mpi::Root(comm);
@@ -175,21 +137,41 @@ MaxwellServedSolve ServeMaxwellSolvedRun(mfem::ParMesh &mesh, const ServingRoute
   LedgerKeys pass_keys, final_keys;
   std::vector<LedgerTerms> field_terms(fields.size());
   bool in_pass = true;
+  std::vector<double> pass_bytes;  // the pass's kept fields' terms, each a node's sum
   const auto field_ledger = [&](std::size_t F, const CellClassifier &classify)
   {
     const SurfaceDensity density = [&](std::int32_t e, std::size_t, int be, const Point3 &x)
     { return whole_density(e, F, be, x); };
     const DensityPart field_part =
         whole_part ? DensityPart([&](std::size_t) { whole_part(F); }) : DensityPart();
+    // The pass keeps a field's terms while the running sum of the kept fields' own bytes
+    // fits the batch law's slack (KeptTermsFields; the node sums the same on every rank).
+    const bool bounded = run.kept_terms_bytes != std::numeric_limits<double>::infinity();
+    const bool keeping = !bounded || KeptTermsFields(run.kept_terms_bytes, pass_bytes) == F;
     LedgerTerms *const terms =
-        (in_pass || !field_terms.at(F).empty()) ? &field_terms[F] : nullptr;
+        (in_pass ? keeping : !field_terms.at(F).empty()) ? &field_terms[F] : nullptr;
     owners::CellLedger ledger =
         std::move(ServingCellLedgers(comm, cells, classify, 1, density, field_part,
-                                     in_pass ? &pass_keys : &final_keys, terms)
+                                     in_pass ? &pass_keys : &final_keys, terms, F)
                       .at(0));
     if (!in_pass)
     {
       field_terms[F] = LedgerTerms{};  // read: dropped
+    }
+    else if (terms != nullptr && bounded)
+    {
+      long own = 0;
+      for (const LedgerPartTerms &part_terms : field_terms[F])
+      {
+        own += static_cast<long>(sizeof(part_terms) +
+                                 sizeof(double) * part_terms.term.capacity());
+      }
+      pass_bytes.push_back(static_cast<double>(
+          memory_reporting::ComputeNodeMemoryStats("a field's kept terms", own, comm).max));
+      if (KeptTermsFields(run.kept_terms_bytes, pass_bytes) <= F)
+      {
+        field_terms[F] = LedgerTerms{};  // past the slack: formed again at its ledger
+      }
     }
     return ledger;
   };
@@ -234,8 +216,8 @@ MaxwellServedSolve ServeMaxwellSolvedRun(mfem::ParMesh &mesh, const ServingRoute
       }
       else if (root)
       {
-        batch_table =
-            CellClassTableOfField(route.handover, route.root->stations, plan, whole, f);
+        batch_table = CellClassTableOfField(route.handover.Whole(), route.root->stations,
+                                            plan, whole, f);
       }
     }
     catch (const std::exception &e)
@@ -255,9 +237,18 @@ MaxwellServedSolve ServeMaxwellSolvedRun(mfem::ParMesh &mesh, const ServingRoute
   for (std::size_t F = 0; F < n; F++)
   {
     const CellClassTable &table = table_of(F);
-    const CellClassifier classify(cells.geometry, cells.grid, table, route.handover,
-                                  route.owner_row, to_um);
-    ledgers.push_back(field_ledger(F, classify));
+    std::optional<CellClassifier> classify;
+    try  // a defect on one rank told on every rank before the ledger's collectives
+    {
+      classify.emplace(cells.geometry, cells.grid, table, route.handover, route.owner_row,
+                       to_um);
+    }
+    catch (const std::exception &e)
+    {
+      local_error = std::string("the cells' classes: ") + e.what();
+    }
+    StopOnAnyRank(comm, local_error);
+    ledgers.push_back(field_ledger(F, *classify));
     try
     {
       for (const double x : root ? fields[F].raw_entry : std::vector<double>{})
@@ -373,17 +364,23 @@ MaxwellServedSolve ServeMaxwellSolvedRun(mfem::ParMesh &mesh, const ServingRoute
   double port_count = static_cast<double>(port_points.size());
   Mpi::GlobalSum(1, &port_count, comm);
   out.port_points = port_count;
-  // E_cons (E_raw = the field's time-averaged electric energy) and MA's numbers.
+  // E_cons (E_raw = the field's time-averaged electric energy) and MA's numbers (the served
+  // builds' entries read over the ranks, once a run: ReadServedBuildRecords).
+  ServedBuildRecords batch_records;
+  ServedBuildRecords &records = (held != nullptr) ? *held : batch_records;
+  ReadServedBuildRecords(comm, route, run.options, whole, records);
   try
   {
-    const auto ma = root ? MaRecordsOf(route, run.options, whole, &out.solve.stored_entry)
-                         : std::map<std::string, std::optional<MaRecord>>{};
+    if (root)
+    {
+      out.solve.stored_entry = StoredEntriesOf(whole.records, whole, records);
+    }
     for (std::size_t F = 0; root && F < n; F++)
     {
       ConsistentTotalOf(F, whole.records, joule * fields[F].raw_total,
                         out.solve.parts[F].totals);
       out.solve.parts[F].ma =
-          MaServedOf(F, whole.records, whole, ma, ledgers[F], cells.entries);
+          MaServedOf(F, whole.records, whole, records.ma, ledgers[F], cells.entries);
     }
   }
   catch (const std::exception &e)

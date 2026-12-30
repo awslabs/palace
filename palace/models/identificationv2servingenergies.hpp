@@ -41,10 +41,93 @@ namespace palace::identv2
 //
 
 // THE WALK'S CHUNK (contract 2: never a chip's placed walls at once): a rank walks its
-// block's applied placements in consecutive chunks of at most this many stored triangles
-// (a larger placement is a chunk of its own); every rank makes as many walk calls as the
-// rank with the most chunks (empty blocks elsewhere).
+// block's applied placements in consecutive chunks of at most the byte law's triangle
+// budget (ChunkTriangleBudget, never above this many stored triangles; a larger placement
+// is a chunk of its own); every rank makes as many walk calls as the rank with the most
+// chunks (empty blocks elsewhere).
 inline constexpr std::int64_t kServingTriangleBudget = 1000000;
+
+// THE CHUNK'S BYTES (a memory law, not physics; no value depends on a chunk's size): what
+// a rank's chunk holds in flight grows with its stored triangles AND with the batch's field
+// parts, so the triangle budget follows from a budget in bytes (ChunkRankBytes below); a
+// stored triangle costs `once` bytes whatever the parts and `a_part` bytes a field part:
+// - kChunkBytesProjected (a scalar field's walls: the located wall, the visits, the
+//   seven-point values): 768 B and 176 B a part;
+// - kChunkBytesLines (a Maxwell field's walls: about 14 line pieces a stored triangle, a
+//   piece's 48 B on its cell's rank, its 56 B record sent and got, its 48 B on the owner,
+//   the visit: 2,048 B; a part: a piece's value on its cell's rank and on its owner while
+//   the gather runs: 2 x 8 B x 14 = 224 B).
+// The budget: floor(rank_bytes / (once + a_part x parts)) triangles, never above `most`,
+// at least 1 (a placement larger than it is a chunk of its own: never cut); `most` when
+// rank_bytes is not a positive number.
+struct ChunkBytes
+{
+  double once, a_part;
+};
+inline constexpr ChunkBytes kChunkBytesProjected = {768.0, 176.0};
+inline constexpr ChunkBytes kChunkBytesLines = {2048.0, 224.0};
+std::int64_t ChunkTriangleBudget(std::int64_t most, std::size_t parts,
+                                 const ChunkBytes &bytes, double rank_bytes);
+
+// THE BYTE LAWS' BASE: THE HEADROOM (memory laws, not physics; no value depends on them):
+// what a node can still take, never what the run holds (a share of the run's resident
+// memory shrinks with every byte the route saves). A node's headroom: its total memory
+// less the sum of its ranks' resident memory, never above its available memory when that
+// was read (positive: a node shared with other processes), never below 0; -1 when the
+// total is not a positive number (nothing read: unknown).
+double HeadroomBytes(double total_bytes, double resident_bytes, double available_bytes);
+// A cgroup-v2 memory.max text in bytes: its number, 0 for "max" (no limit) or a text that
+// is no number.
+double CgroupLimitBytes(std::string_view memory_max);
+// THE NODE WITH THE LEAST HEADROOM (collective): each rank reads its node's total (the
+// physical memory by sysconf, never above the least cgroup-v2 memory.max of this process's
+// cgroup and its ancestors where one is set), its available (/proc/meminfo's MemAvailable;
+// 0 where not read) and its own resident memory; `bytes` is the least HeadroomBytes over
+// the nodes (-1: unknown on some node); beside it the least total and available, the most
+// and the least resident (a node's sum) and the most ranks on a node.
+struct NodeHeadroom
+{
+  double bytes = -1.0, total = 0.0, resident_most = 0.0, resident_least = 0.0,
+         available = 0.0;
+  long ranks = 1;
+};
+// `own`: this rank's own reading in bytes {total, available, resident} (a test's entry
+// point; null: read here).
+NodeHeadroom GetNodeHeadroom(MPI_Comm comm, const std::array<double, 3> *own = nullptr);
+// One node's memory in bytes as GetNodeHeadroom combines it: the total and available one
+// of its ranks read (0: not read), its ranks' resident memory summed and their number.
+struct NodeMemory
+{
+  double total = 0.0, available = 0.0, resident = 0.0;
+  long ranks = 1;
+};
+// THE COMBINATION OF THE NODES' READINGS (GetNodeHeadroom's arithmetic, pure): `bytes` the
+// least HeadroomBytes(total, resident, available) over the nodes; the least total,
+// available and resident; the most resident and ranks. No node: the default (unknown).
+NodeHeadroom NodeHeadroomOf(std::span<const NodeMemory> nodes);
+// THE SHARE: what the laws count (a batch's held fields with one round of the stored
+// models; a rank's chunk) may take kHeadroomShare of the headroom. Derived from counts:
+// with one field held a batch counted 7.01 GiB a node on a chip of 3,840 ranks while the
+// serving rose by 55 to 73 GiB a node: the laws count about one byte in 11.4 it takes.
+inline constexpr double kHeadroomShare = 1.0 / 12.0;
+// A RANK'S CHUNK IN BYTES: the run's scale a rank (kChunkResidentShare of what the node's
+// ranks hold, over its ranks: a run of few ranks holds much a rank, and every round has a
+// cost of its own), AT LEAST kChunkBytesLeast (what a chunk needs whatever the run holds:
+// a mean placement of that chip is 52.6 MB at 6 Maxwell parts and 59.6 MB at 8 by
+// kChunkBytesLines), NEVER ABOVE the share of the headroom over the node's ranks when the
+// headroom is known (it wins over the floor on a full node), at least 1 byte.
+inline constexpr double kChunkResidentShare = 0.05;
+inline constexpr double kChunkBytesLeast = 64.0 * 1024.0 * 1024.0;
+double ChunkRankBytes(double headroom_bytes, double resident_bytes, long ranks);
+// THE KEY'S PASS'S KEPT TERMS UNDER THE BATCH LAW (a memory law; no value depends on it):
+// how many of a batch's fields, from its first, keep the terms their key's pass formed: the
+// longest run over which the running sum of the fields' own bytes (`field_bytes`, in the
+// fields' order, each a node's sum) with kChunkResidentShare of it more (the stored models'
+// chunk, read again at their stage with the terms resident, grows by that share of them)
+// stays within `slack_bytes`, what the batch law leaves of its share of the headroom. A
+// field after them forms its terms again at its ledger (the same bits). More slack keeps as
+// many fields or more; infinity keeps every field.
+std::size_t KeptTermsFields(double slack_bytes, std::span<const double> field_bytes);
 
 // The run-time words of the fallback (contract 4, 5; design note 8.4, 19.9, 21), beside
 // application.hpp's kSubSlotRefusalReason (SLOTS).
@@ -154,20 +237,57 @@ struct WalkedChunk
 };
 using ChunkConsumer = std::function<void(const WalkedChunk &)>;
 
+// THE RUN'S ROUNDS (on the root): placement k of the run, of rank owner[k], with its stored
+// triangles w[k], and cell[k] the rank holding the cell of its located centre (where its
+// walls' cells are; owner[k] where none is found), each to a round so that a rank's round
+// holds at most `budget` triangles (a placement above it alone, never cut) and the sum over
+// the rounds of the most triangles any rank's cells receive in the round stays near the
+// most they receive in all: the placements by triangles, largest first (then by rank, then
+// by k), each to the round where it raises that round's most the least (then where its
+// cell's rank holds the least with it, then the first), a new round only where its rank has
+// room in none. round[k]; `load` (when set): that sum and the most a rank's cells receive
+// in all, in triangles. A round's walk and line integrals end in collectives, so a round
+// costs its slowest rank: two placements whose cells one rank holds, in one round, cost
+// twice.
+std::vector<std::int64_t> ScheduleRounds(std::span<const int> owner,
+                                         std::span<const std::int64_t> w,
+                                         std::span<const int> cell, int ranks,
+                                         std::int64_t budget,
+                                         std::array<double, 2> *load = nullptr);
+
 // THE STORED MODELS OF A RANK'S BLOCK (contract 3.1, 5; design note 19.4, 19.5): each
 // placement taken (TakeStoredModel; a defect on any rank stops every rank, named); the
-// applied ones walked in chunks (LocatePlacedWalls, WalkPlacedWalls, ProjectPlacedWalls,
-// EvaluatePlacedVertices); DRIVE; per field part the groups (ReadGroupPotentials at
+// applied ones walked in the run's rounds (ScheduleRounds, by their centres located;
+// LocatePlacedWalls, WalkPlacedWalls, ProjectPlacedWalls, EvaluatePlacedVertices); DRIVE;
+// per field part the groups (ReadGroupPotentials at
 // `excitation`, the part's largest potential), the amplitudes (ProjectWallLoad) and the
 // energies (OwnedSlotEnergies on the sub-slots). One record a placement of `block`, in its
-// order. Scalar fields (none: the walk alone, for `consumer`). Collective.
+// order. Scalar fields (none: the walk alone, for `consumer`). `rounds` (when set): the
+// walk calls every rank made (the run's rounds) and the placements larger than the triangle
+// budget (each a round of its own), summed over the ranks; the schedule's load
+// (ScheduleRounds). Collective.
+struct ChunkRounds
+{
+  double rounds = 0.0, above = 0.0;
+  std::array<double, 2> load = {0.0, 0.0};
+};
 std::vector<PlacementServing>
 ServeStoredModels(mfem::ParMesh &mesh, std::vector<ServedPlacement> &block,
                   HeldEntries &held, const fs::path &store, const StoreIndex &index,
                   const StoreReadOptions &options,
                   std::span<const mfem::ParGridFunction *const> fields,
                   std::span<const double> excitation, const ServingSettings &settings,
-                  const ChunkConsumer &consumer = {});
+                  const ChunkConsumer &consumer = {}, ChunkRounds *rounds = nullptr);
+
+// The run's rounds of ServeStoredModels' block: a placement whose record `out[i]` is
+// kStoredModel is applied, its candidate block[i].taken; a rank's rounds by block index,
+// increasing, as many on every rank (`made`: the rounds, the placements above the triangle
+// budget on this rank, the schedule's load). Collective; a taken candidate a record lacks
+// stops the run on every rank, named (std::runtime_error, StopOnAnyRank).
+std::vector<std::vector<std::size_t>>
+RoundsOfBlocks(mfem::ParMesh &mesh, const std::vector<ServedPlacement> &block,
+               const std::vector<PlacementServing> &out, const HeldEntries &held,
+               const ServingSettings &settings, ChunkRounds &made);
 
 // THE GROUP POINTS OF A SECTION RUN, in the section frame (rulings WR-R5, WR-R77 (review
 // B's major 1); the contract's erratum E1): per wall group k a point at EVERY interval of
@@ -244,7 +364,9 @@ std::vector<ServedRecord> GatherServedRecords(const std::vector<ServedRecord> &r
                                               MPI_Comm comm);
 
 // A defect raised on some ranks (an exception's text), told on every rank before the next
-// collective: every rank throws std::runtime_error with the texts gathered on the root.
+// collective: the root throws std::runtime_error with the texts gathered on it, every other
+// rank with the text of the lowest rank that has one (each rank names a cause; a message
+// other than the root's holds one text, whatever the number of ranks with a defect).
 void StopOnAnyRank(MPI_Comm comm, const std::string &local_error);
 
 // THE PLAN'S PIECES IN BYTES (the driver's blocks to the ranks, W3d): every field of each,
@@ -254,6 +376,44 @@ std::string PackServedPlacements(const std::vector<ServedPlacement> &list);
 std::vector<ServedPlacement> UnpackServedPlacements(std::string_view bytes);
 std::string PackServedStretches(const std::vector<ServedStretch> &list);
 std::vector<ServedStretch> UnpackServedStretches(std::string_view bytes);
+
+// THE SECTION PASS'S RUNS DEALT TO THEIR RANKS: the root's whole list `all` (empty on
+// the other ranks) and each run's rank `rank_of` (the root's) dealt so that a rank holds
+// its own runs whole and, for the stations' vertex pass alone, the near form (the polyline
+// and the span on an empty run) of every other run whose StretchVertexBox at `tau` meets
+// the rank's MeshVertexBox `mine`, in the whole list's order, each with its index there
+// and its rank: no rank but the root holds the whole list. Each run is packed once on the
+// root, a rank's piece copies its bytes; the root sends in rounds of at most the packed
+// list's bytes beyond one piece. THE COUNT: each own run comes with the number of other
+// ranks it went to, and its owner counts the ranks whose vertex box meets the run's box
+// over every rank's box (no grid): a run the grid leaves out stops the run on every rank
+// by name, as does a piece that does not read (the count tests the same boxes again: a
+// piece packed wrong is not its object). Collective.
+struct DealtStretches
+{
+  std::vector<ServedStretch> list;
+  std::vector<std::int64_t> global;  // each run's index in the whole list (increasing)
+  std::vector<int> rank_of;          // each run's rank
+  double near = 0.0;                 // this rank's near runs
+  double bytes = 0.0;                // this rank's piece's bytes
+  int rounds = 0;                    // the root's rounds of the deal
+};
+DealtStretches DealServedStretches(const std::vector<ServedStretch> &all,
+                                   const std::vector<int> &rank_of,
+                                   const std::array<double, 6> &mine, double tau,
+                                   MPI_Comm comm);
+// Its two parts. The root's: part[r] = the indices in `all` of rank r's runs (its own and
+// those whose box meets its vertex box boxes[6 r ..], P = part.size()), increasing;
+// dealt[i] = the other ranks run i goes to. The owner's count: the text naming the first
+// own run of `dealt` whose other ranks whose vertex box meets its box differ in number
+// from went[k] (the root's count), empty when none does.
+void DealStretchParts(const std::vector<ServedStretch> &all,
+                      const std::vector<int> &rank_of, const std::vector<double> &boxes,
+                      double tau, std::vector<std::vector<std::int64_t>> &part,
+                      std::vector<std::int64_t> &dealt);
+std::string DealtRunsNotDealt(const DealtStretches &dealt,
+                              std::span<const std::int64_t> went,
+                              std::span<const double> boxes, double tau, int rank);
 
 // THE SERVING RUN'S SETTINGS (W3d): the stored models' (t, um to the mesh's unit, the
 // walk, the chunk), the device field's order (the stations' Gauss order) and R (um): the
@@ -404,6 +564,13 @@ ServeEnergies(mfem::ParMesh &mesh, const ServingRoute &route, const ServingPlan 
               const SectionConsumer &section_consumer = {},
               std::span<const mfem::ParGridFunction *const> section_fields = {},
               const SectionIntegrand &integrand = {}, PlacingBooked *placing = nullptr);
+
+// THE PLAN'S MEAN PLACEMENT (the Maxwell batch law's read, once a run): the stored
+// triangles of the plan's placements with a BUILT candidate (PlacementWork) over their
+// count, the same on every rank; 0 where none has one, or where the plan or the index
+// cannot be read on the root (the serving tells that itself). Collective; its stage line.
+double MeanPlacementTriangles(const ServingRoute &route, const StoreReadOptions &options,
+                              MPI_Comm comm);
 
 // THE COVERS IN BYTES (as the plan's pieces): every field in order; Unpack throws
 // std::runtime_error on bytes that are not one such list.

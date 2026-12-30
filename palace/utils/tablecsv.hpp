@@ -22,6 +22,13 @@ namespace palace
 // upload, keeps as text: OI-CSV-SIGNED-NAN-DIRECT-WRITERS, decisions 1829 / 1835).
 std::string CsvNumber(double value);
 
+// A cell of a key or hash column of a CSV output table: each '+'-separated part that is a
+// full SHA-256 digest (64 lowercase hexadecimal digits) is written "sha256:<digits>", any
+// other part ("-", "MIXED", ...) as it is. A bare digest can read as a number: pandas'
+// read_csv crashes on one such as "314e1592..." (digits, e, digits: its exponent overflows)
+// and reads some others as wrong numbers; a quoted digest fails the same way.
+std::string CsvKey(std::string_view cell);
+
 struct ColumnOptions
 {
   // Options that individual cols can overwrite.

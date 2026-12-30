@@ -2750,7 +2750,9 @@ TEST_CASE_METHOD(test::SurfaceResponseFiles,
   double by_key_sum = 0.0, by_key_share = 0.0;
   for (const auto &row : by_key_table.rows)
   {
-    const std::string hash = row[by_key_table.Column("key hash")];
+    const std::string cell = row[by_key_table.Column("key hash")];
+    REQUIRE(cell.starts_with("sha256:"));  // the written form of a key (CsvKey)
+    const std::string hash = cell.substr(7);
     INFO("key " << hash);
     CHECK(std::stoi(row[by_key_table.Column("m")]) == 1);
     CHECK(std::stoi(row[by_key_table.Column("evaluation")]) == 0);

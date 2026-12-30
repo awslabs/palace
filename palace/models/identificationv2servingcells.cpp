@@ -525,17 +525,17 @@ void BroadcastCellClassTable(MPI_Comm comm, CellClassTable &table)
 
 CellClassifier::CellClassifier(const owners::BroadcastGeometry &geometry,
                                const owners::SegmentGrid &grid, const CellClassTable &table,
-                               const HandOver &handover,
+                               const RouteHandOver &handover,
                                std::span<const std::int64_t> owner_row, double to_um)
   : geometry(geometry), table(table), handover(handover), grid(grid), to_um(to_um)
 {
-  const std::size_t no = handover.owners.size(), nr = handover.runs.size();
+  const std::size_t no = handover.OwnerCount(), nr = handover.RunCount();
   const auto P = static_cast<std::size_t>(table.parts);
   if (owner_row.size() != no || table.owner_by.size() != no ||
       table.owner_record.size() != no * P || table.owner_record_by.size() != no * P ||
       table.owner_cover.size() != no || table.run_record.size() != nr * P ||
       table.run_chain.size() != nr || table.run_closed.size() != nr ||
-      table.run_s.size() != 2 * nr || handover.owner_runs_off.size() != no + 1 ||
+      table.run_s.size() != 2 * nr || handover.OwnerRunsOff().size() != no + 1 ||
       geometry.row.size() != geometry.tier.size())
   {
     throw std::logic_error("IDENTIFICATION v2 the cells' classifier: the class table, "
@@ -550,12 +550,12 @@ CellClassifier::CellClassifier(const owners::BroadcastGeometry &geometry,
   }
   for (std::size_t r = 0; r < nr; r++)
   {
-    if (handover.runs[r].claim_kind == 0 && table.run_chain[r] >= 0)
+    if (handover.RunClaimKind(r) == 0 && table.run_chain[r] >= 0)
     {
       home_runs[table.run_chain[r]].push_back(static_cast<std::int64_t>(r));
     }
   }
-  for (const std::int64_t r : handover.owner_runs)
+  for (const std::int64_t r : handover.OwnerRuns())
   {
     if (r < 0 || static_cast<std::size_t>(r) >= nr)
     {
@@ -616,8 +616,10 @@ RunCells::RunCells(std::vector<double> lo_, std::vector<double> hi_,
   {
     cells = 1, width = 0.0;  // one cell holds every run
   }
-  // A run's cells: [first, first + count) (a closed chain: on the circle).
-  const double margin = 1e-9 * length;
+  // A run's cells: [first, first + count) (a closed chain: on the circle, from the cell
+  // before lo's to the cell after hi's: a cell is at least 2^-24 of the length (at most
+  // 2^24 runs), far wider than the fold's rounding (a few ulp of eight lengths), so a foot
+  // the run holds, folded, lies in the run's cells or in the one beyond an end).
   const auto span = [&](std::size_t p, std::size_t &first, std::size_t &count)
   {
     first = 0, count = (hi[p] - lo[p] >= 0.0) ? 1 : 0;
@@ -630,11 +632,10 @@ RunCells::RunCells(std::vector<double> lo_, std::vector<double> hi_,
       first = Cell(lo[p]), count = Cell(hi[p]) - first + 1;  // Cell: non-decreasing
       return;
     }
-    const double reach = ((hi[p] - lo[p]) + 2.0 * margin) / width;  // in cells
+    const double reach = (hi[p] - lo[p]) / width;  // in cells
     const bool all = !(reach < static_cast<double>(cells) - 4.0);
-    first = all ? 0
-                : (Cell(owners::NonNegativeRemainder(lo[p] - margin, length)) + cells - 1) %
-                      cells;
+    first =
+        all ? 0 : (Cell(owners::NonNegativeRemainder(lo[p], length)) + cells - 1) % cells;
     count = all ? cells : static_cast<std::size_t>(std::floor(reach)) + 4;  // + its ends
   };
   std::size_t all = 0;  // the registrations: bounded before any cell is touched
@@ -845,9 +846,9 @@ SampleKey CellClassifier::Key(std::int32_t label, const Point3 &x) const
     }
   }
   key.wedge = owners::WedgeFoot(foot);
-  const auto b = static_cast<std::size_t>(handover.owner_runs_off[h]),
-             e = static_cast<std::size_t>(handover.owner_runs_off[h + 1]);
-  key.run = RunHolding(std::span(handover.owner_runs).subspan(b, e - b), foot,
+  const auto b = static_cast<std::size_t>(handover.OwnerRunsOff()[h]),
+             e = static_cast<std::size_t>(handover.OwnerRunsOff()[h + 1]);
+  key.run = RunHolding(handover.OwnerRuns().subspan(b, e - b), foot,
                        static_cast<std::int64_t>(h));
   key.clipped = key.run >= 0 && InRawInterval(key.run, foot);
   key.run_unit = (key.run >= 0) ? RunUnit(key.run, foot) : -1;
@@ -917,7 +918,7 @@ std::int32_t CellClassifier::Class(const SampleKey &key, std::size_t f) const
   {
     return key.in_cover ? static_cast<std::int32_t>(k) : kClassOwnStretch;
   }
-  if (SectionCause(by) && handover.owner_runs_off[h] < handover.owner_runs_off[h + 1])
+  if (SectionCause(by) && handover.OwnerRunsOff()[h] < handover.OwnerRunsOff()[h + 1])
   {
     return key.wedge ? owners::kPartWedge
                      : (key.run >= 0 ? RunClass(key.run, key.clipped, f) : kClassNoRun);
@@ -1012,10 +1013,35 @@ std::array<std::int32_t, 4> WholeEntries(std::span<const owners::OwnedSample> sa
 }
 }  // namespace
 
+std::uint64_t KeyedListPrint(std::span<const LedgerKeyedSample> keyed,
+                             const owners::OwnerCellsResult &cut)
+{
+  const auto mix = [](std::uint64_t z)  // SplitMix64's finalizer
+  {
+    z = (z ^ (z >> 30)) * 0xbf58476d1ce4e5b9ULL;
+    z = (z ^ (z >> 27)) * 0x94d049bb133111ebULL;
+    return z ^ (z >> 31);
+  };
+  std::uint64_t h = mix(keyed.size());
+  for (const LedgerKeyedSample &s : keyed)
+  {
+    const std::int32_t slot = (s.own && s.sample < cut.samples.size())
+                                  ? cut.samples[s.sample].box
+                                  : std::int32_t{-1};
+    for (const std::int64_t v : {static_cast<std::int64_t>(s.sample), std::int64_t{s.entry},
+                                 std::int64_t{slot}, std::int64_t{s.type_whole}})
+    {
+      h = mix(h ^ (static_cast<std::uint64_t>(v) + 0x9e3779b97f4a7c15ULL));
+    }
+  }
+  return h;
+}
+
 std::vector<owners::CellLedger>
 ServingCellLedgers(MPI_Comm comm, const SurfaceCells &cells, const CellClassifier &classify,
                    std::size_t parts, const SurfaceDensity &density,
-                   const DensityPart &density_part, LedgerKeys *keys, LedgerTerms *terms)
+                   const DensityPart &density_part, LedgerKeys *keys, LedgerTerms *terms,
+                   std::size_t first_part)
 {
   const auto started = std::chrono::steady_clock::now();  // its stage line (WR-R25 (A))
   const owners::OwnerCellsResult &res = cells.result;
@@ -1122,10 +1148,15 @@ ServingCellLedgers(MPI_Comm comm, const SurfaceCells &cells, const CellClassifie
     Mpi::GlobalMax(1, &largest_area, comm);
     kept.e_area = owners::ScaleExponent(largest_area);  // one value on every rank
     kept.formed = true, kept.table = &classify.Table(), kept.cells = &cells;
+    kept.list_print = KeyedListPrint(keyed, res);
+    if (keys != nullptr)  // kept to the next call: no spare capacity (96 B a keyed sample)
+    {
+      keyed.shrink_to_fit(), box_shares.shrink_to_fit();
+    }
   }
   const int e_area = kept.e_area;
   std::vector<owners::CellLedger> out;
-  std::vector<double> term(keyed.size());
+  std::vector<double> own_term;  // the terms of a part no caller keeps
   if (terms != nullptr && terms->size() < parts)
   {
     terms->resize(parts);
@@ -1134,6 +1165,8 @@ ServingCellLedgers(MPI_Comm comm, const SurfaceCells &cells, const CellClassifie
   {
     LedgerPartTerms *const part = (terms != nullptr) ? &(*terms)[f] : nullptr;
     const bool read = part != nullptr && part->formed;
+    const auto part_index = static_cast<std::int64_t>(first_part + f);  // the caller's part
+    std::vector<double> &term = (part != nullptr) ? part->term : own_term;  // booked there
     double largest = 0.0;
     try
     {
@@ -1145,13 +1178,27 @@ ServingCellLedgers(MPI_Comm comm, const SurfaceCells &cells, const CellClassifie
       {
         throw std::logic_error("the kept terms are another call's samples'");
       }
+      if (read && (part->cells != &cells || part->list_print != kept.list_print))
+      {
+        throw std::logic_error(part->cells != &cells
+                                   ? "the kept terms were formed on another cut"
+                                   : "the kept terms were formed on another keyed list");
+      }
+      if (read && part->part != part_index)
+      {
+        throw std::logic_error(fmt::format("the kept terms are part {}'s, not part {}'s",
+                                           part->part, part_index));
+      }
       const std::int64_t outside = SamplesOutsideByDesignOnRank(),
                          unconverged = SamplesUnconvergedOnRank();
+      term.resize(keyed.size());  // a read part's: its size already
       for (std::size_t j = 0; j < keyed.size(); j++)
       {
         const LedgerKeyedSample &s = keyed[j];
-        term[j] = read ? part->term[j]
-                       : res.samples[s.sample].weight * density(s.entry, f, s.be, s.x);
+        if (!read)
+        {
+          term[j] = res.samples[s.sample].weight * density(s.entry, f, s.be, s.x);
+        }
         largest = std::max(largest, std::abs(term[j]));
         if (!std::isfinite(term[j]))
         {
@@ -1164,10 +1211,12 @@ ServingCellLedgers(MPI_Comm comm, const SurfaceCells &cells, const CellClassifie
         RestoreSamplesAcceptedByImage(outside + part->outside,
                                       unconverged + part->unconverged);
       }
-      else if (part != nullptr)
+      else if (part != nullptr)  // its terms already in place
       {
-        *part = {true, term, SamplesOutsideByDesignOnRank() - outside,
-                 SamplesUnconvergedOnRank() - unconverged};
+        part->formed = true, part->outside = SamplesOutsideByDesignOnRank() - outside;
+        part->unconverged = SamplesUnconvergedOnRank() - unconverged;
+        part->cells = &cells, part->list_print = kept.list_print;
+        part->part = part_index;
       }
     }
     catch (const std::exception &err)

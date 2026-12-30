@@ -1710,11 +1710,10 @@ WiredLookup WireLookup(MPI_Comm comm, const ResponseCorrection &request,
              "reads, {:d} bytes of archives; {:d} WEDGE nodes); {}\n",
              handed.owners.size(), seconds_3d, contacts_spread, contacts_offered,
              contacts_seconds, contact_blocks, Mpi::Size(comm), find3d_seconds,
-             root_read_seconds, root_reads, root_read_bytes, out.handover.wedge.size(),
-             memory);
-  const HandOver &h = out.handover;
+             root_read_seconds, root_reads, root_read_bytes,
+             Mpi::Root(comm) ? out.handover.Whole().wedge.size() : std::size_t{0}, memory);
   out.owner_row = BroadcastOwnerRows(comm, handed.owner_row);
-  if (out.owner_row.size() != h.owners.size())
+  if (out.owner_row.size() != out.handover.OwnerCount())
   {
     throw std::logic_error("the wiring: the owners' rows are not one a hand-over owner");
   }
@@ -1722,19 +1721,33 @@ WiredLookup WireLookup(MPI_Comm comm, const ResponseCorrection &request,
   // alone reads them.
   out.builds = std::move(names);
   std::int64_t bytes =
-      Mpi::Root(comm) ? static_cast<std::int64_t>(PackHandOver(h).size()) : 0;
+      Mpi::Root(comm) ? static_cast<std::int64_t>(PackHandOver(out.handover.Whole()).size())
+                      : 0;
   MPI_Bcast(&bytes, 1, MPI_INT64_T, 0, comm);
   out.handover_bytes = static_cast<std::size_t>(bytes);
-  auto files = HandOverDumpFiles(h);
   EnsureDirectory(dir / "handover", comm);
+  // The dump's arrays are made on the root alone (it writes them); a stop there is told on
+  // every rank.
+  std::string dump_stop;
   if (Mpi::Root(comm))
   {
-    files.merge(WiringDumpFiles(h, handed));
-    WriteEdgeStageDump(dir / "handover", files);
-    const double seconds =
-        std::chrono::duration<double>(std::chrono::steady_clock::now() - started).count();
-    Mpi::Print(comm, "{}", WiringLine(handed, stations, h, files.size(), seconds));
+    try
+    {
+      const HandOver &h = out.handover.Whole();
+      auto files = HandOverDumpFiles(h);
+      files.merge(WiringDumpFiles(h, handed));
+      WriteEdgeStageDump(dir / "handover", files);
+      const double seconds =
+          std::chrono::duration<double>(std::chrono::steady_clock::now() - started).count();
+      Mpi::Print(comm, "{}", WiringLine(handed, stations, h, files.size(), seconds));
+    }
+    catch (const std::exception &e)
+    {
+      dump_stop =
+          std::string("IDENTIFICATION v2 STOP in the hand-over's dump: ") + e.what();
+    }
   }
+  StopOnRootText(comm, dump_stop);
   return out;
 }
 
