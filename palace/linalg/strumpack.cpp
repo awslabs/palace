@@ -7,6 +7,7 @@
 
 #include <complex>
 #include <cstdlib>
+#include <string>
 #include <type_traits>
 #include "utils/communication.hpp"
 #include "utils/enum_string.hpp"
@@ -43,28 +44,94 @@ strumpack::CompressionType GetCompressionType(SparseCompression type)
 
 }  // namespace
 
+int ConfigureStrumpackLabSwitches(int butterfly_l)
+{
+  const int lab = butterfly_l / 1000;
+  if (lab <= 0)
+  {
+    return butterfly_l;
+  }
+  // The STRUMPACK lab patch reads environment variables at every ordering and symbolic
+  // factorization. They are set here on every process of the solver, before its first
+  // ordering, and stay set for the run.
+  std::string acting;
+  auto Set = [&acting](const char *name, const char *value, const char *what)
+  {
+    setenv(name, value, 1);
+    acting += acting.empty() ? "" : ", ";
+    acting += what;
+  };
+  if (lab & 1)
+  {
+    Set("STRUMPACK_PTS1_STATS", "1", "tree statistics lines");
+  }
+  if (lab & 2)
+  {
+    // With the log line of the pts-lab2 build, kept as it was.
+    Set("STRUMPACK_LAB_STATS", "1", "statistics lines");
+    Mpi::Print(" LAB pts-lab2: this STRUMPACK solver object prints the statistics lines "
+               "(#LAB4, #LAB4T, #LAB4P)\n");
+  }
+  if (lab & 4)
+  {
+    Set("STRUMPACK_PTS1_SHARED", "1", "permutation once per node");
+  }
+  if (lab & 8)
+  {
+    Set("STRUMPACK_PTS1_SEP_ORDER", "hash", "separator rows in the mixed order");
+  }
+  if (lab & 16)
+  {
+    Set("STRUMPACK_PTS1_HYBRID", "1", "hybrid (tree recursion below PT-Scotch)");
+  }
+  if (lab & 32)
+  {
+    Set("STRUMPACK_PTS1_HYBRID_ROWS", "40000", "hybrid row threshold 40000");
+  }
+  if (lab & 64)
+  {
+    Set("STRUMPACK_PTS1_KEEP_ROWS", "1", "subtree exchange");
+  }
+  if (lab & 128)
+  {
+    Set("STRUMPACK_PTS1_BAL", "0.1", "PT-Scotch imbalance 10%");
+  }
+  switch ((lab / 256) & 3)
+  {
+    case 1:
+      Set("STRUMPACK_PTSCOTCH_NPROCS", "512", "at most 512 PT-Scotch processes");
+      break;
+    case 2:
+      Set("STRUMPACK_PTSCOTCH_NPROCS", "1024", "at most 1024 PT-Scotch processes");
+      break;
+    case 3:
+      Set("STRUMPACK_PTSCOTCH_NPROCS", "1000000000", "PT-Scotch on all processes");
+      break;
+    default:
+      break;
+  }
+  if (lab & 1024)
+  {
+    Set("STRUMPACK_PTS1_BAL", "0.05", "PT-Scotch imbalance 5%");
+    Set("STRUMPACK_PTS1_UFACTOR", "50", "hybrid METIS separator imbalance 5%");
+    Set("STRUMPACK_PTS1_LEAFMAP", "1", "every leaf on one process");
+  }
+  Mpi::Print(" LAB pts-lab3: STRUMPACK lab switches {:d} for this solver object: {}{}\n",
+             lab, acting.empty() ? "none" : acting,
+             (lab & ~3) ? " (ordering switches act with \"ColumnOrdering\": \"PTScotch\")"
+                        : " (no ordering switch)");
+  return butterfly_l % 1000;
+}
+
 template <typename ScalarType>
 void ConfigureStrumpackCompression(strumpack::SPOptions<ScalarType> &opts,
                                    SparseCompression compression, double lr_tol,
                                    int butterfly_l, int lossy_prec)
 {
-  // LAB (pts-lab2), not for a pull request: a "STRUMPACKButterflyLevels" of 1000 or more
-  // carries a lab switch in its thousands (the rest is the number of butterfly levels).
-  // 2000: STRUMPACK prints statistics lines, "#LAB4" per symbolic factorization (rows which
-  // every process solves alone, rows of a right-hand side which change owner), "#LAB4T" per
-  // ordering (wall time of its parts) and "#LAB4P" per PT-Scotch ordering (wall time of its
-  // parts). The STRUMPACK lab patch reads an environment variable, set here on every
-  // process of the solver; it stays set for the run. The lines change no result.
-  {
-    const int lab = butterfly_l / 1000;
-    butterfly_l %= 1000;
-    if (lab & 2)
-    {
-      setenv("STRUMPACK_LAB_STATS", "1", 1);
-      Mpi::Print(" LAB pts-lab2: this STRUMPACK solver object prints the statistics lines "
-                 "(#LAB4, #LAB4T, #LAB4P)\n");
-    }
-  }
+  // LAB, not for a pull request: a "STRUMPACKButterflyLevels" of 1000 or more carries lab
+  // switches in its thousands (see ConfigureStrumpackLabSwitches); the rest is the number
+  // of butterfly levels.
+  butterfly_l = ConfigureStrumpackLabSwitches(butterfly_l);
   opts.set_compression(GetCompressionType(compression));
   switch (compression)
   {

@@ -276,6 +276,95 @@ TEST_CASE("STRUMPACK lab column orderings", "[strumpack][Serial][Parallel]")
   CHECK(mixed.Ordering() == strumpack::ReorderingStrategy::METIS);
 }
 
+#if defined(STRUMPACK_USE_PTSCOTCH)
+TEST_CASE("STRUMPACK lab switches", "[strumpack][Serial][Parallel]")
+{
+  // LAB (pts-lab3): the thousands of "STRUMPACKButterflyLevels" set the environment
+  // variables of the STRUMPACK lab patch as documented at ConfigureStrumpackLabSwitches,
+  // the rest is the number of butterfly levels, and the complex arithmetic solver and the
+  // real-valued solver solve accurately with the PT-Scotch ordering under each switch and
+  // under combinations of them. The variables are unset before and restored after.
+  MPI_Comm comm = Mpi::World();
+  const int lab = GENERATE(0, 3, 4, 8, 12, 16, 48, 64, 128, 256, 512, 768, 1024,
+                           4 + 8 + 16 + 64, 4 + 8 + 16 + 32 + 64 + 128 + 512, 2047);
+  CAPTURE(lab);
+  auto Expect = [lab](int value, const char *text)
+  { return (lab & value) ? text : nullptr; };
+  const char *nprocs[] = {nullptr, "512", "1024", "1000000000"};
+  const std::vector<std::pair<std::string, const char *>> expected = {
+      {"STRUMPACK_PTS1_STATS", Expect(1, "1")},
+      {"STRUMPACK_LAB_STATS", Expect(2, "1")},
+      {"STRUMPACK_PTS1_SHARED", Expect(4, "1")},
+      {"STRUMPACK_PTS1_SEP_ORDER", Expect(8, "hash")},
+      {"STRUMPACK_PTS1_HYBRID", Expect(16, "1")},
+      {"STRUMPACK_PTS1_HYBRID_ROWS", Expect(32, "40000")},
+      {"STRUMPACK_PTS1_KEEP_ROWS", Expect(64, "1")},
+      {"STRUMPACK_PTS1_BAL", (lab & 1024) ? "0.05" : Expect(128, "0.1")},
+      {"STRUMPACK_PTSCOTCH_NPROCS", nprocs[(lab / 256) & 3]},
+      {"STRUMPACK_PTS1_UFACTOR", Expect(1024, "50")},
+      {"STRUMPACK_PTS1_LEAFMAP", Expect(1024, "1")}};
+  std::vector<std::unique_ptr<ScopedEnvironmentVariable>> restore;
+  for (const auto &[name, value] : expected)
+  {
+    restore.push_back(std::make_unique<ScopedEnvironmentVariable>(name, nullptr));
+  }
+  auto CheckVariables = [&expected]()
+  {
+    for (const auto &[name, value] : expected)
+    {
+      CAPTURE(name);
+      const char *set = std::getenv(name.c_str());
+      CHECK((set != nullptr) == (value != nullptr));
+      if (set && value)
+      {
+        CHECK(std::string(set) == value);
+      }
+    }
+  };
+
+  // Below 1000 nothing is set; the thousands are removed from the butterfly levels.
+  CHECK(ConfigureStrumpackLabSwitches(999) == 999);
+  for (const auto &[name, value] : expected)
+  {
+    CHECK(std::getenv(name.c_str()) == nullptr);
+  }
+  const int butterfly_l = 1000 * lab + 7;
+  {
+    // The real-valued solver sets the variables when it is constructed.
+    StrumpackSolver real_solver(comm, SymbolicFactorization::PTSCOTCH,
+                                SparseCompression::NONE, 0.0, butterfly_l, 0, true, 0);
+    CheckVariables();
+  }
+  for (const auto &[name, value] : expected)
+  {
+    unsetenv(name.c_str());
+  }
+  CHECK(ConfigureStrumpackLabSwitches(butterfly_l) == 7);
+  CheckVariables();
+  for (const auto &[name, value] : expected)
+  {
+    unsetenv(name.c_str());
+  }
+
+  // The complex arithmetic solver sets them when it creates its STRUMPACK solver object,
+  // before the first ordering.
+  StrumpackComplexSolver solver(comm, SymbolicFactorization::PTSCOTCH,
+                                SparseCompression::NONE, 0.0, butterfly_l, 0, false, true,
+                                0);
+  MfemWrapperSolver<ComplexOperator> ref(
+      std::make_unique<StrumpackSolver>(comm, SymbolicFactorization::PTSCOTCH,
+                                        SparseCompression::NONE, 0.0, butterfly_l, 0, true,
+                                        0),
+      true, true, false, true);
+  for (const auto &[name, value] : expected)
+  {
+    unsetenv(name.c_str());
+  }
+  TestComplexDirectSolver(solver, ref, 1.0e-11);
+  CheckVariables();
+}
+#endif
+
 TEST_CASE("STRUMPACK complex arithmetic solver with compression",
           "[strumpack][Serial][Parallel]")
 {

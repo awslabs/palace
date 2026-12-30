@@ -22,6 +22,42 @@ void ConfigureStrumpackCompression(strumpack::SPOptions<ScalarType> &opts,
                                    SparseCompression compression, double lr_tol,
                                    int butterfly_l, int lossy_prec);
 
+// LAB (pts-lab3), not for a pull request: a "STRUMPACKButterflyLevels" of 1000 or more
+// carries lab switches in its thousands; the rest is the number of butterfly levels, which
+// this returns. The thousands are a sum of the values below. Each sets environment
+// variables of the STRUMPACK lab patch (strumpack_lab_switches.diff) on every process of
+// the solver, before its first ordering; they stay set for the run. One log line per solver
+// object names the switches which act. Below 1000 nothing is set and nothing is printed.
+// The ordering switches are for "ColumnOrdering": "PTScotch" (64 and 1024 also reach the
+// tree-parallel METIS ordering); none changes the other orderings.
+//      1  statistics lines "#PTS1 ND" (wall time of the steps of an ordering) and
+//         "#PTS1 TREE" (hash of the permutation, leaves, separators per level), and
+//         "#PTS1 KEEP" with 64
+//      2  statistics lines "#LAB4", "#LAB4T", "#LAB4P" (as in the pts-lab2 build)
+//      4  the permutation is gathered on one process and stored once per node, instead of
+//         on every process
+//      8  the rows of the distributed separators are numbered in the mixed order of the
+//         tree-parallel METIS ordering
+//     16  hybrid: PT-Scotch computes the top of the separator tree only, on the smallest
+//         power of two of processes which leaves at most 700,000 rows per subgraph (or on
+//         the number of processes which 256, 512 or 768 select); the processes of each
+//         group then split their subgraph with the recursion of the tree-parallel METIS
+//         ordering
+//     32  with 16: at most 40,000 rows per subgraph instead of 700,000 (PT-Scotch on more
+//         processes, a recursion of fewer levels below it)
+//     64  the subtrees of the distributed separator tree are exchanged so that more rows
+//         stay on their side of the processes
+//    128  imbalance tolerance of the PT-Scotch separators 10% instead of 20%
+//    256  PT-Scotch on at most 512 processes instead of at most 256
+//    512  PT-Scotch on at most 1024 processes
+//    768  (256 + 512) PT-Scotch on all processes
+//   1024  balanced separators with every leaf on one process: imbalance tolerance of the
+//         PT-Scotch separators 5% (also with 128) and of the METIS separators of the
+//         hybrid 5%, and every leaf of the distributed tree stays on one process when the
+//         tree has one leaf per process
+// Example: 14001 is 2 + 4 + 8 with one butterfly level.
+int ConfigureStrumpackLabSwitches(int butterfly_l);
+
 // Prepare the PT-Scotch column ordering of STRUMPACK, which calls PT-Scotch without a
 // Scotch context: a Scotch built with threads would then start, and pin, one thread per
 // core in every process, and the orderings could change from run to run. Scotch reads both
