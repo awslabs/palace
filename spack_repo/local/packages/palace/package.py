@@ -309,6 +309,39 @@ class Palace(CMakePackage, CudaPackage, ROCmPackage):
                 sha256="1e521490c2875e6c64752da5705cc8452c2ec37456b1ee5e37f853b9dfa4a21c",
                 when="@8.1.0",
             ),
+            # LAB (pts-lab2), not for a pull request: the tree-parallel METIS ordering, the
+            # PT-Scotch separator ordering patch (METIS orders the leaves), the numbering
+            # of the fronts after the amalgamation of a separator tree, and statistics
+            # lines (see cmake/ExternalSTRUMPACK.cmake), from the commits of this branch
+            # which add the files.
+            patch(
+                "https://raw.githubusercontent.com/awslabs/palace/"
+                "5878ebbc47aa5555e0aa0796aa194ea5d3f8dc40/extern/patch/STRUMPACK/"
+                "strumpack_metis_tree.diff",
+                sha256="412521f3fabb069deb783fdb269987afc0a78454be0ef35058582b10f96a4b1b",
+                when="@8.1.0",
+            ),
+            patch(
+                "https://raw.githubusercontent.com/awslabs/palace/"
+                "9d3c13d8e358e01b06efd3db8d028723201cc0a2/extern/patch/STRUMPACK/"
+                "strumpack_ptscotch_ordering.diff",
+                sha256="d6bb0c66aef9517938794c2840369551ae33c653284de4f8dc61ddff89f1c985",
+                when="@8.1.0",
+            ),
+            patch(
+                "https://raw.githubusercontent.com/awslabs/palace/"
+                "5878ebbc47aa5555e0aa0796aa194ea5d3f8dc40/extern/patch/STRUMPACK/"
+                "strumpack_amalgamation_order.diff",
+                sha256="f0244807c9f952c736a55153ed13dcef07d69886502e716db45e50ee9f737d1e",
+                when="@8.1.0",
+            ),
+            patch(
+                "https://raw.githubusercontent.com/awslabs/palace/"
+                "e2bc4fd50d53e338c75891d6947d9a1268686ebf/extern/patch/STRUMPACK/"
+                "strumpack_lab_stats.diff",
+                sha256="29bb0faa35eb44608145be57de574fbfbeff80711f63c80dd22ce8d0ff1b2675",
+                when="@8.1.0",
+            ),
         ],
     )
 

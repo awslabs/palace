@@ -395,6 +395,23 @@ download_patch(STRUMPACK_PATCH_FILES "${CMAKE_BINARY_DIR}/extern/STRUMPACK-patch
   "https://raw.githubusercontent.com/awslabs/palace/cd74a14c07a0d30b15b6d1006fe60f557d4e9da6/extern/patch/STRUMPACK/strumpack_pr178.diff"
   1e521490c2875e6c64752da5705cc8452c2ec37456b1ee5e37f853b9dfa4a21c
 )
+# LAB (pts-lab2), not for a pull request: three orderings to compare in one build, and
+# statistics lines. In this order, after the patches above:
+# - ReorderingStrategy::METIS_TREE, a METIS nested dissection which is parallel over the
+#   separator tree (needs METIS only);
+# - the PT-Scotch separator ordering patch: ReorderingStrategy::PTSCOTCH computes only the
+#   distributed separators with PT-Scotch and orders the leaves with METIS (needs the
+#   patch before it);
+# - the fronts are numbered in postorder after the amalgamation of a separator tree, which
+#   the PT-Scotch ordering can reach;
+# - statistics lines of the ordering and of the mapping of the elimination tree, printed
+#   only with the environment variable STRUMPACK_LAB_STATS
+list(APPEND STRUMPACK_PATCH_FILES
+  "${CMAKE_SOURCE_DIR}/extern/patch/STRUMPACK/strumpack_metis_tree.diff"
+  "${CMAKE_SOURCE_DIR}/extern/patch/STRUMPACK/strumpack_ptscotch_ordering.diff"
+  "${CMAKE_SOURCE_DIR}/extern/patch/STRUMPACK/strumpack_amalgamation_order.diff"
+  "${CMAKE_SOURCE_DIR}/extern/patch/STRUMPACK/strumpack_lab_stats.diff"
+)
 
 include(ExternalProject)
 ExternalProject_Add(strumpack
