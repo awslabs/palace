@@ -836,7 +836,8 @@ TEST_CASE(
   std::map<std::string, std::string> parent;  // the box builds' parents, by family
   for (const auto &entry : library.entries)
   {
-    REQUIRE(!entry.refusal);
+    REQUIRE(!entry.build.refusal);  // the store read's checks (its 3D stand-in problems are
+                                    // refused by the lookup's inner form alone)
     builds.push_back(entry.build.row.name);
     const auto &box = entry.build.entry.at("box_of");
     if (box.is_object())
