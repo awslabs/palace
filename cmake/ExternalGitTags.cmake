@@ -90,7 +90,7 @@ set(EXTERN_LIBXSMM_GIT_BRANCH
   "Git branch for external LIBXSMM build"
 )
 set(EXTERN_LIBXSMM_GIT_TAG
-  "2.1.0" CACHE STRING
+  "2.1.1" CACHE STRING
   "Git tag for external LIBXSMM build"
 )
 

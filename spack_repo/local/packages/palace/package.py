@@ -402,8 +402,9 @@ class Palace(CMakePackage, CudaPackage, ROCmPackage):
         ],
     )
 
-    # macOS SDK from xcrun (https://github.com/libxsmm/libxsmm/pull/1116), off the `with`
-    # blocks so the Palace variants are not folded into the patch condition
+    # macOS SDK from xcrun (https://github.com/libxsmm/libxsmm/pull/1116, merged but not in
+    # 2.1.1), off the `with` blocks so the Palace variants are not folded into the patch
+    # condition
     depends_on(
         "libxsmm",
         when="@develop+libxsmm",
@@ -412,7 +413,7 @@ class Palace(CMakePackage, CudaPackage, ROCmPackage):
                 "https://github.com/libxsmm/libxsmm/commit/"
                 "94fc7c10209f20c043d08b53d3df9f9345c78339.diff?full_index=1",
                 sha256="18cdac5e852c070dffee5edeb8480cee6549f36efef61c17f2a5aee3acbc4f54",
-                when="@2.1.0",
+                when="@2.1.0:2.1.1",
             ),
         ],
     )

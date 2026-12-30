@@ -22,7 +22,8 @@ set(LIBXSMM_OPTIONS
   "VERBOSE=1"
 )
 
-# macOS SDK from xcrun (https://github.com/libxsmm/libxsmm/pull/1116, in the next release)
+# macOS SDK from xcrun (https://github.com/libxsmm/libxsmm/pull/1116, merged but not in
+# 2.1.1)
 include(PatchHelpers)
 set(LIBXSMM_PATCH_FILES)
 download_patch(LIBXSMM_PATCH_FILES "${CMAKE_BINARY_DIR}/extern/libxsmm-patches"
