@@ -87,6 +87,10 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     `FloquetPort`, `SurfaceCurrent`, `FluxLoop`, and `Terminal` entries share one pool of
     indices, with the custom keyword `"x-palace-index-pool"`, for tools which write
     configuration files. [PR 1370](https://github.com/awslabs/palace/pull/1370).
+  - Floquet port S-parameters (`port-floquet-S.csv`) for the excitations of a plane wave on
+    a periodic cell, normalized to the incident plane wave: the reflection and transmission
+    coefficients of each diffraction order
+    [PR 1324](https://github.com/awslabs/palace/pull/1324).
 
 #### Interface Changes
 
@@ -196,6 +200,12 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     tolerances of the synthesis, 1e-11 for the eigenvalue solve and 1e-12 for its linear
     solves, instead of the configured `"EigenTol"` and `"KSPTol"` of the ports.
     [PR 1384](https://github.com/awslabs/palace/pull/1384).
+  - Fixed the circuit synthesis (`"AdaptiveCircuitSynthesis"`) with wave ports on
+    nonconforming meshes, for example after adaptive mesh refinement. The port modes in the
+    synthesized circuit were wrong, and so were `Y_ref` and `Z_ref` in
+    `rom-port-reference.csv`, and the circuit reduced to its ports did not reproduce the
+    S-parameters of the simulation. `port-S.csv` and `rom-coupled-S.csv` were not affected.
+    [PR 1416](https://github.com/awslabs/palace/pull/1416).
   - Fixed coordinate-path line integrals (wave port `"VoltagePath"`, and the `"VoltagePath"`
     and `"CurrentPath"` of `config["Boundaries"]["Postprocessing"]["Impedance"]` and
     `["Voltage"]`) which aborted with "LineIntegrator failed to locate a quadrature point in
@@ -425,6 +435,14 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     circuit synthesis), and `qpu17_eigenmode`. Their mesh is gzip-compressed, so they are
     skipped when MFEM is built without zlib.
     [PR 1342](https://github.com/awslabs/palace/pull/1342).
+  - The Spack package builds MFEM with exceptions, which the unit tests need, when it
+    builds the tests (`--test root`), without `^mfem+exceptions`.
+    [PR 1383](https://github.com/awslabs/palace/pull/1383).
+  - The Spack package does not build the unit tests with Catch2 3.16.1 and later, which pass
+    the extra arguments of `catch_discover_tests` to the test as one
+    ([catchorg/Catch2#3239](https://github.com/catchorg/Catch2/issues/3239)), so that the
+    unit tests on MFEM's debug device and on GPUs failed.
+    [PR 1383](https://github.com/awslabs/palace/pull/1383).
 
 ## [0.20.0] - 2026-11-23
 
