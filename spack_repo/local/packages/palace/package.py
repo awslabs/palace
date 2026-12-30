@@ -311,68 +311,43 @@ class Palace(CMakePackage, CudaPackage, ROCmPackage):
     )
 
     # The SuperLU_DIST version of the superbuild, with the copies in
-    # extern/patch/superlu_dist of https://github.com/xiaoyeli/superlu_dist/pull/250,
-    # https://github.com/xiaoyeli/superlu_dist/pull/251,
+    # extern/patch/superlu_dist of https://github.com/xiaoyeli/superlu_dist/pull/251,
     # https://github.com/xiaoyeli/superlu_dist/pull/252 and
     # https://github.com/xiaoyeli/superlu_dist/pull/253 for lower communication costs in
-    # the symbolic factorization, refactorizations and solves, and of
-    # https://github.com/xiaoyeli/superlu_dist/pull/254,
-    # https://github.com/xiaoyeli/superlu_dist/pull/255 and
-    # https://github.com/xiaoyeli/superlu_dist/pull/256 for the solves with a 3D process
-    # grid. Kept off the `with` blocks so the Palace variants are not folded into the patch
-    # condition.
+    # refactorizations and solves, and of https://github.com/xiaoyeli/superlu_dist/pull/254
+    # for the solves with a 3D process grid. Kept off the `with` blocks so the Palace
+    # variants are not folded into the patch condition.
     depends_on(
-        "superlu-dist@9.3.1",
+        "superlu-dist@9.4.0",
         when="@0.20:+superlu-dist",
         patches=[
             patch(
                 "https://raw.githubusercontent.com/awslabs/palace/"
-                "1fb75437c2a2ed7d75fdb8a055a84b523adfe9a7/extern/patch/superlu_dist/"
-                "superlu_dist_pr250.diff",
-                sha256="d8c22daed9ed89b982f7f12dd62db5509cc5a5a852c6f57bd10b3d7f330273ab",
-                when="@9.3.1",
-            ),
-            patch(
-                "https://raw.githubusercontent.com/awslabs/palace/"
-                "1fb75437c2a2ed7d75fdb8a055a84b523adfe9a7/extern/patch/superlu_dist/"
+                "5ef6ed948ed5efb23f4780bc14840c76a3cb0f22/extern/patch/superlu_dist/"
                 "superlu_dist_pr251.diff",
-                sha256="fbda88f8172a04bc7bbcda7f5fb8e5e697a92d3bd26682e7693703dae03d54f6",
-                when="@9.3.1",
+                sha256="896317b04a15d88ed5225b0399d6c41bda4578bd8c79e0ae00704930560b769a",
+                when="@9.4.0",
             ),
             patch(
                 "https://raw.githubusercontent.com/awslabs/palace/"
-                "1fb75437c2a2ed7d75fdb8a055a84b523adfe9a7/extern/patch/superlu_dist/"
+                "5ef6ed948ed5efb23f4780bc14840c76a3cb0f22/extern/patch/superlu_dist/"
                 "superlu_dist_pr252.diff",
-                sha256="7b84bceb7e45333aaabdf38ce85c19d58aa20febd55bf664c4279669335a47dc",
-                when="@9.3.1",
+                sha256="bdbdc75484476a0d3cff1d0fbc1691ed1985359a4693869736b60a776bdae02b",
+                when="@9.4.0",
             ),
             patch(
                 "https://raw.githubusercontent.com/awslabs/palace/"
-                "1fb75437c2a2ed7d75fdb8a055a84b523adfe9a7/extern/patch/superlu_dist/"
+                "5ef6ed948ed5efb23f4780bc14840c76a3cb0f22/extern/patch/superlu_dist/"
                 "superlu_dist_pr253.diff",
-                sha256="8de4200968cfc3d8c2d5a5e60ec2c00c624dc6668d510a709dd79eb475ebfa34",
-                when="@9.3.1",
+                sha256="6367faa47a6b711a2c131acd4de131e01c7c7289d49b3e6fff5cb77b13174ad3",
+                when="@9.4.0",
             ),
             patch(
                 "https://raw.githubusercontent.com/awslabs/palace/"
-                "9f786de7afad77086a2a3a2bbadfe5eb324bb24b/extern/patch/superlu_dist/"
+                "5ef6ed948ed5efb23f4780bc14840c76a3cb0f22/extern/patch/superlu_dist/"
                 "superlu_dist_pr254.diff",
-                sha256="6e52065a7f276e3db2b1b3a1ca91b3e03131a7a65751ad988a23d3de2b12bd1f",
-                when="@9.3.1",
-            ),
-            patch(
-                "https://raw.githubusercontent.com/awslabs/palace/"
-                "9f786de7afad77086a2a3a2bbadfe5eb324bb24b/extern/patch/superlu_dist/"
-                "superlu_dist_pr255.diff",
-                sha256="686b940b832c560d8fb703f8591cc7f39bedd78646b376142654187973b61bf7",
-                when="@9.3.1",
-            ),
-            patch(
-                "https://raw.githubusercontent.com/awslabs/palace/"
-                "9f786de7afad77086a2a3a2bbadfe5eb324bb24b/extern/patch/superlu_dist/"
-                "superlu_dist_pr256.diff",
-                sha256="f9658bc250bfdb7add6dd7087611f63bc1779eccd60505ea97118fe4f802c17a",
-                when="@9.3.1",
+                sha256="2b2b92f6658c04056d5c75d552f7e5ffb2cd9385d296b8bb2ecf7f5208d20bea",
+                when="@9.4.0",
             ),
         ],
     )
