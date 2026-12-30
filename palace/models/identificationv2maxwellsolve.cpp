@@ -255,9 +255,18 @@ MaxwellServedSolve ServeMaxwellSolvedRun(mfem::ParMesh &mesh, const ServingRoute
   for (std::size_t F = 0; F < n; F++)
   {
     const CellClassTable &table = table_of(F);
-    const CellClassifier classify(cells.geometry, cells.grid, table, route.handover,
-                                  route.owner_row, to_um);
-    ledgers.push_back(field_ledger(F, classify));
+    std::optional<CellClassifier> classify;
+    try  // a defect on one rank told on every rank before the ledger's collectives
+    {
+      classify.emplace(cells.geometry, cells.grid, table, route.handover, route.owner_row,
+                       to_um);
+    }
+    catch (const std::exception &e)
+    {
+      local_error = std::string("the cells' classes: ") + e.what();
+    }
+    StopOnAnyRank(comm, local_error);
+    ledgers.push_back(field_ledger(F, *classify));
     try
     {
       for (const double x : root ? fields[F].raw_entry : std::vector<double>{})
