@@ -179,6 +179,10 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
   - Uniform driven frequency sweeps assemble the frequency-independent lumped port and
     surface current excitation once per excitation, on the excited boundary attributes
     only. [PR 1373](https://github.com/awslabs/palace/pull/1373).
+  - Adaptive driven sweeps precompute the probe, surface flux, and interface dielectric
+    energy forms on the reduced basis once per sweep, instead of expanding the field and
+    running the full postprocessing at each output frequency.
+    [PR 1396](https://github.com/awslabs/palace/pull/1396).
 
 #### Bug Fixes
 

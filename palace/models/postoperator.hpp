@@ -7,6 +7,7 @@
 #include <algorithm>
 #include <complex>
 #include <initializer_list>
+#include <limits>
 #include <map>
 #include <memory>
 #include <optional>
@@ -367,6 +368,8 @@ protected:
   bool reduced_postprocessing_ready = false;
   std::set<int> reduced_postprocessing_checked;  // Excitations checked
   double reduced_postprocessing_tol = 0.0;
+  static constexpr double reduced_roundoff_tol =
+      1.0e7 * std::numeric_limits<double>::epsilon();
   Eigen::MatrixXd reduced_energy_E, reduced_curl_R, reduced_port_V;
   std::map<int, std::pair<Eigen::MatrixXd, Eigen::MatrixXd>> reduced_domain_energy;
   // Projections of the unit mass forms of the frequency-dependent materials, weighted at
@@ -375,6 +378,20 @@ protected:
       std::vector<std::pair<std::size_t, Eigen::MatrixXd>>;
   ReducedFrequencyDependentForms reduced_energy_E_fd;
   std::map<int, ReducedFrequencyDependentForms> reduced_domain_energy_E_fd;
+
+  // Precomputed forms for the remaining reduced outputs: surface fluxes (linear in the
+  // basis for ELECTRIC and MAGNETIC, a bilinear form of E and curl(E) over the basis for
+  // POWER), interface dielectric energies, and probes of E and curl(E). The forms of B are
+  // in the coordinates R y of the orthonormal curls, like those of the magnetic energy.
+  struct ReducedSurfaceFluxForm
+  {
+    SurfaceFlux type;
+    std::vector<std::complex<double>> linear;
+    Eigen::MatrixXd quadratic;
+  };
+  std::map<int, ReducedSurfaceFluxForm> reduced_surface_flux_forms;
+  std::map<int, Eigen::MatrixXd> reduced_interface_energy;
+  Eigen::MatrixXd reduced_probe_E, reduced_probe_B_curl;
 
   // Reduced solution coefficients of the adaptive sweep by excitation and output frequency,
   // kept on the root for WriteBasisCoefficients.
@@ -546,13 +563,16 @@ public:
                      const ComplexVector *b_s = nullptr)
     requires(solver_t == ProblemType::DRIVEN);
 
-  // Configure and evaluate the exact reduced-coordinate default output path (domain
-  // energies plus port S-parameters). Unsupported configured measurements leave the path
-  // disabled and use full postprocessing. The wave port S-parameters use the mode pairings
-  // of the last RomOperator::SolvePROM, which must be at omega. The expanded solution e is
-  // needed only when ReducedPostprocessingNeedsField is true, otherwise e may be nullptr.
-  // tol is the PROM tolerance.
-  void ConfigureReducedPostprocessing(const RomOperator &rom_op, double tol)
+  // Configure and evaluate the exact reduced-coordinate output path: domain energies, port
+  // voltages and S-parameters, surface fluxes, interface dielectric energies, and probes.
+  // Unsupported configured measurements leave the path disabled and use full
+  // postprocessing. The wave port S-parameters use the mode pairings of the last
+  // RomOperator::SolvePROM, which must be at omega. The expanded solution e is needed only
+  // when ReducedPostprocessingNeedsField is true, otherwise e may be nullptr. tol is the
+  // PROM tolerance. interface_energy is the output of
+  // GetInterfaceElectricFieldEnergyMatrices for the basis of rom_op if it is already known.
+  void ConfigureReducedPostprocessing(const RomOperator &rom_op, double tol,
+                                      std::map<int, Eigen::MatrixXd> interface_energy = {})
     requires(solver_t == ProblemType::DRIVEN);
   bool ReducedPostprocessingNeedsField(int ex_idx) const
     requires(solver_t == ProblemType::DRIVEN);

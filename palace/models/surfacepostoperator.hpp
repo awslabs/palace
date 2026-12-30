@@ -200,6 +200,17 @@ public:
       int num_fields, const std::function<mfem::ParGridFunction &(int)> &field,
       std::size_t memory_budget = std::size_t(1) << 27) const;
 
+  // Power flux forms over real fields e_0, ..., e_{num_e-1} and b_0, ..., b_{num_b-1}: for
+  // each surface index with a power flux, the num_e × num_b matrix P with
+  // P_jk = ∫ (e_j × μ⁻¹ b_k) ⋅ n dS, with the quadrature points, evaluation sides, and
+  // orientation of GetSurfaceFlux, but without its time average. Each field is sampled
+  // once, at the quadrature points of all surfaces, and the samples of all fields are
+  // stored at once. The callbacks e(j) and b(k) return the fields as grid functions, whose
+  // face neighbor data is exchanged here. Collective.
+  std::map<int, Eigen::MatrixXd> GetSurfacePowerFluxMatrices(
+      int num_e, const std::function<mfem::ParGridFunction &(int)> &e, int num_b,
+      const std::function<mfem::ParGridFunction &(int)> &b) const;
+
   int GetVDim() const { return mat_op.SpaceDimension(); };
 };
 
