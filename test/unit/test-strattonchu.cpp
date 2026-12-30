@@ -537,5 +537,40 @@ TEST_CASE("FarField constructor fails with anisotropic materials", "[strattonchu
       SurfacePostOperator(postpro, ProblemType::DRIVEN, mat_op, nd_fespace, nd_fespace));
 }
 
+TEST_CASE("FarField rejects an attribute missing from the mesh",
+          "[strattonchu][Serial][Parallel]")
+{
+  // The boundary attributes of the box are 1, 2, 3, 4, 5, and 8: 6 is below the largest one
+  // and 9 above it.
+  auto serial = mfem::Mesh::MakeCartesian3D(2, 2, 2, mfem::Element::TETRAHEDRON);
+  for (int i = 0; i < serial.GetNBE(); i++)
+  {
+    if (serial.GetBdrAttribute(i) == 6)
+    {
+      serial.SetBdrAttribute(i, 8);
+    }
+  }
+  serial.SetAttributes();
+  Mesh mesh(std::make_unique<mfem::ParMesh>(Mpi::World(), serial));
+
+  config::MaterialData material;
+  material.attributes = {1};
+  MaterialOperator mat_op({material}, config::PeriodicBoundaryData{}, ProblemType::DRIVEN,
+                          mesh);
+  mfem::ND_FECollection nd_fec(1, 3);
+  FiniteElementSpace nd_fespace(mesh, &nd_fec);
+
+  auto Make = [&](int last)
+  {
+    config::BoundaryPostData postpro;
+    postpro.farfield.attributes = {1, 2, 3, 4, 5, last};
+    postpro.farfield.thetaphis.emplace_back();
+    SurfacePostOperator(postpro, ProblemType::DRIVEN, mat_op, nd_fespace, nd_fespace);
+  };
+  CHECK_NOTHROW(Make(8));
+  CHECK_THROWS_WITH(Make(6), ContainsSubstring("Unknown FarField boundary attribute 6!"));
+  CHECK_THROWS_WITH(Make(9), ContainsSubstring("Unknown FarField boundary attribute 9!"));
+}
+
 }  // namespace
 }  // namespace palace

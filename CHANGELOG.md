@@ -377,7 +377,8 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     without a material, which *Palace* removes. It could be the same number as an attribute
     which *Palace* gives to the boundary elements it adds on faces without one. These
     attributes, and the default `"BackAttribute"` of an extruded PML, are now larger than all
-    those of the configuration. [PR 1432](https://github.com/awslabs/palace/pull/1432).
+    those of the configuration. A `"FarField"` attribute which is not in the mesh is now
+    always an error. [PR 1432](https://github.com/awslabs/palace/pull/1432).
 
 #### Documentation
 

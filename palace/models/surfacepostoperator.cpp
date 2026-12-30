@@ -13,6 +13,7 @@
 #include "fem/gridfunction.hpp"
 #include "fem/integrator.hpp"
 #include "linalg/vector.hpp"
+#include "models/boundaryattributes.hpp"
 #include "models/materialoperator.hpp"
 #include "models/strattonchu.hpp"
 #include "utils/communication.hpp"
@@ -366,10 +367,16 @@ SurfacePostOperator::SurfacePostOperator(const config::BoundaryPostData &postpro
   if (!postpro.farfield.empty())
   {
     const auto &mesh = *nd_fespace.GetParMesh();
-    const int bdr_attr_max = mesh.bdr_attributes.Size() ? mesh.bdr_attributes.Max() : 0;
     const int attr_max = mesh.attributes.Size() ? mesh.attributes.Max() : 0;
+    // The surface is not closed without one of its attributes, so do not ignore any.
+    const MeshBoundaryAttributes mesh_attrs(mesh);
+    for (const int attr : postpro.farfield.attributes)
+    {
+      MFEM_VERIFY(mesh_attrs.Contains(attr),
+                  "Unknown FarField boundary attribute " << attr << "!");
+    }
     mfem::Array<int> farfield_marker =
-        mesh::AttrToMarker(bdr_attr_max, postpro.farfield.attributes);
+        mesh::AttrToMarker(mesh_attrs.Max(), postpro.farfield.attributes);
     // A process only has the materials of its elements and face neighbor elements: check
     // them there, and reduce the result.
     mfem::Array<int> anisotropic(attr_max);
