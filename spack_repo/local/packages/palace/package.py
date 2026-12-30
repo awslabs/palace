@@ -192,6 +192,8 @@ class Palace(CMakePackage, CudaPackage, ROCmPackage):
         depends_on("strumpack+parmetis", when="@:0.19")
         depends_on("strumpack+parmetis", when="+parmetis")
         depends_on("strumpack~parmetis", when="~parmetis")
+        # The Scotch and PT-Scotch column orderings, with the Scotch that Palace links
+        depends_on("strumpack+scotch", when="@0.21:")
         depends_on("strumpack+shared", when="+shared")
         depends_on("strumpack~shared", when="~shared")
         depends_on("strumpack+openmp", when="+openmp")
