@@ -660,25 +660,21 @@ void AddPortEdgeFormElement(const mfem::FiniteElement &fe, mfem::ElementTransfor
 
 // The scale of the term of the second-order absorbing boundary condition along the edges of
 // a port next to a material, coeff/(2ω² r) (see WavePortData::GetModeEdgeIntegrator), with
-// the dispersive scale r of FarfieldBoundaryOperator::GetDispersiveScale.
+// the scale r of the wave number of a lossy or frequency-dependent material on each of its
+// wave axes, as in FarfieldBoundaryOperator.
 std::complex<double> FarfieldEdgeScale(const MaterialOperator &mat_op,
                                        const WavePortData::FarfieldEdges &data,
                                        std::complex<double> omega)
 {
-  std::complex<double> r = 1.0;
-  if (data.material >= 0)
+  const auto &axes = mat_op.GetWaveAxes(data.material);
+  std::complex<double> inv_r = axes.empty() ? 1.0 : 0.0;
+  for (std::size_t a = 0; a < axes.size(); a++)
   {
-    const auto m = static_cast<std::size_t>(data.material);
-    auto eps = mat_op.EvaluateFrequencyDependentWavePermittivity(
-                   m, std::complex<double>(0.0, 1.0) * omega) /
-               mat_op.GetFrequencyDependentPermittivityHighFrequency(m);
-    if (eps.imag() == 0.0)
-    {
-      eps.imag(-0.0);
-    }
-    r = std::sqrt(eps);
+    inv_r +=
+        axes[a].light_speed_weight /
+        mat_op.EvaluateWaveScale(data.material, a, std::complex<double>(0.0, 1.0) * omega);
   }
-  return data.coeff / (2.0 * omega * omega * r);
+  return data.coeff * inv_r / (2.0 * omega * omega);
 }
 
 // The term of AddPortEdgeFormElement as a boundary integrator of the parent ND space, over
@@ -958,7 +954,7 @@ WavePortData::WavePortData(const config::WavePortData &data,
       // (FarfieldBoundaryOperator).
       const int attr = port_submesh.GetAttribute(e);
       data.coeff = mat_op.GetInvPermeability(attr)(0, 0) * mat_op.GetLightSpeed(attr)(0, 0);
-      data.material = mat_op.GetFrequencyDependentPermittivityModelMaterial(attr);
+      data.material = mat_op.GetGlobalMaterial(attr);
     }
   }
 

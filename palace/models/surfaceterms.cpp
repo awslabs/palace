@@ -72,10 +72,13 @@ void SurfaceTerms::AddStiffnessBdrCoefficients(double coeff,
   surf_z_op.AddStiffnessBdrCoefficients(coeff, fb);
 }
 
-void SurfaceTerms::AddDampingBdrCoefficients(double coeff, MaterialPropertyCoefficient &fb)
+void SurfaceTerms::AddDampingBdrCoefficients(std::complex<double> coeff,
+                                             MaterialPropertyCoefficient &fbr,
+                                             MaterialPropertyCoefficient &fbi)
 {
-  farfield_op.AddDampingBdrCoefficients(coeff, fb);
-  surf_z_op.AddDampingBdrCoefficients(coeff, fb);
+  farfield_op.AddDampingBdrCoefficients(coeff, fbr, fbi);
+  surf_z_op.AddDampingBdrCoefficients(coeff.real(), fbr);
+  surf_z_op.AddDampingBdrCoefficients(coeff.imag(), fbi);
 }
 
 void SurfaceTerms::AddMassBdrCoefficients(double coeff, MaterialPropertyCoefficient &fb)
@@ -83,11 +86,13 @@ void SurfaceTerms::AddMassBdrCoefficients(double coeff, MaterialPropertyCoeffici
   surf_z_op.AddMassBdrCoefficients(coeff, fb);
 }
 
-void SurfaceTerms::AddScalarDampingBdrCoefficients(double coeff,
-                                                   MaterialPropertyCoefficient &fb)
+void SurfaceTerms::AddScalarDampingBdrCoefficients(std::complex<double> coeff,
+                                                   MaterialPropertyCoefficient &fbr,
+                                                   MaterialPropertyCoefficient &fbi)
 {
-  farfield_op.AddScalarDampingBdrCoefficients(coeff, fb);
-  surf_z_op.AddDampingBdrCoefficients(coeff, fb);
+  farfield_op.AddScalarDampingBdrCoefficients(coeff, fbr, fbi);
+  surf_z_op.AddDampingBdrCoefficients(coeff.real(), fbr);
+  surf_z_op.AddDampingBdrCoefficients(coeff.imag(), fbi);
 }
 
 void SurfaceTerms::AddExtraSystemBdrMassImpl(std::complex<double> omega, bool scalar,
@@ -233,7 +238,7 @@ void SurfaceTerms::AddFlippedPreconditionerBdrCoefficients(
 int SurfaceTerms::GetNumExtraSystemBdrMassTerms() const
 {
   return static_cast<int>(sigma_terms.size()) + surf_rz_op.GetNumBoundaries() +
-         static_cast<int>(farfield_op.NumDispersiveMaterials());
+         static_cast<int>(farfield_op.NumDispersiveDampingTerms());
 }
 
 void SurfaceTerms::AddExtraSystemBdrMassTermCoefficients(int i,
@@ -292,6 +297,19 @@ SurfaceTerms::GetExtraSystemBdrMassTermScale(int i, std::complex<double> omega) 
   return std::complex<double>(0.0, 1.0) * omega *
          farfield_op.GetDispersiveScale(static_cast<std::size_t>(i - num_sigma - num_rz),
                                         omega);
+}
+
+std::optional<FarfieldBoundaryOperator::DampingPoles>
+SurfaceTerms::GetExtraSystemBdrMassTermPoles(int i, double omega_min, double omega_max,
+                                             double tol) const
+{
+  const int first_ff = static_cast<int>(sigma_terms.size()) + surf_rz_op.GetNumBoundaries();
+  if (i < first_ff)
+  {
+    return std::nullopt;
+  }
+  return farfield_op.GetDispersiveDampingPoles(static_cast<std::size_t>(i - first_ff),
+                                               omega_min, omega_max, tol);
 }
 
 int SurfaceTerms::GetNumSecondOrderFarfieldTerms() const

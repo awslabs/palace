@@ -7,6 +7,7 @@
 #include <algorithm>
 #include <array>
 #include <complex>
+#include <functional>
 #include <string>
 #include <vector>
 #include <mfem.hpp>
@@ -30,6 +31,19 @@ public:
   struct PermittivityPoleTerm
   {
     std::complex<double> pole, residue;
+  };
+
+  // Principal axes of a lossy or frequency-dependent material with the same scale
+  // r(s) = √(ε_w(s)/ε∞) of its wave number and admittance, at s = iω, for its permittivity
+  // ε∞ (at infinite frequency, with a frequency-dependent model) and its wave permittivity
+  // ε_w(s) = ε(s) - i ε∞ tan δ + σ/s: the projector onto these axes, the identity for a
+  // scalar material, with their loss tangent and σ/ε∞, and the part of the xx component of
+  // μ⁻¹(μ ε∞)^(-1/2) on them (see FarfieldBoundaryOperator).
+  struct WaveAxes
+  {
+    double tandelta, sigma_eps;
+    mfem::DenseMatrix projector;
+    double light_speed_weight;
   };
 
 private:
@@ -98,6 +112,11 @@ private:
   std::vector<FrequencyDependentMaterial> frequency_dependent_materials;
   // Global material index (position in Domains.Materials) of each rank-local material.
   mfem::Array<int> local_mat_to_material;
+
+  // For each material of Domains.Materials, its axes with a complex or frequency-dependent
+  // wave permittivity: none for a lossless constant material, in a time domain or static
+  // problem, or without elements on any process.
+  std::vector<std::vector<WaveAxes>> wave_axes;
 
   void SetUpMaterialProperties(const std::vector<config::MaterialData> &materials,
                                const config::PeriodicBoundaryData &periodic,
@@ -218,6 +237,14 @@ public:
   };
   FrequencyDependentBdrSplit SplitCeedBdrAttributesByFrequencyDependentPermittivity(
       const mfem::Array<int> &bdr_attrs) const;
+  // The same split by the materials with wave axes (GetWaveAxes).
+  FrequencyDependentBdrSplit
+  SplitCeedBdrAttributesByWaveAxes(const mfem::Array<int> &bdr_attrs) const;
+  // The same split by the material of a neighboring domain attribute given by a function
+  // (global index, or -1 for the attributes in other).
+  FrequencyDependentBdrSplit
+  SplitCeedBdrAttributes(const mfem::Array<int> &bdr_attrs,
+                         const std::function<int(int)> &material) const;
   double GetFrequencyDependentPermittivityHighFrequency(std::size_t material_idx) const
   {
     return frequency_dependent_materials.at(material_idx).eps_inf;
@@ -284,12 +311,27 @@ public:
                                                               std::complex<double> s) const;
   // The wave permittivity ε(s) + σ/s of a frequency-dependent material, with its user
   // Conductivity σ (a free current, not part of D or the stored energy), for the
-  // propagation constant and impedance of an absorbing boundary or Floquet port. Unlike the
-  // conductivity matrix, σ excludes the zero poles, which ε(s) already contains. Errors for
-  // an anisotropic σ.
+  // propagation constant and impedance of a Floquet port. Unlike the conductivity matrix, σ
+  // excludes the zero poles, which ε(s) already contains. Errors for an anisotropic σ.
   std::complex<double>
   EvaluateFrequencyDependentWavePermittivity(std::size_t material_idx,
                                              std::complex<double> s) const;
+  // The wave axes of a material (global index, see WaveAxes), the same on every process,
+  // for an absorbing boundary condition next to it.
+  const std::vector<WaveAxes> &GetWaveAxes(std::size_t material_idx) const
+  {
+    return wave_axes.at(material_idx);
+  }
+  // The scale r(s) of the wave number and admittance of a material on its wave axes, of the
+  // outgoing or decaying wave. It depends on frequency with a frequency-dependent
+  // permittivity or a conductivity, and is constant with only a loss tangent.
+  std::complex<double> EvaluateWaveScale(std::size_t material_idx, std::size_t axes_idx,
+                                         std::complex<double> s) const;
+  bool HasFrequencyDependentWaveScale(std::size_t material_idx, std::size_t axes_idx) const
+  {
+    return HasFrequencyDependentPermittivityModel(material_idx) ||
+           GetWaveAxes(material_idx).at(axes_idx).sigma_eps != 0.0;
+  }
   // Whether the stored electric energy of a material is specified
   // (permittivity::HasStoredEnergy): for a constant material and for typed,
   // Djordjevic-Sarkar, and conductor terms, not for a material with a PoleResidue term of
@@ -361,8 +403,10 @@ public:
   int GetFrequencyDependentPermittivityModelMaterial(int attr) const;
   int GetLocalFrequencyDependentPermittivityModelMaterial(int local_mat) const;
 
-  // The rank-local material index of a domain attribute, for the evaluated tensors above.
+  // The rank-local material index of a domain attribute, for the evaluated tensors above,
+  // and its global one.
   int GetLocalMaterial(int attr) const { return AttrToMat(attr); }
+  int GetGlobalMaterial(int attr) const { return local_mat_to_material[AttrToMat(attr)]; }
   // The entry of a material tensor (in the layout of GetPermittivityReal()) on a domain
   // attribute.
   auto GetMaterialEntry(const mfem::DenseTensor &data, int attr) const

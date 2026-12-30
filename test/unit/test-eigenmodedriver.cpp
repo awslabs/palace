@@ -1142,6 +1142,77 @@ TEST_CASE_METHOD(test::SharedTempDir, "Eigenmode driver: warnings of the conduct
 }
 
 TEST_CASE_METHOD(test::SharedTempDir,
+                 "Eigenmode driver: vacuum cavity open to a lossy half-space",
+                 "[eigenmodedriver][Serial][Parallel]")
+{
+  // A vacuum cavity of length L = 1 cm between a PEC wall and a lossy half-space, of which
+  // 0.5 cm is meshed and the rest is an absorbing boundary, matched at normal incidence for
+  // both orders. Its TEM modes have the frequencies ω = c₀/L (mπ + i atanh(1/n)), with the
+  // complex refractive index n(ω) of the half-space. With the first-order condition, the
+  // two lowest ones must be found although they are strongly damped, along with one of the
+  // discretized half-space (Q < 1): the problem is a quadratic eigenvalue problem with a
+  // loss tangent, and with a conductivity a linear one with the rational approximation of
+  // the impedance. The nonlinear eigensolver of the second-order condition can miss such
+  // modes, also next to a lossless half-space.
+  const auto mesh = temp_dir / "cavity.mesh";
+  if (Mpi::Root(Mpi::World()))
+  {
+    auto smesh =
+        mfem::Mesh::MakeCartesian3D(1, 1, 12, mfem::Element::HEXAHEDRON, 0.1, 0.1, 1.5);
+    for (int e = 0; e < smesh.GetNE(); e++)
+    {
+      mfem::Vector center;
+      smesh.GetElementCenter(e, center);
+      smesh.SetAttribute(e, (center(2) < 1.0) ? 1 : 2);
+    }
+    smesh.SetAttributes();
+    std::ofstream out(mesh);
+    smesh.Print(out);
+  }
+  Mpi::Barrier(Mpi::World());
+  constexpr double eps = 2.0, tandelta = 0.3, sigma = 1.0;
+  const bool conductive = GENERATE(false, true);
+  const int order = GENERATE(1, 2);
+  CAPTURE(conductive, order);
+  auto config = BoxConfig(mesh, 1.0,
+                          {{"PEC", {{"Attributes", {1, 3, 5}}}},
+                           {"Absorbing", {{"Attributes", {6}}, {"Order", order}}}},
+                          (order > 1) ? 1 : 3, 5.0, "");
+  config["Domains"]["Materials"].push_back(
+      {{"Attributes", {2}},
+       {"Permittivity", eps},
+       {conductive ? "Conductivity" : "LossTan", conductive ? sigma : tandelta}});
+  config["Solver"]["Order"] = 3;
+  config["Solver"]["Linear"]["MGMaxLevels"] = 1;
+#if !defined(PALACE_WITH_SLEPC)
+  config["Solver"]["Eigenmode"]["Type"] = "ARPACK";
+#endif
+  const auto modes = RunEigenmode(config, temp_dir, "cavity");
+  REQUIRE(!modes.f.empty());
+  for (int m = 1; m <= ((order > 1) ? 1 : 2); m++)
+  {
+    constexpr std::complex<double> i(0.0, 1.0);
+    std::complex<double> f = 15.0 * m;  // GHz
+    for (int it = 0; it < 100; it++)
+    {
+      const std::complex<double> omega = 2.0e9 * std::numbers::pi * f;
+      const auto n_w =
+          std::sqrt(conductive ? eps + sigma / (i * omega * electromagnetics::epsilon0_)
+                               : eps * std::complex<double>(1.0, -tandelta));
+      f = electromagnetics::c0_ * 1.0e2 / (2.0e9 * std::numbers::pi) *
+          (m * std::numbers::pi + i * std::atanh(1.0 / n_w));
+    }
+    double error = mfem::infinity();
+    for (const auto found : modes.f)
+    {
+      error = std::min(error, std::abs(found - f) / std::abs(f));
+    }
+    CAPTURE(m, f);
+    CHECK(error <= 1.0e-5);
+  }
+}
+
+TEST_CASE_METHOD(test::SharedTempDir,
                  "Eigenmode driver: divergence-free projection with losses",
                  "[eigenmodedriver][Serial][Parallel]")
 {

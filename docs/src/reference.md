@@ -186,7 +186,8 @@ where the matrix ``\bm{K}`` represents the discretized curl-curl operator, ``\bm
 mass term, and ``\bm{C}`` the port impedance boundary conditions.
 
 When wave port, surface conductivity, or second-order absorbing boundary conditions are used,
-a nonlinear eigenvalue problem is solved:
+or an absorbing boundary next to a material with an electrical conductivity, a nonlinear
+eigenvalue problem is solved:
 
 ```math
 (\bm{K}+i\omega\bm{C}-\omega^2\bm{M}+\bm{A}_2(\omega))\bm{x} = 0
@@ -845,8 +846,11 @@ condition, is a special case of the general impedance boundary condition describ
 ```
 
 This is also known as the Sommerfeld radiation condition, and one can recognize the
-dependence on the impedance of free space ``Z_0^{-1} = \sqrt{\mu_r^{-1}\varepsilon_r}``. The
-second-order absorbing boundary condition is
+dependence on the impedance of free space ``Z_0^{-1} = \sqrt{\mu_r^{-1}\varepsilon_r}``. Next to
+a lossy material, ``\varepsilon_r`` is the complex permittivity
+``\varepsilon_r'(1-i\tan{\delta}) + \sigma/(i\omega)``, here and in the light speed below,
+except in the time domain, which uses ``\varepsilon_r'``. The second-order absorbing boundary
+condition is
 
 ```math
 \bm{n}\times(\mu_r^{-1}\nabla\times\bm{E})

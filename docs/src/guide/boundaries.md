@@ -83,14 +83,17 @@ warns when the part of the
 tangential to an absorbing boundary exceeds this limit at the lowest frequency of the
 simulation.
 
-Next to a frequency-dependent material, the wave impedance and both orders' coefficients use
-``\epsilon_{r,\mathrm{wave}}(s)=\epsilon_r(s)+\sigma_\mathrm{user}/(\epsilon_0 s)``
-at the current frequency, where ``\epsilon_0`` is the vacuum permittivity.
-The additive user `Conductivity` must be isotropic on such a boundary; the analytic
-impedance does not model a tensor conductivity. Constant-material boundaries retain their
-existing lossless-material approximation. In eigenmode simulations, this frequency
-dependence can make the existing nonlinear solver fail or omit lower modes near a material
-pole or permittivity zero; see [Eigenmode problems](problem.md#Eigenmode-problems).
+The boundary condition uses the wave impedance and the wavenumber of the material next to
+it, with its losses: in frequency domain simulations, both orders use the complex
+permittivity ``\epsilon_r(1-i\tan\delta)+\sigma/(i\omega\epsilon_0)`` of a material with a
+`LossTan` or a `Conductivity`, along each of its principal axes, and
+``\epsilon_r(i\omega)+\sigma/(i\omega\epsilon_0)`` for a frequency-dependent `Permittivity`.
+The current of a `LondonDepth` is not included, and transient simulations, in which the
+impedance of a conductive material has no local form, use the permittivity of the material
+alone: part of a wave which leaves such a material is then reflected. In eigenmode
+simulations, a frequency-dependent `Permittivity` next to the boundary can make the
+nonlinear eigenvalue solver fail or miss modes near a pole or a zero of the permittivity;
+see [Eigenmode problems](problem.md#Eigenmode-problems).
 
 ## Perfectly matched layer
 

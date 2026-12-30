@@ -18,6 +18,8 @@
 namespace palace::mode_assembly
 {
 
+using namespace std::complex_literals;
+
 namespace
 {
 constexpr bool skip_zeros = false;
@@ -263,7 +265,8 @@ ModeOperatorModel::ModeOperatorModel(
                   nullptr);
   }
 
-  // Linear omega: i times bulk conductivity and resistive/farfield damping.
+  // Linear omega: i times bulk conductivity and resistive/farfield damping, which has a
+  // real part for absorbing boundaries next to a material with a loss tangent.
   if (mat_op.HasConductivity() || surface_terms.HasDamping())
   {
     BilinearForm atti(nd_fespace);
@@ -273,8 +276,8 @@ ModeOperatorModel::ModeOperatorModel(
       cond_t.AddCoefficient(attr_to_mat, mat_op.GetConductivity());
       atti.AddDomainIntegrator<VectorFEMassIntegrator>(cond_t);
     }
-    MaterialPropertyCoefficient damp_t(max_bdr_attr);
-    surface_terms.AddDampingBdrCoefficients(1.0, damp_t);
+    MaterialPropertyCoefficient damp_tr(max_bdr_attr), damp_t(max_bdr_attr);
+    surface_terms.AddDampingBdrCoefficients(1i, damp_tr, damp_t);
     if (!damp_t.empty())
     {
       atti.AddBoundaryIntegrator<VectorFEMassIntegrator>(damp_t);
@@ -293,14 +296,28 @@ ModeOperatorModel::ModeOperatorModel(
       }
       anni.AddDomainIntegrator<MassIntegrator>(cond_n);
     }
-    MaterialPropertyCoefficient damp_n(max_bdr_attr);
-    surface_terms.AddScalarDampingBdrCoefficients(-1.0, damp_n);
+    MaterialPropertyCoefficient damp_nr(max_bdr_attr), damp_n(max_bdr_attr);
+    surface_terms.AddScalarDampingBdrCoefficients(-1i, damp_nr, damp_n);
     if (!damp_n.empty())
     {
       anni.AddBoundaryIntegrator<MassIntegrator>(damp_n);
     }
-    add_component(CoefficientType::OMEGA, -1, nullptr, assemble_nd(atti), nullptr,
-                  assemble_h1(anni));
+    std::unique_ptr<mfem::HypreParMatrix> Attr, Annr;
+    bool complex_damping = !damp_tr.IsExactlyZero();
+    Mpi::GlobalOr(1, &complex_damping, nd_fespace.GetComm());
+    if (complex_damping)
+    {
+      BilinearForm attr(nd_fespace), annr(h1_fespace);
+      if (!damp_tr.empty())
+      {
+        attr.AddBoundaryIntegrator<VectorFEMassIntegrator>(damp_tr);
+        annr.AddBoundaryIntegrator<MassIntegrator>(damp_nr);
+      }
+      Attr = assemble_nd(attr);
+      Annr = assemble_h1(annr);
+    }
+    add_component(CoefficientType::OMEGA, -1, std::move(Attr), assemble_nd(atti),
+                  std::move(Annr), assemble_h1(anni));
   }
 
   // Quadratic omega: signed permittivity/loss and surface capacitance.

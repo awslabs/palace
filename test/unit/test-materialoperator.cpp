@@ -1646,13 +1646,22 @@ TEST_CASE("MaterialOperator dispersive wave-number bound", "[materialoperator][S
 TEST_CASE("Absorbing boundaries next to dispersive materials",
           "[materialoperator][Serial][Parallel]")
 {
-  // Two elements along x: a lossless Lorentz medium at x < 1 and vacuum at x > 1, with
-  // absorbing faces at x = 0 (attribute 5 in 3D, 4 in 2D, next to the medium) and x = 2
-  // (attribute 3 in 3D, 2 in 2D). At each frequency the medium is the constant ε(ω), whose
-  // absorbing boundary condition uses √(ε(ω)/μ) and c(ω), so the two give the same system
-  // K + iωC − ω²M + A2(ω), in 3D and in 2D.
+  // Two elements along x: a Lorentz medium at x < 1 and vacuum at x > 1, with absorbing
+  // faces at x = 0 (attribute 5 in 3D, 4 in 2D, next to the medium) and x = 2 (attribute 3
+  // in 3D, 2 in 2D). At each frequency the medium is the constant ε(ω), whose absorbing
+  // boundary condition uses √(ε(ω)/μ) and c(ω), so the two give the same system
+  // K + iωC − ω²M + A2(ω), in 3D and in 2D: without damping, or with Im ε(ω) as a loss
+  // tangent or as a conductivity. The first-order term next to the constant material is in
+  // the damping matrix, but with the conductivity.
   const int dim = GENERATE(3, 2);
-  CAPTURE(dim);
+  enum class Loss
+  {
+    NONE,
+    LOSS_TANGENT,
+    CONDUCTIVITY
+  };
+  const auto loss = GENERATE(Loss::NONE, Loss::LOSS_TANGENT, Loss::CONDUCTIVITY);
+  CAPTURE(dim, static_cast<int>(loss));
   auto MakeMesh = [dim]
   {
     auto serial_mesh = std::make_unique<mfem::Mesh>(
@@ -1679,16 +1688,27 @@ TEST_CASE("Absorbing boundaries next to dispersive materials",
   Units units(1.0, 1.0);
 
   const double eps_inf = 2.0, w0 = 3.0, delta = 0.7, omega = 1.3;
+  const double gamma = (loss == Loss::NONE) ? 0.0 : 1.5;
   config::MaterialData dispersive, vacuum;
   dispersive.attributes = {1};
   dispersive.epsilon_r.s = {eps_inf, eps_inf, eps_inf};
   dispersive.permittivity_terms.push_back(
-      config::LorentzData{delta, w0, 0.0});  // Δε ω₀²/(s² + ω₀²), undamped
+      config::LorentzData{delta, w0, gamma});  // Δε ω₀²/(s² + γ s + ω₀²)
   vacuum.attributes = {2};
   config::MaterialData constant = dispersive;
   constant.permittivity_terms.clear();
-  const double eps = eps_inf + delta * w0 * w0 / (w0 * w0 - omega * omega);
-  constant.epsilon_r.s = {eps, eps, eps};
+  const std::complex<double> eps =
+      eps_inf +
+      delta * w0 * w0 / std::complex<double>(w0 * w0 - omega * omega, gamma * omega);
+  constant.epsilon_r.s.fill(eps.real());
+  if (loss == Loss::LOSS_TANGENT)
+  {
+    constant.tandelta.s.fill(-eps.imag() / eps.real());
+  }
+  else if (loss == Loss::CONDUCTIVITY)
+  {
+    constant.sigma.s.fill(-omega * eps.imag());
+  }
 
   // The second-order boundary curl-curl integrator does not support 2D meshes.
   for (int order : (dim == 3) ? std::vector<int>{1, 2} : std::vector<int>{1})
@@ -1706,13 +1726,16 @@ TEST_CASE("Absorbing boundaries next to dispersive materials",
       auto mesh = MakeMesh();
       SpaceOperator space_op(solver, domains, boundaries, ProblemType::DRIVEN, units, mesh);
       const bool dispersive_op = material.HasFrequencyDependentPermittivity();
-      CHECK(space_op.GetSurfaceTerms().GetFarfieldOp().NumDispersiveMaterials() ==
-            (dispersive_op ? 1 : 0));
+      const auto &farfield_op = space_op.GetSurfaceTerms().GetFarfieldOp();
+      CHECK(farfield_op.NumDispersiveMaterials() ==
+            (dispersive_op || loss != Loss::NONE ? 1 : 0));
+      CHECK(farfield_op.NumDispersiveDampingTerms() ==
+            (dispersive_op || loss == Loss::CONDUCTIVITY ? 1 : 0));
       if (dispersive_op)
       {
-        CHECK(space_op.GetMaterialOp()
-                  .EvaluateFrequencyDependentPermittivity(0, {0.0, omega})
-                  .real() == Approx(eps));
+        CHECK(std::abs(space_op.GetMaterialOp().EvaluateFrequencyDependentPermittivity(
+                           0, {0.0, omega}) -
+                       eps) <= 1.0e-12 * std::abs(eps));
       }
       auto K = space_op.GetStiffnessMatrix<ComplexOperator>(Operator::DIAG_ZERO);
       auto C = space_op.GetDampingMatrix<ComplexOperator>(Operator::DIAG_ZERO);

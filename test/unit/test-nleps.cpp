@@ -363,8 +363,9 @@ TEST_CASE("Linearized eigensolvers solve rational terms exactly",
   std::vector<double> k = {1.5,  2.5,  4.0,  6.5,  3.0,  12.0,
                            16.0, 20.0, 25.0, 30.0, 36.0, 42.0},
                       b = {1.0, 1.0, 1.0, 1.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0};
-  // The vectors of ARPACK have 2 + 2 blocks (the poles) of the dofs.
-  constexpr int nev = 9, ncv = 24, min_local = ncv / 4;
+  // The vectors of ARPACK have 2 blocks of the dofs, and one for each pole of those in the
+  // medium.
+  constexpr int nev = 9, ncv = 24, min_local = ncv / 2;
   const auto num_coupled = static_cast<long long>(k.size());
   AddDecoupledDofs(k, 1.0e4, min_local);
   AddDecoupledDofs(b, 0.0, min_local);
@@ -403,9 +404,20 @@ TEST_CASE("Linearized eigensolvers solve rational terms exactly",
   }
   const auto scale =
       GENERATE(EigenvalueSolver::ScaleType::NONE, EigenvalueSolver::ScaleType::NORM_2);
+  // The coefficients cⱼ of λ² / (λ - pⱼ) have a zero sum, so that the terms are also those
+  // of λ / (λ - pⱼ) with the coefficients cⱼ pⱼ. Near a pole, the auxiliary blocks of these
+  // are much larger than x, which is then less accurate.
+  const int m = GENERATE(1, 2);
+  const double residual_tol = (m == 1) ? 1.0e-6 : 1.0e-8;
+  CAPTURE(m);
+  auto coeffs = q.coeffs;
+  for (std::size_t j = 0; j < coeffs.size(); j++)
+  {
+    coeffs[j] *= (m == 1) ? q.poles[j] : 1.0;
+  }
   auto Check = [&](EigenvalueSolver &eigen)
   {
-    eigen.AddPoleTerms(*q.B, q.poles, q.coeffs);
+    eigen.AddPoleTerms(*q.B, m, q.poles, coeffs);
     eigen.SetOperators(*q.p.K, *q.p.M, scale);
     eigen.SetLinearSolver(ksp);
     eigen.SetShiftInvert(sigma);
@@ -424,7 +436,7 @@ TEST_CASE("Linearized eigensolvers solve rational terms exactly",
       found.push_back(l);
       eigen.GetEigenvector(i, x);
       CAPTURE(i, l);
-      CHECK(q.Residual(l, x) <= 1.0e-8);
+      CHECK(q.Residual(l, x) <= residual_tol);
       CHECK(eigen.GetError(i, EigenvalueSolver::ErrorType::BACKWARD) <= 1.0e-8);
     }
     std::ranges::sort(found, Nearer);

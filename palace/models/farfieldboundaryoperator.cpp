@@ -33,10 +33,19 @@ FarfieldBoundaryOperator::FarfieldBoundaryOperator(
   : mat_op(mat_op), farfield_attr(SetUpBoundaryProperties(farfield, problem_type, mesh))
 {
   {
-    auto split =
-        mat_op.SplitCeedBdrAttributesByFrequencyDependentPermittivity(farfield_attr);
+    auto split = mat_op.SplitCeedBdrAttributesByWaveAxes(farfield_attr);
     ceed_attr_other = std::move(split.other);
-    ceed_attr_dispersive = std::move(split.materials);
+    for (const auto &[m, attrs] : split.materials)
+    {
+      for (std::size_t a = 0; a < mat_op.GetWaveAxes(m).size(); a++)
+      {
+        ceed_attr_dispersive.push_back({m, a, attrs});
+      }
+    }
+    const auto constant = std::ranges::stable_partition(
+        ceed_attr_dispersive, [&mat_op](const auto &d)
+        { return mat_op.HasFrequencyDependentWaveScale(d.material, d.axes); });
+    num_dispersive_damping = ceed_attr_dispersive.size() - constant.size();
   }
   // Print out BC info for all farfield attributes.
   if (farfield_attr.Size())
@@ -82,22 +91,33 @@ mfem::Array<int> FarfieldBoundaryOperator::SetUpBoundaryProperties(
   return farfield_bcs;
 }
 
-void FarfieldBoundaryOperator::AddDampingBdrCoefficients(double coeff,
-                                                         MaterialPropertyCoefficient &fb)
+void FarfieldBoundaryOperator::AddDampingBdrCoefficients(
+    std::complex<double> coeff, MaterialPropertyCoefficient &fbr,
+    MaterialPropertyCoefficient &fbi) const
 {
   // First-order absorbing boundary condition.
-  if (farfield_attr.Size())
+  if (farfield_attr.Size() == 0)
   {
-    MaterialPropertyCoefficient invz0_func(mat_op.GetBdrAttributeToMaterial(),
-                                           mat_op.GetInvImpedance());
-    invz0_func.RestrictCoefficient(ceed_attr_other);
-    fb.AddCoefficient(invz0_func.GetAttributeToMaterial(),
-                      invz0_func.GetMaterialProperties(), coeff);
+    return;
+  }
+  MaterialPropertyCoefficient invz0_func(mat_op.GetBdrAttributeToMaterial(),
+                                         mat_op.GetInvImpedance());
+  invz0_func.RestrictCoefficient(ceed_attr_other);
+  fbr.AddCoefficient(invz0_func.GetAttributeToMaterial(),
+                     invz0_func.GetMaterialProperties(), coeff.real());
+  fbi.AddCoefficient(invz0_func.GetAttributeToMaterial(),
+                     invz0_func.GetMaterialProperties(), coeff.imag());
+  for (std::size_t k = num_dispersive_damping; k < ceed_attr_dispersive.size(); k++)
+  {
+    const auto scale = coeff * GetDispersiveScale(k, 1.0);  // The same at every frequency
+    AddDispersiveDampingBdrCoefficients(k, scale.real(), fbr);
+    AddDispersiveDampingBdrCoefficients(k, scale.imag(), fbi);
   }
 }
 
 void FarfieldBoundaryOperator::AddScalarDampingBdrCoefficients(
-    double coeff, MaterialPropertyCoefficient &fb) const
+    std::complex<double> coeff, MaterialPropertyCoefficient &fbr,
+    MaterialPropertyCoefficient &fbi) const
 {
   if (farfield_attr.Size() == 0)
   {
@@ -106,15 +126,21 @@ void FarfieldBoundaryOperator::AddScalarDampingBdrCoefficients(
   // Scalar inverse impedance of the domain material adjacent to each farfield boundary
   // element, like for the in-plane term. The boundary attribute to material map is indexed
   // by libCEED boundary attribute: a mesh boundary attribute maps to one of these per
-  // neighboring domain attribute. The elements next to a frequency-dependent material have
-  // their own term (AddDispersiveScalarDampingBdrCoefficients).
+  // neighboring domain attribute.
   const auto &inv_z = mat_op.GetInvImpedance();
   const auto bdr_attr_to_mat = mat_op.GetBdrAttributeToMaterial();
   for (auto ceed_attr : ceed_attr_other)
   {
     const int mat_idx = bdr_attr_to_mat[ceed_attr - 1];
     MFEM_ASSERT(mat_idx >= 0, "Missing material for farfield boundary attribute!");
-    fb.AddMaterialProperty(ceed_attr, inv_z(0, 0, mat_idx), coeff);
+    fbr.AddMaterialProperty(ceed_attr, inv_z(0, 0, mat_idx), coeff.real());
+    fbi.AddMaterialProperty(ceed_attr, inv_z(0, 0, mat_idx), coeff.imag());
+  }
+  for (std::size_t k = num_dispersive_damping; k < ceed_attr_dispersive.size(); k++)
+  {
+    const auto scale = coeff * GetDispersiveScale(k, 1.0);  // The same at every frequency
+    AddDispersiveScalarDampingBdrCoefficients(k, scale.real(), fbr);
+    AddDispersiveScalarDampingBdrCoefficients(k, scale.imag(), fbi);
   }
 }
 
@@ -335,9 +361,11 @@ void FarfieldBoundaryOperator::AddExtraSystemBdrCoefficients(
   {
     // All three second-order terms carry 1/r. With k = ω k₀, none belongs to the
     // frequency-independent damping or stiffness matrix on these attributes. The
-    // first-order term is a frequency-dependent boundary mass term of SurfaceTerms.
-    const auto r = GetDispersiveScale(k, omega);
-    AddCurlCurlBdrCoefficients(ceed_attr_dispersive[k].second, 0.5 / (i * omega * r),
+    // first-order term is a frequency-dependent boundary mass term of SurfaceTerms, or a
+    // damping term.
+    const auto a =
+        0.5 * GetDispersiveLightSpeedWeight(k) / (i * omega * GetDispersiveScale(k, omega));
+    AddCurlCurlBdrCoefficients(ceed_attr_dispersive[k].attrs, a,
                                mat_op.HasFloquetFrequencyScaling() ? omega : 1.0, dfbr,
                                dfbi, frbr, frbi, fpbr, fpbi);
   }
@@ -349,9 +377,9 @@ void FarfieldBoundaryOperator::AddPreconditionerBdrCoefficients(
 {
   // As in the upstream real-valued PC, make only the boundary curl-curl term
   // positive semidefinite and drop the antisymmetric mixed terms. The rotated
-  // Floquet trace keeps its physical sign. Dispersive scalars use magnitudes. The
-  // first-order term next to a frequency-dependent material is a frequency-dependent
-  // boundary mass term of SurfaceTerms, which adds its preconditioner form.
+  // Floquet trace keeps its physical sign. Dispersive scalars use magnitudes. A first-order
+  // term with a frequency-dependent scale is a frequency-dependent boundary mass term of
+  // SurfaceTerms, which adds its preconditioner form.
   const auto a = 0.5 / (std::complex<double>(0.0, 1.0) * omega);
   MaterialPropertyCoefficient c(curlcurl_attr_mat, curlcurl_mat);
   if (order > 1 && ceed_attr_other.Size())
@@ -375,10 +403,11 @@ void FarfieldBoundaryOperator::AddPreconditionerBdrCoefficients(
     if (order > 1 && mat_op.HasWaveVector())
     {
       MaterialPropertyCoefficient t(curlcurl_attr_mat, curlcurl_kkT_mat);
-      t.RestrictCoefficient(ceed_attr_dispersive[k].second);
+      t.RestrictCoefficient(ceed_attr_dispersive[k].attrs);
       const auto scale = mat_op.HasFloquetFrequencyScaling() ? omega : 1.0;
       fr.AddCoefficient(t.GetAttributeToMaterial(), t.GetMaterialProperties(),
-                        -std::abs(0.5 * scale * scale / (omega * r)));
+                        -GetDispersiveLightSpeedWeight(k) *
+                            std::abs(0.5 * scale * scale / (omega * r)));
     }
   }
 }
@@ -402,30 +431,120 @@ std::complex<double>
 FarfieldBoundaryOperator::GetDispersiveScale(std::size_t k,
                                              std::complex<double> omega) const
 {
-  // Take the passive lossy limit on the negative-real branch cut: the outgoing root
-  // decays below the plasma frequency. User conductivity is included once in ε_wave.
-  const auto m = ceed_attr_dispersive.at(k).first;
-  auto eps = mat_op.EvaluateFrequencyDependentWavePermittivity(
-                 m, std::complex<double>(0.0, 1.0) * omega) /
-             mat_op.GetFrequencyDependentPermittivityHighFrequency(m);
-  if (eps.imag() == 0.0)
+  const auto &d = ceed_attr_dispersive.at(k);
+  return mat_op.EvaluateWaveScale(d.material, d.axes,
+                                  std::complex<double>(0.0, 1.0) * omega);
+}
+
+std::complex<double> FarfieldBoundaryOperator::GetDispersiveScaleDerivative(
+    std::size_t k, MaterialProperty property, std::complex<double> omega) const
+{
+  // r² = 1 - i tan δ + σ/(iωε).
+  const auto &d = ceed_attr_dispersive.at(k);
+  const auto &axes = mat_op.GetWaveAxes(d.material).at(d.axes);
+  const std::complex<double> i(0.0, 1.0), r = GetDispersiveScale(k, omega);
+  switch (property)
   {
-    eps.imag(-0.0);
+    case MaterialProperty::PERMITTIVITY:
+      return -0.5 * axes.sigma_eps / (i * omega * r * r);
+    case MaterialProperty::LOSS_TANGENT:
+      return -0.5 * i * axes.tandelta / (r * r);
+    case MaterialProperty::CONDUCTIVITY:
+      return 0.5 * axes.sigma_eps / (i * omega * r * r);
+    case MaterialProperty::PERMEABILITY:
+    case MaterialProperty::LONDON_DEPTH:
+      break;
   }
-  return std::sqrt(eps);
+  return 0.0;
+}
+
+std::complex<double>
+FarfieldBoundaryOperator::DampingPoles::Evaluate(std::complex<double> s) const
+{
+  std::complex<double> value = damping * s;
+  for (std::size_t j = 0; j < poles.size(); j++)
+  {
+    value += coeffs[j] * s / (s - poles[j]);
+  }
+  return value;
+}
+
+std::optional<FarfieldBoundaryOperator::DampingPoles>
+FarfieldBoundaryOperator::GetDispersiveDampingPoles(std::size_t k, double omega_min,
+                                                    double omega_max, double tol) const
+{
+  // For a conductivity, r = √(1 + z) with z = q/s, q = σ/ε. The Padé approximant of
+  // √(1 + w) at w = 0 is 1 + Σⱼ aⱼ w/(1 + bⱼ w), with aⱼ = 2/(2n+1) sin²(jπ/(2n+1)) and
+  // bⱼ = cos²(jπ/(2n+1)). It is used about the magnitude z₀ of z in the middle of the
+  // range, 1 + z = (1 + z₀)(1 + w), where it converges for any q: the poles in s are on the
+  // branch cut of r, -q < s < 0. Its error increases towards the branch cut and away from
+  // the middle of the range, so that it is the largest at the ends of the range with the
+  // lowest quality factor Q, where s is at an angle asin(1/(2Q)) from the imaginary axis.
+  const double omega_0 = std::sqrt(omega_min * omega_max);
+  const auto r_0 = GetDispersiveScale(k, omega_0);
+  const double z_0 = -std::imag(r_0 * r_0), q = z_0 * omega_0;
+  if (mat_op.HasFrequencyDependentPermittivityA2(ceed_attr_dispersive.at(k).material) ||
+      z_0 <= 0.0)
+  {
+    return std::nullopt;
+  }
+  constexpr int max_poles = 40;
+  for (int n = 1; n <= max_poles; n++)
+  {
+    DampingPoles approx;
+    double sum = 0.0;
+    for (int j = 1; j <= n; j++)
+    {
+      const double theta = j * std::numbers::pi / (2 * n + 1);
+      const double a = 2.0 / (2 * n + 1) * std::pow(std::sin(theta), 2),
+                   b = std::pow(std::cos(theta), 2), c = 1.0 + z_0 * (1.0 - b);
+      approx.poles.push_back(-b * q / c);
+      approx.coeffs.push_back(std::pow(1.0 + z_0, 1.5) * a * q / (c * c));
+      sum += a / c;
+    }
+    approx.damping = std::sqrt(1.0 + z_0) * (1.0 - z_0 * sum);
+    double error = 0.0;
+    for (double omega_abs : {omega_min, omega_max})
+    {
+      const auto omega = std::polar(omega_abs, std::numbers::pi / 6.0);  // Q = 1
+      const auto s = std::complex<double>(0.0, 1.0) * omega;
+      error = std::max(
+          error, std::abs(approx.Evaluate(s) / (s * GetDispersiveScale(k, omega)) - 1.0));
+    }
+    if (error <= tol)
+    {
+      return approx;
+    }
+  }
+  return std::nullopt;
+}
+
+mfem::DenseMatrix FarfieldBoundaryOperator::GetDispersiveInvImpedance(std::size_t k) const
+{
+  // The inverse impedance and the projector commute, except where a cross-section is
+  // oblique to the principal axes of an anisotropic material.
+  const auto &d = ceed_attr_dispersive.at(k);
+  const int mat_idx = mat_op.GetBdrAttributeToMaterial()[d.attrs[0] - 1];
+  const auto &projector = mat_op.GetWaveAxes(d.material).at(d.axes).projector;
+  mfem::DenseMatrix inv_z(projector.Height());
+  mfem::Mult(mat_op.GetInvImpedance()(mat_idx), projector, inv_z);
+  inv_z.Symmetrize();
+  return inv_z;
+}
+
+double FarfieldBoundaryOperator::GetDispersiveLightSpeedWeight(std::size_t k) const
+{
+  const auto &d = ceed_attr_dispersive.at(k);
+  return mat_op.GetWaveAxes(d.material).at(d.axes).light_speed_weight;
 }
 
 void FarfieldBoundaryOperator::AddDispersiveDampingBdrCoefficients(
     std::size_t k, double coeff, MaterialPropertyCoefficient &fb) const
 {
-  const auto &attrs = ceed_attr_dispersive.at(k).second;
+  const auto &attrs = ceed_attr_dispersive.at(k).attrs;
   if (coeff != 0.0 && attrs.Size())
   {
-    MaterialPropertyCoefficient invz0_func(mat_op.GetBdrAttributeToMaterial(),
-                                           mat_op.GetInvImpedance());
-    invz0_func.RestrictCoefficient(attrs);
-    fb.AddCoefficient(invz0_func.GetAttributeToMaterial(),
-                      invz0_func.GetMaterialProperties(), coeff);
+    fb.AddMaterialProperty(attrs, GetDispersiveInvImpedance(k), coeff);
   }
 }
 
@@ -443,12 +562,13 @@ void FarfieldBoundaryOperator::AddCurlCurlBdrCoefficients(
 void FarfieldBoundaryOperator::AddDispersiveCurlCurlBdrCoefficients(
     std::size_t k, double coeff, MaterialPropertyCoefficient &df) const
 {
-  const auto &attrs = ceed_attr_dispersive.at(k).second;
+  const auto &attrs = ceed_attr_dispersive.at(k).attrs;
   if (coeff != 0.0 && order > 1 && attrs.Size())
   {
     MaterialPropertyCoefficient c(curlcurl_attr_mat, curlcurl_mat);
     c.RestrictCoefficient(attrs);
-    df.AddCoefficient(c.GetAttributeToMaterial(), c.GetMaterialProperties(), coeff);
+    df.AddCoefficient(c.GetAttributeToMaterial(), c.GetMaterialProperties(),
+                      coeff * GetDispersiveLightSpeedWeight(k));
   }
 }
 
@@ -458,21 +578,18 @@ void FarfieldBoundaryOperator::AddDispersiveCurlCurlBdrCoefficients(
     MaterialPropertyCoefficient &fri, MaterialPropertyCoefficient *fpr,
     MaterialPropertyCoefficient *fpi) const
 {
-  AddCurlCurlBdrCoefficients(ceed_attr_dispersive.at(k).second, a,
-                             mat_op.HasFloquetFrequencyScaling() ? 0.0 : 1.0, dfr, dfi, frr,
-                             fri, fpr, fpi);
+  AddCurlCurlBdrCoefficients(
+      ceed_attr_dispersive.at(k).attrs, a * GetDispersiveLightSpeedWeight(k),
+      mat_op.HasFloquetFrequencyScaling() ? 0.0 : 1.0, dfr, dfi, frr, fri, fpr, fpi);
 }
 
 void FarfieldBoundaryOperator::AddDispersiveScalarDampingBdrCoefficients(
     std::size_t k, double coeff, MaterialPropertyCoefficient &fb) const
 {
-  const auto &inv_z = mat_op.GetInvImpedance();
-  const auto bdr_attr_to_mat = mat_op.GetBdrAttributeToMaterial();
-  for (auto ceed_attr : ceed_attr_dispersive.at(k).second)
+  const auto &attrs = ceed_attr_dispersive.at(k).attrs;
+  if (attrs.Size())
   {
-    const int mat_idx = bdr_attr_to_mat[ceed_attr - 1];
-    MFEM_ASSERT(mat_idx >= 0, "Missing material for farfield boundary attribute!");
-    fb.AddMaterialProperty(ceed_attr, inv_z(0, 0, mat_idx), coeff);
+    fb.AddMaterialProperty(attrs, GetDispersiveInvImpedance(k)(0, 0), coeff);
   }
 }
 
@@ -484,8 +601,9 @@ void FarfieldBoundaryOperator::AddDispersiveDampingFloquetBdrCoefficients(
     return;
   }
   MaterialPropertyCoefficient t(curlcurl_attr_mat, curlcurl_kkT_mat);
-  t.RestrictCoefficient(ceed_attr_dispersive.at(k).second);
-  fr.AddCoefficient(t.GetAttributeToMaterial(), t.GetMaterialProperties(), -0.5 * coeff);
+  t.RestrictCoefficient(ceed_attr_dispersive.at(k).attrs);
+  fr.AddCoefficient(t.GetAttributeToMaterial(), t.GetMaterialProperties(),
+                    -0.5 * coeff * GetDispersiveLightSpeedWeight(k));
 }
 
 void FarfieldBoundaryOperator::AddDispersiveStiffnessFloquetBdrCoefficients(
@@ -496,8 +614,9 @@ void FarfieldBoundaryOperator::AddDispersiveStiffnessFloquetBdrCoefficients(
     return;
   }
   MaterialPropertyCoefficient x(curlcurl_attr_mat, curlcurl_kx_mat);
-  x.RestrictCoefficient(ceed_attr_dispersive.at(k).second);
-  fp.AddCoefficient(x.GetAttributeToMaterial(), x.GetMaterialProperties(), 0.5 * coeff);
+  x.RestrictCoefficient(ceed_attr_dispersive.at(k).attrs);
+  fp.AddCoefficient(x.GetAttributeToMaterial(), x.GetMaterialProperties(),
+                    0.5 * coeff * GetDispersiveLightSpeedWeight(k));
 }
 
 void FarfieldBoundaryOperator::AddDampingFloquetBdrCoefficients(

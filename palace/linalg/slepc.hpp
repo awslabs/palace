@@ -313,9 +313,10 @@ public:
 
 // Quadratic eigenvalue problem solver: P(λ) x = (K + λ C + λ² M) x = 0 , solved via
 // linearization: L₀ y = λ L₁ y . With rational terms (AddPoleTerms), the problem is
-//   T(λ) x = (P(λ) + Σₜ (Σⱼ cₜⱼ λ² / (λ - pₜⱼ)) Bₜ) x = 0 ,
+//   T(λ) x = (P(λ) + Σₜ (Σⱼ cₜⱼ λᵐ / (λ - pₜⱼ)) Bₜ) x = 0 , m = 1 or 2 ,
 // and the linearization is still exact: each pole adds the auxiliary block
-// wₜⱼ = λ² x / (λ - pₜⱼ), which satisfies pₜⱼ wₜⱼ = λ (wₜⱼ - λ x) (see RationalTerms).
+// wₜⱼ = λᵐ x / (λ - pₜⱼ), which satisfies pₜⱼ wₜⱼ = λ (wₜⱼ - λ x) for m = 2, and
+// pₜⱼ wₜⱼ + λ x = λ wₜⱼ for m = 1 (see RationalTerms).
 class SlepcPEPLinearSolver : public SlepcEPSSolverBase
 {
 public:
@@ -357,7 +358,7 @@ public:
   void SetOperators(const ComplexOperator &K, const ComplexOperator &C,
                     const ComplexOperator &M, ScaleType type) override;
 
-  void AddPoleTerms(const ComplexOperator &B,
+  void AddPoleTerms(const ComplexOperator &B, int m,
                     const std::vector<std::complex<double>> &poles,
                     const std::vector<std::complex<double>> &coeffs) override;
 

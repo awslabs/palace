@@ -240,18 +240,33 @@ EigenSolver::Solve(const std::vector<std::unique_ptr<Mesh>> &mesh) const
   // search window, a pole term has spurious roots and misses the modes which accumulate at
   // the resonance. With PEPLinear = false, SLEPc's polynomial eigensolver linearizes the
   // problem itself, without the auxiliary blocks.
-  std::vector<std::unique_ptr<ComplexOperator>> pole_ops;
-  std::vector<std::vector<std::complex<double>>> pole_p, pole_c;
-  // The pole terms at λ, Σⱼ cₜⱼ λ² / (λ - pₜⱼ) for the operator of each material.
-  auto PoleTermCoefficient = [&pole_p, &pole_c](std::size_t t, std::complex<double> lambda)
+  //
+  // The first-order term of an absorbing boundary next to a material with a conductivity,
+  // λ √(1 + σ/(ε λ)), is taken in the same way: it has a rational approximation with poles
+  // on the negative real axis, to the tolerance of the eigenvalues if the problem can then
+  // be linearized, or less accurate for the seed of the nonlinear eigensolver. Interpolated
+  // instead, it has strongly damped spurious roots, where the refinement stalls.
+  struct PoleTerm
   {
-    std::complex<double> s = 0.0;
-    for (std::size_t j = 0; j < pole_p[t].size(); j++)
+    // (d λ + Σⱼ cⱼ λᵐ / (λ - pⱼ)) B, with m = 2 and d = 0 for a material, and m = 1 for an
+    // absorbing boundary.
+    std::unique_ptr<ComplexOperator> B;
+    int m;
+    double d;
+    std::vector<std::complex<double>> p, c;
+
+    // The sum over the poles.
+    std::complex<double> Evaluate(std::complex<double> lambda) const
     {
-      s += pole_c[t][j] * lambda * lambda / (lambda - pole_p[t][j]);
+      std::complex<double> s = 0.0;
+      for (std::size_t j = 0; j < p.size(); j++)
+      {
+        s += c[j] * (m == 1 ? lambda : lambda * lambda) / (lambda - p[j]);
+      }
+      return s;
     }
-    return s;
   };
+  std::vector<PoleTerm> pole_terms;
   bool poles_only = false;
   if (has_A2 && nonlinear_type == NonlinearEigenSolver::HYBRID &&
       (iodata.solver.eigenmode.type == EigenSolverBackend::ARPACK ||
@@ -259,14 +274,24 @@ EigenSolver::Solve(const std::vector<std::unique_ptr<Mesh>> &mesh) const
   {
     // The frequency-dependent boundary mass terms of SurfaceTerms are those of the finite
     // conductivity and rational impedance boundaries and of the absorbing boundaries next
-    // to frequency-dependent materials.
+    // to materials with a frequency-dependent permittivity or a conductivity.
     const auto &mat_op = space_op.GetMaterialOp();
     const auto &surface_terms = space_op.GetSurfaceTerms();
     const auto &farfield_op = surface_terms.GetFarfieldOp();
+    const int num_bdr_terms = surface_terms.GetNumExtraSystemBdrMassTerms();
+    const double exact_tol = std::max(iodata.solver.eigenmode.tol, 1.0e-12);
+    auto GetBdrTermPoles = [&](int i, double tol)
+    {
+      return surface_terms.GetExtraSystemBdrMassTermPoles(
+          i, target, iodata.solver.eigenmode.target_upper, tol);
+    };
     poles_only = space_op.GetWavePortOp().Size() == 0 &&
-                 surface_terms.GetNumExtraSystemBdrMassTerms() == 0 &&
                  (farfield_op.GetAttrList().Size() == 0 || farfield_op.GetOrder() < 2) &&
                  !mat_op.HasFrequencyDependentPML();
+    for (int i = 0; i < num_bdr_terms; i++)
+    {
+      poles_only = poles_only && GetBdrTermPoles(i, exact_tol);
+    }
     for (std::size_t m = 0; m < mat_op.NumFrequencyDependentPermittivityMaterials(); m++)
     {
       if (mat_op.HasFrequencyDependentPermittivitySupport(m) &&
@@ -288,19 +313,35 @@ EigenSolver::Solve(const std::vector<std::unique_ptr<Mesh>> &mesh) const
         continue;  // No nonzero pole (exact zero poles are in the conductivity of C)
       }
       // A2 holds gₘ(λ)·Bₘ, and the operator is on the imaginary slot: it applies i·Bₘ.
-      auto &p = pole_p.emplace_back();
-      auto &c = pole_c.emplace_back();
+      auto &pole_term = pole_terms.emplace_back();
+      pole_term.B = std::move(B);
+      pole_term.m = 2;
+      pole_term.d = 0.0;
       for (const auto &term : mat_op.GetPermittivityPoleTerms(m))
       {
-        p.push_back(term.pole);
-        c.push_back(-1i * term.residue);
+        pole_term.p.push_back(term.pole);
+        pole_term.c.push_back(-1i * term.residue);
       }
-      pole_ops.push_back(std::move(B));
     }
-    if (poles_only && !pole_ops.empty())
+    for (int i = 0; i < num_bdr_terms; i++)
     {
-      // The terms must be the complete A2(λ): any other contribution is an error here, not
-      // an approximation. Checked at one complex λ, off the interpolation points.
+      if (const auto approx = GetBdrTermPoles(i, poles_only ? exact_tol : 1.0e-3))
+      {
+        auto &pole_term = pole_terms.emplace_back();
+        pole_term.B = space_op.GetExtraSystemBdrMassTermMatrix<ComplexOperator>(
+            i, Operator::DIAG_ZERO);
+        pole_term.m = 1;
+        pole_term.d = approx->damping;
+        pole_term.p = approx->poles;
+        pole_term.c = approx->coeffs;
+        MFEM_VERIFY(pole_term.B, "Absorbing boundary term without unknowns!");
+      }
+    }
+    if (poles_only && !pole_terms.empty())
+    {
+      // The terms must be the complete A2(λ), up to the error of the approximation next to
+      // a conductivity: any other contribution is an error here, not an approximation.
+      // Checked at one complex λ, off the interpolation points.
       const std::complex<double> l(-0.01 * target, 1.05 * target);
       ComplexVector v, r, r_poles;
       space_op.GetRandomInitialVector(v, 2);
@@ -310,20 +351,20 @@ EigenSolver::Solve(const std::vector<std::unique_ptr<Mesh>> &mesh) const
       r_poles.UseDevice(true);
       funcA2(l)->Mult(v, r);
       r_poles = 0.0;
-      for (std::size_t t = 0; t < pole_ops.size(); t++)
+      for (const auto &term : pole_terms)
       {
-        pole_ops[t]->AddMult(v, r_poles, PoleTermCoefficient(t, l));
+        term.B->AddMult(v, r_poles, term.d * l + term.Evaluate(l));
       }
       const double norm = linalg::Norml2(space_op.GetComm(), r);
       r_poles.AXPY(-1.0, r);
       const double err = linalg::Norml2(space_op.GetComm(), r_poles);
-      MFEM_VERIFY(err <= 1.0e-10 * norm,
-                  "The permittivity pole terms do not reproduce the frequency-dependent "
-                  "operator (relative difference "
+      MFEM_VERIFY(err <= std::max(1.0e-10, num_bdr_terms ? 10.0 * exact_tol : 0.0) * norm,
+                  "The pole terms do not reproduce the frequency-dependent operator "
+                  "(relative difference "
                       << err / norm << ")!");
     }
   }
-  const bool exact_poles = poles_only && !pole_ops.empty();
+  const bool exact_poles = poles_only && !pole_terms.empty();
   const bool hybrid_seed =
       has_A2 && nonlinear_type == NonlinearEigenSolver::HYBRID && !exact_poles;
   // Unrefined, the eigenpairs are those of the interpolation of the nonlinear problem, and
@@ -333,7 +374,9 @@ EigenSolver::Solve(const std::vector<std::unique_ptr<Mesh>> &mesh) const
           iodata.solver.eigenmode.refine_nonlinear,
       "Eigenmode sensitivities need the eigenpairs of the nonlinear problem refined "
       "(config[\"Solver\"][\"Eigenmode\"][\"RefineNonlinear\"])!");
-  const bool seed_poles = hybrid_seed && !pole_ops.empty();
+  const bool seed_poles = hybrid_seed && !pole_terms.empty();
+  const bool absorbing_poles =
+      std::ranges::any_of(pole_terms, [](const auto &term) { return term.m == 1; });
   if (hybrid_seed || nonlinear_type == NonlinearEigenSolver::SLP)
   {
     // The nonlinear eigensolver can miss modes or stop near a material resonance, where
@@ -353,8 +396,10 @@ EigenSolver::Solve(const std::vector<std::unique_ptr<Mesh>> &mesh) const
     // next to constant materials only does not change on that scale.
     const bool wave_port =
         space_op.GetWavePortOp().Size() > 0 && mat_op.HasFrequencyDependentPermittivity();
+    const auto &farfield_attrs = space_op.GetSurfaceTerms().GetFarfieldOp().GetAttrList();
     const bool absorbing =
-        space_op.GetSurfaceTerms().GetFarfieldOp().NumDispersiveMaterials() > 0;
+        !mat_op.SplitCeedBdrAttributesByFrequencyDependentPermittivity(farfield_attrs)
+             .materials.empty();
     if (wave_port || absorbing)
     {
       Mpi::Warning(
@@ -414,6 +459,15 @@ EigenSolver::Solve(const std::vector<std::unique_ptr<Mesh>> &mesh) const
       const double target_max = iodata.solver.eigenmode.target_upper;
       auto interp = std::make_unique<NewtonInterpolationOperator>(funcA2_seed, A2->Width());
       interp->Interpolate(1i * target, 1i * target_max);
+      for (const auto &term : pole_terms)
+      {
+        // The pole terms of the materials are left out of A2 (funcA2_seed).
+        if (term.m == 1)
+        {
+          interp->RemoveTerm(*term.B, [&term](std::complex<double> lambda)
+                             { return term.Evaluate(lambda); });
+        }
+      }
       // Frozen-ABC seed for the NLEPS HYBRID polynomial seed pencil. The 2nd-order farfield
       // ABC contributes pole terms g(λ)·M to A2(λ), with g(λ) = -0.5/λ next to constant
       // materials (M includes the negative sign of β) and 0.5i/(λ r_k(-iλ)) next to
@@ -483,6 +537,18 @@ EigenSolver::Solve(const std::vector<std::unique_ptr<Mesh>> &mesh) const
     }
     Mp = BuildParSumOperator({1.0 + 0i, 1.0 + 0i, 1.0 + 0i},
                              {M.get(), A2_2.get(), A2_pml[2].get()});
+  }
+  else if (absorbing_poles)
+  {
+    // The damping terms of the linearized absorbing boundaries. C has the conductivity.
+    std::vector<std::complex<double>> coeff = {1.0};
+    std::vector<const ComplexOperator *> ops = {C.get()};
+    for (const auto &term : pole_terms)
+    {
+      coeff.push_back(term.d);
+      ops.push_back(term.B.get());
+    }
+    Cp = BuildParSumOperator(coeff, ops);
   }
 
   // The (seed) eigenvalue problem is quadratic in λ if it has a damping term, otherwise it
@@ -568,19 +634,27 @@ EigenSolver::Solve(const std::vector<std::unique_ptr<Mesh>> &mesh) const
   }
   if (exact_poles || seed_poles)
   {
-    std::size_t num_poles = 0;
-    for (std::size_t t = 0; t < pole_ops.size(); t++)
+    std::size_t num_poles = 0, num_absorbing_poles = 0;
+    for (const auto &term : pole_terms)
     {
-      eigen->AddPoleTerms(*pole_ops[t], pole_p[t], pole_c[t]);
-      num_poles += pole_p[t].size();
+      eigen->AddPoleTerms(*term.B, term.m, term.p, term.c);
+      (term.m == 1 ? num_absorbing_poles : num_poles) += term.p.size();
     }
-    if (exact_poles)
+    if (num_absorbing_poles > 0)
+    {
+      Mpi::Print(" Absorbing boundaries next to a conductive material linearized{} "
+                 "({:d} pole{})\n",
+                 exact_poles ? " to the eigenvalue tolerance, without nonlinear refinement"
+                             : " in the initial guesses of the nonlinear eigensolver",
+                 num_absorbing_poles, (num_absorbing_poles > 1) ? "s" : "");
+    }
+    if (exact_poles && num_poles > 0)
     {
       Mpi::Print(" Frequency-dependent permittivity linearized exactly ({:d} pole{}), "
                  "without nonlinear refinement\n",
                  num_poles, (num_poles > 1) ? "s" : "");
     }
-    else
+    else if (num_poles > 0)
     {
       Mpi::Print(" Frequency-dependent permittivity poles taken exactly in the initial "
                  "guesses of the nonlinear eigensolver ({:d} pole{})\n",
@@ -619,7 +693,7 @@ EigenSolver::Solve(const std::vector<std::unique_ptr<Mesh>> &mesh) const
     }
     else if (C)
     {
-      eigen->SetOperators(*K, *C, *M, scale);
+      eigen->SetOperators(*K, Cp ? *Cp : *C, *M, scale);
     }
     else
     {
@@ -860,23 +934,25 @@ EigenSolver::Solve(const std::vector<std::unique_ptr<Mesh>> &mesh) const
   // to the complex system matrix.
   std::unique_ptr<ComplexOperator> A;
   std::unique_ptr<ComplexOperator> A2_shift;
-  if (hybrid_seed)
+  if (hybrid_seed || Cp)
   {
-    // Invert the same W-aware polynomial used by the seed eigensolver, with its pole terms
-    // at the target.
-    if (seed_poles)
+    // Invert the same W-aware polynomial used by the seed eigensolver, or the linearized
+    // problem with the damping terms of its absorbing boundaries, with the pole terms at
+    // the target.
+    if (!pole_terms.empty())
     {
       std::vector<std::complex<double>> coeff;
       std::vector<const ComplexOperator *> ops;
-      for (std::size_t t = 0; t < pole_ops.size(); t++)
+      for (const auto &term : pole_terms)
       {
-        coeff.push_back(PoleTermCoefficient(t, 1i * target));
-        ops.push_back(pole_ops[t].get());
+        coeff.push_back(term.Evaluate(1i * target));
+        ops.push_back(term.B.get());
       }
       A2_shift = BuildParSumOperator(coeff, ops);
     }
-    A = space_op.GetSystemMatrix(1.0 + 0.0i, 1i * target, -target * target + 0.0i, Kp.get(),
-                                 Cp.get(), Mp.get(), A2_shift.get());
+    A = space_op.GetSystemMatrix(1.0 + 0.0i, 1i * target, -target * target + 0.0i,
+                                 Kp ? Kp.get() : K.get(), Cp.get(), Mp ? Mp.get() : M.get(),
+                                 A2_shift.get());
   }
   else
   {
@@ -1280,7 +1356,7 @@ EigenSolver::Solve(const std::vector<std::unique_ptr<Mesh>> &mesh) const
     const bool plural = modes_eb.size() > 1;
     Mpi::Warning("The eigenvalue{} of mode{} {} differ{} from the energy balance of the "
                  "eigenvector{} by {}a relative {:.2e}, more than 10 times "
-                 "config[\"Solver\"][\"Eigenmode\"][\"Tol\"]: {}!\n",
+                 "config[\"Solver\"][\"Eigenmode\"][\"Tol\"]: {}{}!\n",
                  plural ? "s" : "", plural ? "s" : "", fmt::join(modes_eb, ", "),
                  plural ? "" : "s", plural ? "s" : "", plural ? "up to " : "", max_error_eb,
                  unrefined
@@ -1290,7 +1366,12 @@ EigenSolver::Solve(const std::vector<std::unique_ptr<Mesh>> &mesh) const
                      : "the eigenvalues are not converged to the tolerance. Im{f} and Q "
                        "are those of the energy balance, while Re{f}, that of the "
                        "eigenvalue, can be off by a similar amount, which a smaller "
-                       "config[\"Solver\"][\"Linear\"][\"Tol\"] reduces");
+                       "config[\"Solver\"][\"Linear\"][\"Tol\"] reduces",
+                 (exact_poles && absorbing_poles)
+                     ? ". The absorbing boundaries next to a conductive material are less "
+                       "accurate far above config[\"Solver\"][\"Eigenmode\"]"
+                       "[\"TargetUpper\"]"
+                     : "");
   }
   if (num_combined > 0 && ContinueAdaptation(adapt_it, space_op.GlobalTrueVSize(),
                                              indicator.Norml2(space_op.GetComm())))

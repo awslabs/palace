@@ -120,6 +120,53 @@ mfem::DenseMatrix ToDenseMatrixTruncated(const config::SymmetricMatrixData<N> &d
 
 }  // namespace internal::mat
 
+namespace
+{
+
+// The wave axes of a material in a frequency domain problem (see MaterialOperator::
+// WaveAxes): the principal axes of its loss tangent or of its σ/ε∞, of which only one is
+// nonzero.
+std::vector<MaterialOperator::WaveAxes> SetUpWaveAxes(const config::MaterialData &data,
+                                                      int sdim)
+{
+  const auto eps = internal::mat::ToDenseMatrixTruncated(data.epsilon_r, sdim);
+  const auto tandelta = internal::mat::ToDenseMatrixTruncated(data.tandelta, sdim);
+  const auto sigma = internal::mat::ToDenseMatrixTruncated(data.sigma, sdim);
+  const bool conductive = sigma.MaxMaxNorm() > 0.0;
+  if (!conductive && tandelta.MaxMaxNorm() == 0.0 &&
+      !data.HasFrequencyDependentPermittivity())
+  {
+    return {};
+  }
+  mfem::DenseMatrix loss(tandelta), temp(sdim);
+  if (conductive)
+  {
+    // ε^(-1/2) σ ε^(-1/2), which is symmetric, also where a cross-section is oblique to the
+    // principal axes and ε and σ do not commute in its plane.
+    const auto eps_invsqrt = linalg::MatrixPow(eps, -0.5);
+    Mult(eps_invsqrt, sigma, temp);
+    Mult(temp, eps_invsqrt, loss);
+    loss.Symmetrize();
+  }
+  // μ⁻¹ (μ ε)^(-1/2).
+  mfem::DenseMatrix muinv_c0(sdim), muinv(sdim);
+  const auto mu = internal::mat::ToDenseMatrixTruncated(data.mu_r, sdim);
+  mfem::DenseMatrixInverse(mu, true).GetInverseMatrix(muinv);
+  Mult(mu, eps, temp);
+  Mult(muinv, linalg::MatrixPow(temp, -0.5), muinv_c0);
+
+  std::vector<MaterialOperator::WaveAxes> axes;
+  for (auto &[value, projector] : linalg::EigenspaceProjectors(loss))
+  {
+    Mult(muinv_c0, projector, temp);
+    axes.push_back({conductive ? 0.0 : value, conductive ? value : 0.0,
+                    std::move(projector), temp(0, 0) / muinv_c0(0, 0)});
+  }
+  return axes;
+}
+
+}  // namespace
+
 MaterialOperator::MaterialOperator(const std::vector<config::MaterialData> &materials,
                                    const config::PeriodicBoundaryData &periodic,
                                    ProblemType problem_type, const Mesh &mesh,
@@ -242,15 +289,16 @@ void MaterialOperator::SetUpMaterialProperties(
   // The same holds for the configured model of any frequency-dependent material, including
   // one with only exact zero poles, which has no nonlinear term.
   const std::size_t nm = materials.size();
-  std::unique_ptr<bool[]> model_support(new bool[2 * nm]);
+  std::unique_ptr<bool[]> model_support(new bool[3 * nm]);
   for (std::size_t i = 0; i < nm; i++)
   {
     const auto &fd = frequency_dependent_materials[i];
     model_support[i] =
         mat_marker[i] && (!fd.pole_terms.empty() || !fd.nonrational_terms.empty());
     model_support[nm + i] = mat_marker[i] && !fd.terms.empty();
+    model_support[2 * nm + i] = mat_marker[i];
   }
-  Mpi::GlobalOr(static_cast<int>(2 * nm), model_support.get(), mesh.GetComm());
+  Mpi::GlobalOr(static_cast<int>(3 * nm), model_support.get(), mesh.GetComm());
   for (std::size_t i = 0; i < nm; i++)
   {
     frequency_dependent_materials[i].support = model_support[i];
@@ -544,6 +592,20 @@ void MaterialOperator::SetUpMaterialProperties(
   has_conductivity_attr = has_attr[1];
   has_london_attr = has_attr[2];
   has_wave_attr = has_attr[3];
+
+  // The time domain has no frequency-dependent impedance, and no loss tangent.
+  wave_axes.assign(nm, {});
+  if (problem_type == ProblemType::DRIVEN || problem_type == ProblemType::EIGENMODE ||
+      problem_type == ProblemType::BOUNDARYMODE)
+  {
+    for (std::size_t i = 0; i < nm; i++)
+    {
+      if (model_support[2 * nm + i])
+      {
+        wave_axes[i] = SetUpWaveAxes(materials[i], sdim);
+      }
+    }
+  }
 }
 
 void MaterialOperator::SetUpPML(const std::vector<config::PMLData> &pml,
@@ -832,12 +894,31 @@ MaterialOperator::EvaluateFrequencyDependentWavePermittivity(std::size_t materia
   // ε(s) already contains the zero poles folded into the conductivity; only the user
   // conductivity, a free current, is added here.
   const auto &fd = frequency_dependent_materials.at(material_idx);
-  MFEM_VERIFY(fd.sigma_isotropic,
-              "The wave impedance of frequency-dependent material "
-                  << material_idx
-                  << " at an absorbing boundary or Floquet port requires a scalar "
-                     "Conductivity!");
+  MFEM_VERIFY(fd.sigma_isotropic, "The wave impedance of frequency-dependent material "
+                                      << material_idx
+                                      << " at a Floquet port requires a scalar "
+                                         "Conductivity!");
   return EvaluateFrequencyDependentPermittivity(material_idx, s) + fd.sigma / s;
+}
+
+std::complex<double> MaterialOperator::EvaluateWaveScale(std::size_t material_idx,
+                                                         std::size_t axes_idx,
+                                                         std::complex<double> s) const
+{
+  // The zero poles are in ε(s), and not in the user conductivity σ.
+  const auto &axes = GetWaveAxes(material_idx).at(axes_idx);
+  const auto &fd = frequency_dependent_materials.at(material_idx);
+  auto eps = (fd.terms.empty()
+                  ? std::complex<double>(1.0, -axes.tandelta)
+                  : EvaluateFrequencyDependentPermittivity(material_idx, s) / fd.eps_inf) +
+             axes.sigma_eps / s;
+  // Take the passive lossy limit on the negative-real branch cut: the outgoing root decays
+  // below the plasma frequency.
+  if (eps.imag() == 0.0)
+  {
+    eps.imag(-0.0);
+  }
+  return std::sqrt(eps);
 }
 
 bool MaterialOperator::HasStoredElectricEnergy(std::size_t material_idx) const
@@ -976,6 +1057,28 @@ MaterialOperator::FrequencyDependentBdrSplit
 MaterialOperator::SplitCeedBdrAttributesByFrequencyDependentPermittivity(
     const mfem::Array<int> &bdr_attrs) const
 {
+  // Any configured model, including one with only zero poles (no nonlinear term): the
+  // boundary condition depends on the complete permittivity.
+  return SplitCeedBdrAttributes(
+      bdr_attrs,
+      [this](int attr) { return GetFrequencyDependentPermittivityModelMaterial(attr); });
+}
+
+MaterialOperator::FrequencyDependentBdrSplit
+MaterialOperator::SplitCeedBdrAttributesByWaveAxes(const mfem::Array<int> &bdr_attrs) const
+{
+  return SplitCeedBdrAttributes(bdr_attrs,
+                                [this](int attr)
+                                {
+                                  const int m = GetGlobalMaterial(attr);
+                                  return GetWaveAxes(m).empty() ? -1 : m;
+                                });
+}
+
+MaterialOperator::FrequencyDependentBdrSplit
+MaterialOperator::SplitCeedBdrAttributes(const mfem::Array<int> &bdr_attrs,
+                                         const std::function<int(int)> &material) const
+{
   const std::size_t n = frequency_dependent_materials.size();
   std::vector<mfem::Array<int>> by_material(n);
   FrequencyDependentBdrSplit split;
@@ -988,9 +1091,7 @@ MaterialOperator::SplitCeedBdrAttributesByFrequencyDependentPermittivity(
     }
     for (const auto &[nbr_attr, ceed_attr] : it->second)
     {
-      // Any configured model, including one with only zero poles (no nonlinear term):
-      // the boundary condition depends on the complete permittivity.
-      const int m = GetFrequencyDependentPermittivityModelMaterial(nbr_attr);
+      const int m = material(nbr_attr);
       (m < 0 ? split.other : by_material[m]).Append(ceed_attr);
     }
   }

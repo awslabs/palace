@@ -1185,8 +1185,8 @@ void NewtonInterpolationOperator::Interpolate(const std::complex<double> sigma_m
   // Assemble the single per-order (coefficient, operator) representation read by
   // GetInterpolationOperator, Mult, and AddMult: the order-th pencil coefficient operator
   // is Σₜ pencil_coeffs[order][t]·pencil_ops[order][t]. The base terms are the
-  // Newton→monomial combination of the leading divided-difference operators;
-  // AddFrozenPole appends one correction term per frozen pole.
+  // Newton→monomial combination of the leading divided-difference operators; RemoveTerm and
+  // AddFrozenPole append one correction term per call.
   pencil_coeffs.assign(num_points, {});
   pencil_ops.assign(num_points, {});
   for (int order = 0; order < num_points; order++)
@@ -1239,6 +1239,24 @@ std::vector<std::complex<double>> NewtonInterpolationOperator::ComputeMonomialCo
   return q;
 }
 
+void NewtonInterpolationOperator::RemoveTerm(
+    const ComplexOperator &M,
+    const std::function<std::complex<double>(std::complex<double>)> &f)
+{
+  MFEM_VERIFY(!points.empty() && !coeffs.empty(),
+              "Removing a term requires a prior Interpolate() call!");
+
+  // The scalar Newton interpolant of f through the same nodes as the operator path. The
+  // correction terms are appended to the shared pencil representation, so
+  // GetInterpolationOperator, Mult, and AddMult all see them.
+  const auto q = ComputeMonomialCoefficients(ComputeLeadingDividedDifferences(f));
+  for (int order = 0; order < num_points; order++)
+  {
+    pencil_coeffs[order].push_back(-q[order]);
+    pencil_ops[order].push_back(&M);
+  }
+}
+
 void NewtonInterpolationOperator::AddFrozenPole(
     std::unique_ptr<ComplexOperator> M,
     const std::function<std::complex<double>(std::complex<double>)> &f,
@@ -1248,28 +1266,11 @@ void NewtonInterpolationOperator::AddFrozenPole(
   {
     return;
   }
-  MFEM_VERIFY(!points.empty() && !coeffs.empty(),
-              "AddFrozenPole requires a prior Interpolate() call!");
-
-  // Per-order multiplier of M: remove the interpolated pole at every order (the scalar
-  // Newton interpolant of f through the same nodes as the operator path), then re-add the
-  // pole frozen at the target into order 0. By linearity of the interpolation, this
-  // yields the smooth remainder pencil with the pole frozen in K. The correction terms
-  // are appended to the shared pencil representation, so GetInterpolationOperator, Mult,
-  // and AddMult all see them.
-  const auto q = ComputeMonomialCoefficients(ComputeLeadingDividedDifferences(f));
-  const ComplexOperator *M_raw = M.get();
+  // By linearity of the interpolation, this yields the smooth remainder pencil with the
+  // pole frozen in K.
+  RemoveTerm(*M, f);
+  pencil_coeffs[0].back() += f(lambda_target);
   frozen_ops.push_back(std::move(M));
-  for (int order = 0; order < num_points; order++)
-  {
-    std::complex<double> corr = -q[order];
-    if (order == 0)
-    {
-      corr += f(lambda_target);
-    }
-    pencil_coeffs[order].push_back(corr);
-    pencil_ops[order].push_back(M_raw);
-  }
 }
 
 bool NewtonInterpolationOperator::DetermineFrozen(

@@ -3,6 +3,8 @@
 
 #include "densematrix.hpp"
 
+#include <algorithm>
+#include <cmath>
 #include <limits>
 #include <mfem.hpp>
 #include <mfem/linalg/kernels.hpp>
@@ -91,6 +93,32 @@ mfem::DenseTensor MatrixPow(const mfem::DenseTensor &T, double p)
     S(k, buffS).Set(1.0, MatrixPow(T(k, buffT), p));
   }
   return S;
+}
+
+std::vector<std::pair<double, mfem::DenseMatrix>>
+EigenspaceProjectors(const mfem::DenseMatrix &M)
+{
+  const int N = M.Height();
+  MFEM_VERIFY(M.Width() == N && (N == 2 || N == 3),
+              "EigenspaceProjectors only supports 2x2 or 3x3 matrices, N: " << N << "!");
+  double lambda[3], vec[9];
+  M.CalcEigenvalues(lambda, vec);  // Increasing
+  const double tol = 1.0e-10 * std::max(std::abs(lambda[0]), std::abs(lambda[N - 1]));
+  std::vector<std::pair<double, mfem::DenseMatrix>> projectors;
+  for (int i = 0; i < N; i++)
+  {
+    if (i == 0 || lambda[i] - projectors.back().first > tol)
+    {
+      projectors.emplace_back(lambda[i], mfem::DenseMatrix(N)).second = 0.0;
+    }
+    const mfem::Vector v(vec + N * i, N);
+    AddMult_a_VVt(1.0 / (v * v), v, projectors.back().second);
+  }
+  if (projectors.size() == 1)
+  {
+    projectors.front().second.Diag(1.0, N);
+  }
+  return projectors;
 }
 
 double SingularValueMax(const mfem::DenseMatrix &M)

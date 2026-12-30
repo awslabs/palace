@@ -132,7 +132,9 @@ private:
                                 MaterialPropertyCoefficient &f);
   void AddStiffnessBdrCoefficients(double coeff, MaterialPropertyCoefficient &fb);
   void AddDampingCoefficients(double coeff, MaterialPropertyCoefficient &f);
-  void AddDampingBdrCoefficients(double coeff, MaterialPropertyCoefficient &fb);
+  void AddDampingBdrCoefficients(std::complex<double> coeff,
+                                 MaterialPropertyCoefficient &fbr,
+                                 MaterialPropertyCoefficient &fbi);
   void AddRealMassCoefficients(double coeff, MaterialPropertyCoefficient &f);
   void AddRealMassBdrCoefficients(double coeff, MaterialPropertyCoefficient &fb);
   void AddImagMassCoefficients(double coeff, MaterialPropertyCoefficient &f);
@@ -175,8 +177,8 @@ private:
                            WavePortOperator::ComplexPortContribution &&ports,
                            Operator::DiagonalPolicy diag_policy);
   // The same for a real-valued preconditioner, in one coefficient each: the sum of the
-  // real and imaginary parts of each term, except next to frequency-dependent materials at
-  // absorbing boundaries, which use the magnitudes of their terms (see
+  // real and imaginary parts of each term, except next to dispersive materials at absorbing
+  // boundaries, which use the magnitudes of their terms (see
   // SurfaceTerms::AddRealPreconditionerExtraSystemBdrCoefficients).
   void AddRealPreconditionerExtraSystemBdrCoefficients(double omega,
                                                        MaterialPropertyCoefficient &dfb,
@@ -505,7 +507,7 @@ public:
 
   // Construct the ω-independent boundary mass matrix M_i of the frequency-dependent
   // boundary mass term i of SurfaceTerms (finite conductivity groups, then rational
-  // impedance boundaries, then absorbing boundaries next to frequency-dependent materials;
+  // impedance boundaries, then absorbing boundaries next to dispersive materials;
   // see SurfaceTerms::GetNumExtraSystemBdrMassTerms), with unit coefficient, stored on the
   // real slot: the contribution of the term to A2 at ω is
   // `GetSurfaceTerms().GetExtraSystemBdrMassTermScale(i, ω)·M_i`, and a caller scales this
@@ -521,7 +523,7 @@ public:
                                   bool imag_slot = false);
 
   // The ω-independent second-order curl-curl matrix of the absorbing boundaries next to
-  // frequency-dependent material k of the farfield operator, with the high-frequency
+  // dispersive material k of the farfield operator, with the high-frequency
   // permittivity, as i times the signed second-order form (Hermitian with an unscaled
   // Floquet wave vector). Its A2 scalar at ω is (0.5/ω)/r_k(ω). (The first-order damping
   // mass of these boundaries is a frequency-dependent boundary mass term of SurfaceTerms,
@@ -541,9 +543,9 @@ public:
                                               Operator::DiagonalPolicy diag_policy);
 
   // The terms g(λ)·M of A2(λ), λ = iω, of the second-order absorbing boundaries, which have
-  // a pole at λ = 0: g(λ) = -0.5/λ on the real slot for the boundaries next to no
-  // frequency-dependent material, and g(λ) = 0.5i/(λ r_k(-iλ)) on the imaginary slot for
-  // those next to frequency-dependent material k (see GetFarfieldDispersiveCurlCurlMatrix).
+  // a pole at λ = 0: g(λ) = -0.5/λ on the real slot for the boundaries next to lossless
+  // constant materials, and g(λ) = 0.5i/(λ r_k(-iλ)) on the imaginary slot for those next
+  // to dispersive material k (see GetFarfieldDispersiveCurlCurlMatrix).
   // With a frequency-scaled Floquet wave vector, the dispersive rotated trace and mixed
   // curl are separate terms with scalars ω/r_k(ω) and 1/r_k(ω). Together these are the
   // whole second-order A2 contribution, and none for a first-order boundary condition.
