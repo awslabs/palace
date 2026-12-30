@@ -373,8 +373,7 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
   - Fixed wave ports, lumped ports, surface currents, and current dipoles with a Floquet
     wave vector (`Boundaries.Periodic.FloquetWaveVector`) in driven and eigenmode
     simulations. They were applied to the periodic envelope of the field without the Floquet
-    phase, so that ports lost power and phases between ports and sources were wrong
-    ([#1406](https://github.com/awslabs/palace/issues/1406)).
+    phase, so that ports lost power and phases between ports and sources were wrong.
     [PR 1415](https://github.com/awslabs/palace/pull/1415).
   - Fixed far-field extraction with a Floquet wave vector
     (`Boundaries.Periodic.FloquetWaveVector`): the Stratton-Chu integral took the periodic
