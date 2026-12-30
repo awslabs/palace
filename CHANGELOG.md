@@ -197,6 +197,16 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     than before, above all between nodes, so the solvers communicate less. Results can
     change slightly, since refinement can mark different elements.
     [PR 1130](https://github.com/awslabs/palace/pull/1130).
+  - Conformal adapted meshes are rebalanced without being gathered: their elements move in
+    parallel, with their refinement marks, to the processes of the PT-Scotch partition,
+    instead of the whole mesh being gathered on the root process, partitioned and
+    distributed again. No process holds the mesh or its graph; the mesh is gathered only to
+    save it (`"SaveAdaptMesh"`). Partitions, and so results to round-off, differ from
+    before. [PR 1254](https://github.com/awslabs/palace/pull/1254).
+  - Added an MFEM patch for [mfem/mfem#5755](https://github.com/mfem/mfem/pull/5755):
+    `ParMesh::Rebalance` with a partition for conforming meshes of triangles and
+    tetrahedra, which the parallel move needs; it also fixes the MPI requests of the 2D
+    `ParMesh::LocalRefinement`. [PR 1254](https://github.com/awslabs/palace/pull/1254).
 
 #### Bug Fixes
 

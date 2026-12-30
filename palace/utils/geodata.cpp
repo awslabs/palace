@@ -113,11 +113,6 @@ std::unique_ptr<mfem::ParMesh> DistributeMesh(MPI_Comm, std::unique_ptr<mfem::Me
 std::vector<double> ScatterNodeParts(MPI_Comm, MPI_Comm, const mfem::Mesh *, const int *,
                                      mesh::NodalFields &);
 
-// Rebalance a conformal mesh across processor ranks, using the MeshPartitioner. Gathers the
-// mesh onto the root rank before scattering the partitioned mesh.
-void RebalanceConformalMesh(std::unique_ptr<mfem::ParMesh> &,
-                            mesh::NodalFields * = nullptr);
-
 // Apply box/sphere region-based refinement to a serial mesh in-place. For tensor-element
 // meshes the refinement is non-conforming and the mesh must already be nonconforming.
 // Refinement levels are applied one at a time; at each level every element whose geometry
@@ -3166,14 +3161,33 @@ double GetImbalanceRatio(const mfem::ParMesh &mesh)
   return (max_elem > 1) ? double(max_elem) / min_elem : 1.0;
 }
 
-double RebalanceMesh(const IoData &iodata, std::unique_ptr<mfem::ParMesh> &mesh,
-                     MeshEntityCounts *out_counts, NodalFields *fields)
+std::string RebalanceMessage(const RebalanceResult &result, double tol)
+{
+  if (!result.moved)
+  {
+    return fmt::format("Mesh not rebalanced: ratio {:.3f} exceeds max. allowed value "
+                       "{:.3f}, but {}; the distribution is kept",
+                       result.ratio_before, tol, result.reason);
+  }
+  return fmt::format("Rebalanced mesh: Ratio {:.3f} exceeded max. allowed value {:.3f} "
+                     "(new ratio = {:.3f}{})",
+                     result.ratio_before, tol, result.ratio_after,
+                     (result.ratio_after < result.ratio_before) ? "" : ", not improved");
+}
+
+// An MFEM without the patch of mfem#5755 fails the build here, not the first rebalance.
+[[maybe_unused]] constexpr auto requires_mfem_pr5755 =
+    &mfem::ParMesh::GetRebalanceOldElements;
+
+RebalanceResult RebalanceMesh(const IoData &iodata, std::unique_ptr<mfem::ParMesh> &mesh,
+                              MeshEntityCounts *out_counts, NodalFields *fields)
 {
   BlockTimer bt0(Timer::REBALANCE);
   MPI_Comm comm = mesh->GetComm();
 
   // If there is more than one processor, may perform rebalancing: a nonconforming mesh
   // before it is saved, so that each process prints about as many elements.
+  RebalanceResult result;
   const double ratio = GetImbalanceRatio(*mesh);
   const double tol = iodata.model.refinement.maximum_imbalance;
   if (ratio > tol && mesh->Nonconforming())
@@ -3183,6 +3197,7 @@ double RebalanceMesh(const IoData &iodata, std::unique_ptr<mfem::ParMesh> &mesh,
     {
       fields->Update();
     }
+    result.moved = true;
   }
 
   if (iodata.model.refinement.save_adapt_mesh)
@@ -3232,11 +3247,32 @@ double RebalanceMesh(const IoData &iodata, std::unique_ptr<mfem::ParMesh> &mesh,
 
   if (ratio > tol && !mesh->Nonconforming())
   {
-    // Without access to a refinement tree, partitioning must be done on the root processor
-    // and then redistributed.
-    RebalanceConformalMesh(mesh, fields);
+    // The elements move in parallel to the processes of the partition (consecutive elements
+    // when PT-Scotch finds none), with their vertex orders and refinement marks: the mesh
+    // object is kept, and no process holds the whole mesh, or its graph. MFEM moves only
+    // meshes of triangles or tetrahedra, which conformal refinement makes. Any other
+    // conformal mesh keeps its distribution, the same on all processes (the mesh generator
+    // of a ParMesh is global), and the caller warns with the reason.
+    if (mesh->MeshGenerator() != 1)
+    {
+      result.reason = "MFEM moves only meshes of triangles or tetrahedra in parallel";
+    }
+    else
+    {
+      mesh->Rebalance(GetMeshPartitioning(comm, mesh.get()));
+      if (fields)
+      {
+        fields->Update();
+      }
+      result.moved = true;
+    }
   }
-  return ratio;
+  result.ratio_before = result.ratio_after = ratio;
+  if (result.moved)
+  {
+    result.ratio_after = GetImbalanceRatio(*mesh);
+  }
+  return result;
 }
 
 fs::path PreprocessedMeshPath(const IoData &iodata)
@@ -6385,54 +6421,6 @@ std::vector<double> ScatterNodeParts(MPI_Comm comm, MPI_Comm node_comm,
     MPI_Recv(part.data(), len, MPI_DOUBLE, 0, node_rank, node_comm, MPI_STATUS_IGNORE);
   }
   return part;
-}
-
-void RebalanceConformalMesh(std::unique_ptr<mfem::ParMesh> &pmesh,
-                            mesh::NodalFields *fields)
-{
-  // Write the parallel mesh to a stream as a serial mesh, then read back in and partition.
-  MPI_Comm comm = pmesh->GetComm();
-  constexpr bool generate_edges = false, generate_bdr = false, refine = true,
-                 fix_orientation = false;
-  std::unique_ptr<mfem::Mesh> smesh;
-  if constexpr (false)
-  {
-    // Write the serial mesh to a stream and read that through the Mesh constructor.
-    std::ostringstream fo(std::stringstream::out);
-    // fo << std::fixed;
-    fo << std::scientific;
-    fo.precision(MSH_FLT_PRECISION);
-    pmesh->PrintAsSerial(fo);
-    if (Mpi::Root(comm))
-    {
-      smesh = std::make_unique<mfem::Mesh>(fo, generate_edges, refine, fix_orientation);
-    }
-  }
-  else
-  {
-    // Directly ingest the generated Mesh and release the no longer needed memory. The
-    // design velocities are gathered at their positions, to be reassigned once the serial
-    // mesh is finalized.
-    const auto record = fields ? fields->GatherRecord() : mesh::NodalFields::Record{};
-    smesh = std::make_unique<mfem::Mesh>(pmesh->GetSerialMesh(0));
-    if (Mpi::Root(comm))
-    {
-      smesh->FinalizeTopology(generate_bdr);
-      smesh->Finalize(refine, fix_orientation);
-      if (fields)
-      {
-        fields->Reassign(*smesh, record);
-      }
-    }
-    else
-    {
-      smesh.reset();
-    }
-  }
-
-  // (Re)-construct the parallel mesh.
-  const auto partitioning = mesh::GetMeshPartitioning(comm, smesh.get());
-  pmesh = DistributeMesh(comm, smesh, partitioning.GetData(), "", fields);
 }
 
 void RegionRefine(const config::RefinementData &refinement, mfem::Mesh &mesh,

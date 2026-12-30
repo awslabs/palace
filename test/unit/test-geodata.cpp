@@ -1278,10 +1278,14 @@ TEST_CASE("Mesh with fewer elements than processes", "[geodata][Serial][Parallel
   CHECK(mesh::GetImbalanceRatio(*mesh) == 1.0);
 
   // Refined, its eight elements are on the first process: a process without elements makes
-  // the rebalancing of either mesh due.
+  // the rebalancing of either mesh due. The nonconformal mesh moves; the conformal one, of
+  // hexahedra, which MFEM does not move in parallel (conformal refinement makes triangles
+  // and tetrahedra only), keeps its distribution.
   mesh->UniformRefinement();
-  const double ratio = mesh::RebalanceMesh(iodata, mesh);
-  CHECK((ratio > iodata.model.refinement.maximum_imbalance) == (Mpi::Size(comm) > 1));
+  const auto result = mesh::RebalanceMesh(iodata, mesh);
+  CHECK((result.ratio_before > iodata.model.refinement.maximum_imbalance) ==
+        (Mpi::Size(comm) > 1));
+  CHECK(result.moved == (nonconformal && Mpi::Size(comm) > 1));
   CHECK(mesh->Nonconforming() == nonconformal);
   CHECK(mesh->GetGlobalNE() == 8);
   int ne = mesh->GetNE();
