@@ -3033,6 +3033,8 @@ TEST_CASE(
   CHECK(rows(ServingCellLedgers(MPI_COMM_SELF, cells, classify, 2, density, {}, &keys)) ==
         plain);
   CHECK((keys.formed && !keys.keyed.empty()));
+  CHECK(keys.keyed.capacity() == keys.keyed.size());  // kept with no spare capacity
+  CHECK(keys.box_shares.capacity() == keys.box_shares.size());
   CHECK(rows(ServingCellLedgers(MPI_COMM_SELF, cells, classify, 2, density, {}, &keys)) ==
         plain);
   CHECK_THROWS_AS(ServingCellLedgers(MPI_COMM_SELF, cells, other, 2, density, {}, &keys),

@@ -1123,6 +1123,10 @@ ServingCellLedgers(MPI_Comm comm, const SurfaceCells &cells, const CellClassifie
     Mpi::GlobalMax(1, &largest_area, comm);
     kept.e_area = owners::ScaleExponent(largest_area);  // one value on every rank
     kept.formed = true, kept.table = &classify.Table(), kept.cells = &cells;
+    if (keys != nullptr)  // kept to the next call: no spare capacity (96 B a keyed sample)
+    {
+      keyed.shrink_to_fit(), box_shares.shrink_to_fit();
+    }
   }
   const int e_area = kept.e_area;
   std::vector<owners::CellLedger> out;
