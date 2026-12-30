@@ -3882,6 +3882,18 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     its seam: its discontinuous nodes are kept, straight (order 1), instead of removed with
     the seam they hold, which left the elements across the seam with the wrong geometry;
     every other mesh is read as before.
+  - THE OWNER CELLS' CANDIDATE GRID HELD AS RUNS OF CELL BLOCKS, WITH EVERY OUTPUT
+    UNCHANGED: a process's grid holds the same set of cell blocks as before, now as runs
+    along one axis (per column of blocks, the intervals it holds), so that a flat element
+    of size S costs of order (S / b)^2 runs for blocks of size b, where every block was
+    listed before (of order (S / b)^3: a coarse face is widened by its own radius along its
+    normal too), and a query checks one run a column of the blocks it reads; the runs added
+    since the last compaction alone are sorted and merged. A face about 1 mm across at
+    R = 1.9 um (blocks of 7.6 um) costs about 110 thousand runs instead of 22 million
+    listed blocks, in the owner cells' stage of the matching and in the serving's cut.
+    Every answer and every stop of the grid (the same block named in the same words) is as
+    before. The log adds one line for the owner cells' stage of the matching: the process
+    high-water mark before and after it and its seconds.
 
 #### Bug Fixes
 
