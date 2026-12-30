@@ -2994,7 +2994,6 @@ void PostOperator<solver_t>::MeasureAndPrintReduced(int ex_idx, int step,
   MeasureSParameter();
 
   // Surface fluxes, interface energies, and probes from the precomputed basis forms.
-  measurement_cache.surface_flux_i.clear();
   measurement_cache.surface_flux_i.reserve(surf_post_op.flux_surfs.size());
   for (const auto &[idx, data] : surf_post_op.flux_surfs)
   {
@@ -3024,7 +3023,6 @@ void PostOperator<solver_t>::MeasureAndPrintReduced(int ex_idx, int step,
     measurement_cache.surface_flux_i.emplace_back(
         Measurement::FluxData{idx, phi, data.type});
   }
-  measurement_cache.interface_eps_i.clear();
   if (const auto energy_electric_all = measurement_cache.ElectricEnergyNormalization())
   {
     for (const auto &entry : surf_post_op.eps_surfs)
@@ -3046,10 +3044,6 @@ void PostOperator<solver_t>::MeasureAndPrintReduced(int ex_idx, int step,
           idx, energy, loss_tangent_delta, energy_participation, quality_factor});
     }
   }
-  measurement_cache.probe_E_field.clear();
-  measurement_cache.probe_En_field.clear();
-  measurement_cache.probe_Bt_field.clear();
-  measurement_cache.probe_B_field.clear();
 #if defined(MFEM_USE_GSLIB)
   if (!interp_op.GetProbes().empty())
   {
