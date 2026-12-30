@@ -4282,18 +4282,12 @@ TEST_CASE_METHOD(palace::test::SharedTempDir,
   // A modal part, whose version marks the records as remainders: read back with its record,
   // and incomplete without it.
   m.modal.lambda = {{-0.1, 2.0}};
-  m.modal.norm = {{1.0, 0.5}};
-  m.modal.uK = {{{1.0, 0.0}, {0.0, 1.0}}};
-  m.modal.uC = {{{0.5, 0.0}, {0.0, 0.0}}};
-  m.modal.uM = {{{0.25, 0.0}, {0.0, -0.25}}};
+  m.modal.u = {{{1.0, 0.0}, {0.0, 1.0}}};
   m.WriteHeader(path);
   m.WriteModes(path);
   saved.ReadHeader(path, Mpi::World());
   CHECK(saved.modal.lambda == m.modal.lambda);
-  CHECK(saved.modal.norm == m.modal.norm);
-  CHECK(saved.modal.uK == m.modal.uK);
-  CHECK(saved.modal.uC == m.modal.uC);
-  CHECK(saved.modal.uM == m.modal.uM);
+  CHECK(saved.modal.u == m.modal.u);
   m.WriteHeader(path);
   CHECK_THROWS_WITH(saved.ReadHeader(path, Mpi::World()),
                     ContainsSubstring("is incomplete"));
@@ -7085,8 +7079,8 @@ TEST_CASE("EnvironmentModes are the poles of the condensed environment",
   // The modes of the environment held on Γ above a shift, by the factors of its
   // condensation there (MUMPS's, and the hierarchical condensation's kept over its tree),
   // against the dense quadratic eigenvalue problem of its interior: the eigenvalues, and
-  // the terms of each mode, u uᵀ / n of S_E at the shift and (φᵀ v)² / n of a pairing,
-  // which the normalization makes independent of the eigenvector's scale. Damped by a
+  // the terms of each mode, u uᵀ of S_E and (φᵀ v)² of a pairing, which the normalization
+  // makes independent of the eigenvector's scale. Damped by a
   // lumped port in the environment (a quadratic problem), and undamped, excited by a
   // surface current (linear in ω²).
   const bool damped = GENERATE(true, false);
@@ -7268,18 +7262,11 @@ TEST_CASE("EnvironmentModes are the poles of the condensed environment",
         v_full[i] = {vr(idx[i]), vi(idx[i])};
       }
     }
-    // Each mode's u(ω) on Γ at rank 0, in interface order.
+    // Each mode's u on Γ at rank 0, in interface order.
     std::vector<std::vector<std::complex<double>>> u(modes.size());
     for (std::size_t k = 0; k < modes.size(); k++)
     {
-      const auto &mode = modes[k];
-      std::vector<std::complex<double>> u_loc(mode.uK.size());
-      for (std::size_t i = 0; i < u_loc.size(); i++)
-      {
-        u_loc[i] = mode.uK[i] + std::complex<double>(0.0, omega) * mode.uC[i] -
-                   omega * omega * mode.uM[i];
-      }
-      u[k] = iface.GatherRows(comm, u_loc, 1);
+      u[k] = iface.GatherRows(comm, modes[k].u, 1);
     }
     if (!root)
     {
@@ -7290,9 +7277,6 @@ TEST_CASE("EnvironmentModes are the poles of the condensed environment",
     // basis of its eigenspace, when the eigensolver gave all of it.
     auto near = [](std::complex<double> a, std::complex<double> b)
     { return std::abs(a - b) <= 1.0e-6 * std::max(std::abs(a), std::abs(b)); };
-    const Matrix Age = Kd.bottomLeftCorner(nG, nE) +
-                       std::complex<double>(0.0, omega) * Cd.bottomLeftCorner(nG, nE) -
-                       omega * omega * Md.bottomLeftCorner(nG, nE);
     std::vector<char> done(modes.size(), 0);
     int checked = 0;
     for (std::size_t k = 0; k < modes.size(); k++)
@@ -7323,14 +7307,14 @@ TEST_CASE("EnvironmentModes are the poles of the condensed environment",
           {
             for (int b = 0; b < nG; b++)
             {
-              T(a, b) += u[l][a] * u[l][b] / modes[l].norm;
+              T(a, b) += u[l][a] * u[l][b];
             }
           }
           REQUIRE(modes[l].pairings.size() == 1);
-          p += modes[l].pairings[0] * modes[l].pairings[0] / modes[l].norm;
+          p += modes[l].pairings[0] * modes[l].pairings[0];
         }
       }
-      // The dense eigenvectors Φ of the cluster: its term U G^-1 Uᵀ with U = A_ΓE Φ and
+      // The dense eigenvectors Φ of the cluster: its term U G^-1 Uᵀ with U = A_ΓE(λ) Φ and
       // G = Φᵀ (2λM + C) Φ, which is independent of the basis.
       std::vector<int> cols;
       for (int j = 0; j < lambda_ref.size(); j++)
@@ -7352,7 +7336,10 @@ TEST_CASE("EnvironmentModes are the poles of the condensed environment",
             Phi.transpose() *
             (2.0 * lambda * Md.topLeftCorner(nE, nE) + Cd.topLeftCorner(nE, nE)) * Phi;
         const Eigen::PartialPivLU<Matrix> Glu(G);
-        const Matrix U = Age * Phi;
+        const Matrix U =
+            (Kd.bottomLeftCorner(nG, nE) + lambda * Cd.bottomLeftCorner(nG, nE) +
+             lambda * lambda * Md.bottomLeftCorner(nG, nE)) *
+            Phi;
         T_ref = U * Glu.solve(U.transpose());
         Eigen::VectorXcd pv(count_ref);
         for (int c = 0; c < count_ref; c++)
@@ -7565,7 +7552,7 @@ TEST_CASE_METHOD(palace::test::SharedTempDir,
   const int nt = fes.GetTrueVSize();
   auto model = SampleEnvironmentModel(iodata, space_op);
   auto exact = ExactEnvironmentModel(exact_io, space_op);
-  REQUIRE(model->NumRecords() > EnvironmentOperator::kModalTerms);
+  REQUIRE(model->NumRecords() > 2);
   // The saved model holds the two modes of the band, at least, apart, with the band of the
   // sweep and a search that reached the top of its window.
   {
