@@ -929,15 +929,8 @@ void HierarchicalSchurSolverT<T>::Factor(bool first)
   // entries of its node there, its leaf's Schur complement and its front of the depth below
   // to the lower triangle of their parents' fronts (see EliminateFront), each of which is
   // then assembled and eliminated.
-  std::vector<double> level_seconds, level_flops, level_fastest;
-  std::vector<std::array<double, 11>> level_slowest;
-  // The tiles of each level's fronts in BLR: compressed, dense, dropped, the sum of the
-  // ranks, the entries stored and dense, and the compressed and dense tiles and the ranks
-  // by the third of V of their panel.
-  std::vector<std::array<double, 15>> level_blr;
-  // Each level's exchange: whether by records, its volume (bytes sent), and the time of its
-  // packing, of the exchange itself and of its assembly.
-  std::vector<std::array<double, 5>> level_exchange;
+  double t_fronts = 0.0;
+  BlrStats blr;
   if (plans.size() != fronts.size())
   {
     plans.assign(fronts.size(), LevelPlan{});
@@ -1036,8 +1029,6 @@ void HierarchicalSchurSolverT<T>::Factor(bool first)
       }
     }
     {
-      std::array<double, 5> ex = {records ? 1.0 : 0.0, 0.0, MPI_Wtime() - t, 0.0, 0.0};
-      double t0 = MPI_Wtime();
       if (fr.grid->InGrid())
       {
         fr.front.assign(fr.grid->LocalSize(), T(0.0));
@@ -1049,11 +1040,8 @@ void HierarchicalSchurSolverT<T>::Factor(bool first)
         for (int q = 0; q < nranks; q++)
         {
           plan.send[q] = static_cast<int>(out[q].size());
-          ex[1] += static_cast<double>(sizeof(GridEntry<T>)) * plan.send[q];
         }
         const auto in = exchange(std::move(out));
-        ex[3] = MPI_Wtime() - t0;
-        t0 = MPI_Wtime();
         plan.runs.clear();
         for (const auto &e : in)
         {
@@ -1079,11 +1067,8 @@ void HierarchicalSchurSolverT<T>::Factor(bool first)
               static_cast<int>(values[q].size()) == plan.send[q],
               "HierarchicalSchurSolver: the entries of a level are not those of its "
               "plan!");
-          ex[1] += static_cast<double>(sizeof(T)) * plan.send[q];
         }
         const auto rbuf = exchange(std::move(values));
-        ex[3] = MPI_Wtime() - t0;
-        t0 = MPI_Wtime();
         std::size_t e = 0;
         for (const auto &[k, len] : plan.runs)
         {
@@ -1093,165 +1078,34 @@ void HierarchicalSchurSolverT<T>::Factor(bool first)
           }
         }
       }
-      ex[4] = MPI_Wtime() - t0;
-      level_exchange.push_back(ex);
     }
     const double t_assembled = Wall(comm);
     t_exchange += t_assembled - t;
-    FrontSeconds stages;
-    BlrStats blr;
-    double flops = 0.0;
     if (compression_tol > 0.0 && !keep)
     {
-      // Each process's flops, the front's their sum.
-      flops = EliminateFrontBlr(*fr.grid, fr.front, fr.nv, fr.nb, layout[fr.id + 1].nborder,
-                                compression_tol, &stages, &blr);
-      MPI_Allreduce(MPI_IN_PLACE, &flops, 1, MPI_DOUBLE, MPI_SUM, fr.comm);
+      EliminateFrontBlr(*fr.grid, fr.front, fr.nv, fr.nb, layout[fr.id + 1].nborder,
+                        compression_tol, &blr);
     }
     else
     {
-      flops = EliminateFront(*fr.grid, fr.front, fr.nv, fr.nb, &stages,
-                             keep ? &fr.kept : nullptr);
+      EliminateFront(*fr.grid, fr.front, fr.nv, fr.nb, keep ? &fr.kept : nullptr);
     }
-    level_blr.push_back(
-        {static_cast<double>(blr.compressed), static_cast<double>(blr.dense),
-         static_cast<double>(blr.dropped), static_cast<double>(blr.rank_sum),
-         blr.stored_entries, blr.dense_entries, static_cast<double>(blr.compressed_by[0]),
-         static_cast<double>(blr.compressed_by[1]),
-         static_cast<double>(blr.compressed_by[2]), static_cast<double>(blr.dense_by[0]),
-         static_cast<double>(blr.dense_by[1]), static_cast<double>(blr.dense_by[2]),
-         static_cast<double>(blr.rank_by[0]), static_cast<double>(blr.rank_by[1]),
-         static_cast<double>(blr.rank_by[2])});
-    const double own =
-        fr.grid->InGrid() ? MPI_Wtime() - t_assembled : std::numeric_limits<double>::max();
-    // The front's sizes, processes, time and stages (each of its slowest process), for
-    // the slowest front of the depth.
-    std::array<double, 11> slowest = {static_cast<double>(fr.nv),
-                                      static_cast<double>(fr.nb),
-                                      static_cast<double>(Mpi::Size(fr.comm)),
-                                      static_cast<double>(fr.grid->NumProcessRows()),
-                                      static_cast<double>(fr.grid->NumProcessCols()),
-                                      flops,
-                                      fr.grid->InGrid() ? own : 0.0,
-                                      stages.blocks,
-                                      stages.exchanges,
-                                      stages.panels,
-                                      stages.rest};
-    MPI_Allreduce(MPI_IN_PLACE, slowest.data() + 6, 5, MPI_DOUBLE, MPI_MAX, fr.comm);
-    level_slowest.push_back(slowest);
-    flops = (Mpi::Rank(fr.comm) == 0) ? flops : 0.0;  // once per front
     t = Wall(comm);
-    level_seconds.push_back(t - t_assembled);
-    level_flops.push_back(flops);
-    level_fastest.push_back(own);
+    t_fronts += t - t_assembled;
   }
 
-  // The time of the stages (each that of its slowest leaf or node, with the fastest's), and
-  // the fronts' by level, from the deepest.
-  MPI_Allreduce(MPI_IN_PLACE, level_flops.data(), static_cast<int>(level_flops.size()),
-                MPI_DOUBLE, MPI_SUM, comm);
-  MPI_Allreduce(MPI_IN_PLACE, level_fastest.data(), static_cast<int>(level_fastest.size()),
-                MPI_DOUBLE, MPI_MIN, comm);
-  const double leaf_own = t_own;
+  // The time of the stages, each that of its slowest process, and the part of the fronts'
+  // L21 that the compression stores.
   MPI_Allreduce(MPI_IN_PLACE, &t_own, 1, MPI_DOUBLE, MPI_MIN, comm);
-  double t_fronts = 0.0, flops = 0.0;
-  std::string by_level;
-  for (std::size_t l = 0; l < level_seconds.size(); l++)
-  {
-    t_fronts += level_seconds[l];
-    flops += level_flops[l];
-    by_level += fmt::format("{}{:.1f} ({:.1f})", (l > 0) ? ", " : "", level_seconds[l],
-                            level_fastest[l]);
-  }
+  Mpi::GlobalSum(2, blr.entries.data(), comm);
   Mpi::Print(comm,
              " Hierarchical condensation in {:.1f} s: leaves {:.1f} s (the fastest {:.1f} "
-             "s), fronts {:.1f} s (by level from the deepest, with the fastest node: {} s; "
-             "{:.2e} flops at {:.0f} Gflop/s), exchanges {:.1f} s\n",
-             t - t_start + (first ? t_leaf : 0.0), t_leaf, t_own, t_fronts, by_level, flops,
-             flops / std::max(t_fronts, 1.0e-9) / 1.0e9, t_exchange);
-
-  // The slowest front of each level: its sizes, processes and grid, and the time of the
-  // stages of its elimination (see EliminateFront).
-  for (std::size_t l = 0; l < level_slowest.size(); l++)
-  {
-    auto &f = level_slowest[l];
-    struct
-    {
-      double seconds;
-      int rank;
-    } mine = {f[6], Mpi::Rank(comm)};
-    MPI_Allreduce(MPI_IN_PLACE, &mine, 1, MPI_DOUBLE_INT, MPI_MAXLOC, comm);
-    MPI_Bcast(f.data(), static_cast<int>(f.size()), MPI_DOUBLE, mine.rank, comm);
-    std::string blr;
-    if (compression_tol > 0.0 && !keep)
-    {
-      // The level's tiles, of all its fronts (in BLR unless the factors are kept).
-      auto &z = level_blr[l];
-      MPI_Allreduce(MPI_IN_PLACE, z.data(), static_cast<int>(z.size()), MPI_DOUBLE, MPI_SUM,
-                    comm);
-      const double tiles = std::max(z[0] + z[1] + z[2], 1.0);
-      std::string thirds;
-      for (int q = 0; q < 3; q++)
-      {
-        thirds += fmt::format("{}{:.1f} ({:.1f}%)", (q > 0) ? " / " : "",
-                              z[12 + q] / std::max(z[6 + q], 1.0),
-                              100.0 * z[9 + q] / std::max(z[6 + q] + z[9 + q], 1.0));
-      }
-      blr = fmt::format("; in BLR, {:.0f} tiles: {:.1f}% compressed (mean rank {:.1f}), "
-                        "{:.1f}% dense, {:.1f}% dropped, storing {:.1f}%; by the thirds of "
-                        "V, the mean rank (dense) {}",
-                        tiles, 100.0 * z[0] / tiles, z[3] / std::max(z[0], 1.0),
-                        100.0 * z[1] / tiles, 100.0 * z[2] / tiles,
-                        100.0 * z[4] / std::max(z[5], 1.0), thirds);
-    }
-    Mpi::Print(
-        comm,
-        "  Fronts, level {:d}: the slowest of {:d} + {:d} rows on {:d} processes ({:d} "
-        "x {:d}) in {:.1f} s ({:.0f} Gflop/s): blocks {:.1f} s, exchanges {:.1f} s, "
-        "panels {:.1f} s, the rest {:.1f} s{}\n",
-        l + 1, static_cast<long long>(f[0]), static_cast<long long>(f[1]),
-        static_cast<int>(f[2]), static_cast<int>(f[3]), static_cast<int>(f[4]), f[6],
-        f[5] / std::max(f[6], 1.0e-9) / 1.0e9, f[7], f[8], f[9], f[10], blr);
-  }
-
-  // Each level's exchange: its volume, and the time of its stages, each of the slowest
-  // process.
-  for (std::size_t l = 0; l < level_exchange.size(); l++)
-  {
-    auto &ex = level_exchange[l];
-    MPI_Allreduce(MPI_IN_PLACE, &ex[1], 1, MPI_DOUBLE, MPI_SUM, comm);
-    MPI_Allreduce(MPI_IN_PLACE, &ex[2], 3, MPI_DOUBLE, MPI_MAX, comm);
-    Mpi::Print(comm,
-               "  Exchange, level {:d}: {:.1f} GB of {} in {:.1f} s: packing {:.1f} s, the "
-               "exchange {:.1f} s, assembly {:.1f} s\n",
-               l + 1, ex[1] / 1.0e9, (ex[0] > 0.0) ? "records" : "values",
-               ex[2] + ex[3] + ex[4], ex[2], ex[3], ex[4]);
-  }
-
-  // Each leaf: its rows, its boundary, its processes, and the flops and the time (of its
-  // slowest process) of its factorization.
-  const int nl = static_cast<int>(leaf_np.size());
-  std::vector<double> stats(5 * static_cast<std::size_t>(nl), 0.0);
-  if (leaf)
-  {
-    double *s = stats.data() + 5 * static_cast<std::size_t>(work_leaf);
-    s[0] = static_cast<double>(leaf_rows[work_leaf]);
-    s[1] = static_cast<double>(work_boundary.size());
-    s[2] = leaf_np[work_leaf];
-    s[3] = leaf->Flops();
-    s[4] = leaf_own;
-  }
-  MPI_Allreduce(MPI_IN_PLACE, stats.data(), 5 * nl, MPI_DOUBLE, MPI_MAX, comm);
-  for (int k = 0; k < nl; k++)
-  {
-    const double *s = stats.data() + 5 * static_cast<std::size_t>(k);
-    Mpi::Print(comm,
-               "  Leaf {:d}: {:d} rows, {:d} on its boundary, on {:d} process{}: {:.2e} "
-               "flops in {:.1f} s ({:.0f} Gflop/s)\n",
-               k, static_cast<long long>(s[0]), static_cast<long long>(s[1]),
-               static_cast<int>(s[2]), (s[2] > 1.0) ? "es" : "", s[3], s[4],
-               s[3] / std::max(s[4], 1.0e-9) / 1.0e9);
-  }
+             "s), fronts {:.1f} s{}, exchanges {:.1f} s\n",
+             t - t_start + (first ? t_leaf : 0.0), t_leaf, t_own, t_fronts,
+             (blr.entries[1] > 0.0) ? fmt::format(" (compressed to {:.1f}%)",
+                                                  100.0 * blr.entries[0] / blr.entries[1])
+                                    : "",
+             t_exchange);
 }
 
 template <typename T>
@@ -2064,7 +1918,7 @@ std::vector<T> EliminateLeadingBlr(const BlockCyclicGrid &grid, std::vector<T> &
 {
   MFEM_VERIFY(F.size() == grid.LocalSize() && target.Size() == grid.Size() - nv,
               "EliminateLeadingBlr: wrong sizes of the matrix or of its grids!");
-  EliminateFrontBlr(grid, F, nv, grid.Size() - nv, nborder, tol, nullptr, stats);
+  EliminateFrontBlr(grid, F, nv, grid.Size() - nv, nborder, tol, stats);
   return ReleaseTrailing(grid.GetComm(), &grid, F, nv, target);
 }
 
@@ -2105,7 +1959,7 @@ EliminateLeadingComplex(const BlockCyclicGrid &grid, std::vector<double> &&real,
   {
     return EliminateLeading(grid, std::move(F), nv, target);
   }
-  EliminateFront(grid, F, nv, grid.Size() - nv, nullptr, kept);
+  EliminateFront(grid, F, nv, grid.Size() - nv, kept);
   auto trailing = ReleaseTrailing(comm, &grid, F, nv, target);
   F.resize(grid.InGrid()
                ? static_cast<std::size_t>(grid.LeadingDim()) *
