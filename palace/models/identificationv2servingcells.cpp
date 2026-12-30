@@ -1013,10 +1013,35 @@ std::array<std::int32_t, 4> WholeEntries(std::span<const owners::OwnedSample> sa
 }
 }  // namespace
 
+std::uint64_t KeyedListPrint(std::span<const LedgerKeyedSample> keyed,
+                             const owners::OwnerCellsResult &cut)
+{
+  const auto mix = [](std::uint64_t z)  // SplitMix64's finalizer
+  {
+    z = (z ^ (z >> 30)) * 0xbf58476d1ce4e5b9ULL;
+    z = (z ^ (z >> 27)) * 0x94d049bb133111ebULL;
+    return z ^ (z >> 31);
+  };
+  std::uint64_t h = mix(keyed.size());
+  for (const LedgerKeyedSample &s : keyed)
+  {
+    const std::int32_t slot = (s.own && s.sample < cut.samples.size())
+                                  ? cut.samples[s.sample].box
+                                  : std::int32_t{-1};
+    for (const std::int64_t v : {static_cast<std::int64_t>(s.sample), std::int64_t{s.entry},
+                                 std::int64_t{slot}, std::int64_t{s.type_whole}})
+    {
+      h = mix(h ^ (static_cast<std::uint64_t>(v) + 0x9e3779b97f4a7c15ULL));
+    }
+  }
+  return h;
+}
+
 std::vector<owners::CellLedger>
 ServingCellLedgers(MPI_Comm comm, const SurfaceCells &cells, const CellClassifier &classify,
                    std::size_t parts, const SurfaceDensity &density,
-                   const DensityPart &density_part, LedgerKeys *keys, LedgerTerms *terms)
+                   const DensityPart &density_part, LedgerKeys *keys, LedgerTerms *terms,
+                   std::size_t first_part)
 {
   const auto started = std::chrono::steady_clock::now();  // its stage line (WR-R25 (A))
   const owners::OwnerCellsResult &res = cells.result;
@@ -1123,6 +1148,7 @@ ServingCellLedgers(MPI_Comm comm, const SurfaceCells &cells, const CellClassifie
     Mpi::GlobalMax(1, &largest_area, comm);
     kept.e_area = owners::ScaleExponent(largest_area);  // one value on every rank
     kept.formed = true, kept.table = &classify.Table(), kept.cells = &cells;
+    kept.list_print = KeyedListPrint(keyed, res);
     if (keys != nullptr)  // kept to the next call: no spare capacity (96 B a keyed sample)
     {
       keyed.shrink_to_fit(), box_shares.shrink_to_fit();
@@ -1151,6 +1177,12 @@ ServingCellLedgers(MPI_Comm comm, const SurfaceCells &cells, const CellClassifie
       {
         throw std::logic_error("the kept terms are another call's samples'");
       }
+      if (read && (part->cells != &cells || part->list_print != kept.list_print))
+      {
+        throw std::logic_error(part->cells != &cells
+                                   ? "the kept terms were formed on another cut"
+                                   : "the kept terms were formed on another keyed list");
+      }
       const std::int64_t outside = SamplesOutsideByDesignOnRank(),
                          unconverged = SamplesUnconvergedOnRank();
       term.resize(keyed.size());  // a read part's: its size already
@@ -1177,6 +1209,8 @@ ServingCellLedgers(MPI_Comm comm, const SurfaceCells &cells, const CellClassifie
       {
         part->formed = true, part->outside = SamplesOutsideByDesignOnRank() - outside;
         part->unconverged = SamplesUnconvergedOnRank() - unconverged;
+        part->cells = &cells, part->list_print = kept.list_print;
+        part->part = static_cast<std::int64_t>(first_part + f);
       }
     }
     catch (const std::exception &err)

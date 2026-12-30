@@ -256,7 +256,8 @@ using SurfaceDensity =
 // nothing) is called on every rank before part f's first density, outside its terms: the
 // caller's collective work for that part (W6b: Palace's E of the part); its throw on any
 // rank is told on every rank as the density's. `keys` and `terms` (none: the call's own):
-// the keyed samples and the parts' terms kept from one call to the next (below).
+// the keyed samples and the parts' terms kept from one call to the next (below); the call's
+// part f is the caller's part first_part + f.
 // Collective.
 using DensityPart = std::function<void(std::size_t f)>;
 // THE KEYED SAMPLES KEPT FROM ONE CALL TO THE NEXT (`keys`): a sample's key reads the cut,
@@ -285,26 +286,38 @@ struct LedgerKeys
   std::vector<LedgerKeyedSample> keyed;
   std::vector<std::pair<std::size_t, std::int32_t>> box_shares;  // (keyed, its share slot)
   int e_area = 0;                                                // the ranks' area scale
+  std::uint64_t list_print = 0;  // the keyed list's fingerprint (KeyedListPrint): a guard
 };
 // A PART'S TERMS KEPT (`terms`, by the call's part): its terms (weight x density at each
 // keyed sample, in their order) and this rank's samples accepted by their image while they
 // were formed (SamplesOutsideByDesignOnRank, SamplesUnconvergedOnRank). A part not formed
 // is formed by the call and left there; a formed part is read (no density_part, no density)
 // and its image counts added back to the rank's: the counts, terms and ledgers of a call
-// that formed them. Terms of another number of keyed samples: std::logic_error told on
+// that formed them. A formed part keeps the cut, its keyed list's fingerprint and the
+// caller's index of the part (first_part + the call's part) it was formed for: a read of
+// terms of another number of keyed samples, cut or keyed list is a std::logic_error told on
 // every rank.
 struct LedgerPartTerms
 {
   bool formed = false;
   std::vector<double> term;
   std::int64_t outside = 0, unconverged = 0;
+  const SurfaceCells *cells = nullptr;  // the cut they were formed on
+  std::uint64_t list_print = 0;         // their keyed list's fingerprint
+  std::int64_t part = -1;               // the caller's index of their part
 };
 using LedgerTerms = std::vector<LedgerPartTerms>;
+// The keyed list's fingerprint: SplitMix64's finalizer folded over each keyed sample's
+// index, entry, own slot and Type's whole slot, in the list's order. A GUARD ONLY: no
+// value, count or decision reads it; two lists alike in it can only let a wrong read pass,
+// never stop a right one (the same list always gives the same print).
+std::uint64_t KeyedListPrint(std::span<const LedgerKeyedSample> keyed,
+                             const owners::OwnerCellsResult &cut);
 std::vector<owners::CellLedger>
 ServingCellLedgers(MPI_Comm comm, const SurfaceCells &cells, const CellClassifier &classify,
                    std::size_t parts, const SurfaceDensity &density,
                    const DensityPart &density_part = {}, LedgerKeys *keys = nullptr,
-                   LedgerTerms *terms = nullptr);
+                   LedgerTerms *terms = nullptr, std::size_t first_part = 0);
 // The ledgers' slot of THE TYPE'S WHOLE (WR-R37): 2 n + t for n target entries and an
 // entry's type t (TargetEntry::type, InterfaceDielectric as an integer); std::logic_error
 // for a type that is not one.

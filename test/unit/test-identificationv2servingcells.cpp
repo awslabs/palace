@@ -3058,6 +3058,36 @@ TEST_CASE(
   CHECK_THROWS_AS(
       ServingCellLedgers(MPI_COMM_SELF, cells, classify, 2, density, {}, nullptr, &terms),
       std::runtime_error);
+  // A part's terms keep their cut, their keyed list's print and the caller's part: read
+  // on another cut (a copy: the same keyed list) or another keyed list (its print changed),
+  // a named stop. The print: the same list gives the same print; one entry changed, not.
+  LedgerTerms fresh;
+  ServingCellLedgers(MPI_COMM_SELF, cells, classify, 2, density, {}, nullptr, &fresh);
+  CHECK((fresh.size() == 2 && fresh[0].cells == &cells && fresh[1].part == 1 &&
+         fresh[0].part == 0 && fresh[1].list_print == keys.list_print));
+  const auto stop = [&](const SurfaceCells &c, LedgerTerms kept) -> std::string
+  {
+    try
+    {
+      ServingCellLedgers(MPI_COMM_SELF, c, classify, 2, density, {}, nullptr, &kept);
+    }
+    catch (const std::exception &e)
+    {
+      return e.what();
+    }
+    return {};
+  };
+  const SurfaceCells copy = cells;
+  CHECK(stop(copy, fresh).find("the kept terms were formed on another cut") !=
+        std::string::npos);
+  LedgerTerms other_list = fresh;
+  other_list[1].list_print ^= 1;
+  CHECK(stop(cells, other_list).find("the kept terms were formed on another keyed list") !=
+        std::string::npos);
+  auto changed = keys.keyed;
+  changed[0].entry += 1;
+  CHECK(KeyedListPrint(keys.keyed, cells.result) == keys.list_print);
+  CHECK(KeyedListPrint(changed, cells.result) != keys.list_print);
   RestoreSamplesAcceptedByImage(c0[0], c0[1]);
 }
 
