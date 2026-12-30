@@ -331,7 +331,7 @@ protected:
   // region, so the plane waves with the same one share them.
   struct PlaneWaveTerm
   {
-    std::vector<int> excitations;       // Plane waves (excitation indices) of the term
+    std::vector<int> plane_waves;       // Indices of the plane waves of the term
     const Vector *tf_marker;            // True-dof marker of P_T (not owned)
     mfem::Array<int> tdofs, elements;   // Local layer true dofs and elements
     std::array<Eigen::MatrixXcd, 3> U;  // Rows of U_X on tdofs, for X = K, C, M

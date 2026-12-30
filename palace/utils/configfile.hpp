@@ -548,6 +548,10 @@ public:
 struct PlaneWaveData
 {
 public:
+  // Excitation index (positive), shared with the ports. An excitation has at most one
+  // plane wave.
+  int excitation = 0;
+
   // Volume attributes of the total-field region, inside the Huygens surface. The plane wave
   // is injected on the boundary of this region, which must be surrounded by vacuum.
   std::vector<int> attributes = {};
@@ -1165,6 +1169,8 @@ public:
   // recovered fluxes, and interface dielectric energies sum the contributions of both faces
   // (when cracked, the faces are exterior boundaries anyway).
   std::vector<int> GetSheetAttributes() const;
+  // Donor and receiver attributes of all the periodic boundary pairs.
+  std::vector<int> GetPeriodicAttributes() const;
 
   // Return the boundary attributes of boundary conditions whose faces, where they meet a 2D
   // cross-section of the mesh (the face of a wave port, or the cross-section of a boundary
@@ -1177,7 +1183,9 @@ public:
   std::vector<int> GetMeshCrackAttributes(std::optional<bool> crack_bdr_elements) const;
 
   BoundaryData() = default;
-  BoundaryData(const json &boundaries);
+  // With the plane waves of config["Domains"], there are no S-parameters, and the
+  // excitation indices of the ports are kept as given.
+  BoundaryData(const json &boundaries, const std::map<int, PlaneWaveData> &plane_wave = {});
 };
 
 // Solver Configuration.
@@ -1615,6 +1623,23 @@ public:
   SolverData(const json &solver);
 };
 
+struct SensitivityData
+{
+public:
+  // Compute the derivatives with respect to the material properties, the lumped ports, and
+  // the design parameters of the table of their velocities at the input mesh's nodes.
+  bool enabled = false;
+  std::string velocities = "";
+
+  // Write the gradients of the outputs with respect to the positions of the mesh nodes.
+  bool gradient = false;
+
+  bool empty() const { return !enabled; }
+
+  SensitivityData() = default;
+  SensitivityData(const json &sensitivity);
+};
+
 // Calculate the number of steps from [start, end) in increments of delta > 0, for end >=
 // start. Will only include end if it is a multiple of delta beyond start.
 int GetNumSteps(double start, double end, double delta);
@@ -1625,7 +1650,8 @@ ParseStringAsDirection(std::string str, bool required = true);
 
 // Validation functions for cross-field checks. Return empty string if valid, otherwise
 // return all error messages concatenated.
-std::optional<std::string> Validate(const BoundaryData &boundaries);
+std::optional<std::string> Validate(const BoundaryData &boundaries,
+                                    const std::map<int, PlaneWaveData> &plane_wave = {});
 
 }  // namespace palace::config
 

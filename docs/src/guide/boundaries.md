@@ -791,9 +791,14 @@ The `Excitation` settings can either be specified as non-negative integers or bo
     the port index and excitation index must be equal. This avoids ambiguity in the scattering
     matrix.
 
+[Plane waves](../features/planewave.md) share the excitation indices of the ports. There is no
+scattering matrix with plane waves, so the excitation indices of the ports are then kept as
+given: they are not promoted to the port `"Index"`, and need not match it.
+
 For frequency domain driven simulations only, it is possible to specify multiple excitations in the
-same simulation using different positive integers ("multi-excitation"). These excitations are
-simulated consecutively during the Palace run. The results are printed to shared csv files. When
+same simulation using different positive integers ("multi-excitation"). A uniform sweep solves
+all excitations at each frequency before the next one, and an adaptive sweep treats the
+excitations one after the other. The results are printed to shared csv files. When
 there are multiple excitations, the columns of the csv files are post-indexed by the excitation
 index (e.g. `Φ_elec[1][5] (C)` denoting the flux through surface 1 of excitation 5). The far-field
 file (`farfield-rE.csv`) is the exception: it has one row per (frequency, angle) pair so the
@@ -843,7 +848,8 @@ available for lumped ports.
     Any `"Index"` of [`"LumpedPort"`](../config/reference.md#config-boundaries-lumpedport),
     [`"WavePort"`](../config/reference.md#config-boundaries-waveport),
     [`"FloquetPort"`](../config/reference.md#config-boundaries-floquetport),
-    [`"SurfaceCurrent"`](../config/reference.md#config-boundaries-surfacecurrent), or
+    [`"SurfaceCurrent"`](../config/reference.md#config-boundaries-surfacecurrent),
+    [`"FluxLoop"`](../config/reference.md#config-boundaries-fluxloop), or
     [`"Terminal"`](../config/reference.md#config-boundaries-terminal) must be unique, including between
     different boundary conditions types (e.g. you can not have a lumped port and wave port both with
     `Index: 5`).

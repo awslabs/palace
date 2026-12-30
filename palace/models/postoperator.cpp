@@ -232,7 +232,7 @@ PostOperator<solver_t>::PostOperator(const config::ProblemData &problem,
         {
           phi += 2.0 * std::numbers::pi;
         }
-        farfield_back.emplace(idx, std::make_pair(theta, phi));
+        farfield_back.emplace(src.excitation, std::make_pair(theta, phi));
       }
     }
   }
@@ -893,9 +893,6 @@ void PostOperator<solver_t>::InitializeParaviewDataCollection(
   {
     return;
   }
-  // Close any files held by the previous collection before switching output paths.
-  paraview.reset();
-  paraview_bdr.reset();
 
   auto paraview_root = post_dir / "paraview";
   fs::path paraview_dir_v = paraview_root / OutputFolderName(solver_t);
@@ -907,8 +904,16 @@ void PostOperator<solver_t>::InitializeParaviewDataCollection(
     paraview_dir_b /= sub_folder_name;
   }
   // Set up postprocessing for output to disk.
-  paraview = {paraview_dir_v, &fem_op->GetNDSpace().GetParMesh()};
-  paraview_bdr = {paraview_dir_b, &fem_op->GetNDSpace().GetParMesh()};
+  auto [it, created] =
+      paraview_collections.try_emplace(sub_folder_name.string(), paraview_dir_v,
+                                       paraview_dir_b, fem_op->GetNDSpace().GetParMesh());
+  paraview = &it->second.domain;
+  paraview_bdr = &it->second.boundary;
+  paraview_max_cycle = &it->second.max_cycle;
+  if (!created)
+  {
+    return;
+  }
 
   const mfem::VTKFormat format = mfem::VTKFormat::BINARY32;
   const bool use_ho = true;
@@ -922,7 +927,6 @@ void PostOperator<solver_t>::InitializeParaviewDataCollection(
 
   // Output mesh coordinate units same as input.
   paraview->SetCycle(-1);
-  paraview_max_cycle = -1;
   paraview->SetDataFormat(format);
   MFEM_VERIFY(use_ceed_domain_paraview,
               "ParaView domain output requires the libCEED point-field path!");
@@ -1424,7 +1428,7 @@ void PostOperator<solver_t>::WriteParaviewFields(double time, int step)
         units.Dimensionalize<Units::ValueType::FREQUENCY>(time) / (2.0 * std::numbers::pi);
   }
   paraview->SetCycle(step);
-  paraview_max_cycle = std::max(paraview_max_cycle, step);
+  *paraview_max_cycle = std::max(*paraview_max_cycle, step);
   paraview->SetTime(paraview_time);
   paraview_bdr->SetCycle(step);
   paraview_bdr->SetTime(paraview_time);
@@ -1464,7 +1468,7 @@ void PostOperator<solver_t>::WriteParaviewFieldsFinal(const ErrorIndicator *indi
   // non-used value to make the step identifiable within the data collection.
   mfem::ParMesh &mesh = E ? *E->ParFESpace()->GetParMesh() : *B->ParFESpace()->GetParMesh();
   mesh::ScopedDimensionalizeMesh dimensional_mesh(mesh, mesh_Lc0);
-  paraview->SetCycle(paraview_max_cycle + 1);
+  paraview->SetCycle(*paraview_max_cycle + 1);
   if (paraview->GetTime() < 1.0)
   {
     paraview->SetTime(99.0);
@@ -2130,6 +2134,21 @@ void PostOperator<solver_t>::MeasureLumpedPorts(
       vi.P = port_powers.at(idx);
       vi.V = port_voltages.at(idx);
       vi.I = (std::abs(vi.V) > 0.0) ? std::conj(vi.P / vi.V) : 0.0;
+
+      // Instantaneous stored energies of the reactive branches: E_cap = 1/2 C v(t)² and
+      // E_ind = 1/2 L i_L(t)² = Φ² / (2 L), with the flux linkage Φ = ∫ v dt integrated by
+      // the time stepper.
+      if (std::abs(data.C) > 0.0)
+      {
+        vi.capacitor_energy = 0.5 * std::abs(data.C) * std::norm(vi.V);
+        measurement_cache.lumped_port_capacitor_energy += vi.capacitor_energy;
+      }
+      if (std::abs(data.L) > 0.0)
+      {
+        const double phi = lumped_port_flux_linkage.at(idx);
+        vi.inductor_energy = 0.5 * phi * phi / std::abs(data.L);
+        measurement_cache.lumped_port_inductor_energy += vi.inductor_energy;
+      }
     }
   }
 }
@@ -2240,13 +2259,10 @@ void PostOperator<solver_t>::MeasureFloquetPorts() const
       return;
     }
     // Floquet port S-parameters are normalized to the incident Floquet mode of a port, so
-    // they are not computed for the excitations with a plane wave.
-    for (const auto &[idx, src] : fem_op->GetPlaneWaveOp())
+    // they are only computed with S-parameters (see MeasureSParameters).
+    if (!fem_op->GetPortExcitations().HasSParameters())
     {
-      if (idx == measurement_cache.ex_idx)
-      {
-        return;
-      }
+      return;
     }
     // Determine if the excitation uses circular polarization (for output basis).
     bool circular_output = false;
@@ -2463,7 +2479,9 @@ void PostOperator<solver_t>::MeasureFarField() const
     {
       if (idx == measurement_cache.ex_idx)
       {
-        measurement_cache.farfield.E0 = fem_op->GetPlaneWaveOp().GetSource(idx).amplitude;
+        const auto &plane_wave_op = fem_op->GetPlaneWaveOp();
+        measurement_cache.farfield.E0 =
+            plane_wave_op.GetSource(*plane_wave_op.GetExcitationPlaneWave(idx)).amplitude;
         measurement_cache.farfield.thetaphi_back = thetaphi;
         measurement_cache.farfield.E_back = rE[i];
       }
@@ -3111,14 +3129,15 @@ double PostOperator<solver_t>::MeasureAndPrintAll(int step, const Vector &a,
 }
 
 template <ProblemType solver_t>
-double PostOperator<solver_t>::MeasureAndPrintAll(int step, const Vector &e,
-                                                  const Vector &b, double time,
-                                                  double J_coef)
+double PostOperator<solver_t>::MeasureAndPrintAll(
+    int step, const Vector &e, const Vector &b, double time, double J_coef,
+    const std::map<int, double> &lumped_port_flux_linkage)
   requires(solver_t == ProblemType::TRANSIENT)
 {
   BlockTimer bt0(Timer::POSTPRO);
   SetEGridFunction(e);
   SetBGridFunction(b);
+  this->lumped_port_flux_linkage = lumped_port_flux_linkage;
 
   measurement_cache = {};
   measurement_cache.Jcoeff_excitation = J_coef;
@@ -3435,6 +3454,23 @@ std::optional<double> PostOperator<solver_t>::MeasureAndPrintAll(
   };
   std::set<int> filled_voltage_postpro;
 
+  // The current I = ∮ H · t dl needs Ht = μ⁻¹ Bt. The tangential values of the elements
+  // sharing an edge differ, so take their mean, which does not depend on the partitioning.
+  std::unique_ptr<GridFunction> Ht_inplane;
+  if (HasCurrent())
+  {
+    const auto &mat_op = fem_op->GetMaterialOp();
+    Ht_inplane = std::make_unique<GridFunction>(fem_op->GetNDSpace(), true);
+    ModeInPlaneHCoefficient ht_real_coeff(mat_op, E->Real(), E->Imag(), En->Real(),
+                                          En->Imag(), kn.real(), kn.imag(), omega, true);
+    ModeInPlaneHCoefficient ht_imag_coeff(mat_op, E->Real(), E->Imag(), En->Real(),
+                                          En->Imag(), kn.real(), kn.imag(), omega, false);
+    Ht_inplane->Real().ProjectDiscCoefficient(ht_real_coeff,
+                                              mfem::GridFunction::ARITHMETIC);
+    Ht_inplane->Imag().ProjectDiscCoefficient(ht_imag_coeff,
+                                              mfem::GridFunction::ARITHMETIC);
+  }
+
   // Compute impedance for each configured entry. P is the Poynting power of the
   // power-normalized mode (|P| ≈ 1), computed by the caller on the mode eigensolver.
   for (const auto &[idx, cfg] : impedance_postpro)
@@ -3464,7 +3500,7 @@ std::optional<double> PostOperator<solver_t>::MeasureAndPrintAll(
     if (cfg.has_current)
     {
       auto I = ComputeCurrent(cfg.current_path, cfg.has_current_path, cfg.current_marker,
-                              cfg.current_integrator.get(), *Bt_inplane);
+                              cfg.current_integrator.get(), *Ht_inplane);
       if (std::abs(I) > 1e-30)
       {
         result.Z_VI = V / I;
