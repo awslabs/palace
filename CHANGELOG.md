@@ -3923,6 +3923,15 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     forming a field's classes in the Maxwell serving's ledgers. The Maxwell key's pass keeps
     a field's terms while the kept fields' terms fit what the batch law leaves of its share
     of the node's headroom; a field past it forms them again at its ledger, to the bit.
+  - THE MAXWELL CELLS' CUT-CELL RULES STREAMED IN BLOCKS OF ELEMENTS, WITH EVERY OUTPUT
+    UNCHANGED: the rules that the fields of one cell geometry share are built a block of
+    elements at a time (a block closes at the first element that brings its rules to 4 MiB
+    on a process); every field's sums then take the block's elements in the build's order
+    and the block is dropped, in place of the build and every field's energies alternating
+    at each element. The Maxwell cells' stage takes 6 to 9 percent less time than with
+    the rules built and dropped element by element (two matched pairs of desktop runs, 16
+    fields at 8 processes), for one block of rules more a process (under 4 MiB and the
+    element that closes it).
 
 #### Bug Fixes
 

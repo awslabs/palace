@@ -417,18 +417,32 @@ ApplyPartitionCellRules(const PartitionCellRules &rules,
                         const mfem::ParFiniteElementSpace &fespace, const CellIntegrand &q,
                         const Permittivity &epsilon);
 
-// THE RULES AND THEIR ENERGIES TOGETHER, AN ELEMENT AT A TIME (no element's rules held):
-// for every integrand q[i], this process's part of ApplyPartitionCellRules(
-// BuildPartitionCellRules(fespace, segments, radius, tie_tolerance, slots, axisymmetric,
-// whole_scale), fespace, q[i], epsilon), BIT FOR BIT: the build's one loop hands each
-// element's rules to every integrand's compensated sums (the same element energies in the
-// same element, slot and level order, by the apply's own per-element body) and drops them.
+// A BLOCK OF THE STREAMED RULES closes at the first element that brings its rules to
+// kCellRulesBlockBytes (an element's bytes: its record, its lists' capacities and its
+// rules' points, 40 B each; ElementRulesBytes). 4 MiB: at 192 processes a node (a full
+// chip's 3,840 processes on 20 nodes) at most 0.75 GiB a node more than one element's
+// rules, under 5 % of the 16 GiB a node its held rules took; a block holds about 600
+// elements' rules of a driven window on 8 processes (166 rule points an element), so the
+// build and the energies alternate that many times less often. No value depends on it.
+inline constexpr std::size_t kCellRulesBlockBytes = std::size_t(4) << 20;
+
+// THE RULES AND THEIR ENERGIES TOGETHER, A BLOCK OF ELEMENTS AT A TIME (no rules held
+// beyond a block): for every integrand q[i], this process's part of
+// ApplyPartitionCellRules( BuildPartitionCellRules(fespace, segments, radius,
+// tie_tolerance, slots, axisymmetric, whole_scale), fespace, q[i], epsilon), BIT FOR BIT:
+// the build's one loop moves each element's rules into a block; when the block's rules
+// reach kCellRulesBlockBytes, and after the last element, every integrand's compensated
+// sums take the block's element energies in turn (the apply's own per-element body; the
+// elements in the build's order, each one's slots and levels in the apply's: each
+// integrand's sums are its own, so no sum's terms change order) and the block is dropped.
 // The sums are held for the slots this process's elements meet: met[j] the j-th slot met
 // (its index in `slots`), local[i][j] integrand i's two levels there. Energies(i, comm):
 // integrand i's [slot][level] summed over the processes, the apply's own reduction on the
 // same numbers (collective). StreamPartitionCellEnergies itself is not collective: a throw
 // (the build's or an integrand's) is the caller's to tell before any reduction. `work`:
-// the build's counts, its seconds without the energies'; energy_seconds[i]: integrand i's.
+// the build's counts, its seconds without the energies'; energy_seconds[i]: integrand i's;
+// blocks, block_bytes and element_bytes: the blocks formed, the most bytes of rules one
+// held and the most of one element (ElementRulesBytes' law).
 struct StreamedCellEnergies
 {
   std::size_t slots = 0;
@@ -436,6 +450,7 @@ struct StreamedCellEnergies
   std::vector<std::vector<std::array<double, 2>>> local;
   PartitionWork work;
   std::vector<double> energy_seconds;
+  std::size_t blocks = 0, block_bytes = 0, element_bytes = 0;
   std::vector<std::array<double, 2>> Energies(std::size_t i, MPI_Comm comm) const;
 };
 StreamedCellEnergies
@@ -447,6 +462,15 @@ StreamPartitionCellEnergies(const mfem::ParFiniteElementSpace &fespace,
 
 namespace internal
 {
+
+// For the unit cases only: StreamPartitionCellEnergies with its blocks closed at
+// block_bytes of rules or at block_elements elements, whichever comes first (the product's
+// own: kCellRulesBlockBytes and no element limit), by the same body.
+StreamedCellEnergies StreamPartitionCellEnergiesInBlocks(
+    const mfem::ParFiniteElementSpace &fespace, std::span<const CellIntegrand> q,
+    const Permittivity &epsilon, const std::vector<Segment> &segments, double radius,
+    double tie_tolerance, const std::vector<int> &slots, bool axisymmetric,
+    std::array<double, 3> whole_scale, std::size_t block_bytes, std::size_t block_elements);
 
 // For the unit cases only: each local element's ball (centre and radius) as the cut-cell
 // rules' build forms it (`built`: ElementBalls, where the compiler holds a copy of the

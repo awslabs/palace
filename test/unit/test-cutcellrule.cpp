@@ -2534,6 +2534,145 @@ TEST_CASE("CutCellRule the rules and energies an element at a time equal the hel
   }
 }
 
+TEST_CASE("CutCellRule the rules and energies in blocks of elements equal the element form "
+          "and the held rules applied",
+          "[CutCell][Serial][Parallel]")
+{
+  // The stream's blocks (internal::StreamPartitionCellEnergiesInBlocks) of 1 element (the
+  // element form), 2, 7 and more than a process's elements, of a 1-byte bound (each element
+  // its own block), of three times the largest element's bytes and of the product's bound:
+  // every slot's two levels BIT FOR BIT the element form's and the held rules applied, and
+  // EVERY INTEGRAND'S CALLS (the element and the point's bits, in order) the held apply's:
+  // no term moves, even where a compensated sum would hide it; the blocks' law: each
+  // element's bytes (its record, its lists' capacities, its rules' points) and the blocks a
+  // bound closes, counted here from the held rules. In 2D and 3D, plain and curved, every
+  // rank.
+  MPI_Comm comm = Mpi::World();
+  const double R = 0.3, tol = 1e-12;
+  const auto none = std::numeric_limits<std::size_t>::max();
+  const auto bits = [](double v) { return std::bit_cast<std::uint64_t>(v); };
+  for (const int dim : {2, 3})
+  {
+    for (const int nodes : {0, 2})
+    {
+      auto serial = FixtureMesh(dim, nodes);
+      mfem::ParMesh mesh(comm, serial);
+      mfem::H1_FECollection fec(2, dim);
+      mfem::ParFiniteElementSpace fespace(&mesh, &fec);
+      mfem::ParGridFunction phi(&fespace), psi(&fespace);
+      mfem::FunctionCoefficient f([](const mfem::Vector &x)
+                                  { return std::sin(x(0)) * x(1) + x(0); });
+      mfem::FunctionCoefficient g([](const mfem::Vector &x)
+                                  { return std::cos(x(1)) + x(0) * x(0); });
+      phi.ProjectCoefficient(f);
+      psi.ProjectCoefficient(g);
+      const auto segments = PartitionSegments(dim);
+      const std::vector<int> slots = {3, 0, 7, 4};
+      std::vector<std::vector<std::uint64_t>> log(2);
+      const auto logged = [&](std::size_t i,
+                              cutcell::CellIntegrand q) -> cutcell::CellIntegrand
+      {
+        return [&log, &bits, i, q](mfem::ElementTransformation &T,
+                                   const mfem::DenseMatrix &eps)
+        {
+          const mfem::IntegrationPoint &ip = T.GetIntPoint();
+          log[i].insert(log[i].end(), {static_cast<std::uint64_t>(T.ElementNo), bits(ip.x),
+                                       bits(ip.y), bits(ip.z), bits(ip.weight)});
+          return q(T, eps);
+        };
+      };
+      const std::vector<cutcell::CellIntegrand> q = {
+          logged(0, cutcell::PotentialDensity(phi)),
+          logged(1, cutcell::PotentialDensity(psi))};
+      const auto rules =
+          cutcell::BuildPartitionCellRules(fespace, segments, R, tol, slots, false);
+      std::vector<std::vector<std::array<double, 2>>> held;
+      for (std::size_t i = 0; i < q.size(); i++)
+      {
+        held.push_back(
+            cutcell::ApplyPartitionCellRules(rules, fespace, q[i], FixturePermittivity));
+      }
+      const auto held_log = log;
+      // Each element's bytes by the law, from the held rules (the same build, the same
+      // lists).
+      std::vector<std::size_t> own;
+      for (const auto &element : rules.elements)
+      {
+        std::size_t b = sizeof(element) + element.near.capacity() * sizeof(std::uint32_t) +
+                        element.slots.capacity() *
+                            sizeof(std::pair<std::size_t, cutcell::ElementRules>);
+        for (const auto &slot : element.slots)
+        {
+          b += (slot.second.level[0].Capacity() + slot.second.level[1].Capacity()) *
+               sizeof(mfem::IntegrationPoint);
+        }
+        own.push_back(b);
+      }
+      const std::size_t largest =
+          own.empty() ? 0 : *std::max_element(own.begin(), own.end());
+      const std::size_t n = own.size();
+      std::vector<std::vector<std::array<double, 2>>> element_form;
+      for (const auto &[bound, count] : std::vector<std::pair<std::size_t, std::size_t>>{
+               {none, 1},
+               {none, 2},
+               {none, 7},
+               {none, n + 1},
+               {1, none},
+               {3 * largest, none},
+               {cutcell::kCellRulesBlockBytes, none}})
+      {
+        INFO("dim " << dim << " nodes " << nodes << " bound " << bound << " count "
+                    << count);
+        for (auto &calls : log)
+        {
+          calls.clear();
+        }
+        const auto streamed = cutcell::internal::StreamPartitionCellEnergiesInBlocks(
+            fespace, q, FixturePermittivity, segments, R, tol, slots, false, {}, bound,
+            count);
+        CHECK((log == held_log));  // (not decomposed: the logs are long)
+        // The blocks the law closes: at the first element whose bytes bring a block to the
+        // bound, or at `count` elements; the most bytes a block held.
+        std::size_t blocks = 0, most = 0, bytes = 0, in = 0;
+        for (std::size_t e = 0; e < n; e++)
+        {
+          bytes += own[e];
+          if (++in >= count || bytes >= bound || e + 1 == n)
+          {
+            blocks++;
+            most = std::max(most, bytes);
+            bytes = 0;
+            in = 0;
+          }
+        }
+        CHECK(streamed.blocks == blocks);
+        CHECK(streamed.block_bytes == most);
+        CHECK(streamed.element_bytes == largest);
+        CHECK(streamed.work.elements == rules.work.elements);
+        CHECK(streamed.work.rule_points == rules.work.rule_points);
+        for (std::size_t i = 0; i < q.size(); i++)
+        {
+          const auto mine = streamed.Energies(i, comm);
+          REQUIRE(mine.size() == slots.size());
+          if (element_form.size() < q.size())
+          {
+            element_form.push_back(mine);  // the first form: one element a block
+          }
+          for (std::size_t k = 0; k < slots.size(); k++)
+          {
+            INFO("integrand " << i << " slot " << slots[k]);
+            for (int l = 0; l < 2; l++)
+            {
+              CHECK(bits(mine[k][l]) == bits(held[i][k][l]));
+              CHECK(bits(mine[k][l]) == bits(element_form[i][k][l]));
+            }
+          }
+        }
+      }
+    }
+  }
+}
+
 TEST_CASE("CutCellRule a rebuild from held rules equals the build",
           "[CutCell][Serial][Parallel]")
 {
