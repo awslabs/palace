@@ -3091,6 +3091,118 @@ TEST_CASE(
   RestoreSamplesAcceptedByImage(c0[0], c0[1]);
 }
 
+TEST_CASE(
+    "IdentificationV2 serving THE LEDGERS' KEPT TERMS READ AS ANOTHER PART'S: a named "
+    "stop on every rank, by the Maxwell and the electrostatic routes' calls",
+    "[identificationv2][Serial][Parallel]")
+{
+  // The hand route's cut on every rank, its class table at two parts. THE MAXWELL ROUTE'S
+  // CALLS: a call a field F naming it (first_part F), the pass's terms read at the final:
+  // the plain call's ledgers; field 0's terms read by field 1's call stop (the form of a
+  // swap of two fields' terms). THE ELECTROSTATIC ROUTE'S: part F's terms formed by a
+  // one-part call naming F, read by the parts' call: its ledgers; parts 0 and 1 swapped
+  // stop. Each misuse on every rank and on the last rank alone: every rank stops, the
+  // root's text names the part.
+  const MPI_Comm world = MPI_COMM_WORLD;
+  const bool root = Mpi::Root(world), last = Mpi::Rank(world) + 1 == Mpi::Size(world);
+  const auto in = CellsRoot();
+  const auto entries = CellsEntries();
+  SurfaceCells cells;
+  cells.geometry = BroadcastOwnerGeometry(MPI_COMM_SELF, &in, 1.0);
+  cells.entries = entries;
+  for (const auto &t : CellsElements())
+  {
+    cells.boundary_elements.push_back(t.boundary_element);
+  }
+  cells.result = RunOwnerCells(MPI_COMM_SELF, entries, CellsElements(), cells.geometry,
+                               MfemPieceRules(2), {}, nullptr, &in);
+  const HandOver h = CellsHandOver();
+  const CellClassTable t =
+      CellClassTableOf(h, CellsStations(h), CellsPlan(), CellsServed(), 2);
+  const std::vector<std::int64_t> owner_row = {1, 2, 3};
+  const SegmentGrid grid(cells.geometry.g.segments, cells.geometry.g.R);
+  const CellClassifier classify(cells.geometry, grid, t, h, owner_row, 1.0);
+  const SurfaceDensity density = [](std::int32_t, std::size_t f, int, const Point3 &x)
+  { return (1.0 + double(f)) * (1.0 + x[0] + 2.0 * x[1] * x[1]); };
+  const auto field = [&density](std::size_t F) -> SurfaceDensity
+  {
+    return [&density, F](std::int32_t e, std::size_t, int be, const Point3 &x)
+    { return density(e, F, be, x); };
+  };
+  const auto rows = [](const std::vector<CellLedger> &l)
+  {
+    std::vector<std::array<std::int64_t, 9>> out;
+    for (const CellLedger &x : l)
+    {
+      const auto r = x.Rows();
+      out.insert(out.end(), r.begin(), r.end());
+    }
+    return out;
+  };
+  const auto stopped = [&](const std::function<void()> &call, const std::string &cause)
+  {
+    std::string text;
+    try
+    {
+      call();
+    }
+    catch (const std::exception &e)
+    {
+      text = e.what();
+    }
+    CHECK(!text.empty());  // every rank
+    CHECK((!root || text.find(cause) != std::string::npos));
+  };
+  // The Maxwell route's calls.
+  LedgerKeys pass_keys, final_keys;
+  std::vector<LedgerTerms> field_terms(2);
+  for (std::size_t F = 0; F < 2; F++)
+  {
+    ServingCellLedgers(world, cells, classify, 1, field(F), {}, &pass_keys, &field_terms[F],
+                       F);
+  }
+  for (std::size_t F = 0; F < 2; F++)
+  {
+    const auto plain = rows(ServingCellLedgers(world, cells, classify, 1, field(F)));
+    LedgerTerms read = field_terms[F];
+    CHECK(rows(ServingCellLedgers(world, cells, classify, 1, field(F), {}, &final_keys,
+                                  &read, F)) == plain);
+  }
+  for (const bool everywhere : {true, false})
+  {
+    LedgerTerms swapped = field_terms[(everywhere || last) ? 0 : 1];
+    stopped(
+        [&]
+        {
+          ServingCellLedgers(world, cells, classify, 1, field(1), {}, &final_keys, &swapped,
+                             1);
+        },
+        "the kept terms are part 0's, not part 1's");
+  }
+  // The electrostatic route's calls.
+  LedgerKeys es_keys;
+  LedgerTerms part_terms(2);
+  for (std::size_t F = 0; F < 2; F++)
+  {
+    LedgerTerms one;
+    ServingCellLedgers(world, cells, classify, 1, field(F), {}, &es_keys, &one, F);
+    part_terms[F] = std::move(one.at(0));
+  }
+  const auto plain = rows(ServingCellLedgers(world, cells, classify, 2, density));
+  LedgerTerms read = part_terms;
+  CHECK(rows(ServingCellLedgers(world, cells, classify, 2, density, {}, nullptr, &read)) ==
+        plain);
+  for (const bool everywhere : {true, false})
+  {
+    LedgerTerms swapped = part_terms;
+    (everywhere || last) ? std::swap(swapped[0], swapped[1]) : void();
+    stopped(
+        [&]
+        { ServingCellLedgers(world, cells, classify, 2, density, {}, nullptr, &swapped); },
+        "the kept terms are part 1's, not part 0's");
+  }
+}
+
 TEST_CASE("IdentificationV2 serving THE BATCH'S CANDIDATE GRID: a port point alone makes a "
           "process's blocks",
           "[identificationv2][Serial][Parallel]")

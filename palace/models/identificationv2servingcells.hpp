@@ -295,8 +295,8 @@ struct LedgerKeys
 // and its image counts added back to the rank's: the counts, terms and ledgers of a call
 // that formed them. A formed part keeps the cut, its keyed list's fingerprint and the
 // caller's index of the part (first_part + the call's part) it was formed for: a read of
-// terms of another number of keyed samples, cut or keyed list is a std::logic_error told on
-// every rank.
+// terms of another number of keyed samples, cut, keyed list or part is a std::logic_error
+// told on every rank.
 struct LedgerPartTerms
 {
   bool formed = false;

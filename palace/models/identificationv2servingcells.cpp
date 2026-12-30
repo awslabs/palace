@@ -1165,6 +1165,7 @@ ServingCellLedgers(MPI_Comm comm, const SurfaceCells &cells, const CellClassifie
   {
     LedgerPartTerms *const part = (terms != nullptr) ? &(*terms)[f] : nullptr;
     const bool read = part != nullptr && part->formed;
+    const auto part_index = static_cast<std::int64_t>(first_part + f);  // the caller's part
     std::vector<double> &term = (part != nullptr) ? part->term : own_term;  // booked there
     double largest = 0.0;
     try
@@ -1182,6 +1183,11 @@ ServingCellLedgers(MPI_Comm comm, const SurfaceCells &cells, const CellClassifie
         throw std::logic_error(part->cells != &cells
                                    ? "the kept terms were formed on another cut"
                                    : "the kept terms were formed on another keyed list");
+      }
+      if (read && part->part != part_index)
+      {
+        throw std::logic_error(fmt::format("the kept terms are part {}'s, not part {}'s",
+                                           part->part, part_index));
       }
       const std::int64_t outside = SamplesOutsideByDesignOnRank(),
                          unconverged = SamplesUnconvergedOnRank();
@@ -1210,7 +1216,7 @@ ServingCellLedgers(MPI_Comm comm, const SurfaceCells &cells, const CellClassifie
         part->formed = true, part->outside = SamplesOutsideByDesignOnRank() - outside;
         part->unconverged = SamplesUnconvergedOnRank() - unconverged;
         part->cells = &cells, part->list_print = kept.list_print;
-        part->part = static_cast<std::int64_t>(first_part + f);
+        part->part = part_index;
       }
     }
     catch (const std::exception &err)
