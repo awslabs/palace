@@ -168,15 +168,10 @@ EnvironmentModes::Solve(SpaceOperator &space_op, const SubstructureInterface &if
     eigen = std::make_unique<slepc::SlepcEPSSolver>(comm, opts.verbose);
     eigen->SetType(slepc::SlepcEigenvalueSolver::Type::KRYLOVSCHUR);
   }
-  else if (opts.linear)
+  else
   {
     eigen = std::make_unique<slepc::SlepcPEPLinearSolver>(comm, opts.verbose);
     eigen->SetType(slepc::SlepcEigenvalueSolver::Type::KRYLOVSCHUR);
-  }
-  else
-  {
-    eigen = std::make_unique<slepc::SlepcPEPSolver>(comm, opts.verbose);
-    eigen->SetType(slepc::SlepcEigenvalueSolver::Type::TOAR);
   }
   eigen->SetProblemType(slepc::SlepcEigenvalueSolver::ProblemType::GEN_NON_HERMITIAN);
   if (quadratic)
@@ -187,10 +182,7 @@ EnvironmentModes::Solve(SpaceOperator &space_op, const SubstructureInterface &if
   {
     eigen->SetOperators(*K, *M, EigenvalueSolver::ScaleType::NORM_2);
   }
-  const int max_size = (opts.max_size > 0)
-                           ? opts.max_size
-                           : std::max(2 * opts.num_modes, opts.num_modes + 15);
-  eigen->SetNumModes(opts.num_modes, max_size);
+  eigen->SetNumModes(opts.num_modes, std::max(2 * opts.num_modes, opts.num_modes + 15));
   eigen->SetTol(opts.tol);
   eigen->SetMaxIter(opts.max_it);
   if (quadratic)
@@ -318,22 +310,19 @@ EnvironmentModes::Solve(SpaceOperator &space_op, const SubstructureInterface &if
   };
   for (int k = 0; k < num_conv; k++)
   {
-    auto &mode = modes[k];
+    // The eigenvector normalized, and the rows of Γ of (K + λC + λ²M) φ.
+    const std::complex<double> lambda = modes[k].lambda;
+    derivative(lambda, phi[k], y);
+    phi[k] *= 1.0 / std::sqrt(Pairing(comm, phi[k], y));
     K->Mult(phi[k], y);
-    mode.uK = gamma_rows(y);
-    M->Mult(phi[k], y);
-    mode.uM = gamma_rows(y);
-    mode.norm = 2.0 * mode.lambda * Pairing(comm, phi[k], y);
+    M->Mult(phi[k], z);
+    y.AXPY(lambda * lambda, z);
     if (C)
     {
-      C->Mult(phi[k], y);
-      mode.uC = gamma_rows(y);
-      mode.norm += Pairing(comm, phi[k], y);
+      C->Mult(phi[k], z);
+      y.AXPY(lambda, z);
     }
-    else
-    {
-      mode.uC.assign(mode.uK.size(), 0.0);
-    }
+    modes[k].u = gamma_rows(y);
   }
   // The pairings with the vectors, one vector at a time.
   for (int j = 0; j < num_vectors; j++)
