@@ -730,9 +730,9 @@ class Palace(CMakePackage, CudaPackage, ROCmPackage):
             # the nodes of its part of a mesh
             patch(
                 "https://raw.githubusercontent.com/awslabs/palace/"
-                "cf89d7a4a3b7a34010ef70afccc33c6f6a784224/extern/patch/mfem/"
+                "9ca470aa918a40bcd1294e386f061428fb16d5b9/extern/patch/mfem/"
                 "mfem_pr5436.diff",
-                sha256="5affda3dcb7f749ea6e3f19633f00ec65b469635dc1e421d2517ef0a7c05e081",
+                sha256="1fd8b4e6dd1581b21d9db50639b911da7d13a69928a811d8673e7317dff648ca",
                 when="@4.10.0",
             ),
             # https://github.com/mfem/mfem/pull/5791: ParMesh::PrintInfo reduces defined
