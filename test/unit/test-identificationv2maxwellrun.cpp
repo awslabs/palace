@@ -1069,13 +1069,17 @@ TEST_CASE("IdentificationV2 Maxwell run THE LAW'S SLACK: what the batch law leav
   REQUIRE(k == 10);
   const double slack = MaxwellBatchSlack(H, field, chunk, mean, 192, k);
   CHECK_THAT(slack, Catch::Matchers::WithinAbs(1252647978.6666641, 1.0));
-  // THE CASE: ten fields fit without their terms; with each field's terms T the share holds
-  // nine fields' terms, not ten: nine keep theirs, the tenth forms them at its ledger.
+  // THE CASE: ten fields fit without their terms; with each field's terms T and the stored
+  // models' chunk's growth by kChunkResidentShare of them (x 1.05), the share holds nine
+  // fields' terms, not ten: nine keep theirs, the tenth forms them at its ledger.
+  const double grown = 1.0 + kChunkResidentShare;
   const double T = slack / 9.5, round = 192.0 * mean * (2048.0 + 20.0 * 224.0);
-  CHECK(10.0 * field + round + 9.0 * T <= kHeadroomShare * H);
-  CHECK(10.0 * field + round + 10.0 * T > kHeadroomShare * H);
+  CHECK(10.0 * field + round + grown * 9.0 * T <= kHeadroomShare * H);
+  CHECK(10.0 * field + round + grown * 10.0 * T > kHeadroomShare * H);
   CHECK(KeptTermsFields(slack, std::vector<double>(k, T)) == k - 1);
-  CHECK(KeptTermsFields(slack, std::vector<double>(k, slack / 10.5)) == k);
+  CHECK(KeptTermsFields(slack, std::vector<double>(k, slack / 11.0)) == k);
+  // Ten fields' terms alone fit (10 x slack / 10.2 < slack): nine kept, the growth counted.
+  CHECK(KeptTermsFields(slack, std::vector<double>(k, slack / 10.2)) == k - 1);
   CHECK(MaxwellBatchFields(H, field, chunk, mean, 192) == k);  // the law's k: unchanged
   // The slack is the law's sum: at least 0 at its k where a field fits, below 0 at k + 1.
   for (const double h : {2.0e11, 2.3e11, 2.6e11})

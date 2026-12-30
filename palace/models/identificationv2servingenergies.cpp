@@ -162,12 +162,15 @@ double ChunkRankBytes(double headroom_bytes, double resident_bytes, long ranks)
 
 std::size_t KeptTermsFields(double slack_bytes, std::span<const double> field_bytes)
 {
+  // The stored models' chunk (ChunkRankBytes) is read again at their stage with the kept
+  // terms resident and grows by kChunkResidentShare of them: they take that much more.
+  const double grown = 1.0 + kChunkResidentShare;
   double sum = 0.0;
   std::size_t kept = 0;
   for (; kept < field_bytes.size(); kept++)
   {
     sum += field_bytes[kept];
-    if (!(sum <= slack_bytes))  // beyond the slack (or not a number): kept no further
+    if (!(grown * sum <= slack_bytes))  // beyond the slack (or NaN): kept no further
     {
       break;
     }
