@@ -18,6 +18,7 @@
 #include "fem/mesh.hpp"
 #include "fem/multigrid.hpp"
 #include "fem/qfunctions/coeff/coeff_qf.h"
+#include "fem/shapederivativeform.hpp"
 #include "linalg/hypre.hpp"
 #include "linalg/iterative.hpp"
 #include "linalg/jacobi.hpp"
@@ -948,6 +949,31 @@ auto AssembleAuxOperators(const FiniteElementSpaceHierarchy &fespaces,
     }
   }
   return ops;
+}
+
+// Add c Q to the real and imaginary coefficients fr and fi, for a complex c.
+void AddComplexCoefficient(MaterialPropertyCoefficient &fr, MaterialPropertyCoefficient &fi,
+                           const MaterialPropertyCoefficient &Q, std::complex<double> c)
+{
+  if (!Q.empty())
+  {
+    fr.AddCoefficient(Q.GetAttributeToMaterial(), Q.GetMaterialProperties(), c.real());
+    fi.AddCoefficient(Q.GetAttributeToMaterial(), Q.GetMaterialProperties(), c.imag());
+  }
+}
+
+// Restrict a coefficient to those of the given attributes to which it assigns a material.
+void RestrictToAttributes(MaterialPropertyCoefficient &Q, const mfem::Array<int> &attr_list)
+{
+  mfem::Array<int> assigned;
+  for (const int attr : attr_list)
+  {
+    if (Q.GetAttributeToMaterial()[attr - 1] >= 0)
+    {
+      assigned.Append(attr);
+    }
+  }
+  Q.RestrictCoefficient(assigned);
 }
 
 // Operators with PML terms: a static stretch, at its fixed reference frequency, contributes
@@ -2058,6 +2084,236 @@ std::unique_ptr<Operator> SpaceOperator::GetInnerProductMatrix(double a0, double
       {a0, a2}, {PtAP_K ? PtAP_K->Real() : nullptr, PtAP_M ? PtAP_M->Real() : nullptr});
 }
 
+std::array<std::unique_ptr<ShapeDerivativeOperator>, 2>
+SpaceOperator::GetSystemShapeDerivative(std::complex<double> a0, std::complex<double> a1,
+                                        std::complex<double> a2, std::complex<double> omega)
+{
+  MFEM_VERIFY(
+      !mat_op.HasWaveVector() && wave_port_op.Size() == 0 && floquet_port_op.Size() == 0,
+      "Shape derivatives are not available with Floquet periodicity or wave ports!");
+  MaterialPropertyCoefficient dfr(mat_op.MaxCeedAttribute()),
+      dfi(mat_op.MaxCeedAttribute()), fr(mat_op.MaxCeedAttribute()),
+      fi(mat_op.MaxCeedAttribute()), dfbr(mat_op.MaxCeedBdrAttribute()),
+      dfbi(mat_op.MaxCeedBdrAttribute()), fbr(mat_op.MaxCeedBdrAttribute()),
+      fbi(mat_op.MaxCeedBdrAttribute());
+  AddStiffnessCoefficients(a0.real(), dfr, fr);
+  AddStiffnessCoefficients(a0.imag(), dfi, fi);
+  AddStiffnessBdrCoefficients(a0.real(), fbr);
+  AddStiffnessBdrCoefficients(a0.imag(), fbi);
+  AddDampingCoefficients(a1.real(), fr);
+  AddDampingCoefficients(a1.imag(), fi);
+  AddDampingBdrCoefficients(a1.real(), fbr);
+  AddDampingBdrCoefficients(a1.imag(), fbi);
+  AddRealMassCoefficients(a2.real(), fr);
+  AddRealMassCoefficients(a2.imag(), fi);
+  AddRealMassBdrCoefficients(a2.real(), fbr);
+  AddRealMassBdrCoefficients(a2.imag(), fbi);
+  AddImagMassCoefficients(a2.real(), fi);
+  AddImagMassCoefficients(-a2.imag(), fr);
+  // Only Floquet wave vectors, which are rejected, add rotated boundary mass terms.
+  MaterialPropertyCoefficient frbr(mat_op.MaxCeedBdrAttribute()),
+      frbi(mat_op.MaxCeedBdrAttribute());
+  AddExtraSystemBdrCoefficients(omega, dfbr, dfbi, fbr, fbi, frbr, frbi, nullptr, nullptr);
+  MFEM_VERIFY(frbr.IsExactlyZero() && frbi.IsExactlyZero(),
+              "Shape derivatives do not support Floquet absorbing boundary terms!");
+  auto Assemble =
+      [this](const MaterialPropertyCoefficient &df, const MaterialPropertyCoefficient &f,
+             const MaterialPropertyCoefficient &dfb, const MaterialPropertyCoefficient &fb)
+  {
+    ShapeDerivativeForm a(GetNDSpace());
+    if (!df.IsExactlyZero())
+    {
+      a.AddDomainIntegrator<CurlCurlShapeIntegrator>(df);
+    }
+    if (!f.IsExactlyZero())
+    {
+      a.AddDomainIntegrator<VectorFEMassShapeIntegrator>(f);
+    }
+    if (!dfb.IsExactlyZero())
+    {
+      a.AddBoundaryIntegrator<CurlCurlShapeIntegrator>(dfb);
+    }
+    if (!fb.IsExactlyZero())
+    {
+      a.AddBoundaryIntegrator<VectorFEMassShapeIntegrator>(fb);
+    }
+    return a.Assemble();
+  };
+  return {Assemble(dfr, fr, dfbr, fbr), Assemble(dfi, fi, dfbi, fbi)};
+}
+
+std::unique_ptr<ComplexOperator> SpaceOperator::GetSystemMaterialDerivative(
+    MaterialProperty property, const std::vector<int> &attributes, std::complex<double> a0,
+    std::complex<double> a1, std::complex<double> a2,
+    std::optional<std::complex<double>> omega)
+{
+  using namespace std::complex_literals;
+  MFEM_VERIFY(!mat_op.HasWaveVector() && wave_port_op.Size() == 0 &&
+                  floquet_port_op.Size() == 0,
+              "Material derivatives are not available with Floquet periodicity or wave "
+              "ports!");
+
+  // Relative derivatives with respect to the property of the coefficients which depend on
+  // it: μ⁻¹ and the London term in K, σ in C, ε (1 - i tan δ) in M, and those of the first-
+  // and second-order farfield boundaries next to the material, √(ε/μ) and μ⁻¹/√(εμ).
+  double muinv = 0.0, london = 0.0, sigma = 0.0, eps = 0.0, eps_imag = 0.0, farfield1 = 0.0,
+         farfield2 = 0.0;
+  switch (property)
+  {
+    case MaterialProperty::PERMITTIVITY:
+      eps = eps_imag = 1.0;
+      farfield1 = 0.5;
+      farfield2 = -0.5;
+      break;
+    case MaterialProperty::LOSS_TANGENT:
+      eps_imag = 1.0;
+      break;
+    case MaterialProperty::CONDUCTIVITY:
+      sigma = 1.0;
+      break;
+    case MaterialProperty::PERMEABILITY:
+      muinv = london = -1.0;
+      farfield1 = -0.5;
+      farfield2 = -1.5;
+      break;
+    case MaterialProperty::LONDON_DEPTH:
+      london = -2.0;
+      break;
+  }
+  const auto domain_attr = mat_op.GetCeedAttributes(attributes);
+  mfem::Array<int> bdr_attr;
+  for (const auto &[attr, bdr_attr_map] : GetMesh().GetCeedBdrAttributes())
+  {
+    for (const auto &[nbr_attr, ceed_attr] : bdr_attr_map)
+    {
+      if (std::ranges::find(attributes, nbr_attr) != attributes.end())
+      {
+        bdr_attr.Append(ceed_attr);
+      }
+    }
+  }
+  auto Material = [&](const mfem::DenseTensor &property_tensor)
+  {
+    MaterialPropertyCoefficient Q(mat_op.GetAttributeToMaterial(), property_tensor);
+    RestrictToAttributes(Q, domain_attr);
+    return Q;
+  };
+
+  MaterialPropertyCoefficient dfr(mat_op.MaxCeedAttribute()),
+      dfi(mat_op.MaxCeedAttribute()), fr(mat_op.MaxCeedAttribute()),
+      fi(mat_op.MaxCeedAttribute()), dfbr(mat_op.MaxCeedBdrAttribute()),
+      dfbi(mat_op.MaxCeedBdrAttribute()), fbr(mat_op.MaxCeedBdrAttribute()),
+      fbi(mat_op.MaxCeedBdrAttribute());
+  AddComplexCoefficient(dfr, dfi, Material(mat_op.GetCurlCurlInvPermeability()),
+                        muinv * a0);
+  if (mat_op.HasLondonDepth())
+  {
+    AddComplexCoefficient(fr, fi, Material(mat_op.GetInvLondonDepth()), london * a0);
+  }
+  if (mat_op.HasConductivity())
+  {
+    AddComplexCoefficient(fr, fi, Material(mat_op.GetConductivity()), sigma * a1);
+  }
+  AddComplexCoefficient(fr, fi, Material(mat_op.GetPermittivityReal()), eps * a2);
+  if (mat_op.HasLossTangent())
+  {
+    AddComplexCoefficient(fr, fi, Material(mat_op.GetPermittivityImag()),
+                          eps_imag * 1i * a2);
+  }
+  MaterialPropertyCoefficient fb1(mat_op.MaxCeedBdrAttribute()),
+      dfb2r(mat_op.MaxCeedBdrAttribute()), dfb2i(mat_op.MaxCeedBdrAttribute()),
+      frb2r(mat_op.MaxCeedBdrAttribute()), frb2i(mat_op.MaxCeedBdrAttribute());
+  auto &farfield_op = surface_terms.GetFarfieldOp();
+  farfield_op.AddDampingBdrCoefficients(1.0, fb1);
+  if (omega)
+  {
+    farfield_op.AddExtraSystemBdrCoefficients(*omega, dfb2r, dfb2i, frb2r, frb2i, nullptr,
+                                              nullptr);
+  }
+  MFEM_VERIFY(frb2r.IsExactlyZero() && frb2i.IsExactlyZero(),
+              "Material derivatives do not support Floquet absorbing boundary terms!");
+  for (auto *Q : {&fb1, &dfb2r, &dfb2i})
+  {
+    RestrictToAttributes(*Q, bdr_attr);
+  }
+  AddComplexCoefficient(fbr, fbi, fb1, farfield1 * a1);
+  AddComplexCoefficient(dfbr, dfbi, dfb2r, farfield2);
+  AddComplexCoefficient(dfbr, dfbi, dfb2i, farfield2 * 1i);
+
+  int empty[2] = {AreExactlyZero(dfr, fr, dfbr, fbr), AreExactlyZero(dfi, fi, dfbi, fbi)};
+  Mpi::GlobalMin(2, empty, GetComm());
+  if (empty[0] && empty[1])
+  {
+    return {};
+  }
+  constexpr bool skip_zeros = false;
+  std::unique_ptr<Operator> ar, ai;
+  if (!empty[0])
+  {
+    ar = AssembleOperator(GetNDSpace(), &dfr, &fr, &dfbr, &fbr, nullptr, nullptr, nullptr,
+                          skip_zeros);
+  }
+  if (!empty[1])
+  {
+    ai = AssembleOperator(GetNDSpace(), &dfi, &fi, &dfbi, &fbi, nullptr, nullptr, nullptr,
+                          skip_zeros);
+  }
+  auto A = std::make_unique<ComplexParOperator>(std::move(ar), std::move(ai), GetNDSpace());
+  A->SetEssentialTrueDofs(nd_dbc_tdof_lists.back(), Operator::DIAG_ZERO);
+  return A;
+}
+
+std::array<std::unique_ptr<ComplexOperator>, 3>
+SpaceOperator::GetLumpedPortDerivatives(int idx, int elem, std::complex<double> a0,
+                                        std::complex<double> a1, std::complex<double> a2)
+{
+  // The terms of the port are 1/Rs in C, 1/Ls in K and Cs in M.
+  const auto &elems = lumped_port_op.GetPort(idx).elems;
+  mfem::Array<int> port_attr;
+  for (std::size_t e = 0; e < elems.size(); e++)
+  {
+    if (elem < 0 || static_cast<std::size_t>(elem) == e)
+    {
+      port_attr.Append(mat_op.GetCeedBdrAttributes(elems[e]->GetAttrList()));
+    }
+  }
+  auto Derivative = [&](void (LumpedPortOperator::*AddBdrCoefficients)(
+                            double, MaterialPropertyCoefficient &),
+                        std::complex<double> c) -> std::unique_ptr<ComplexOperator>
+  {
+    MaterialPropertyCoefficient fb(mat_op.MaxCeedBdrAttribute()),
+        fbr(mat_op.MaxCeedBdrAttribute()), fbi(mat_op.MaxCeedBdrAttribute());
+    (lumped_port_op.*AddBdrCoefficients)(1.0, fb);
+    RestrictToAttributes(fb, port_attr);
+    int empty = fb.IsExactlyZero();
+    Mpi::GlobalMin(1, &empty, GetComm());
+    if (empty)
+    {
+      return {};
+    }
+    AddComplexCoefficient(fbr, fbi, fb, c);
+    constexpr bool skip_zeros = false;
+    std::unique_ptr<Operator> ar, ai;
+    if (c.real() != 0.0)
+    {
+      ar = AssembleOperator(GetNDSpace(), nullptr, nullptr, nullptr, &fbr, nullptr, nullptr,
+                            nullptr, skip_zeros);
+    }
+    if (c.imag() != 0.0)
+    {
+      ai = AssembleOperator(GetNDSpace(), nullptr, nullptr, nullptr, &fbi, nullptr, nullptr,
+                            nullptr, skip_zeros);
+    }
+    auto A =
+        std::make_unique<ComplexParOperator>(std::move(ar), std::move(ai), GetNDSpace());
+    A->SetEssentialTrueDofs(nd_dbc_tdof_lists.back(), Operator::DIAG_ZERO);
+    return A;
+  };
+  return {Derivative(&LumpedPortOperator::AddDampingBdrCoefficients, -a1),
+          Derivative(&LumpedPortOperator::AddStiffnessBdrCoefficients, -a0),
+          Derivative(&LumpedPortOperator::AddMassBdrCoefficients, a2)};
+}
+
 namespace
 {
 
@@ -2087,19 +2343,27 @@ auto BuildLevelParOperator<ComplexOperator>(std::unique_ptr<Operator> &&br,
 // L2-project a boundary VectorCoefficient onto the Nedelec tangent-trace space on the
 // port surface: assemble the boundary mass M_bdr on port elements and CG-solve
 // M_bdr * e = f. MFEM's ProjectBdrCoefficientTangent is a DOF-functional interpolant,
-// not an L2 projection, so it returns a different vector (see PR #684 revert).
+// not an L2 projection, so it returns a different vector (see PR #684 revert). On
+// nonconforming meshes it also evaluates the coefficient on the edges and faces of the
+// boundary, where the mode field of a wave port is not defined.
 //
 // TODO(future): Restrict the system to port-supported DOFs. The current full-T-space
 // solve with DIAG_ONE on non-port DOFs is correct but pays for a trivially-identity
 // block over most unknowns; a port-DOF-only system would be much smaller.
-void ProjectBdrCoefficientViaMassSolve(SumVectorCoefficient &fb, const LumpedPortData &data,
+void ProjectBdrCoefficientViaMassSolve(mfem::VectorCoefficient &fb,
+                                       const mfem::Array<int> &attr_list,
                                        const MaterialOperator &mat_op,
                                        FiniteElementSpace &nd_fespace, MPI_Comm comm,
                                        Vector &result)
 {
+  const auto &mesh = nd_fespace.GetParMesh();
+  int bdr_attr_max = mesh.bdr_attributes.Size() ? mesh.bdr_attributes.Max() : 0;
+  mfem::Array<int> attr_marker;
+  mesh::AttrToMarker(bdr_attr_max, attr_list, attr_marker);
+
   // Assemble the boundary linear form f = ∫ φ_i · coeff dS (parallel-correct via P^T).
   mfem::LinearForm rhs(&nd_fespace.Get());
-  rhs.AddBoundaryIntegrator(new VectorFEBoundaryLFIntegrator(fb));
+  rhs.AddBoundaryIntegrator(new VectorFEBoundaryLFIntegrator(fb), attr_marker);
   rhs.UseFastAssembly(false);
   rhs.UseDevice(false);
   rhs.Assemble();
@@ -2108,10 +2372,7 @@ void ProjectBdrCoefficientViaMassSolve(SumVectorCoefficient &fb, const LumpedPor
 
   // Assemble boundary mass matrix M_bdr = ∫ φ_i · φ_j dS on port surface.
   MaterialPropertyCoefficient fb_mass(mat_op.MaxCeedBdrAttribute());
-  for (const auto &elem : data.elems)
-  {
-    fb_mass.AddMaterialProperty(mat_op.GetCeedBdrAttributes(elem->GetAttrList()), 1.0);
-  }
+  fb_mass.AddMaterialProperty(mat_op.GetCeedBdrAttributes(attr_list), 1.0);
   BilinearForm m_bdr(nd_fespace);
   if (!fb_mass.IsExactlyZero())
   {
@@ -2121,16 +2382,6 @@ void ProjectBdrCoefficientViaMassSolve(SumVectorCoefficient &fb, const LumpedPor
 
   // M_bdr is zero off the port, so set non-port DOFs essential with DIAG_ONE to get a
   // full-rank SPD system on the full T-space. non_port_tdof_list must outlive M_bdr.
-  mfem::Array<int> attr_list;
-  for (const auto &elem : data.elems)
-  {
-    attr_list.Append(elem->GetAttrList());
-  }
-  const auto &mesh = nd_fespace.GetParMesh();
-  int bdr_attr_max = mesh.bdr_attributes.Size() ? mesh.bdr_attributes.Max() : 0;
-  mfem::Array<int> attr_marker;
-  mesh::AttrToMarker(bdr_attr_max, attr_list, attr_marker);
-
   mfem::Array<int> port_tdof_list;
   nd_fespace.Get().GetEssentialTrueDofs(attr_marker, port_tdof_list);
 
@@ -2157,7 +2408,7 @@ void ProjectBdrCoefficientViaMassSolve(SumVectorCoefficient &fb, const LumpedPor
   pcg->SetInitialGuess(false);
   pcg->SetRelTol(1.0e-14);
   pcg->SetAbsTol(std::numeric_limits<double>::epsilon());
-  pcg->SetMaxIter(200);
+  pcg->SetMaxIter(1000);
   auto jac = std::make_unique<JacobiSmoother<Operator>>(comm);
   auto ksp = std::make_unique<BaseKspSolver<Operator>>(std::move(pcg), std::move(jac));
   ksp->SetOperators(*M_bdr, *M_bdr);
@@ -3027,12 +3278,14 @@ void SpaceOperator::GetLumpedPortExcitationVectorPrimaryEt(int port_idx,
   const auto &data = GetLumpedPortOp().GetPort(port_idx);
 
   SumVectorCoefficient fb(GetMesh().SpaceDimension());
+  mfem::Array<int> attr_list;
   for (const auto &elem : data.elems)
   {
     const double Rs = 1.0 * data.GetToSquare(*elem);
     const double Einc = std::sqrt(
         Rs / (elem->GetGeometryWidth() * elem->GetGeometryLength() * data.elems.size()));
     fb.AddCoefficient(elem->GetModeCoefficient(Einc));
+    attr_list.Append(elem->GetAttrList());
   }
 
   Et_primary.SetSize(GetNDSpace().GetTrueVSize());
@@ -3041,7 +3294,7 @@ void SpaceOperator::GetLumpedPortExcitationVectorPrimaryEt(int port_idx,
 
   // L2-project the port mode onto the ND tangent-trace space; DOF interpolation
   // gives a different vector and breaks the W-norm = 1 invariant Einc relies on.
-  ProjectBdrCoefficientViaMassSolve(fb, data, mat_op, GetNDSpace(), GetComm(),
+  ProjectBdrCoefficientViaMassSolve(fb, attr_list, mat_op, GetNDSpace(), GetComm(),
                                     Et_primary.Real());
 
   linalg::SetSubVector(Et_primary.Real(), GetNDDbcTDofLists().back(), 0.0);
@@ -3053,12 +3306,14 @@ void SpaceOperator::GetLumpedPortExcitationVectorPrimaryHtcn(int port_idx,
   const auto &data = lumped_port_op.GetPort(port_idx);
 
   SumVectorCoefficient fb(GetMesh().SpaceDimension());
+  mfem::Array<int> attr_list;
   for (const auto &elem : data.elems)
   {
     const double Rs = 1.0 * data.GetToSquare(*elem);
     const double Hinc = 1.0 / std::sqrt(Rs * elem->GetGeometryWidth() *
                                         elem->GetGeometryLength() * data.elems.size());
     fb.AddCoefficient(elem->GetModeCoefficient(Hinc));
+    attr_list.Append(elem->GetAttrList());
   }
 
   Htcn_primary.SetSize(GetNDSpace().GetTrueVSize());
@@ -3067,7 +3322,7 @@ void SpaceOperator::GetLumpedPortExcitationVectorPrimaryHtcn(int port_idx,
 
   // L2-project the port mode onto the ND tangent-trace space; DOF interpolation
   // gives a different vector and breaks the W-norm = 1 invariant Einc relies on.
-  ProjectBdrCoefficientViaMassSolve(fb, data, mat_op, GetNDSpace(), GetComm(),
+  ProjectBdrCoefficientViaMassSolve(fb, attr_list, mat_op, GetNDSpace(), GetComm(),
                                     Htcn_primary.Real());
 
   linalg::SetSubVector(Htcn_primary.Real(), GetNDDbcTDofLists().back(), 0.0);
@@ -3081,32 +3336,20 @@ void SpaceOperator::GetWavePortFieldVectorPrimaryEt(int port_idx, double omega_r
   wave_port_op.GetWavePortKn(port_idx, omega_ref);
   const auto &data = wave_port_op.GetPort(port_idx);
 
-  // Project the modal tangential E-field onto the parent ND space, restricted to the
-  // port boundary attributes. Real and imaginary parts are projected separately, since
-  // the full waveport mode is generally complex.
+  // Project the modal tangential E-field onto the ND tangent-trace space of the port. The
+  // space contains it, except on nonconforming meshes where an edge of the port hangs from
+  // a coarser element which only touches the port there. Real and imaginary parts are
+  // projected separately, since the full waveport mode is generally complex.
   Et_primary.SetSize(GetNDSpace().GetTrueVSize());
   Et_primary.UseDevice(true);
   Et_primary = 0.0;
 
-  const auto &mesh = GetNDSpace().GetParMesh();
-  int bdr_attr_max = mesh.bdr_attributes.Size() ? mesh.bdr_attributes.Max() : 0;
-  mfem::Array<int> attr_marker;
-  mesh::AttrToMarker(bdr_attr_max, data.GetAttrList(), attr_marker);
-
-  GridFunction rhs_re(GetNDSpace());
-  GridFunction rhs_im(GetNDSpace());
-  rhs_re = 0.0;
-  rhs_im = 0.0;
-  {
-    auto fb_re = data.GetModeFieldCoefficientReal(1.0);
-    rhs_re.Real().ProjectBdrCoefficientTangent(*fb_re, attr_marker);
-  }
-  {
-    auto fb_im = data.GetModeFieldCoefficientImag(1.0);
-    rhs_im.Real().ProjectBdrCoefficientTangent(*fb_im, attr_marker);
-  }
-  GetNDSpace().GetRestrictionMatrix()->Mult(rhs_re.Real(), Et_primary.Real());
-  GetNDSpace().GetRestrictionMatrix()->Mult(rhs_im.Real(), Et_primary.Imag());
+  auto fb_re = data.GetModeFieldCoefficientReal(1.0);
+  auto fb_im = data.GetModeFieldCoefficientImag(1.0);
+  ProjectBdrCoefficientViaMassSolve(*fb_re, data.GetAttrList(), mat_op, GetNDSpace(),
+                                    GetComm(), Et_primary.Real());
+  ProjectBdrCoefficientViaMassSolve(*fb_im, data.GetAttrList(), mat_op, GetNDSpace(),
+                                    GetComm(), Et_primary.Imag());
 
   linalg::SetSubVector(Et_primary.Real(), GetNDDbcTDofLists().back(), 0.0);
   linalg::SetSubVector(Et_primary.Imag(), GetNDDbcTDofLists().back(), 0.0);
@@ -3191,6 +3434,16 @@ bool SpaceOperator::AddExcitationVector1Internal(int excitation_idx, Vector &RHS
               "A complex excitation weight (ExcitationPhase not a multiple of 180 "
               "degrees) is not supported for real (time domain) excitations!");
 
+  // Restrict the boundary assembly to the excited boundaries (the coefficients vanish
+  // elsewhere).
+  const mfem::ParMesh &mesh = GetMesh();
+  int bdr_attr_max = mesh.bdr_attributes.Size() ? mesh.bdr_attributes.Max() : 0;
+  auto attr_list = lumped_port_op.GetExcitationAttrList(excitation_idx);
+  attr_list.Append(surf_j_op.GetAttrList());
+  attr_list.Sort();
+  attr_list.Unique();
+  auto marker = mesh::AttrToMarker(bdr_attr_max, attr_list);
+
   if (!empty[0] || !empty[1])
   {
     mfem::ParLinearForm rhs1(&GetNDSpace().Get());
@@ -3198,7 +3451,7 @@ bool SpaceOperator::AddExcitationVector1Internal(int excitation_idx, Vector &RHS
     // Add boundary integrators
     if (!empty[0])
     {
-      rhs1.AddBoundaryIntegrator(new VectorFEBoundaryLFIntegrator(fb));
+      rhs1.AddBoundaryIntegrator(new VectorFEBoundaryLFIntegrator(fb), marker);
     }
 
     // Add domain integrators for current dipoles
@@ -3218,7 +3471,7 @@ bool SpaceOperator::AddExcitationVector1Internal(int excitation_idx, Vector &RHS
   if (!empty[2])
   {
     mfem::ParLinearForm rhs1i(&GetNDSpace().Get());
-    rhs1i.AddBoundaryIntegrator(new VectorFEBoundaryLFIntegrator(fbi));
+    rhs1i.AddBoundaryIntegrator(new VectorFEBoundaryLFIntegrator(fbi), marker);
     rhs1i.UseFastAssembly(false);
     rhs1i.UseDevice(false);
     rhs1i.Assemble();
