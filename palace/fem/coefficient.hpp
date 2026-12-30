@@ -957,6 +957,11 @@ public:
   void Eval(mfem::Vector &V, mfem::ElementTransformation &T,
             const mfem::IntegrationPoint &ip) override
   {
+    // Before the attribute test, since MFEM gives every edge and face attribute 1.
+    MFEM_VERIFY(
+        T.ElementType != mfem::ElementTransformation::EDGE &&
+            T.ElementType != mfem::ElementTransformation::FACE,
+        "Boundary coefficients cannot be evaluated on the edges or faces of a mesh!");
     if (T.Attribute > attr_marker.Size() || !attr_marker[T.Attribute - 1])
     {
       V.SetSize(this->vdim);

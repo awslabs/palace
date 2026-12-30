@@ -199,8 +199,8 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
   - Fixed the circuit synthesis (`"AdaptiveCircuitSynthesis"`) with wave ports on
     nonconforming meshes, for example after adaptive mesh refinement. The port modes in the
     synthesized circuit were wrong, and so were `Y_ref` and `Z_ref` in
-    `rom-port-reference.csv`, and the circuit did not reproduce the S-parameters of the
-    simulation. The S-parameters in `port-S.csv` were not affected.
+    `rom-port-reference.csv`, and the circuit reduced to its ports did not reproduce the
+    S-parameters of the simulation. `port-S.csv` and `rom-coupled-S.csv` were not affected.
     [PR 1416](https://github.com/awslabs/palace/pull/1416).
   - Fixed coordinate-path line integrals (wave port `"VoltagePath"`, and the `"VoltagePath"`
     and `"CurrentPath"` of `config["Boundaries"]["Postprocessing"]["Impedance"]` and

@@ -2408,7 +2408,7 @@ void ProjectBdrCoefficientViaMassSolve(mfem::VectorCoefficient &fb,
   pcg->SetInitialGuess(false);
   pcg->SetRelTol(1.0e-14);
   pcg->SetAbsTol(std::numeric_limits<double>::epsilon());
-  pcg->SetMaxIter(200);
+  pcg->SetMaxIter(1000);
   auto jac = std::make_unique<JacobiSmoother<Operator>>(comm);
   auto ksp = std::make_unique<BaseKspSolver<Operator>>(std::move(pcg), std::move(jac));
   ksp->SetOperators(*M_bdr, *M_bdr);
@@ -3336,9 +3336,10 @@ void SpaceOperator::GetWavePortFieldVectorPrimaryEt(int port_idx, double omega_r
   wave_port_op.GetWavePortKn(port_idx, omega_ref);
   const auto &data = wave_port_op.GetPort(port_idx);
 
-  // Project the modal tangential E-field onto the ND tangent-trace space of the port, which
-  // contains it. Real and imaginary parts are projected separately, since the full waveport
-  // mode is generally complex.
+  // Project the modal tangential E-field onto the ND tangent-trace space of the port. The
+  // space contains it, except on nonconforming meshes where an edge of the port hangs from
+  // a coarser element which only touches the port there. Real and imaginary parts are
+  // projected separately, since the full waveport mode is generally complex.
   Et_primary.SetSize(GetNDSpace().GetTrueVSize());
   Et_primary.UseDevice(true);
   Et_primary = 0.0;
