@@ -31,7 +31,7 @@ list(APPEND SUPERLU_OPTIONS
   "-DTPL_ENABLE_COMBBLASLIB=OFF"
 )
 if(NOT PALACE_WITH_PARMETIS)
-  # METIS alone, for the METIS ordering (needs the patch below)
+  # METIS alone, for the METIS ordering
   list(APPEND SUPERLU_OPTIONS
     "-DTPL_ENABLE_METISLIB=ON"
     "-DTPL_METIS_LIBRARIES=${METIS_LIBRARIES}"
@@ -120,40 +120,23 @@ set(SUPERLU_PATCH_FILES
   "${CMAKE_SOURCE_DIR}/extern/patch/superlu_dist/patch_parmetis.diff"
 )
 
-# Lower the communication cost of the symbolic factorization, of refactorizations with
-# the same sparsity pattern, and of repeated solves: copies of
-# https://github.com/xiaoyeli/superlu_dist/pull/250,
-# https://github.com/xiaoyeli/superlu_dist/pull/251,
+# Lower the communication cost of refactorizations with the same sparsity pattern and of
+# repeated solves: copies of https://github.com/xiaoyeli/superlu_dist/pull/251,
 # https://github.com/xiaoyeli/superlu_dist/pull/252 and
-# https://github.com/xiaoyeli/superlu_dist/pull/253, made for v9.3.1. Like the patch above,
+# https://github.com/xiaoyeli/superlu_dist/pull/253, rebased on v9.4.0. Like the patch above,
 # they are applied to any version, so that a version they do not apply to fails the build
 # instead of silently dropping the changes.
 list(APPEND SUPERLU_PATCH_FILES
-  "${CMAKE_SOURCE_DIR}/extern/patch/superlu_dist/superlu_dist_pr250.diff"
   "${CMAKE_SOURCE_DIR}/extern/patch/superlu_dist/superlu_dist_pr251.diff"
   "${CMAKE_SOURCE_DIR}/extern/patch/superlu_dist/superlu_dist_pr252.diff"
   "${CMAKE_SOURCE_DIR}/extern/patch/superlu_dist/superlu_dist_pr253.diff"
 )
 
-# Fix the solves with a 3D process grid, and return an error instead of hanging for options
-# it does not support: copies of https://github.com/xiaoyeli/superlu_dist/pull/254,
-# https://github.com/xiaoyeli/superlu_dist/pull/255 and
-# https://github.com/xiaoyeli/superlu_dist/pull/256, made for v9.3.1. They are applied after
-# the patches above, and to any version as well.
+# Fix the solves with a 3D process grid: a copy of
+# https://github.com/xiaoyeli/superlu_dist/pull/254, applied after the patches above, and to
+# any version as well.
 list(APPEND SUPERLU_PATCH_FILES
   "${CMAKE_SOURCE_DIR}/extern/patch/superlu_dist/superlu_dist_pr254.diff"
-  "${CMAKE_SOURCE_DIR}/extern/patch/superlu_dist/superlu_dist_pr255.diff"
-  "${CMAKE_SOURCE_DIR}/extern/patch/superlu_dist/superlu_dist_pr256.diff"
-)
-
-# Keep the METIS ordering, and its default, without ParMETIS: SuperLU_DIST compiles it out
-# otherwise (aborting with "Invalid ISPEC" when it is requested) and defaults to MMD
-# (https://github.com/xiaoyeli/superlu_dist/pull/258)
-include(PatchHelpers)
-download_patch(SUPERLU_PATCH_FILES "${CMAKE_BINARY_DIR}/extern/superlu_dist-patches"
-  superlu_dist_pr258.diff
-  "https://github.com/xiaoyeli/superlu_dist/commit/a7dfeb58cccd9c8ea363e52bb5eead815f3c32f7.diff?full_index=1"
-  534a69a4a9bd0b0464d8a46c367c8e92c78de69d78aaa94e542e411300f76f5c
 )
 
 include(ExternalProject)

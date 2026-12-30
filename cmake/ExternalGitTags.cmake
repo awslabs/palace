@@ -230,7 +230,7 @@ set(EXTERN_SUPERLU_GIT_BRANCH
   "Git branch for external SuperLU_DIST build"
 )
 set(EXTERN_SUPERLU_GIT_TAG
-  "v9.3.1" CACHE STRING
+  "v9.4.0" CACHE STRING
   "Git tag for external SuperLU_DIST build"
 )
 

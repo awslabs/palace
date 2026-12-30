@@ -41,7 +41,7 @@ index ca071eb376f767ebaffccbfd0415aa078806c7c4..1a0efc126ff318a394ba844dd53dbbc0
  #if ( DEBUGlevel >= 2 )
      PrintInt10("schedule:perm_c_supno", nsupers, perm_c_supno);
 diff --git a/SRC/complex16/pzgstrs.c b/SRC/complex16/pzgstrs.c
-index 70f21a0c0901a83c3b187629c8a7f9d800cff00c..aaca135322ab7d84bd21f0e8cd893c59bd27ed7e 100755
+index 2f47c817b2b608ce3047d9893c8836eb1e5fdff1..de8993ef725304c836b7622f9d716d147b1805b0 100755
 --- a/SRC/complex16/pzgstrs.c
 +++ b/SRC/complex16/pzgstrs.c
 @@ -265,6 +265,8 @@ pzReDistribute_B_to_X(doublecomplex *B, int_t m_loc, int nrhs, int_t ldb,
@@ -185,20 +185,20 @@ index 70f21a0c0901a83c3b187629c8a7f9d800cff00c..aaca135322ab7d84bd21f0e8cd893c59
  	SUPERLU_FREE(req_send);
  	SUPERLU_FREE(req_recv);
 diff --git a/SRC/complex16/pzutil.c b/SRC/complex16/pzutil.c
-index 2a7e3fef25121ee0dc0f06ac51057a35e84d51c5..6c3f5378addc575748be2a18daf0eab164d68770 100755
+index cc49ca5e452da5f563e8d2db1e6f58462a2e932c..d0e89a16ffaae364d9bbba421749a72f0ed00d82 100755
 --- a/SRC/complex16/pzutil.c
 +++ b/SRC/complex16/pzutil.c
-@@ -414,6 +414,9 @@ void zLUstructInit(const int_t n, zLUstruct_t *LUstruct)
- 	   SUPERLU_MALLOC(sizeof(zLocalLU_t))) )
+@@ -479,6 +479,9 @@ void zLUstructInit(const int_t n, zLUstruct_t *LUstruct)
  	ABORT("Malloc fails for LocalLU_t.");
      LUstruct->Llu->inv = 0;
+     LUstruct->Llu->d_bcorder = NULL;
 +    LUstruct->Llu->sched_perm_c_supno = NULL;
 +    LUstruct->Llu->sched_nsupers = 0;
 +    LUstruct->Llu->sched_opts = 0;
      LUstruct->dt = 'z';
      LUstruct->trf3Dpart = NULL;
- }
-@@ -429,6 +432,8 @@ void zLUstructFree(zLUstruct_t *LUstruct)
+     LUstruct->batch_dev = NULL;
+@@ -496,6 +499,8 @@ void zLUstructFree(zLUstruct_t *LUstruct)
  
      SUPERLU_FREE(LUstruct->etree);
      SUPERLU_FREE(LUstruct->Glu_persist);
@@ -207,7 +207,7 @@ index 2a7e3fef25121ee0dc0f06ac51057a35e84d51c5..6c3f5378addc575748be2a18daf0eab1
      SUPERLU_FREE(LUstruct->Llu);
      zDestroy_trf3Dpartition(LUstruct->trf3Dpart);
  
-@@ -453,6 +458,12 @@ zDestroy_LU(int_t n, gridinfo_t *grid, zLUstruct_t *LUstruct)
+@@ -520,6 +525,12 @@ zDestroy_LU(int_t n, gridinfo_t *grid, zLUstruct_t *LUstruct)
  
      zDestroy_Tree(n, grid, LUstruct);
  
@@ -220,7 +220,7 @@ index 2a7e3fef25121ee0dc0f06ac51057a35e84d51c5..6c3f5378addc575748be2a18daf0eab1
      nsupers = Glu_persist->supno[n-1] + 1;
  
      /* Following are free'd in distribution routines */
-@@ -772,6 +783,8 @@ pzgstrs_init(int_t n, int_t m_loc, int_t nrhs, int_t fst_row,
+@@ -843,6 +854,8 @@ pzgstrs_init(int_t n, int_t m_loc, int_t nrhs, int_t fst_row,
          ABORT("Malloc fails for ptr_to_ibuf[].");
      gstrs_comm->ptr_to_ibuf = ptr_to_ibuf;
      gstrs_comm->ptr_to_dbuf = ptr_to_ibuf + procs;
@@ -272,7 +272,7 @@ index 6032d46715e6cf88984ee2ff6ea9047afd3ad578..02ef44eb323f11ba0f8a269e03217a15
  #if ( DEBUGlevel >= 2 )
      PrintInt10("schedule:perm_c_supno", nsupers, perm_c_supno);
 diff --git a/SRC/double/pdgstrs.c b/SRC/double/pdgstrs.c
-index 7057cc521ae22b8aa738d3df76e206d1b2ce0168..92f267fb3dea6510ed4c8a1d7878927030753831 100755
+index 86d5eafaa533257cd462eea27ddce3e5896baa93..1d4067a418df66680d3d28887e89d60648299081 100755
 --- a/SRC/double/pdgstrs.c
 +++ b/SRC/double/pdgstrs.c
 @@ -442,6 +442,8 @@ pdReDistribute_B_to_X(double *B, int_t m_loc, int nrhs, int_t ldb,
@@ -416,20 +416,20 @@ index 7057cc521ae22b8aa738d3df76e206d1b2ce0168..92f267fb3dea6510ed4c8a1d78789270
  	SUPERLU_FREE(req_send);
  	SUPERLU_FREE(req_recv);
 diff --git a/SRC/double/pdutil.c b/SRC/double/pdutil.c
-index a6626ef2652f7d2a62f091050cb4cfbb4e520a1d..5f8a9868d55e5ad395ab1997ca881033d5c42993 100755
+index 3560057ce15693a16846c4eb525ddde03786a36c..d3df2e5292eb559c80bb53e02ffddd10434c6e1b 100755
 --- a/SRC/double/pdutil.c
 +++ b/SRC/double/pdutil.c
-@@ -416,6 +416,9 @@ void dLUstructInit(const int_t n, dLUstruct_t *LUstruct)
- 	   SUPERLU_MALLOC(sizeof(dLocalLU_t))) )
+@@ -480,6 +480,9 @@ void dLUstructInit(const int_t n, dLUstruct_t *LUstruct)
  	ABORT("Malloc fails for LocalLU_t.");
      LUstruct->Llu->inv = 0;
+     LUstruct->Llu->d_bcorder = NULL;
 +    LUstruct->Llu->sched_perm_c_supno = NULL;
 +    LUstruct->Llu->sched_nsupers = 0;
 +    LUstruct->Llu->sched_opts = 0;
      LUstruct->dt = 'd';
      LUstruct->trf3Dpart = NULL;
- }
-@@ -431,6 +434,8 @@ void dLUstructFree(dLUstruct_t *LUstruct)
+     LUstruct->batch_dev = NULL;
+@@ -497,6 +500,8 @@ void dLUstructFree(dLUstruct_t *LUstruct)
  
      SUPERLU_FREE(LUstruct->etree);
      SUPERLU_FREE(LUstruct->Glu_persist);
@@ -438,7 +438,7 @@ index a6626ef2652f7d2a62f091050cb4cfbb4e520a1d..5f8a9868d55e5ad395ab1997ca881033
      SUPERLU_FREE(LUstruct->Llu);
      dDestroy_trf3Dpartition(LUstruct->trf3Dpart);
  
-@@ -455,6 +460,12 @@ dDestroy_LU(int_t n, gridinfo_t *grid, dLUstruct_t *LUstruct)
+@@ -521,6 +526,12 @@ dDestroy_LU(int_t n, gridinfo_t *grid, dLUstruct_t *LUstruct)
  
      dDestroy_Tree(n, grid, LUstruct);
  
@@ -451,7 +451,7 @@ index a6626ef2652f7d2a62f091050cb4cfbb4e520a1d..5f8a9868d55e5ad395ab1997ca881033
      nsupers = Glu_persist->supno[n-1] + 1;
  
      /* Following are free'd in distribution routines */
-@@ -774,6 +785,8 @@ pdgstrs_init(int_t n, int_t m_loc, int_t nrhs, int_t fst_row,
+@@ -844,6 +855,8 @@ pdgstrs_init(int_t n, int_t m_loc, int_t nrhs, int_t fst_row,
          ABORT("Malloc fails for ptr_to_ibuf[].");
      gstrs_comm->ptr_to_ibuf = ptr_to_ibuf;
      gstrs_comm->ptr_to_dbuf = ptr_to_ibuf + procs;
@@ -461,10 +461,10 @@ index a6626ef2652f7d2a62f091050cb4cfbb4e520a1d..5f8a9868d55e5ad395ab1997ca881033
      return 0;
  } /* PDGSTRS_INIT */
 diff --git a/SRC/include/superlu_ddefs.h b/SRC/include/superlu_ddefs.h
-index 102dc5dc6db957a3b03dd32e12e0345caf0d7071..ed8cf844559ec819fbcab025b7966d05eefb2037 100755
+index bc4671c6234e93712c6c8f18fec8ac3633edae42..4fd170c45957520b6d29bc2bf890d5bab6ee4c41 100755
 --- a/SRC/include/superlu_ddefs.h
 +++ b/SRC/include/superlu_ddefs.h
-@@ -313,6 +313,11 @@ typedef struct {
+@@ -322,6 +322,11 @@ typedef struct {
      gridinfo_t *d_grid;
  #endif
  
@@ -477,10 +477,10 @@ index 102dc5dc6db957a3b03dd32e12e0345caf0d7071..ed8cf844559ec819fbcab025b7966d05
  
  typedef struct
 diff --git a/SRC/include/superlu_defs.h b/SRC/include/superlu_defs.h
-index 0f8ec3b1b505f38bffb93143f64241cd2abbb1b1..cd4f15fa65c6a8183de8217fb339195c61611b88 100755
+index 144be41301252a928483a69915bdd1e0eeccd692..a7639b09906b6f4967198f97ff8b70310a522856 100755
 --- a/SRC/include/superlu_defs.h
 +++ b/SRC/include/superlu_defs.h
-@@ -537,6 +537,13 @@ typedef struct {
+@@ -538,6 +538,13 @@ typedef struct {
      int_t  *recv_ibuf2;
      void   *send_dbuf2;
      void   *recv_dbuf2;
@@ -495,10 +495,10 @@ index 0f8ec3b1b505f38bffb93143f64241cd2abbb1b1..cd4f15fa65c6a8183de8217fb339195c
  
  /*
 diff --git a/SRC/include/superlu_sdefs.h b/SRC/include/superlu_sdefs.h
-index 4ff8cf6e1af090e872b0029270e60a5f7fb7bc51..fcfd84ad1e213c1c2c6774154635c0a248d35ff8 100755
+index b8e3365215807ba8174c8c35b6404d3b3afd373b..ae71ef9eb1d23f5d730762ef52337a5ac7c1cb93 100755
 --- a/SRC/include/superlu_sdefs.h
 +++ b/SRC/include/superlu_sdefs.h
-@@ -313,6 +313,11 @@ typedef struct {
+@@ -322,6 +322,11 @@ typedef struct {
      gridinfo_t *d_grid;
  #endif
  
@@ -511,10 +511,10 @@ index 4ff8cf6e1af090e872b0029270e60a5f7fb7bc51..fcfd84ad1e213c1c2c6774154635c0a2
  
  typedef struct
 diff --git a/SRC/include/superlu_zdefs.h b/SRC/include/superlu_zdefs.h
-index fb0fd098c56c5a95ddb2f1acb47988ff25f96a26..32b8791c56e62a2edf5889807cf9a7ef7d9c065e 100755
+index 5ecfe81506667f985427a7df158a19001e70c768..26f6a70469296cf81ece5037966fad68c999aa4f 100755
 --- a/SRC/include/superlu_zdefs.h
 +++ b/SRC/include/superlu_zdefs.h
-@@ -313,6 +313,11 @@ typedef struct {
+@@ -322,6 +322,11 @@ typedef struct {
      gridinfo_t *d_grid;
  #endif
  
@@ -578,10 +578,10 @@ index 29110b7ec71d348639c3513b8b11bce70351ccc9..1257582fc4fe2e4a900a629a61144db6
  					else
  						MPI_Test(&Tree->sendRequests_[0],&flag,&status) ; 					  
 diff --git a/SRC/prec-independent/util.c b/SRC/prec-independent/util.c
-index 5e2126397e50d54388d9f9d3df66da98a2283056..7e066976efd0f6bd40f29ed0ab6edbd291d22d63 100755
+index 512e2e93c31ac71a86b40f2c11591312b128a7b4..ae926eb4c9d14e293656eb8f3cb3e7cf75b56f36 100755
 --- a/SRC/prec-independent/util.c
 +++ b/SRC/prec-independent/util.c
-@@ -327,6 +327,8 @@ void pxgstrs_finalize(pxgstrs_comm_t *gstrs_comm)
+@@ -329,6 +329,8 @@ void pxgstrs_finalize(pxgstrs_comm_t *gstrs_comm)
      SUPERLU_FREE(gstrs_comm->B_to_X_SendCnt);
      SUPERLU_FREE(gstrs_comm->X_to_B_SendCnt);
      SUPERLU_FREE(gstrs_comm->ptr_to_ibuf);
@@ -633,7 +633,7 @@ index dec041a8919158e86626b3d553ad477de164573e..cf3600102fc56120c90ce8e164cbc019
  #if ( DEBUGlevel >= 2 )
      PrintInt10("schedule:perm_c_supno", nsupers, perm_c_supno);
 diff --git a/SRC/single/psgstrs.c b/SRC/single/psgstrs.c
-index 181cee0c4523f8f0f69a2b96b8ec0f8b5a65823e..c021259372976eadf98c07d322f731917011b267 100755
+index f669f37eca2d9cb9b2bfaca926d024f6b29d6c2d..af653fef960e22c02f92ce61eba5a113769d2f85 100755
 --- a/SRC/single/psgstrs.c
 +++ b/SRC/single/psgstrs.c
 @@ -340,6 +340,8 @@ psReDistribute_B_to_X(float *B, int_t m_loc, int nrhs, int_t ldb,
@@ -777,20 +777,20 @@ index 181cee0c4523f8f0f69a2b96b8ec0f8b5a65823e..c021259372976eadf98c07d322f73191
  	SUPERLU_FREE(req_send);
  	SUPERLU_FREE(req_recv);
 diff --git a/SRC/single/psutil.c b/SRC/single/psutil.c
-index 79f03b6d050fb663c9b89287e6a607445843f88f..3687c28061b8e4c9a460ec8e3e2b902574d894eb 100755
+index acd534c05e353356891866a62cd6cdfa983b9615..43293392e6346aa09f46e1d1348e48304e583d6f 100755
 --- a/SRC/single/psutil.c
 +++ b/SRC/single/psutil.c
-@@ -415,6 +415,9 @@ void sLUstructInit(const int_t n, sLUstruct_t *LUstruct)
- 	   SUPERLU_MALLOC(sizeof(sLocalLU_t))) )
+@@ -480,6 +480,9 @@ void sLUstructInit(const int_t n, sLUstruct_t *LUstruct)
  	ABORT("Malloc fails for LocalLU_t.");
      LUstruct->Llu->inv = 0;
+     LUstruct->Llu->d_bcorder = NULL;
 +    LUstruct->Llu->sched_perm_c_supno = NULL;
 +    LUstruct->Llu->sched_nsupers = 0;
 +    LUstruct->Llu->sched_opts = 0;
      LUstruct->dt = 's';
      LUstruct->trf3Dpart = NULL;
- }
-@@ -430,6 +433,8 @@ void sLUstructFree(sLUstruct_t *LUstruct)
+     LUstruct->batch_dev = NULL;
+@@ -497,6 +500,8 @@ void sLUstructFree(sLUstruct_t *LUstruct)
  
      SUPERLU_FREE(LUstruct->etree);
      SUPERLU_FREE(LUstruct->Glu_persist);
@@ -799,7 +799,7 @@ index 79f03b6d050fb663c9b89287e6a607445843f88f..3687c28061b8e4c9a460ec8e3e2b9025
      SUPERLU_FREE(LUstruct->Llu);
      sDestroy_trf3Dpartition(LUstruct->trf3Dpart);
  
-@@ -454,6 +459,12 @@ sDestroy_LU(int_t n, gridinfo_t *grid, sLUstruct_t *LUstruct)
+@@ -521,6 +526,12 @@ sDestroy_LU(int_t n, gridinfo_t *grid, sLUstruct_t *LUstruct)
  
      sDestroy_Tree(n, grid, LUstruct);
  
@@ -812,7 +812,7 @@ index 79f03b6d050fb663c9b89287e6a607445843f88f..3687c28061b8e4c9a460ec8e3e2b9025
      nsupers = Glu_persist->supno[n-1] + 1;
  
      /* Following are free'd in distribution routines */
-@@ -773,6 +784,8 @@ psgstrs_init(int_t n, int_t m_loc, int_t nrhs, int_t fst_row,
+@@ -844,6 +855,8 @@ psgstrs_init(int_t n, int_t m_loc, int_t nrhs, int_t fst_row,
          ABORT("Malloc fails for ptr_to_ibuf[].");
      gstrs_comm->ptr_to_ibuf = ptr_to_ibuf;
      gstrs_comm->ptr_to_dbuf = ptr_to_ibuf + procs;
