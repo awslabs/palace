@@ -245,6 +245,12 @@ OwnerCellsResult RunOwnerCells(MPI_Comm comm, const std::vector<TargetEntry> &en
                                const StoredOwnerInputs &stored, const StationList *stations,
                                const OwnerCellsRootInput *root);
 
+// THE CELLS THE STAGE'S QUERIES READ ON A PROCESS (RunOwnerCells' restricted candidate
+// grid): per flat element, the blocks of its corners' box and reach R + max(rK, delta), rK
+// the largest centroid radius of its flat triangles.
+CellBlocks StageCellBlocks(const std::vector<TargetElement> &elements,
+                           const OwnerGeometry &g);
+
 // A ledger's sums over the ranks (8.4 (2)): every rank's accumulators (one scale) gathered
 // to the root as their limbs and summed there as integers; the root's result, empty
 // elsewhere. Collective; a failure of the root's merge is told on every rank: every rank
