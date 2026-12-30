@@ -2333,7 +2333,7 @@ Eigen::MatrixXcd RomOperator::KeptDirectionsMass(const WavePortAuxBlock &blk, lo
 }
 
 bool RomOperator::AddAuxBlockDirections(WavePortAuxBlock &blk, const Eigen::MatrixXcd &Mp_r,
-                                        double rank_tol)
+                                        double rank_tol, double term_size)
 {
   // Mp_r = i M_proj by convention. M_proj is real symmetric, but modal-correction
   // matrices are generally indefinite (for example q_p q_qᵀ + q_q q_pᵀ). An SVD with
@@ -2362,8 +2362,11 @@ bool RomOperator::AddAuxBlockDirections(WavePortAuxBlock &blk, const Eigen::Matr
   }
   const double weight_max = eig.eigenvalues().cwiseAbs().maxCoeff();
   // Do not let an extremely tight fit tolerance resolve the partition-dependent numerical
-  // tail, but retain physical modal-correction directions below the old 3e-3 floor.
-  const double eff_tol = std::max(rank_tol, WAVEPORT_SYNTHESIS_AUX_RANK_TOL);
+  // tail, but retain physical modal-correction directions below the old 3e-3 floor. A
+  // larger term needs weaker directions, down to the round-off of the eigenvalues.
+  const double eff_tol =
+      std::max(std::max(rank_tol, WAVEPORT_SYNTHESIS_AUX_RANK_TOL) / term_size,
+               M_proj.rows() * std::numeric_limits<double>::epsilon());
   // SelfAdjointEigenSolver orders eigenvalues increasingly. Iterate from largest absolute
   // weight only for deterministic labels; the factorization itself is order independent.
   std::vector<long> order(static_cast<std::size_t>(eig.eigenvalues().size()));
@@ -2636,21 +2639,52 @@ void RomOperator::AddFrequencyDependentPermittivitySynthesis(
   // Each pole term r·s²/(s - p) is realized exactly by one aux state per direction j, with
   // s - p on its diagonal and couplings s·q_j·u_j, q_j² = -r·λ_j (BuildAugmentedPencil).
   // Splitting it instead into r·(s + p) + r·p²/(s - p) cancels catastrophically for a pole
-  // far from the band, and the truncation of weak directions would then remove only the
+  // far above the band, and the truncation of weak directions would then remove only the
   // proper part. The non-rational terms (Djordjevic-Sarkar and conductor terms) are fit,
   // with their polynomial part restricted to the directions of their aux block for the same
   // reason.
+  //
+  // The pole -γ of a Drude term, with r = -ω_p²/γ, is split if γ is below the band, as for
+  // a superconductor. It nearly cancels the zero pole ω_p²/γ, which is in the damping
+  // matrix: the aux states would do so to round-off times ω/γ only. With the split, r·s
+  // cancels it on the full mass, and leaves the London term r·p = ω_p² and a small proper
+  // part, an inductance and a resistance in series.
   const auto &mat_op = space_op.GetMaterialOp();
   constexpr std::complex<double> i(0.0, 1.0);
-  WavePortAuxBlock exact;
-  exact.port_idx = -1;
+  WavePortAuxBlock exact, inductive;
+  exact.port_idx = inductive.port_idx = -1;
   exact.label = label;
-  exact.frequency_coupled = true;
-  for (const auto &term : mat_op.GetPermittivityPoleTerms(material_idx))
+  exact.form = AuxPoleForm::SSquared;
+  inductive.label = label + "_inductive";
+  inductive.form = AuxPoleForm::S;
+  for (const auto &[p, r] : mat_op.GetPermittivityPoleTerms(material_idx))
   {
-    exact.poles.push_back(term.pole);
-    exact.residues.push_back(term.residue);
+    if (mat_op.HasPermittivityZeroPole(material_idx) && r.real() < 0.0 &&
+        std::norm(p) < sweep_omega_min * sweep_omega_max)
+    {
+      Kr_corr -= i * r * p * Mp_r;
+      Cr_corr -= i * r * Mp_r;
+      inductive.poles.push_back(p);
+      inductive.residues.push_back(r * p * p);
+    }
+    else
+    {
+      exact.poles.push_back(p);
+      exact.residues.push_back(r);
+    }
   }
+
+  // The directions of the aux states. The term on the others is left out, and must be small
+  // against the mass matrix, which the term of a conductor exceeds by |ε|/ε∞, up to 1e10.
+  double term_size = 1.0;
+  for (double omega : {sweep_omega_min, sweep_omega_max})
+  {
+    term_size = std::max(
+        term_size,
+        std::abs(mat_op.EvaluateFrequencyDependentPermittivity(material_idx, i * omega)) /
+            mat_op.GetFrequencyDependentPermittivityHighFrequency(material_idx));
+  }
+  AddAuxBlockDirections(exact, Mp_r, waveport_synthesis_rank_tol, term_size);
   if (mat_op.HasNonRationalPermittivity(material_idx))
   {
     MFEM_VERIFY(sweep_omega_max > sweep_omega_min,
@@ -2658,27 +2692,34 @@ void RomOperator::AddFrequencyDependentPermittivitySynthesis(
                 "MattisBardeen, TabulatedConductivity) requires a nonzero frequency band!");
     auto f = [&mat_op, material_idx, i](std::complex<double> omega)
     { return mat_op.EvaluateNonRationalPermittivityA2(material_idx, i * omega) / i; };
-    const auto ds = FitScalarDispersion(label + "_nonrational", Mp_r, f,
-                                        /*allow_augment=*/true);
+    auto ds = FitScalarDispersion(label + "_nonrational", Mp_r, f,
+                                  /*allow_augment=*/true);
     Eigen::MatrixXcd Mp_kept = Mp_r;
     if (ds.aux)
     {
+      ds.aux->weights = exact.weights;
+      ds.aux->u_dirs = exact.u_dirs;
       Mp_kept = KeptDirectionsMass(*ds.aux, Mp_r.rows());
-      exact.weights = ds.aux->weights;
-      exact.u_dirs = ds.aux->u_dirs;
       aux.push_back(*ds.aux);
     }
     ApplyComplexPolynomialFitCorrections(ds.alpha0c, ds.alpha1c, ds.alpha2c, Mp_kept,
                                          Kr_corr, Cr_corr, Mr_corr);
   }
-  if (!exact.poles.empty() &&
-      (!exact.weights.empty() ||
-       AddAuxBlockDirections(exact, Mp_r, waveport_synthesis_rank_tol)))
+  const auto num_poles = exact.poles.size() + inductive.poles.size();
+  if (num_poles > 0 && !exact.weights.empty())
   {
-    Mpi::Print(" {}: {:d} pole{} realized exactly in {:d} direction{}\n", label,
-               exact.poles.size(), exact.poles.size() == 1 ? "" : "s", exact.weights.size(),
+    Mpi::Print(" {}: {:d} pole{} realized exactly in {:d} direction{}\n", label, num_poles,
+               num_poles == 1 ? "" : "s", exact.weights.size(),
                exact.weights.size() == 1 ? "" : "s");
-    aux.push_back(std::move(exact));
+    inductive.weights = exact.weights;
+    inductive.u_dirs = exact.u_dirs;
+    for (auto *block : {&exact, &inductive})
+    {
+      if (!block->poles.empty())
+      {
+        aux.push_back(std::move(*block));
+      }
+    }
   }
 }
 
@@ -2730,18 +2771,19 @@ RomOperator::AugmentedPencil RomOperator::BuildAugmentedPencil(
           return blk.u_dirs_c.empty() ? std::complex<double>(blk.u_dirs[j](i))
                                       : blk.u_dirs_c[j](i);
         };
-        if (blk.frequency_coupled)
+        if (blk.form != AuxPoleForm::Omega)
         {
-          // Aux diagonal s - pₖ (K_aa = -pₖ, C_aa = 1) and couplings s·q·uⱼ (C_va = C_av =
-          // q·uⱼ): eliminating the aux state gives -q²·s²/(s - pₖ)·uⱼuⱼᵀ, which is the term
-          // rₖ·λⱼ·s²/(s - pₖ)·uⱼuⱼᵀ for q² = -rₖ·λⱼ.
+          // Aux diagonal s - pₖ (K_aa = -pₖ, C_aa = 1), and couplings s·q·uⱼ (C_va = C_av =
+          // q·uⱼ) or q·uⱼ (K_va = K_av = q·uⱼ): eliminating the aux state gives
+          // -q²·s²/(s - pₖ)·uⱼuⱼᵀ or -q²/(s - pₖ)·uⱼuⱼᵀ, the pole term for q² = -rₖ·λⱼ.
           const std::complex<double> q = std::sqrt(-rk * blk.weights[j]);
+          auto &coupling = (blk.form == AuxPoleForm::SSquared) ? aug.Cr : aug.Kr;
           aug.Kr(aux_row, aux_row) = -pk;
           aug.Cr(aux_row, aux_row) = 1.0;
           for (long i = 0; i < n_v; i++)
           {
-            aug.Cr(i, aux_row) = q * u(i);
-            aug.Cr(aux_row, i) = q * u(i);
+            coupling(i, aux_row) = q * u(i);
+            coupling(aux_row, i) = q * u(i);
           }
         }
         else
