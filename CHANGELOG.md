@@ -178,6 +178,15 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
 
 #### Bug Fixes
 
+  - Fixed reading 3D meshes with boundary elements which are not a face of any element, for
+    example boundary triangles of a surface which the volume mesh does not conform to, which
+    aborted with only `MFEM abort: (r,c,f) = ...`. As in 2D, these boundary elements are now
+    removed with a warning, which gives the number of them for each boundary attribute.
+    [PR 1419](https://github.com/awslabs/palace/pull/1419).
+  - Fixed the refinement of hexahedral meshes with cracked interior boundaries. At the edge
+    of the crack, the refined mesh could connect the two sides again, so the results changed
+    slightly, also with the number of processes.
+    [PR 1419](https://github.com/awslabs/palace/pull/1419).
   - Fixed the stored energies of lumped capacitors and inductors in transient simulations,
     `E_cap` and `E_ind` in `domain-E.csv`, which were always zero. The inductor energy uses
     the flux linkage of each inductive lumped port, integrated in time together with the

@@ -795,6 +795,19 @@ class Palace(CMakePackage, CudaPackage, ROCmPackage):
                 sha256="45e0b4c05d5dee5b6246c207073249dfcd7e8b40a31c9abc843cccbef05ca1e3",
                 when="@4.10:",
             ),
+            # https://github.com/mfem/mfem/pull/5880 (rebased onto the patches above, narrow to
+            # @4.10.0 once merged upstream and Lookahead flags it): Mesh::Loader gives the face
+            # index -1 to boundary elements which are not a face of any element in 3D too, so
+            # that Palace can remove them, and Mesh::Finalize reports them. Quadrilateral faces
+            # are identified by all four of their vertices, which keeps the two sides of a crack
+            # apart after refinement
+            patch(
+                "https://raw.githubusercontent.com/awslabs/palace/"
+                "c33251c02df006cf7f02e2bee691b07833053765/extern/patch/mfem/"
+                "mfem_pr5880.diff",
+                sha256="92cbdd529ea6b8a66e4ccdda1233d4e9888169f60075b971eeb48a49baaf1baa",
+                when="@4.10:",
+            ),
         ],
     )
 

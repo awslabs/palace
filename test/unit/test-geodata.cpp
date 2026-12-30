@@ -9,10 +9,12 @@
 #include <sstream>
 #include <utility>
 #include <vector>
+#include <fmt/format.h>
 #include <catch2/catch_test_macros.hpp>
 #include <nlohmann/json.hpp>
 #include <catch2/generators/catch_generators_all.hpp>
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
+#include <catch2/matchers/catch_matchers_string.hpp>
 
 #include "fixtures.hpp"
 #include "test-helpers.hpp"
@@ -809,6 +811,73 @@ TEST_CASE_METHOD(palace::test::SharedTempDir,
   CHECK_THAT(area, WithinRel(order == 1 ? 1.0 : 1.0 + 0.2 / 3.0, 1.0e-12));
   const double curved_length = 0.5 * std::sqrt(1.16) + std::asinh(0.4) / 0.8;
   CHECK_THAT(length, WithinRel(order == 1 ? 4.0 : 3.0 + curved_length, 1.0e-8));
+}
+
+TEST_CASE_METHOD(palace::test::SharedTempDir,
+                 "Mesh loader removes boundary elements which are not faces of a 3D mesh",
+                 "[geodata][Serial]")
+{
+  // Second order Gmsh mesh of two tetrahedra which share a face, with their exterior faces
+  // as boundary elements. The vertices 1 and 5 are not connected, so the triangles with
+  // both of them are not faces.
+  const auto LoadMesh = [&](const std::string &not_faces)
+  {
+    const auto mesh_file = temp_dir / "mesh.msh";
+    std::ofstream(mesh_file) << fmt::format(R"($MeshFormat
+2.2 0 8
+$EndMeshFormat
+$Nodes
+15
+1 0 0 0
+2 1 0 0
+3 0 1 0
+4 0 0 1
+5 1 1 1
+6 0.5 0 0
+7 0.5 0.5 0
+8 0 0.5 0
+9 0 0 0.5
+10 0 0.5 0.5
+11 0.5 0 0.5
+12 1 0.5 0.5
+13 0.5 1 0.5
+14 0.5 0.5 1
+15 0.5 0.5 0.5
+$EndNodes
+$Elements
+{:d}
+{}4 9 2 1 1 1 2 3 6 7 8
+5 9 2 1 1 1 2 4 6 11 9
+6 9 2 1 1 1 3 4 8 10 9
+7 9 2 2 2 2 3 5 7 13 12
+8 9 2 2 2 2 4 5 11 14 12
+9 9 2 2 2 3 4 5 10 14 13
+10 11 2 1 1 1 2 3 4 6 7 8 9 10 11
+11 11 2 1 1 2 3 4 5 7 10 11 12 14 13
+$EndElements
+)",
+                                            not_faces.empty() ? 8 : 11, not_faces);
+    Units units(1.0, 1.0);
+    IoData iodata(units);
+    iodata.model.mesh = mesh_file.string();
+    iodata.domains.attributes = {1};
+    std::ostringstream mesh;
+    mesh::Load(iodata, Mpi::World())->Print(mesh);
+    return mesh.str();
+  };
+
+  const auto expected = LoadMesh("");
+  std::string mesh;
+  const auto log = test::CaptureStdout(
+      [&]
+      {
+        mesh = LoadMesh("1 9 2 1 1 1 2 5 6 12 15\n"
+                        "2 9 2 3 3 1 3 5 8 13 15\n"
+                        "3 9 2 3 3 1 4 5 9 14 15\n");
+      });
+  CHECK(mesh == expected);
+  CHECK_THAT(log, ContainsSubstring("Removed 3 boundary elements"));
+  CHECK_THAT(log, ContainsSubstring("(removed elements): 1 (1), 3 (2)"));
 }
 
 TEST_CASE("PeriodicGmsh", "[geodata][Serial]")

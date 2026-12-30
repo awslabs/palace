@@ -3436,11 +3436,11 @@ std::unique_ptr<mfem::Mesh> ReadMeshStream(std::istream &input, bool generate_ed
 {
   // Read the mesh without finalizing it (see mfem::Mesh::Load), to first remove the
   // boundary elements which are not a face (an edge in 2D) of any element of the mesh:
-  // finalizing the mesh, like most operations on it, accesses memory out of bounds for
-  // them. No domain element is attached to these boundary elements, which can come for
-  // example from a mesher tagging all of an outer boundary when part of it is also the
-  // boundary of a region which is not meshed, like a conductor modeled as a hole in the
-  // mesh. In 3D, mfem::Mesh::Loader itself aborts on such boundary elements (MFEM 4.10).
+  // mfem::Mesh::Loader gives them the face index -1, and mfem::Mesh::Finalize aborts on
+  // them. No domain element is attached to these boundary elements. They can come from a
+  // mesher tagging all of an outer boundary when part of it is also the boundary of a
+  // region which is not meshed, like a conductor modeled as a hole in the mesh, or from a
+  // surface which the volume mesh does not conform to.
   struct UnfinalizedMesh : public mfem::Mesh
   {
     UnfinalizedMesh(std::istream &input, bool generate_edges)
@@ -3458,7 +3458,7 @@ std::unique_ptr<mfem::Mesh> ReadMeshStream(std::istream &input, bool generate_ed
         bdr_elem_delete_map(mesh->GetNBE(), -1);
     std::iota(elem_delete_map.begin(), elem_delete_map.end(), 0);
     int new_nbe = 0;
-    std::set<int> bdr_warn_list;
+    std::map<int, int> bdr_warn_count;  // Removed boundary elements of each attribute
     std::vector<std::string> warn_vertices;
     for (int be = 0; be < mesh->GetNBE(); be++)
     {
@@ -3467,7 +3467,7 @@ std::unique_ptr<mfem::Mesh> ReadMeshStream(std::istream &input, bool generate_ed
         bdr_elem_delete_map[be] = new_nbe++;
         continue;
       }
-      if (bdr_warn_list.empty())
+      if (bdr_warn_count.empty())
       {
         mfem::Array<int> verts;
         mesh->GetBdrElementVertices(be, verts);
@@ -3478,17 +3478,23 @@ std::unique_ptr<mfem::Mesh> ReadMeshStream(std::istream &input, bool generate_ed
               "({:.6g})", fmt::join(coord, coord + mesh->SpaceDimension(), ", ")));
         }
       }
-      bdr_warn_list.insert(mesh->GetBdrAttribute(be));
+      bdr_warn_count[mesh->GetBdrAttribute(be)]++;
     }
     if (new_nbe < mesh->GetNBE())
     {
+      std::vector<std::string> warn_attr;
+      for (const auto &[attr, count] : bdr_warn_count)
+      {
+        warn_attr.push_back(fmt::format("{:d} ({:d})", attr, count));
+      }
       Mpi::Warning(
           "Removed {:d} boundary elements which are not faces of any element of the "
           "mesh, the first one with vertices {}!\nNo domain element is attached to "
-          "them, so the boundary conditions on them have no effect.\n",
-          mesh->GetNBE() - new_nbe, fmt::join(warn_vertices, ", "));
-      utils::PrettyPrint(bdr_warn_list, "Boundary attribute list:");
-      Mpi::Print("\n");
+          "them, so the boundary conditions on them have no effect.\nIf their surface is "
+          "part of the model, the mesh does not conform to it and the results can be "
+          "wrong.\nBoundary attributes (removed elements): {}\n",
+          mesh->GetNBE() - new_nbe, fmt::join(warn_vertices, ", "),
+          fmt::join(warn_attr, ", "));
       DeleteMeshElements(mesh, elem_delete_map, mesh->GetNE(), bdr_elem_delete_map,
                          new_nbe);
     }

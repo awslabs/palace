@@ -607,6 +607,18 @@ download_patch(MFEM_PATCH_FILES "${MFEM_PATCH_DIR}"
   45e0b4c05d5dee5b6246c207073249dfcd7e8b40a31c9abc843cccbef05ca1e3
 )
 
+# https://github.com/mfem/mfem/pull/5880 (rebased onto the patches above)
+# Mesh::Loader gives the face index -1 to boundary elements which are not a face of any
+# element in 3D too, so that Palace can remove them (see ReadMeshStream in
+# palace/utils/geodata.cpp), and Mesh::Finalize reports them. The faces of hexahedra and
+# prisms are identified by all four of their vertices: at the edge of a crack, two faces can
+# share three vertices, and the refined mesh connected the two sides there.
+download_patch(MFEM_PATCH_FILES "${MFEM_PATCH_DIR}"
+  mfem_pr5880.diff
+  "https://raw.githubusercontent.com/awslabs/palace/c33251c02df006cf7f02e2bee691b07833053765/extern/patch/mfem/mfem_pr5880.diff"
+  92cbdd529ea6b8a66e4ccdda1233d4e9888169f60075b971eeb48a49baaf1baa
+)
+
 include(ExternalProject)
 ExternalProject_Add(mfem
   DEPENDS           ${MFEM_DEPENDENCIES}
