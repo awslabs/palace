@@ -5,7 +5,10 @@
 #define PALACE_MODELS_IDENTIFICATION_V2_SECTIONS_HPP
 
 #include <array>
+#include <cstddef>
 #include <cstdint>
+#include <functional>
+#include <memory>
 #include <span>
 #include <string>
 #include <string_view>
@@ -20,6 +23,7 @@ namespace palace::identv2
 // The root's spread (identificationv2spread.hpp): where one is given, the S2 reads of the
 // section test are answered over the ranks; else by the caller alone. The same kernel.
 class RootSpread;
+class SpreadCall;
 
 //
 // THE SECTION TEST OF C2, PART ONE: THE S2 READING AND THE TAPER CUT (P3b design note 9.2,
@@ -130,6 +134,44 @@ S2Crossing NearestCrossing(const OwnLine &own, double q, const S2Segments &segs,
 // hi as vectors) to the packed readings, one an item: ReadStations' own arithmetic on the
 // job's numbers, wherever it runs.
 std::string S2ReadItemsKernel(std::string_view item);
+
+// THE S2 READS OF A PASS IN BATCHES OVER THE RANKS (the root's spread where given; each
+// job read by S2ReadItemsKernel): a batch is sent once its jobs reach `bound` bytes, and
+// its results are handed to `take` when the next batch is sent or at Finish, so that the
+// root prepares a batch while the ranks read the one before. take(first, results): the
+// results of the jobs first, first + 1, ... (numbered in the order they were added), batch
+// after batch; an empty job is not read (its result is empty). A batch whose call does not
+// complete is read again on the root, job by job, so that a failure is raised as that read
+// raises it. A pass left by an exception calls Abandon: the batch sent is taken (its
+// failure raised) as it was before the next was prepared, the batch in preparation dropped.
+class S2Batches
+{
+public:
+  using Take = std::function<void(std::size_t first, std::vector<std::string> &&results)>;
+  S2Batches(const RootSpread *spread, std::size_t bound, Take take);
+  ~S2Batches();
+  S2Batches(const S2Batches &) = delete;
+  S2Batches &operator=(const S2Batches &) = delete;
+
+  void Add(std::string job);
+  void Finish();   // the last batch sent and every batch taken (more may be added after)
+  void Abandon();  // the batch sent taken; the batch in preparation dropped
+
+private:
+  void Send();      // the batch before taken, then the batch prepared sent
+  void TakeSent();  // the batch sent, if any: its results to take
+
+  const RootSpread *spread_;
+  std::size_t bound_, bytes_ = 0, added_ = 0;
+  Take take_;
+  std::vector<std::string> pending_;  // the batch in preparation
+  // The batch sent: its first job's number, its size, its jobs that read and their places.
+  std::size_t sent_first_ = 0, sent_count_ = 0;
+  std::vector<std::string> sent_jobs_;
+  std::vector<std::size_t> sent_at_;
+  std::unique_ptr<SpreadCall> call_;  // the batch sent over the ranks, where it was
+  bool in_flight_ = false;
+};
 
 // THE STATION READING OF S2-3..S2-7 for one (claim [lo, hi], item) (note 9.2 (3)-(5); base
 // 13 station_reading [s2r14.py:111-151]): d at the chain's grid every R / 32 over [lo - 2

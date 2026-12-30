@@ -690,23 +690,11 @@ std::vector<S2StationReading> S2ReadingsOf(std::string_view result, std::size_t 
   return out;
 }
 
-// The S2 reads of a batch of jobs: over the ranks by the root's spread, or here where none
-// is given; the same kernel either way. A spread call that did not complete is read here
-// again, job by job, so that a failure is raised as the read itself raises it.
-std::vector<std::string> RunS2Jobs(const RootSpread *spread,
-                                   const std::vector<std::string> &jobs)
+// The S2 reads of a batch of jobs on the root, job by job (where no spread is given, or a
+// spread call did not complete), so that a failure is raised as the read itself raises it;
+// the same kernel as over the ranks (S2Batches).
+std::vector<std::string> ReadS2JobsOnRoot(const std::vector<std::string> &jobs)
 {
-  if (spread)
-  {
-    try
-    {
-      return spread->Run(SpreadKind::kS2ReadItems, jobs);
-    }
-    catch (const std::exception &)
-    {
-      // read below, job by job
-    }
-  }
   std::vector<std::string> out;
   out.reserve(jobs.size());
   for (const std::string &job : jobs)
@@ -775,6 +763,102 @@ S2ClaimReading FinishClaimS2(const ClaimS2Job &job, std::string_view result)
 }
 
 }  // namespace
+
+S2Batches::S2Batches(const RootSpread *spread, std::size_t bound, Take take)
+  : spread_(spread), bound_(bound), take_(std::move(take))
+{
+}
+
+S2Batches::~S2Batches() = default;  // a call still open drops the replies it is owed
+
+void S2Batches::Add(std::string job)
+{
+  bytes_ += job.size();
+  pending_.push_back(std::move(job));
+  added_++;
+  if (bytes_ >= bound_)
+  {
+    Send();
+  }
+}
+
+void S2Batches::Finish()
+{
+  if (!pending_.empty())
+  {
+    Send();
+  }
+  TakeSent();
+}
+
+void S2Batches::Abandon()
+{
+  pending_.clear(), bytes_ = 0;
+  TakeSent();
+}
+
+void S2Batches::Send()
+{
+  TakeSent();  // a rank takes no block before its reply of the batch before is read
+  sent_first_ = added_ - pending_.size(), sent_count_ = pending_.size();
+  sent_jobs_.clear(), sent_at_.clear();
+  for (std::size_t k = 0; k < pending_.size(); k++)
+  {
+    if (!pending_[k].empty())
+    {
+      sent_at_.push_back(k);
+      sent_jobs_.push_back(std::move(pending_[k]));
+    }
+  }
+  pending_.clear(), bytes_ = 0;
+  in_flight_ = true;
+  if (spread_ && !sent_jobs_.empty())
+  {
+    try
+    {
+      call_ = std::make_unique<SpreadCall>(*spread_, SpreadKind::kS2ReadItems, sent_jobs_);
+    }
+    catch (const std::exception &)
+    {
+      call_.reset();  // read on the root when taken
+    }
+  }
+}
+
+void S2Batches::TakeSent()
+{
+  if (!in_flight_)
+  {
+    return;
+  }
+  in_flight_ = false;
+  std::vector<std::string> read;
+  bool over_the_ranks = false;
+  if (call_)
+  {
+    try
+    {
+      read = call_->Results();
+      over_the_ranks = true;
+    }
+    catch (const std::exception &)
+    {
+      // read below, job by job
+    }
+    call_.reset();
+  }
+  if (!over_the_ranks)
+  {
+    read = ReadS2JobsOnRoot(sent_jobs_);
+  }
+  std::vector<std::string> results(sent_count_);
+  for (std::size_t j = 0; j < sent_at_.size(); j++)
+  {
+    results[sent_at_[j]] = std::move(read[j]);
+  }
+  sent_jobs_.clear(), sent_at_.clear();
+  take_(sent_first_, std::move(results));
+}
 
 std::string S2ReadItemsKernel(std::string_view item)
 {
@@ -1049,10 +1133,10 @@ SectionTest RunSectionTest(const ClaimSweep &w, const std::vector<GammaPiece> &p
     grids.push_back(FaceGridOf(kept[c], p.R));
   }
   SectionTest out;
-  // The claims' S2 reads wait here, prepared, until a batch of them is read (over the
-  // ranks where the root's spread is given) and each claim's test completed, in the
-  // claims' order. A waiting claim's test and sweep stay where they are until then. A
-  // batch ends where its jobs reach kSpreadCallBytes: the root holds no more of them.
+  // The claims' S2 reads in batches (S2Batches: over the ranks where the root's spread is
+  // given, the next batch prepared while one is read), each claim's test completed from
+  // its results in the claims' order. A waiting claim's test and sweep stay where they are
+  // until then. A batch ends where its jobs reach kSpreadCallBytes.
   struct Pending
   {
     const ClaimSweep *x;
@@ -1060,24 +1144,14 @@ SectionTest RunSectionTest(const ClaimSweep &w, const std::vector<GammaPiece> &p
     ClaimTest *t;
     ClaimS2Job job;
   };
-  std::vector<Pending> pending;
-  std::size_t pending_bytes = 0;
-  const auto flush = [&]()
+  std::vector<Pending> sent;  // by job number
+  const auto take = [&](std::size_t first, std::vector<std::string> &&results)
   {
-    std::vector<std::string> jobs;
-    for (Pending &q : pending)
+    for (std::size_t k = 0; k < results.size(); k++)
     {
-      if (!q.job.id.empty())
-      {
-        jobs.push_back(std::move(q.job.packed));
-      }
-    }
-    const std::vector<std::string> results = RunS2Jobs(spread, jobs);
-    std::size_t at = 0;
-    for (const Pending &q : pending)
-    {
+      const Pending q = std::move(sent[first + k]);
       S2ClaimReading r = FinishClaimS2(
-          q.job, q.job.id.empty() ? std::string_view() : std::string_view(results[at++]));
+          q.job, q.job.id.empty() ? std::string_view() : std::string_view(results[k]));
       ClaimTest &t = *q.t;
       t.band = std::any_of(r.band.begin(), r.band.end(), [](std::uint8_t b) { return b; });
       t.taper =
@@ -1088,8 +1162,8 @@ SectionTest RunSectionTest(const ClaimSweep &w, const std::vector<GammaPiece> &p
       out.candidates++;
       out.ties += r.ties;
     }
-    pending.clear(), pending_bytes = 0;
   };
+  S2Batches batches(spread, kSpreadCallBytes, take);
   const auto test = [&](const ClaimSweep &x, std::size_t c, ClaimTest &t, bool read_s2)
   {
     const std::span<const std::int32_t> ctx(
@@ -1100,22 +1174,37 @@ SectionTest RunSectionTest(const ClaimSweep &w, const std::vector<GammaPiece> &p
                              x.t1[c], p);
     if (t.reasons == 0 && read_s2)
     {
-      pending.push_back(
+      sent.push_back(
           {&x, c, &t, PrepareClaimS2(own[ch], ch, x.t0[c], x.t1[c], ctx, src, p.D, p)});
-      pending_bytes += pending.back().job.packed.size();
-      if (pending_bytes >= kSpreadCallBytes)
-      {
-        flush();
-      }
+      ClaimS2Job &job = sent.back().job;
+      batches.Add(job.id.empty() ? std::string() : std::move(job.packed));
+    }
+  };
+  // A throw while a batch is with the ranks: that batch is taken first (its failure
+  // raised), as it was taken before the next batch was prepared.
+  const auto in_batches = [&](const auto &loop)
+  {
+    try
+    {
+      loop();
+      batches.Finish();
+    }
+    catch (...)
+    {
+      batches.Abandon();
+      throw;
     }
   };
   std::vector<ClaimTest> first(w.t0.size());
   std::vector<std::vector<TaperPiece>> plans(w.t0.size());
-  for (std::size_t c = 0; c < w.t0.size(); c++)
-  {
-    test(w, c, first[c], true);
-  }
-  flush();
+  in_batches(
+      [&]()
+      {
+        for (std::size_t c = 0; c < w.t0.size(); c++)
+        {
+          test(w, c, first[c], true);
+        }
+      });
   for (std::size_t c = 0; c < w.t0.size(); c++)
   {
     plans[c] = first[c].plan;
@@ -1124,19 +1213,22 @@ SectionTest RunSectionTest(const ClaimSweep &w, const std::vector<GammaPiece> &p
   // The second pass on the cut's parts: a TAPER piece its other reasons and its own (no
   // S2), a rest read by S2 for its band and records (its 'T' stations judge nothing).
   std::vector<ClaimTest> second(out.cut.parent.size());
-  for (std::size_t k = 0; k < out.cut.parent.size(); k++)
-  {
-    const std::int8_t piece = out.cut.piece[k];
-    if (piece == kCutNone)
-    {
-      second[k] = std::move(first[out.cut.parent[k]]);
-    }
-    else
-    {
-      test(out.cut.claims, k, second[k], piece == kCutRest);
-    }
-  }
-  flush();
+  in_batches(
+      [&]()
+      {
+        for (std::size_t k = 0; k < out.cut.parent.size(); k++)
+        {
+          const std::int8_t piece = out.cut.piece[k];
+          if (piece == kCutNone)
+          {
+            second[k] = std::move(first[out.cut.parent[k]]);
+          }
+          else
+          {
+            test(out.cut.claims, k, second[k], piece == kCutRest);
+          }
+        }
+      });
   for (std::size_t k = 0; k < out.cut.parent.size(); k++)
   {
     const std::int8_t piece = out.cut.piece[k];
@@ -1313,23 +1405,15 @@ void ReadBandContents(SectionTest &st, const std::vector<GammaPiece> &pieces,
   }
   // Per section claim: the segments within reach of its sub-segments, per id (ascending).
   const ClaimSegments cs = ClaimSegmentsOf(w, pieces);
-  // The claims' reads wait here, prepared, until a batch of them is read (over the ranks
-  // where the root's spread is given) and each claim's band filled, in the claims' order;
-  // a batch ends where its jobs reach kSpreadCallBytes.
-  std::vector<std::pair<std::size_t, ClaimS2Job>> pending;
-  std::size_t pending_bytes = 0;
-  const auto flush = [&]()
+  // The claims' reads in batches (S2Batches: over the ranks where the root's spread is
+  // given, the next batch prepared while one is read), each claim's band filled from its
+  // results in the claims' order; a batch ends where its jobs reach kSpreadCallBytes.
+  std::vector<std::pair<std::size_t, ClaimS2Job>> sent;  // by job number
+  const auto take = [&](std::size_t first, std::vector<std::string> &&results)
   {
-    std::vector<std::string> jobs;
-    for (auto &[c, job] : pending)
+    for (std::size_t k = 0; k < results.size(); k++)
     {
-      jobs.push_back(std::move(job.packed));
-    }
-    const std::vector<std::string> results = RunS2Jobs(spread, jobs);
-    for (std::size_t k = 0; k < pending.size(); k++)
-    {
-      const std::size_t c = pending[k].first;
-      const ClaimS2Job &job = pending[k].second;
+      const auto [c, job] = std::move(sent[first + k]);
       const auto readings = S2ReadingsOf(results[k], job.id.size());
       S2ClaimReading r;
       for (std::size_t j = 0; j < job.id.size(); j++)
@@ -1345,9 +1429,9 @@ void ReadBandContents(SectionTest &st, const std::vector<GammaPiece> &pieces,
         st.band[c].varying += (x.seen && !(x.ok && kind >= 0)) ? 1 : 0;
       }
     }
-    pending.clear(), pending_bytes = 0;
   };
-  for (std::size_t c = 0; c < w.t0.size(); c++)
+  S2Batches batches(spread, kSpreadCallBytes, take);
+  const auto prepare = [&](std::size_t c)
   {
     const std::int32_t *c0 = w.context_ids.data() + w.context_ptr[w.context[c]],
                        *c1 = w.context_ids.data() + w.context_ptr[w.context[c] + 1];
@@ -1382,7 +1466,7 @@ void ReadBandContents(SectionTest &st, const std::vector<GammaPiece> &pieces,
     }
     if (parts.empty())
     {
-      continue;
+      return;
     }
     // Read at reach a_drive on the claim's grid (a whole loop from its canonical node).
     const std::int32_t ch = w.chain[c];
@@ -1400,15 +1484,25 @@ void ReadBandContents(SectionTest &st, const std::vector<GammaPiece> &pieces,
       job.id.push_back(i), job.kind.push_back(src.kind[i]);
       read.push_back(std::move(s));
     }
-    job.packed = PackS2Job(g, read, p.a_drive, p);
-    pending_bytes += job.packed.size();
-    pending.emplace_back(c, std::move(job));
-    if (pending_bytes >= kSpreadCallBytes)
+    std::string packed = PackS2Job(g, read, p.a_drive, p);
+    sent.emplace_back(c, std::move(job));
+    batches.Add(std::move(packed));
+  };
+  // A throw while a batch is with the ranks: that batch is taken first (its failure
+  // raised), as it was taken before the next batch was prepared.
+  try
+  {
+    for (std::size_t c = 0; c < w.t0.size(); c++)
     {
-      flush();
+      prepare(c);
     }
+    batches.Finish();
   }
-  flush();
+  catch (...)
+  {
+    batches.Abandon();
+    throw;
+  }
 }
 
 void FlagTaperNeighbours(SectionTest &st, const std::vector<GammaPiece> &pieces, double D)
