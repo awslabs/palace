@@ -226,6 +226,10 @@ public:
   // The ranks of the spread (a caller sizes its blocks by it).
   int Size() const { return size_; }
 
+  // Whether a call in two steps (SpreadCall) is open, its replies owed. The cases read it;
+  // the spread's own refusal of a second call reads call_open_.
+  bool CallOpen() const { return call_open_; }
+
 private:
   friend class SpreadCall;
   MPI_Comm comm_;

@@ -283,6 +283,36 @@ TEST_CASE("IdentificationV2 sections: the S2 reads in batches are the reads on t
   spread.Finish();
 }
 
+TEST_CASE("IdentificationV2 sections: a full S2 batch is left with the ranks from three "
+          "processes on, else read by Run",
+          "[identificationv2][Serial][Parallel]")
+{
+  // At 1 and 2 processes a batch is read by Run once it is full, the root reading its share
+  // (at 2 the one other rank would read it all); from 3 on its call in two steps stays open
+  // while the root prepares the next, and the batch is taken when the next is sent.
+  MPI_Comm comm = Mpi::World();
+  RootSpread spread(comm);
+  if (Mpi::Root(comm))
+  {
+    std::mt19937_64 rng(29);
+    const std::vector<std::string> jobs = Jobs(rng, 6);
+    const bool two_steps = spread.Size() >= 3;
+    INFO("processes " << spread.Size());
+    Taken t;
+    S2Batches batches(&spread, 1, Into(t));
+    for (std::size_t i = 0; i < jobs.size(); i++)
+    {
+      batches.Add(jobs[i]);  // every job a full batch
+      CHECK(spread.CallOpen() == two_steps);
+      CHECK(t.results.size() == (two_steps ? i : i + 1));
+    }
+    batches.Finish();
+    CHECK_FALSE(spread.CallOpen());
+    CHECK(t.results == ReadOnRoot(jobs));
+  }
+  spread.Finish();
+}
+
 TEST_CASE("IdentificationV2 sections: a throw while an S2 batch is with the ranks takes "
           "that batch first",
           "[identificationv2][Serial][Parallel]")
