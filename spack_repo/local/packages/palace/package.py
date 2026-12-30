@@ -378,14 +378,13 @@ class Palace(CMakePackage, CudaPackage, ROCmPackage):
     )
 
     # As in the superbuild, https://github.com/hypre-space/hypre/pull/1650 (builds with
-    # CUDA 13.5; also applied to the develop version, narrow to @3.2.0:3.2.1 once it is in
-    # hypre's master and Lookahead flags it), https://github.com/hypre-space/hypre/pull/1651
-    # (hybrid Gauss-Seidel relaxation without the halo exchange of a zero initial guess), the
-    # implementation of https://github.com/hypre-space/hypre/pull/1652, with fixes
-    # (multicomponent vectors in hybrid Gauss-Seidel and Gaussian elimination), and the
-    # copies in extern/patch/hypre of the patch for AMS with a fixed number of iterations (no
-    # residual norms with a zero tolerance, and the zero flag of the initial guess used and
-    # maintained) and of the patch for the AMS coarse-level agglomeration (a prototype for
+    # CUDA 13.5), https://github.com/hypre-space/hypre/pull/1651 (hybrid Gauss-Seidel
+    # relaxation without the halo exchange of a zero initial guess), the implementation of
+    # https://github.com/hypre-space/hypre/pull/1652, with fixes (multicomponent vectors in
+    # hybrid Gauss-Seidel and Gaussian elimination), and the copies in extern/patch/hypre of
+    # the patch for AMS with a fixed number of iterations (no residual norms with a zero
+    # tolerance, and the zero flag of the initial guess used and maintained) and of the patch
+    # for the AMS coarse-level agglomeration (a prototype for
     # https://github.com/hypre-space/hypre/issues/1654), which applies after it. Kept off
     # the `with` blocks so the Palace variants are not folded into the patch conditions.
     depends_on(
@@ -396,7 +395,7 @@ class Palace(CMakePackage, CudaPackage, ROCmPackage):
                 "https://github.com/hypre-space/hypre/commit/"
                 "ff50a2832ee666e356f785f0ae8ed3b36f66e30f.patch?full_index=1",
                 sha256="1c9e7d3897a131431b1586cb5139617f2891080975b39ca260158c43460cb494",
-                when="@3.2.0:",
+                when="@3.2.0:3.2.1",
             ),
             patch(
                 "https://github.com/hypre-space/hypre/commit/"
@@ -617,15 +616,16 @@ class Palace(CMakePackage, CudaPackage, ROCmPackage):
             ),
             # https://github.com/mfem/mfem/pull/5353 as it is today, only for MFEM after
             # 4.10.0: the pull request from the commit of MFEM master that is merged into
-            # it. It stands for the two patches above, since MFEM master has
-            # mfem/mfem#5711 and the pull request applies the DofTransformation in its
-            # delta assembly the same way (remove once the pull request is merged
-            # upstream and Lookahead flags it)
+            # it (dfa8f4e...bac7e22), without its CHANGELOG entry, which does not apply to
+            # the CHANGELOG of MFEM master. It stands for the two patches above, since
+            # MFEM master has mfem/mfem#5711 and the pull request applies the
+            # DofTransformation in its delta assembly the same way (remove once the pull
+            # request is merged upstream and Lookahead flags it)
             patch(
-                "https://github.com/mfem/mfem/compare/"
-                "dfa8f4edb44553e1bbfab196b559d64292c1dac6..."
-                "bac7e2205bb7a3fb706a90d46ebcd36ff165c485.diff",
-                sha256="926fca4634d9bd78fdcc0967722d31c71764f9018d8c356e0413b35bc4b3722a",
+                "https://raw.githubusercontent.com/awslabs/palace/"
+                "ced75cfd261f92b7fbcb577c40704fe0fdec3802/extern/patch/mfem/"
+                "mfem_pr5353_develop.diff",
+                sha256="17f06d2bf113d728d95af757e4c038d77288ad881ad48f41943515548b38885e",
                 when="@4.10.1:",
             ),
             # https://github.com/mfem/mfem/pull/5494 (from the PR range)
@@ -691,12 +691,13 @@ class Palace(CMakePackage, CudaPackage, ROCmPackage):
                 sha256="d64d2c4d9bef8cb2e4d657da0fe1ff5cc3d82020f6990ad2b969c11b06e9b99f",
                 when="@4.10.0",
             ),
-            # https://github.com/mfem/mfem/pull/5714 (narrow to @4.10.0 once
-            # merged upstream and Lookahead flags it)
+            # https://github.com/mfem/mfem/pull/5714 (c09fb9b), without its CHANGELOG
+            # entry (narrow to @4.10.0 once merged upstream and Lookahead flags it)
             patch(
-                "https://github.com/mfem/mfem/commit/"
-                "c09fb9b6c1178afaae083aa19448a9b4abc3c35f.diff?full_index=1",
-                sha256="6a0a99ae986bb725987f4e6da1d03477c829f47d93984eb8d2c00c3cccaefd43",
+                "https://raw.githubusercontent.com/awslabs/palace/"
+                "ced75cfd261f92b7fbcb577c40704fe0fdec3802/extern/patch/mfem/"
+                "mfem_pr5714.diff",
+                sha256="e8a698beb9fc25a207738a36f44f2f36eb7e5e11cadd0c32a3ff60225cae459b",
                 when="@4.10:",
             ),
             # https://github.com/mfem/mfem/pull/5717
@@ -706,12 +707,13 @@ class Palace(CMakePackage, CudaPackage, ROCmPackage):
                 sha256="343b7d3b1762dd1edcbeacf9c80088b9993ec2a5e19fe578ef2e47a76b8cec14",
                 when="@4.10.0",
             ),
-            # https://github.com/mfem/mfem/pull/5721 (narrow to @4.10.0 once
-            # merged upstream and Lookahead flags it)
+            # https://github.com/mfem/mfem/pull/5721 (c79f309), without its CHANGELOG
+            # entry (narrow to @4.10.0 once merged upstream and Lookahead flags it)
             patch(
-                "https://github.com/mfem/mfem/commit/"
-                "c79f309399361b2d6aadc207087ca6dc475513b4.diff?full_index=1",
-                sha256="8e3b016986383d5999c2f83a49aaacb9dae08ca75acc877ba18b1b0bd7844318",
+                "https://raw.githubusercontent.com/awslabs/palace/"
+                "ced75cfd261f92b7fbcb577c40704fe0fdec3802/extern/patch/mfem/"
+                "mfem_pr5721.diff",
+                sha256="fab2cfd281681aa3e79f1779137ed9ffe56cd697d0d847cce1fbdecfce84c382",
                 when="@4.10:",
             ),
             # https://github.com/mfem/mfem/pull/5731: setters for the supernode sizes of
@@ -812,11 +814,10 @@ class Palace(CMakePackage, CudaPackage, ROCmPackage):
         depends_on("mfem~sundials", when="~sundials")
         depends_on("mfem+gslib", when="+gslib")
         depends_on("mfem~gslib", when="~gslib")
-        # Palace tests require mfem+exceptions, checked at build time.
-        # TODO: depends_on("mfem+exceptions", type="test") should work but
-        # the concretizer enables +exceptions even for non-test builds:
-        # https://github.com/spack/spack/issues/51775
-        # depends_on("mfem+exceptions", type="test")
+        # The unit tests check that MFEM assertions throw. Spack merges the dependencies on a
+        # package with the same condition, test or not, so this must be the only one on mfem
+        # with the condition @0.16: alone (https://github.com/spack/spack/issues/51775)
+        depends_on("mfem+exceptions", type="test")
 
         depends_on("mfem+libunwind", when="build_type=Debug")
         depends_on("eigen@3.5:", type="build")
@@ -932,7 +933,9 @@ class Palace(CMakePackage, CudaPackage, ROCmPackage):
             depends_on(f"superlu-dist{rocm_variant}", when=f"+superlu-dist{rocm_variant}")
             depends_on(f"strumpack{rocm_variant}", when=f"+strumpack{rocm_variant}")
 
-    depends_on("catch2@3:", type="test")
+    # Catch2 3.16.1 passes the EXTRA_ARGS of catch_discover_tests to the test as one argument
+    # (https://github.com/catchorg/Catch2/issues/3239); widen once a release fixes it
+    depends_on("catch2@3:3.16.0", type="test")
 
     def cmake_args(self):
         args = [
@@ -1191,7 +1194,7 @@ class Palace(CMakePackage, CudaPackage, ROCmPackage):
                 if spec.satisfies("^mfem~exceptions"):
                     raise InstallError(
                         "Palace tests require mfem+exceptions. "
-                        "Reinstall with: spack install palace ^mfem+exceptions"
+                        "Concretize with --test root, e.g. spack concretize -f --test root"
                     )
                 make("palace-tests")
             else:

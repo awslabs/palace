@@ -1,4 +1,4 @@
-Backport of https://github.com/spack/spack/pull/53111 to Spack 1.2.2, from the v1.2 backports of
+Backport of https://github.com/spack/spack/pull/53111 to Spack 1.2.3, from the v1.2 backports of
 its author: with `spack install --only dependencies` and `spack buildcache push --only
 dependencies`, install and push the requested specs that other requested specs depend on, such
 as the gcc of the `compilers` group of the container environment (awslabs/palace#731). Remove
