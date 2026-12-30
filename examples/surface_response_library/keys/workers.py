@@ -6,12 +6,36 @@ one queue and making FN(job); the results come back as they are made, in any ord
 CONTEXT 'fork': a worker inherits the caller's state as it was (its modules and loaded data); 'spawn': a worker starts
 clean and runs INIT(*INITARGS) first. A WORKER THAT DIES (a signal, the memory killer, a crash of the interpreter) ends the
 step by name, WorkerDied, within WATCH_S seconds: never a wait without end. An error FN raises comes back and is raised
-in the step (a result that cannot be sent back is raised as WorkerDied's sibling, WorkerError, by name)."""
+in the step (a result that cannot be sent back is raised as WorkerDied's sibling, WorkerError, by name). NO PROCESS IS LEFT
+BEHIND: each worker leads a process group of its own, which the mesher and join processes it starts join; close() kills
+every worker's group; a worker ends its group when its parent ends (Linux's parent-death signal, SIGTERM; the Workers are
+made by the thread that keeps them: the signal follows the thread that started the worker) or on a SIGTERM of its own."""
+import ctypes
 import multiprocessing
+import os
 import pickle
 import queue
+import signal
 
 WATCH_S = 5.0  # how often the step looks at its workers while it waits for a result
+PR_SET_PDEATHSIG = 1  # prctl(2)'s option: the signal a process is sent when the thread that started it ends
+
+
+def _end_group(*_):
+    """this worker's process group killed: the worker and every process it started (a mesher, a join) at once."""
+    os.killpg(os.getpgrp(), signal.SIGKILL)
+
+
+def _own_group(parent):
+    """the worker made the leader of a process group of its own before it serves, ended whole on SIGTERM, sent SIGTERM
+    when its parent ends (prctl: Linux; a parent already gone before it is set ends the worker here)."""
+    os.setpgid(0, 0)
+    signal.signal(signal.SIGTERM, _end_group)
+    prctl = getattr(ctypes.CDLL(None, use_errno=True), "prctl", None)
+    if prctl is not None and prctl(PR_SET_PDEATHSIG, *map(ctypes.c_ulong, (signal.SIGTERM, 0, 0, 0))) != 0:
+        raise OSError(ctypes.get_errno(), "a worker's parent-death signal could not be set (prctl)")
+    if os.getppid() != parent:
+        _end_group()
 
 
 class WorkerDied(RuntimeError):
@@ -22,7 +46,8 @@ class WorkerError(RuntimeError):
     """a worker's result or error that could not be sent back (WORKER-ERROR)."""
 
 
-def _serve(fn, tasks, results, init, initargs):
+def _serve(fn, tasks, results, init, initargs, parent):
+    _own_group(parent)
     if init is not None:
         init(*initargs)
     for job in iter(tasks.get, None):
@@ -43,8 +68,8 @@ class Workers:
     def __init__(self, n, fn, context="fork", init=None, initargs=()):
         ctx = multiprocessing.get_context(context)
         self.tasks, self.results = ctx.Queue(), ctx.Queue()
-        self.procs = [ctx.Process(target=_serve, args=(fn, self.tasks, self.results, init, initargs), daemon=True)
-                      for _ in range(n)]
+        self.procs = [ctx.Process(target=_serve, args=(fn, self.tasks, self.results, init, initargs, os.getpid()),
+                                  daemon=True) for _ in range(n)]
         for p in self.procs:
             p.start()
 
@@ -68,11 +93,14 @@ class Workers:
             yield value
 
     def close(self):
-        """the workers stopped (those still busy killed) and waited for; jobs not taken are dropped (no wait at exit)."""
+        """every worker's process group killed (the worker, busy or not, with the mesher and join processes it started; a
+        worker that died alone leaves its group to this kill) and the workers waited for; jobs not taken are dropped."""
         self.tasks.cancel_join_thread()
         for p in self.procs:
-            if p.is_alive():
-                p.kill()
+            try:
+                os.killpg(p.pid, signal.SIGKILL)
+            except (ProcessLookupError, PermissionError):   # no group of its own yet (it starts none before it has one)
+                p.is_alive() and p.kill()
         for p in self.procs:
             p.join()
         self.tasks.close()

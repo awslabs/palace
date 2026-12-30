@@ -3,12 +3,18 @@
 """THE WORKER PROCESSES OF A PLAN-PHASE STEP (keys.workers): every job's result comes back once, in any order, under 'fork'
 and under 'spawn' with its start function; an error of a job is raised in the step by its type and words; a result that
 cannot come back is WorkerError; a worker killed while jobs wait ends the step as WorkerDied within the watch time (never
-a wait without end); the step ends without waiting for the jobs no worker took."""
+a wait without end); the step ends without waiting for the jobs no worker took; NO PROCESS IS LEFT (each worker's and its
+children's ends read from the process table, /proc) after a dead worker, after a job's error, and after the parent killed
+alone by SIGKILL or SIGTERM."""
 import os
 import signal
+import subprocess
+import sys
+import tempfile
 import threading
 import time
 import unittest
+from multiprocessing import get_context
 from unittest import mock
 
 from keys import workers as W
@@ -74,3 +80,76 @@ class Workers(unittest.TestCase):
             next(iter(w.run(range(2000))))
         self.assertLess(time.time() - t0, 10.0)
         self.assertTrue(all(not p.is_alive() for p in w.procs))
+
+
+def alive(pid):
+    """PID a process that has not ended (one ended but not yet waited for, a zombie, has ended)."""
+    try:
+        with open("/proc/%d/stat" % pid) as f:
+            return f.read().rsplit(")", 1)[1].split()[0] not in ("Z", "X")
+    except (FileNotFoundError, ProcessLookupError):
+        return False
+
+
+def started(d, n):
+    """the [worker, child] pids of the N jobs of DIR D that have started their child (waits for them, at most 30 s)."""
+    t0 = time.time()
+    while len([f for f in os.listdir(d) if f.endswith(".pid")]) < n and time.time() - t0 < 30:
+        time.sleep(0.05)
+    out = []
+    for f in sorted(f for f in os.listdir(d) if f.endswith(".pid")):
+        with open(os.path.join(d, f)) as g:
+            out += [int(x) for x in g.read().split()]
+    return out
+
+
+def with_child(job):
+    """a job of DIR D that starts a child process (the mesher's stand-in, asleep), names it in D/<worker pid>.pid, then
+    sleeps ('busy'), or once N jobs have started theirs: kills its own worker ('die') or raises ('raise')."""
+    d, what, n = job
+    c = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(600)"])
+    with open(os.path.join(d, "%d.new" % os.getpid()), "w") as f:
+        f.write("%d %d" % (os.getpid(), c.pid))
+    os.replace(os.path.join(d, "%d.new" % os.getpid()), os.path.join(d, "%d.pid" % os.getpid()))
+    if what != "busy":
+        started(d, n)
+        if what == "die":
+            os.kill(os.getpid(), signal.SIGKILL)
+        raise ValueError("JOB: refused once every job has its child")
+    time.sleep(600)
+
+
+def parent_of_busy_workers(d):
+    """a step's stand-in: two workers, each in a job that has started a child; it waits to be killed."""
+    with W.Workers(2, with_child) as w:
+        list(w.run([(d, "busy", 2), (d, "busy", 2)]))
+
+
+@unittest.skipUnless(os.path.isdir("/proc/self"), "the process table is read from /proc (Linux)")
+class NoProcessLeft(unittest.TestCase):
+    def gone(self, pids):
+        t0 = time.time()
+        while any(alive(p) for p in pids) and time.time() - t0 < 15:
+            time.sleep(0.1)
+        self.assertEqual([p for p in pids if alive(p)], [], "processes of the step left on the host")
+
+    def test_after_a_dead_worker_and_after_a_job_s_error(self):
+        for what, error in (("die", W.WorkerDied), ("raise", ValueError)):
+            with self.subTest(what=what), tempfile.TemporaryDirectory() as d:
+                with mock.patch.object(W, "WATCH_S", 0.2), W.Workers(3, with_child) as w:
+                    with self.assertRaises(error):
+                        list(w.run([(d, "busy", 3), (d, "busy", 3), (d, what, 3)]))
+                pids = started(d, 3)
+                self.assertEqual(len(pids), 6)          # three workers and the child each started
+                self.gone(pids)
+
+    def test_after_the_parent_killed_alone_by_sigkill_and_by_sigterm(self):
+        for sig in (signal.SIGKILL, signal.SIGTERM):
+            with self.subTest(sig=sig.name), tempfile.TemporaryDirectory() as d:
+                p = get_context("fork").Process(target=parent_of_busy_workers, args=(d,))
+                p.start()
+                pids = started(d, 2)
+                self.assertEqual(len(pids), 4)
+                os.kill(p.pid, sig)                     # the parent alone: its workers are in groups of their own
+                p.join()
+                self.gone(pids)
