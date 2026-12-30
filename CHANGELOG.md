@@ -188,6 +188,13 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     multigrid preconditioner as the system operator, instead of the stiffness, damping, and
     mass operators one after the other.
     [PR 1398](https://github.com/awslabs/palace/pull/1398).
+  - With `config["Solver"]["Linear"]["ComplexCoarseSolve"]`, and for the PML subdomain
+    solves, cuDSS now factors the complex-valued matrix in complex arithmetic instead of
+    the equivalent real-valued system of twice the size, as SuperLU_DIST, STRUMPACK, and
+    MUMPS do. On one V100, a direct solve with 749k complex unknowns peaks at 15.4 GiB of
+    GPU memory instead of 29.4 GiB. Results change at the level of the linear solver
+    tolerance. SchemaVer 7-1-1
+    [PR 1333](https://github.com/awslabs/palace/pull/1333).
 
 #### Bug Fixes
 
@@ -385,6 +392,9 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     not match their data, and for truncated binary files, which could crash *Palace* or give
     a wrong mesh. They are now rejected with an error.
     [PR 1409](https://github.com/awslabs/palace/pull/1409).
+  - Fixed `config["Solver"]["Linear"]["DropSmallEntries"]` on GPUs, where the sparse direct
+    solver got a corrupted matrix. With cuDSS, the simulation crashed in the factorization.
+    [PR 1333](https://github.com/awslabs/palace/pull/1333).
 
 #### Documentation
 
