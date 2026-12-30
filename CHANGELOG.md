@@ -73,6 +73,10 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     currents. With `"Gradient"`, it also writes the gradients of the outputs with respect to
     the positions of the mesh nodes, for any number of parameters. SchemaVer 7-1-0.
     [PR 1127](https://github.com/awslabs/palace/pull/1127).
+  - Added `"ConvergenceFailures"` to `palace.json`: the outputs which did not converge, with
+    their errors and tolerances or a reason. It is empty when all outputs converged. See
+    [Convergence failures](https://awslabs.github.io/palace/dev/guide/postprocessing/#Convergence-failures).
+    [PR 1392](https://github.com/awslabs/palace/pull/1392).
   - Added `config["Problem"]["OutputFormats"]["InteriorBoundaries"]`. With `"TwoSided"`, the
     ParaView boundary output writes each side of an interior boundary, such as a metal
     sheet, as its own cell with the fields of that side instead of their average, tagged by

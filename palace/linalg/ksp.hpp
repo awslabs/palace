@@ -4,8 +4,10 @@
 #ifndef PALACE_LINALG_KSP_HPP
 #define PALACE_LINALG_KSP_HPP
 
+#include <array>
 #include <memory>
 #include <type_traits>
+#include <utility>
 #include <vector>
 #include "linalg/iterative.hpp"
 #include "linalg/operator.hpp"
@@ -58,6 +60,9 @@ protected:
   // iterations, and number of solves which did not converge.
   mutable int ksp_mult, ksp_mult_it, ksp_mult_unconverged;
 
+  // Relative residual and tolerance of the least converged solve (see TakeFailure).
+  mutable std::array<double, 2> failure{};
+
   // Whether the most recent Mult converged, and whether it was stopped by the correction
   // limit (see SetMaxRelativeCorrection).
   mutable bool converged, correction_exceeded;
@@ -93,6 +98,10 @@ public:
 
   // Whether the most recent Mult converged to the requested tolerance.
   bool GetConverged() const { return converged; }
+
+  // Largest relative residual, with its tolerance, of the solves since the last call which
+  // did not converge. Zero if they all converged.
+  std::array<double, 2> TakeFailure() const { return std::exchange(failure, {}); }
 
   // Forward tolerance access to the underlying iterative solver.
   double GetRelTol() const { return ksp->GetRelTol(); }

@@ -1860,3 +1860,26 @@ TEST_CASE("Floquet incident wave has one watt time-averaged power",
                  std::abs(linalg::Dot(comm, e, rhs)) / (4.0 * omega)),
              WithinRel(1.0, 1.0e-10));
 }
+
+// The linear solves of a wave port mode run only on the ranks of the port, but every rank
+// knows whether they converged.
+TEST_CASE("WavePortOperator-Failure", "[waveportoperator][Serial][Parallel]")
+{
+  MPI_Comm comm = Mpi::World();
+  auto config = LoadCpwWaveConfig();
+  auto &unconverged = config["Boundaries"]["WavePort"][0];
+  unconverged["MaxIts"] = 3;
+  unconverged["KSPTol"] = 1.0e-22;
+  IoData iodata(config, /*print=*/false);
+  auto mesh_io = LoadScaleParMesh(iodata, comm);
+  SpaceOperator space_op(iodata, mesh_io);
+  auto &wp_op = space_op.GetWavePortOp();
+  const double omega = 2.0 * std::numbers::pi *
+                       iodata.units.Nondimensionalize<Units::ValueType::FREQUENCY>(7.0);
+  wp_op.GetModalCorrectionOperator(omega, space_op.GetNDSpace(), mfem::Array<int>());
+  for (const auto &[idx, data] : wp_op)
+  {
+    const auto &[error, tol] = data.failure;
+    CHECK((error > tol) == (idx == unconverged["Index"].get<int>()));
+  }
+}

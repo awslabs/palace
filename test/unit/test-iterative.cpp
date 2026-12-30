@@ -994,12 +994,17 @@ TEST_CASE("KspSolver counts the solves which do not converge",
   x = 0.0;
   ksp.Mult(b, x);
   CHECK(!ksp.GetConverged());
-  CHECK(ksp.NumTotalMultUnconverged() == 1);
+  const double worst = gmres_ptr->GetFinalRes() / gmres_ptr->GetInitialRes();
+  b[1] = -1.7;  // Closer to an eigenvector, for a smaller residual
+  ksp.Mult(b, x);
+  CHECK(ksp.NumTotalMultUnconverged() == 2);
   gmres_ptr->SetMaxIter(10);
   ksp.Mult(b, x);
   CHECK(ksp.GetConverged());
-  CHECK(ksp.NumTotalMult() == 2);
-  CHECK(ksp.NumTotalMultUnconverged() == 1);
+  CHECK(ksp.NumTotalMult() == 3);
+  CHECK(ksp.NumTotalMultUnconverged() == 2);
+  CHECK(ksp.TakeFailure() == std::array<double, 2>{worst, 1.0e-8});
+  CHECK(ksp.TakeFailure()[0] == 0.0);
 }
 
 TEST_CASE("GmresSolver zero residual", "[iterative][Serial][Parallel]")

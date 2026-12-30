@@ -960,6 +960,13 @@ EigenSolver::Solve(const std::vector<std::unique_ptr<Mesh>> &mesh) const
   Mpi::Print("\nComputing solution error estimates and performing postprocessing\n");
   const int num_requested = iodata.solver.eigenmode.n;
   const int num_report = num_conv;
+  if (num_report < num_requested)
+  {
+    AddFailure("EigenmodeCount", {{"Requested", num_requested}, {"Converged", num_report}},
+               "Fewer eigenmodes converged than requested");
+    SaveFailures();
+    Mpi::Barrier(space_op.GetComm());  // Without converged modes, the simulation aborts
+  }
   MFEM_VERIFY(num_report > 0, "Eigenmode solve only found 0 converged modes when "
                                   << num_requested << " were requested!");
   if (num_report < num_requested)
@@ -1051,16 +1058,18 @@ EigenSolver::Solve(const std::vector<std::unique_ptr<Mesh>> &mesh) const
       const auto eb = GetEnergyBalanceFrequency(space_op.GetComm(), E, omega, *K, C.get(),
                                                 *M, has_A2 ? &funcA2_eb : nullptr, y);
       omegas[i] = eb.omega;
+      AddFailure(space_op.GetWavePortOp(), {{"Mode", i + 1}});
       if (eb.status != EnergyBalanceStatus::CONVERGED)
       {
         modes_kept[eb.status].push_back(i + 1);
       }
-      if (i < num_requested)
+      // Relative difference of the eigenvalue and the frequency of the mode, that of their
+      // imaginary parts (a NaN is listed, but not kept as the maximum).
+      const double error_eb = std::abs(omega - omegas[i]) / std::abs(omegas[i]);
+      if (!(error_eb <= tol_eb))
       {
-        // Relative difference of the eigenvalue and the frequency of the mode, that of
-        // their imaginary parts (a NaN is listed, but not kept as the maximum).
-        const double error_eb = std::abs(omega - omegas[i]) / std::abs(omegas[i]);
-        if (!(error_eb <= tol_eb))
+        AddFailure("EigenvalueEnergyBalance", {{"Mode", i + 1}}, {error_eb, tol_eb});
+        if (i < num_requested)
         {
           modes_eb.push_back(i + 1);
           max_error_eb = std::max(max_error_eb, error_eb);
@@ -1218,6 +1227,7 @@ EigenSolver::Solve(const std::vector<std::unique_ptr<Mesh>> &mesh) const
       // Calculate B field correction for Floquet BCs.
       // B = -1/(iω) ∇ x E + 1/ω kp x E.
       floquet_corr->AddMult(E, B, 1.0 / omega);
+      AddFailure("FloquetCorrection", {{"Mode", i + 1}}, floquet_corr->TakeFailure());
     }
 
     auto total_domain_energy =
@@ -1270,6 +1280,10 @@ EigenSolver::Solve(const std::vector<std::unique_ptr<Mesh>> &mesh) const
           break;
         case EnergyBalanceStatus::CONVERGED:
           break;
+      }
+      for (int mode : modes)
+      {
+        AddFailure("EnergyBalance", {{"Mode", mode}}, reason);
       }
       reasons += fmt::format("\n Mode{} {}: {}", (modes.size() > 1) ? "s" : "",
                              fmt::join(modes, ", "), reason);

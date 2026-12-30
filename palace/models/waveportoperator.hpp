@@ -94,6 +94,9 @@ public:
   std::complex<double> modal_reaction = 0.0;
   std::complex<double> modal_reaction_scalar = 0.0;
 
+  // The failure of the linear solves of the last mode solve (BaseKspSolver::TakeFailure).
+  std::array<double, 2> failure{};
+
   // Finite element spaces on the port submesh, and the Dirichlet true DoFs of the port mode
   // problem (those of the ND space, then those of the H1 space offset by the number of ND
   // true DoFs).
@@ -155,6 +158,8 @@ private:
 
   // The last converged complex-ω solve, for reuse (SolveComplexMode).
   ModeSolve mode_cache;
+
+  void UpdateFailure();
 
   // Warn once if the selected mode is evanescent (Re kₙ² < 0).
   bool warned_evanescent = false;

@@ -39,6 +39,9 @@ struct SolverData;
 
 }  // namespace config
 
+// Precision of the index column of the CSV files (frequency, time, mode, ...).
+int PrecIndexCol(const ProblemType solver_t);
+
 // Advance declaration.
 template <ProblemType solver_t>
 class PostOperator;
