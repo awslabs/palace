@@ -1,0 +1,81 @@
+diff --git a/src/sparse/SeparatorTree.cpp b/src/sparse/SeparatorTree.cpp
+index 746159b4..300daaa5 100644
+--- a/src/sparse/SeparatorTree.cpp
++++ b/src/sparse/SeparatorTree.cpp
+@@ -658,6 +658,7 @@ namespace strumpack {
+       // know the full contracted chain.
+       integer_t id = out.size();
+       out.emplace_back(0, pa_out, -1, -1);
++      const integer_t first_col = cum;            // of the subtree of this front
+       // Walk the contraction chain.  At each step we keep the front's
+       // NON-contracted child as a pending child subtree to emit later, and
+       // continue into the contracted child.  We collect, in order, the
+@@ -699,13 +700,17 @@ namespace strumpack {
+                 [&off](integer_t a, integer_t b){ return off[a] < off[b]; });
+       for (integer_t cn : chain_nodes) append_cols(cn);
+       // Wire children: a front has 0 or 2 children; if >2, join with empty
+-      // separators (left-deep) to preserve the invariant.
++      // separators (left-deep) to preserve the invariant.  A front without
++      // columns sits where its subtree ends in the column order: an empty
++      // leaf before the first column of its sibling, an empty joiner after
++      // the last column of its second child (not after the columns of this
++      // front, which its children update).
+       integer_t nl = -1, nr = -1;
+       if (kid_out.size() == 1) {
+         // single child: pair it with an empty leaf to keep 0-or-2.  Insert
+         // an empty leaf child before it in column order.
+         integer_t eid = out.size();
+-        out.emplace_back(cum, id, -1, -1);        // empty leaf (size 0)
++        out.emplace_back(first_col, id, -1, -1);  // empty leaf (size 0)
+         nl = eid; nr = kid_out[0];
+       } else if (kid_out.size() == 2) {
+         nl = kid_out[0]; nr = kid_out[1];
+@@ -713,7 +718,7 @@ namespace strumpack {
+         integer_t acc = kid_out[0];
+         for (std::size_t j=1; j+1<kid_out.size(); j++) {
+           integer_t jid = out.size();
+-          out.emplace_back(cum, id, acc, kid_out[j]); // empty joiner
++          out.emplace_back(out[kid_out[j]].sep_end, id, acc, kid_out[j]); // empty joiner
+           out[acc].pa = jid; out[kid_out[j]].pa = jid;
+           acc = jid;
+         }
+@@ -730,13 +735,33 @@ namespace strumpack {
+ 
+     // The DFS reserves a parent front BEFORE its children, so front IDs are
+     // in pre-order while columns/sep_end are already in postorder.  Renumber
+-    // fronts into postorder (children before parents) by sorting on sep_end.
++    // fronts into postorder (children before parents): the left subtree,
++    // the right subtree, the front.  The children of a front are in the
++    // order of their columns, so sep_end does not decrease.  (Sorting on
++    // sep_end is not enough: a front without columns has the sep_end of
++    // the front before it.)
+     integer_t no = out.size();
+-    std::vector<integer_t> order(no);
+-    for (integer_t i=0; i<no; i++) order[i] = i;
+-    std::stable_sort(order.begin(), order.end(),
+-                     [&out](integer_t a, integer_t b){
+-                       return out[a].sep_end < out[b].sep_end; });
++    std::vector<integer_t> order;
++    order.reserve(no);
++    {
++      std::vector<std::pair<integer_t,int>> stack;
++      stack.emplace_back(root_out, 0);
++      while (!stack.empty()) {
++        auto& top = stack.back();
++        integer_t f = top.first;
++        if (top.second == 0) {
++          top.second = 1;
++          if (out[f].lch != -1) stack.emplace_back(out[f].lch, 0);
++        } else if (top.second == 1) {
++          top.second = 2;
++          if (out[f].rch != -1) stack.emplace_back(out[f].rch, 0);
++        } else {
++          order.push_back(f);
++          stack.pop_back();
++        }
++      }
++    }
++    assert(integer_t(order.size()) == no);
+     std::vector<integer_t> nid(no);
+     for (integer_t i=0; i<no; i++) nid[order[i]] = i;
+     std::vector<Separator<integer_t>> res; res.reserve(no);
