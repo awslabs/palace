@@ -22,12 +22,6 @@ namespace palace::identv2
 namespace
 {
 
-// The Maxwell cells' integrand keeps at most this many bytes of reference shapes a process
-// (one table: the integrands of a group of fields share it, MaxwellCellShapes): every
-// distinct rule point of an Order-2 run fits (about 24,600 points of 480 B of shapes each
-// on a tetrahedron); a higher order keeps what fits and evaluates the rest as before.
-constexpr std::size_t kMaxwellShapeBytes = std::size_t{16} << 20;
-
 [[noreturn]] void FieldRecordDefect(const std::string &what)
 {
   throw std::logic_error("IDENTIFICATION v2 the Maxwell field records: " + what);
@@ -142,7 +136,7 @@ SurfaceDensity MaxwellFieldDensity(SurfaceDensity part_density)
 std::shared_ptr<cutcell::ReferenceValueTable> MaxwellCellShapes()
 {
   return std::make_shared<cutcell::ReferenceValueTable>(
-      cutcell::ReferenceValueTable::VectorShapes(kMaxwellShapeBytes));
+      cutcell::ReferenceValueTable::VectorShapes(cutcell::kCellIntegrandTableBytes));
 }
 
 cutcell::CellIntegrand MaxwellCellIntegrand(const mfem::ParGridFunction &E_re,

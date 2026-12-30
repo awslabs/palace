@@ -659,4 +659,68 @@ TEST_CASE("CutCellRule work a list cut to the reach of a process's rules builds 
   CHECK((!none.Meets(0, -1e308, 1e308) && !none.Meets(2, 0.0, 0.0)));
 }
 
+namespace
+{
+
+bool SameDouble(double a, double b)
+{
+  return std::bit_cast<std::uint64_t>(a) == std::bit_cast<std::uint64_t>(b);
+}
+
+}  // namespace
+
+// A table of gradients (the potential's cells' integrand's kept reference gradients)
+// against MFEM's CalcDShape: the bits of the evaluation for every point of two H1 orders on
+// the tetrahedron and one on the triangle, kept below the byte law and evaluated past it
+// (counted), the same on a second reading; the other kinds of table refuse it, and it
+// refuses theirs.
+TEST_CASE("CutCellRule work the kept gradients are MFEM's evaluations to the bit",
+          "[CutCell][Serial]")
+{
+  const mfem::H1_TetrahedronElement h2(2), h3(3);
+  const mfem::H1_TriangleElement t2(2);
+  const mfem::IntegrationRule &ir = mfem::IntRules.Get(mfem::Geometry::TETRAHEDRON, 8);
+  const mfem::IntegrationRule &it = mfem::IntRules.Get(mfem::Geometry::TRIANGLE, 8);
+  // Room for 40 points of the third order's gradients and their entries.
+  auto gradients = cutcell::ReferenceValueTable::Gradients(40 * (20 * 3 * 8 + 400));
+  std::size_t different = 0, read = 0;
+  for (int pass = 0; pass < 2; pass++)
+  {
+    for (const mfem::FiniteElement *fe : {static_cast<const mfem::FiniteElement *>(&h3),
+                                          static_cast<const mfem::FiniteElement *>(&t2),
+                                          static_cast<const mfem::FiniteElement *>(&h2)})
+    {
+      const mfem::IntegrationRule &rule = (fe == &t2) ? it : ir;
+      for (int i = 0; i < rule.GetNPoints(); i++)
+      {
+        mfem::DenseMatrix fresh(fe->GetDof(), fe->GetDim());
+        fe->CalcDShape(rule.IntPoint(i), fresh);
+        const mfem::DenseMatrix &kept = gradients.Gradient(*fe, rule.IntPoint(i));
+        read++;
+        different +=
+            (kept.Height() == fresh.Height() && kept.Width() == fresh.Width()) ? 0 : 1;
+        for (int k = 0; k < fresh.Height() * fresh.Width() && different == 0; k++)
+        {
+          different += SameDouble(kept.Data()[k], fresh.Data()[k]) ? 0 : 1;
+        }
+      }
+    }
+  }
+  const auto points = static_cast<std::size_t>(2 * ir.GetNPoints() + it.GetNPoints());
+  INFO("points " << points << " kept " << gradients.Kept() << " past "
+                 << gradients.PastCap());
+  CHECK(different == 0);
+  CHECK(read == 2 * points);
+  CHECK(gradients.Kept() > 0);
+  CHECK(gradients.Kept() < points);
+  CHECK(gradients.PastCap() > 0);
+  CHECK(gradients.Kept() + gradients.PastCap() / 2 == points);
+  CHECK_THROWS_AS(gradients.Get(h2, ir.IntPoint(0)), mfem::ErrorException);
+  CHECK_THROWS_AS(gradients.VectorShape(h2, ir.IntPoint(0)), mfem::ErrorException);
+  cutcell::ReferenceValueTable values(false);
+  auto shapes = cutcell::ReferenceValueTable::VectorShapes(1 << 20);
+  CHECK_THROWS_AS(values.Gradient(h2, ir.IntPoint(0)), mfem::ErrorException);
+  CHECK_THROWS_AS(shapes.Gradient(h2, ir.IntPoint(0)), mfem::ErrorException);
+}
+
 }  // namespace palace

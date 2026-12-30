@@ -1124,10 +1124,19 @@ ReferenceValueTable ReferenceValueTable::VectorShapes(std::size_t max_bytes)
   return shapes;
 }
 
+ReferenceValueTable ReferenceValueTable::Gradients(std::size_t max_bytes)
+{
+  ReferenceValueTable gradients(false);
+  gradients.gradients = true;
+  gradients.max_bytes = max_bytes;
+  return gradients;
+}
+
 const ReferenceValueTable::Values &
 ReferenceValueTable::Get(const mfem::FiniteElement &fe, const mfem::IntegrationPoint &ip)
 {
   MFEM_VERIFY(!vector_shapes, "A table of vector shapes holds no basis gradients!");
+  MFEM_VERIFY(!gradients, "A table of gradients is read by Gradient alone!");
   const Key key = KeyOf(fe, ip);
   if (const auto it = table.find(key); it != table.end())
   {
@@ -1165,6 +1174,28 @@ const mfem::DenseMatrix &ReferenceValueTable::VectorShape(const mfem::FiniteElem
   past_cap += keep ? 0 : 1;
   values.dshape.SetSize(fe.GetDof(), fe.GetDim());
   fe.CalcVShape(ip, values.dshape);
+  return values.dshape;
+}
+
+const mfem::DenseMatrix &ReferenceValueTable::Gradient(const mfem::FiniteElement &fe,
+                                                       const mfem::IntegrationPoint &ip)
+{
+  MFEM_VERIFY(gradients, "A table of basis values or of shapes holds no gradients!");
+  const Key key = KeyOf(fe, ip);
+  if (const auto it = table.find(key); it != table.end())
+  {
+    return it->second.dshape;
+  }
+  // An entry's bytes as VectorShape counts them: the gradients, the map's node, a bucket.
+  const std::size_t bytes =
+      sizeof(double) * static_cast<std::size_t>(fe.GetDof() * fe.GetDim()) +
+      sizeof(std::pair<const Key, Values>) + 3 * sizeof(void *);
+  const bool keep = kept_bytes + bytes <= max_bytes;
+  Values &values = keep ? table[key] : scratch;
+  kept_bytes += keep ? bytes : 0;
+  past_cap += keep ? 0 : 1;
+  values.dshape.SetSize(fe.GetDof(), fe.GetDim());
+  fe.CalcDShape(ip, values.dshape);
   return values.dshape;
 }
 
