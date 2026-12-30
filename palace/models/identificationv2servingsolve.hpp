@@ -72,6 +72,9 @@ struct SolvedRun
   ServingRunSettings settings;
   StoreReadOptions options;
   PlacingSettings placing;  // where the stored 3D models are placed (the serving's rule)
+  // The bytes the Maxwell serving's key's pass may keep of its fields' terms (each field's
+  // node sum, KeptTermsFields): the batch law's slack; infinity (no law read): all of them.
+  double kept_terms_bytes = std::numeric_limits<double>::infinity();
 };
 
 // MA'S NUMBERS OF ONE PART (WR-R12 QA; J, over the SERVED records): beyond, the thin MA
