@@ -26,6 +26,7 @@
 #include "models/identificationv2servingplacingpass.hpp"
 #include "models/identificationv2wiring.hpp"
 #include "utils/communication.hpp"
+#include "utils/memoryreporting.hpp"
 
 namespace palace::identv2
 {
@@ -136,14 +137,19 @@ MaxwellServedSolve ServeMaxwellSolvedRun(mfem::ParMesh &mesh, const ServingRoute
   LedgerKeys pass_keys, final_keys;
   std::vector<LedgerTerms> field_terms(fields.size());
   bool in_pass = true;
+  std::vector<double> pass_bytes;  // the pass's kept fields' terms, each a node's sum
   const auto field_ledger = [&](std::size_t F, const CellClassifier &classify)
   {
     const SurfaceDensity density = [&](std::int32_t e, std::size_t, int be, const Point3 &x)
     { return whole_density(e, F, be, x); };
     const DensityPart field_part =
         whole_part ? DensityPart([&](std::size_t) { whole_part(F); }) : DensityPart();
+    // The pass keeps a field's terms while the running sum of the kept fields' own bytes
+    // fits the batch law's slack (KeptTermsFields; the node sums the same on every rank).
+    const bool bounded = run.kept_terms_bytes != std::numeric_limits<double>::infinity();
+    const bool keeping = !bounded || KeptTermsFields(run.kept_terms_bytes, pass_bytes) == F;
     LedgerTerms *const terms =
-        (in_pass || !field_terms.at(F).empty()) ? &field_terms[F] : nullptr;
+        (in_pass ? keeping : !field_terms.at(F).empty()) ? &field_terms[F] : nullptr;
     owners::CellLedger ledger =
         std::move(ServingCellLedgers(comm, cells, classify, 1, density, field_part,
                                      in_pass ? &pass_keys : &final_keys, terms, F)
@@ -151,6 +157,21 @@ MaxwellServedSolve ServeMaxwellSolvedRun(mfem::ParMesh &mesh, const ServingRoute
     if (!in_pass)
     {
       field_terms[F] = LedgerTerms{};  // read: dropped
+    }
+    else if (terms != nullptr && bounded)
+    {
+      long own = 0;
+      for (const LedgerPartTerms &part_terms : field_terms[F])
+      {
+        own += static_cast<long>(sizeof(part_terms) +
+                                 sizeof(double) * part_terms.term.capacity());
+      }
+      pass_bytes.push_back(static_cast<double>(
+          memory_reporting::ComputeNodeMemoryStats("a field's kept terms", own, comm).max));
+      if (KeptTermsFields(run.kept_terms_bytes, pass_bytes) <= F)
+      {
+        field_terms[F] = LedgerTerms{};  // past the slack: formed again at its ledger
+      }
     }
     return ledger;
   };
