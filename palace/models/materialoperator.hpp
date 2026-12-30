@@ -273,11 +273,6 @@ public:
   }
   std::complex<double> EvaluateNonRationalPermittivityA2(std::size_t material_idx,
                                                          std::complex<double> s) const;
-  // The contribution s²χ(s) = s σ(s) of the Drude and conductor terms of a material alone
-  // at a real s = ν > 0, for the static anchor solves of circuit synthesis: real and
-  // positive, and the 1/λ² of a London superconductor at every ν. It includes the exact
-  // zero pole of a Drude term, which is otherwise part of the conductivity.
-  double EvaluateFreeCarrierPermittivityA2(std::size_t material_idx, double nu) const;
   // The resonances of a frequency-dependent material within the given number of half-widths
   // of [omega_min, omega_max]: Im p of each pole p of its pole terms in the upper
   // half-plane (of Lorentz terms and complex PoleResidue poles), whose half-width is −Re p.

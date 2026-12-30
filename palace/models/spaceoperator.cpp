@@ -477,16 +477,14 @@ void SpaceOperator::AddFrequencyDependentPermittivityA2Coefficients(
 }
 
 void SpaceOperator::AddFrequencyDependentPermittivityA2Coefficients(
-    QuasistaticLimit qs, MaterialPropertyCoefficient &f) const
+    QuasistaticLimit qs, MaterialPropertyCoefficient &f)
 {
   const double nu = std::sqrt(qs.nu2);
+  AddDampingCoefficients(nu, f);
   for (std::size_t i = 0; i < mat_op.NumFrequencyDependentPermittivityMaterials(); i++)
   {
-    if (mat_op.HasFrequencyDependentPermittivitySupport(i))
-    {
-      AddFrequencyDependentPermittivityA2Coefficient(
-          i, mat_op.EvaluateFreeCarrierPermittivityA2(i, nu), f);
-    }
+    AddFrequencyDependentPermittivityA2Coefficient(
+        i, mat_op.EvaluateFrequencyDependentPermittivityA2(i, nu).real(), f);
   }
 }
 

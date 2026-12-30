@@ -638,21 +638,6 @@ MaterialOperator::EvaluateNonRationalPermittivityA2(std::size_t material_idx,
   return s * s * permittivity::Susceptibility(terms, s);
 }
 
-double MaterialOperator::EvaluateFreeCarrierPermittivityA2(std::size_t material_idx,
-                                                           double nu) const
-{
-  double chi = 0.0;
-  for (const auto &term : frequency_dependent_materials.at(material_idx).terms)
-  {
-    if (std::holds_alternative<config::DrudeData>(term) ||
-        permittivity::IsConductorTerm(term))
-    {
-      chi += permittivity::Susceptibility({term}, nu).real();
-    }
-  }
-  return nu * nu * chi;
-}
-
 std::vector<std::complex<double>>
 MaterialOperator::GetFrequencyDependentPermittivityPoles() const
 {

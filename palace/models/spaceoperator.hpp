@@ -57,13 +57,13 @@ public:
   // GetPreconditionerMatrix. Used by the screened quasistatic anchor solves of circuit
   // synthesis; see AddExtraSystemBdrCoefficients(QuasistaticLimit, ...) for which boundary
   // terms survive the limit, and AddFrequencyDependentPermittivityA2Coefficients for the
-  // volume terms of frequency-dependent materials.
+  // material terms.
   struct QuasistaticLimit
   {
     // Square of the screening frequency s = ν of the anchor solves, at which the capacitive
     // (s²) terms of the rational surface impedances, which circuit synthesis puts in the
-    // capacitance matrix, the finite conductivity terms, and the free-carrier terms of
-    // materials are evaluated.
+    // capacitance matrix, the finite conductivity terms, and the material terms are
+    // evaluated.
     double nu2 = 0.0;
   };
 
@@ -239,19 +239,15 @@ private:
   void
   AddFrequencyDependentPermittivityA2Coefficients(std::complex<double> omega,
                                                   MaterialPropertyCoefficient &f) const;
-  // In the quasistatic limit, only the terms of free carriers (Drude, MattisBardeen,
-  // TabulatedConductivity) have a volume A2 term: that of a superconductor tends to 1/λ²,
-  // with λ its London depth. As the finite conductivity terms, they enter at the screening
-  // frequency s = ν: a Drude term ω_p² s/(s + γ) vanishes at DC, but not at s = ν ≳ γ. The
-  // pole terms of the other materials and the Djordjevic-Sarkar terms tend to zero as
-  // s → 0, and the exact zero poles of PoleResidue terms are conductivity, which vanishes
-  // with the damping term.
-  void
-  AddFrequencyDependentPermittivityA2Coefficients(QuasistaticLimit qs,
-                                                  MaterialPropertyCoefficient &f) const;
+  // The material terms of the quasistatic anchor solves, at the screening frequency s = ν:
+  // the A2 terms and the conductivity ν σ, which has their exact zero poles. They are real
+  // at a real s, and their sum is 1/λ² for a superconductor of London depth λ with little
+  // loss.
+  void AddFrequencyDependentPermittivityA2Coefficients(QuasistaticLimit qs,
+                                                       MaterialPropertyCoefficient &f);
   void AddFrequencyDependentPermittivityA2Coefficients(QuasistaticLimit qs,
                                                        MaterialPropertyCoefficient &fr,
-                                                       MaterialPropertyCoefficient &) const
+                                                       MaterialPropertyCoefficient &)
   {
     AddFrequencyDependentPermittivityA2Coefficients(qs, fr);
   }
@@ -473,8 +469,8 @@ public:
   // then K + A2(QuasistaticLimit). Only boundaries with a finite, nonzero DC term
   // contribute (an inductive rational surface impedance, Zs(s) ~ s·L as s → 0), with the
   // capacitive terms of the rational surface impedances, the finite conductivity terms, and
-  // the free-carrier terms of materials at the screening frequency; returns null when there
-  // are none. See AddExtraSystemBdrCoefficients(QuasistaticLimit, ...) and
+  // the material terms at the screening frequency; returns null when there are none. See
+  // AddExtraSystemBdrCoefficients(QuasistaticLimit, ...) and
   // AddFrequencyDependentPermittivityA2Coefficients(QuasistaticLimit, ...).
   std::unique_ptr<ComplexOperator>
   GetExtraSystemMatrix(QuasistaticLimit, Operator::DiagonalPolicy diag_policy);
