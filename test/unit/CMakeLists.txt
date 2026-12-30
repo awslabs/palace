@@ -548,8 +548,9 @@ foreach(np 2 4)
 endforeach()
 
 # A read of an unset route hand-over (made by default, moved from) must end the job with its
-# line, the reader named: a default one on 1 rank, a moved-from one on 2.
-foreach(form_np default-1 moved-2)
+# line, the reader named: a default one on 1 rank, a moved-from one on 1 rank (the whole moved
+# from: no other rank prints the line for it) and on 2.
+foreach(form_np default-1 moved-1 moved-2)
   string(REPLACE "-" ";" form_np_list ${form_np})
   list(GET form_np_list 0 form)
   list(GET form_np_list 1 np)

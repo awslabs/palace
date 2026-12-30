@@ -336,7 +336,7 @@ TEST_CASE("IdentificationV2 route hand-over: a read of the whole off the root en
 
 // A read of an unset route hand-over (made by default or moved from) ends the job with its
 // line, the reader named, never an empty answer. Run only by its ctest entries
-// failfast-HandOverUnsetReadAbortsAllRanks-default-np1 and -moved-np2
+// failfast-HandOverUnsetReadAbortsAllRanks-default-np1, -moved-np1 and -moved-np2
 // (PALACE_TEST_HANDOVER_UNSET_READ=default or moved, passing on the line within their
 // timeouts); in a sweep it is skipped.
 TEST_CASE("IdentificationV2 route hand-over: a read of an unset hand-over ends the job",
