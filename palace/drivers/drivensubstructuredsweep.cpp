@@ -132,6 +132,8 @@ private:
   const bool root;
   const double unit_GHz;
   DrivenSubstructureModel model;
+  // The order of the environment, shared by ds and the substructures of its modes' shifts.
+  std::shared_ptr<NestedDissectionOrder> order = std::make_shared<NestedDissectionOrder>();
   std::unique_ptr<DrivenSubstructure> ds;
   int nG = 0, n = 0;
   std::vector<int> ex_idx;
@@ -208,6 +210,7 @@ DrivenSubstructuredSweep::DrivenSubstructuredSweep(const IoData &iodata,
       space_op, sub.region_attributes, sub.environment_attributes, sub.direct_solver,
       iodata.solver.linear.sym_factorization, !adaptive_sweep, sub.parallel_ordering,
       sub.condensation, sub.leaf_size, sub.compression_tol);
+  ds->ShareOrder(order);
   nG = ds->GetInterface().size;
   MFEM_VERIFY(nG > 0, "The substructuring interface holds no unknowns, as of a region "
                       "enclosed by PEC: the region does not couple to the environment, so "
@@ -600,6 +603,7 @@ void DrivenSubstructuredSweep::FindModes(std::vector<std::pair<double, Record>> 
                           sub.direct_solver, iodata.solver.linear.sym_factorization, true,
                           sub.parallel_ordering, sub.condensation, sub.leaf_size,
                           sub.compression_tol);
+    at.ShareOrder(order);
     auto rec = CondensedEnvironment(shift, at);
     // The region searched from just below the mode under the shift: the modes there, found
     // again, cannot stall the convergence of those above it.

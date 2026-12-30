@@ -8,6 +8,7 @@
 #include <string>
 #include <vector>
 #include <mfem.hpp>
+#include "linalg/nesteddissection.hpp"
 #include "linalg/schursolver.hpp"
 #include "utils/labels.hpp"
 
@@ -85,6 +86,10 @@ struct SchurOptions
   const mfem::ParFiniteElementSpace *space = nullptr;
   std::vector<int> attributes;
   long long leaf_rows = 0;
+
+  // The nested dissection, made by the first factorization that is given it, and used again
+  // by the next ones, of the same rows, pattern and options (none: each makes its own).
+  std::shared_ptr<NestedDissectionOrder> order;
 
   // The true DOF of space of each local row (-1 for none), if not the row's in the vectors
   // of the solves, as for a space broken from space: the versions of a DOF take its place
