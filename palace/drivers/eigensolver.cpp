@@ -855,49 +855,46 @@ EigenSolver::Solve(const std::vector<std::unique_ptr<Mesh>> &mesh) const
   }
 
   // Set up the linear solver required for solving systems involving the shifted operator
-  // (K - σ² M) or P(iσ) = (K + iσ C - σ² M) during the eigenvalue solve. The
-  // preconditioner for complex linear systems is constructed from a real approximation
-  // to the complex system matrix.
-  std::unique_ptr<ComplexOperator> A;
-  std::unique_ptr<ComplexOperator> A2_shift;
+  // (K - σ² M) or P(iσ) = (K + iσ C - σ² M) during the eigenvalue solve. By default, only
+  // the coarsest level of the multigrid preconditioner is a real approximation of the
+  // complex system matrix.
   auto P = space_op.GetPreconditionerMatrix<ComplexOperator>(
       1.0 + 0.0i, 1i * target, -target * target + 0.0i, target + 0.0i);
-  // For a linear problem without extra system terms or ports, the finest multigrid level is
-  // the system operator.
-  if (!has_A2 && !hybrid_seed && nonlinear_type != NonlinearEigenSolver::SLP &&
-      space_op.GetWavePortOp().Size() == 0 && space_op.GetFloquetPortOp().Empty())
+  std::unique_ptr<ComplexOperator> A;
+  std::unique_ptr<ComplexOperator> A2_shift;
+  // For a linear problem, the finest level of the multigrid preconditioner is the system
+  // operator. A refers to P, which must outlive it. Inactive wave ports add nothing to A2,
+  // but GetSystemOperator would solve for their modes.
+  if (!has_A2 && space_op.GetWavePortOp().Size() == 0)
   {
     A = space_op.GetSystemOperator(target, *P);
   }
-  if (!A)
+  if (hybrid_seed)
   {
-    if (hybrid_seed)
+    // Invert the same W-aware polynomial used by the seed eigensolver, with its pole terms
+    // at the target.
+    if (seed_poles)
     {
-      // Invert the same W-aware polynomial used by the seed eigensolver, with its pole terms
-      // at the target.
-      if (seed_poles)
+      std::vector<std::complex<double>> coeff;
+      std::vector<const ComplexOperator *> ops;
+      for (std::size_t t = 0; t < pole_ops.size(); t++)
       {
-        std::vector<std::complex<double>> coeff;
-        std::vector<const ComplexOperator *> ops;
-        for (std::size_t t = 0; t < pole_ops.size(); t++)
-        {
-          coeff.push_back(PoleTermCoefficient(t, 1i * target));
-          ops.push_back(pole_ops[t].get());
-        }
-        A2_shift = BuildParSumOperator(coeff, ops);
+        coeff.push_back(PoleTermCoefficient(t, 1i * target));
+        ops.push_back(pole_ops[t].get());
       }
-      A = space_op.GetSystemMatrix(1.0 + 0.0i, 1i * target, -target * target + 0.0i,
-                                   Kp.get(), Cp.get(), Mp.get(), A2_shift.get());
+      A2_shift = BuildParSumOperator(coeff, ops);
     }
-    else
-    {
-      // SLP applies the exact nonlinear operator at the target; with exactly linearized
-      // permittivity poles, A2 at the target completes T(σ); linear problems have no A2.
-      A2_shift = (nonlinear_type == NonlinearEigenSolver::SLP) ? funcA2_full(1i * target)
-                                                               : std::move(A2);
-      A = space_op.GetSystemMatrix(1.0 + 0.0i, 1i * target, -target * target + 0.0i, K.get(),
-                                   C.get(), M.get(), A2_shift.get());
-    }
+    A = space_op.GetSystemMatrix(1.0 + 0.0i, 1i * target, -target * target + 0.0i, Kp.get(),
+                                 Cp.get(), Mp.get(), A2_shift.get());
+  }
+  else if (!A)
+  {
+    // SLP applies the exact nonlinear operator at the target; with exactly linearized
+    // permittivity poles, A2 at the target completes T(σ); linear problems have no A2.
+    A2_shift = (nonlinear_type == NonlinearEigenSolver::SLP) ? funcA2_full(1i * target)
+                                                             : std::move(A2);
+    A = space_op.GetSystemMatrix(1.0 + 0.0i, 1i * target, -target * target + 0.0i, K.get(),
+                                 C.get(), M.get(), A2_shift.get());
   }
   auto ksp = std::make_unique<ComplexKspSolver>(iodata, space_op.GetNDSpaces(),
                                                 &space_op.GetH1Spaces());
