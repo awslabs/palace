@@ -1383,6 +1383,34 @@ TEST_CASE("Quasi-Newton refines a guess which is a gradient field",
   }
 }
 
+// The first attempt from an initial guess starts from the guess itself, its part in the
+// span of the deflated eigenvectors included. Dofs 1 and 2 have close roots, and the guess
+// of dof 2 has a small error on the stiff dof 3. With dof 1 deflated, a random part in that
+// span would make up most of the first right-hand side: the linear solve, to the relative
+// tolerance √tol, would then leave a larger residual than that of the guess.
+TEST_CASE("Quasi-Newton refines a guess close to a deflated eigenvalue",
+          "[nleps][Serial][Parallel]")
+{
+  constexpr double tol = 1.0e-6;
+  const DiagonalLorentzProblem p(CoupledDofs({4.0, 4.3, 1.0e5}));
+  RequireNotFirstDofs(p, 3);
+  const auto l1 = UpperRoot(p, 4.0), l2 = UpperRoot(p, 4.3);
+  const std::complex<double> off(0.0, 1.0e-5);
+  const bool symmetric = GENERATE(false, true);
+  const auto r =
+      RunQuasiNewtonV(p, {{l1 + off, {{1, 1.0}}}, {l2 + off, {{2, 1.0}, {3, 1.0e-5}}}}, 2,
+                      1.5, tol, 100, 1.8, 100, 10, 2, symmetric);
+  CAPTURE(r.out, symmetric);
+  REQUIRE(r.eig.size() == 2);
+  CHECK(std::abs(r.eig[0] - l1) <= 1.0e-5 * std::abs(l1));
+  CHECK(std::abs(r.eig[1] - l2) <= 1.0e-5 * std::abs(l2));
+  if (Mpi::Root(Mpi::World()))
+  {
+    CHECK(r.out.find("not converging") == std::string::npos);
+    CHECK(r.out.find("stalled") == std::string::npos);
+  }
+}
+
 // While no eigenvalue is found above the target, the convergences of the random guess below
 // it are not counted: the search would otherwise end with none. Here, with MaxRestart 0,
 // the only initial guess converges to the upper root of dof 1 at 2.368i, below the target

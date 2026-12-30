@@ -596,6 +596,19 @@ int QuasiNewtonSolver::Solve()
       linalg::AXPY(1.0, MatVecMult(X, y), x1);
     };
 
+    // Write the eigenvector x in v as x = v + X S⁻¹ v2, with Xᴴ v = 0 and S = λ I - H.
+    auto split_deflated = [&]()
+    {
+      Eigen::VectorXcd y(k);
+      for (int j = 0; j < k; j++)
+      {
+        y(j) = linalg::Dot(GetComm(), v, X[j]);
+      }
+      y = G_lu.solve(y).eval();
+      linalg::AXPY(-1.0, MatVecMult(X, y), v);
+      v2 = (eig * Eigen::MatrixXcd::Identity(k, k) - H) * y;
+    };
+
     // The guesses solve a linear eigenvalue problem, which can have false solutions near
     // the target where its approximation of A2 has a root: gradient fields, with K v ≈ 0.
     // From such a guess, the corrections lead to the gradient fields of T, at λ = 0 or a
@@ -611,6 +624,14 @@ int QuasiNewtonSolver::Solve()
     {
       opInv->SetRelTol(ksp_rel_tol);
       deflated_solve(z, Eigen::VectorXcd::Zero(k), v, v2);
+    }
+    else if (k > 0 && restart == 0)
+    {
+      // Start from the guess itself. A random v2 can dominate the first residual: the
+      // linear solve, to a relative tolerance, then leaves a large error in the rest, and
+      // the line search cuts every step. A restart takes the random v2, to differ from the
+      // first attempt.
+      split_deflated();
     }
 
     // Normalize eigenvector estimate.
@@ -814,16 +835,8 @@ int QuasiNewtonSolver::Solve()
           if (norm_z < 0.5 * norm_x && linalg::Norml2(GetComm(), w) < span_tol * norm_z)
           {
             first.emplace(eig, v, v2);
-            // Write z = v + X S⁻¹ v2 with Xᴴ v = 0.
-            Eigen::VectorXcd y(k);
-            for (int j = 0; j < k; j++)
-            {
-              y(j) = linalg::Dot(GetComm(), z, X[j]);
-            }
-            y = G_lu.solve(y).eval();
             v = z;
-            linalg::AXPY(-1.0, MatVecMult(X, y), v);
-            v2 = (eig * Eigen::MatrixXcd::Identity(k, k) - H) * y;
+            split_deflated();
             const double norm_v =
                 std::sqrt(std::abs(linalg::Dot(GetComm(), v, v)) + v2.squaredNorm());
             v *= 1.0 / norm_v;
