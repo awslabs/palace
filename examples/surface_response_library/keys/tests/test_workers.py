@@ -233,3 +233,19 @@ class OnlyHeldIdsKilled(unittest.TestCase):
             dead = self.run_patched(rec, body)
         self.assertEqual(len(dead), 1)
         self.assertNotIn(("killpg", dead[0].pid), rec.calls)
+
+
+class MadeInTheMainThread(unittest.TestCase):
+    def test_workers_made_in_another_thread_are_refused_by_name(self):
+        out = {}
+
+        def make():
+            try:
+                W.Workers(1, square)
+            except RuntimeError as x:
+                out["x"] = str(x)
+        t = threading.Thread(target=make, name="helper")
+        t.start()
+        t.join()
+        self.assertTrue(out.get("x", "").startswith("WORKERS-THREAD:"), out)
+        self.assertIn("helper", out["x"])

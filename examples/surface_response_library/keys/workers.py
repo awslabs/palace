@@ -8,14 +8,16 @@ clean and runs INIT(*INITARGS) first. A WORKER THAT DIES (a signal, the memory k
 step by name, WorkerDied, within WATCH_S seconds: never a wait without end. An error FN raises comes back and is raised
 in the step (a result that cannot be sent back is raised as WorkerDied's sibling, WorkerError, by name). NO PROCESS IS LEFT
 BEHIND: each worker leads a process group of its own, which the mesher and join processes it starts join; close() kills
-every worker's group; a worker ends its group when its parent ends (Linux's parent-death signal, SIGTERM; the Workers are
-made by the thread that keeps them: the signal follows the thread that started the worker) or on a SIGTERM of its own."""
+every worker's group; a worker ends its group when its parent ends (Linux's parent-death signal, SIGTERM; it follows the
+thread that started the worker, so the Workers are made in the main thread only: elsewhere WORKERS-THREAD) or on a
+SIGTERM of its own."""
 import ctypes
 import multiprocessing
 import os
 import pickle
 import queue
 import signal
+import threading
 
 WATCH_S = 5.0  # how often the step looks at its workers while it waits for a result
 PR_SET_PDEATHSIG = 1  # prctl(2)'s option: the signal a process is sent when the thread that started it ends
@@ -90,6 +92,9 @@ class Workers:
     """N worker processes making FN (a module's function: CONTEXT 'spawn' sends it by name)."""
 
     def __init__(self, n, fn, context="fork", init=None, initargs=()):
+        if threading.current_thread() is not threading.main_thread():   # a thread that ends would end its workers
+            raise RuntimeError("WORKERS-THREAD: the workers of a step are made in its main thread (their parent-death "
+                               "signal follows the thread that starts them), not in %s" % threading.current_thread().name)
         ctx = multiprocessing.get_context(context)
         self.tasks, self.results = ctx.Queue(), ctx.Queue()
         self.procs = [ctx.Process(target=_serve, args=(fn, self.tasks, self.results, init, initargs, os.getpid()),
