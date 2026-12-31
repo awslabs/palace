@@ -240,6 +240,8 @@ std::string SpreadKernel(SpreadKind kind, std::string_view item)
       return FoldSectionsKernel(item);
     case SpreadKind::kUncertainCorners:
       return UncertainCornersKernel(item);
+    case SpreadKind::kFinders3D:
+      return Finders3DKernel(item);
     case SpreadKind::kEnd:
       break;
   }

@@ -4093,6 +4093,14 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     alone, so the stations' kR and kap are those of before: no output changes. Where the
     processes outnumber a long chain's share, the stage no longer waits for that chain's
     whole reading on one process.
+  - THE 3D LOOKUP'S FINDER NUMBERS READ OVER THE PROCESSES: with more than one process the
+    3D owners' finder numbers (each reading's probe and grid distances) are computed on the
+    processes other than the root, in batches of at most 4,096 readings or 64 MiB of
+    problems, from each owner's problem sent by its bits; the root keeps the checks, the
+    bucket search, the admission and every decision. The same routine on the same numbers
+    gives the same finders, so no output changes; where a batch cannot be read the root
+    computes it as before. The wiring's 3D lookup line counts the owners and readings whose
+    finders were read on other processes.
 
 #### Bug Fixes
 

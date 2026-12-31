@@ -1727,6 +1727,7 @@ WiredLookup WireLookup(MPI_Comm comm, const ResponseCorrection &request,
                     contacts_offered = offered.size();
   offered.clear();
   double find3d_seconds = 0.0;
+  FindersRead3D finders_read;  // the owners' finders read on other ranks (the root's)
   // The root's spread for the owners' reading pairs (identificationv2spread.hpp): the
   // other ranks answer its blocks until its end, which the root's work reaches on every
   // path (the spread's destructor on an exception) before the hand-over's broadcast.
@@ -1754,7 +1755,7 @@ WiredLookup WireLookup(MPI_Comm comm, const ResponseCorrection &request,
         CheckSectionFrames(*library, stations, answers);
         auto h = LookupRun(*lookup, v4.run, handed.owners, handed.spans, metal,
                            stations.stations, chains, std::move(answers), &find3d_seconds,
-                           &pairs_spread);
+                           &pairs_spread, &finders_read);
         pairs_spread.Finish();
         seconds_3d = since(run);
         return h;
@@ -1765,11 +1766,13 @@ WiredLookup WireLookup(MPI_Comm comm, const ResponseCorrection &request,
              "Identification v2 wiring, stage times: the 3D lookup of {:d} owners and the "
              "runs {:.2f} s (on the root; the contacts of {:d} of {:d} offered 3D entries "
              "read over the ranks in {:.2f} s, {:d} of {:d} blocks received; the owners' "
-             "Find3D {:.2f} s, the contacts read on the root among them {:.2f} s: {:d} "
+             "Find3D {:.2f} s, the finders of {:d} owners ({:d} readings) read on other "
+             "ranks, the contacts read on the root among them {:.2f} s: {:d} "
              "reads, {:d} bytes of archives; {:d} WEDGE nodes); {}\n",
              handed.owners.size(), seconds_3d, contacts_spread, contacts_offered,
              contacts_seconds, contact_blocks, Mpi::Size(comm), find3d_seconds,
-             root_read_seconds, root_reads, root_read_bytes,
+             finders_read.owners, finders_read.readings, root_read_seconds, root_reads,
+             root_read_bytes,
              Mpi::Root(comm) ? out.handover.Whole().wedge.size() : std::size_t{0}, memory);
   out.owner_row = BroadcastOwnerRows(comm, handed.owner_row);
   if (out.owner_row.size() != out.handover.OwnerCount())
