@@ -948,6 +948,8 @@ TEST_CASE("CutCellRule work four potentials on a cut of many cells by the kept i
     CHECK(counted.size() == slots.size());
     CHECK(table->Kept() == distinct.size());
     CHECK(table->PastCap() == 0);
+    // At least nine in ten points asked are read from the table (this cut: 3,868 distinct
+    // points of 300,328 asked a source): the recurrence the kept gradients rest on.
     CHECK(10 * distinct.size() < asked);
   }
   INFO("elements with rules " << rules.elements.size() << "; seconds of four sources: "
