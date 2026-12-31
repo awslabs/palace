@@ -1,0 +1,15 @@
+# THE FIXTURE FIX3D-A (lane fixture-3d, package P1): made by test/identificationv2/fix3d/make_fixture.sh; its test
+# recipe (NOT a recipe of the builders): {"corner_levels": [], "first_row_um": [0.04, 1.0], "interface_layers": {"MA": [0.005, 6.0], "MS": [0.005, 8.0], "SA": [0.005, 5.0]}, "limit_form": "NONE", "mode_count": 160, "name": "test-fixture-1", "name_v2": "test-fixture-1-v2", "order_3d": 2, "section_levels_um": [0.002], "section_name": "test-fixture-1-sec", "section_name_v2": "test-fixture-1-sec-v2", "wall_dz_max_R": 4.0}
+# tools: python 3.13.12 numpy 2.5.5; palace binary sha256 7e39d091c42668eb7e2f7f2e6bb59954cd9ace0db600dc469cbd2c8d8cc977b8; harness sprrun/compose.py 267b225a171c425245b79302c9235ec3ba2bda6fcbe9365f014279c2c2ce0840 build.py 59c717adf1201f70082ce26659cb06b9f0d05a081e77b285f5bc50cd7340a8c5
+# file	bytes	sha256
+config-es.json	2589	8b7865bb80518694783a005510aec90dce9a6f1f25431a1c0a866630aa6a63c3
+fix3d-a.msh2	943560	7d86a02b2b8d6d663cd93fc736a39759ef4d0e6d5bb8fd9791c48f4ed3186995
+store/3d/77ed3406e662c660a299b319fb322ed64eb17203ecf14f2025a2fcf4e98b643b/test-fixture-1-v2/7cddf6691501a692/NONE/b0001/entry.json	35116	678c2310dae06cc8334f167bfd95e2c4b90c5120ae84d33d8c3220343d2a9fd1
+store/3d/77ed3406e662c660a299b319fb322ed64eb17203ecf14f2025a2fcf4e98b643b/test-fixture-1-v2/7cddf6691501a692/NONE/b0001/entry.npz	3489899	b67825ef923e83d49dfb2c9de66372b3ab72eca5f79af9b938592b8f69f82007
+store/3d/8fac5f4207e6484c4b9f3f92bf4bea37e9c5f9f7b2bc3ca04d5ec2ba12c37903/test-fixture-1-v2/7cddf6691501a692/NONE/b0001/entry.json	26393	5400e594da35fed83c429a46eb0e91eb006bc2639dc958991d620eaa2995ef88
+store/3d/8fac5f4207e6484c4b9f3f92bf4bea37e9c5f9f7b2bc3ca04d5ec2ba12c37903/test-fixture-1-v2/7cddf6691501a692/NONE/b0001/entry.npz	3725723	2640b7c6558238e05a3e7042fddd7066a3968f28b4972d912a4dc72a046d2581
+store/3d/9746436e0fcbce60a54dd67fb903fdfce337ac02c5b2fe2088cf5a91ae5ca09f/test-fixture-1-v2/7cddf6691501a692/NONE/b0001/entry.json	37256	3dbba525fd414101a16a8cacb6776cee7d31498571ab1747a7687c7ead3303bc
+store/3d/9746436e0fcbce60a54dd67fb903fdfce337ac02c5b2fe2088cf5a91ae5ca09f/test-fixture-1-v2/7cddf6691501a692/NONE/b0001/entry.npz	2161892	213478d4e5936c666e0f1a53887cf7a975cfd9ca24dc41fcda3b37f3744815ca
+store/process-library.json	2289	c889b91f3b4e914909bc572eaf0f5528ed34a4efb5c882565b70ec0d4be09b25
+store/sections/eeabdb84b8ae216bb4ef484bb2eb7641deb977ad3913674407c5b8459ad29baa/test-fixture-1-sec-v2/7cddf6691501a692/NONE/b0001/entry.json	18451	7a20f09fa799a037df692d350aa2faa45e222646a48ca7193b5161f6e6b2558b
+store/sections/eeabdb84b8ae216bb4ef484bb2eb7641deb977ad3913674407c5b8459ad29baa/test-fixture-1-sec-v2/7cddf6691501a692/NONE/b0001/entry.npz	1295982	f452ce63e3845f24a0d7bd5cb01c29618496e59cd7fdcaa60ecbd0c973221c8b

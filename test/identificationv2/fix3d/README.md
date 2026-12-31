@@ -1,0 +1,88 @@
+<!---
+Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
+SPDX-License-Identifier: Apache-2.0
+--->
+
+# The fixture FIX3D-A: a synthetic device served by the builders' own entries
+
+THE FORM (ruling FX-R4): the store holds the island's corner K1 (4 places) and the finger roots' window W2
+(4 places) BUILT, the finger ends' window W1 (2 places) stored NOT-BUILT (its basis kept, its leg not run),
+and the straight section BUILT; the pocket's corner K2 (4 places) and the hole's curved section are not
+built (their keys absent: RAW, NO-MODEL). One index. `test/data/identificationv2/fix3d/`: 11.76 MB with
+MANIFEST.tsv (the bar of FX-R4: 12 MB). The cases: `test/unit/test-identificationv2fix3d.cpp`.
+
+THE DEVICE (`spec.txt`, synthetic, no chip data, um): a box 120 x 100, substrate 30 deep (11.45), vacuum 30
+high; the ground plane (attribute 5) to the box faces with a pocket 60 x 40, two ground fingers 4 x 6 from
+its x walls and a round hole r 8; the island (attribute 9, terminal 1) 36 x 16; a port face (attribute 20,
+unused in electrostatics). The product plans 14 3D owners on 4 keys (members 4, 4, 2, 4) and 11 section
+owners; no 3D owner of this device holds a station run of its own, so the NOT-BUILT W1 is RAW by the word
+NOT-BUILT (WR-R61 (ii)), not served by sections.
+
+## THE TEST RECIPE (`fixture_recipe.py`): NOT A RECIPE OF THE BUILDERS, NO ACCURACY CLAIM OF ANY KIND
+
+Its constants are the generator's (ruling FX-R1 (i)); it is not in `devcut/recipe.py`'s table and no command
+of the builders names it. They reach the builders' own functions as the builders' own tests run them under
+other constants (`mock.patch.object` on the builders' names, `fixture_recipe.patched`, inside the
+generator's process only); NO BUILDER FILE IS CHANGED. The step `check-store` then reads every output against
+the constants and fails by name where one did not reach a builder.
+
+| constant | test recipe | the release's | why |
+|---|---|---|---|
+| name (every entry's name and stamps, FX-R1 (iii)) | `test-fixture-1` (3D `-v2`; sections `test-fixture-1-sec-v2`) | p10b-recipe-13 / -14 | |
+| corner levels; limit form | r alone; NONE | cr2 (r, r / 2); THEORY | FX-R2 |
+| check sample, far check, element-order legs, count check | none (the prepare steps alone, no samples step) | sampled | FX-R2 |
+| 3D legs' Solver.Order | 2 | 4 | FX-R2: the desktop |
+| base row (r, t) | (0.04, 1.0) um | (0.01, 0.25) um | FX-R3: the walls |
+| wall bound `WALL_DZ_MAX_R` | 4 R | 1 R | FX-R3: the walls |
+| mode count K | 160 | 160 | FX-R3: the product's one count (kModeCount) |
+| interface layers SA, MS, MA | 5 nm at 5.0, 8.0, 6.0 | 2 nm at 4.0, 11.45, 10.0 | FX-R1 (ii): SYNTHETIC |
+
+WHY THESE NUMBERS (measured on K1, the first model, FX-R3): an entry is V (160 x the wall's nodes x 8 B) plus
+seven fixed 161 x 161 blocks (1.45 MB). K1's wall: 5,549 nodes at the release's numbers, 5,549 with r 0.04
+alone, 3,986 with the wall bound 4 R, 1,675 with t 1.0 um (V 2.16 MB, the entry 3.75 MB). REFUSED BY THE
+GATES: t 1.5 and 2.0 um fail G7 (the size at the matching radius, 1.12 R), also after the vzone retry; the
+wall bound 8 R fails G7 at the base row. Every retry row of the recipe takes the test's base numbers (the half
+row half of them), so that no retry falls back to the release's.
+
+THE TEST STORE'S OWN PROCESS (FX-R1 (ii)): the interface layers are synthetic values, NO FABRICATED PROCESS OF
+OURS, so the product's load check refuses this store for any real configuration: by its layer rows (thickness
+and permittivity of each Type, EFFECT rows beyond the 1 % rule; the case THE TEST STORE's OWN PROCESS, with the
+public single-transmon library's layers). The metal profile (film 0.1, over-etch 0.05, 90 degrees, no
+rounding) stays the builders' own: `devcut.recipe.check_profile` refuses another by name, and the load check
+prints the profile and compares the layers and the substrate. THE SECTIONS' PROCESS: the section builder
+writes its own process of record into every SMP (`sections2d.buildlist.PROCESS`): the recipe patches it to the
+synthetic layers (`fixture_recipe.patched`), else the section's key (the SMP's sha256) would not meet the key
+the product forms from the index's layers; the case THE PLAN checks that it does (the 10 section runs are
+served by the stored straight section). The sections keep the section builder's own Order 4 (a dataclass
+default no name hands over) and its levels 2 h and h below the one stamped level (`built_levels`).
+
+## THE ONE COMMAND
+
+    PY=<the lock's python> PALACE=<palace-*.bin of a build of this tree> LD_LIBRARY_PATH=<its lib, lib64> \
+    LAUNCH='plaunch -np' NP=4 SPR_HARNESS=<the run harness> test/identificationv2/fix3d/make_fixture.sh WORK
+
+`python-lock.txt`'s Python (numpy, scipy, shapely); Julia with the window mesher's pinned Manifest instantiated
+(`examples/surface_response_library/README.md`); the section mesher's gmsh Python API is the gmsh_jll artifact
+of that environment (`make_fixture.py gmsh_env`). THE INDEX WRITER IS THE RUN HARNESS'S, CALLED BY ITS PATH
+(`sprrun/compose.py` write_index, the tail of the job driver's one writer): INTERIM (ruling FX-R2 (a); MINORS
+282: the one writer is to move into the builders). The legs are the job driver's form made by the generator:
+each leg in `legs/<model>/<leg>/fetched` with `inputs.json` in the harness's form beside it and
+`postpro/palace_config_resolved.json` (paladin's name of the product's `config_resolved.json`). On the cloud
+desktop the whole command ran in one slot of 4 cores and 8 GB.
+
+THE STEPS (run1, seconds wall; MB: the step's process, its largest child): mesh 3.0 (26, 417); template 0.4;
+preflight 2.6 at 2 ranks (children 41); plan 1.1 (85); device 0.5 (93); model K1 75.7, W2 71.1, W1 69.6 at
+one core (318-529, the mesher 1,006-1,024); legs K1 28.6, W2 25.3 at 4 ranks (Palace's peak 3.1 GB in all,
+largest rank 1,047 MB); entry K1 13.8, W2 15.0 (563); W1 NOT-BUILT 0.4; section 125.3 at 4 ranks (763);
+index 0.2; check-store 0.0; collect 0.2: about 7 minutes.
+
+A RE-MAKE DOES NOT GIVE THE COMMITTED BYTES BACK (run2 against run1, one binary, one host): the mesh, the
+configuration and the NOT-BUILT W1's arrays are bit-equal; the BUILT entries' solved arrays are equal to
+2.5e-12 of their largest entry (W2; K1 8.5e-14, the section 4.7e-13; their basis arrays bit-equal); every
+entry.json differs (its creation time, the archive's sha256), hence the index. MANIFEST.tsv PINS THE
+COMMITTED BYTES, not a re-make; no case needs a re-make.
+
+WHAT THE FIXTURE CANNOT HOLD: a flip chip (a facing sheet, bumps), a junction gap, a pocket wall (a substrate
+trench), a fillet or a compound corner, Ls sheets and cracks, box values, adaptive rounds that re-match a
+placement, chip scale (8 places served against 34-46 k), the curve-fed re-mesh, a NOT-BUILT owner served by
+its sections (no 3D owner here holds a run of its own), and any accuracy (no thick truth; a test recipe).
