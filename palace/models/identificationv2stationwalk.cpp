@@ -1049,11 +1049,14 @@ std::vector<StretchApplication> ApplySectionsAtStations(
           sf.amplitudes = ProjectWallLoad(b.stored, b.prepared, sf.load, use.potential);
           sf.energies = OwnedSlotEnergies(b.stored, sf.amplitudes, std::vector<int>{0});
           std::vector<double>().swap(sf.load);  // Q3 (WR-R58): no reader after this
-          if (settings.consume_amplitudes && b.cell.state == CellState::kRead)
-          {
-            try  // the amplitudes' one later reader: the run's cell form energy (W5)
+          if (settings.consume_amplitudes)  // their one later reader: the run's cell form
+          {                                 // energy (W5), of a D-READ build's set 0 alone
+            try
             {
-              sf.cell = OwnedCellEnergy(b.cell, sf.amplitudes, std::vector<int>{0});
+              if (b.cell.state == CellState::kRead && st[j].set == 0)
+              {
+                sf.cell = OwnedCellEnergy(b.cell, sf.amplitudes, std::vector<int>{0});
+              }
               std::vector<double>().swap(sf.amplitudes);  // no reader after this
             }
             catch (const std::logic_error &)

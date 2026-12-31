@@ -249,9 +249,10 @@ std::array<double, 6> MeshVertexBox(mfem::ParMesh &mesh, double length_scale);
 // of the walk, and THE CLIP BAR: a station whose wall no piece covers over more than
 // delta_out is CLIPPED); length_scale: um to the mesh's unit; t_um the matching tolerance
 // (um; the contact runs' readable bar 2 t, ContactReadable: rulings WR-R27, WM-R12).
-// consume_amplitudes: a station's amplitudes at a field are dropped once its cell form's
-// energy (OwnedCellEnergy over the owned slot 0, the one later reader of them: the run's
-// cell form energy) is formed where its build's cell form is read (D-READ).
+// consume_amplitudes: a station's amplitudes at a field are dropped once its energies are
+// formed; their one later reader, the run's cell form energy, reads the p + 1 stations
+// (set 0) of a build whose cell form is read (D-READ), whose term (OwnedCellEnergy over the
+// owned slot 0) is formed first.
 struct StationWalkSettings
 {
   double tau = 0.0, delta_out = 0.0, length_scale = 1.0, t_um = 0.0;
