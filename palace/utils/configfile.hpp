@@ -1898,6 +1898,10 @@ public:
     // (palace/models/identificationv2maxwellrun.hpp). A driven run only (IoData).
     std::vector<double> corrected_frequencies;
     std::vector<std::size_t> corrected_indices;
+    // The tolerance (GHz) of a named frequency's match to a sweep's sample, as the sweep's
+    // own frequency comparisons: the match at load (SolverData) and the check that a
+    // post-processed point is the sample of its index (identv2::AddDrivenSweepPoint).
+    static constexpr double kCorrectedFrequencyTolerance = 1.0e-9;
     // True when the key is absent or names the sweep's sample `index`.
     bool CorrectsSample(std::size_t index) const
     {

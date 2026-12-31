@@ -3926,9 +3926,11 @@ every point; the run's once-counts (`Words`, `Records`, `SamplesOutsideElementBy
 `SamplesUnconvergedAcceptedByImage`, the feet) read the corrected fields only.
 Refused by name on an eigenmode or boundary-mode run and in the electrostatic block; refused
 at load, before the mesh, where the run holds no new route (the switch off, or a library that
-is not Version-4). On an electrostatic, magnetostatic or transient run the whole
+is not Version-4), every rank's stop naming the key. On an electrostatic, magnetostatic or
+transient run the whole
 `"SurfaceResponseCorrection"` block is refused already (it serves driven, eigenmode and
-boundary-mode runs); an empty list is refused by the configuration schema.
+boundary-mode runs); an empty list is refused by the configuration schema (its reason is in
+the root's lines above the stop; the other ranks' stop names the schema's check alone).
 
 ### Coverage of the response correction
 
