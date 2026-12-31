@@ -60,9 +60,11 @@ configuration. This directory holds the Python package `devcut/`:
     curve (w the curve's narrower side wedge there; r the first row of the attempt the level is
     made from, one answer an end at every level of a model) would fold the band's first row: it makes
     no station and is listed unmatched with that end point (`build.json` `far.cure`
-    `unmatched_ends`, key `vertex`). A STATED LIMIT: an end a fraction of a nanometre beside a
-    vertex ladder's rung leaves a sliver that G1 refuses; such a model stays NOT-BUILT (in a
-    two-chip plan of 2,125 models: 3 of the first 1,850, 0.015 % of the plan's weight). The join's
+    `unmatched_ends`, key `vertex`). A STATED LIMIT, in two forms: an end just outside that bound
+    (1.0006 times it, beside a 90-degree end point), where the band's first-row quad is nearly a
+    triangle, or an end a fraction of a nanometre beside a vertex ladder's rung, leaves an element
+    that G1 refuses; such a model stays NOT-BUILT by name (in a two-chip plan of 2,125 models: 3
+    of the first 1,850, two of the first form, one of the second; 0.015 % of its weight). The join's
     cavity is meshed by Delaunay with Gmsh's and Netgen's optimizers; on a few geometries (both
     planes' metal outlines identical in plan, a bump clipped by the cut's box) Gmsh 4.15.2's
     Netgen optimizer dies by SIGSEGV on zero-volume slivers of exactly coplanar nodes. The join's

@@ -4027,9 +4027,12 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     lists each such end once. The vertex ladder keeps
     its first rung at 2 r / tan(phi / 2) or more (phi <= w), so no station of a mesh the recipe
     made before lies inside the bound: every model the recipe built builds to the same bytes and
-    the recipe names do not move. A STATED LIMIT: an end a fraction of a nanometre beside a
-    ladder rung leaves a sliver the quality gate G1 refuses (in a two-chip plan of 2,125 models:
-    3 of the first 1,850, 0.015 % of the plan's weight); such a model stays NOT-BUILT by name.
+    the recipe names do not move. A STATED LIMIT, in two forms: an end just outside the bound
+    (1.0006 times it, beside a 90-degree end point), where the band's first-row quad is nearly a
+    triangle, or an end a fraction of a nanometre beside a ladder rung, leaves an element the
+    quality gate G1 refuses (in a two-chip plan of 2,125 models: 3 of the first 1,850, two of the
+    first form and one of the second, 0.015 % of the plan's weight); such a model stays NOT-BUILT
+    by name.
 
   - THE POINT LOCATOR'S STOPS ON EVERY RANK: a search that throws on one rank while
     answering, and a contour point of the old route that no rank located, now stop every
