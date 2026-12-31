@@ -332,45 +332,25 @@ CellMatrix AssembleCellMatrix(mfem::ParFiniteElementSpace &fespace,
                               double giver_factor = kCellMatrixGiverFactor,
                               std::size_t round_bytes = kCellMatrixRoundBytes);
 
-// CALLER 2, THE DEVICE SIDE: E_dev(C) = 1/2 INTEGRAL over each cell of eps |grad phi|^2 of
-// a solved potential at levels 2 and 3, summed over the processes ([cell][level]); the same
-// revolution measure as caller 1 in an axisymmetric run.
-std::vector<std::array<double, 2>> CellEnergies(const mfem::ParGridFunction &phi,
-                                                const Permittivity &epsilon,
-                                                const std::vector<CellIndicator> &cells,
-                                                bool axisymmetric = false);
-
-// CALLER 2 FOR THE CELLS OF ONE PARTITION (the wiring's device side, W5; WR-R4 (4): one
-// loop, one filter, one rule; the integrand a parameter): one segment set (every slot of
-// the partition) and the owned slots wanted; per wanted slot (in `slots`' order) 1/2
-// INTEGRAL over its cell of q, summed over the processes, at levels 2 and 3, the rule's
-// order the space's element order's (FieldRuleOrder). With q = PotentialDensity(phi) and
-// fespace phi's, the value CellEnergies gives for CellIndicator(segments, radius,
-// tie_tolerance, slot, dim), BIT FOR BIT: each element is built only for the wanted slots
-// among the segments a uniform grid finds near its ball (every segment CellIndicator::Near
-// keeps, in their order); an element near none is skipped. std::invalid_argument: a slot
-// wanted twice, a radius that is not positive and finite. q: the integrand at the current
-// point of T (T.SetIntPoint done), given the element's permittivity: eps grad phi . grad
-// phi for a potential (PotentialDensity). A vector-valued space (ND_p): the rule's order
-// is that of its element order + 1 (eps |E|^2 of degree 2p exact on an affine element).
+// CALLER 2, THE DEVICE SIDE: E_dev(C) = 1/2 INTEGRAL over each cell of a solved field's
+// integrand q at levels 2 and 3, summed over the processes ([cell][level]); the same
+// revolution measure as caller 1 in an axisymmetric run (StreamPartitionCellEnergies).
+// q: the integrand at the current point of T (T.SetIntPoint done), given the element's
+// permittivity: eps grad phi . grad phi for a potential (PotentialDensity). The rule's
+// order is the space's element order's (FieldRuleOrder); a vector-valued space (ND_p): that
+// of its element order + 1 (eps |E|^2 of degree 2p exact on an affine element).
 using CellIntegrand =
     std::function<double(mfem::ElementTransformation &T, const mfem::DenseMatrix &eps)>;
-CellIntegrand PotentialDensity(const mfem::ParGridFunction &phi);
-// The same integrand on a given table of reference gradients (ReferenceValueTable::
-// Gradients; the one-argument form makes its own of kCellIntegrandTableBytes): the
-// integrands of potentials on one space may share ONE table, the gradients depending on the
-// point alone. At an own element of an H1 simplex on a scalar space the element's values
-// are taken once, its reference gradients kept and an element of one Jacobian
-// (HasPointIndependentJacobian) inverted once: GridFunction::GetGradient's calls in its
-// order on the same bits, so the value is today's to the bit; any other transformation is
-// evaluated by GetGradient itself. A null table: std::invalid_argument. phi is referenced.
+// The potential's integrand on a given table of reference gradients (ReferenceValueTable::
+// Gradients, as a rule of kCellIntegrandTableBytes): the integrands of potentials on one
+// space may share ONE table, the gradients depending on the point alone. At an own element
+// of an H1 simplex on a scalar space the element's values are taken once, its reference
+// gradients kept and an element of one Jacobian (HasPointIndependentJacobian) inverted
+// once: GridFunction::GetGradient's calls in its order on the same bits, so the value is
+// today's to the bit; any other transformation is evaluated by GetGradient itself. A null
+// table: std::invalid_argument. phi is referenced.
 CellIntegrand PotentialDensity(const mfem::ParGridFunction &phi,
                                std::shared_ptr<ReferenceValueTable> gradients);
-std::vector<std::array<double, 2>>
-PartitionCellEnergies(const mfem::ParFiniteElementSpace &fespace, const CellIntegrand &q,
-                      const Permittivity &epsilon, const std::vector<Segment> &segments,
-                      double radius, double tie_tolerance, const std::vector<int> &slots,
-                      bool axisymmetric = false);
 
 // THE CELLS' RULES OF ONE PARTITION, FORMED ONCE A GEOMETRY (ruling WR-R34): on this
 // process's elements of a space, each element near a wanted slot with, per such slot that
@@ -397,7 +377,7 @@ struct PartitionCellRules
 // THE REACH OF A PROCESS'S RULES: the box [lo, hi] of its local elements' ball centres
 // (each the whole element's ball; lo > hi: no element) widened by `reach`. A segment from u
 // to v meets it in coordinate d unless it lies wholly below lo[d] - reach or wholly above
-// hi[d] + reach. BuildPartitionCellRules takes exactly its segments that meet its own reach
+// hi[d] + reach. The rules' build takes exactly its segments that meet its own reach
 // in every coordinate d < dim; RulesReachOf's is wider, so a list cut to it keeps them all.
 struct RulesReach
 {
@@ -409,20 +389,17 @@ struct RulesReach
     return !(std::max(u, v) < lo[d] - reach || std::min(u, v) > hi[d] + reach);
   }
 };
-// THE TWO HALVES OF PartitionCellEnergies (ruling WR-R34): the rules of the cells (its
-// arguments' refusals), then for any field of the same space 1/2 INTEGRAL over each wanted
-// slot's cell of q, summed over the processes ([slot][level]): Apply(Build(..), q) =
-// PartitionCellEnergies(.., q, ..) BIT FOR BIT. Apply: collective; std::invalid_argument
-// for a space on another mesh than the rules'. A list cut from a whole list (the segments a
-// process's rules can reach, in the whole list's order) builds the whole list's rules bit
-// for bit when whole_scale is SegmentsScale of the whole list (the build's coordinate scale
-// is then the whole list's: a maximum); zeros: the list is the whole.
-PartitionCellRules BuildPartitionCellRules(const mfem::ParFiniteElementSpace &fespace,
-                                           const std::vector<Segment> &segments,
-                                           double radius, double tie_tolerance,
-                                           const std::vector<int> &slots,
-                                           bool axisymmetric = false,
-                                           std::array<double, 3> whole_scale = {});
+// THE BUILD OF THE CELLS' RULES (the streamed energies' build; each element's rules as
+// PartitionCellRules::Element holds them): one segment set (every slot of the partition)
+// and the owned slots wanted; each element is built only for the wanted slots among the
+// segments a uniform grid finds near its ball (every segment CellIndicator::Near keeps, in
+// their order), so that a slot's rules on an element are BuildElementRules' for
+// CellIndicator(segments, radius, tie_tolerance, slot, dim) alone, BIT FOR BIT; an element
+// near none is skipped. std::invalid_argument: a slot wanted twice, a radius that is not
+// positive and finite. A list cut from a whole list (the segments a process's rules can
+// reach, in the whole list's order) builds the whole list's rules bit for bit when
+// whole_scale is SegmentsScale of the whole list (the build's coordinate scale is then the
+// whole list's: a maximum); zeros: the list is the whole.
 // The largest |end coordinate| of the segments, per coordinate (the build's own
 // expressions: first and first + direction): the whole_scale of the lists cut from them.
 std::array<double, 3> SegmentsScale(const std::vector<Segment> &segments);
@@ -433,10 +410,6 @@ std::array<double, 3> SegmentsScale(const std::vector<Segment> &segments);
 // of segments or points with coordinates at most `scale` in absolute value.
 RulesReach RulesReachOf(const mfem::ParMesh &mesh, double radius, double tie_tolerance,
                         double scale);
-std::vector<std::array<double, 2>>
-ApplyPartitionCellRules(const PartitionCellRules &rules,
-                        const mfem::ParFiniteElementSpace &fespace, const CellIntegrand &q,
-                        const Permittivity &epsilon);
 
 // A BLOCK OF THE STREAMED RULES closes at the first element that brings its rules to
 // kCellRulesBlockBytes (an element's bytes: its record, its lists' capacities and its
@@ -448,28 +421,31 @@ ApplyPartitionCellRules(const PartitionCellRules &rules,
 inline constexpr std::size_t kCellRulesBlockBytes = std::size_t(4) << 20;
 
 // THE RULES AND THEIR ENERGIES TOGETHER, A BLOCK OF ELEMENTS AT A TIME (no rules held
-// beyond a block): for every integrand q[i], this process's part of
-// ApplyPartitionCellRules( BuildPartitionCellRules(fespace, segments, radius,
-// tie_tolerance, slots, axisymmetric, whole_scale), fespace, q[i], epsilon), BIT FOR BIT:
-// the build's one loop moves each element's rules into a block; when the block's rules
-// reach kCellRulesBlockBytes, and after the last element, every integrand's compensated
-// sums take the block's element energies in turn (the apply's own per-element body; the
-// elements in the build's order, each one's slots and levels in the apply's: each
-// integrand's sums are its own, so no sum's terms change order) and the block is dropped.
+// beyond a block): for every integrand q[i], this process's part of CALLER 2's 1/2
+// INTEGRAL over each wanted slot's cell of q[i] ([slot][level]) on the build's rules (the
+// build above, of fespace, segments, radius, tie_tolerance, slots, axisymmetric and
+// whole_scale), what those rules held whole give with their elements' energies added in
+// element order, BIT FOR BIT: the build's one loop moves each element's rules into a block;
+// when the block's rules reach kCellRulesBlockBytes, and after the last element, every
+// integrand's compensated sums take the block's element energies in turn (the per-element
+// body, internal::AddElementEnergies; the elements in the build's order, each one's slots
+// in their stored order and its two levels: each integrand's sums are its own, so no sum's
+// terms change order) and the block is dropped.
 // The sums are held for the slots this process's elements meet: met[j] the j-th slot met
 // (its index in `slots`), local[i][j] integrand i's two levels there. Energies(i, comm):
-// integrand i's [slot][level] summed over the processes, the apply's own reduction on the
-// same numbers (collective). StreamPartitionCellEnergies itself is not collective: a throw
-// (the build's or an integrand's) is the caller's to tell before any reduction. `work`:
-// the build's counts, its seconds without the energies'; energy_seconds[i]: integrand i's;
-// blocks, block_bytes and element_bytes: the blocks formed, the most bytes of rules one
-// held and the most of one element (ElementRulesBytes' law). With a table of gradients
-// named (the one its caller made for the integrands), past_cap[i]: the points that table
-// evaluated past its bound while integrand i's sums took the blocks (its PastCap()'s rise
-// across them; read by no value); without one, empty. Integrands that ask the same points
-// in the same order (potentials on one space) on one table count each what a table of its
-// own would: the first one's asks alone insert (each block's points are its, asked first),
-// and a point not kept at its first ask is never kept (the kept bytes never fall).
+// integrand i's [slot][level] summed over the processes, the rules held whole's reduction
+// on the same numbers (collective). StreamPartitionCellEnergies itself is not collective: a
+// throw (the build's or an integrand's) is the caller's to tell before any reduction.
+// `work`: the build's counts, its seconds without the energies'; energy_seconds[i]:
+// integrand i's; blocks, block_bytes and element_bytes: the blocks formed, the most bytes
+// of rules one held and the most of one element (ElementRulesBytes' law). With a table of
+// gradients named (the one its caller made for the integrands), past_cap[i]: the points
+// that table evaluated past its bound while integrand i's sums took the blocks (its
+// PastCap()'s rise across them; read by no value); without one, empty. Integrands that ask
+// the same points in the same order (potentials on one space) on one table count each what
+// a table of its own would: the first one's asks alone insert (each block's points are its,
+// asked first), and a point not kept at its first ask is never kept (the kept bytes never
+// fall).
 struct StreamedCellEnergies
 {
   std::size_t slots = 0;
@@ -507,18 +483,15 @@ struct CompensatedSum
   double Value() const { return sum + compensation; }
 };
 
-// THE RULES' BUILD (BuildPartitionCellRules' one loop, the streamed form's): each
+// THE RULES' BUILD (its one loop, the streamed form's): each
 // element's rules moved to `sink` in element order (the sink's to hold or drop); the rules
 // returned hold no element and the build's work. The unit cases' held rules are this build
 // with a sink that keeps every element.
 using ElementSink = std::function<void(PartitionCellRules::Element &&)>;
-PartitionCellRules BuildPartitionCellRulesInto(const mfem::ParFiniteElementSpace &fespace,
-                                               const std::vector<Segment> &segments,
-                                               double radius, double tie_tolerance,
-                                               const std::vector<int> &slots,
-                                               bool axisymmetric,
-                                               std::array<double, 3> whole_scale,
-                                               const ElementSink &sink);
+PartitionCellRules BuildPartitionCellRulesInto(
+    const mfem::ParFiniteElementSpace &fespace, const std::vector<Segment> &segments,
+    double radius, double tie_tolerance, const std::vector<int> &slots, bool axisymmetric,
+    std::array<double, 3> whole_scale, const ElementSink &sink);
 
 // ONE ELEMENT'S ENERGIES ADDED TO THE SLOTS' SUMS (the streamed form's per-element body,
 // never inlined): the element's transformation and permittivity, then per slot it holds

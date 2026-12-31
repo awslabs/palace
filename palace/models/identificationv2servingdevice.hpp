@@ -135,55 +135,24 @@ void ShareDeviceCellSlots(MPI_Comm comm, DeviceCells &cells);
 std::vector<std::uint8_t> RecordsServedOf(MPI_Comm comm,
                                           std::span<const ServedRecord> records);
 
-// THE DEVICE CELLS' ENERGIES OF FIELD PART f (W5b; contract 3.3, 3.5):
-// PartitionCellEnergies of the cells (q the field's integrand: PotentialDensity(phi_f) in
-// electrostatics) times to_joule (the J of one unit of the integral); on the root per
-// record k of the slots: cell_device = to_joule SUM over k's slots of level 3, cell_bar =
-// to_joule |SUM level 3 - SUM level 2|, cell_device_d = cell_device where its cell word is
-// D-READ, else 0; and cell_device_evaluated = true (a record without a slot keeps false:
-// E_cons leaves it out). `records`: the root's (empty elsewhere). Collective.
-// std::invalid_argument: to_joule not positive and finite; a slot's record outside the
-// root's records or not at part f: a std::runtime_error on every rank (StopOnAnyRank)
-// before the integral.
-void DeviceCellEnergies(const mfem::ParFiniteElementSpace &fespace,
-                        const cutcell::CellIntegrand &q,
-                        const cutcell::Permittivity &epsilon, const DeviceCells &cells,
-                        double to_joule, std::size_t f, std::vector<ServedRecord> &records,
-                        bool axisymmetric = false);
-
-// THE DEVICE CELLS' RULES, FORMED ONCE A GEOMETRY (ruling WR-R34): BuildPartitionCellRules
-// of the cells of part f on the space's elements, for every field part whose cells are the
-// same (SameCellGeometry): every source, mode or sample on this space; its stage line (the
-// counts over the ranks; the largest rank's rule points and MB; the build's seconds at most
-// and on average). Collective. Cells cut for another mesh than the space's, and every
-// refusal of the build on any rank: std::runtime_error on every rank.
-cutcell::PartitionCellRules DeviceCellRules(const mfem::ParFiniteElementSpace &fespace,
-                                            const DeviceCells &cells, std::size_t f,
-                                            bool axisymmetric = false);
-
-// THE DEVICE CELLS' ENERGIES OF FIELD PART f ON RULES FORMED (ruling WR-R34): record[i]
-// the record at f of the rules' i-th wanted slot; what DeviceCellEnergies sets, bit for
-// bit, with the same refusals (a record not one a slot is refused as one outside the
-// root's); its stage line, with the integrand's table of gradients named (the one its
-// caller made for it), the rule points that table evaluated past its bound during the
-// apply, summed over the ranks. Collective.
-void DeviceCellEnergies(const cutcell::PartitionCellRules &rules,
-                        const mfem::ParFiniteElementSpace &fespace,
-                        const cutcell::CellIntegrand &q,
-                        const cutcell::Permittivity &epsilon,
-                        const std::vector<std::int64_t> &record, double to_joule,
-                        std::size_t f, std::vector<ServedRecord> &records,
-                        const cutcell::ReferenceValueTable *gradients = nullptr);
-
-// THE DEVICE CELLS' ENERGIES OF THE FIELDS OF ONE GEOMETRY, THE RULES NEVER HELD: the
-// fields f0, f0 + 1, .. (one integrand q[i] and one slot records list record[i] each:
-// DeviceCells::record of field f0 + i) whose cells are `cells` (SameCellGeometry) on one
-// space: what DeviceCellRules(fespace, cells, f0) once and DeviceCellEnergies(rules,
-// fespace, q[i], epsilon, record[i], to_joule, f0 + i, records) for each i set, BIT FOR
-// BIT, by cutcell::StreamPartitionCellEnergies (a block of elements' rules built, read by
-// every field's sums and dropped), with the same stage lines in the same order (the build's
-// seconds without the energies'). Every field's refusals before the build; a throw of the
-// build or of an integrand on any rank is told on every rank before the reductions.
+// THE DEVICE CELLS' ENERGIES OF THE FIELDS OF ONE GEOMETRY, THE RULES NEVER HELD (W5b;
+// contract 3.3, 3.5): the fields f0, f0 + 1, .. (one integrand q[i] and one slot records
+// list record[i] each: DeviceCells::record of field f0 + i; q[i] PotentialDensity of its
+// potential in electrostatics) whose cells are `cells` (SameCellGeometry) on one space, by
+// cutcell::StreamPartitionCellEnergies (a block of elements' rules built, read by every
+// field's sums and dropped): the cells' energies of each field times to_joule (the J of
+// one unit of the integral); on the root per record k of field f0 + i's slots: cell_device
+// = to_joule SUM over k's slots of level 3, cell_bar = to_joule |SUM level 3 - SUM level
+// 2|, cell_device_d = cell_device where its cell word is D-READ, else 0; and
+// cell_device_evaluated = true (a record without a slot keeps false: E_cons leaves it out).
+// `records`: the root's (empty elsewhere). The stage lines: the rules' (the counts over the
+// ranks; the largest rank's rule points and MB; the build's seconds without the energies',
+// at most and on average), then each field's energies'. Refusals before the build:
+// to_joule not positive and finite, and a records list short of the integrands
+// (std::invalid_argument); a slot's record outside the root's records or not at its part
+// (a std::runtime_error on every rank: StopOnAnyRank). Cells cut for another mesh than the
+// space's, a refusal of the build or a throw of an integrand on any rank: a
+// std::runtime_error on every rank before the reductions.
 // Memory: one block's rules (less than cutcell::kCellRulesBlockBytes beyond the element
 // that closes it), per field 48 B a slot this process meets and its records. With the
 // table of gradients the integrands share named (potentials on one space: ONE table a
@@ -212,15 +181,15 @@ StreamedDeviceCellCounts DeviceCellEnergiesStreamed(
 // rules, never held (DeviceCellEnergiesStreamed: a block's rules built, read by each part's
 // sums with PotentialDensity of its potential on ONE table of gradients of
 // cutcell::kCellIntegrandTableBytes made for the group, dropped). Every part's records bit
-// for bit what DeviceCellRules once a geometry and DeviceCellEnergies a part (a table of
-// its own each) set, with the same lines in the same order, each part's count of points
-// past the bound its own table's; a group on the space of the group before is built afresh
-// (its rules line keeps no element's rules from the part before). The next part's cells
-// are formed before a group's energies (cells_of is called in the parts' order). Returns
-// per part its cells' boundary wedges and its count of points past the bound (summed over
-// the ranks), and the number of rule builds; and this process's streams' blocks (summed
-// over the groups), the most bytes of rules one block held and the most of one element
-// (what the serving held beyond its sums: read by the unit cases alone). Collective.
+// for bit what its own stream (DeviceCellEnergiesStreamed of that part alone, on a table of
+// its own) sets, each part's count of points past the bound its own table's; a group on the
+// space of the group before is built afresh (its rules line keeps no element's rules from
+// the part before). The next part's cells are formed before a group's energies (cells_of is
+// called in the parts' order). Returns per part its cells' boundary wedges and its count of
+// points past the bound (summed over the ranks), and the number of rule builds; and this
+// process's streams' blocks (summed over the groups), the most bytes of rules one block
+// held and the most of one element (what the serving held beyond its sums: read by the unit
+// cases alone). Collective.
 struct PotentialDeviceCellCounts
 {
   std::vector<std::int64_t> boundary_wedges, points_past_bound;
