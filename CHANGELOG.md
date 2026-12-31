@@ -4018,7 +4018,12 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     4 MiB beyond its last element) where it held all of its rules. Where the sources' cells
     change on one space, a later group's rules are built afresh: its rules line keeps no
     element's rules from the source before. The count of rule points past the table's bound
-    is read from the table the group's sources share.
+    is read from the table the group's sources share. A cut-cell integrand that throws on
+    one process now stops every process with the same message, where the held rules' apply
+    left the other processes waiting. Six forms keep no caller in a run and stay as the unit
+    cases' references: DeviceCellRules (fresh, and from another source's held rules),
+    DeviceCellEnergies on held rules, RebuildPartitionCellRules, BuildPartitionCellRules,
+    ApplyPartitionCellRules and PotentialDensity of a potential alone.
 
 #### Bug Fixes
 
