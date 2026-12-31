@@ -539,6 +539,12 @@ void IoData::CheckConfiguration()
                   solver.surface_response_correction->IsAutomatic(),
               "Maxwell \"SurfaceResponseCorrection\" requires automatic fabrication-"
               "process library matching!");
+  // Identification v2's corrected driven points name a driven sweep's samples.
+  MFEM_VERIFY(!solver.surface_response_correction ||
+                  solver.surface_response_correction->corrected_frequencies.empty() ||
+                  problem.type == ProblemType::DRIVEN,
+              "Response-correction \"CorrectedFrequencies\" names the points of a driven "
+              "sweep: it is refused for any other problem type!");
   // The v1 default path (CUT-PLAN step 5d): the 2D boundary-mode correction and the
   // cracked sheets of the metal laws other than the perfect conductor and the impedance
   // (Ls) sheet are parked developer options.

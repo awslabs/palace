@@ -3,8 +3,10 @@
 
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <cmath>
 #include <cstdint>
+#include <cstdio>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
@@ -1036,4 +1038,255 @@ TEST_CASE_METHOD(
   }
   CHECK(json::parse(BytesOf(world / "owner-cells.json"))["counts"]["target_elements"]
             .get<std::int64_t>() > 0);
+}
+
+TEST_CASE("IdentificationV2 owner cells: coarse faces beside fine ones: the stage's blocks "
+          "within their law, every answer the whole grid's",
+          "[identificationv2][Serial][Parallel]")
+{
+  // A fault found at a chip's scale, kept at its scale: the hand chain (R = 0.5) and its
+  // fine elements beside coarse flat faces at the chip's ratio S / R = 526 (1 mm at R = 1.9
+  // um), a square in the chain's plane (two triangles) and an upright triangle. The stage's
+  // own blocks (StageCellBlocks): at most ((3 D + 2 R) / b + 3)^2 runs a face of diameter D
+  // (blocks of b = 4 R), the list at its peak at most twice the set's runs and one face's,
+  // a square of twice the side at most 4.5 times as many runs, and at most
+  // 1 % of what a list of every block would hold; every element's subdivision on them is
+  // the whole grid's; every query of the coarse triangles (Near(cK, R + rK)) and of a
+  // lattice of their points (Near(x, R + delta)) lists the whole grid's candidates; a set
+  // one block short of a coarse triangle's query stops it by name.
+  const auto in = HandRoot();
+  const auto geometry = BroadcastOwnerGeometry(MPI_COMM_SELF, &in, 1.0);
+  const OwnerGeometry &g = geometry.g;
+  const double S = 526.0 * g.R;
+  const std::int64_t side = CellBlocks::SideFor(g.R + g.delta, g.R);
+  const double b = static_cast<double>(side) * g.R;
+  const auto floor_div = [](std::int64_t k, std::int64_t s)
+  { return (k >= 0) ? k / s : -((-k + s - 1) / s); };
+  const auto cell = [&](double v)
+  { return static_cast<std::int64_t>(std::floor(v / g.R)); };
+  const auto square = [](double s)
+  {
+    const Point3 a{6.0, -1.0, 0.0}, p{6.0 + s, -1.0, 0.0}, c{6.0 + s, s - 1.0, 0.0},
+        d{6.0, s - 1.0, 0.0};
+    return std::vector<TargetElement>{{{a, p, c}, {0}, true, false},
+                                      {{a, c, d}, {0}, true, false}};
+  };
+  const TargetElement upright{
+      {{6.0, 3.0, 0.0}, {6.0 + S, 3.0, 0.0}, {6.0, 3.0, S}}, {0}, true, false};
+  // A face's triangles' centroids and radii (the stage's expressions).
+  const auto centroids = [&](const TargetElement &t)
+  {
+    std::vector<std::pair<Point3, double>> out;
+    const auto tt = FlatTriangles(t.corners, 1, g.delta);
+    REQUIRE(tt.stop.ok);
+    for (const auto &T : tt.triangles)
+    {
+      const Point3 cK{(T[0][0] + T[1][0] + T[2][0]) / 3.0,
+                      (T[0][1] + T[1][1] + T[2][1]) / 3.0,
+                      (T[0][2] + T[1][2] + T[2][2]) / 3.0};
+      double rK = 0.0;
+      for (const auto &v : T)
+      {
+        const double dx = v[0] - cK[0], dy = v[1] - cK[1], dz = v[2] - cK[2];
+        rK = std::max(rK, std::sqrt(dx * dx + dy * dy + dz * dz));
+      }
+      out.push_back({cK, rK});
+    }
+    return out;
+  };
+  // The listed form's blocks and columns of a set of faces, the law's runs and the law's
+  // runs of its largest face.
+  const auto counts = [&](const std::vector<TargetElement> &faces)
+  {
+    std::array<double, 4> n{0.0, 0.0, 0.0, 0.0};  // blocks, columns, the law, a face's
+    for (const auto &t : faces)
+    {
+      double rK = 0.0, D = 0.0, m[3];
+      for (const auto &[cK, r] : centroids(t))
+      {
+        rK = std::max(rK, r);
+      }
+      const double reach = g.R + std::max(rK, g.delta);
+      for (std::size_t d = 0; d < 3; d++)
+      {
+        double lo = t.corners[0][d], hi = lo;
+        for (const auto &v : t.corners)
+        {
+          lo = std::min(lo, v[d]), hi = std::max(hi, v[d]);
+        }
+        m[d] = static_cast<double>(floor_div(cell(hi + reach) + 1, side) -
+                                   floor_div(cell(lo - reach) - 1, side) + 1);
+      }
+      for (const auto &v : t.corners)
+      {
+        for (const auto &w : t.corners)
+        {
+          const double dx = v[0] - w[0], dy = v[1] - w[1], dz = v[2] - w[2];
+          D = std::max(D, std::sqrt(dx * dx + dy * dy + dz * dz));
+        }
+      }
+      const double law = std::pow((3.0 * D + 2.0 * g.R) / b + 3.0, 2);
+      n[0] += m[0] * m[1] * m[2], n[1] += m[0] * m[1], n[2] += law;
+      n[3] = std::max(n[3], law);
+    }
+    return n;
+  };
+  std::array<double, 2> runs{}, blocks{};
+  for (int k = 0; k < 2; k++)
+  {
+    const auto faces = square((k + 1) * S);
+    CellBlocks held = StageCellBlocks(faces, g);
+    runs[k] = static_cast<double>(held.Runs());
+    const auto n = counts(faces);
+    blocks[k] = n[0];
+    CAPTURE(k, runs[k], n[0], n[1], n[2]);
+    CHECK(runs[k] <= n[1]);
+    CHECK(runs[k] <= n[2]);
+    CHECK(runs[k] >= std::pow((k + 1) * S / b, 2));  // the face itself is covered
+    CHECK(100.0 * runs[k] <= n[0]);
+    // The list's peak: an Add compacts once the list passes twice the set's runs at the
+    // last compaction, so it holds at most twice those plus one face's runs (here a column
+    // holds one run and the set's runs only grow: twice the set's runs at the end).
+    CHECK(static_cast<double>(held.PeakRuns()) <= n[3] + 2.0 * runs[k]);
+  }
+  // The margins: along an axis a box of widened extent E (its extent plus twice its reach)
+  // spans n blocks, E / b + 1/2 < n < E / b + 5/2 (its cells' count and their offset in a
+  // block; b = 4 cells); at twice the side E' = 2 E - 2 R (rK doubles, R does not), so
+  // n' < 2 n + 1 and n' > 2 E / b. The runs (one a column) grow at most (2 + 1 / n)^2 =
+  // 4.02 times (n = 329 or 330 columns an axis): 4.5 is above it and far below a cube's 8;
+  // the listed blocks at least (2 / (1 + 5 b / (2 E)))^3 = 7.70 times (E = 196 b along the
+  // normal, the least of the axes): 7 is below it and far above a square's 4.
+  CHECK(runs[1] <= 4.5 * runs[0]);      // of order (S / b)^2
+  CHECK(blocks[1] >= 7.0 * blocks[0]);  // the listed form's (S / b)^3
+  // Four copies of the square (eight Adds of one box): the list compacts on its way (at
+  // most three faces' runs at a time); one never compacted would hold all eight faces'.
+  std::vector<TargetElement> copies;
+  for (int c = 0; c < 4; c++)
+  {
+    const auto faces = square(S);
+    copies.insert(copies.end(), faces.begin(), faces.end());
+  }
+  CellBlocks again = StageCellBlocks(copies, g);
+  const auto n_again = counts(copies);
+  CHECK(static_cast<double>(again.PeakRuns()) <=
+        n_again[3] + 2.0 * static_cast<double>(again.Runs()));
+  CHECK(static_cast<double>(again.PeakRuns()) < n_again[1]);
+  CHECK(static_cast<double>(StageCellBlocks({upright}, g).Runs()) <= counts({upright})[2]);
+  auto elements = HandElements();
+  for (const auto &t : square(S))
+  {
+    elements.push_back(t);
+  }
+  elements.push_back(upright);
+  const SegmentGrid whole(g.segments, g.R),
+      mine(g.segments, g.R, StageCellBlocks(elements, g));
+  for (const auto &t : elements)
+  {
+    if (!t.flat)
+    {
+      continue;
+    }
+    const ElementCells w = SubdivideElement(t.corners, 1, g, whole),
+                       m = SubdivideElement(t.corners, 1, g, mine);
+    REQUIRE(m.stop.ok == w.stop.ok);
+    CHECK(m.leaves == w.leaves);
+    CHECK(m.cut_leaves == w.cut_leaves);
+    CHECK(m.split_roots == w.split_roots);
+    CHECK(m.area_check_splits == w.area_check_splits);
+    CHECK(m.net_splits == w.net_splits);
+    CHECK(m.premise_splits == w.premise_splits);
+    REQUIRE(m.parts.size() == w.parts.size());
+    for (std::size_t i = 0; i < m.parts.size(); i++)
+    {
+      const CutPart &p = m.parts[i].cut, &q = w.parts[i].cut;
+      CHECK(m.parts[i].triangle == w.parts[i].triangle);
+      CHECK((p.owner == q.owner && p.tie == q.tie && p.tie_other == q.tie_other));
+      CHECK(std::bit_cast<std::uint64_t>(p.sign) == std::bit_cast<std::uint64_t>(q.sign));
+      CHECK(p.region.chord == q.region.chord);
+      CHECK(std::bit_cast<std::uint64_t>(RegionArea(p.region)) ==
+            std::bit_cast<std::uint64_t>(RegionArea(q.region)));
+    }
+    REQUIRE(m.uncertified.size() == w.uncertified.size());
+    for (std::size_t i = 0; i < m.uncertified.size(); i++)
+    {
+      CHECK(std::bit_cast<std::uint64_t>(m.uncertified[i].area) ==
+            std::bit_cast<std::uint64_t>(w.uncertified[i].area));
+      CHECK(m.uncertified[i].owners == w.uncertified[i].owners);
+    }
+  }
+  std::int64_t queries = 0, unlike = 0;
+  std::vector<TargetElement> coarse = square(S);
+  coarse.push_back(upright);
+  for (const auto &t : coarse)
+  {
+    const auto tt = FlatTriangles(t.corners, 1, g.delta);
+    const auto c = centroids(t);
+    for (std::size_t ti = 0; ti < tt.triangles.size(); ti++)
+    {
+      const auto &[cK, rK] = c[ti];
+      const auto list = whole.Near(cK, g.R + rK);
+      CHECK(!list.empty());  // the chain is within the triangle's query
+      unlike += (mine.Near(cK, g.R + rK) == list) ? 0 : 1;
+      const auto &T = tt.triangles[ti];
+      for (int i = 0; i <= 24; i++)
+      {
+        for (int j = 0; i + j <= 24; j++, queries++)
+        {
+          Point3 x{};
+          for (std::size_t d = 0; d < 3; d++)
+          {
+            x[d] = T[0][d] + (i / 24.0) * (T[1][d] - T[0][d]) +
+                   (j / 24.0) * (T[2][d] - T[0][d]);
+          }
+          unlike += (mine.Near(x, g.R + g.delta) == whole.Near(x, g.R + g.delta)) ? 0 : 1;
+        }
+      }
+    }
+  }
+  CHECK(queries == 3 * 325);
+  CHECK(unlike == 0);
+  // A set one block short of a coarse triangle's query at its far x side: a stop naming the
+  // first block it lacks (never a shorter list); the whole box: the whole grid's list. Its
+  // check searches one run a column of blocks: (2 r / b + 2)^2 at most, where a list of
+  // every block would be searched (2 r / b + 2)^3 times.
+  const auto [cK, rK] = centroids(square(S)[0])[0];
+  const double r = g.R + rK;
+  std::array<std::int64_t, 3> q0{}, q1{};
+  for (std::size_t d = 0; d < 3; d++)
+  {
+    q0[d] = floor_div(cell(cK[d] - r), side), q1[d] = floor_div(cell(cK[d] + r), side);
+  }
+  const double columns = static_cast<double>((q1[0] - q0[0] + 1) * (q1[1] - q0[1] + 1));
+  CHECK(columns <= std::pow(2.0 * r / b + 2.0, 2));
+  CHECK(q1[2] - q0[2] + 1 >= 100);  // the blocks a column of the listed form held
+  for (const bool short_x : {false, true})
+  {
+    CellBlocks set(g.R, side);
+    Point3 lo{}, hi{};
+    for (std::size_t d = 0; d < 3; d++)
+    {
+      lo[d] = (q0[d] * side + 1.5) * g.R;
+      hi[d] = ((q1[d] + ((short_x && d == 0) ? 0 : 1)) * side - 1.5) * g.R;
+    }
+    set.Add(lo, hi, 0.0);
+    const SegmentGrid held(g.segments, g.R, set);
+    if (!short_x)
+    {
+      CHECK(held.Near(cK, r) == whole.Near(cK, r));
+      continue;
+    }
+    char named[96];
+    std::snprintf(named, sizeof(named), "reads the cell block (%lld, %lld, %lld), ",
+                  static_cast<long long>(q1[0]), static_cast<long long>(q0[1]),
+                  static_cast<long long>(q0[2]));
+    try
+    {
+      (void)held.Near(cK, r);
+      FAIL("a query one block beyond its set returned a list");
+    }
+    catch (const std::logic_error &e)
+    {
+      CHECK(std::string(e.what()).find(named) != std::string::npos);
+    }
+  }
 }

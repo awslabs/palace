@@ -49,6 +49,33 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     key `"StoredModelPlacing"` of the response-correction block: `"All"` (the default: every
     stored model placed, as before) or `"ByEnergy"` (the rule above). SchemaVer 9-1-0
 
+  - THE DRIVEN POINTS IDENTIFICATION v2 CORRECTS, BY NAME: the new key
+    `"CorrectedFrequencies"` of `Solver.SurfaceResponseCorrection` lists the sample
+    frequencies (GHz) of a driven sweep corrected after the solve, matched as
+    `Solver.Driven.Save` is (of an adaptive sweep, its post-processed points); absent,
+    every post-processed point is corrected, as before. A point not named is not served:
+    its rows of `surface-participation.csv` keep their raw `p` and `Q` and read NaN in
+    their corrected columns, with the reason
+    `frequency not corrected (CorrectedFrequencies)` and the summary `DO-NOT-USE`;
+    `palace.json`'s `V2Serving` counts them (`NotCorrected`) and lists each in `Fields`
+    with `Corrected: false`; the log names them. A named point's outputs are those of a
+    run that corrects every point. Refused by name on an eigenmode or boundary-mode run,
+    in the electrostatic block, and at load where the run holds no new route; on an
+    electrostatic, magnetostatic or transient run the whole `SurfaceResponseCorrection`
+    block is refused already, and an empty list by the configuration schema. SchemaVer
+    9-2-0
+
+  - THE WORDS OF A ROW WHERE `"StoredModelPlacing": "ByEnergy"` ACTED (texts; no number
+    changes): a row's information in `surface-participation.csv` reads
+    `3D models not placed: estimate D/U +- 5s/U of the row's energy` (U the row's
+    corrected energy), and a row not estimated by the sample gives its thin energy not
+    placed as a share of the row's energy; the docs say that the row's participation over
+    E_cons also moves by E_cons's own share, which no line estimates, and which records of
+    `surface-response-owners.csv` are served and how they sum to a corrected Type total.
+    A driven sweep's post-processed point whose frequency is not the sample of the index
+    it hands the choice of `"CorrectedFrequencies"` stops by name on every rank; the key's
+    refusal at load where the run holds no new route is named in every rank's stop.
+
   - THE CHOLESKY FRONTS OF STRUMPACK, CHOSEN BY THE PROBLEM TYPE (rulings CF-R1, CF-R2,
     CF-R11): for the symmetric positive definite matrix of an electrostatic or transient
     problem, STRUMPACK factors its dense fronts by Cholesky (`F11 = L L^H`, one triangular
@@ -3534,6 +3561,44 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
 
 #### Performance Improvements
 
+  - THE SECTION PASS OPENS NO entry.json (identification v2): the store read before the
+    solve, which already reads every served build's entry.json over the processes and
+    checks it on the root against its sha256, keeps on the root each build's sha256 and box
+    parent (its entry.json's `box_of.parent`) and the bytes of the builds the section runs
+    name, held with the serving's route; a process asks the root for its builds' names
+    alone and receives their index rows, their parents' rows and those bytes in one
+    exchange, so that no process opens an entry.json in the section pass (each held
+    build's entry.npz is still read by its process). Every output is unchanged, at every
+    process count. A run serves and describes its section builds from the bytes its store
+    read checked: an entry.json changed on disk under the run changes nothing served from
+    them (the served builds' records are read from them too); an index row that pins other
+    bytes than the store read checked (the library changed during the run) holds its build
+    refused (JSON-SHA), its pieces served by the next candidate or raw and counted, as a
+    changed entry.json is.
+
+  - THE SERVING'S ORCHESTRATION IN BYTES (identification v2): the stored 3D models are
+    placed in rounds whose size follows a byte law (a stored triangle's bytes counting the
+    field parts; a process's round 5 % of what the node with the least holds over the most
+    processes on a node, at least 64 MiB, never above 1 / 12 of the least headroom over
+    them), not a process's whole block at once; a Maxwell run's fields a batch (at most 16)
+    are set once by the same headroom (one field a batch where nothing can be read); the
+    served models' records (MA's and the stored entries') are read once a run over the
+    processes, not on the root at every batch; a placement list's work is read over the
+    processes. Every output is unchanged, at every process count and batch. A stop of the
+    serving names its cause on every process, not on the root alone.
+
+  - THE SERVING'S ROUNDS AND SECTION PASS LIGHTER (identification v2): the stored models'
+    rounds are formed on the root by where each model's cells are (its centre located):
+    a round's walk and line integrals wait for their slowest process, so models whose
+    cells one process holds go to different rounds where the budget allows (the log prints
+    the rounds' most a process's cells receive, summed, against the most in all);
+    the section pass's runs are dealt from the root, each process holding its own runs and
+    the outline of those its mesh's vertices can meet, not the whole pass (each run's
+    count of processes is tested again against every process's box without the root's
+    grid: a run the grid leaves out stops the run on every process, named); a Maxwell
+    batch gives its freed pages back to the system at its end. Every output is
+    unchanged, at every process count, batch and round.
+
   - THE MATCHING BEFORE THE SOLVE SPREAD OVER THE WAITING PROCESSES (identification v2):
     while the root process runs the matching's stages, the other processes, which only
     waited for it, answer blocks of independent items it packs for them (`RootSpread`,
@@ -3569,6 +3634,35 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     libpalace, taken addresses and pointers held in data included, failing on a
     floating-point multiply, add or subtract in any unit whose last `-ffp-contract=` value
     is not `off` or that is compiled with `-ffast-math` or a like flag.
+
+  - THE MATCHING'S HAND-OVER HELD AS AN INDEX OFF THE ROOT (identification v2): every
+    process held the whole hand-over through every solve and the serving (on a full chip
+    about 230 MB on every process), though off the root only its counts, its runs' claim
+    kinds and its owner-to-run index are read. The root now holds the whole hand-over and
+    every other process that index alone (`RouteHandOver`, every member private: the index
+    read through `OwnerCount`, `RunCount`, `RunClaimKind`, `OwnerRunsOff` and `OwnerRuns` on
+    every process, the whole through `Whole()`, which on a process holding the index writes
+    a line naming its reader and ends the job); the broadcast sends the index. A route
+    hand-over made by default or moved from is unset: any read of it ends the job the same
+    way. An index of a wrong shape (its owner-to-run offsets or runs) is a stop named on
+    every process. The hand-over's dump arrays are made on the root alone, a failure there
+    a stop told on every process. The line reads "the hand-over holds N bytes on the root
+    and its index M bytes on every other rank". Every output is unchanged, at every process
+    count.
+
+  - THE SECTION TEST'S READS PREPARED WHILE THE PROCESSES READ THE BATCH BEFORE
+    (identification v2): the section test's S2 reads go over the waiting processes in
+    batches of at most 64 MiB of jobs; the root prepared a batch (the claims' grids, the
+    segments near each claim, the packing) and then waited while the processes read it, so
+    that neither worked while the other did. From three processes on, a batch is now sent
+    when it is full and its results are taken when the next one is full (`SpreadCall`, the
+    spread's call in two steps; `S2Batches`): the root prepares the next batch while the
+    others read the one before, reading no share of it itself; the last batch, and every
+    batch at one or two processes, is read as before, the root reading its share. A batch
+    whose call does not complete is read on the root job by job, as before; a throw while a
+    batch is with the processes takes that batch first, so that the stop raised is the one
+    of before. The root holds at most two batches' jobs, and a record of about 100 bytes a
+    job of the pass. Every output is unchanged, at every process count.
 
   - A PRESCRIBED POTENTIAL'S TRACE FILE IS READ ONCE (decision 2595): the root process
     reads the file's bytes and broadcasts them, and every process parses the same bytes;
@@ -3882,6 +3976,64 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     its seam: its discontinuous nodes are kept, straight (order 1), instead of removed with
     the seam they hold, which left the elements across the seam with the wrong geometry;
     every other mesh is read as before.
+  - THE SERVING'S CELL LEDGERS AND CLASS TABLE MADE CHEAPER, WITH EVERY OUTPUT UNCHANGED:
+    the run holding a sample's foot is found in cells over its chain's arclength for a list
+    of 48 runs or more (the walk's run: the list's first, in its order, holding the foot);
+    the Maxwell serving keeps one class table a batch (formed and broadcast whole once; each
+    field's record columns set on the first process and broadcast alone); the cell ledgers'
+    keyed samples are kept through the key's pass and through the fields' ledgers, and a
+    field's terms formed by the key's pass are kept for its ledger (8 bytes a keyed sample a
+    field, from the pass through the stored models' stage; nothing when every stored model
+    is placed), each sample accepted by its image counted once as before; a cell ledger's
+    labels of a box are read from the box's own range. On two processes the device pieces'
+    line says "the one rank". A read of kept terms formed on another cut, on another keyed
+    list or for another field or part stops by name on every process, as does a defect in
+    forming a field's classes in the Maxwell serving's ledgers. The Maxwell key's pass keeps
+    a field's terms while the kept fields' terms fit what the batch law leaves of its share
+    of the node's headroom; a field past it forms them again at its ledger, to the bit.
+  - THE MAXWELL CELLS' CUT-CELL RULES STREAMED IN BLOCKS OF ELEMENTS, WITH EVERY OUTPUT
+    UNCHANGED: the rules that the fields of one cell geometry share are built a block of
+    elements at a time (a block closes at the first element that brings its rules to 4 MiB
+    on a process); every field's sums then take the block's elements in the build's order
+    and the block is dropped, in place of the build and every field's energies alternating
+    at each element. The Maxwell cells' stage takes 6 to 9 percent less time than with
+    the rules built and dropped element by element (two matched pairs of desktop runs, 16
+    fields at 8 processes), for one block of rules more a process (under 4 MiB and the
+    element that closes it).
+  - THE OWNER CELLS' CANDIDATE GRID HELD AS RUNS OF CELL BLOCKS, WITH EVERY OUTPUT
+    UNCHANGED: a process's grid holds the same set of cell blocks as before, now as runs
+    along one axis (per column of blocks, the intervals it holds), so that a flat element
+    of size S costs of order (S / b)^2 runs for blocks of size b, where every block was
+    listed before (of order (S / b)^3: a coarse face is widened by its own radius along its
+    normal too), and a query checks one run a column of the blocks it reads; the runs added
+    since the last compaction alone are sorted and merged. A face about 1 mm across at
+    R = 1.9 um (blocks of 7.6 um) costs about 110 thousand runs instead of 22 million
+    listed blocks, in the owner cells' stage of the matching and in the serving's cut.
+    Every answer and every stop of the grid (the same block named in the same words) is as
+    before. The log adds one line for the owner cells' stage of the matching: the process
+    high-water mark before and after it and its seconds.
+  - THE SERVING'S LARGE TABLES WRITTEN ONE ROW AT A TIME, AND EVERY TABLE'S CELLS FORMATTED
+    WITHOUT A FORMAT STRING A CELL: the per-owner file (surface-response-owners.csv) and the
+    Maxwell run checks are written row by row through one checked write (a temporary file
+    renamed over the path: no half file), each row by the tables' own formatter, so that one
+    row is held while writing where the whole table, its text and a copy of the text were
+    held (about three times the file's bytes, on the root); their columns are found once. A
+    table's cells (tablecsv.cpp) are formatted by one routine that gives fmt the column's
+    width and precision as arguments instead of building and parsing a format string for
+    every cell. No byte of any table changes; a table of 1,000,000 rows and 28 columns is
+    written in 5.6 s where it took 12.2 s (one core).
+  - THE ELECTROSTATIC CELLS' ENERGIES BY A KEPT FORM OF THE POTENTIAL'S INTEGRAND, WITH
+    EVERY OUTPUT UNCHANGED: the device cells' energy of a solved potential evaluated its
+    gradient afresh at every point of the cut-cell rules (the element's values, the
+    nodal basis's reference gradients and the inverse Jacobian each time). It now takes
+    an element's values once, keeps the reference gradients of each rule point (at most
+    16 MiB a process; a point past it is evaluated as before) and, on an affine simplex,
+    the inverse Jacobian of the element's first point, as the Maxwell cells' integrand
+    does; the products are the same calls in the same order, so that every value is
+    unchanged to the bit. On a desktop window at 8 processes a source's cells' energies
+    take 0.22 s instead of 0.95 s (the device cells' stage of three sources 2.9 s
+    instead of 5.1 s). The energies' stage line of each source now also prints the rule
+    points evaluated past the 16-MiB bound, summed over the processes.
 
 #### Bug Fixes
 
@@ -4067,6 +4219,12 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     [PR 1249](https://github.com/awslabs/palace/pull/1249).
   - The superbuild applies STRUMPACK's patches again, and rebuilds it, when the content
     of a patch file changes; before, only a change of the list of patches did.
+  - The superbuild compiles fmt at C++20, the standard Palace is built at; it used the
+    compiler's default (C++17 on GCC 14). fmt's big-integer type has another layout under
+    the two standards, and the linker could pair libfmt's code with an inline fmt function
+    compiled in a Palace object: the 18th significant digit of a floating-point value
+    written with 18 or more digits (`{:.17e}`) followed stray stack bytes and could differ
+    between runs (by one unit; the value read back was the same).
 
 ## [0.20.0] - 2026-11-23
 

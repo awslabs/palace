@@ -167,7 +167,7 @@ BatchPlacing PlaceBatchByEnergy(MPI_Comm comm, const ServingRoute &route,
     if (root)
     {
       keys = KeyRecordsOf(route, plan, cells, key);
-      table = CellClassTableOf(route.handover, route.root->stations, plan, key, 1);
+      table = CellClassTableOf(route.handover.Whole(), route.root->stations, plan, key, 1);
     }
   }
   catch (const std::exception &e)
@@ -262,7 +262,7 @@ FieldPlacingSummary PlacingSummaryOf(const BatchPlacing &placing, std::size_t F,
   out.entry_holds_not_placed = placing.entry_holds_not_placed.at(F);
   // The sampled owners' records at the part (of[j]: the owner of labels[j]).
   const auto P = static_cast<std::size_t>(table.parts);
-  const HandOver &h = route.handover;
+  const HandOver &h = route.handover.Whole();
   std::vector<std::size_t> of;
   std::vector<std::int32_t> labels;
   const auto add = [&](std::size_t i, std::int64_t k)
@@ -363,8 +363,8 @@ std::string PlacingRowInformation(const PlacingEstimate &estimate, double thin,
     return (value != 0.0)
                ? fmt::format("3D models not placed: not estimated by the sample (no "
                              "sampled owner on this row); thin {:.2e} of the "
-                             "value not placed (the loss is its correction; not "
-                             "bounded by it)",
+                             "row's energy not placed (the loss is its correction; "
+                             "not bounded by it)",
                              thin / std::abs(value))
                : fmt::format("3D models not placed: not estimated by the sample (no "
                              "sampled owner on this row); thin {:.2e} J not placed "
@@ -372,7 +372,8 @@ std::string PlacingRowInformation(const PlacingEstimate &estimate, double thin,
                              thin);
   }
   return (value != 0.0)
-             ? fmt::format("3D models not placed: estimate {:+.2e} +- {:.2e} of the value",
+             ? fmt::format("3D models not placed: estimate {:+.2e} +- {:.2e} of the row's "
+                           "energy",
                            estimate.D / value, w / std::abs(value))
              : fmt::format("3D models not placed: estimate {:+.2e} +- {:.2e} J", estimate.D,
                            w);

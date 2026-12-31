@@ -140,6 +140,188 @@ std::vector<StoredEntryName> StoredEntriesOf(std::span<const ServedRecord> recor
   return out;
 }
 
+std::vector<StoredEntryName> StoredEntriesOf(std::span<const ServedRecord> records,
+                                             const ServedEnergies &served,
+                                             const ServedBuildRecords &held)
+{
+  std::vector<StoredEntryName> out(records.size());
+  for (std::size_t k = 0; k < records.size(); k++)
+  {
+    if (RecordServed(records[k].record))
+    {
+      const std::string &build = ServedBuildOf(records[k], served);
+      const auto it = held.entry.find(build);
+      if (it == held.entry.end())
+      {
+        throw std::logic_error("a served build's records are not held: " + build);
+      }
+      out[k] = it->second;
+    }
+  }
+  return out;
+}
+
+void ReadServedBuildRecords(MPI_Comm comm, const ServingRoute &route,
+                            const StoreReadOptions &options, const ServedEnergies &served,
+                            ServedBuildRecords &held)
+{
+  const auto started = std::chrono::steady_clock::now();
+  const bool root = Mpi::Root(comm);
+  const auto P = static_cast<std::size_t>(Mpi::Size(comm));
+  const auto rank = static_cast<std::size_t>(Mpi::Rank(comm));
+  const std::string site = "the consistent total and MA's numbers: ";
+  std::vector<std::string> names;  // the served builds not yet held, in the order met
+  std::string local_error, bytes;
+  try
+  {
+    if (!held.store.empty() && held.store != route.store)
+    {
+      throw std::logic_error("the served builds' records are held for the store " +
+                             held.store.string() + ", not for " + route.store.string());
+    }
+    held.store = route.store;
+  }
+  catch (const std::exception &e)
+  {
+    local_error = site + e.what();
+  }
+  StopOnAnyRank(comm, local_error);
+  try
+  {
+    std::set<std::string> seen;
+    for (std::size_t k = 0; root && k < served.records.size(); k++)
+    {
+      const ServedRecord &record = served.records[k];
+      const std::string &name =
+          RecordServed(record.record) ? ServedBuildOf(record, served) : std::string();
+      if (!name.empty() && held.ma.count(name) == 0 && seen.insert(name).second)
+      {
+        names.push_back(name), bytes += name, bytes += '\n';
+      }
+    }
+  }
+  catch (const std::exception &e)
+  {
+    local_error = site + e.what();
+  }
+  StopOnAnyRank(comm, local_error);
+  auto n = static_cast<std::int64_t>(bytes.size());
+  Mpi::Broadcast(1, &n, 0, comm);
+  bytes.resize(static_cast<std::size_t>(n));
+  Mpi::BroadcastLarge(n, bytes.data(), 0, comm);
+  for (std::size_t at = 0; !root && at < bytes.size(); at = bytes.find('\n', at) + 1)
+  {
+    names.push_back(bytes.substr(at, bytes.find('\n', at) - at));
+  }
+  // The index on the root alone (read when a build is new); a rank's rows of its builds.
+  StoreReadOptions json = options;
+  json.json_only = true;
+  StoreIndex index, rows;
+  try
+  {
+    index = (root && !names.empty()) ? ReadStoreIndex(route.store, json) : StoreIndex();
+  }
+  catch (const std::exception &e)
+  {
+    local_error = site + e.what();
+  }
+  StopOnAnyRank(comm, local_error);
+  std::vector<std::string> dealt;  // the i-th new build to rank i mod P
+  for (std::size_t i = rank; i < names.size(); i += P)
+  {
+    dealt.push_back(names[i]);
+  }
+  std::map<std::string, EntryFiles> files;  // the kept bytes of builds served from them
+  try
+  {
+    rows = names.empty() ? StoreIndex()
+                         : IndexRowsOfNames(index, route.checked, dealt, comm, &files,
+                                            CheckedFilesSent::kServed);
+  }
+  catch (const std::exception &e)
+  {
+    local_error = site + e.what();
+  }
+  StopOnAnyRank(comm, local_error);
+  std::vector<double>
+      mine;  // per dealt build: its index in names, a record?, b_conv, r, r_bar
+  try
+  {
+    std::map<std::string, const StoreIndexRow *> row_of;  // a name's first row
+    for (const StoreIndexRow &row : rows.rows)
+    {
+      row_of.emplace(row.name, &row);
+    }
+    for (std::size_t i = rank; i < names.size(); i += P)
+    {
+      const auto row = row_of.find(names[i]);
+      if (rows.refusal || row == row_of.end())
+      {
+        throw std::logic_error("a served build is not in the store's index: " + names[i]);
+      }
+      const auto kept = files.find(names[i]);  // described from the bytes it served from
+      const StoredBuild build =
+          ReadStoredBuild(route.store, rows, *row->second, false, json,
+                          (kept != files.end()) ? &kept->second : nullptr);
+      if (build.refusal)
+      {
+        throw std::logic_error("a served build's entry is refused at its second read: " +
+                               names[i]);
+      }
+      const std::optional<MaRecord> m = MaRecordOf(build.entry);
+      mine.insert(mine.end(), {static_cast<double>(i), m ? 1.0 : 0.0, m ? m->b_conv : 0.0,
+                               m ? m->r : 0.0, m ? m->r_bar : 0.0});
+    }
+  }
+  catch (const std::exception &e)
+  {
+    local_error = site + e.what();
+  }
+  StopOnAnyRank(comm, local_error);
+  const std::vector<double> all = Mpi::GatherLarge(mine, 0, comm);
+  try  // the root keeps each answer by its build's name with its index row's list and key
+  {
+    std::map<std::string, const StoreIndexRow *> row_of;
+    for (const StoreIndexRow &r : index.rows)
+    {
+      row_of.emplace(r.name, &r);
+    }
+    std::size_t read = 0;
+    for (std::size_t k = 0; root && k + 4 < all.size(); k += 5, read++)
+    {
+      if (!(all[k] >= 0.0) || !(all[k] < static_cast<double>(names.size())))
+      {
+        throw std::logic_error("an MA record's answer names no build of the list");
+      }
+      const std::string &name = names[static_cast<std::size_t>(all[k])];
+      held.ma.emplace(name, (all[k + 1] != 0.0) ? std::optional<MaRecord>(MaRecord{
+                                                      all[k + 2], all[k + 3], all[k + 4]})
+                                                : std::nullopt);
+      const StoreIndexRow &row = *row_of.at(name);
+      held.entry[name] = {(row.family == "SECTION") ? "Sections" : "Entries3D", row.key,
+                          name};
+    }
+    const auto unanswered =
+        std::count_if(names.begin(), names.end(),
+                      [&](const std::string &s) { return held.ma.count(s) == 0; });
+    if (root && (read != names.size() || unanswered > 0))
+    {
+      throw std::logic_error(fmt::format("{} answers for {} served builds, {} unanswered",
+                                         read, names.size(), unanswered));
+    }
+  }
+  catch (const std::exception &e)
+  {
+    local_error = site + e.what();
+  }
+  StopOnAnyRank(comm, local_error);
+  PrintServingStage(comm,
+                    fmt::format("the served builds' records (MA's and the stored entries'; "
+                                "{} read over the ranks, {} held for the run)",
+                                names.size(), held.ma.size()),
+                    started);
+}
+
 MaServed MaServedOf(std::size_t f, std::span<const ServedRecord> records,
                     const ServedEnergies &served,
                     const std::map<std::string, std::optional<MaRecord>> &ma,
@@ -317,7 +499,11 @@ ServedSolve ServeSolvedRun(mfem::ParMesh &mesh, const ServingRoute &route,
                       root ? route.cells_input.get() : nullptr, root ? nullptr : &mesh);
   const SurfaceDensity density = [&](std::int32_t e, std::size_t f, int be, const Point3 &x)
   { return joule * run.density(e, f, be, x); };
-  // THE STORED MODELS' PLACING BY THE SOLVED FIELD: the key's ledger a part at a time.
+  // THE STORED MODELS' PLACING BY THE SOLVED FIELD: the key's ledger a part at a time (the
+  // pass's one classifier: its keys kept through the pass; each part's terms kept for the
+  // final ledgers, which read them).
+  LedgerKeys pass_keys;
+  LedgerTerms part_terms;
   const auto part_ledger = [&](std::size_t F, const CellClassifier &classify)
   {
     const SurfaceDensity one = [&](std::int32_t e, std::size_t, int be, const Point3 &x)
@@ -325,10 +511,18 @@ ServedSolve ServeSolvedRun(mfem::ParMesh &mesh, const ServingRoute &route,
     const DensityPart one_part =
         run.density_part ? DensityPart([&](std::size_t) { run.density_part(F); })
                          : DensityPart();
-    return std::move(ServingCellLedgers(comm, cells, classify, 1, one, one_part).at(0));
+    LedgerTerms one_terms;
+    owners::CellLedger ledger =
+        std::move(ServingCellLedgers(comm, cells, classify, 1, one, one_part, &pass_keys,
+                                     &one_terms, F)
+                      .at(0));
+    part_terms.resize(std::max(part_terms.size(), F + 1));
+    part_terms[F] = std::move(one_terms.at(0));
+    return ledger;
   };
   BatchPlacing placing = PlaceBatchByEnergy(comm, route, plan, cells, run.placing,
                                             parts.size(), 1, to_um, part_ledger);
+  pass_keys = LedgerKeys{};  // the pass's end: its keys released
   WallsCensus walls(mesh, run.settings.R_um, run.settings.models.length_scale);
   ServedEnergies served = ServeEnergies(
       mesh, route, plan, run.options, fields, excitation, run.settings, walls.Placements(),
@@ -339,8 +533,8 @@ ServedSolve ServeSolvedRun(mfem::ParMesh &mesh, const ServingRoute &route,
   CellClassTable table;
   try
   {
-    table = root ? CellClassTableOf(route.handover, route.root->stations, plan, served,
-                                    parts.size())
+    table = root ? CellClassTableOf(route.handover.Whole(), route.root->stations, plan,
+                                    served, parts.size())
                  : CellClassTable{};
   }
   catch (const std::exception &e)
@@ -352,7 +546,9 @@ ServedSolve ServeSolvedRun(mfem::ParMesh &mesh, const ServingRoute &route,
   const CellClassifier classify(cells.geometry, cells.grid, table, route.handover,
                                 route.owner_row, to_um);
   const std::vector<owners::CellLedger> ledgers =
-      ServingCellLedgers(comm, cells, classify, parts.size(), density, run.density_part);
+      ServingCellLedgers(comm, cells, classify, parts.size(), density, run.density_part,
+                         nullptr, part_terms.empty() ? nullptr : &part_terms);
+  part_terms = LedgerTerms{};  // read: released
   // Per part on the root: the totals, the ledgers' identities, the per-entry rows.
   std::vector<std::vector<double>> raw_entry(parts.size());
   try
@@ -479,44 +675,21 @@ ServedSolve ServeSolvedRun(mfem::ParMesh &mesh, const ServingRoute &route,
       comm, fmt::format("the device cells: {} fields on {} rules", parts.size(), builds),
       cells_started);
   rules.reset(), first = DeviceCells{};  // the rules' memory freed before E_cons
-  // E_cons and MA's numbers on the root (each served build's entry read once, JSON only).
+  // E_cons and MA's numbers on the root (the served builds' entries read over the ranks,
+  // JSON only, once for this serving: ReadServedBuildRecords).
+  ServedBuildRecords held;
+  ReadServedBuildRecords(comm, route, run.options, served, held);
   try
   {
-    std::map<std::string, std::optional<MaRecord>> ma;
     if (root)
     {
-      StoreReadOptions json = run.options;
-      json.json_only = true;
-      const StoreIndex index = ReadStoreIndex(route.store, json);
-      for (const ServedRecord &k : served.records)
-      {
-        const std::string &name = RecordServed(k.record) ? ServedBuildOf(k, served) : "";
-        if (name.empty() || ma.count(name) > 0)
-        {
-          continue;
-        }
-        const auto row =
-            std::find_if(index.rows.begin(), index.rows.end(),
-                         [&](const StoreIndexRow &r) { return r.name == name; });
-        if (index.refusal || row == index.rows.end())
-        {
-          throw std::logic_error("a served build is not in the store's index: " + name);
-        }
-        const StoredBuild build = ReadStoredBuild(route.store, index, *row, false, json);
-        if (build.refusal)
-        {
-          throw std::logic_error("a served build's entry is refused at its second read: " +
-                                 name);
-        }
-        ma.emplace(name, MaRecordOf(build.entry));
-      }
-      out.stored_entry = StoredEntriesOf(served.records, served, index);  // WR-R47 (2)
+      out.stored_entry = StoredEntriesOf(served.records, served, held);  // WR-R47 (2)
     }
     for (std::size_t f = 0; root && f < parts.size(); f++)
     {
       ConsistentTotalOf(f, served.records, joule * parts[f].raw_total, out.parts[f].totals);
       out.parts[f].ma =
-          MaServedOf(f, served.records, served, ma, ledgers[f], cells.entries);
+          MaServedOf(f, served.records, served, held.ma, ledgers[f], cells.entries);
     }
   }
   catch (const std::exception &e)

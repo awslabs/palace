@@ -298,26 +298,40 @@ WiringRoot WiringRootOf(const EdgeClassification &classification, const ChainSet
 // rank): the root reads the store once (ReadLibrary, JSON-only) and runs the lookup of the
 // handed owners inside BroadcastHandOver (a stop of the policies or an exception of the
 // root's work reaches every rank as one named stop); the hand-over's dump
-// (HandOverDumpFiles and WiringDumpFiles) into dir / "handover" by the root; the wiring's
-// line. It returns what is handed on, on every rank alike (review MINOR-7): the
-// hand-over as broadcast and its owners' OwnerList rows (the root's
-// HandedOwners::owner_row, broadcast; std::logic_error on every rank where their count is
-// not the hand-over's owners'); a full run's named stop (kVersion4MaxwellParkedModeStop) is
-// the caller's, after the serving plan (W2). root: the root's WiringRoot
-// (nullptr elsewhere, or where the preflight formed nothing). builds: the index's build
-// names by entry index (what LookupCandidate::entry indexes), ON THE ROOT ALONE (empty
-// elsewhere: the root's serving plan alone reads them; ruling WR-R75, MAJOR-3);
-// handover_bytes: the hand-over's packed size, the bytes each rank holds (contract 2).
+// (HandOverDumpFiles and WiringDumpFiles) into dir / "handover" by the root (a stop there
+// is told on every rank); the wiring's line. It returns what is handed on: the route
+// hand-over as broadcast (the whole on the root, its index on every other rank) and its
+// owners' OwnerList rows on every rank (the root's HandedOwners::owner_row, broadcast;
+// std::logic_error on every rank where their count is not the hand-over's owners'); a full
+// run's named stop (kVersion4MaxwellParkedModeStop) is the caller's, after the serving plan
+// (W2). root: the root's WiringRoot (nullptr elsewhere, or where the preflight formed
+// nothing). builds: the index's build names by entry index (what LookupCandidate::entry
+// indexes), ON THE ROOT ALONE (empty elsewhere: the root's serving plan alone reads them);
+// handover_bytes: the root's packed hand-over's size (contract 2). checked: the store
+// read's checked entries, ON THE ROOT ALONE: every build's sha256 and box parent, and the
+// files of the builds the hand-over's runs name (CheckedEntries: the section pass opens
+// none).
 struct WiredLookup
 {
-  HandOver handover;
+  RouteHandOver handover;
   std::vector<std::int64_t> owner_row;
   std::vector<std::string> builds;
   std::size_t handover_bytes = 0;
+  CheckedEntries checked;
 };
 WiredLookup WireLookup(MPI_Comm comm, const ResponseCorrection &request,
                        const Version4Run &v4, const WiringRoot *root,
                        const std::filesystem::path &dir);
+
+// THE STORE READ'S CHECKED ENTRIES (WiredLookup::checked: WireLookup's root, after the
+// hand-over): each entry of the read `library` (every one unrefused: else the wiring stops
+// before) as its checked entry (CheckedEntryOf), by name; the files of the builds the
+// hand-over's runs name (their candidates' entries in `builds`, the index's names by entry
+// index) moved from `files` (SpreadEntryFiles'), those it lacks read now (on the root).
+CheckedEntries WiredCheckedEntries(const Library &library, const HandOver &handover,
+                                   const std::vector<std::string> &builds,
+                                   const std::filesystem::path &store,
+                                   std::map<std::string, EntryFiles> &files);
 
 // A ROW OF THE CHECKED INDEX REFUSED AT THE READ (ruling WR-R75, MAJOR-1): the library is
 // not what its index says (an entry's file missing or changed since the index was written):

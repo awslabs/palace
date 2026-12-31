@@ -69,10 +69,10 @@ Point3 Along(const owners::OwnerSegment &s, double t)
 // sub-intervals' ends, on a loop mod L_c; sorted, each once.
 std::vector<std::vector<double>> ChainCuts(const std::vector<owners::KeptChain> &chains,
                                            const CellClassTable &table,
-                                           const HandOver &handover)
+                                           const RouteHandOver &handover)
 {
   std::vector<std::vector<double>> cuts(chains.size());
-  for (std::size_t r = 0; r < handover.runs.size(); r++)
+  for (std::size_t r = 0; r < handover.RunCount(); r++)
   {
     const std::int32_t c = table.run_chain[r];
     if (c < 0 || static_cast<std::size_t>(c) >= chains.size())
@@ -372,14 +372,14 @@ DeviceCut DeviceCutOf(const owners::OwnerGeometry &g, const mfem::ParMesh *cut_f
 }  // namespace
 
 DevicePieces DevicePiecesOf(const owners::BroadcastGeometry &geometry,
-                            const CellClassTable &table, const HandOver &handover,
+                            const CellClassTable &table, const RouteHandOver &handover,
                             std::span<const std::int64_t> owner_row,
                             const CellClassifier &classify, double to_um,
                             const mfem::ParMesh *cut_for)
 {
   const owners::OwnerGeometry &g = geometry.g;
-  if (table.run_chain.size() != handover.runs.size() ||
-      table.run_raw_off.size() != handover.runs.size() + 1)
+  if (table.run_chain.size() != handover.RunCount() ||
+      table.run_raw_off.size() != handover.RunCount() + 1)
   {
     DeviceDefect("the class table is not the hand-over's");
   }
@@ -486,12 +486,14 @@ std::string DevicePiecesKeptLine(MPI_Comm comm, const DevicePieces &pieces)
                        "lists ({} pieces, {} sites)",
                        p, s);
   }
+  const std::string others = (Mpi::Size(comm) == 2)
+                                 ? std::string("the one rank")
+                                 : fmt::format("the {} ranks", Mpi::Size(comm) - 1);
   return fmt::format(
-      "Identification v2 serving, the device pieces kept by the {} ranks but the root "
+      "Identification v2 serving, the device pieces kept by {} but the root "
       "(whose lists are whole): pieces {} at least, {} at most, {} in all, of {}; sites "
       "{} at least, {} at most, {} in all, of {}",
-      Mpi::Size(comm) - 1, least[0], most[0], sum[0], sum[2], least[1], most[1], sum[1],
-      sum[3]);
+      others, least[0], most[0], sum[0], sum[2], least[1], most[1], sum[1], sum[3]);
 }
 
 DeviceCells DeviceCellsAt(const DevicePieces &pieces, const CellClassifier &classify,
@@ -782,12 +784,23 @@ void DeviceCellEnergies(const cutcell::PartitionCellRules &rules,
   EnergyScaleOrThrow(to_joule);
   MPI_Comm comm = fespace.GetComm();
   StopOnAnyRank(comm, SlotRecordsRefusal(comm, record, rules.slots, f, records));
+  const std::size_t past_before = cutcell::ReferenceValueTable::GradientsPastCapOfProcess();
   const auto e = cutcell::ApplyPartitionCellRules(rules, fespace, q, epsilon);
+  // The rule points the integrand's tables of gradients evaluated past their bound, summed
+  // over the ranks (each such point is evaluated as before: slower, not different).
+  auto past = static_cast<std::int64_t>(
+      cutcell::ReferenceValueTable::GradientsPastCapOfProcess() - past_before);
+  Mpi::GlobalSum(1, &past, comm);
   if (Mpi::Root(comm))
   {
     SetDeviceCellRecords(e, record, to_joule, records);
   }
-  PrintServingStage(comm, fmt::format("the device cells' energies, part {}", f), started);
+  PrintServingStage(
+      comm,
+      fmt::format("the device cells' energies, part {} (rule points past the kept "
+                  "gradients' bound: {})",
+                  f, past),
+      started);
 }
 
 void DeviceCellEnergiesStreamed(const mfem::ParFiniteElementSpace &fespace,

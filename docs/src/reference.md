@@ -1423,6 +1423,11 @@ row`, the `run`; `served by` and `word`; the stored entry that served it by `sto
 minus the records' thin energy in the box plus their served energy in it. Per Type
 `holds target <Type>` (1 or 0) says whether the record holds a target region of the Type:
 a 1 beside a 0 thin energy is a region at zero field (it adds its served energy alone).
+A record is served where its `word` is `-` and its `served by` is not `raw`. A 3D owner
+whose stored model falls back at a field keeps that cause in `served by` on its 3D row
+with the same `word` (`served` 0: that row is not served), and its run rows serve the
+rest. A field's corrected Type total is its raw total plus, over the served records
+holding that Type's target (`holds target <Type>` = 1), `served` less `thin`.
 Two pieces of an owner's stretch are one chain where one's last point equals the other's
 first exactly; a served record carries its piece count, and served pieces whose device
 cells were not evaluated are counted by it.
@@ -3746,12 +3751,31 @@ participations are unchanged, and none of the corrections above is applied. Afte
 solve, the surface participations are corrected by post-processing alone, by the same
 route as an electrostatic run's: each near-edge owner is served by a stored model, by its
 section runs, or left raw and counted by a word. The fields are held in volts and served
-in batches of at most 16 (a memory cap, not physics: the held fields take 16 fields x 2
-vectors x the field's size; each batch prints its bytes): an eigenmode run's converged
-modes, a batch when 16 are held and the rest after its mode loop; a driven run's
+in batches of at most 16, their size set once at the first field by a byte law (a memory
+cap, not physics; no output depends on it): the held fields' two vectors and one round of
+the stored models may take 1 / 12 of the headroom of the node with the least (its memory,
+or its scheduler's cgroup limit where one is set, less its ranks' resident memory, never
+above its available memory; one field a batch where nothing can be read); the run's log
+prints the law's numbers once, in the line `Identification v2 Maxwell batch law: ...` (the
+headroom, a field's bytes, a process's chunk, the fields a batch). An eigenmode run's
+converged modes, a batch when it is full and the rest after its mode loop; a driven run's
 post-processed fields (a uniform sweep's solved field a step, an adaptive sweep's field
 expanded at each output frequency, of every excitation; its reduced post-processing is
-not used on this route); what belongs to the mesh is still formed once a batch. A run with
+not used on this route); what belongs to the mesh is still formed once a batch. The stored
+models are placed in rounds on each process (every route): a round holds at most 5 % of
+what the node with the least holds (its processes' resident memory), over the most
+processes on a node, at least 64 MiB, never more than 1 / 12 of the least headroom over
+them (a model larger than that is a round of its own); the stored models' stage line says
+so (`chunks of at most N stored triangles a rank (the byte law: ...)` and `R rounds of the
+walk, A placements above a chunk`); the rounds are formed on the root by where each
+model's cells are (its centre located): a round's walk and line integrals wait for their
+slowest process, so models whose cells one process holds go to different rounds where the
+budget allows; the served models' records are read once for all the run's batches. The
+section runs that serve owners without a stored model are dealt from the root: a process
+holds its own runs and the outline of those its mesh's vertices can meet (each run's count
+of processes is tested again against every process's box without the root's grid: a run
+the grid leaves out stops the run on every process, named). A Maxwell batch gives its
+freed memory back to the system at its end (the log says how much). A run with
 no converged mode serves nothing and says so.
 
 The stored models are electrostatic. A Maxwell field drives them through its potential on
@@ -3854,12 +3878,19 @@ fields (modes, frequencies, sources), add their spreads s, not in quadrature. In
 `NearEdge`, `ThinNotPlaced`, `Estimate`, `Spread`; per target entry `Entry`, `Boxed`,
 `ThinNotPlaced`, `Estimate`, `Spread`; for each, `EstimatedBySample` and
 `ThinNotPlacedShare`; in J), in the `information` of each row of
-`surface-participation.csv` (`3D models not placed: estimate D/U +- 5s/U of the value`) and
-on a log line after the field's totals. A row where an owner not placed holds the row's
+`surface-participation.csv` (`3D models not placed: estimate D/U +- 5s/U of the row's
+energy`, U the row's corrected energy: the estimate of what the owners not placed would
+have added to it) and on a log line after the field's totals. The row's
+`p corrected (fixed-trace)` = U / E_cons also moves, opposite in sign, by E_cons's own
+share, which no line estimates: an owner not placed takes its cut-cell terms out of E_cons
+(measured at most 3e-7 of the value on two full-chip pairs, a driven and an electrostatic
+run, and on a small test window); `p corrected over the raw total` moves by U's share
+alone. A row where an owner not placed holds the row's
 region (energy or area in the field's own reading, whatever its thin energy: a region of
 thin energy 0 can still be served, as MA's often is) but on which no sampled owner has a
 term is NOT ESTIMATED BY THE SAMPLE (its D = 0 would read as nothing lost): it prints that
-and its thin energy not placed as a share of the value (`Estimate` and `Spread` null), and
+and its thin energy not placed as a share of the row's energy (`Estimate` and `Spread`
+null), and
 the log line counts such target rows; that thin share is no bound of the loss, which is
 that thin energy's correction (larger or smaller than it). A batch
 places the union of its fields' owners; a field's outputs do not depend on its batch (the
@@ -3876,6 +3907,30 @@ run serves the device cells of all its sources from one rule set only where they
 same owners; where the rule acts, each source books its own and its device cells take
 their own rules, a stage that grows with the sources of a batch and can cost more time than
 placing fewer stored models saves; `"All"` keeps the one rule set.
+
+THE DRIVEN POINTS CORRECTED (`"CorrectedFrequencies"` in the same block: a list in GHz).
+Absent, every post-processed point of a driven run is corrected. Given, it names the sample
+frequencies that are: each must be an explicitly sampled frequency of `"Samples"`,
+matched and snapped as `"Save"`'s entries are (of an adaptive sweep, the same: the points
+it post-processes; its reduced-order model is built as before). A point not named is not
+served (no cut, no ledger, no stored model for it; the batch law and its cap count the
+corrected fields only): its rows of `surface-participation.csv` keep their raw `p` and
+`Q`, their corrected columns read NaN, their `reason` reads `frequency not
+corrected (CorrectedFrequencies)`, their summary `DO-NOT-USE` and their `information`
+`resolution not evaluated: frequency not corrected (CorrectedFrequencies)` (its resolution
+is not read); `palace.json`'s `SurfaceResponse.V2Serving` counts them (`NotCorrected`) and
+lists each in `Fields` with `Source`, `Frequency`, `Excitation`, `RawTotal` and `Corrected`
+false; the log names each such frequency once (its corrected cells read NaN). A named
+point's outputs are those of a run that corrects
+every point; the run's once-counts (`Words`, `Records`, `SamplesOutsideElementByDesign`,
+`SamplesUnconvergedAcceptedByImage`, the feet) read the corrected fields only.
+Refused by name on an eigenmode or boundary-mode run and in the electrostatic block; refused
+at load, before the mesh, where the run holds no new route (the switch off, or a library that
+is not Version-4), every rank's stop naming the key. On an electrostatic, magnetostatic or
+transient run the whole
+`"SurfaceResponseCorrection"` block is refused already (it serves driven, eigenmode and
+boundary-mode runs); an empty list is refused by the configuration schema (its reason is in
+the root's lines above the stop; the other ranks' stop names the schema's check alone).
 
 ### Coverage of the response correction
 

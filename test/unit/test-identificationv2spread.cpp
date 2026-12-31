@@ -336,6 +336,44 @@ SectionScene MakeSectionScene(const std::vector<Point3> &c)
   return h;
 }
 
+// A hand scene of several C items along the chain (items 1, 2, ...: the polylines cs, the
+// first as MakeSectionScene's c): the context changes where an item's capsule begins or
+// ends, so that the chain is claimed in several claims.
+SectionScene MakeSectionSceneOfItems(const std::vector<std::vector<Point3>> &cs)
+{
+  SectionScene h = MakeSectionScene(cs[0]);
+  for (std::size_t i = 1; i < cs.size(); i++)
+  {
+    const auto id = static_cast<std::int32_t>(h.build.items.kind.size());
+    h.build.items.kind.push_back(kItemC);
+    h.build.item_chain.push_back(-1);
+    h.build.item_index.push_back(-1);
+    for (std::size_t k = 1; k < cs[i].size(); k++)
+    {
+      const auto j = static_cast<std::int64_t>(h.build.items.seg_a.size());
+      h.build.items.seg_a.push_back(cs[i][k - 1]);
+      h.build.items.seg_b.push_back(cs[i][k]);
+      h.build.items.seg_item.push_back(id);
+      h.build.seg_u0.push_back(std::numeric_limits<double>::quiet_NaN());
+      h.build.seg_u1.push_back(std::numeric_limits<double>::quiet_NaN());
+      const auto iv =
+          CapsuleInterval(h.pieces[0].p, h.pieces[0].u, 30.0, cs[i][k - 1], cs[i][k], kP.D);
+      if (iv[1] > iv[0])
+      {
+        h.intervals.segment.piece.push_back(0);
+        h.intervals.segment.part.push_back(j);
+        h.intervals.segment.lo.push_back(iv[0]);
+        h.intervals.segment.hi.push_back(iv[1]);
+      }
+    }
+  }
+  const std::vector<std::int32_t> group(h.build.items.kind.size(), -1);
+  const ImageFilter filter = BuildImageFilter(h.build, h.images, group, {}, 1e-3);
+  h.claims = SweepClaims(h.pieces, h.kept, {{{kItemLine, -1, 0.0, 30.0}}}, h.build,
+                         h.intervals, h.images, filter, kP.D, kP.tau_id);
+  return h;
+}
+
 void AddLateItem(SectionScene &h, std::uint8_t kind, std::int32_t chain,
                  const std::vector<Point3> &x)
 {
@@ -396,6 +434,38 @@ void CheckSameSectionTest(const SectionTest &a, const SectionTest &b)
   }
 }
 
+// The hand scenes of the section test over the ranks: a straight C item, a C item rising
+// at 2 gamma_max (a taper cut, its rests read again), a zigzag C item (many segments read),
+// three C items one after another (several claims); the first, the third and the last
+// with items the band's contents read.
+std::vector<SectionScene> HandSectionScenes()
+{
+  const double g = 2.0 * kP.gamma_max;
+  std::vector<SectionScene> scenes;
+  scenes.push_back(MakeSectionScene({{-10.0, 1.2, 0.0}, {40.0, 1.2, 0.0}}));
+  scenes.push_back(MakeSectionScene({{-10.0, 1.2, 0.0},
+                                     {12.0, 1.2, 0.0},
+                                     {16.0, 1.2 + 4.0 * g, 0.0},
+                                     {40.0, 1.2 + 4.0 * g, 0.0}}));
+  std::vector<Point3> zig;
+  for (int k = 0; k <= 60; k++)
+  {
+    zig.push_back({-10.0 + 50.0 * k / 60.0, 1.2 + ((k % 2) ? 0.3 : 0.0), 0.0});
+  }
+  scenes.push_back(MakeSectionScene(zig));
+  scenes.push_back(MakeSectionSceneOfItems({{{-10.0, 1.2, 0.0}, {9.0, 1.2, 0.0}},
+                                            {{9.0, 1.2, 0.0}, {19.0, 1.2, 0.0}},
+                                            {{19.0, 1.2, 0.0}, {40.0, 1.2, 0.0}}}));
+  for (SectionScene &s : {std::ref(scenes[0]), std::ref(scenes[2]), std::ref(scenes[3])})
+  {
+    AddLateItem(s, kItemW, -1, {{-10.0, 2.8, 0.0}, {40.0, 2.8, 0.0}});
+    AddLateItem(s, kItemBent, 1, {{-10.0, -2.7, 0.0}, {40.0, -2.7, 0.0}});
+    AddLateItem(s, kItemW, -1, {{-10.0, -1.5, -1.4 - 10 * g}, {40.0, -1.5, -1.4 + 40 * g}});
+    AddLateItem(s, kItemC, -1, {{-10.0, 5.0, 0.0}, {40.0, 5.0, 0.0}});
+  }
+  return scenes;
+}
+
 }  // namespace
 
 TEST_CASE("IdentificationV2 spread: the section test over the ranks is the one-by-one test",
@@ -407,29 +477,7 @@ TEST_CASE("IdentificationV2 spread: the section test over the ranks is the one-b
   {
     const std::vector<std::vector<Point3>> nm = {{{0.0, 1.0, 0.0}}};
     const std::vector<std::vector<ChainRun>> line = {{{kItemLine, -1, 0.0, 30.0}}};
-    const double g = 2.0 * kP.gamma_max;
-    std::vector<SectionScene> scenes;
-    scenes.push_back(MakeSectionScene({{-10.0, 1.2, 0.0}, {40.0, 1.2, 0.0}}));
-    // A C item rising at 2 gamma_max: a taper cut, its rests read again.
-    scenes.push_back(MakeSectionScene({{-10.0, 1.2, 0.0},
-                                       {12.0, 1.2, 0.0},
-                                       {16.0, 1.2 + 4.0 * g, 0.0},
-                                       {40.0, 1.2 + 4.0 * g, 0.0}}));
-    // A zigzag C item (many segments read), then items the band's contents read.
-    std::vector<Point3> zig;
-    for (int k = 0; k <= 60; k++)
-    {
-      zig.push_back({-10.0 + 50.0 * k / 60.0, 1.2 + ((k % 2) ? 0.3 : 0.0), 0.0});
-    }
-    scenes.push_back(MakeSectionScene(zig));
-    for (SectionScene &s : {std::ref(scenes[0]), std::ref(scenes[2])})
-    {
-      AddLateItem(s, kItemW, -1, {{-10.0, 2.8, 0.0}, {40.0, 2.8, 0.0}});
-      AddLateItem(s, kItemBent, 1, {{-10.0, -2.7, 0.0}, {40.0, -2.7, 0.0}});
-      AddLateItem(s, kItemW, -1,
-                  {{-10.0, -1.5, -1.4 - 10 * g}, {40.0, -1.5, -1.4 + 40 * g}});
-      AddLateItem(s, kItemC, -1, {{-10.0, 5.0, 0.0}, {40.0, 5.0, 0.0}});
-    }
+    const std::vector<SectionScene> scenes = HandSectionScenes();
     for (std::size_t k = 0; k < scenes.size(); k++)
     {
       INFO("scene " << k);
@@ -441,6 +489,60 @@ TEST_CASE("IdentificationV2 spread: the section test over the ranks is the one-b
                                                     src, s.build.items, kP, &spread);
       CHECK(alone.candidates > 0);
       CheckSameSectionTest(alone, spread_out);
+    }
+  }
+  spread.Finish();
+}
+
+TEST_CASE("IdentificationV2 spread: the section test's S2 reads in many batches are the "
+          "reads in one",
+          "[identificationv2][Serial][Parallel]")
+{
+  // RunSectionTest and its band reads at small S2 bounds, so that a pass runs in several
+  // batches: at 0 every job is a batch of its own (an empty one too), at 1 every job that
+  // reads (an empty one joins the one after it), at 64 KiB the jobs until their bytes reach
+  // it. The callers then take the results by job number batch after batch (both passes of
+  // the claims' test, the band reads), pipelined from 3 processes on: the section test of
+  // the default bound, every field to the bit, with the spread and without. The last scene
+  // has three section claims or more that read, in the first pass (no cut) and in the band
+  // reads: there each pass runs in three batches or more at bounds 0 and 1.
+  MPI_Comm comm = Mpi::World();
+  RootSpread spread(comm);
+  if (Mpi::Root(comm))
+  {
+    const std::vector<std::vector<Point3>> nm = {{{0.0, 1.0, 0.0}}};
+    const std::vector<std::vector<ChainRun>> line = {{{kItemLine, -1, 0.0, 30.0}}};
+    const std::vector<SectionScene> scenes = HandSectionScenes();
+    for (std::size_t k = 0; k < scenes.size(); k++)
+    {
+      const SectionScene &s = scenes[k];
+      const S2Sources src = BuildS2Sources(s.build, s.images);
+      const SectionTest whole = RunSectionTest(s.claims, s.pieces, s.kept, nm, line, src,
+                                               s.build.items, kP, &spread);
+      if (k + 1 == scenes.size())
+      {
+        // A section claim with S2 records read a job of the first pass, one with a band a
+        // job of the band reads: a batch each at bounds 0 and 1.
+        std::size_t read = 0, banded = 0;
+        for (std::size_t c = 0; c < whole.first.size(); c++)
+        {
+          const BandContent &b = whole.band[c];
+          read += (whole.first[c] == -1 && !whole.items[c].empty()) ? 1 : 0;
+          banded +=
+              (whole.first[c] == -1 && (!b.invariant.empty() || b.varying > 0)) ? 1 : 0;
+        }
+        CHECK(whole.cut.cut_claims == 0);
+        CHECK(read >= 3);
+        CHECK(banded >= 3);
+      }
+      for (const std::size_t bound : {std::size_t(0), std::size_t(1), std::size_t(65536)})
+      {
+        INFO("scene " << k << ", S2 bound " << bound);
+        CheckSameSectionTest(whole, RunSectionTest(s.claims, s.pieces, s.kept, nm, line,
+                                                   src, s.build.items, kP, &spread, bound));
+        CheckSameSectionTest(whole, RunSectionTest(s.claims, s.pieces, s.kept, nm, line,
+                                                   src, s.build.items, kP, nullptr, bound));
+      }
     }
   }
   spread.Finish();

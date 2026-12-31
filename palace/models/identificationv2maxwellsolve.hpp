@@ -98,8 +98,8 @@ struct MaxwellServedSolve
 // (PlanServing); ServeMaxwellEnergies over every field at once (parts 2 F + p: Re, Im;
 // the walk `walk` of `mesh`, run.settings.models.walk.tau, the run's `feet`); the whole
 // fields' serving (MaxwellFieldServing); P4's cut again (CutSurfaceCells from
-// route.cells_input); the class table a whole field at a time on the root (CellClassTableOf
-// over that field's records, parts 1, the batch's record indices: FieldClassTable),
+// route.cells_input); the batch's one class table on the root, a whole field's record
+// columns at a time (CellClassTableOfField, then SetCellClassTableField, parts 1),
 // broadcast where that field is classed (its ledger; its device cells and PORT-IN-CELL:
 // M2 MAJOR-1); the cell ledgers (ServingCellLedgers, MaxwellFieldDensity of run.density
 // times joule: run.density at part 2 F + p is Palace's interface coefficient of the
@@ -112,18 +112,21 @@ struct MaxwellServedSolve
 // whole field PORT-IN-CELL of the rank's `port_points` (mesh units): the point's class
 // (OwnerOfPoint's owner, SampleLabelOf, the classifier) naming a served record. Every
 // field has both parts on one Nedelec space (else std::invalid_argument). A defect on any
-// rank is told on every rank. Collective.
+// rank is told on every rank. `held` (null: this call's own): the served builds' records
+// the run holds over its batches (ReadServedBuildRecords reads the builds it lacks).
+// Collective.
 MaxwellServedSolve ServeMaxwellSolvedRun(mfem::ParMesh &mesh, const ServingRoute &route,
                                          std::span<const MaxwellSolvedField> fields,
                                          const SolvedRun &run, WalkMesh &walk,
                                          const MaxwellFeet &feet,
-                                         std::span<const Point3> port_points = {});
+                                         std::span<const Point3> port_points = {},
+                                         ServedBuildRecords *held = nullptr);
 
 // THE DEVICE CELLS' ENERGIES OF EVERY WHOLE FIELD (rulings WM-R20, WM-R21; the wiring's
 // WR-R34): field F's cells cells_of(F) (a throw on any rank told on every rank); the
 // fields in a row whose cells are the same (SameCellGeometry) on the same Nedelec space,
 // agreed over the ranks, form a group served by ONE build of the cut-cell rules, never held
-// (DeviceCellEnergiesStreamed: an element's rules built, read by each field's sums with
+// (DeviceCellEnergiesStreamed: a block's rules built, read by each field's sums with
 // MaxwellCellIntegrand of its real and imaginary parts on one shapes table, dropped): one
 // build for every mode or driven sample of a mesh whose cells stay; each field's records
 // bit for bit as on its own cells; the next field's cells are formed before a group's

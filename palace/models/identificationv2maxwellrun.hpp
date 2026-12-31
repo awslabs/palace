@@ -5,6 +5,9 @@
 #define PALACE_MODELS_IDENTIFICATION_V2_MAXWELL_RUN_HPP
 
 #include <array>
+#include <cmath>
+#include <iomanip>
+#include <limits>
 #include <map>
 #include <memory>
 #include <set>
@@ -18,6 +21,7 @@
 #include "models/identificationv2maxwellsolve.hpp"
 #include "models/identificationv2servingsolve.hpp"
 #include "models/surfaceparticipationtable.hpp"
+#include "utils/units.hpp"
 
 namespace mfem
 {
@@ -81,7 +85,9 @@ struct MaxwellRunInputs
   // the ranks, in double; the bar's basis 2 n 2^-53 is printed with it.
   double l5_terms = 0.0;
 };
-// THE MAXWELL ROUTE'S REFUSALS AT LOAD (M2 m6, m7; rulings WM-R58, WM-R60): "" unless
+// THE MAXWELL ROUTE'S REFUSALS AT LOAD: first, a request with "CorrectedFrequencies"
+// where the run holds no new route (`route_held` false: the switch off, or a library that
+// is not Version-4): refused by name; else "" unless
 // an eigenmode or driven run holds the new route (`route_held`: the library check's own
 // reading of the library's seam, a Version-4 library with the switch on); else the named
 // refusal of the first that holds: the old route's keys given (by name), CorrectionMode
@@ -145,7 +151,9 @@ MaxwellServing ServeMaxwellRun(
     const IoData &iodata, const ResponseCorrection &request, const MaterialOperator &mat_op,
     const SurfacePostOperator &surf, mfem::ParMesh &mesh, const ServingRoute &route,
     std::span<const MaxwellSolvedField> fields, std::span<const MaxwellFieldRaw> raw,
-    const std::map<int, std::string> &types, const std::set<int> &regions);
+    const std::map<int, std::string> &types, const std::set<int> &regions,
+    ServedBuildRecords *held = nullptr,
+    double kept_terms_bytes = std::numeric_limits<double>::infinity());
 
 // THE ROWS OF A BATCH (ruling WM-R58 m2): per whole field F in order
 // V2ParticipationRows of raw[F]'s energies and parts[F], each row carrying field F's
@@ -154,6 +162,26 @@ std::vector<SurfaceParticipationRow> MaxwellBatchRows(
     std::span<const MaxwellFieldRaw> raw, std::span<const ServedPartResult> parts,
     const std::map<int, std::string> &types, const std::set<int> &regions,
     std::span<const owners::TargetEntry> entries, const CoverageThresholds &bars);
+
+// THE ROWS OF A DRIVEN POINT NOT CORRECTED ("CorrectedFrequencies" does not name it): one
+// per interface Palace measured, in its order, p raw and q raw as the served rows'; an
+// interface outside the target entries NOT-TARGET; a target entry on the route with the
+// reason kFrequencyNotCorrected (its resolution is not read: the summary reads DO-NOT-USE
+// by the table's rule) and its corrected cells in kNotCorrectedCells' form: RAW, the raw
+// values; NOT_A_NUMBER, NaN (the louder form: no sum over the points mixes the two). The
+// texts that state the form follow it by hand: docs/src/reference.md (THE DRIVEN POINTS
+// CORRECTED) and the CHANGELOG's entry; the unit case THE POINTS NOT CORRECTED reads it.
+enum class NotCorrectedCells : char
+{
+  RAW,
+  NOT_A_NUMBER
+};
+inline constexpr NotCorrectedCells kNotCorrectedCells = NotCorrectedCells::NOT_A_NUMBER;
+inline constexpr const char *kFrequencyNotCorrected = kParticipationFrequencyNotCorrected;
+std::vector<SurfaceParticipationRow>
+NotCorrectedRows(const MaxwellFieldRaw &raw, const std::map<int, std::string> &types,
+                 const std::set<int> &regions, std::span<const owners::TargetEntry> entries,
+                 NotCorrectedCells cells = kNotCorrectedCells);
 
 // A FIELD'S PARTS IN VOLTS (MaxwellSolvedField's form; the walls' potentials then in
 // volts): the real and imaginary parts of the true-dof field E (Palace's units) on `nd`,
@@ -169,7 +197,11 @@ MaxwellPartsInVolts(const ComplexVector &E, mfem::ParFiniteElementSpace &nd, dou
 // (each batch's whole fields numbered on in the run's order; a batch's records stable by
 // field, the gather's order within one: no row depends on its batch-mates) and sources
 // (WriteServedOwnersTable's). AddMaxwellBatch, on the root only: `raw` the batch's, one a
-// whole field of `served` (std::logic_error otherwise).
+// whole field of `served` (std::logic_error otherwise); with `corrected` (one flag a field
+// of `raw`; empty: every one), a field flagged 0 is a point not corrected: its Fields
+// entry (Source, Frequency, Excitation, RawTotal in J by `joule`, Palace's energy unit,
+// which such a batch must give: std::logic_error otherwise; Corrected false) in its place,
+// counted in NotCorrected, and neither a source nor a record; the others are `served`'s.
 struct MaxwellRunRecord
 {
   nlohmann::json metadata;
@@ -179,7 +211,8 @@ struct MaxwellRunRecord
   std::vector<MaxwellRunCheck> run_checks;  // every batch's, its fields numbered on
 };
 void AddMaxwellBatch(MaxwellRunRecord &record, const MaxwellServing &served,
-                     std::span<const MaxwellFieldRaw> raw);
+                     std::span<const MaxwellFieldRaw> raw,
+                     std::span<const char> corrected = {}, double joule = 0.0);
 
 // ONE FIELD'S RAW ENERGIES FROM POSTOPERATOR'S CACHED RECORD (GetCachedMaxwellEnergies:
 // its domain, the interfaces' energies and loss tangents) at the table's point, the
@@ -200,32 +233,94 @@ MaxwellFieldRaw MaxwellFieldRawOf(const CachedEnergies &cached, int point, doubl
   return raw;
 }
 
+// THE DRIVEN SWEEPS' CHOICE (the uniform and the adaptive sweep both call it): the point
+// post-processed at the sweep's sample `sample` (an index into Driven "Samples"' angular
+// frequencies `samples`, nondimensional in `units`; the point and source sample + 1) into
+// `batch`: its raw energies of `cached` alone (AddNotCorrected) when `request`'s
+// "CorrectedFrequencies" does not name that sample, else with its parts (`parts()`, made
+// then only). True when the point is corrected. Stops by name (on every rank: each calls
+// it alike) when the point's `frequency` (GHz) is not the sample of its index in GHz,
+// compared as the names are matched: the choice reads the index alone.
+template <typename Batch, typename CachedEnergies, typename MakeParts>
+bool AddDrivenSweepPoint(Batch &batch, const ResponseCorrection &request,
+                         const std::vector<double> &samples, const Units &units,
+                         std::size_t sample, const CachedEnergies &cached, double frequency,
+                         int excitation, MakeParts &&parts)
+{
+  MFEM_VERIFY(
+      sample < samples.size() &&
+          std::abs(units.Dimensionalize<Units::ValueType::FREQUENCY>(samples[sample]) /
+                       (2 * M_PI) -
+                   frequency) <= ResponseCorrection::kCorrectedFrequencyTolerance,
+      "identification v2: the driven point at "
+          << std::setprecision(12) << frequency
+          << " GHz is not the sweep's sample of the index it was handed (" << sample
+          << " of " << samples.size()
+          << "): \"CorrectedFrequencies\" would choose by another point");
+  const auto raw =
+      MaxwellFieldRawOf(cached, static_cast<int>(sample) + 1, frequency, excitation);
+  if (!request.CorrectsSample(sample))
+  {
+    batch.AddNotCorrected(raw);
+    return false;
+  }
+  batch.Add(parts(), raw);
+  return true;
+}
+
 // ONE BATCH OF A MAXWELL RUN ON THE NEW ROUTE (MX5b; QM5 (A)): ServeMaxwellRun over
 // `fields` with `raw` (the types of `surf`'s interfaces and the regions among those `raw`
 // measured: PostOperator::GetInterfaceTypes' and GetRegionInterfaces' rules), its rows into
-// `table` (the root's) and, on the root, the batch into `record` (AddMaxwellBatch).
-// Collective.
+// `table` (the root's) and, on the root, the batch into `record` (AddMaxwellBatch); `held`
+// (null: the batch's own) the run's served builds' records (ServeMaxwellSolvedRun's);
+// `kept_terms_bytes` the batch law's slack for its key's pass's terms (SolvedRun's; the law
+// counts corrected fields only). `corrected` (one flag a field of `raw`; empty: every one):
+// `fields` are the flagged ones in order, the others points not corrected (their rows
+// NotCorrectedRows', in their place; no key's pass, no kept terms and no serving for them:
+// none runs for a batch of those alone). Collective.
 void ServeMaxwellBatch(const IoData &iodata, const ResponseCorrection &request,
                        const MaterialOperator &mat_op, const SurfacePostOperator &surf,
                        mfem::ParMesh &mesh, const ServingRoute &route,
                        std::span<const MaxwellSolvedField> fields,
                        std::span<const MaxwellFieldRaw> raw,
-                       SurfaceParticipationTable &table, MaxwellRunRecord &record);
+                       SurfaceParticipationTable &table, MaxwellRunRecord &record,
+                       ServedBuildRecords *held = nullptr,
+                       double kept_terms_bytes = std::numeric_limits<double>::infinity(),
+                       std::span<const char> corrected = {});
 
 // THE HELD FIELDS OF A MAXWELL RUN (M2 MAJOR-2, m3; rulings WM-R58, WM-R60): an eigenmode
 // run's converged modes and a driven run's post-processed fields (a uniform sweep's solved
 // field a step; an adaptive sweep's field expanded at an output frequency, a copy) are held
-// in volts, at most kMaxwellFieldsPerBatch at once, and served as one batch
-// (ServeMaxwellBatch) when the cap is reached and at Finish: K fields cost ceil(K / 16)
-// batches. A MEMORY CAP, not physics: the held fields' bytes = 16 fields x 2 vectors x the
-// field's size (8 B a local dof), printed a batch. What belongs to the mesh (the walk, the
-// plan, the stored models' read, the section pass, P4's cut, the class table's geometry,
-// the device pieces) is still formed once a batch. Finish with no field ever added: the
-// word 'no field to serve' (no converged mode), no serving. Collective: every rank adds the
-// same fields in the same order. `cap` (the product's callers: kMaxwellFieldsPerBatch; a
+// in volts and served as one batch (ServeMaxwellBatch) when the batch is full and at
+// Finish. THE BATCH'S SIZE IS A BYTE LAW (a memory cap, not physics), decided once at the
+// run's first field (MaxwellBatchFields): the held fields' two vectors (8 B a local dof,
+// the node with the most) and one round of the stored models in flight may take
+// kHeadroomShare of the node's headroom then (GetNodeHeadroom). What belongs to the mesh
+// (the walk, the plan, the stored models' read, the section pass, P4's cut, the class
+// table's geometry, the device pieces) is formed once a batch; the served builds' records
+// (MA's and the stored entries') once for the run's batches. Finish with no field ever
+// added: the word 'no field to serve' (no converged mode), no serving. Collective: every
+// rank adds the same fields in the same order. `cap` (kMaxwellFieldsByLaw: the law's; a
 // test's entry point, MAJOR-2 of the re-check: 1 serves each field alone): every output of
 // a run is the same at any cap.
-inline constexpr std::size_t kMaxwellFieldsPerBatch = 16;
+inline constexpr std::size_t kMaxwellFieldsPerBatch = 16;  // the law's ceiling
+inline constexpr std::size_t kMaxwellFieldsByLaw = 0;
+// The law's number: the largest k in [1, kMaxwellFieldsPerBatch] with k x field_bytes +
+// ranks x max(chunk_bytes, triangles x (once + 2 k x a_part)) <= share x headroom_bytes
+// (a round on a node: each rank's chunk, or its mean placement at the batch's parts when
+// that is larger: a placement is never cut); 1 when headroom_bytes is not a positive
+// number (nothing read, or nothing left) or when no k fits.
+std::size_t MaxwellBatchFields(double headroom_bytes, double field_bytes,
+                               double chunk_bytes, double triangles, long ranks,
+                               const ChunkBytes &bytes = kChunkBytesLines,
+                               double share = kHeadroomShare);
+// The law's slack at its k: share x headroom_bytes less k x field_bytes and the round at k
+// (MaxwellBatchFields' sum; below 0 where no k fits); infinity where headroom_bytes is
+// below 0 (not read). What the key's pass may keep of the batch's terms (KeptTermsFields).
+double MaxwellBatchSlack(double headroom_bytes, double field_bytes, double chunk_bytes,
+                         double triangles, long ranks, std::size_t k,
+                         const ChunkBytes &bytes = kChunkBytesLines,
+                         double share = kHeadroomShare);
 class MaxwellFieldBatch
 {
 public:
@@ -233,9 +328,12 @@ public:
                     const MaterialOperator &mat_op, const SurfacePostOperator &surf,
                     mfem::ParMesh &mesh, const ServingRoute &route,
                     SurfaceParticipationTable &table, MaxwellRunRecord &record,
-                    std::size_t cap = kMaxwellFieldsPerBatch);
+                    std::size_t cap = kMaxwellFieldsByLaw);
   void Add(std::array<std::unique_ptr<mfem::ParGridFunction>, 2> parts,
            const MaxwellFieldRaw &raw);
+  // A driven point "CorrectedFrequencies" does not name: its raw energies alone, in its
+  // place among the fields (no parts; the law and the cap count corrected fields only).
+  void AddNotCorrected(const MaxwellFieldRaw &raw);
   void Finish();
   std::size_t Served() const { return served; }
 
@@ -250,9 +348,16 @@ private:
   MaxwellRunRecord &record;
   std::vector<std::array<std::unique_ptr<mfem::ParGridFunction>, 2>> held;
   std::vector<MaxwellFieldRaw> raw_held;
+  std::vector<char> raw_corrected;    // one a held raw: 1 when its parts are held
+  std::vector<double> not_corrected;  // the run's points not corrected (GHz), for its line
+  // The served builds' records of the route's store, read once for every batch of the run.
+  ServedBuildRecords records_held;
   std::size_t served = 0;
   std::size_t cap;
+  double kept_terms_bytes = std::numeric_limits<double>::infinity();  // the law's slack
   void Serve();
+  // The batch law at the run's first field (its two parts): its line, its number.
+  std::size_t FieldsByLaw(const mfem::ParGridFunction &re, const mfem::ParGridFunction &im);
 };
 
 }  // namespace palace::identv2

@@ -306,8 +306,8 @@ TEST_CASE_METHOD(
     Mpi::Print(MPI_COMM_WORLD,
                "MXT-10 {}: {} owners and {} runs handed; {} whole-field records, {} served "
                "at both routes; field 0's scale {:.6e}, 3D A_max {:.6e}\n",
-               store.filename().string(), mx.route->handover.owners.size(),
-               mx.route->handover.runs.size(), b.solve.records.size(), served,
+               store.filename().string(), mx.route->handover.OwnerCount(),
+               mx.route->handover.RunCount(), b.solve.records.size(), served,
                b.scales[0].scale, b.amax[0]);
   }
 }

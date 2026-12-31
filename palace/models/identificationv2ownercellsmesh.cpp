@@ -608,6 +608,8 @@ bool AnyRankFailed(MPI_Comm comm, const std::string &local_error, std::string &t
   return failed;
 }
 
+}  // namespace
+
 // THE CELLS THE OWNER CELLS' QUERIES READ ON THIS PROCESS: SubdivideElement queries
 // Near(cK, R + rK) at each flat triangle's centre and Near(c, R + delta) at a leaf's centre
 // (a point of that triangle): both points lie in the box of the element's corners within a
@@ -656,8 +658,6 @@ CellBlocks StageCellBlocks(const std::vector<TargetElement> &elements,
   }
   return blocks;
 }
-
-}  // namespace
 
 OwnerCellsResult RunOwnerCells(MPI_Comm comm, const std::vector<TargetEntry> &entries,
                                const std::vector<TargetElement> &elements,
@@ -1315,6 +1315,21 @@ std::string OwnerCellsLine(const BroadcastGeometry &geometry,
              geometry.partition_length_nm, geometry.key_tie_owners);
 }
 
+namespace
+{
+
+// THE OWNER CELLS' STAGE LINE: the root's high-water mark before and after the stage and
+// its seconds (the values of stage.json's owner_cells keys).
+std::string OwnerCellsStageLine(long before, long after,
+                                std::chrono::duration<double> seconds)
+{
+  return fmt::format("IDENTIFICATION v2: owner cells' stage: process high-water mark {:d} "
+                     "B before, {:d} B after; {:.2f} s\n",
+                     before, after, seconds.count());
+}
+
+}  // namespace
+
 std::string OwnerCellsStage(MPI_Comm comm, const IoData &iodata,
                             const std::vector<int> &target_interfaces,
                             const mfem::ParMesh &mesh, bool go,
@@ -1399,13 +1414,15 @@ std::string OwnerCellsStage(MPI_Comm comm, const IoData &iodata,
                            }
                          }
                          auto run_json = nlohmann::json::parse(files.at("stage.json"));
+                         const std::chrono::duration<double> spent =
+                             std::chrono::steady_clock::now() - started;
+                         const long after = memory_reporting::GetPeakMemory();
                          run_json["owner_cells"] = {
-                             {"seconds", std::chrono::duration<double>(
-                                             std::chrono::steady_clock::now() - started)
-                                             .count()},
+                             {"seconds", spent.count()},
                              {"high_water_before", high_water_before},
-                             {"high_water_after", memory_reporting::GetPeakMemory()}};
+                             {"high_water_after", after}};
                          lines = OwnerCellsLine(geometry, entries, result);
+                         lines += OwnerCellsStageLine(high_water_before, after, spent);
                          files.merge(dump);
                          files["stage.json"] = run_json.dump(2) + "\n";
                        });

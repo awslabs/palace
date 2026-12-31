@@ -12,6 +12,7 @@
 #include <memory>
 #include <set>
 #include <span>
+#include <sstream>
 #include <stdexcept>
 #include <string>
 #include <utility>
@@ -507,6 +508,16 @@ TEST_CASE("IdentificationV2 Maxwell run THE REFUSALS AT LOAD: the parked modes a
   // The route not held (a Version-3 library or the switch off: the library check's seam
   // says so): none.
   CHECK(MaxwellRouteRefusalAtLoad(iodata, request, false).empty());
+  // The driven points' key ("CorrectedFrequencies") where the route is not held: refused
+  // by name, whatever else; where it is held, this test's other refusal alone.
+  request.corrected_frequencies = {3.0};
+  iodata.problem.type = ProblemType::DRIVEN;
+  const std::string points = MaxwellRouteRefusalAtLoad(iodata, request, false);
+  CHECK((points.find("\"CorrectedFrequencies\" is read by the new identification alone") !=
+             std::string::npos &&
+         points.find("refused at load") != std::string::npos));
+  CHECK(MaxwellRouteRefusalAtLoad(iodata, request, true) == flux);
+  request.corrected_frequencies.clear();
   std::filesystem::remove_all(dir);
 }
 
@@ -752,7 +763,7 @@ TEST_CASE_METHOD(
 TEST_CASE_METHOD(
     palace::test::PerRankTempDir,
     "IdentificationV2 Maxwell run A BATCH BOUNDARY CHANGES NO OUTPUT: 17 fields "
-    "at the cap 1 and 16, every file byte for byte",
+    "at the cap 1, 16 and the byte law's, every file byte for byte",
     "[identificationv2][Serial][Parallel]")
 {
   const auto dir = std::filesystem::path(PALACE_TEST_DATA_DIR) / "identificationv2";
@@ -812,6 +823,7 @@ TEST_CASE_METHOD(
     MaxwellRunRecord record;
     MaxwellFieldBatch batch(iodata, request, mat_op, surf, pmesh, *route, table, record,
                             cap);
+    std::vector<std::size_t> after;  // the fields served after each Add
     for (std::size_t F = 0; F < 17; F++)
     {
       const int k = static_cast<int>(F % 3);
@@ -844,6 +856,7 @@ TEST_CASE_METHOD(
         *parts[p] *= volt;
       }
       batch.Add(std::move(parts), raw);
+      after.push_back(batch.Served());
       CHECK((cap != 16 || F != 15 || batch.Served() == 16));  // the cap's >= (MU1)
     }
     batch.Finish();
@@ -857,9 +870,42 @@ TEST_CASE_METHOD(
       std::ofstream(temp_dir / (tag + "-meta.json")) << record.metadata.dump(1);
     }
     table.FinishLevel(1, 1000, true, Mpi::World());
+    return after;
   };
-  serve(1, "one");
-  serve(16, "sixteen");
+  // THE LAW DECIDED ONCE: its line printed once, at the first field of the law's run, never
+  // where the cap is given; the cap then fixed: the fields served in whole batches of the
+  // first batch's size.
+  std::vector<std::size_t> after;
+  const auto law_lines = [&](std::size_t cap, const std::string &tag)
+  {
+    const std::string out = test::CaptureStdout([&] { after = serve(cap, tag); });
+    const std::string line = "Identification v2 Maxwell batch law:";
+    int n = 0;
+    for (auto at = out.find(line); at != std::string::npos; at = out.find(line, at + 1))
+    {
+      n++;
+    }
+    Mpi::Broadcast(1, &n, 0, Mpi::World());  // the root's log, on every rank
+    return n;
+  };
+  CHECK(law_lines(1, "one") == 0);
+  for (std::size_t F = 0; F < after.size(); F++)
+  {
+    CHECK(after[F] == F + 1);
+  }
+  CHECK(law_lines(16, "sixteen") == 0);
+  CHECK(law_lines(kMaxwellFieldsByLaw, "law") == 1);  // the byte law's batch
+  std::size_t k = 1;
+  while (k < after.size() && after[k - 1] == 0)
+  {
+    k++;
+  }
+  for (std::size_t F = 0; F < after.size(); F++)
+  {
+    CAPTURE(F, k);
+    CHECK(after[F] == (F + 1) / k * k);
+  }
+  CHECK(after.size() == 17);
   if (!Mpi::Root(Mpi::World()))
   {
     return;
@@ -875,6 +921,312 @@ TEST_CASE_METHOD(
     CAPTURE(file);
     CHECK(!text("one-" + file).empty());
     CHECK(text("one-" + file) == text("sixteen-" + file));
+    CHECK(text("one-" + file) == text("law-" + file));
+  }
+}
+
+// THE POINTS NOT CORRECTED ("CorrectedFrequencies"): the fixture above, five fields, the
+// second and fourth handed by their raw energies alone, at the cap 1, 2 and the byte law's,
+// and two runs that END on points not corrected (1,0,1,0,0 at the cap 1; 1,1,0 at the cap
+// 2: after the last full batch) against the five served: the corrected fields' rows, Fields
+// entries and per-owner rows equal to the bit, every row in its field's place, the others'
+// rows in the form of kNotCorrectedCells with the reason and DO-NOT-USE (every corrected
+// cell of every row, the Type rows' too), their p raw the served run's, palace.json's
+// NotCorrected their count and their entries Corrected false; the law and the cap count
+// corrected fields only. NotCorrectedRows' two forms by hand.
+TEST_CASE_METHOD(
+    palace::test::PerRankTempDir,
+    "IdentificationV2 Maxwell run THE POINTS NOT CORRECTED: five fields, the second and "
+    "fourth by their raw energies alone, at the cap 1, 2 and the byte law's",
+    "[identificationv2][Serial][Parallel]")
+{
+  const auto dir = std::filesystem::path(PALACE_TEST_DATA_DIR) / "identificationv2";
+  const nlohmann::json config =
+      nlohmann::json::parse(std::ifstream(dir / "metal" / "M1" / "config.json"));
+  IoData iodata(Units(1.0e-6, 3.8e-6));
+  iodata.model.L0 = config["Model"]["L0"].get<double>();
+  std::vector<config::MaterialData> materials;
+  for (const auto &m : config["Domains"]["Materials"])
+  {
+    auto &d = materials.emplace_back();
+    d.attributes = m["Attributes"].get<std::vector<int>>();
+    d.epsilon_r.s.fill(m["Permittivity"].get<double>());
+  }
+  iodata.domains.materials = materials;
+  iodata.boundaries = config::BoundaryData(config["Boundaries"]);
+  iodata.model.mesh = (dir / "metal" / "M1" / "mesh.msh2").string();
+  iodata.problem.output = temp_dir.string();
+  iodata.solver.order = 2;
+  config::InterfaceDielectricData data;
+  data.attributes = iodata.boundaries.pec.attributes;
+  data.type = InterfaceDielectric::MA;
+  data.t = 0.2;
+  data.epsilon_r = 2.0;
+  config::BoundaryPostData post;  // Palace's operator's entry: no edge distances
+  post.dielectric.emplace(1, data);
+  data.edge_distances = {1.9};  // the identification's target
+  iodata.boundaries.postpro.dielectric.emplace(1, data);
+  const auto built = dir / "p6" / "store-built";
+  config::ElectrostaticSolverData::ResponseCorrectionData request;
+  request.library = (built / "process-library.json").string();
+  request.developer = true;
+  request.target_interfaces = {1};
+  request.corrected_frequencies = {5.0, 5.5, 6.0};  // its log line (the driver chooses)
+  mfem::Mesh serial(iodata.model.mesh);
+  Mesh mesh(std::make_unique<mfem::ParMesh>(Mpi::World(), serial));
+  mfem::ParMesh &pmesh = mesh.Get();
+  config::PeriodicBoundaryData periodic;
+  MaterialOperator mat_op(materials, periodic, ProblemType::DRIVEN, mesh);
+  mfem::H1_FECollection h1(2, 3);
+  mfem::ND_FECollection nd(2, 3);
+  FiniteElementSpace h1_space(mesh, &h1), nd_space(mesh, &nd);
+  fem::DefaultIntegrationOrder::p_trial = 2;
+  SurfacePostOperator surf(post, ProblemType::DRIVEN, mat_op, h1_space, nd_space);
+  config::ElectrostaticSolverData::ResponseCorrectionData seam;
+  seam.identification_v2 = true;
+  seam.preflight_only = true;
+  const Version4Run mx_run{built, StoreRunKind::kMaxwell};
+  const std::array<double, 5> profile = {0.2, 0.05, 90.0, 0.0, 0.0};
+  const auto route =
+      RouteIdentification(seam, iodata, pmesh, {1.9 / 3.8, 1.9, profile, "um"}, &mx_run);
+  REQUIRE(route);
+  const double volt = iodata.units.Dimensionalize<Units::ValueType::VOLTAGE>(1.0);
+  // `flags`: one a field (1 corrected; 0 a point not corrected), the fields 1.. in order.
+  const auto serve = [&](std::size_t cap, const std::string &tag, std::vector<char> flags)
+  {
+    SurfaceParticipationTable table((temp_dir / (tag + "-table.csv")).string(), "Driven", 2,
+                                    BuiltInParticipationVerdictBars(), true);
+    MaxwellRunRecord record;
+    MaxwellFieldBatch batch(iodata, request, mat_op, surf, pmesh, *route, table, record,
+                            cap);
+    std::size_t added = 0;  // the corrected fields added so far
+    for (std::size_t F = 0; F < flags.size(); F++)
+    {
+      const int k = static_cast<int>(F % 3);
+      mfem::VectorFunctionCoefficient pattern(
+          3,
+          [k](const mfem::Vector &x, mfem::Vector &e)
+          {
+            e.SetSize(3);
+            e(0) = (k == 0) ? 0.5 * x(1) : (k == 2) ? 1.0 : 0.0;
+            e(1) = (k == 0) ? 0.25 - x(0) : 0.0;
+            e(2) = (k == 0) ? 1.0 + x(0) : (k == 1) ? 1.0 : 0.0;
+          });
+      GridFunction E(nd_space, true);
+      E.Real().ProjectCoefficient(pattern);
+      E.Imag() = E.Real();
+      E.Imag() *= 0.5;
+      E.Real().ExchangeFaceNbrData();
+      E.Imag().ExchangeFaceNbrData();
+      MaxwellFieldRaw raw;
+      raw.energies.source = static_cast<int>(F) + 1;
+      raw.energies.interfaces[1] = {surf.GetInterfaceElectricFieldEnergy(1, E, 0.0), 0.0};
+      raw.energies.domain = 10.0 * raw.energies.interfaces[1].energy;
+      raw.frequency = 5.0 + 0.25 * static_cast<double>(F);
+      raw.excitation = 1;
+      if (!flags[F])
+      {
+        batch.AddNotCorrected(raw);
+        CHECK((cap != 2 || batch.Served() == 2 * (added / 2)));  // the cap: corrected
+        continue;
+      }
+      std::array<std::unique_ptr<mfem::ParGridFunction>, 2> parts;
+      for (int p = 0; p < 2; p++)
+      {
+        parts[p] = std::make_unique<mfem::ParGridFunction>(&nd_space.Get());
+        *parts[p] = (p == 0) ? E.Real() : E.Imag();
+        *parts[p] *= volt;
+      }
+      batch.Add(std::move(parts), raw);
+      added++;
+      CHECK((cap != 2 || batch.Served() == 2 * (added / 2)));
+    }
+    batch.Finish();
+    CHECK(batch.Served() == added);
+    if (Mpi::Root(Mpi::World()))
+    {
+      WriteServedOwnersTable((temp_dir / (tag + "-owners.csv")).string(), record.owners,
+                             record.sources, record.source_points);
+      std::ofstream(temp_dir / (tag + "-meta.json")) << record.metadata.dump(1);
+    }
+    table.FinishLevel(1, 1000, true, Mpi::World());
+  };
+  const std::map<std::string, std::vector<char>> runs = {
+      {"one", {1, 0, 1, 0, 1}},
+      {"two", {1, 0, 1, 0, 1}},
+      {"law", {1, 0, 1, 0, 1}},
+      {"one-end", {1, 0, 1, 0, 0}},  // the run ends on points not corrected
+      {"two-end", {1, 1, 0}}};       // ... after its last full batch
+  serve(kMaxwellFieldsByLaw, "all", {1, 1, 1, 1, 1});
+  serve(1, "one", runs.at("one"));
+  serve(2, "two", runs.at("two"));
+  serve(kMaxwellFieldsByLaw, "law", runs.at("law"));
+  serve(1, "one-end", runs.at("one-end"));
+  serve(2, "two-end", runs.at("two-end"));
+  if (Mpi::Root(Mpi::World()))
+  {
+    const auto text = [&](const std::string &name)
+    {
+      std::ifstream in(temp_dir / name);
+      return std::string(std::istreambuf_iterator<char>(in),
+                         std::istreambuf_iterator<char>());
+    };
+    const auto lines = [&](const std::string &name)
+    {
+      std::vector<std::string> out;
+      std::ifstream in(temp_dir / name);
+      for (std::string line; std::getline(in, line);)
+      {
+        out.push_back(line);
+      }
+      return out;
+    };
+    const auto cell = [](const std::string &line, std::size_t column)
+    {
+      std::stringstream s(line);
+      std::string value;
+      for (std::size_t c = 0; c <= column; c++)
+      {
+        std::getline(s, value, ',');
+      }
+      return value;
+    };
+    const auto point = [&](const std::string &line) { return std::stoi(cell(line, 3)); };
+    const auto all = lines("all-table.csv");
+    const auto all_meta = nlohmann::json::parse(text("all-meta.json"));
+    REQUIRE(all.size() > 1);
+    CHECK(!all_meta.contains("NotCorrected"));
+    // The table's columns by their header's text (cells are padded); the corrected ones:
+    // p corrected, over the raw total, corrected / raw, Q corrected, change corrected.
+    const auto columns = [&](const std::string &header, const std::string &name, bool part)
+    {
+      std::vector<std::size_t> out;
+      std::stringstream s(header);
+      std::size_t c = 0;
+      for (std::string value; std::getline(s, value, ','); c++)
+      {
+        const auto first = value.find_first_not_of(' ');
+        const auto trimmed =
+            (first == std::string::npos)
+                ? std::string()
+                : value.substr(first, value.find_last_not_of(' ') - first + 1);
+        if (part ? trimmed.find(name) != std::string::npos : trimmed == name)
+        {
+          out.push_back(c);
+        }
+      }
+      return out;
+    };
+    const auto corrected_columns = columns(all[0], "corrected", true);
+    REQUIRE(corrected_columns.size() == 5);
+    for (const auto &[tag, flags] : runs)
+    {
+      CAPTURE(tag);
+      const int n = static_cast<int>(flags.size());
+      const auto part = lines(tag + "-table.csv");
+      std::vector<std::string> expected;  // the all run's rows of this run's points
+      for (const auto &line : all)
+      {
+        if (expected.empty() || point(line) <= n)
+        {
+          expected.push_back(line);
+        }
+      }
+      REQUIRE(part.size() == expected.size());
+      CHECK(part[0] == expected[0]);
+      std::size_t rows_not_corrected = 0;
+      for (std::size_t i = 1; i < part.size(); i++)
+      {
+        CAPTURE(i);
+        REQUIRE(point(part[i]) == point(expected[i]));  // every row in its field's place
+        if (flags[point(part[i]) - 1])
+        {
+          CHECK(part[i] == expected[i]);  // a corrected point: to the bit
+          continue;
+        }
+        rows_not_corrected++;
+        CHECK(part[i].find(kFrequencyNotCorrected) != std::string::npos);
+        CHECK(part[i].find("DO-NOT-USE") != std::string::npos);
+        // Its own information sentence, not the boxed target entry's.
+        CHECK(part[i].find(kParticipationV2ResolutionNotCorrected) != std::string::npos);
+        CHECK(part[i].find(kParticipationV2ResolutionNotEvaluated) == std::string::npos);
+        CHECK(cell(part[i], 9) == cell(expected[i], 9));  // its p raw: the served run's
+        // Every corrected cell of the row (a Type row's too).
+        for (const std::size_t c : corrected_columns)
+        {
+          CAPTURE(c);
+          CHECK((kNotCorrectedCells == NotCorrectedCells::RAW
+                     ? c != 10 || cell(part[i], 10) == cell(part[i], 9)
+                     : std::isnan(std::stod(cell(part[i], c)))));
+        }
+      }
+      CHECK(rows_not_corrected > 0);
+      const auto meta = nlohmann::json::parse(text(tag + "-meta.json"));
+      CHECK(meta.at("NotCorrected") ==
+            static_cast<int>(std::count(flags.begin(), flags.end(), 0)));
+      REQUIRE(meta.at("Fields").size() == flags.size());
+      for (std::size_t F = 0; F < flags.size(); F++)
+      {
+        CAPTURE(F);
+        const auto &entry = meta.at("Fields")[F];
+        CHECK(entry.at("Source") == static_cast<int>(F) + 1);
+        CHECK((flags[F] ? entry == all_meta.at("Fields")[F]
+                        : entry.at("Corrected") == false));
+        if (!flags[F])  // a point not corrected: the served run's point and raw total in J
+        {
+          for (const char *key : {"Source", "Frequency", "Excitation", "RawTotal"})
+          {
+            CAPTURE(key);
+            CHECK(entry.at(key) == all_meta.at("Fields")[F].at(key));
+          }
+        }
+      }
+      // The per-owner file: the all run's rows of this run's corrected sources, in order.
+      const auto owners = lines(tag + "-owners.csv");
+      const auto all_owners = lines("all-owners.csv");
+      REQUIRE(!all_owners.empty());
+      const auto source = columns(all_owners[0], "source", false);
+      REQUIRE(source.size() == 1);
+      std::vector<std::string> kept = {all_owners[0]};
+      for (std::size_t i = 1; i < all_owners.size(); i++)
+      {
+        const int s = static_cast<int>(std::stod(cell(all_owners[i], source[0])));
+        if (s <= n && flags[s - 1])
+        {
+          kept.push_back(all_owners[i]);
+        }
+      }
+      CHECK(owners == kept);
+    }
+  }
+  // NotCorrectedRows' two forms by hand: a target entry and an interface outside them.
+  MaxwellFieldRaw raw;
+  raw.energies.source = 7, raw.energies.domain = 4.0;
+  raw.energies.interfaces[1] = {1.0, 0.01};
+  raw.energies.interfaces[2] = {0.5, 0.0};
+  raw.frequency = 6.5, raw.excitation = 2;
+  const std::map<int, std::string> types = {{1, "MA"}, {2, "SA"}};
+  std::vector<owners::TargetEntry> entries(1);
+  entries[0].index = 1;
+  for (const auto cells : {NotCorrectedCells::RAW, NotCorrectedCells::NOT_A_NUMBER})
+  {
+    const auto rows = NotCorrectedRows(raw, types, {}, entries, cells);
+    REQUIRE(rows.size() == 2);
+    CHECK(rows[0].point == 7);
+    CHECK(rows[0].frequency == 6.5);
+    CHECK(rows[0].p_raw == 0.25);
+    CHECK(rows[0].q_raw == 1.0 / (0.25 * 0.01));
+    CHECK(rows[0].reason == kFrequencyNotCorrected);
+    CHECK(ParticipationInformation(rows[0]).find(kParticipationV2ResolutionNotCorrected) !=
+          std::string::npos);
+    CHECK(rows[0].version4_route);
+    CHECK((cells == NotCorrectedCells::RAW
+               ? rows[0].p_corrected == 0.25 && rows[0].q_corrected == rows[0].q_raw &&
+                     rows[0].p_corrected_raw_total == 0.25
+               : std::isnan(rows[0].p_corrected) && std::isnan(rows[0].q_corrected) &&
+                     std::isnan(rows[0].p_corrected_raw_total)));
+    CHECK(rows[1].coverage == CoverageStatusName(CoverageStatus::NOT_TARGET));
+    CHECK(rows[1].reason != kFrequencyNotCorrected);
   }
 }
 
@@ -941,6 +1293,19 @@ TEST_CASE("IdentificationV2 Maxwell run REFUSED AT LOAD END TO END: the library 
     CHECK(refused.second.find("\"TraceCoupling\", \"SolveTol\" are keys") !=
           std::string::npos);
   }
+  // The driven points' key where the run holds no new route (the switch off): the root
+  // forms the refusal and every rank's stop names the key in one text.
+  iodata.solver.surface_response_correction->identification_v2 = false;
+  iodata.solver.surface_response_correction->corrected_frequencies = {3.0};
+  const auto points = at_load({});
+  CAPTURE(points.first);
+  int named = points.first.find("stops the run (the rows above; nothing was meshed): "
+                                "IDENTIFICATION v2: response-correction "
+                                "\"CorrectedFrequencies\" is read by the new "
+                                "identification alone") != std::string::npos;
+  CHECK(named == 1);
+  Mpi::GlobalSum(1, &named, Mpi::World());
+  CHECK(named == Mpi::Size(Mpi::World()));
 }
 
 TEST_CASE(
@@ -974,6 +1339,13 @@ TEST_CASE(
   served.metadata["MaLibraryConvergenceBar"] = 0.01;
   std::vector<MaxwellFieldRaw> raw(2);
   AddMaxwellBatch(record, served, raw);
+  {  // a point not corrected needs the energy unit of its raw total: none given, a named
+     // stop
+    MaxwellRunRecord unit_less;
+    const std::vector<char> flags = {0,
+                                     0};  // points not corrected alone: nothing else throws
+    CHECK_THROWS_AS(AddMaxwellBatch(unit_less, served, raw, flags), std::logic_error);
+  }
   REQUIRE(record.owners.records.size() == 4u);
   const int order[4] = {0, 2, 1, 3};
   for (int k = 0; k < 4; k++)
@@ -986,4 +1358,248 @@ TEST_CASE(
   }
   CHECK(record.owners.box_thin == std::vector<std::vector<double>>{{0.0, 2.0, 1.0, 3.0}});
   CHECK(record.owners.box_served == std::vector<std::vector<double>>{{0.5, 2.5, 1.5, 3.5}});
+}
+
+TEST_CASE("IdentificationV2 Maxwell run THE BATCH LAW: the fields a batch from the node's "
+          "headroom by known answer, a round counted as the larger of the chunk and the "
+          "mean placement",
+          "[identificationv2][Serial]")
+{
+  const double chunk = 64.0 * 1024.0 * 1024.0, field = 97666368.0, mean = 15508.0;
+  // A chip node of 192 ranks and 1.45e12 B of headroom: sixteen fields, the ceiling.
+  CHECK(MaxwellBatchFields(1.45e12, field, chunk, mean, 192) == kMaxwellFieldsPerBatch);
+  // Smaller nodes: fewer fields; one where even one field's round is beyond the share.
+  CHECK(MaxwellBatchFields(2.6e11, field, chunk, mean, 192) == 10);
+  CHECK(MaxwellBatchFields(2.3e11, field, chunk, mean, 192) == 9);
+  CHECK(MaxwellBatchFields(2.0e11, field, chunk, mean, 192) == 7);
+  CHECK(MaxwellBatchFields(1.5e11, field, chunk, mean, 192) == 1);
+  // Nothing read or nothing left: one field a batch.
+  CHECK(MaxwellBatchFields(-1.0, field, chunk, mean, 192) == 1);
+  CHECK(MaxwellBatchFields(0.0, field, chunk, mean, 192) == 1);
+  // Small placements: the round is each rank's chunk (8 x 64 MiB), not the placements alone
+  // (which would allow 15 fields here).
+  CHECK(MaxwellBatchFields(2.0e10, 1.0e8, chunk, 1000.0, 8) == 11);
+  // A run that holds less has more headroom: never fewer fields.
+  std::size_t last = 0;
+  for (const double H : {1.0e11, 1.5e11, 2.0e11, 2.3e11, 2.6e11, 1.0e12, 1.45e12})
+  {
+    const std::size_t k = MaxwellBatchFields(H, field, chunk, mean, 192);
+    CHECK(k >= last);
+    last = k;
+  }
+}
+
+// THE LAW'S SLACK FOR THE KEY'S PASS'S TERMS (MaxwellBatchSlack; KeptTermsFields): a slack
+// read wrong passes every output (terms kept or formed again are the same bits), so it is
+// held to the law's own sum: at least 0 at the law's k where a field fits, below 0 past it.
+TEST_CASE("IdentificationV2 Maxwell run THE LAW'S SLACK: what the batch law leaves of its "
+          "share at its k by known answer, and k fields that fit without their terms "
+          "keeping the terms of k - 1",
+          "[identificationv2][Serial]")
+{
+  const double chunk = 64.0 * 1024.0 * 1024.0, field = 97666368.0, mean = 15508.0;
+  // 2.6e11 B: ten fields (the law's case above); the slack 2.6e11 / 12 less ten fields'
+  // vectors and a round of 192 ranks x 15,508 triangles x (2,048 + 20 x 224) B.
+  const double H = 2.6e11;
+  const std::size_t k = MaxwellBatchFields(H, field, chunk, mean, 192);
+  REQUIRE(k == 10);
+  const double slack = MaxwellBatchSlack(H, field, chunk, mean, 192, k);
+  CHECK_THAT(slack, Catch::Matchers::WithinAbs(1252647978.6666641, 1.0));
+  // THE CASE: ten fields fit without their terms; with each field's terms T and the stored
+  // models' chunk's growth by kChunkResidentShare of them (x 1.05), the share holds nine
+  // fields' terms, not ten: nine keep theirs, the tenth forms them at its ledger.
+  const double grown = 1.0 + kChunkResidentShare;
+  const double T = slack / 9.5, round = 192.0 * mean * (2048.0 + 20.0 * 224.0);
+  CHECK(10.0 * field + round + grown * 9.0 * T <= kHeadroomShare * H);
+  CHECK(10.0 * field + round + grown * 10.0 * T > kHeadroomShare * H);
+  CHECK(KeptTermsFields(slack, std::vector<double>(k, T)) == k - 1);
+  CHECK(KeptTermsFields(slack, std::vector<double>(k, slack / 11.0)) == k);
+  // Ten fields' terms alone fit (10 x slack / 10.2 < slack): nine kept, the growth counted.
+  CHECK(KeptTermsFields(slack, std::vector<double>(k, slack / 10.2)) == k - 1);
+  CHECK(MaxwellBatchFields(H, field, chunk, mean, 192) == k);  // the law's k: unchanged
+  // The slack is the law's sum: at least 0 at its k where a field fits, below 0 at k + 1.
+  for (const double h : {2.0e11, 2.3e11, 2.6e11})
+  {
+    const std::size_t kh = MaxwellBatchFields(h, field, chunk, mean, 192);
+    CHECK(MaxwellBatchSlack(h, field, chunk, mean, 192, kh) >= 0.0);
+    CHECK(MaxwellBatchSlack(h, field, chunk, mean, 192, kh + 1) < 0.0);
+  }
+  // At the ceiling (sixteen fields) the slack may hold more: at least 0.
+  CHECK(MaxwellBatchFields(1.0e12, field, chunk, mean, 192) == kMaxwellFieldsPerBatch);
+  CHECK(MaxwellBatchSlack(1.0e12, field, chunk, mean, 192, kMaxwellFieldsPerBatch) >= 0.0);
+  // No field fits (one a batch): below 0, no field keeps its terms; nothing read: infinity.
+  CHECK(MaxwellBatchSlack(1.5e11, field, chunk, mean, 192, 1) < 0.0);
+  CHECK(MaxwellBatchSlack(0.0, field, chunk, mean, 192, 1) < 0.0);
+  CHECK(MaxwellBatchSlack(-1.0, field, chunk, mean, 192, 1) ==
+        std::numeric_limits<double>::infinity());
+}
+
+// THE DRIVEN SWEEPS' CHOICE (AddDrivenSweepPoint, which both sweeps call): a Linear sweep
+// of five samples with "CorrectedFrequencies" naming the samples 0, 3 and 4, walked as a
+// sweep walks its post-processed points: the corrected points' sources are exactly the
+// named indices + 1, each with its parts made once; the others hold their raw energies
+// alone, each in its place with its own sample's frequency.
+TEST_CASE("IdentificationV2 Maxwell run THE DRIVEN SWEEPS' CHOICE: a Linear sweep's named "
+          "samples 0, 3, 4 corrected, their sources the indices + 1",
+          "[identificationv2][Serial]")
+{
+  const nlohmann::json correction = {{"Library", "fabrication-process.json"},
+                                     {"TargetInterfaces", {1}},
+                                     {"Developer", true},
+                                     {"IdentificationV2", true},
+                                     {"CorrectedFrequencies", {6.0, 2.0, 5.0}}};
+  const nlohmann::json config = {
+      {"Problem", {{"Type", "Driven"}, {"Output", "test_output"}}},
+      {"Model", {{"Mesh", "test.msh"}}},
+      {"Domains", {{"Materials", {{{"Attributes", {1}}}}}}},
+      {"Boundaries", nlohmann::json::object()},
+      {"Solver",
+       {{"Driven",
+         {{"Samples",
+           {{{"Type", "Linear"}, {"MinFreq", 2.0}, {"MaxFreq", 6.0}, {"FreqStep", 1.0}}}}}},
+        {"SurfaceResponseCorrection", correction}}}};
+  const IoData iodata(config, false);
+  const auto &request = *iodata.solver.surface_response_correction;
+  REQUIRE(request.corrected_indices == std::vector<std::size_t>{0, 3, 4});
+  struct Energy
+  {
+    double energy, loss_tangent;
+  };
+  struct Cached
+  {
+    double domain;
+    std::map<int, Energy> interfaces;
+  };
+  struct Recorder  // the batch's two calls, in order
+  {
+    std::vector<std::pair<int, bool>> points;  // source, corrected
+    std::vector<double> frequencies;
+    void Add(std::array<std::unique_ptr<mfem::ParGridFunction>, 2>,
+             const MaxwellFieldRaw &raw)
+    {
+      points.emplace_back(raw.energies.source, true);
+      frequencies.push_back(raw.frequency);
+    }
+    void AddNotCorrected(const MaxwellFieldRaw &raw)
+    {
+      points.emplace_back(raw.energies.source, false);
+      frequencies.push_back(raw.frequency);
+    }
+  };
+  const auto &samples = iodata.solver.driven.sample_f;
+  REQUIRE(samples.size() == 5);
+  const Units units(1.0,
+                    1.0e-3);  // the samples as a run holds them: angular, nondimensional
+  std::vector<double> omegas;
+  for (double f : samples)
+  {
+    omegas.push_back(units.Nondimensionalize<Units::ValueType::FREQUENCY>(2 * M_PI * f));
+  }
+  Recorder batch;
+  int parts_made = 0;
+  std::vector<int> corrected_sources;
+  for (std::size_t omega_i = 0; omega_i < samples.size(); omega_i++)
+  {
+    const Cached cached{4.0, {{1, {1.0 + omega_i, 0.01}}}};
+    const bool corrected = AddDrivenSweepPoint(
+        batch, request, omegas, units, omega_i, cached, 2.0 + omega_i, 1,
+        [&]
+        {
+          parts_made++;
+          return std::array<std::unique_ptr<mfem::ParGridFunction>, 2>{};
+        });
+    if (corrected)
+    {
+      corrected_sources.push_back(static_cast<int>(omega_i) + 1);
+    }
+  }
+  CHECK(corrected_sources == std::vector<int>{1, 4, 5});  // the named indices + 1
+  CHECK(parts_made == 3);
+  const std::vector<std::pair<int, bool>> expected = {
+      {1, true}, {2, false}, {3, false}, {4, true}, {5, true}};
+  CHECK(batch.points == expected);
+  CHECK(batch.frequencies == std::vector<double>{2.0, 3.0, 4.0, 5.0, 6.0});
+}
+
+// A point handed another sample's index stops by name on every rank and adds nothing: the
+// choice reads the index alone, so a call site's index off by one would choose for the
+// point by its neighbour's name.
+TEST_CASE("IdentificationV2 Maxwell run THE DRIVEN SWEEPS' CHOICE: a point handed another "
+          "sample's index stops by name on every rank",
+          "[identificationv2][Serial][Parallel]")
+{
+  const nlohmann::json config = {
+      {"Problem", {{"Type", "Driven"}, {"Output", "test_output"}}},
+      {"Model", {{"Mesh", "test.msh"}}},
+      {"Domains", {{"Materials", {{{"Attributes", {1}}}}}}},
+      {"Boundaries", nlohmann::json::object()},
+      {"Solver",
+       {{"Driven",
+         {{"Samples",
+           {{{"Type", "Linear"}, {"MinFreq", 2.0}, {"MaxFreq", 6.0}, {"FreqStep", 1.0}}}}}},
+        {"SurfaceResponseCorrection",
+         {{"Library", "fabrication-process.json"},
+          {"TargetInterfaces", {1}},
+          {"Developer", true},
+          {"IdentificationV2", true},
+          {"CorrectedFrequencies", {5.0}}}}}}};
+  const IoData iodata(config, false);
+  const auto &request = *iodata.solver.surface_response_correction;
+  const Units units(1.0, 1.0e-3);
+  std::vector<double> omegas;
+  for (double f : iodata.solver.driven.sample_f)
+  {
+    omegas.push_back(units.Nondimensionalize<Units::ValueType::FREQUENCY>(2 * M_PI * f));
+  }
+  REQUIRE(omegas.size() == 5);
+  struct Energy
+  {
+    double energy, loss_tangent;
+  };
+  struct Cached
+  {
+    double domain;
+    std::map<int, Energy> interfaces;
+  };
+  struct Counter
+  {
+    int added = 0;
+    void Add(std::array<std::unique_ptr<mfem::ParGridFunction>, 2>, const MaxwellFieldRaw &)
+    {
+      added++;
+    }
+    void AddNotCorrected(const MaxwellFieldRaw &) { added++; }
+  };
+  Counter batch;
+  const Cached cached{4.0, {{1, {1.0, 0.01}}}};
+  const auto hand = [&](std::size_t sample, double frequency)
+  {
+    try
+    {
+      AddDrivenSweepPoint(
+          batch, request, omegas, units, sample, cached, frequency, 1,
+          [] { return std::array<std::unique_ptr<mfem::ParGridFunction>, 2>{}; });
+    }
+    catch (const std::exception &e)
+    {
+      return std::string(e.what());
+    }
+    return std::string();
+  };
+  CHECK(hand(3, 5.0).empty());  // 5 GHz is sample 3: corrected
+  CHECK(hand(2, 4.0).empty());  // 4 GHz is sample 2: not named
+  const std::string after = hand(4, 5.0), before = hand(2, 5.0), past = hand(5, 6.0);
+  CAPTURE(after, before, past);
+  const auto names = [](const std::string &stop, const std::string &index)
+  {
+    return stop.find("GHz is not the sweep's sample of the index it was handed (" + index +
+                     " of 5)") != std::string::npos;
+  };
+  CHECK(names(after, "4"));
+  CHECK(names(before, "2"));
+  CHECK(names(past, "5"));
+  CHECK(batch.added == 2);          // a stopped point adds nothing
+  int stopped = names(after, "4");  // every rank's own stop, summed over the ranks
+  Mpi::GlobalSum(1, &stopped, Mpi::World());
+  CHECK(stopped == Mpi::Size(Mpi::World()));
 }

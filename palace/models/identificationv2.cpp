@@ -677,15 +677,18 @@ RouteIdentification(const config::ElectrostaticSolverData::ResponseCorrectionDat
   route->handover = std::move(wired.handover),
   route->owner_row = std::move(wired.owner_row);
   route->builds = std::move(wired.builds), route->handover_bytes = wired.handover_bytes;
+  route->checked = std::move(wired.checked);
   route->root = std::move(wiring);
   if (Mpi::Root(comm))
   {
     route->cells_input =
         std::make_unique<owners::OwnerCellsRootInput>(std::move(cells_input));
   }
-  Mpi::Print(comm,
-             "Identification v2 serving: the hand-over holds {:d} bytes on every rank\n",
-             route->handover_bytes);
+  Mpi::Print(
+      comm,
+      "Identification v2 serving: the hand-over holds {:d} bytes on the root and its "
+      "index {:d} bytes on every other rank\n",
+      route->handover_bytes, PackHandOverIndex(route->handover).size());
   // A FULL run: the serving plan on the root with its ledgers L1, L4, L2 (lane idv2-wire,
   // W2; a failing one is a named stop on every rank); an electrostatic run goes on with the
   // route held for the serving after its solve (W6b), a Maxwell one on

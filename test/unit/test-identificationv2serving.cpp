@@ -165,7 +165,8 @@ Planted PlantedRoute()
   w.handed.not_handed[static_cast<std::size_t>(NotHanded::kDomain)] = 1;
   w.handed.not_handed[static_cast<std::size_t>(NotHanded::kMetalSideUndecided)] = 1;
   w.handed.not_handed[static_cast<std::size_t>(NotHanded::kContent)] = 1;
-  HandOver &h = r.handover;
+  r.handover = RouteHandOver(HandOver());  // an empty hand-over, written explicitly
+  HandOver &h = r.handover.Whole();
   LookupAnswer served = Answer(LookupReason::kServed, {0, 1});
   served.candidates[0].reading = {1, 0}, served.candidates[1].reading = {0, 1};
   for (auto &c : served.candidates)
@@ -222,7 +223,7 @@ TEST_CASE("IdentificationV2 serving PLACEMENTS FROM THE HAND-OVER: each candidat
   {
     INFO("candidate " << k);
     const ServedCandidate &c = sp.candidates[k];
-    const LookupCandidate &lc = p.route.handover.owners[0].candidates[k];
+    const LookupCandidate &lc = p.route.handover.Whole().owners[0].candidates[k];
     const auto i_m = static_cast<std::size_t>(lc.reading.i_m);
     CHECK(c.placement.owner == 100);
     CHECK(c.placement.build == p.route.builds[lc.entry]);
@@ -269,11 +270,11 @@ TEST_CASE("IdentificationV2 serving PLACEMENTS FROM THE HAND-OVER: each candidat
   bad = sp.candidates[1];
   bad.placement.reading = {1, 1};  // entry 1 holds one reading
   CHECK(ServedFrameDiffers(bad, p.builds[1]).rfind("READING", 0) == 0);
-  LookupCandidate wrong = p.route.handover.owners[0].candidates[0];
+  LookupCandidate wrong = p.route.handover.Whole().owners[0].candidates[0];
   wrong.reading.i_m = 2;
   CHECK_THROWS_AS(MemberPlacement(owner, wrong, "e0"), std::logic_error);
   // The rows its map did not read go with the member placement (ruling WR-R50).
-  LookupCandidate unread = p.route.handover.owners[0].candidates[0];
+  LookupCandidate unread = p.route.handover.Whole().owners[0].candidates[0];
   unread.unread_contacts = {3, 7, 11};
   CHECK(MemberPlacement(owner, unread, "e0").unread_contacts == std::vector<int>{3, 7, 11});
 }
@@ -363,7 +364,8 @@ TEST_CASE("IdentificationV2 serving A NOT-BUILT OWNER WITHOUT A RUN OF ITS OWN i
   // it. The plan says it raw NOT-BUILT, never 'sections NOT-BUILT'; its cells read the
   // owner's word NOT-BUILT in the coverage as before (CellClassifier::Class).
   Planted p = PlantedRoute();
-  p.route.handover.owner_runs_off = {0, 1, 1, 2, 2}, p.route.handover.owner_runs = {4, 3};
+  p.route.handover.Whole().owner_runs_off = {0, 1, 1, 2, 2},
+  p.route.handover.Whole().owner_runs = {4, 3};
   const auto plan = PlanServing(p.route);
   using B = ServedBy;
   CHECK(plan.owner_by == std::vector<B>{B::kStoredModel, B::kRaw, B::kRaw, B::kRaw});
@@ -396,7 +398,8 @@ TEST_CASE("IdentificationV2 serving A METAL-RIGHT STATION: a served section land
   WiringRoot &w = *left.route.root;
   w.chains[1] =
       Chain({{0.0, 0.0, 0.0}, {0.0, 4.0, 0.0}, {4.0, 4.0, 0.0}, {4.0, 0.0, 0.0}}, true);
-  left.route.handover.runs[5] = Run(0, 4, -3.0, 2.0, Answer(LookupReason::kServed, {2}));
+  left.route.handover.Whole().runs[5] =
+      Run(0, 4, -3.0, 2.0, Answer(LookupReason::kServed, {2}));
   auto &L = w.stations.stations;
   L.s_lo[9] = -3.0, L.s_hi[9] = 0.0, L.s_lo[10] = 0.0, L.s_hi[10] = 2.0;
   w.stations.effective_side[9] = w.stations.effective_side[10] = -1;
@@ -431,8 +434,8 @@ TEST_CASE("IdentificationV2 serving A RUN'S PIECES OF PLACES NOT READ: their sta
   // Run 5 ([-2, 3] mesh units, 10 um on its chain) of one candidate, kept whole with two
   // pieces of places: from s = -2 every place read, from s = 1 the code 6.
   Planted p = PlantedRoute();
-  p.route.handover.runs[5].places_s = {-2.0, 1.0};
-  p.route.handover.runs[5].places = {0, 6};
+  p.route.handover.Whole().runs[5].places_s = {-2.0, 1.0};
+  p.route.handover.Whole().runs[5].places = {0, 6};
   const auto plan = PlanServing(p.route);
   CHECK(plan.stretches[3].run == 5);
   CHECK(plan.stretches[3].stretch.places_xi == std::vector<double>{0.0, 6.0});
@@ -443,7 +446,7 @@ TEST_CASE("IdentificationV2 serving A RUN'S PIECES OF PLACES NOT READ: their sta
   CHECK(plain.stretches[3].stretch.places_xi == std::vector<double>{0.0});
   CHECK(plain.stretches[3].stretch.unread_places == std::vector<std::uint8_t>{0});
   // Places that are not pieces x candidates: a defect, never a guess.
-  p.route.handover.runs[5].places = {0, 6, 1};
+  p.route.handover.Whole().runs[5].places = {0, 6, 1};
   CHECK_THROWS_AS(PlanServing(p.route), std::logic_error);
 }
 
@@ -464,7 +467,8 @@ TEST_CASE("IdentificationV2 serving A RUN'S END BESIDE A NODE BY ROUNDING IS THE
         Chain({{100.0, 100.0, 0.0}, {110.0, 100.0, 0.0}, {110.0, 110.0, 0.0}}, false);
     const double lo = at_start ? std::nextafter(10.0, 0.0) : 8.0,
                  hi = at_start ? 12.0 : std::nextafter(10.0, 20.0);
-    p.route.handover.runs[4] = Run(1, 9, lo, hi, Answer(LookupReason::kServed, {3, 2}));
+    p.route.handover.Whole().runs[4] =
+        Run(1, 9, lo, hi, Answer(LookupReason::kServed, {3, 2}));
     w.stations.stations.s_lo[6] = lo, w.stations.stations.s_hi[6] = hi;
     const SectionStretch s = PlanServing(p.route).stretches[2].stretch;
     CHECK(s.polyline == (at_start ? std::vector<double>{220, 200, 0, 220, 204, 0}
@@ -493,14 +497,15 @@ TEST_CASE("IdentificationV2 serving THE PLAN'S LEDGERS refuse what does not clos
   refused([](Planted &p) { p.route.root->stations.stations.s_lo[0] = -1.0; });  // no run
   refused([](Planted &p) { p.route.root->stations.chain[1] = 1; });             // 2 chains
   refused([](Planted &p) { p.route.root->stations.effective_side[1] = 1; });    // 2 sides
-  refused([](Planted &p) { p.route.handover.owner_runs[0] = 0; });              // kind 0
+  refused([](Planted &p) { p.route.handover.Whole().owner_runs[0] = 0; });      // kind 0
   refused([](Planted &p) { p.route.root->stations.effective_side.pop_back(); });  // columns
-  refused([](Planted &p) { p.route.handover.owners[0].candidates[1].entry = 9; });
+  refused([](Planted &p) { p.route.handover.Whole().owners[0].candidates[1].entry = 9; });
   refused([](Planted &p) { p.route.root.reset(); });
   // THE FIRST RUN (an empty index: nothing handed, nothing served): every count 0.
   ServingRoute empty;
   empty.root = std::make_unique<WiringRoot>();
-  empty.handover.owner_runs_off = {0};
+  empty.handover = RouteHandOver(HandOver());  // an empty hand-over, written explicitly
+  empty.handover.Whole().owner_runs_off = {0};
   const auto plan = PlanServing(empty);
   CHECK((plan.placements.empty() && plan.stretches.empty() && plan.owner_by.empty()));
   CHECK(ServingPlanLine(plan.ledger)

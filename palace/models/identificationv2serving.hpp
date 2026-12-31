@@ -29,22 +29,27 @@ namespace palace::identv2
 // they change only by a ruling.
 
 // THE HELD ROUTE (contract 2): what the seam of a Version-4 run keeps for the serving
-// after the solve. On every rank: the store, the kind of run, the hand-over with its
-// owners' OwnerList rows, the index's build names by entry index (LookupCandidate::entry
-// indexes them) and the hand-over's serialized size. On the root only (null elsewhere):
-// the wiring's root (the handed owners with their problems, spans and owned stretches, the
+// after the solve. On every rank: the store, the kind of run, the hand-over (read through
+// its accessors on every rank, its whole by Whole() on the root alone) with its owners'
+// OwnerList rows, the index's build names by entry index (LookupCandidate::entry indexes
+// them) and the hand-over's serialized size. On the root only (null elsewhere): the
+// wiring's root (the handed owners with their problems, spans and owned stretches, the
 // handed stations, the kept chains, the sheets) and P4's root input, from which the owner
 // cells are cut again after the solve (WR-R2 Q2: the seam's own run stays).
+// The store read's checked entries (WiredLookup::checked; on the root, empty elsewhere):
+// what the index rows of a rank's builds and the files of the section builds the serving
+// reads come from (a route made by hand fills them).
 struct ServingRoute
 {
   std::filesystem::path store;
   StoreRunKind run = StoreRunKind::kElectrostatic;
-  HandOver handover;
+  RouteHandOver handover;
   std::vector<std::int64_t> owner_row;
   std::vector<std::string> builds;
   std::size_t handover_bytes = 0;
   std::unique_ptr<WiringRoot> root;
   std::unique_ptr<owners::OwnerCellsRootInput> cells_input;
+  CheckedEntries checked;
 };
 
 // HOW A PIECE OF THE NEAR-EDGE REGION IS SERVED (contract 3, 4; WR-R2 Q3: the sections on a

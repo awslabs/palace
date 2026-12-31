@@ -24,6 +24,7 @@
 #include <nlohmann/json.hpp>
 #include "models/identificationv2cellread.hpp"
 #include "models/identificationv2contactruns.hpp"
+#include "models/identificationv2elementimage.hpp"
 #include "models/identificationv2maxwellsolve.hpp"
 #include "models/identificationv2servingcells.hpp"
 #include "models/identificationv2servingdevice.hpp"
@@ -283,6 +284,7 @@ TEST_CASE("IdentificationV2 serving THE SAMPLES' CLASSES AND ENERGIES: the hand 
   const SurfaceCells c_world = cells_of(world, mine, root ? &in : nullptr);
   const SurfaceCells c_self = cells_of(MPI_COMM_SELF, all, &in);
   const HandOver h = CellsHandOver();
+  const RouteHandOver held(h);
   ServedEnergies served = CellsServed();  // W4d: the units' spans and ends broadcast too
   served.covers[0].spans = {{{0.0, 0.5}, {0.5, 1.0}}};
   served.covers[0].span_unit = {{0, 1}};
@@ -306,10 +308,14 @@ TEST_CASE("IdentificationV2 serving THE SAMPLES' CLASSES AND ENERGIES: the hand 
   // The runs' words stay on the root (their one reader runs there).
   CHECK((root ? t_world.run_word == t_self.run_word : t_world.run_word.empty()));
   const std::vector<std::int64_t> owner_row = {1, 2, 3};
+  // The hand-over as the broadcast leaves it: the whole on the root, the index elsewhere.
+  const RouteHandOver held_world =
+      root ? RouteHandOver(h) : UnpackHandOverIndex(PackHandOverIndex(RouteHandOver(h)));
   const SegmentGrid k_world_grid(c_world.geometry.g.segments, c_world.geometry.g.R);
-  const CellClassifier k_world(c_world.geometry, k_world_grid, t_world, h, owner_row, 1.0);
+  const CellClassifier k_world(c_world.geometry, k_world_grid, t_world, held_world,
+                               owner_row, 1.0);
   const SegmentGrid k_self_grid(c_self.geometry.g.segments, c_self.geometry.g.R);
-  const CellClassifier k_self(c_self.geometry, k_self_grid, t_self, h, owner_row, 1.0);
+  const CellClassifier k_self(c_self.geometry, k_self_grid, t_self, held, owner_row, 1.0);
   // Every sample's class (the whole's of entry 0) against the route's sentence.
   const auto &r = c_self.result;
   std::int64_t checked = 0, wrong = 0;
@@ -350,7 +356,8 @@ TEST_CASE("IdentificationV2 serving THE SAMPLES' CLASSES AND ENERGIES: the hand 
   CHECK((t4.run_s == t_self.run_s && t4.run_raw == t_self.run_raw &&
          t4.run_end == t_self.run_end && t_world.run_s == t_self.run_s));
   const SegmentGrid k4_grid(c_self.geometry.g.segments, c_self.geometry.g.R);
-  const CellClassifier k4(c_self.geometry, k4_grid, t4, h4, owner_row, 1.0);
+  const RouteHandOver held4(h4);
+  const CellClassifier k4(c_self.geometry, k4_grid, t4, held4, owner_row, 1.0);
   std::int64_t differ = 0;
   for (std::size_t k = 0; k + 1 < r.sample_off.size(); k++)
   {
@@ -496,13 +503,16 @@ TEST_CASE("IdentificationV2 serving THE CELLS CUT AGAIN on a mesh: its boundary 
     CHECK(mesh.GetBdrAttribute(be) == bottom);
   }
   const HandOver h = CellsHandOver();
+  // The hand-over as the broadcast leaves it: the whole on the root, the index elsewhere.
+  const RouteHandOver held =
+      root ? RouteHandOver(h) : UnpackHandOverIndex(PackHandOverIndex(RouteHandOver(h)));
   CellClassTable t =
       root ? CellClassTableOf(h, CellsStations(h), CellsPlan(), CellsServed(), 2)
            : CellClassTable{};
   BroadcastCellClassTable(world, t);
   const std::vector<std::int64_t> owner_row = {1, 2, 3};
   const SegmentGrid classify_grid(cells.geometry.g.segments, cells.geometry.g.R);
-  const CellClassifier classify(cells.geometry, classify_grid, t, h, owner_row, 1.0);
+  const CellClassifier classify(cells.geometry, classify_grid, t, held, owner_row, 1.0);
   const int last = Mpi::Size(world) - 1, rank = Mpi::Rank(world);
   const SurfaceDensity flat = [](std::int32_t, std::size_t, int, const Point3 &)
   { return 1.0; };
@@ -565,13 +575,14 @@ TEST_CASE("IdentificationV2 serving THE BATCH'S CANDIDATE GRID: a process's own 
   const OwnerGeometry &g = cells.geometry.g;
   const SegmentGrid whole(g.segments, g.R);
   const HandOver h = CellsHandOver();
+  const RouteHandOver held(h);
   CellClassTable t =
       root ? CellClassTableOf(h, CellsStations(h), CellsPlan(), CellsServed(), 2)
            : CellClassTable{};
   BroadcastCellClassTable(world, t);
   const std::vector<std::int64_t> owner_row = {1, 2, 3};
-  const CellClassifier mine(cells.geometry, cells.grid, t, h, owner_row, 1.0);
-  const CellClassifier all(cells.geometry, whole, t, h, owner_row, 1.0);
+  const CellClassifier mine(cells.geometry, cells.grid, t, held, owner_row, 1.0);
+  const CellClassifier all(cells.geometry, whole, t, held, owner_row, 1.0);
   const auto same = [](const SampleKey &a, const SampleKey &b)
   {
     return std::tie(a.fixed, a.owner, a.run, a.slot_unit, a.run_unit, a.in_cover, a.wedge,
@@ -602,8 +613,9 @@ TEST_CASE("IdentificationV2 serving THE BATCH'S CANDIDATE GRID: a process's own 
   CHECK(same(mine.Key(port_label, ports[0]), all.Key(port_label, ports[0])));
   const mfem::ParMesh *cut_for = root ? nullptr : &mesh;
   const DevicePieces a =
-      DevicePiecesOf(cells.geometry, t, h, owner_row, mine, 1.0, cut_for);
-  const DevicePieces b = DevicePiecesOf(cells.geometry, t, h, owner_row, all, 1.0, cut_for);
+      DevicePiecesOf(cells.geometry, t, held, owner_row, mine, 1.0, cut_for);
+  const DevicePieces b =
+      DevicePiecesOf(cells.geometry, t, held, owner_row, all, 1.0, cut_for);
   REQUIRE(a.pieces.size() == b.pieces.size());
   REQUIRE(a.sites.size() == b.sites.size());
   for (std::size_t i = 0; i < a.pieces.size(); i++)
@@ -687,6 +699,7 @@ TEST_CASE(
   cells.result = RunOwnerCells(MPI_COMM_SELF, entries, all, cells.geometry,
                                MfemPieceRules(2), {}, nullptr, &in);
   const HandOver h = CellsHandOver();
+  const RouteHandOver held(h);
   ServedEnergies served = CellsServed();
   ServedRun &clip = served.runs.emplace_back();
   clip.run = 0, clip.owner = -1, clip.by = ServedBy::kSectionOwner;
@@ -708,7 +721,7 @@ TEST_CASE(
   CHECK_THROWS_AS(CellClassTableOf(h, CellsStations(h), plan, served, 2), std::logic_error);
   const std::vector<std::int64_t> owner_row = {1, 2, 3};
   const SegmentGrid classify_grid(cells.geometry.g.segments, cells.geometry.g.R);
-  const CellClassifier classify(cells.geometry, classify_grid, t, h, owner_row, 1.0);
+  const CellClassifier classify(cells.geometry, classify_grid, t, held, owner_row, 1.0);
   const SurfaceDensity density = [](std::int32_t, std::size_t f, int, const Point3 &x)
   { return (1.0 + double(f)) * (1.0 + x[0] + 2.0 * x[1] * x[1]); };
   const auto ledgers = ServingCellLedgers(MPI_COMM_SELF, cells, classify, 2, density);
@@ -845,6 +858,7 @@ TEST_CASE("IdentificationV2 serving THE PER-ENTRY ROWS: two unboxed entries of o
   cells.result = RunOwnerCells(MPI_COMM_SELF, entries, all, cells.geometry,
                                MfemPieceRules(2), {}, nullptr, &in);
   const HandOver h = CellsHandOver();
+  const RouteHandOver held(h);
   ServedEnergies served = CellsServed();
   served.covers[0].spans = {{{0.0, 0.5}, {0.5, 1.0}}};
   served.covers[0].span_unit = {{0, 1}};
@@ -863,7 +877,7 @@ TEST_CASE("IdentificationV2 serving THE PER-ENTRY ROWS: two unboxed entries of o
   CHECK(t.run_end == std::vector<double>{0.0, 1.0, 2.0});
   const std::vector<std::int64_t> owner_row = {1, 2, 3};
   const SegmentGrid classify_grid(cells.geometry.g.segments, cells.geometry.g.R);
-  const CellClassifier classify(cells.geometry, classify_grid, t, h, owner_row, 1.0);
+  const CellClassifier classify(cells.geometry, classify_grid, t, held, owner_row, 1.0);
   const SurfaceDensity density = [](std::int32_t e, std::size_t f, int, const Point3 &x)
   { return (1.0 + double(f)) * (e == 0 ? 1.0 + x[0] : (x[0] < 2.0 ? 1.0 : 0.0)); };
   const auto ledgers = ServingCellLedgers(MPI_COMM_SELF, cells, classify, 2, density);
@@ -956,6 +970,7 @@ TEST_CASE(
   served.records[0].units = {{1.5, 0.0, 0.0}, {0.5, 0.0, 0.0}};
   served.records[7].units = {{2.5, 0.0, 0.0}, {1.5, 0.0, 0.0}, {0.25, 0.0, 0.0}};
   const HandOver h = CellsHandOver();
+  const RouteHandOver held(h);
   const ServingPlan plan = CellsPlan();
   const CellClassTable t = CellClassTableOf(h, CellsStations(h), plan, served, 2);
   const std::vector<std::int64_t> owner_row = {1, 2, 3};
@@ -979,7 +994,7 @@ TEST_CASE(
     cells.result = RunOwnerCells(MPI_COMM_SELF, targets, all, cells.geometry,
                                  MfemPieceRules(2), {}, nullptr, &in);
     const SegmentGrid classify_grid(cells.geometry.g.segments, cells.geometry.g.R);
-    const CellClassifier classify(cells.geometry, classify_grid, t, h, owner_row, 1.0);
+    const CellClassifier classify(cells.geometry, classify_grid, t, held, owner_row, 1.0);
     return ServingCellLedgers(MPI_COMM_SELF, cells, classify, 2, density);
   };
   const auto ledgers = ledgers_of(entries), all_boxed = ledgers_of(boxed);
@@ -1170,6 +1185,7 @@ TEST_CASE("IdentificationV2 serving A STORED MODEL'S UNITS IN A BOX: one sub-slo
   served.records[0].units = {{1.5, 0.0, 0.0}, {0.5, 0.0, 0.0}};
   served.records[7].units = {{2.5, 0.0, 0.0}, {1.5, 0.0, 0.0}, {0.25, 0.0, 0.0}};
   const HandOver h = CellsHandOver();
+  const RouteHandOver held(h);
   const ServingPlan plan = CellsPlan();
   const CellClassTable t = CellClassTableOf(h, CellsStations(h), plan, served, 2);
   const std::vector<std::int64_t> owner_row = {1, 2, 3};
@@ -1187,7 +1203,7 @@ TEST_CASE("IdentificationV2 serving A STORED MODEL'S UNITS IN A BOX: one sub-slo
   cells.result = RunOwnerCells(MPI_COMM_SELF, entries, all, cells.geometry,
                                MfemPieceRules(2), {}, nullptr, &in);
   const SegmentGrid classify_grid(cells.geometry.g.segments, cells.geometry.g.R);
-  const CellClassifier classify(cells.geometry, classify_grid, t, h, owner_row, 1.0);
+  const CellClassifier classify(cells.geometry, classify_grid, t, held, owner_row, 1.0);
   const auto ledgers = ServingCellLedgers(MPI_COMM_SELF, cells, classify, 2, density);
   const auto near = [](double a, double b)
   { return std::abs(a - b) <= 1e-10 * (1.0 + std::abs(b)); };
@@ -1246,7 +1262,7 @@ TEST_CASE("IdentificationV2 serving A STORED MODEL'S UNITS IN A BOX: one sub-slo
     }
   }
   const SegmentGrid flipped_grid(cells.geometry.g.segments, cells.geometry.g.R);
-  const CellClassifier flipped(cells.geometry, flipped_grid, t, h, owner_row, 1.0);
+  const CellClassifier flipped(cells.geometry, flipped_grid, t, held, owner_row, 1.0);
   const auto ledgers_f = ServingCellLedgers(MPI_COMM_SELF, cells, flipped, 2, density);
   for (std::size_t f = 0; f < 2; f++)
   {
@@ -1518,6 +1534,7 @@ TEST_CASE(
   // A raw owner's pieces are raw; a part outside the table and a class naming a record
   // outside the flags are refused.
   const HandOver h = CellsHandOver();
+  const RouteHandOver held(h);
   const ServedEnergies served = DeviceRouteServed();
   const CellClassTable table =
       CellClassTableOf(h, CellsStations(h), CellsPlan(), served, 2);
@@ -1553,9 +1570,9 @@ TEST_CASE(
     const auto in = DeviceRouteRoot(bent);
     const auto geometry = BroadcastOwnerGeometry(MPI_COMM_SELF, &in, 1.0);
     const SegmentGrid classify_grid(geometry.g.segments, geometry.g.R);
-    const CellClassifier classify(geometry, classify_grid, table, h, owner_row, 1.0);
+    const CellClassifier classify(geometry, classify_grid, table, held, owner_row, 1.0);
     const DevicePieces pieces =
-        DevicePiecesOf(geometry, table, h, owner_row, classify, 1.0);
+        DevicePiecesOf(geometry, table, held, owner_row, classify, 1.0);
     CHECK(pieces.sites.size() == (bent ? 3u : 2u));
     CHECK((pieces.radius == 0.5 && pieces.tie_tolerance == 1e-9));
     for (std::size_t f = 0; f < 2; f++)
@@ -1588,10 +1605,10 @@ TEST_CASE(
       raw_geometry.raw[c] = (raw_geometry.row[c] == 2) ? kRawPartition : 0;
     }
     const SegmentGrid raw_classify_grid(raw_geometry.g.segments, raw_geometry.g.R);
-    const CellClassifier raw_classify(raw_geometry, raw_classify_grid, table, h, owner_row,
-                                      1.0);
+    const CellClassifier raw_classify(raw_geometry, raw_classify_grid, table, held,
+                                      owner_row, 1.0);
     const DevicePieces raw_pieces =
-        DevicePiecesOf(raw_geometry, table, h, owner_row, raw_classify, 1.0);
+        DevicePiecesOf(raw_geometry, table, held, owner_row, raw_classify, 1.0);
     const DeviceCells raw_cells = DeviceCellsAt(raw_pieces, raw_classify, table, flags, 0);
     CHECK(raw_cells.slots == std::vector<int>{10, 17});
     CHECK(std::get<0>(SegmentsOf(raw_cells)[3]) == 19);
@@ -1619,6 +1636,9 @@ TEST_CASE("IdentificationV2 serving THE DEVICE CELLS' ENERGIES: the hand route's
   const MPI_Comm world = Mpi::World();
   const bool root = Mpi::Root(world);
   const HandOver h = CellsHandOver();
+  // The hand-over as the broadcast leaves it: the whole on the root, the index elsewhere.
+  const RouteHandOver held =
+      root ? RouteHandOver(h) : UnpackHandOverIndex(PackHandOverIndex(RouteHandOver(h)));
   const ServedEnergies served = DeviceRouteServed();
   CellClassTable table = root
                              ? CellClassTableOf(h, CellsStations(h), CellsPlan(), served, 2)
@@ -1628,8 +1648,9 @@ TEST_CASE("IdentificationV2 serving THE DEVICE CELLS' ENERGIES: the hand route's
   const auto geometry = BroadcastOwnerGeometry(world, root ? &in : nullptr, 1.0);
   const std::vector<std::int64_t> owner_row = {1, 2, 3};
   const SegmentGrid classify_grid(geometry.g.segments, geometry.g.R);
-  const CellClassifier classify(geometry, classify_grid, table, h, owner_row, 1.0);
-  const DevicePieces pieces = DevicePiecesOf(geometry, table, h, owner_row, classify, 1.0);
+  const CellClassifier classify(geometry, classify_grid, table, held, owner_row, 1.0);
+  const DevicePieces pieces =
+      DevicePiecesOf(geometry, table, held, owner_row, classify, 1.0);
   std::vector<ServedRecord> all = served.records;
   all[0].cell_word = all[2].cell_word = kCellReadWord, all[5].cell_word = "D-ABSENT";
   const std::vector<ServedRecord> mine = root ? all : std::vector<ServedRecord>{};
@@ -2179,6 +2200,7 @@ TEST_CASE("IdentificationV2 serving THE DEVICE CELLS A RANK'S RULES CAN REACH: t
   const int size = Mpi::Size(world);
   const auto bits = [](double x) { return std::bit_cast<std::uint64_t>(x); };
   const HandOver h = CellsHandOver();
+  const RouteHandOver held(h);
   const ServedEnergies served = DeviceRouteServed();
   CellClassTable table = root
                              ? CellClassTableOf(h, CellsStations(h), CellsPlan(), served, 2)
@@ -2241,10 +2263,11 @@ TEST_CASE("IdentificationV2 serving THE DEVICE CELLS A RANK'S RULES CAN REACH: t
     const auto geometry = BroadcastOwnerGeometry(world, root ? &in : nullptr, 1.0);
     const std::vector<std::int64_t> owner_row = {1, 2, 3};
     const SegmentGrid classify_grid(geometry.g.segments, geometry.g.R);
-    const CellClassifier classify(geometry, classify_grid, table, h, owner_row, 1.0);
-    const DevicePieces whole = DevicePiecesOf(geometry, table, h, owner_row, classify, 1.0);
+    const CellClassifier classify(geometry, classify_grid, table, held, owner_row, 1.0);
+    const DevicePieces whole =
+        DevicePiecesOf(geometry, table, held, owner_row, classify, 1.0);
     const DevicePieces cut =
-        DevicePiecesOf(geometry, table, h, owner_row, classify, 1.0, &mesh);
+        DevicePiecesOf(geometry, table, held, owner_row, classify, 1.0, &mesh);
     CHECK((whole.cut_for == nullptr && cut.cut_for == &mesh));
     CHECK(cut.pieces.size() < whole.pieces.size());
     const auto same_point = [&](const Point3 &x, const Point3 &y)
@@ -2541,4 +2564,731 @@ TEST_CASE("IdentificationV2 serving THE ROOT'S CELLS DECIDE A REBUILD: two field
            bits(b.cell_bar) == bits(a.cell_bar) &&
            bits(b.cell_device_d) == bits(a.cell_device_d)));
   }
+}
+
+TEST_CASE(
+    "IdentificationV2 serving THE RUN HOLDING A FOOT BY CELLS: a list's cells give the "
+    "walk's run for every foot",
+    "[identificationv2][Serial]")
+{
+  // 1,200 lists on open and closed chains (one or two runs; tiling runs; shuffled runs;
+  // runs of many cells; empty and reversed spans; spans across a closed chain's start; a
+  // bound not finite or beyond four lengths): First(s) == Walk(s) at random feet, at every
+  // bound and its neighbours one ulp away and one length away, and at 0, L, +-4 L, the
+  // infinities and NaN. A fixed sequence (no library generator: the same lists on every
+  // platform).
+  std::uint64_t state = 20261229;
+  const auto U = [&state]()
+  {
+    state = state * 6364136223846793005ULL + 1442695040888963407ULL;
+    return static_cast<double>(state >> 11) / 9007199254740992.0;
+  };
+  const double inf = std::numeric_limits<double>::infinity();
+  long asked = 0, differ = 0, celled = 0, held = 0;
+  for (int trial = 0; trial < 1200; trial++)
+  {
+    const bool closed_chain = (trial % 2) == 0;
+    const double L = (trial % 7 == 0) ? 1.0 : 10.0 + 1e4 * U();
+    const int kind = trial % 12;
+    const std::size_t n = (kind == 0)   ? 1
+                          : (kind == 1) ? 2
+                                        : 48 + static_cast<std::size_t>(1500 * U() * U());
+    std::vector<double> lo(n), hi(n);
+    std::vector<std::uint8_t> cl(n);
+    double at = (kind == 9) ? -0.3 * L : 0.0;
+    const double step = L / static_cast<double>(n);
+    for (std::size_t p = 0; p < n; p++)
+    {
+      if (kind == 2)
+      {
+        lo[p] = at, hi[p] = at + step, at = hi[p];
+      }
+      else if (kind == 3 || kind == 9)
+      {
+        lo[p] = at, hi[p] = at + step * (0.2 + 1.6 * U()), at = hi[p];
+      }
+      else if (kind == 4)
+      {
+        lo[p] = L * U(), hi[p] = lo[p] + 5.0 * step * U();
+      }
+      else if (kind == 5)
+      {
+        lo[p] = L * U(), hi[p] = lo[p] + ((p % 3 == 0) ? 0.0 : (p % 3 == 1) ? -step : step);
+      }
+      else if (kind == 6)
+      {
+        lo[p] = L * U();
+        hi[p] = lo[p] + ((p % 97 == 0) ? L : (p % 31 == 0) ? 0.7 * L : step);
+      }
+      else if (kind == 7)
+      {
+        lo[p] = L * (0.9 + 0.1 * U()), hi[p] = lo[p] + 0.3 * L * U();
+      }
+      else if (kind == 8)
+      {
+        lo[p] = L * U();
+        hi[p] = (p == n / 2) ? ((trial % 24 < 12) ? inf : 9.0 * L) : lo[p] + step;
+      }
+      else
+      {
+        lo[p] = at + step * U(), hi[p] = lo[p] + 0.3 * step * U(), at += step;
+      }
+      cl[p] = (U() < 0.5) ? 1 : 0;
+    }
+    if (kind == 3 || kind == 10)
+    {
+      for (std::size_t p = n; p > 1; p--)
+      {
+        const auto q = static_cast<std::size_t>(U() * static_cast<double>(p));
+        std::swap(lo[p - 1], lo[q]), std::swap(hi[p - 1], hi[q]),
+            std::swap(cl[p - 1], cl[q]);
+      }
+    }
+    const RunCells cells(lo, hi, cl, closed_chain, L);
+    celled += cells.Walked() ? 0 : 1;
+    std::vector<double> feet;
+    for (int k = 0; k < 200; k++)
+    {
+      feet.push_back(L * (-0.2 + 1.4 * U()));
+    }
+    for (std::size_t p = 0; p < n; p += std::max<std::size_t>(1, n / 30))
+    {
+      for (const double b : {lo[p], hi[p]})
+      {
+        for (const double x :
+             {b, std::nextafter(b, -inf), std::nextafter(b, inf), b + L, b - L,
+              std::nextafter(b + L, inf), std::nextafter(b - L, -inf)})
+        {
+          feet.push_back(x);
+        }
+      }
+    }
+    for (const double x : {0.0, L, -L, 2 * L, 3.99 * L, 4.01 * L, -4.01 * L,
+                           std::nextafter(L, 0.0), std::nextafter(0.0, -1.0), inf, -inf,
+                           std::numeric_limits<double>::quiet_NaN(), 1e300, -1e300})
+    {
+      feet.push_back(x);
+    }
+    for (const double s : feet)
+    {
+      const auto a = cells.Walk(s), b = cells.First(s);
+      asked++, held += (a >= 0) ? 1 : 0, differ += (a != b) ? 1 : 0;
+    }
+  }
+  CAPTURE(asked, held, celled);
+  CHECK(differ == 0);
+  CHECK((asked > 500000 && held > 200000 && celled > 600));  // the cells were asked
+  CHECK_THROWS_AS(RunCells({0.0}, {1.0, 2.0}, {0}, false, 1.0), std::logic_error);
+}
+
+TEST_CASE("IdentificationV2 serving THE RUN HOLDING A FOOT BY CELLS: on a closed chain the "
+          "cell beyond each end of a run holds the feet the fold carries across that end",
+          "[identificationv2][Serial]")
+{
+  // Runs whose bounds lie whole lengths off the chain (lo = q w + j L, |j| <= 3, w the
+  // cells' width) and feet at each bound, one ulp off it and a length off it: the fold of
+  // s - lo, rounded at the scale of j L, holds a foot whose own folded place lies in the
+  // cell before the run's first cell. The cells reach it by the cell beyond each end alone
+  // (a cell is at least 2^-24 of the length): First(s) == Walk(s) for every foot, such feet
+  // are met, and none lies further than one cell off its run's cells.
+  long asked = 0, differ = 0, beyond = 0, farther = 0;
+  for (const double L : {1.0, 3.0, 7.25, 1234.5, 1e5 / 3.0})
+  {
+    for (const std::size_t n : {std::size_t{48}, std::size_t{97}, std::size_t{256}})
+    {
+      const double w = L / static_cast<double>(n);  // n placed runs: n cells
+      const auto cell = [&](double x)
+      {
+        const double c = std::floor(x / w);
+        return (c >= static_cast<double>(n)) ? n - 1
+                                             : static_cast<std::size_t>(std::max(c, 0.0));
+      };
+      for (int j = -3; j <= 2; j++)  // every bound within four lengths
+      {
+        std::vector<double> lo(n), hi(n);
+        std::vector<std::uint8_t> cl(n);
+        for (std::size_t p = 0; p < n; p++)
+        {
+          const std::size_t q = (p * 37 + static_cast<std::size_t>(j + 3)) % n;
+          lo[p] = static_cast<double>(q) * w + static_cast<double>(j) * L;
+          hi[p] = lo[p] + w * (0.5 + static_cast<double>(p % 3));
+          cl[p] = (p % 2 == 0) ? 1 : 0;
+        }
+        const RunCells cells(lo, hi, cl, true, L);
+        REQUIRE_FALSE(cells.Walked());
+        for (std::size_t p = 0; p < n; p++)
+        {
+          const double f = NonNegativeRemainder(lo[p], L),
+                       g = NonNegativeRemainder(hi[p], L);
+          for (const double s :
+               {f, std::nextafter(f, -L), std::nextafter(f, 2 * L), f + L, g,
+                std::nextafter(g, -L), std::nextafter(g, 2 * L), g - L, lo[p], hi[p],
+                std::nextafter(lo[p], -4 * L), std::nextafter(hi[p], 4 * L)})
+          {
+            const auto a = cells.Walk(s);
+            asked++, differ += (a != cells.First(s)) ? 1 : 0;
+            if (a < 0)
+            {
+              continue;
+            }
+            const auto r = static_cast<std::size_t>(a);
+            const double start = NonNegativeRemainder(lo[r], L);
+            const std::size_t first = cell(start), at = cell(NonNegativeRemainder(s, L));
+            const auto last =
+                static_cast<std::size_t>(std::floor((start + (hi[r] - lo[r])) / w));
+            const std::size_t from_first = (at + n - first) % n, own = last - first;
+            if (from_first > own)  // outside the cells the run's span touches
+            {
+              beyond++;
+              farther += (from_first != n - 1 && from_first != own + 1) ? 1 : 0;
+            }
+          }
+        }
+      }
+    }
+  }
+  CAPTURE(asked, beyond);
+  CHECK(differ == 0);
+  CHECK(beyond > 0);    // the feet the cell beyond an end alone holds
+  CHECK(farther == 0);  // the fold's rounding is below one cell
+}
+
+TEST_CASE(
+    "IdentificationV2 serving THE RUN HOLDING A FOOT BY CELLS: a classifier's long lists "
+    "key the walk's run",
+    "[identificationv2][Serial]")
+{
+  // The hand route's chain (straight along x: a foot's s is its x) with the home's [0, 2]
+  // cut into 70 tiles with gaps and 12 extra runs of their own stretches mixed in by run
+  // number; h 0's [2, 4] cut into 64 tiles listed shuffled with 12 extra runs among them,
+  // and its list led by 6 runs of another chain over the whole [2, 4]; h 1 keeps 3 runs (a
+  // walked list). At every midpoint between two bounds the key's run is the first of the
+  // list, in its order, on the foot's chain holding the foot: the oracle reads the
+  // hand-over.
+  const auto in = CellsRoot();
+  const auto geometry = BroadcastOwnerGeometry(MPI_COMM_SELF, &in, 1.0);
+  const SegmentGrid grid(geometry.g.segments, geometry.g.R);
+  std::uint64_t state = 20261230;
+  const auto U = [&state]()
+  {
+    state = state * 6364136223846793005ULL + 1442695040888963407ULL;
+    return static_cast<double>(state >> 11) / 9007199254740992.0;
+  };
+  HandOver h;
+  h.owners.resize(3);
+  HandedStations hs;
+  const auto add =
+      [&](std::uint8_t kind, std::int32_t stretch, double a, double b, int chain)
+  {
+    StationRun &run = h.runs.emplace_back();
+    run.claim_kind = kind, run.stretch = stretch, run.s_lo = a, run.s_hi = b;
+    run.answer.reason = LookupReason::kServed;
+    hs.stations.claim_kind.push_back(kind), hs.stations.stretch.push_back(stretch);
+    hs.stations.s_lo.push_back(a), hs.stations.s_hi.push_back(b), hs.chain.push_back(chain);
+    return static_cast<std::int64_t>(h.runs.size() - 1);
+  };
+  std::vector<double> bounds;
+  std::vector<std::int64_t> h0;
+  for (int p = 0, extra = 0; p < 70; p++)  // the home: tiles of stretches of ten, gaps
+  {
+    const double a = 2.0 * p / 70.0, b = a + (2.0 / 70.0) * (0.6 + 0.4 * U());
+    add(0, 100 + p / 10, a, b, 0), bounds.push_back(a), bounds.push_back(b);
+    if (p % 6 == 3 && extra++ < 12)
+    {
+      const double c = 2.0 * U(), d = c + 0.1 * U();
+      add(0, 200 + p, c, d, 0), bounds.push_back(c), bounds.push_back(d);
+    }
+  }
+  for (int i = 0; i < 6; i++)
+  {
+    h0.push_back(add(1, 400 + i, 2.0, 4.0, 1));  // another chain: never this foot's run
+  }
+  std::vector<std::int64_t> tiles;
+  for (int p = 0; p < 64; p++)
+  {
+    const double a = 2.0 + 2.0 * p / 64.0, b = a + (2.0 / 64.0) * (0.6 + 0.4 * U());
+    tiles.push_back(add(1, 300 + p / 8, a, b, 0)), bounds.push_back(a), bounds.push_back(b);
+  }
+  for (int i = 0; i < 12; i++)
+  {
+    const double c = 2.0 + 2.0 * U(), d = c + 0.1 * U();
+    tiles.push_back(add(1, 500 + i, c, d, 0)), bounds.push_back(c), bounds.push_back(d);
+  }
+  for (std::size_t p = tiles.size(); p > 1; p--)
+  {
+    std::swap(tiles[p - 1], tiles[static_cast<std::size_t>(U() * static_cast<double>(p))]);
+  }
+  h0.insert(h0.end(), tiles.begin(), tiles.end());
+  std::vector<std::int64_t> h1;
+  for (int p = 0; p < 3; p++)
+  {
+    const double a = 4.0 + 0.6 * p, b = a + 0.5;
+    h1.push_back(add(1, 600, a, b, 0)), bounds.push_back(a), bounds.push_back(b);
+  }
+  h.owner_runs = h0;
+  h.owner_runs.insert(h.owner_runs.end(), h1.begin(), h1.end());
+  h.owner_runs_off = {0, static_cast<std::int64_t>(h0.size()),
+                      static_cast<std::int64_t>(h0.size() + h1.size()),
+                      static_cast<std::int64_t>(h0.size() + h1.size())};
+  ServingPlan plan;
+  plan.owner_by.assign(3, ServedBy::kSectionNotBuilt), plan.owner_word.assign(3, "");
+  const CellClassTable t = CellClassTableOf(h, hs, plan, ServedEnergies{}, 1);
+  const std::vector<std::int64_t> owner_row = {1, 2, 3};
+  const RouteHandOver handed(h);
+  const CellClassifier classify(geometry, grid, t, handed, owner_row, 1.0);
+  const auto oracle = [&](std::span<const std::int64_t> list, double s)
+  {
+    for (const std::int64_t r : list)
+    {
+      const StationRun &run = h.runs[static_cast<std::size_t>(r)];
+      if (t.run_chain[static_cast<std::size_t>(r)] == 0 && run.s_lo <= s && s < run.s_hi)
+      {
+        return r;
+      }
+    }
+    return std::int64_t{-1};
+  };
+  std::vector<std::int64_t> home;
+  for (std::size_t r = 0; r < h.runs.size(); r++)
+  {
+    (h.runs[r].claim_kind == 0) ? home.push_back(static_cast<std::int64_t>(r)) : void();
+  }
+  std::sort(bounds.begin(), bounds.end());
+  long checked = 0, wrong = 0, held = 0;
+  for (std::size_t i = 0; i + 1 < bounds.size(); i++)
+  {
+    const double x = 0.5 * (bounds[i] + bounds[i + 1]);
+    if (!(bounds[i + 1] - bounds[i] > 1e-6) || x < 0.01 || x > 5.99 ||
+        std::abs(x - 2.0) < 1e-3 || std::abs(x - 4.0) < 1e-3)
+    {
+      continue;
+    }
+    const Point3 p = {x, 0.1, 0.0};
+    const PointOwner po = OwnerOfPoint(geometry.g, grid, p);
+    const SampleKey key = classify.Key(SampleLabelOf(geometry, po.owner), p);
+    const std::int64_t want = oracle((x < 2.0)   ? std::span<const std::int64_t>(home)
+                                     : (x < 4.0) ? std::span<const std::int64_t>(h0)
+                                                 : std::span<const std::int64_t>(h1),
+                                     x);
+    checked++, held += (want >= 0) ? 1 : 0, wrong += (key.run != want) ? 1 : 0;
+  }
+  CAPTURE(checked, held);
+  CHECK(wrong == 0);
+  CHECK((checked > 250 && held > 120 && home.size() >= kRunCellsLeast &&
+         h0.size() >= kRunCellsLeast && h1.size() < kRunCellsLeast));
+}
+
+namespace
+{
+
+// A field's class table in the copy form (the Maxwell serving's before its batch kept one
+// table): CellClassTableOf over a list of that field's records alone, each its part 0, its
+// record indices mapped back to the whole list's.
+CellClassTable CopiedFieldTable(const HandOver &h, const HandedStations &hs,
+                                const ServingPlan &plan, const ServedEnergies &whole,
+                                std::int32_t F)
+{
+  ServedEnergies one;
+  one.runs = whole.runs, one.covers = whole.covers;
+  std::vector<std::int64_t> index;
+  for (std::size_t k = 0; k < whole.records.size(); k++)
+  {
+    if (whole.records[k].record.field.field == F)
+    {
+      one.records.push_back(whole.records[k]);
+      one.records.back().record.field.field = 0;
+      index.push_back(static_cast<std::int64_t>(k));
+    }
+  }
+  CellClassTable t = CellClassTableOf(h, hs, plan, one, 1);
+  for (auto *v : {&t.owner_record, &t.run_record})
+  {
+    for (auto &k : *v)
+    {
+      k = (k >= 0) ? index.at(static_cast<std::size_t>(k)) : k;
+    }
+  }
+  return t;
+}
+
+bool SameClassTable(const CellClassTable &a, const CellClassTable &b, bool words)
+{
+  bool covers = a.covers.size() == b.covers.size();
+  for (std::size_t i = 0; covers && i < a.covers.size(); i++)
+  {
+    covers = a.covers[i].spans == b.covers[i].spans &&
+             a.covers[i].span_unit == b.covers[i].span_unit &&
+             a.covers[i].placement.owner == b.covers[i].placement.owner;
+  }
+  return covers && a.parts == b.parts && a.owner_by == b.owner_by &&
+         a.owner_record_by == b.owner_record_by && a.owner_record == b.owner_record &&
+         a.owner_cover == b.owner_cover && a.run_record == b.run_record &&
+         a.run_raw_off == b.run_raw_off && a.run_end_off == b.run_end_off &&
+         a.run_chain == b.run_chain && a.run_closed == b.run_closed &&
+         a.run_served == b.run_served && (!words || a.run_word == b.run_word) &&
+         a.run_raw == b.run_raw && a.run_end == b.run_end && a.run_s == b.run_s;
+}
+
+std::string TableDefectText(const std::function<void()> &make)
+{
+  try
+  {
+    make();
+  }
+  catch (const std::logic_error &e)
+  {
+    return e.what();
+  }
+  return "";
+}
+
+}  // namespace
+
+TEST_CASE(
+    "IdentificationV2 serving THE BATCH'S ONE CLASS TABLE: a field's record columns set "
+    "on the table of the field before are that field's table",
+    "[identificationv2][Serial][Parallel]")
+{
+  // The hand route's records at two fields, a served run's ends and h 0's cover: the table
+  // formed in place for field 1, then set to fields 0 and 1, equals at each step the copy
+  // form's table of that field in every member; on every rank, after the whole table's
+  // broadcast and then the record columns' alone, every member is the copy form's; a
+  // record's defect (a record twice at a field) has the copy form's text.
+  const MPI_Comm world = MPI_COMM_WORLD;
+  const bool root = Mpi::Root(world);
+  const HandOver h = CellsHandOver();
+  const HandedStations hs = CellsStations(h);
+  const ServingPlan plan = CellsPlan();
+  ServedEnergies served = CellsServed();
+  ServedRun &r0 = served.runs.emplace_back();
+  r0.run = 0, r0.owner = -1, r0.by = ServedBy::kSectionOwner, r0.ends = {0.0, 0.5, 1.0};
+  r0.raw_intervals = {{0.25, 0.5}};
+  const CellClassTable f0 = CopiedFieldTable(h, hs, plan, served, 0),
+                       f1 = CopiedFieldTable(h, hs, plan, served, 1);
+  CHECK(!SameClassTable(f0, f1, true));  // the two fields' tables differ
+  CellClassTable kept = CellClassTableOfField(h, hs, plan, served, 1);
+  CHECK(SameClassTable(kept, f1, true));
+  SetCellClassTableField(plan, served, 0, kept);
+  CHECK(SameClassTable(kept, f0, true));
+  SetCellClassTableField(plan, served, 1, kept);
+  CHECK(SameClassTable(kept, f1, true));
+  // On every rank: the whole table broadcast at field 0, then field 1's columns alone.
+  CellClassTable mine =
+      root ? CellClassTableOfField(h, hs, plan, served, 0) : CellClassTable{};
+  BroadcastCellClassTable(world, mine);
+  CHECK(SameClassTable(mine, f0, root));  // the runs' words stay on the root
+  root ? SetCellClassTableField(plan, served, 1, mine) : void();
+  BroadcastCellClassRecords(world, mine);
+  CHECK(SameClassTable(mine, f1, root));
+  // A defect: owner 0's record at field 1 twice.
+  ServedEnergies twice = served;
+  twice.records.push_back(twice.records[1]);
+  const std::string copied =
+      TableDefectText([&] { CopiedFieldTable(h, hs, plan, twice, 1); });
+  CHECK(copied.find("records 0 and 5 of one owner at part 0") != std::string::npos);
+  CHECK(TableDefectText([&] { CellClassTableOfField(h, hs, plan, twice, 1); }) == copied);
+  CellClassTable set = CellClassTableOfField(h, hs, plan, served, 0);
+  CHECK(TableDefectText([&] { SetCellClassTableField(plan, twice, 1, set); }) == copied);
+  CellClassTable empty;
+  CHECK_THROWS_AS(SetCellClassTableField(plan, served, 0, empty), std::logic_error);
+}
+
+TEST_CASE(
+    "IdentificationV2 serving THE LEDGERS' KEYS AND TERMS KEPT: a call that reads them "
+    "books the ledgers and the image counts of a call that forms them",
+    "[identificationv2][Serial]")
+{
+  // The hand route's cut on one rank, its class table at two parts. A density that counts a
+  // sample accepted by its image (outside by design where x < 1; unconverged where x > 5).
+  // Kept keys: a second call keys nothing and books the first's ledgers. Kept terms: a call
+  // forms a part's terms and counts; with the rank's counts put back (as the key's pass
+  // does), a call reading them evaluates no density, adds the counts back, and books the
+  // ledgers and leaves the counts of a call that forms them. Misuses stop.
+  const auto in = CellsRoot();
+  const auto entries = CellsEntries();
+  SurfaceCells cells;
+  cells.geometry = BroadcastOwnerGeometry(MPI_COMM_SELF, &in, 1.0);
+  cells.entries = entries;
+  for (const auto &t : CellsElements())
+  {
+    cells.boundary_elements.push_back(t.boundary_element);
+  }
+  cells.result = RunOwnerCells(MPI_COMM_SELF, entries, CellsElements(), cells.geometry,
+                               MfemPieceRules(2), {}, nullptr, &in);
+  const HandOver h = CellsHandOver();
+  const CellClassTable t =
+      CellClassTableOf(h, CellsStations(h), CellsPlan(), CellsServed(), 2);
+  const CellClassTable t2 = t;  // another table object of the same members
+  const std::vector<std::int64_t> owner_row = {1, 2, 3};
+  const SegmentGrid grid(cells.geometry.g.segments, cells.geometry.g.R);
+  const RouteHandOver held(h);
+  const CellClassifier classify(cells.geometry, grid, t, held, owner_row, 1.0);
+  const CellClassifier other(cells.geometry, grid, t2, held, owner_row, 1.0);
+  long evaluated = 0;
+  const SurfaceDensity density = [&](std::int32_t, std::size_t f, int, const Point3 &x)
+  {
+    evaluated++;
+    (x[0] < 1.0)   ? CountSampleAcceptedByImage(mfem::InverseElementTransformation::Outside)
+    : (x[0] > 5.0) ? CountSampleAcceptedByImage(mfem::InverseElementTransformation::Unknown)
+                   : void();
+    return (1.0 + double(f)) * (1.0 + x[0] + 2.0 * x[1] * x[1]);
+  };
+  const auto rows = [](const std::vector<CellLedger> &l)
+  {
+    std::vector<std::array<std::int64_t, 9>> out;
+    for (const CellLedger &x : l)
+    {
+      const auto r = x.Rows();
+      out.insert(out.end(), r.begin(), r.end());
+    }
+    return out;
+  };
+  const auto counts = []
+  {
+    return std::array<std::int64_t, 2>{SamplesOutsideByDesignOnRank(),
+                                       SamplesUnconvergedOnRank()};
+  };
+  const auto c0 = counts();
+  const auto plain = rows(ServingCellLedgers(MPI_COMM_SELF, cells, classify, 2, density));
+  const auto c1 = counts();
+  CHECK((c1[0] > c0[0] && c1[1] > c0[1] && !plain.empty()));
+  // The keys kept: the forming call and the reading call book the plain call's ledgers.
+  LedgerKeys keys;
+  CHECK(rows(ServingCellLedgers(MPI_COMM_SELF, cells, classify, 2, density, {}, &keys)) ==
+        plain);
+  CHECK((keys.formed && !keys.keyed.empty()));
+  CHECK(keys.keyed.capacity() == keys.keyed.size());  // kept with no spare capacity
+  CHECK(keys.box_shares.capacity() == keys.box_shares.size());
+  CHECK(rows(ServingCellLedgers(MPI_COMM_SELF, cells, classify, 2, density, {}, &keys)) ==
+        plain);
+  CHECK_THROWS_AS(ServingCellLedgers(MPI_COMM_SELF, cells, other, 2, density, {}, &keys),
+                  std::runtime_error);
+  // The terms kept: formed (with the counts of the call), the counts put back, then read.
+  LedgerTerms terms;
+  const auto before = counts();
+  CHECK(rows(ServingCellLedgers(MPI_COMM_SELF, cells, classify, 2, density, {}, nullptr,
+                                &terms)) == plain);
+  const auto formed = counts();
+  CHECK((terms.size() == 2 && terms[0].formed && terms[1].formed));
+  CHECK(terms[0].outside + terms[1].outside == formed[0] - before[0]);
+  CHECK(terms[0].unconverged + terms[1].unconverged == formed[1] - before[1]);
+  RestoreSamplesAcceptedByImage(before[0], before[1]);  // the key's pass puts its own back
+  const long evaluated_before = evaluated;
+  CHECK(rows(ServingCellLedgers(MPI_COMM_SELF, cells, classify, 2, density, {}, &keys,
+                                &terms)) == plain);
+  CHECK(evaluated == evaluated_before);  // no density read
+  CHECK(counts() == formed);             // the counts of a call that forms the terms
+  terms[1].term.pop_back();
+  CHECK_THROWS_AS(
+      ServingCellLedgers(MPI_COMM_SELF, cells, classify, 2, density, {}, nullptr, &terms),
+      std::runtime_error);
+  // A part's terms keep their cut, their keyed list's print and the caller's part: read
+  // on another cut (a copy: the same keyed list) or another keyed list (its print changed),
+  // a named stop. The print: the same list gives the same print; one entry changed, not.
+  LedgerTerms fresh;
+  ServingCellLedgers(MPI_COMM_SELF, cells, classify, 2, density, {}, nullptr, &fresh);
+  CHECK((fresh.size() == 2 && fresh[0].cells == &cells && fresh[1].part == 1 &&
+         fresh[0].part == 0 && fresh[1].list_print == keys.list_print));
+  const auto stop = [&](const SurfaceCells &c, LedgerTerms kept) -> std::string
+  {
+    try
+    {
+      ServingCellLedgers(MPI_COMM_SELF, c, classify, 2, density, {}, nullptr, &kept);
+    }
+    catch (const std::exception &e)
+    {
+      return e.what();
+    }
+    return {};
+  };
+  const SurfaceCells copy = cells;
+  CHECK(stop(copy, fresh).find("the kept terms were formed on another cut") !=
+        std::string::npos);
+  LedgerTerms other_list = fresh;
+  other_list[1].list_print ^= 1;
+  CHECK(stop(cells, other_list).find("the kept terms were formed on another keyed list") !=
+        std::string::npos);
+  auto changed = keys.keyed;
+  changed[0].entry += 1;
+  CHECK(KeyedListPrint(keys.keyed, cells.result) == keys.list_print);
+  CHECK(KeyedListPrint(changed, cells.result) != keys.list_print);
+  RestoreSamplesAcceptedByImage(c0[0], c0[1]);
+}
+
+TEST_CASE(
+    "IdentificationV2 serving THE LEDGERS' KEPT TERMS READ AS ANOTHER PART'S: a named "
+    "stop on every rank, by the Maxwell and the electrostatic routes' calls",
+    "[identificationv2][Serial][Parallel]")
+{
+  // The hand route's cut on every rank, its class table at two parts. THE MAXWELL ROUTE'S
+  // CALLS: a call a field F naming it (first_part F), the pass's terms read at the final:
+  // the plain call's ledgers; field 0's terms read by field 1's call stop (the form of a
+  // swap of two fields' terms). THE ELECTROSTATIC ROUTE'S: part F's terms formed by a
+  // one-part call naming F, read by the parts' call: its ledgers; parts 0 and 1 swapped
+  // stop. Each misuse on every rank and on the last rank alone: every rank stops, the
+  // root's text names the part.
+  const MPI_Comm world = MPI_COMM_WORLD;
+  const bool root = Mpi::Root(world), last = Mpi::Rank(world) + 1 == Mpi::Size(world);
+  const auto in = CellsRoot();
+  const auto entries = CellsEntries();
+  SurfaceCells cells;
+  cells.geometry = BroadcastOwnerGeometry(MPI_COMM_SELF, &in, 1.0);
+  cells.entries = entries;
+  for (const auto &t : CellsElements())
+  {
+    cells.boundary_elements.push_back(t.boundary_element);
+  }
+  cells.result = RunOwnerCells(MPI_COMM_SELF, entries, CellsElements(), cells.geometry,
+                               MfemPieceRules(2), {}, nullptr, &in);
+  const HandOver h = CellsHandOver();
+  const CellClassTable t =
+      CellClassTableOf(h, CellsStations(h), CellsPlan(), CellsServed(), 2);
+  const std::vector<std::int64_t> owner_row = {1, 2, 3};
+  const SegmentGrid grid(cells.geometry.g.segments, cells.geometry.g.R);
+  const RouteHandOver held(h);
+  const CellClassifier classify(cells.geometry, grid, t, held, owner_row, 1.0);
+  const SurfaceDensity density = [](std::int32_t, std::size_t f, int, const Point3 &x)
+  { return (1.0 + double(f)) * (1.0 + x[0] + 2.0 * x[1] * x[1]); };
+  const auto field = [&density](std::size_t F) -> SurfaceDensity
+  {
+    return [&density, F](std::int32_t e, std::size_t, int be, const Point3 &x)
+    { return density(e, F, be, x); };
+  };
+  const auto rows = [](const std::vector<CellLedger> &l)
+  {
+    std::vector<std::array<std::int64_t, 9>> out;
+    for (const CellLedger &x : l)
+    {
+      const auto r = x.Rows();
+      out.insert(out.end(), r.begin(), r.end());
+    }
+    return out;
+  };
+  const auto stopped = [&](const std::function<void()> &call, const std::string &cause)
+  {
+    std::string text;
+    try
+    {
+      call();
+    }
+    catch (const std::exception &e)
+    {
+      text = e.what();
+    }
+    CHECK(!text.empty());  // every rank
+    CHECK((!root || text.find(cause) != std::string::npos));
+  };
+  // The Maxwell route's calls.
+  LedgerKeys pass_keys, final_keys;
+  std::vector<LedgerTerms> field_terms(2);
+  for (std::size_t F = 0; F < 2; F++)
+  {
+    ServingCellLedgers(world, cells, classify, 1, field(F), {}, &pass_keys, &field_terms[F],
+                       F);
+  }
+  for (std::size_t F = 0; F < 2; F++)
+  {
+    const auto plain = rows(ServingCellLedgers(world, cells, classify, 1, field(F)));
+    LedgerTerms read = field_terms[F];
+    CHECK(rows(ServingCellLedgers(world, cells, classify, 1, field(F), {}, &final_keys,
+                                  &read, F)) == plain);
+  }
+  for (const bool everywhere : {true, false})
+  {
+    LedgerTerms swapped = field_terms[(everywhere || last) ? 0 : 1];
+    stopped(
+        [&]
+        {
+          ServingCellLedgers(world, cells, classify, 1, field(1), {}, &final_keys, &swapped,
+                             1);
+        },
+        "the kept terms are part 0's, not part 1's");
+  }
+  // The electrostatic route's calls.
+  LedgerKeys es_keys;
+  LedgerTerms part_terms(2);
+  for (std::size_t F = 0; F < 2; F++)
+  {
+    LedgerTerms one;
+    ServingCellLedgers(world, cells, classify, 1, field(F), {}, &es_keys, &one, F);
+    part_terms[F] = std::move(one.at(0));
+  }
+  const auto plain = rows(ServingCellLedgers(world, cells, classify, 2, density));
+  LedgerTerms read = part_terms;
+  CHECK(rows(ServingCellLedgers(world, cells, classify, 2, density, {}, nullptr, &read)) ==
+        plain);
+  for (const bool everywhere : {true, false})
+  {
+    LedgerTerms swapped = part_terms;
+    (everywhere || last) ? std::swap(swapped[0], swapped[1]) : void();
+    stopped(
+        [&]
+        { ServingCellLedgers(world, cells, classify, 2, density, {}, nullptr, &swapped); },
+        "the kept terms are part 1's, not part 0's");
+  }
+}
+
+TEST_CASE("IdentificationV2 serving THE BATCH'S CANDIDATE GRID: a port point alone makes a "
+          "process's blocks",
+          "[identificationv2][Serial][Parallel]")
+{
+  // The cut of THE CELLS CUT AGAIN's box in tetrahedra with port points along the whole
+  // chain: every process's grid answers every port point as the whole grid does. Without
+  // the port points some process other than the root (at 2 ranks and more) holds a point no
+  // element of its own reaches: its grid stops there by name.
+  const MPI_Comm world = MPI_COMM_WORLD;
+  const bool root = Mpi::Root(world);
+  mfem::Mesh serial =
+      mfem::Mesh::MakeCartesian3D(14, 2, 1, mfem::Element::TETRAHEDRON, 14.0, 2.0, 1.0);
+  for (int v = 0; v < serial.GetNV(); v++)
+  {
+    serial.GetVertex(v)[0] -= 1.0, serial.GetVertex(v)[1] -= 1.0;
+  }
+  int bottom = -1;
+  mfem::Array<int> vertices;
+  for (int be = 0; be < serial.GetNBE(); be++)
+  {
+    serial.GetBdrElementVertices(be, vertices);
+    bool z0 = true;
+    for (const int v : vertices)
+    {
+      z0 = z0 && serial.GetVertex(v)[2] == 0.0;
+    }
+    bottom = z0 ? serial.GetBdrAttribute(be) : bottom;
+  }
+  REQUIRE(bottom > 0);
+  mfem::ParMesh mesh(world, serial);
+  auto entries = CellsEntries();
+  entries[0].attributes = entries[1].attributes = {bottom};
+  const auto in = CellsRoot();
+  std::vector<Point3> ports;
+  for (double x = 0.25; x < 12.0; x += 0.5)
+  {
+    ports.push_back({x, 0.25, 0.0});
+  }
+  const SurfaceCells with = CutSurfaceCells(
+      world, mesh, entries, 2, 1.0, root ? &in : nullptr, root ? nullptr : &mesh, ports);
+  const SurfaceCells without = CutSurfaceCells(
+      world, mesh, entries, 2, 1.0, root ? &in : nullptr, root ? nullptr : &mesh);
+  const OwnerGeometry &g = with.geometry.g;
+  const SegmentGrid whole(g.segments, g.R);
+  long differ = 0, stopped = 0;
+  for (const Point3 &x : ports)
+  {
+    differ +=
+        (OwnerOfPoint(g, with.grid, x).owner != OwnerOfPoint(g, whole, x).owner) ? 1 : 0;
+    try
+    {
+      OwnerOfPoint(without.geometry.g, without.grid, x);
+    }
+    catch (const std::exception &)
+    {
+      stopped++;
+    }
+  }
+  CHECK(differ == 0);
+  double any = static_cast<double>(stopped);
+  Mpi::GlobalSum(1, &any, world);
+  CHECK((root ? stopped == 0 : true));
+  CHECK((Mpi::Size(world) == 1 || any > 0.0));  // the case sees a missed port point
 }

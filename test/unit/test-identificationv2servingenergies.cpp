@@ -14,6 +14,8 @@
 #include <vector>
 #include <mfem.hpp>
 #include <catch2/catch_test_macros.hpp>
+#include "fixtures.hpp"
+#include "identificationv2checkedentriestesting.hpp"
 #include "models/identificationv2library.hpp"
 #include "models/identificationv2servingenergies.hpp"
 #include "models/identificationv2servingplacing.hpp"
@@ -483,7 +485,8 @@ TEST_CASE("IdentificationV2 serving CHUNKS AND RANKS: a block's values at every 
   const auto index = ReadStoreIndex(EnergiesStore(), Options());
   const std::vector<double> excitation = {1.0, 1.0};
   const auto serve = [&](mfem::ParMesh &mesh, std::vector<ServedPlacement> block,
-                         std::int64_t budget, int basis = mfem::BasisType::GaussLobatto)
+                         std::int64_t budget, int basis = mfem::BasisType::GaussLobatto,
+                         ChunkRounds *rounds = nullptr)
   {
     DeviceFields fields(mesh, basis);
     HeldEntries held;
@@ -515,7 +518,8 @@ TEST_CASE("IdentificationV2 serving CHUNKS AND RANKS: a block's values at every 
             CHECK(chunk.walked.offsets.size() == chunk.members.size() + 1);
           }
           CHECK((budget > 1 || chunk.members.size() <= 1));
-        });
+        },
+        rounds);
     std::size_t applied = 0;
     for (const auto &o : out)
     {
@@ -523,6 +527,13 @@ TEST_CASE("IdentificationV2 serving CHUNKS AND RANKS: a block's values at every 
           (o.by == ServedBy::kStoredModel || o.by == ServedBy::kSectionDrive) ? 1 : 0;
     }
     CHECK(members == applied);  // every applied placement in one chunk, DRIVE's too
+    if (rounds != nullptr)  // the rounds told: the walk calls; the placements above budget
+    {
+      double walked = static_cast<double>(members);
+      Mpi::GlobalSum(1, &walked, mesh.GetComm());
+      CHECK(rounds->rounds == static_cast<double>(calls - 1));  // and the last call
+      CHECK(rounds->above == ((budget == 1) ? walked : 0.0));
+    }
     CHECK(calls >= ((members > 0) ? 1u : 0u));
     CHECK(last == 1);
     CHECK((out.empty() || out[0].passed_over.back() == "HOOK"));
@@ -566,6 +577,13 @@ TEST_CASE("IdentificationV2 serving CHUNKS AND RANKS: a block's values at every 
     mfem::ParMesh mesh(MPI_COMM_WORLD, serial);
     const auto one_chunk = serve(mesh, block, kServingTriangleBudget);
     const auto chunked = serve(mesh, block, 1);  // each placement a chunk of its own
+    // The rounds told: budget 1, every walked placement above it, a round each (the rank
+    // with the most); the settings' budget, none above, one round.
+    ChunkRounds one, all_once;
+    serve(mesh, block, 1, mfem::BasisType::GaussLobatto, &one);
+    serve(mesh, block, kServingTriangleBudget, mfem::BasisType::GaussLobatto, &all_once);
+    CHECK((one.rounds >= 1.0 && one.above >= 1.0));
+    CHECK((all_once.rounds == 1.0 && all_once.above == 0.0));
     // WR-R6 (a): a field of the same bits at every node gives the same bits at every rank
     // count (the serving's sums are partition-free given the point values).
     const auto bits =
@@ -1036,9 +1054,11 @@ TEST_CASE("IdentificationV2 serving THE PLAN'S PIECES IN BYTES: every field kept
   CHECK_THROWS_AS(UnpackServedStretches(run_bytes + "x"), std::runtime_error);
 }
 
-TEST_CASE("IdentificationV2 serving THE DRIVER: the blocks to the ranks, the fallback and "
-          "the section pass, one canonical list at every rank count",
-          "[identificationv2][Serial][Parallel]")
+TEST_CASE_METHOD(
+    palace::test::PerRankTempDir,
+    "IdentificationV2 serving THE DRIVER: the blocks to the ranks, the fallback and "
+    "the section pass, one canonical list at every rank count",
+    "[identificationv2][Serial][Parallel]")
 {
   HeldEntries all;
   ServingPlan plan;
@@ -1067,7 +1087,15 @@ TEST_CASE("IdentificationV2 serving THE DRIVER: the blocks to the ranks, the fal
   plan.stretches[0].stretch.places_xi = {0.0, 10.0};
   plan.stretches[0].stretch.unread_places = {12, 12};
   ServingRoute route;
-  route.store = EnergiesStore();
+  // The store as the section pass meets it: its section builds' entry.json gone (the pass
+  // holds them from the store read's checked files and opens none).
+  route.store = temp_dir / "store";
+  fs::copy(EnergiesStore(), route.store, fs::copy_options::recursive);
+  for (const auto &r : index.rows)
+  {
+    REQUIRE((r.family != "SECTION" || fs::remove(route.store / r.name / "entry.json")));
+  }
+  route.checked = StoreReadCheckedEntries(EnergiesStore(), Options());
   for (std::int64_t o = 0; o < 10; o++)
   {
     route.owner_row.push_back(100 + o);
@@ -1643,6 +1671,258 @@ TEST_CASE("IdentificationV2 serving MODEL-MALFORMED IN A BLOCK: a held model the
     CHECK(r.record.word == kModelMalformedWord);
     CHECK(r.pieces == 0);
   }
+}
+
+TEST_CASE("IdentificationV2 serving THE CHUNK'S BYTE LAW: the triangle budget counting the "
+          "field parts, the headroom, a cgroup limit's text and a rank's chunk by known "
+          "answer",
+          "[identificationv2][Serial][Parallel]")
+{
+  const double mib64 = 64.0 * 1024.0 * 1024.0;
+  CHECK(kChunkBytesLeast == mib64);
+  // The budget: floor(bytes / (once + a_part x parts)); at least 1; never above `most`.
+  CHECK(ChunkTriangleBudget(1000000, 6, kChunkBytesLines, mib64) == 19784);  // 3,392 B
+  CHECK(ChunkTriangleBudget(1000000, 24, kChunkBytesLines, mib64) == 9039);  // 7,424 B
+  CHECK(ChunkTriangleBudget(1000000, 3, kChunkBytesProjected, mib64) == 51781);
+  CHECK(ChunkTriangleBudget(1000000, 6, kChunkBytesLines, 100.0) == 1);
+  CHECK(ChunkTriangleBudget(1000, 6, kChunkBytesLines, mib64) == 1000);
+  CHECK(ChunkTriangleBudget(1000, 6, kChunkBytesLines, 0.0) == 1000);  // nothing measured
+  // The headroom: the total less the resident, never above the available, never below 0.
+  CHECK(HeadroomBytes(100.0, 30.0, 0.0) == 70.0);
+  CHECK(HeadroomBytes(100.0, 30.0, 50.0) == 50.0);
+  CHECK(HeadroomBytes(100.0, 130.0, 0.0) == 0.0);
+  CHECK(HeadroomBytes(0.0, 30.0, 50.0) == -1.0);  // not read: unknown
+  CHECK(CgroupLimitBytes("max\n") == 0.0);
+  CHECK(CgroupLimitBytes(" 8589934592\n") == 8589934592.0);
+  CHECK((CgroupLimitBytes("") == 0.0 && CgroupLimitBytes("12k") == 0.0));
+  // A rank's chunk: the floor on a chip node (5 % of 150 GB over 192 ranks is 39 MB), the
+  // run's scale on one rank holding 5.3 GB, the headroom's share on a full node; unknown
+  // headroom: no bound. A run that holds less never gets less than the floor.
+  CHECK(ChunkRankBytes(1.45e12, 1.5e11, 192) == mib64);
+  CHECK(ChunkRankBytes(1.45e12, 7.5e10, 192) == mib64);
+  CHECK(ChunkRankBytes(4.0e11, 5.3e9, 1) == 0.05 * 5.3e9);
+  CHECK(ChunkRankBytes(1.2e9, 1.5e11, 192) == (1.0 / 12.0) * 1.2e9 / 192.0);
+  CHECK(ChunkRankBytes(-1.0, 5.3e10, 1) == 0.05 * 5.3e10);
+  CHECK(ChunkRankBytes(-1.0, 0.0, 0) == mib64);
+  // The node's headroom: collective, the same on every rank; bounded by the total.
+  const NodeHeadroom node = GetNodeHeadroom(MPI_COMM_WORLD);
+  double v[2] = {node.bytes, static_cast<double>(node.ranks)}, w[2] = {v[0], v[1]};
+  Mpi::GlobalMin(2, v, MPI_COMM_WORLD);
+  Mpi::GlobalMax(2, w, MPI_COMM_WORLD);
+  CHECK((v[0] == w[0] && v[1] == w[1] && node.ranks >= 1));
+  CHECK((node.bytes < 0.0 || node.bytes <= node.total));
+}
+
+// THE NODES' READINGS COMBINED (NodeHeadroomOf, pure; GetNodeHeadroom over the ranks): a
+// headroom read wrong passes every output (the law's numbers are memory caps), so the
+// combination is held to known answers and the ranks' reduction to the hand one.
+TEST_CASE("IdentificationV2 serving THE NODES' HEADROOM: NodeHeadroomOf by known answer, "
+          "GetNodeHeadroom over the ranks equal to the hand reduction of their readings",
+          "[identificationv2][Serial][Parallel]")
+{
+  const auto same = [](const NodeHeadroom &a, const std::array<double, 6> &b)
+  {
+    return a.bytes == b[0] && a.total == b[1] && a.available == b[2] &&
+           a.resident_least == b[3] && a.resident_most == b[4] &&
+           static_cast<double>(a.ranks) == b[5];
+  };
+  const NodeMemory a = {100.0, 50.0, 30.0, 4}, b = {200.0, 120.0, 20.0, 8};
+  // One node: min(100 - 30, 50); two nodes of different readings, in either order.
+  CHECK(same(NodeHeadroomOf({&a, 1}), {50.0, 100.0, 50.0, 30.0, 30.0, 4.0}));
+  const std::vector<NodeMemory> ab = {a, b}, ba = {b, a};
+  CHECK(same(NodeHeadroomOf(ab), {50.0, 100.0, 50.0, 20.0, 30.0, 8.0}));
+  CHECK(same(NodeHeadroomOf(ba), {50.0, 100.0, 50.0, 20.0, 30.0, 8.0}));
+  // The available memory not read: the total less the resident (70 and 180: the least).
+  const std::vector<NodeMemory> no_available = {{100.0, 0.0, 30.0, 4},
+                                                {200.0, 0.0, 20.0, 8}};
+  CHECK(same(NodeHeadroomOf(no_available), {70.0, 100.0, 0.0, 20.0, 30.0, 8.0}));
+  // A total of 0 (nothing read) on one node: the refusal value -1 (unknown); no node: the
+  // default.
+  const std::vector<NodeMemory> unread = {a, {0.0, 50.0, 30.0, 2}};
+  CHECK(same(NodeHeadroomOf(unread), {-1.0, 0.0, 50.0, 30.0, 30.0, 4.0}));
+  CHECK(same(NodeHeadroomOf({}), {-1.0, 0.0, 0.0, 0.0, 0.0, 1.0}));
+  // Over the ranks: each rank's own reading (planted: they differ by rank, every other rank
+  // reads no available memory) against the hand reduction over the nodes of this run.
+  MPI_Comm comm = MPI_COMM_WORLD, node;
+  const int rank = Mpi::Rank(comm), P = Mpi::Size(comm);
+  MPI_Comm_split_type(comm, MPI_COMM_TYPE_SHARED, 0, MPI_INFO_NULL, &node);
+  int first = rank;  // a node's name: its lowest rank
+  Mpi::GlobalMin(1, &first, node);
+  MPI_Comm_free(&node);
+  const std::array<double, 3> own = {1000.0 + 10.0 * rank,
+                                     (rank % 2) ? 0.0 : 900.0 - 50.0 * rank, 5.0 + rank};
+  const std::array<double, 4> mine = {static_cast<double>(first), own[0], own[1], own[2]};
+  std::vector<double> all(4 * static_cast<std::size_t>(P));
+  MPI_Allgather(mine.data(), 4, MPI_DOUBLE, all.data(), 4, MPI_DOUBLE, comm);
+  constexpr double inf = std::numeric_limits<double>::infinity();
+  std::array<double, 6> hand = {inf, inf, inf, inf, -inf, -inf};
+  for (int i = 0; i < P; i++)
+  {
+    double resident = 0.0, ranks = 0.0;  // rank i's node: its ranks' sum and number
+    for (int j = 0; j < P; j++)
+    {
+      resident += (all[4 * j] == all[4 * i]) ? all[4 * j + 3] : 0.0;
+      ranks += (all[4 * j] == all[4 * i]) ? 1.0 : 0.0;
+    }
+    hand[0] = std::min(hand[0], HeadroomBytes(all[4 * i + 1], resident, all[4 * i + 2]));
+    hand[1] = std::min(hand[1], all[4 * i + 1]);
+    hand[2] = std::min(hand[2], all[4 * i + 2]);
+    hand[3] = std::min(hand[3], resident);
+    hand[4] = std::max(hand[4], resident);
+    hand[5] = std::max(hand[5], ranks);
+  }
+  CAPTURE(rank, P, hand[0], hand[3], hand[5]);
+  CHECK(same(GetNodeHeadroom(comm, &own), hand));
+  CHECK(static_cast<double>(GetNodeHeadroom(comm).ranks) == hand[5]);  // its own reading
+}
+
+TEST_CASE(
+    "IdentificationV2 serving THE RUN'S ROUNDS BY WHERE THE CELLS ARE: a rank's round "
+    "within the budget, the rounds' most near the most in all",
+    "[identificationv2][Serial]")
+{
+  using I = std::vector<int>;
+  using W = std::vector<std::int64_t>;
+  std::array<double, 2> load = {0.0, 0.0};
+  // Two ranks, two placements each of 10 triangles (one a round by the budget), one whose
+  // cells rank 0 holds and one rank 1's: the consecutive cut would put both rank-0-cell
+  // placements in round 0 (20 there, 40 summed); the schedule pairs them apart (20 = the
+  // most in all).
+  CHECK(ScheduleRounds(I{0, 0, 1, 1}, W{10, 10, 10, 10}, I{0, 1, 0, 1}, 2, 10, &load) ==
+        W{0, 1, 1, 0});
+  CHECK((load[0] == 20.0 && load[1] == 20.0));
+  // Every placement's cells on one rank: nothing to gain (the sum is the most in all); a
+  // new round opens only where the rank has room in none.
+  CHECK(ScheduleRounds(I{0, 1, 2, 3}, W{10, 10, 10, 10}, I{0, 0, 0, 0}, 4, 100, &load) ==
+        W{0, 0, 0, 0});
+  CHECK((load[0] == 40.0 && load[1] == 40.0));
+  // A placement above the budget is a round of its own on its rank, never cut; the largest
+  // first.
+  CHECK(ScheduleRounds(I{0, 0}, W{5, 50}, I{1, 0}, 2, 10) == W{1, 0});
+  CHECK(ScheduleRounds(I{}, W{}, I{}, 3, 10, &load).empty());
+  CHECK((load[0] == 0.0 && load[1] == 0.0));
+  CHECK_THROWS_AS(ScheduleRounds(I{0}, W{1}, I{2}, 2, 10), std::logic_error);
+  CHECK_THROWS_AS(ScheduleRounds(I{0, 1}, W{1}, I{0, 0}, 2, 10), std::logic_error);
+  // A sweep: one round a placement, a rank's round within the budget or one placement
+  // alone, the rounds' most summed never below the most in all, the same answer twice.
+  std::uint64_t x = 2024;
+  const auto next = [&](std::uint64_t m)
+  {
+    x = x * 6364136223846793005ULL + 1442695040888963407ULL;
+    return (x >> 33) % m;
+  };
+  for (int trial = 0; trial < 30; trial++)
+  {
+    const int ranks = 1 + trial % 6;
+    const std::int64_t budget = 30 + 7 * (trial % 4);
+    I owner, cell;
+    W w;
+    for (int k = 0; k < 5 + 9 * trial; k++)
+    {
+      owner.push_back(static_cast<int>(next(ranks)));
+      cell.push_back(static_cast<int>(next(ranks)));
+      w.push_back(1 + static_cast<std::int64_t>(next((trial % 5 == 0) ? 60 : 25)));
+    }
+    const auto round = ScheduleRounds(owner, w, cell, ranks, budget, &load);
+    REQUIRE(round.size() == w.size());
+    CHECK(ScheduleRounds(owner, w, cell, ranks, budget) == round);
+    std::map<std::pair<std::int64_t, int>, std::pair<std::int64_t, int>>
+        in;  // (round, rank)
+    for (std::size_t k = 0; k < w.size(); k++)
+    {
+      REQUIRE((round[k] >= 0 && round[k] < static_cast<std::int64_t>(w.size())));
+      auto &held = in[{round[k], owner[k]}];
+      held.first += w[k], held.second++;
+    }
+    for (const auto &[key, held] : in)
+    {
+      CHECK((held.first <= budget || held.second == 1));
+    }
+    CHECK(load[0] >= load[1]);
+  }
+}
+
+TEST_CASE(
+    "IdentificationV2 serving THE RUN'S ROUNDS: a stored model's record that takes no "
+    "candidate stops the run on every rank, named",
+    "[identificationv2][Serial][Parallel]")
+{
+  // The last rank's one placement is served by a stored model (its record's word) and
+  // takes candidate -1 (none): every rank stops, the placement and its rank named.
+  auto serial = DeviceBox(2);
+  mfem::ParMesh mesh(MPI_COMM_WORLD, serial);
+  const int P = Mpi::Size(MPI_COMM_WORLD), rank = Mpi::Rank(MPI_COMM_WORLD);
+  std::vector<ServedPlacement> block((rank == P - 1) ? 1 : 0);
+  std::vector<PlacementServing> out(block.size());
+  for (auto &o : out)
+  {
+    o.by = ServedBy::kStoredModel;
+  }
+  const HeldEntries held;
+  ChunkRounds made;
+  const std::string name = "placement 0 of rank " + std::to_string(P - 1) +
+                           " is served by a stored model and takes candidate -1 of 0";
+  std::string text;
+  CHECK_THROWS_AS(
+      [&]()
+      {
+        try
+        {
+          RoundsOfBlocks(mesh, block, out, held, Settings(), made);
+        }
+        catch (const std::runtime_error &e)
+        {
+          text = e.what();
+          throw;
+        }
+      }(),
+      std::runtime_error);
+  CHECK(text.rfind("IDENTIFICATION v2 STOP in the serving: ", 0) == 0);
+  CHECK(text.find(name) != std::string::npos);  // on every rank
+}
+
+// THE KEY'S PASS'S KEPT TERMS UNDER THE BATCH LAW (KeptTermsFields, pure): a count read
+// wrong passes every output (terms kept or formed again at the ledger are the same bits),
+// so the count is held to known answers: the running sum of the fields' own bytes with the
+// stored models' chunk's growth by kChunkResidentShare of them (x 1.05) within the slack.
+TEST_CASE("IdentificationV2 serving THE KEPT TERMS' SLACK: the fields that keep their "
+          "terms by known answer, the boundaries, and more slack never fewer fields",
+          "[identificationv2][Serial]")
+{
+  const double T = 1024.0 * 1024.0;  // a field's terms: 1 MiB on the node with the most
+  const double grown = 1.0 + kChunkResidentShare;  // 1.05: T a field takes 1.05 T
+  const std::vector<double> four(4, T);
+  // The slack exactly three fields' terms x 1.05: three of four keep theirs; a byte less,
+  // or three fields' terms alone (the chunk's growth not counted): two.
+  CHECK(KeptTermsFields(grown * (3.0 * T), four) == 3);
+  CHECK(KeptTermsFields(grown * (3.0 * T) - 1.0, four) == 2);
+  CHECK(KeptTermsFields(3.0 * T, four) == 2);
+  CHECK(KeptTermsFields(grown * (4.0 * T), four) == 4);
+  // One field: kept within the slack, else not; no field: none.
+  CHECK(KeptTermsFields(grown * T, std::vector<double>{T}) == 1);
+  CHECK(KeptTermsFields(grown * T - 1.0, std::vector<double>{T}) == 0);
+  CHECK(KeptTermsFields(T, std::vector<double>{T}) == 0);
+  CHECK(KeptTermsFields(T, std::vector<double>{}) == 0);
+  // Fields of no terms' bytes: kept at a slack of 0, none below it.
+  CHECK(KeptTermsFields(0.0, std::vector<double>(3, 0.0)) == 3);
+  CHECK(KeptTermsFields(-1.0, std::vector<double>(3, 0.0)) == 0);
+  // No law read (infinity): every field; a slack that is not a number: none.
+  CHECK(KeptTermsFields(std::numeric_limits<double>::infinity(), four) == 4);
+  CHECK(KeptTermsFields(std::numeric_limits<double>::quiet_NaN(), four) == 0);
+  // Fields of unequal bytes: the run from the first; a smaller field after it is not kept.
+  const std::vector<double> mixed = {T, 3.0 * T, T};
+  CHECK(KeptTermsFields(2.5 * T, mixed) == 1);
+  CHECK(KeptTermsFields(grown * (4.0 * T), mixed) == 2);
+  CHECK(KeptTermsFields(4.0 * T, mixed) == 1);
+  // More slack: as many fields or more.
+  std::size_t last = 0;
+  for (const double s : {-T, 0.0, 0.5 * T, T, 2.0 * T, 4.5 * T, 5.0 * T, 1.0e30})
+  {
+    const std::size_t kept = KeptTermsFields(s, mixed);
+    CHECK(kept >= last);
+    last = kept;
+  }
+  CHECK(last == 3);
 }
 
 }  // namespace palace::identv2

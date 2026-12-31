@@ -354,7 +354,7 @@ void FollowUnmatchedModes(std::map<int, ParticipationModeJoin> &joins,
 
 std::string RouteDigest(const ServingRoute &route)
 {
-  std::string bytes = PackHandOver(route.handover);
+  std::string bytes = PackHandOver(route.handover.Whole());
   bytes.append(reinterpret_cast<const char *>(route.owner_row.data()),
                route.owner_row.size() * sizeof(std::int64_t));
   return StationSha256Hex(bytes);
@@ -672,7 +672,8 @@ std::shared_ptr<const ServedSetRecord> ServedSetRecordOf(const ServingRoute &rou
       add(r->owner_weight[r->owners.back()]);
       continue;
     }
-    const StationRun &run = route.handover.runs.at(static_cast<std::size_t>(served.run));
+    const StationRun &run =
+        route.handover.Whole().runs.at(static_cast<std::size_t>(served.run));
     r->sections[{run.stretch, by, o.word}].push_back({run.s_lo, run.s_hi});
     auto &runs = r->section_runs[{run.stretch, by, o.word}];
     // A run of two pieces of places or more is held as its pieces, each with its weight.

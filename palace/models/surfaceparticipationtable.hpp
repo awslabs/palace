@@ -96,6 +96,12 @@ inline constexpr const char *kParticipationEconsPartialFlag = "ECONS-PARTIAL";
 inline constexpr const char *kParticipationV2ResolutionNotEvaluated =
     "resolution not evaluated under identification v2 (the settled test does not read "
     "this row: a boxed target entry or a box value)";
+// A driven point "CorrectedFrequencies" does not name (identificationv2maxwellrun.hpp's
+// NotCorrectedRows): its rows' reason and their information sentence.
+inline constexpr const char *kParticipationFrequencyNotCorrected =
+    "frequency not corrected (CorrectedFrequencies)";
+inline constexpr const char *kParticipationV2ResolutionNotCorrected =
+    "resolution not evaluated: frequency not corrected (CorrectedFrequencies)";
 
 // The summary word of a row (column `summary`; SUPERVISOR-RULINGS R5, lane v1wordscode).
 inline constexpr const char *kParticipationSummaryOk = "OK";

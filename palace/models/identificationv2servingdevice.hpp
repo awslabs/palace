@@ -65,7 +65,7 @@ struct DevicePieces
   const mfem::ParMesh *cut_for = nullptr;
 };
 DevicePieces DevicePiecesOf(const owners::BroadcastGeometry &geometry,
-                            const CellClassTable &table, const HandOver &handover,
+                            const CellClassTable &table, const RouteHandOver &handover,
                             std::span<const std::int64_t> owner_row,
                             const CellClassifier &classify, double to_um,
                             const mfem::ParMesh *cut_for = nullptr);
@@ -171,7 +171,9 @@ cutcell::PartitionCellRules DeviceCellRules(const mfem::ParFiniteElementSpace &f
 // THE DEVICE CELLS' ENERGIES OF FIELD PART f ON RULES FORMED (ruling WR-R34): record[i]
 // the record at f of the rules' i-th wanted slot; what DeviceCellEnergies sets, bit for
 // bit, with the same refusals (a record not one a slot is refused as one outside the
-// root's); its stage line. Collective.
+// root's); its stage line, with the rule points the integrand's tables of gradients
+// evaluated past their bound (ReferenceValueTable::GradientsPastCapOfProcess) summed over
+// the ranks. Collective.
 void DeviceCellEnergies(const cutcell::PartitionCellRules &rules,
                         const mfem::ParFiniteElementSpace &fespace,
                         const cutcell::CellIntegrand &q,
@@ -184,12 +186,12 @@ void DeviceCellEnergies(const cutcell::PartitionCellRules &rules,
 // DeviceCells::record of field f0 + i) whose cells are `cells` (SameCellGeometry) on one
 // space: what DeviceCellRules(fespace, cells, f0) once and DeviceCellEnergies(rules,
 // fespace, q[i], epsilon, record[i], to_joule, f0 + i, records) for each i set, BIT FOR
-// BIT, by cutcell::StreamPartitionCellEnergies (each element's rules built, read by every
-// field's sums and dropped), with the same stage lines in the same order (the build's
+// BIT, by cutcell::StreamPartitionCellEnergies (a block of elements' rules built, read by
+// every field's sums and dropped), with the same stage lines in the same order (the build's
 // seconds without the energies'). Every field's refusals before the build; a throw of the
 // build or of an integrand on any rank is told on every rank before the reductions.
-// Memory: one element's rules, per field 48 B a slot this process meets and its records.
-// Collective.
+// Memory: one block's rules (less than cutcell::kCellRulesBlockBytes beyond the element
+// that closes it), per field 48 B a slot this process meets and its records. Collective.
 void DeviceCellEnergiesStreamed(
     const mfem::ParFiniteElementSpace &fespace, std::span<const cutcell::CellIntegrand> q,
     const cutcell::Permittivity &epsilon, const DeviceCells &cells,
