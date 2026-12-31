@@ -215,6 +215,7 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     affine elements, such as straight tetrahedra, once per element instead of at every
     quadrature point. This lowers the peak memory at order 2 and above, typically by 30–50%
     on meshes with mostly straight elements.
+    [PR 1453](https://github.com/awslabs/palace/pull/1453).
 
 #### Bug Fixes
 
