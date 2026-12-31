@@ -1022,7 +1022,7 @@ std::size_t MaxwellFieldBatch::FieldsByLaw(const mfem::ParGridFunction &re,
 }
 
 void MaxwellFieldBatch::Add(std::array<std::unique_ptr<mfem::ParGridFunction>, 2> parts,
-                            const MaxwellFieldRaw &raw)
+                            const MaxwellFieldRaw &raw, bool last_field)
 {
   if (cap == kMaxwellFieldsByLaw)  // the run's first field: the batch law, once
   {
@@ -1031,7 +1031,7 @@ void MaxwellFieldBatch::Add(std::array<std::unique_ptr<mfem::ParGridFunction>, 2
   held.push_back(std::move(parts));
   raw_held.push_back(raw);
   raw_corrected.push_back(1);
-  if (held.size() >= cap)
+  if (held.size() >= cap && !last_field)  // at the last field: served by Finish
   {
     Serve();
   }
