@@ -1169,6 +1169,14 @@ void IoData::CheckConfiguration()
   {
     solver.linear.mg_smooth_order = std::max(2 * solver.order, 4);
   }
+  if (solver.linear.estimator_tol < 0.0)
+  {
+    // The flux projections add about their tolerance to the error indicator: keep it well
+    // below the refinement tolerance, which the indicator has to reach, and above
+    // round-off.
+    solver.linear.estimator_tol =
+        std::clamp(1.0e-2 * model.refinement.tol, 1.0e-10, 1.0e-4);
+  }
   // A FilmAttributes boundary not declared a Superconductor is the λ→0 London limit:
   // register it as a sheet with small effective L_ksq = λ⊥ = pec_lperp. The sheet
   // inductance is L_ksq = λ·coth(d/λ); take λ = pec_lperp in its thick-film limit d ≫ λ
