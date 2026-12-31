@@ -211,6 +211,13 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     GPU memory instead of 29.4 GiB. Results change at the level of the linear solver
     tolerance. SchemaVer 7-1-1
     [PR 1333](https://github.com/awslabs/palace/pull/1333).
+  - The sparse direct solvers SuperLU_DIST, STRUMPACK, and MUMPS, in real and in complex
+    arithmetic, are given the matrix without the rows and columns of the eliminated
+    essential unknowns, which the assembled matrix keeps with a unit diagonal and stored
+    zeros. For the coarse solve of the coplanar waveguide example with lumped ports, where
+    17.8% of the unknowns are eliminated, the matrix has 29% fewer entries and the
+    STRUMPACK factors have 29% fewer. Results change at the level of the linear solver
+    tolerance. [PR XXXX](https://github.com/awslabs/palace/pull/XXXX).
 
 #### Bug Fixes
 
