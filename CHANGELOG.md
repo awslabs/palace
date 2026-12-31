@@ -2106,8 +2106,7 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
 
   - THE FIXTURE FIX3D-A, A SYNTHETIC DEVICE SERVED BY THE BUILDERS' OWN ENTRIES: a pad in a
     pocket of the ground plane, two ground fingers, a round hole and a port face (no chip
-    data), its thin mesh, configuration
-    and a store of the builders' own entries at a TEST RECIPE defined in its generator
+    data), its thin mesh, configuration and a store of the builders' own entries at a TEST RECIPE defined in its generator
     (`test/identificationv2/fix3d/`; not in the builders' recipe table: one corner level, Order
     2, a coarser first row and wall bound, the product's one mode count, SYNTHETIC interface
     layers): the pocket's corner and the finger roots' window BUILT, the finger ends' window
@@ -2116,6 +2115,24 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     device against the store, the store read with every check and a planted byte of each pinned
     file refused by name, the bytes against MANIFEST.tsv, and the load check refusing the store
     for the public single-transmon library's layers. No Palace code or output changes.
+
+  - THE STORED MODELS' STAGE AND THE DRIVER ON THE FIXTURE FIX3D-A (tests only): new unit
+    cases (`test-identificationv2fix3dstage.cpp`, `test-identificationv2fix3drun.cpp`,
+    `test-identificationv2fix3dmaxwell.cpp`) on the device's route against its store: the
+    rounds with a real placement (the pocket's corner and the finger roots' window, eight
+    places) at triangle budgets the stage's own argument sets, every served record equal to
+    the bit across budgets and to one rank's serving; the key's pass by energy (every owner
+    kept under the product's constants on this small device; under constants that let the
+    line act and a density that empties one placement's region, that placement read raw,
+    counted and estimated, the other seven equal to the bit); the section runs at every rank
+    count equal to the bit; the per-part block on two parts of distinct contact readings and
+    records; the window stored NOT-BUILT read raw and counted, never a stop; a build re-made
+    while the stage holds it stopping the run at the served builds' second read, by name;
+    and the driver end to end, electrostatic, eigenmode (a 20 nH lumped port) and driven (a
+    50-ohm port at 5 GHz), every table against a kept reference
+    (`test/data/identificationv2/fix3d/expected-*/`, 175,714 B) at a bound per table read
+    from eight runs of one binary. The plan case pins the mesh's triangles by attribute and
+    its two conductors. No Palace code or output changes.
 
   - THE DEVICE-CUT BUILDERS' FOLLOW-UP (ruling P10BC-R70; lane idv2-p10f): THE PROBE OF A
     PIECE IS TAKEN WHERE THE MODEL IS (P10BC-R69): the metal of a problem's edge piece is
