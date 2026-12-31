@@ -211,6 +211,10 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     GPU memory instead of 29.4 GiB. Results change at the level of the linear solver
     tolerance. SchemaVer 7-1-1
     [PR 1333](https://github.com/awslabs/palace/pull/1333).
+  - The packed complex libCEED operators, which driven and eigenmode simulations with losses
+    use on CPUs, read only the six independent entries of the symmetric material tensors.
+    This takes 1% to 3% off the run time of large models.
+    [PR 1399](https://github.com/awslabs/palace/pull/1399).
 
 #### Bug Fixes
 
