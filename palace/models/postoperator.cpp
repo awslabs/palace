@@ -2052,7 +2052,8 @@ void PostOperator<solver_t>::MeasureLumpedPorts() const
   if constexpr (solver_t == ProblemType::EIGENMODE || solver_t == ProblemType::DRIVEN ||
                 solver_t == ProblemType::TRANSIENT)
   {
-    MeasureLumpedPorts(fem_op->GetLumpedPortOp().GetVoltages(*E));
+    MeasureLumpedPorts(
+        fem_op->GetLumpedPortOp().GetVoltages(*E, measurement_cache.freq.real()));
   }
   else
   {

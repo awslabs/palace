@@ -217,6 +217,46 @@ TEMPLATE_TEST_CASE("LowRankComplexUpdate matches a complex reference",
   CHECK(MaxError(x, x_ref) <= 1e-12);
 }
 
+TEST_CASE("LowRankComplexUpdate with partners", "[lowrank][Serial][Parallel][GPU]")
+{
+  // The nonsymmetric update y = a (g_0 v_0 v_2ᵀ + g_1 v_1 v_1ᵀ) x, where v_2 only projects.
+  MPI_Comm comm = Mpi::World();
+  const int n = 23 + Mpi::Rank(comm);
+  std::mt19937 gen(99 + Mpi::Rank(comm));
+  std::array<ComplexVector, 4> v = {ComplexVector(n), ComplexVector(n), ComplexVector(n),
+                                    ComplexVector(n)};
+  for (auto &vk : v)
+  {
+    vk.UseDevice(true);
+    FillRandom(vk, gen);
+  }
+  const auto &x = v[3];
+  const std::vector<std::complex<double>> g = {{0.3, -0.2}, {-0.5, 0.1}, 0.0};
+  const std::complex<double> a(0.7, -0.4);
+  const std::array<const ComplexVector *, 3> v_ptr = {&v[0], &v[1], &v[2]};
+  const LowRankComplexUpdate<false> update(comm, n, v_ptr, g, std::vector<int>{0, 0, 1},
+                                           std::vector<int>{2, 1, 2});
+  ComplexVector y(n);
+  y.UseDevice(true);
+  y = 0.0;
+  update.AddMult(x, y, a);
+
+  const auto v0 = Values(v[0]), v1 = Values(v[1]), v2 = Values(v[2]), xc = Values(x);
+  std::array<std::complex<double>, 2> dot = {};
+  for (int i = 0; i < n; i++)
+  {
+    dot[0] += v2[i] * xc[i];
+    dot[1] += v1[i] * xc[i];
+  }
+  Mpi::GlobalSum(2, dot.data(), comm);
+  std::vector<std::complex<double>> y_ref(n);
+  for (int i = 0; i < n; i++)
+  {
+    y_ref[i] = a * (g[0] * dot[0] * v0[i] + g[1] * dot[1] * v1[i]);
+  }
+  CHECK(MaxError(y, y_ref) <= 1e-12);
+}
+
 TEST_CASE("LowRankComplexUpdate with no terms", "[lowrank][Serial][Parallel][GPU]")
 {
   LowRankComplexUpdate<true> update(Mpi::World(), 5, {}, {}, {});

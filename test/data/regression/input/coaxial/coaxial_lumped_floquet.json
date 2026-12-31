@@ -1,0 +1,69 @@
+{
+  "Problem":
+  {
+    "Type": "Driven",
+    "Verbose": 2,
+    "Output": "postpro/lumped_floquet"
+  },
+  "Model":
+  {
+    "Mesh": "mesh/coaxial.msh",
+    "L0": 1.0e-3  // mm
+  },
+  "Domains":
+  {
+    "Materials":
+    [
+      {
+        "Attributes": [1],
+        "Permittivity": 2.08
+      }
+    ]
+  },
+  "Boundaries":
+  {
+    "PEC":
+    {
+      "Attributes": [2]
+    },
+    "Periodic":
+    {
+      // Across and along the axis z of the line.
+      "FloquetWaveVector": [0.05, 0.03, 0.04],
+      "BoundaryPairs": []
+    },
+    "LumpedPort":
+    [
+      {
+        "Index": 1,
+        "Attributes": [3],
+        "R": 100.0,
+        "Direction": "+R",
+        "Excitation": true
+      },
+      {
+        "Index": 2,
+        "Attributes": [4],
+        "R": 50.0,
+        "Direction": "+R"
+      }
+    ]
+  },
+  "Solver":
+  {
+    "Order": 3,
+    "Device": "CPU",
+    "Driven":
+    {
+      "Samples": [{"Type": "Point", "Freq": [5.0]}],
+      "SaveStep": 0
+    },
+    "Linear":
+    {
+      "Type": "Default",
+      "KSPType": "GMRES",
+      "Tol": 1.0e-9,
+      "MaxIts": 200
+    }
+  }
+}

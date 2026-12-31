@@ -148,6 +148,12 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     surface with a face on a plane through the center of its bounding box, such as a single
     plane across a periodic cell: the side its faces are traced from is then undefined.
     [PR 1295](https://github.com/awslabs/palace/pull/1295).
+  - With a Floquet wave vector, lumped ports which share an excitation index are now driven
+    in phase, unless `"ExcitationPhase"` is set, or they go through the unit cell. Before,
+    they followed the phase of the wave vector. The same holds for surface currents and
+    current dipoles. The voltages in `port-V.csv` are those of the physical field instead of
+    its periodic envelope.
+    [PR 1415](https://github.com/awslabs/palace/pull/1415).
 
 #### Performance Improvements
 
@@ -384,6 +390,11 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     none of their unknowns, which can happen with `"Order": 1`
     ([#1317](https://github.com/awslabs/palace/issues/1317)).
     [PR 1382](https://github.com/awslabs/palace/pull/1382).
+  - Fixed wave ports, lumped ports, surface currents, and current dipoles with a Floquet
+    wave vector (`Boundaries.Periodic.FloquetWaveVector`) in driven and eigenmode
+    simulations. They were applied to the periodic envelope of the field without the Floquet
+    phase, so that ports lost power and phases between ports and sources were wrong.
+    [PR 1415](https://github.com/awslabs/palace/pull/1415).
   - Fixed far-field extraction with a Floquet wave vector
     (`Boundaries.Periodic.FloquetWaveVector`): the Stratton-Chu integral took the periodic
     envelopes of the fields, without their Floquet phase.
