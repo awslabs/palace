@@ -407,12 +407,39 @@ download_patch(STRUMPACK_PATCH_FILES "${CMAKE_BINARY_DIR}/extern/STRUMPACK-patch
 # - statistics lines of the ordering and of the mapping of the elimination tree, printed
 #   only with the environment variable STRUMPACK_LAB_STATS, and (pts-lab3) the switches of
 #   the ordering study for the PT-Scotch separator ordering, each an environment variable
-#   (see ConfigureStrumpackLabSwitches in palace/linalg/strumpack.hpp)
+#   (see ConfigureStrumpackLabSwitches in palace/linalg/strumpack.hpp);
+# and (pts-lab4), each behind environment variables which are off when unset (see
+# ConfigureStrumpackLabSwitches and ConfigureStrumpackLabSwitchesSecondKey):
+# - four changes of the steps between the ordering and the factorization, and their
+#   statistics lines;
+# - the tree-parallel METIS ordering deals the rows without off-diagonal entries evenly to
+#   the leaves of the distributed tree;
+# - the rows without off-diagonal entries get fronts of their own, spread over the
+#   separator tree, for every tree which is built from a permutation (needs the patch
+#   before it);
+# - a profile of the distributed solve;
+# - a limit for the work of the subtree of one process in the proportional mapping, and
+#   its statistics line;
+# - two changes of the solve (matrix-vector products for one right-hand side column in
+#   the fronts with inverted factors; work arrays of the sequential part kept between
+#   solves);
+# - the profile also for solves with several right-hand side columns;
+# - statistics lines of the stored zeros of the matrix and of the connected components of
+#   its graph
 list(APPEND STRUMPACK_PATCH_FILES
   "${CMAKE_SOURCE_DIR}/extern/patch/STRUMPACK/strumpack_metis_tree.diff"
   "${CMAKE_SOURCE_DIR}/extern/patch/STRUMPACK/strumpack_ptscotch_ordering.diff"
   "${CMAKE_SOURCE_DIR}/extern/patch/STRUMPACK/strumpack_amalgamation_order.diff"
   "${CMAKE_SOURCE_DIR}/extern/patch/STRUMPACK/strumpack_lab_switches.diff"
+  "${CMAKE_SOURCE_DIR}/extern/patch/STRUMPACK/strumpack_setup_changes.diff"
+  "${CMAKE_SOURCE_DIR}/extern/patch/STRUMPACK/strumpack_metis_tree_isolated_lab.diff"
+  "${CMAKE_SOURCE_DIR}/extern/patch/STRUMPACK/strumpack_isolated_rows_lab.diff"
+  "${CMAKE_SOURCE_DIR}/extern/patch/STRUMPACK/strumpack_solve_profile.diff"
+  "${CMAKE_SOURCE_DIR}/extern/patch/STRUMPACK/strumpack_mapping_rule.diff"
+  "${CMAKE_SOURCE_DIR}/extern/patch/STRUMPACK/strumpack_mapping_rule_stats.diff"
+  "${CMAKE_SOURCE_DIR}/extern/patch/STRUMPACK/strumpack_solve_fixes.diff"
+  "${CMAKE_SOURCE_DIR}/extern/patch/STRUMPACK/strumpack_solve_profile_columns.diff"
+  "${CMAKE_SOURCE_DIR}/extern/patch/STRUMPACK/strumpack_lab_stats_components.diff"
 )
 
 include(ExternalProject)

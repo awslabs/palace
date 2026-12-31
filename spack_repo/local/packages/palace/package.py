@@ -312,9 +312,13 @@ class Palace(CMakePackage, CudaPackage, ROCmPackage):
             # LAB (pts-lab2), not for a pull request: the tree-parallel METIS ordering, the
             # PT-Scotch separator ordering patch (METIS orders the leaves), the numbering
             # of the fronts after the amalgamation of a separator tree, and statistics
-            # lines with (pts-lab3) the switches of the ordering study (see
-            # cmake/ExternalSTRUMPACK.cmake), from the commits of this branch which add
-            # the files.
+            # lines with (pts-lab3) the switches of the ordering study, and (pts-lab4)
+            # the setup changes, the two patches for the rows without off-diagonal
+            # entries, the solve profile, the mapping limit with its statistics line, the
+            # two changes of the solve, the profile of solves with several columns and the
+            # statistics lines of the stored zeros and of the connected components
+            # (see cmake/ExternalSTRUMPACK.cmake), from the commits of this branch which
+            # add the files.
             patch(
                 "https://raw.githubusercontent.com/awslabs/palace/"
                 "5878ebbc47aa5555e0aa0796aa194ea5d3f8dc40/extern/patch/STRUMPACK/"
@@ -341,6 +345,69 @@ class Palace(CMakePackage, CudaPackage, ROCmPackage):
                 "e332c54eba66b1f0cd14dc4d683a52d16eab2991/extern/patch/STRUMPACK/"
                 "strumpack_lab_switches.diff",
                 sha256="cb00b0cf553604548a0c1d305f95afb35dd36c00f1d3bbd98efca3772915706d",
+                when="@8.1.0",
+            ),
+            patch(
+                "https://raw.githubusercontent.com/awslabs/palace/"
+                "0075d65d1d2bc049b6ca7a3f94880f115a63f1f9/extern/patch/STRUMPACK/"
+                "strumpack_setup_changes.diff",
+                sha256="fd1855712dc9eb94762772cbbf81b21deee106ccb806adca4a168c3b4653e951",
+                when="@8.1.0",
+            ),
+            patch(
+                "https://raw.githubusercontent.com/awslabs/palace/"
+                "eaa3c444e23c85526c9e974a231a56efbfd9ae3e/extern/patch/STRUMPACK/"
+                "strumpack_metis_tree_isolated_lab.diff",
+                sha256="8d95489c5dd2fcb8dc49f517cb52aecd75684ec525792c1531c870856e0884c7",
+                when="@8.1.0",
+            ),
+            patch(
+                "https://raw.githubusercontent.com/awslabs/palace/"
+                "eaa3c444e23c85526c9e974a231a56efbfd9ae3e/extern/patch/STRUMPACK/"
+                "strumpack_isolated_rows_lab.diff",
+                sha256="c2ae891ff2cf6ac655f0c144687eb6eb423ebe4b148bcec498a4f6bd98f3d3eb",
+                when="@8.1.0",
+            ),
+            patch(
+                "https://raw.githubusercontent.com/awslabs/palace/"
+                "8147f5168c8b62fae53564dbef0cc34882ad6cd8/extern/patch/STRUMPACK/"
+                "strumpack_solve_profile.diff",
+                sha256="267d237dc3c50568d80f0418ffe98fd571af27873def63f54e4d7288ac461982",
+                when="@8.1.0",
+            ),
+            patch(
+                "https://raw.githubusercontent.com/awslabs/palace/"
+                "0e4f870f21c55062141c0dd878caac1c884eca3f/extern/patch/STRUMPACK/"
+                "strumpack_mapping_rule.diff",
+                sha256="e9a27f28517735c4eda5ebb6ebb125cb81e04709664101009bd11ed140e83180",
+                when="@8.1.0",
+            ),
+            patch(
+                "https://raw.githubusercontent.com/awslabs/palace/"
+                "0e4f870f21c55062141c0dd878caac1c884eca3f/extern/patch/STRUMPACK/"
+                "strumpack_mapping_rule_stats.diff",
+                sha256="89e22dbd1d30849ea82a83f7882fccf6267fb1eb37dc84240638f85d8ac0cefe",
+                when="@8.1.0",
+            ),
+            patch(
+                "https://raw.githubusercontent.com/awslabs/palace/"
+                "3f29ec4ffa2275ead7864d906885d720bee61fff/extern/patch/STRUMPACK/"
+                "strumpack_solve_fixes.diff",
+                sha256="973d2c14a3bcc047175d6e01d19aaa323a7d57b1a0aaadc13ebf7af09bf2fd73",
+                when="@8.1.0",
+            ),
+            patch(
+                "https://raw.githubusercontent.com/awslabs/palace/"
+                "f99424f43d61707c4a24294ae7698cfc8036822f/extern/patch/STRUMPACK/"
+                "strumpack_solve_profile_columns.diff",
+                sha256="fdbe67cfadf5ff4540fbc8a3785214b505579bef0ae11290fbe64c86e96aeb72",
+                when="@8.1.0",
+            ),
+            patch(
+                "https://raw.githubusercontent.com/awslabs/palace/"
+                "cffc611a07be87a0c028d3ea3a6e05edb3a423cf/extern/patch/STRUMPACK/"
+                "strumpack_lab_stats_components.diff",
+                sha256="20401bce3bc1f7a51cf0b78af264eb04ab222bc6a41708bd767db975db14392d",
                 when="@8.1.0",
             ),
         ],
