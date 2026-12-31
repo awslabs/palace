@@ -65,6 +65,17 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     block is refused already, and an empty list by the configuration schema. SchemaVer
     9-2-0
 
+  - THE WORDS OF A ROW WHERE `"StoredModelPlacing": "ByEnergy"` ACTED (texts; no number
+    changes): a row's information in `surface-participation.csv` reads
+    `3D models not placed: estimate D/U +- 5s/U of the row's energy` (U the row's
+    corrected energy), and a row not estimated by the sample gives its thin energy not
+    placed as a share of the row's energy; the docs say that the row's participation over
+    E_cons also moves by E_cons's own share, which no line estimates, and which records of
+    `surface-response-owners.csv` are served and how they sum to a corrected Type total.
+    A driven sweep's post-processed point whose frequency is not the sample of the index
+    it hands the choice of `"CorrectedFrequencies"` stops by name on every rank; the key's
+    refusal at load where the run holds no new route is named in every rank's stop.
+
   - THE CHOLESKY FRONTS OF STRUMPACK, CHOSEN BY THE PROBLEM TYPE (rulings CF-R1, CF-R2,
     CF-R11): for the symmetric positive definite matrix of an electrostatic or transient
     problem, STRUMPACK factors its dense fronts by Cholesky (`F11 = L L^H`, one triangular
@@ -3524,6 +3535,44 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
 
 #### Performance Improvements
 
+  - THE STORED MODELS' STAGE BY ITS PARTS (identification v2): after the stored models'
+    stage line, one log line gives what its rounds' seconds are made of (each part's own
+    seconds: the most, with its process, and the least; the parts whose seconds include a
+    wait for the slowest process are named, and the line integrals' seconds are each
+    process's own work), the line pieces held, given and
+    helped, the most stored triangles one process's cells and one node's processes receive
+    in a round, and by node (the processes that share a memory) the largest rise of the high
+    water, the processes whose mark moved, the owners' and the cells' side a round and the
+    placements held whole above the chunk. The stage's line integrals are levelled over the
+    processes: a process whose cells hold more line pieces than the mean (rounded up) gives
+    the rest to processes below it, a round's packets' payload within the chunk's bytes
+    (beyond it: a header a packet, the exchange's second copy on each side, so up to about
+    twice the chunk's bytes while a round travels, and the helped values, held until the
+    last exchange); a piece's
+    integrals are formed by one compiled body on the same numbers wherever they run (a piece
+    of a cell whose inverse Jacobian is not one to the bit at its points stays on its cell's
+    process). No value changes. The stored models' rounds are bounded on the receiving side
+    by node too: a round holds, for every node, at most its processes' chunks of the stored
+    triangles whose walls' cells are on that node (a placement above it a round of its own
+    there, counted); the parts line gives the most one process's cells and one node's
+    processes receive in a round with the bound and as the schedule without it would give.
+    A stated limit: one process's cells' receipts stay balanced, not bounded (they may still
+    receive many chunks in a round); the node's sum is what is bounded.
+  - THE SECTION PASS OPENS NO entry.json (identification v2): the store read before the
+    solve, which already reads every served build's entry.json over the processes and
+    checks it on the root against its sha256, keeps on the root each build's sha256 and box
+    parent (its entry.json's `box_of.parent`) and the bytes of the builds the section runs
+    name, held with the serving's route; a process asks the root for its builds' names
+    alone and receives their index rows, their parents' rows and those bytes in one
+    exchange, so that no process opens an entry.json in the section pass (each held
+    build's entry.npz is still read by its process). Every output is unchanged, at every
+    process count. A run serves and describes its section builds from the bytes its store
+    read checked: an entry.json changed on disk under the run changes nothing served from
+    them (the served builds' records are read from them too); an index row that pins other
+    bytes than the store read checked (the library changed during the run) holds its build
+    refused (JSON-SHA), its pieces served by the next candidate or raw and counted, as a
+    changed entry.json is.
+
   - THE SERVING'S ORCHESTRATION IN BYTES (identification v2): the stored 3D models are
     placed in rounds whose size follows a byte law (a stored triangle's bytes counting the
     field parts; a process's round 5 % of what the node with the least holds over the most
@@ -3970,6 +4019,18 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     width and precision as arguments instead of building and parsing a format string for
     every cell. No byte of any table changes; a table of 1,000,000 rows and 28 columns is
     written in 5.6 s where it took 12.2 s (one core).
+  - THE ELECTROSTATIC CELLS' ENERGIES BY A KEPT FORM OF THE POTENTIAL'S INTEGRAND, WITH
+    EVERY OUTPUT UNCHANGED: the device cells' energy of a solved potential evaluated its
+    gradient afresh at every point of the cut-cell rules (the element's values, the
+    nodal basis's reference gradients and the inverse Jacobian each time). It now takes
+    an element's values once, keeps the reference gradients of each rule point (at most
+    16 MiB a process; a point past it is evaluated as before) and, on an affine simplex,
+    the inverse Jacobian of the element's first point, as the Maxwell cells' integrand
+    does; the products are the same calls in the same order, so that every value is
+    unchanged to the bit. On a desktop window at 8 processes a source's cells' energies
+    take 0.22 s instead of 0.95 s (the device cells' stage of three sources 2.9 s
+    instead of 5.1 s). The energies' stage line of each source now also prints the rule
+    points evaluated past the 16-MiB bound, summed over the processes.
   - THE EDGE STAGE'S COMMON SUBDIVISION CHEAPER ON THE ROOT, AND THE STORE READ'S LINE
     READS ITS BLOCKS APART: a subdivision's incidences are placed by their lower nodes and
     sorted node by node, its split edges' sub-edges are merged into the others instead of

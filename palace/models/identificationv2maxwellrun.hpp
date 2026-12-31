@@ -5,6 +5,8 @@
 #define PALACE_MODELS_IDENTIFICATION_V2_MAXWELL_RUN_HPP
 
 #include <array>
+#include <cmath>
+#include <iomanip>
 #include <limits>
 #include <map>
 #include <memory>
@@ -19,6 +21,7 @@
 #include "models/identificationv2maxwellsolve.hpp"
 #include "models/identificationv2servingsolve.hpp"
 #include "models/surfaceparticipationtable.hpp"
+#include "utils/units.hpp"
 
 namespace mfem
 {
@@ -231,15 +234,29 @@ MaxwellFieldRaw MaxwellFieldRawOf(const CachedEnergies &cached, int point, doubl
 }
 
 // THE DRIVEN SWEEPS' CHOICE (the uniform and the adaptive sweep both call it): the point
-// post-processed at the sweep's sample `sample` (Driven "Samples"' index; the point and
-// source sample + 1) into `batch`: its raw energies of `cached` alone (AddNotCorrected)
-// when `request`'s "CorrectedFrequencies" does not name that sample, else with its parts
-// (`parts()`, made then only). True when the point is corrected.
+// post-processed at the sweep's sample `sample` (an index into Driven "Samples"' angular
+// frequencies `samples`, nondimensional in `units`; the point and source sample + 1) into
+// `batch`: its raw energies of `cached` alone (AddNotCorrected) when `request`'s
+// "CorrectedFrequencies" does not name that sample, else with its parts (`parts()`, made
+// then only). True when the point is corrected. Stops by name (on every rank: each calls
+// it alike) when the point's `frequency` (GHz) is not the sample of its index in GHz,
+// compared as the names are matched: the choice reads the index alone.
 template <typename Batch, typename CachedEnergies, typename MakeParts>
 bool AddDrivenSweepPoint(Batch &batch, const ResponseCorrection &request,
+                         const std::vector<double> &samples, const Units &units,
                          std::size_t sample, const CachedEnergies &cached, double frequency,
                          int excitation, MakeParts &&parts)
 {
+  MFEM_VERIFY(
+      sample < samples.size() &&
+          std::abs(units.Dimensionalize<Units::ValueType::FREQUENCY>(samples[sample]) /
+                       (2 * M_PI) -
+                   frequency) <= ResponseCorrection::kCorrectedFrequencyTolerance,
+      "identification v2: the driven point at "
+          << std::setprecision(12) << frequency
+          << " GHz is not the sweep's sample of the index it was handed (" << sample
+          << " of " << samples.size()
+          << "): \"CorrectedFrequencies\" would choose by another point");
   const auto raw =
       MaxwellFieldRawOf(cached, static_cast<int>(sample) + 1, frequency, excitation);
   if (!request.CorrectsSample(sample))

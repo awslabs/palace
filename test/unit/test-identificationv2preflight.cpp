@@ -1198,6 +1198,21 @@ TEST_CASE_METHOD(
     const Version4Run v4{store, StoreRunKind::kElectrostatic};
     HeldSeam seam = SeamHeld("M1", 3.8, temp_dir / store.filename(), profile, true, &v4);
     REQUIRE(seam.route != nullptr);
+    // The route carries the store read's checked entry of every build, on the root alone
+    // (its row's sha256: what the rows' parents and the section pass's files come from).
+    CHECK(seam.route->checked.size() == seam.route->builds.size());
+    CHECK((store != built || !root || !seam.route->builds.empty()));
+    StoreReadOptions developer;
+    developer.developer = true;
+    const auto rows =
+        root ? ReadStoreIndex(store, developer).rows : std::vector<StoreIndexRow>();
+    for (const auto &name : seam.route->builds)
+    {
+      const auto row = std::find_if(rows.begin(), rows.end(),
+                                    [&](const StoreIndexRow &r) { return r.name == name; });
+      REQUIRE(row != rows.end());
+      CHECK(seam.route->checked.at(name).sha256 == row->entry_json_sha256);
+    }
     const ServedSolve one = ServeHeldSeam(seam, 1.0, 1.0);
     const ServedSolve four = ServeHeldSeam(seam, 2.0, 4.0);
     REQUIRE(one.parts.size() == (root ? 2u : 0u));

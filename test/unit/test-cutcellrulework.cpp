@@ -11,10 +11,14 @@
 #include <algorithm>
 #include <array>
 #include <bit>
+#include <chrono>
 #include <cmath>
 #include <cstdint>
 #include <limits>
+#include <memory>
 #include <numeric>
+#include <set>
+#include <stdexcept>
 #include <vector>
 #include <mfem.hpp>
 #include <catch2/catch_test_macros.hpp>
@@ -657,6 +661,468 @@ TEST_CASE("CutCellRule work a list cut to the reach of a process's rules builds 
   none.dim = 3, none.reach = 1e300;
   none.lo.fill(std::numeric_limits<double>::infinity()), none.hi.fill(-none.lo[0]);
   CHECK((!none.Meets(0, -1e308, 1e308) && !none.Meets(2, 0.0, 0.0)));
+}
+
+namespace
+{
+
+// The potential's cells' integrand before its kept form (GridFunction::GetGradient at every
+// point, then eps grad . grad): the body the kept form is compared with, bit for bit.
+cutcell::CellIntegrand GetGradientDensity(const mfem::ParGridFunction &phi)
+{
+  const int dim = phi.ParFESpace()->GetParMesh()->SpaceDimension();
+  return [&phi, grad = mfem::Vector(dim), flux = mfem::Vector(dim)](
+             mfem::ElementTransformation &T, const mfem::DenseMatrix &eps) mutable
+  {
+    phi.GetGradient(T, grad);
+    eps.Mult(grad, flux);
+    return grad * flux;
+  };
+}
+
+// An anisotropic permittivity by attribute (symmetric, positive definite).
+void WorkPermittivity(int attribute, mfem::DenseMatrix &eps)
+{
+  const int n = eps.Height();
+  for (int i = 0; i < n; i++)
+  {
+    for (int j = 0; j < n; j++)
+    {
+      eps(i, j) = (i == j) ? 1.5 + 0.25 * i + 0.5 * (attribute % 2) : 0.125 * (i + j + 1);
+    }
+  }
+}
+
+// A smooth potential of degree above every order of the cases (no zero gradient on a
+// whole element), source k of four.
+void ProjectWorkPotential(mfem::ParGridFunction &phi, int k)
+{
+  const int dim = phi.ParFESpace()->GetParMesh()->SpaceDimension();
+  mfem::FunctionCoefficient f(
+      [dim, k](const mfem::Vector &x)
+      {
+        const double z = (dim == 3) ? x(2) : 0.3;
+        return std::sin(1.7 * x(0) + 0.4 * k) * (1.0 + x(1) * x(1)) + z * z * z * x(0) +
+               0.25 * k * x(1);
+      });
+  phi.ProjectCoefficient(f);
+}
+
+bool SameDouble(double a, double b)
+{
+  return std::bit_cast<std::uint64_t>(a) == std::bit_cast<std::uint64_t>(b);
+}
+
+// The bit case's meshes, CoarseMesh refined once: 0 no nodes; 2 curved of order 2; 1 and 3
+// the order-1 nodes Palace's meshes carry, of H1 (EnsureNodes) and of L2 (SetCurvature(1,
+// true)); 4 a nonconforming round on every other element, then H1 order-1 nodes (an
+// adaptive round's mesh).
+mfem::Mesh WorkMesh(int dim, int nodes)
+{
+  mfem::Mesh mesh = CoarseMesh(dim, (nodes == 2) ? 2 : 0);
+  mesh.UniformRefinement();
+  if (nodes == 4)
+  {
+    mesh.EnsureNCMesh(true);
+    mfem::Array<int> marked;
+    for (int e = 0; e < mesh.GetNE(); e += 2)
+    {
+      marked.Append(e);
+    }
+    mesh.GeneralRefinement(marked, 1);
+  }
+  if (nodes == 1 || nodes == 4)
+  {
+    mesh.EnsureNodes();
+  }
+  if (nodes == 3)
+  {
+    mesh.SetCurvature(1, true);
+  }
+  return mesh;
+}
+
+}  // namespace
+
+// A table of gradients (the potential's cells' integrand's kept reference gradients)
+// against MFEM's CalcDShape: the bits of the evaluation for every point of two H1 orders on
+// the tetrahedron and one on the triangle, kept below the byte law and evaluated past it
+// (counted), the same on a second reading; the other kinds of table refuse it, and it
+// refuses theirs.
+TEST_CASE("CutCellRule work the kept gradients are MFEM's evaluations to the bit",
+          "[CutCell][Serial]")
+{
+  const mfem::H1_TetrahedronElement h2(2), h3(3);
+  const mfem::H1_TriangleElement t2(2);
+  const mfem::IntegrationRule &ir = mfem::IntRules.Get(mfem::Geometry::TETRAHEDRON, 8);
+  const mfem::IntegrationRule &it = mfem::IntRules.Get(mfem::Geometry::TRIANGLE, 8);
+  // Room for 40 points of the third order's gradients and their entries.
+  auto gradients = cutcell::ReferenceValueTable::Gradients(40 * (20 * 3 * 8 + 400));
+  std::size_t different = 0, read = 0;
+  for (int pass = 0; pass < 2; pass++)
+  {
+    for (const mfem::FiniteElement *fe : {static_cast<const mfem::FiniteElement *>(&h3),
+                                          static_cast<const mfem::FiniteElement *>(&t2),
+                                          static_cast<const mfem::FiniteElement *>(&h2)})
+    {
+      const mfem::IntegrationRule &rule = (fe == &t2) ? it : ir;
+      for (int i = 0; i < rule.GetNPoints(); i++)
+      {
+        mfem::DenseMatrix fresh(fe->GetDof(), fe->GetDim());
+        fe->CalcDShape(rule.IntPoint(i), fresh);
+        const mfem::DenseMatrix &kept = gradients.Gradient(*fe, rule.IntPoint(i));
+        read++;
+        different +=
+            (kept.Height() == fresh.Height() && kept.Width() == fresh.Width()) ? 0 : 1;
+        for (int k = 0; k < fresh.Height() * fresh.Width() && different == 0; k++)
+        {
+          different += SameDouble(kept.Data()[k], fresh.Data()[k]) ? 0 : 1;
+        }
+      }
+    }
+  }
+  const auto points = static_cast<std::size_t>(2 * ir.GetNPoints() + it.GetNPoints());
+  INFO("points " << points << " kept " << gradients.Kept() << " past "
+                 << gradients.PastCap());
+  CHECK(different == 0);
+  CHECK(read == 2 * points);
+  CHECK(gradients.Kept() > 0);
+  CHECK(gradients.Kept() < points);
+  CHECK(gradients.PastCap() > 0);
+  CHECK(gradients.Kept() + gradients.PastCap() / 2 == points);
+  CHECK_THROWS_AS(gradients.Get(h2, ir.IntPoint(0)), mfem::ErrorException);
+  CHECK_THROWS_AS(gradients.VectorShape(h2, ir.IntPoint(0)), mfem::ErrorException);
+  cutcell::ReferenceValueTable values(false);
+  auto shapes = cutcell::ReferenceValueTable::VectorShapes(1 << 20);
+  CHECK_THROWS_AS(values.Gradient(h2, ir.IntPoint(0)), mfem::ErrorException);
+  CHECK_THROWS_AS(shapes.Gradient(h2, ir.IntPoint(0)), mfem::ErrorException);
+}
+
+// The byte law of a table of gradients and of one of vector shapes AT ITS BOUND, on the
+// entries of one element: an entry's bytes (the smallest table that keeps one point) are
+// at least its doubles and within 512 B more (the key, the two values' headers, the map's
+// link and hash and a bucket: about 140 B on a 64-bit build); a table of exactly k entries
+// keeps k distinct points and evaluates the next past the cap (on every reading), a table
+// a byte smaller keeps k - 1; the process's count of the points past the cap of its tables
+// of gradients.
+TEST_CASE("CutCellRule work a table's byte law holds at its bound", "[CutCell][Serial]")
+{
+  using Table = cutcell::ReferenceValueTable;
+  const mfem::H1_TetrahedronElement h2(2);
+  const mfem::ND_TetrahedronElement nd2(2);
+  const mfem::IntegrationRule &ir = mfem::IntRules.Get(mfem::Geometry::TETRAHEDRON, 8);
+  constexpr std::size_t k = 5;
+  REQUIRE(static_cast<std::size_t>(ir.GetNPoints()) > k);
+  for (const bool vector : {false, true})
+  {
+    INFO((vector ? "vector shapes" : "gradients"));
+    const mfem::FiniteElement &fe =
+        vector ? static_cast<const mfem::FiniteElement &>(nd2) : h2;
+    const auto make = [vector](std::size_t bytes)
+    { return vector ? Table::VectorShapes(bytes) : Table::Gradients(bytes); };
+    const auto ask = [&](Table &table, std::size_t i)
+    {
+      const auto &ip = ir.IntPoint(static_cast<int>(i));
+      const mfem::DenseMatrix &m =
+          vector ? table.VectorShape(fe, ip) : table.Gradient(fe, ip);
+      CHECK(m.Height() == fe.GetDof());
+    };
+    std::size_t none = 0, one = std::size_t{1} << 20;  // tables keeping no point, one
+    while (one - none > 1)
+    {
+      const std::size_t bytes = none + (one - none) / 2;
+      auto table = make(bytes);
+      ask(table, 0);
+      (table.Kept() == 1 ? one : none) = bytes;
+    }
+    const std::size_t entry = one;
+    const std::size_t doubles =
+        sizeof(double) * static_cast<std::size_t>(fe.GetDof() * fe.GetDim());
+    INFO("entry " << entry << " B, doubles " << doubles << " B");
+    CHECK(entry > doubles);
+    CHECK(entry <= doubles + 512);
+    auto exact = make(k * entry);
+    for (int pass = 0; pass < 2; pass++)
+    {
+      for (std::size_t i = 0; i <= k; i++)
+      {
+        ask(exact, i);
+      }
+    }
+    CHECK(exact.Kept() == k);
+    CHECK(exact.PastCap() == 2);
+    auto smaller = make(k * entry - 1);
+    for (std::size_t i = 0; i <= k; i++)
+    {
+      ask(smaller, i);
+    }
+    CHECK(smaller.Kept() == k - 1);
+    CHECK(smaller.PastCap() == 2);
+  }
+  // The process's count of the points tables of gradients evaluated past their cap (the
+  // electrostatic energies' stage line): every such point, and none of a table of shapes.
+  const std::size_t before = Table::GradientsPastCapOfProcess();
+  auto none = Table::Gradients(0);
+  auto shapes = Table::VectorShapes(0);
+  for (int i = 0; i < 3; i++)
+  {
+    none.Gradient(h2, ir.IntPoint(i));
+    shapes.VectorShape(nd2, ir.IntPoint(i));
+  }
+  none.Gradient(h2, ir.IntPoint(0));
+  CHECK(none.PastCap() == 4);
+  CHECK(shapes.PastCap() == 3);
+  CHECK(Table::GradientsPastCapOfProcess() - before == 4);
+}
+
+// The potential's kept integrand (PotentialDensity) against GetGradient's (the old body)
+// BIT FOR BIT: at every point of a rule of order 2p + 1 on every element visited in order
+// and again out of order (e, e', e), on boundary elements and on face-neighbour elements
+// (GetGradient's own; each followed by an own element), on simplices in 2D and 3D with no
+// nodes, H1 and L2 order-1 nodes, curved nodes of order 2 and after a nonconforming round,
+// at orders 1 to 4, and on hexahedra (the old call); a table of 2 KiB shared by three
+// potentials of two orders on one mesh (points past the cap) whose integrands meet every
+// point in turn; the energies of PartitionCellEnergies at both levels of every slot; a
+// null table refused. At every rank count (face neighbours on more than one).
+TEST_CASE("CutCellRule work the potential's kept integrand is GetGradient's to the bit",
+          "[CutCell][Serial][Parallel]")
+{
+  MPI_Comm comm = Mpi::World();
+  std::size_t different = 0, evaluated = 0, face_neighbours = 0;
+  // Each pair (kept, old) at every point in turn, the pairs in their order: integrands of
+  // several potentials meet each element one after the other.
+  using Pairs = std::vector<std::pair<cutcell::CellIntegrand *, cutcell::CellIntegrand *>>;
+  const auto compare =
+      [&](mfem::ParMesh &mesh, const Pairs &pairs, int order, bool boundary)
+  {
+    const int dim = mesh.SpaceDimension(), ne = mesh.GetNE();
+    mfem::DenseMatrix eps(dim);
+    mfem::IsoparametricTransformation T;
+    const auto each_pair = [&](mfem::ElementTransformation &E)
+    {
+      for (const auto &[kept, old] : pairs)
+      {
+        different += SameDouble((*kept)(E, eps), (*old)(E, eps)) ? 0 : 1;
+        evaluated++;
+      }
+    };
+    for (int k = 0; k < 2 * ne; k++)
+    {
+      const int e = (k < ne) ? k : (7 * k + 3) % ne;  // in order, then out of order
+      mesh.GetElementTransformation(e, &T);
+      WorkPermittivity(mesh.GetAttribute(e), eps);
+      const auto &ir = mfem::IntRules.Get(mesh.GetElementGeometry(e), 2 * order + 1);
+      for (int i = 0; i < ir.GetNPoints(); i++)
+      {
+        T.SetIntPoint(&ir.IntPoint(i));
+        each_pair(T);
+      }
+    }
+    for (int be = 0; boundary && be < std::min(mesh.GetNBE(), 8); be++)
+    {
+      mfem::ElementTransformation &B = *mesh.GetBdrElementTransformation(be);
+      const auto &ir = mfem::IntRules.Get(mesh.GetBdrElementGeometry(be), 2 * order + 1);
+      WorkPermittivity(1, eps);
+      for (int i = 0; i < ir.GetNPoints(); i++)
+      {
+        B.SetIntPoint(&ir.IntPoint(i));
+        each_pair(B);
+      }
+    }
+    // Face-neighbour elements (their data exchanged; GetGradient's own), each followed by
+    // an own element's point: a transformation not kept leaves the kept state as it was.
+    const int nfn = boundary ? std::min(mesh.GetNFaceNeighborElements(), 16) : 0;
+    for (int fn = 0; fn < nfn; fn++, face_neighbours++)
+    {
+      mfem::ElementTransformation &F = *mesh.GetFaceNbrElementTransformation(fn);
+      const auto &ir = mfem::IntRules.Get(F.GetGeometryType(), 2 * order + 1);
+      WorkPermittivity(2, eps);
+      for (int i = 0; i < ir.GetNPoints(); i++)
+      {
+        F.SetIntPoint(&ir.IntPoint(i));
+        each_pair(F);
+      }
+      if (ne > 0)
+      {
+        mesh.GetElementTransformation(fn % ne, &T);
+        T.SetIntPoint(&ir.IntPoint(0));
+        each_pair(T);
+      }
+    }
+  };
+  for (const int dim : {2, 3})
+  {
+    for (const int nodes : {0, 1, 2, 3, 4})
+    {
+      auto serial = WorkMesh(dim, nodes);
+      mfem::ParMesh mesh(comm, serial);
+      mesh.ExchangeFaceNbrData();
+      for (const int p : {1, 2, 3, 4})
+      {
+        INFO("dim " << dim << " nodes " << nodes << " order " << p);
+        mfem::H1_FECollection fec(p, dim);
+        mfem::ParFiniteElementSpace fespace(&mesh, &fec);
+        mfem::ParGridFunction phi(&fespace);
+        ProjectWorkPotential(phi, p);
+        phi.ExchangeFaceNbrData();
+        auto kept = cutcell::PotentialDensity(phi), old = GetGradientDensity(phi);
+        compare(mesh, {{&kept, &old}}, p, true);
+        CHECK(different == 0);
+        const std::vector<int> slots = {5, 0, 3};
+        const auto a = cutcell::PartitionCellEnergies(
+            fespace, cutcell::PotentialDensity(phi), WorkPermittivity, DenseEdge(dim), 0.06,
+            1e-12, slots);
+        const auto b = cutcell::PartitionCellEnergies(fespace, GetGradientDensity(phi),
+                                                      WorkPermittivity, DenseEdge(dim),
+                                                      0.06, 1e-12, slots);
+        REQUIRE(a.size() == slots.size());
+        for (std::size_t k = 0; k < slots.size(); k++)
+        {
+          CHECK((SameDouble(a[k][0], b[k][0]) && SameDouble(a[k][1], b[k][1])));
+          CHECK(a[k][1] > 0.0);
+        }
+      }
+      // Three potentials on one shared table of 2 KiB (points past its cap), two of order 2
+      // on one space and one of order 1, their integrands at every point in turn (each
+      // takes its own potential's values at an element, whatever integrand met the element
+      // before), then two of them again in the other order.
+      mfem::H1_FECollection fec1(1, dim), fec2(2, dim);
+      mfem::ParFiniteElementSpace space1(&mesh, &fec1), space2(&mesh, &fec2);
+      mfem::ParGridFunction phi1(&space1), phi2(&space2), phi3(&space2);
+      ProjectWorkPotential(phi1, 1);
+      ProjectWorkPotential(phi2, 2);
+      ProjectWorkPotential(phi3, 3);
+      const auto table = std::make_shared<cutcell::ReferenceValueTable>(
+          cutcell::ReferenceValueTable::Gradients(2048));
+      auto kept1 = cutcell::PotentialDensity(phi1, table), old1 = GetGradientDensity(phi1);
+      auto kept2 = cutcell::PotentialDensity(phi2, table), old2 = GetGradientDensity(phi2);
+      auto kept3 = cutcell::PotentialDensity(phi3, table), old3 = GetGradientDensity(phi3);
+      compare(mesh, {{&kept1, &old1}, {&kept2, &old2}, {&kept3, &old3}}, 2, false);
+      compare(mesh, {{&kept3, &old3}, {&kept1, &old1}}, 2, false);
+      CHECK(different == 0);
+      CHECK(table->Kept() > 0);
+      CHECK((mesh.GetNE() == 0 || table->PastCap() > 0));
+      CHECK_THROWS_AS(cutcell::PotentialDensity(phi1, nullptr), std::invalid_argument);
+    }
+  }
+  // Hexahedra: no kept form (GetGradient's own call), the same bits.
+  auto hexes =
+      mfem::Mesh::MakeCartesian3D(3, 3, 2, mfem::Element::HEXAHEDRON, 1.0, 1.0, 0.5);
+  mfem::ParMesh hex_mesh(comm, hexes);
+  hex_mesh.ExchangeFaceNbrData();
+  mfem::H1_FECollection hex_fec(2, 3);
+  mfem::ParFiniteElementSpace hex_space(&hex_mesh, &hex_fec);
+  mfem::ParGridFunction hex_phi(&hex_space);
+  ProjectWorkPotential(hex_phi, 3);
+  hex_phi.ExchangeFaceNbrData();
+  auto hex_kept = cutcell::PotentialDensity(hex_phi), hex_old = GetGradientDensity(hex_phi);
+  compare(hex_mesh, {{&hex_kept, &hex_old}}, 2, true);
+  CHECK(different == 0);
+  CHECK(evaluated > 0);
+  auto neighbours = static_cast<std::int64_t>(face_neighbours);
+  Mpi::GlobalSum(1, &neighbours, comm);
+  CHECK((Mpi::Size(comm) == 1 || neighbours > 0));
+}
+
+// THE ELECTROSTATIC CELLS STAGE OF A CHIP IN SMALL: four potentials (four sources) on the
+// rules of one cut of many cells, built once (BuildPartitionCellRules) and applied to each
+// source (ApplyPartitionCellRules) with the kept integrand, with GetGradient's and with
+// another source's kept integrand before its own at every point: the energies bit for bit;
+// each source's table keeps exactly the distinct points its integrand is asked at (none
+// past kCellIntegrandTableBytes), far fewer than the points asked: the table's use is held
+// here, not the element's values taken once or its inverse taken once (seen in the seconds
+// alone); the seconds of both forms are reported (INFO, read with -s), not asserted.
+TEST_CASE("CutCellRule work four potentials on a cut of many cells by the kept integrand",
+          "[CutCell][Serial]")
+{
+  MPI_Comm comm = Mpi::World();
+  auto serial =
+      mfem::Mesh::MakeCartesian3D(8, 8, 4, mfem::Element::TETRAHEDRON, 1.0, 1.0, 0.5);
+  mfem::ParMesh mesh(comm, serial);
+  mfem::H1_FECollection fec(2, 3);
+  mfem::ParFiniteElementSpace fespace(&mesh, &fec);
+  std::vector<Segment> segments;  // six slots: lines across the plane z = 0.26
+  for (int line = 0; line < 6; line++)
+  {
+    for (int k = 0; k < 20; k++)
+    {
+      segments.push_back({line,
+                          {0.05 + 0.045 * k, 0.08 + 0.15 * line, 0.26},
+                          {0.045, 0.01 * (line % 3), 0.0}});
+    }
+  }
+  const std::vector<int> slots = {0, 1, 2, 3, 4, 5};
+  const auto rules =
+      cutcell::BuildPartitionCellRules(fespace, segments, 0.05, 1e-12, slots);
+  const auto bits = [](double x) { return std::bit_cast<std::uint64_t>(x); };
+  double seconds[2] = {0.0, 0.0};
+  std::size_t different = 0;
+  for (int source = 0; source < 4; source++)
+  {
+    mfem::ParGridFunction phi(&fespace);
+    ProjectWorkPotential(phi, source);
+    const auto t0 = std::chrono::steady_clock::now();
+    const auto old = cutcell::ApplyPartitionCellRules(
+        rules, fespace, GetGradientDensity(phi), WorkPermittivity);
+    const auto t1 = std::chrono::steady_clock::now();
+    const auto kept = cutcell::ApplyPartitionCellRules(
+        rules, fespace, cutcell::PotentialDensity(phi), WorkPermittivity);
+    const auto t2 = std::chrono::steady_clock::now();
+    seconds[0] += std::chrono::duration<double>(t1 - t0).count();
+    seconds[1] += std::chrono::duration<double>(t2 - t1).count();
+    REQUIRE(kept.size() == slots.size());
+    // Another source's kept integrand before this source's at every point (two sources'
+    // integrands meet each element in turn): this source's energies to the bit.
+    mfem::ParGridFunction other(&fespace);
+    ProjectWorkPotential(other, (source + 1) % 4);
+    const cutcell::CellIntegrand q_other = cutcell::PotentialDensity(other),
+                                 q_this = cutcell::PotentialDensity(phi);
+    const auto in_turn = cutcell::ApplyPartitionCellRules(
+        rules, fespace,
+        [&](mfem::ElementTransformation &T, const mfem::DenseMatrix &eps)
+        {
+          q_other(T, eps);
+          return q_this(T, eps);
+        },
+        WorkPermittivity);
+    REQUIRE(in_turn.size() == slots.size());
+    for (std::size_t k = 0; k < slots.size(); k++)
+    {
+      different +=
+          (SameDouble(kept[k][0], old[k][0]) && SameDouble(kept[k][1], old[k][1]) &&
+           kept[k][1] > 0.0 && SameDouble(in_turn[k][0], old[k][0]) &&
+           SameDouble(in_turn[k][1], old[k][1]))
+              ? 0
+              : 1;
+    }
+    // The table's law: one entry a distinct point asked, none past the law.
+    const auto table = std::make_shared<cutcell::ReferenceValueTable>(
+        cutcell::ReferenceValueTable::Gradients(cutcell::kCellIntegrandTableBytes));
+    std::set<std::array<std::uint64_t, 3>> distinct;
+    std::size_t asked = 0;
+    const cutcell::CellIntegrand q = cutcell::PotentialDensity(phi, table);
+    const auto counted = cutcell::ApplyPartitionCellRules(
+        rules, fespace,
+        [&](mfem::ElementTransformation &T, const mfem::DenseMatrix &eps)
+        {
+          const auto &ip = T.GetIntPoint();
+          distinct.insert({bits(ip.x), bits(ip.y), bits(ip.z)});
+          asked++;
+          return q(T, eps);
+        },
+        WorkPermittivity);
+    INFO("source " << source << " asked " << asked << " distinct " << distinct.size()
+                   << " kept " << table->Kept() << " past " << table->PastCap());
+    CHECK(counted.size() == slots.size());
+    CHECK(table->Kept() == distinct.size());
+    CHECK(table->PastCap() == 0);
+    // At least nine in ten points asked are read from the table (this cut: 3,868 distinct
+    // points of 300,328 asked a source): the recurrence the kept gradients rest on.
+    CHECK(10 * distinct.size() < asked);
+  }
+  INFO("elements with rules " << rules.elements.size() << "; seconds of four sources: "
+                              << "GetGradient's " << seconds[0] << ", kept " << seconds[1]);
+  CHECK(different == 0);
 }
 
 }  // namespace palace

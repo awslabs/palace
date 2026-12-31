@@ -12,6 +12,7 @@
 #include <mfem.hpp>
 #include <catch2/catch_test_macros.hpp>
 #include "fixtures.hpp"
+#include "identificationv2checkedentriestesting.hpp"
 #include "models/identificationv2field.hpp"
 #include "models/identificationv2serving.hpp"
 #include "models/identificationv2servingenergies.hpp"
@@ -70,6 +71,7 @@ TEST_CASE(
   options.developer = true;
   ServingRoute route;
   route.store = StoreDir();
+  route.checked = StoreReadCheckedEntries(StoreDir(), options);
   // The reference: the root alone, each build's entry read JSON-only, and the index's
   // names.
   StoreReadOptions json = options;
@@ -144,6 +146,7 @@ TEST_CASE(
   ServingRoute route;
   route.store = store;
   const StoreReadOptions options;
+  route.checked = StoreReadCheckedEntries(store, options);
   ServedBuildRecords held;
   ReadServedBuildRecords(MPI_COMM_WORLD, route, options, served, held);
   StoreReadOptions json = options;
@@ -176,6 +179,78 @@ TEST_CASE(
   }
 }
 
+// THE RECORDS FROM THE CHECKED BYTES: after the store read the library changes on the disk
+// (the first section build's entry.json other bytes, the second's index row another
+// sha256); the records read then are the unchanged run's (a build the route keeps the
+// checked files of is described from them); read from the disk instead (no files kept),
+// the changed entry is refused at its second read: a stop on every rank.
+TEST_CASE_METHOD(
+    palace::test::PerRankTempDir,
+    "IdentificationV2 serving THE SERVED BUILDS' RECORDS FROM THE CHECKED BYTES: a library "
+    "changed on the disk after the store read gives the unchanged run's records",
+    "[identificationv2][Serial][Parallel]")
+{
+  const std::string tail = "/p10a-2.0.0/7cddf6691501a692/THEORY/b0001";
+  const std::vector<std::string> builds = {
+      "sections/880997bce37f0b046d83db3605295196331476043dc1ef13becfae064e2db2f6" + tail,
+      "sections/c7a6bdad56241e368c44a1a320f1f187f3e8f2126fc32f12335f34d894839ed6" + tail};
+  ServedEnergies served;  // runs 3 and 7 on the second build, run 5 on the first
+  for (const auto &[run, b] :
+       std::vector<std::pair<std::int64_t, std::size_t>>{{3, 1}, {5, 0}, {7, 1}})
+  {
+    ServedRecord &k = served.records.emplace_back();
+    k.run = run, k.record.by = ServedBy::kSectionOwner;
+    ServedRun &r = served.runs.emplace_back();
+    r.run = run, r.build = builds[b];
+  }
+  const StoreReadOptions options;
+  ServingRoute route;
+  route.store = temp_dir / "store";
+  fs::copy(fs::path(PALACE_TEST_DATA_DIR) / "identificationv2" / "p7s" / "store",
+           route.store, fs::copy_options::recursive);
+  route.checked = StoreReadCheckedEntries(route.store, options);  // the store read
+  ServedBuildRecords unchanged, changed;
+  ReadServedBuildRecords(MPI_COMM_WORLD, route, options, served, unchanged);
+  std::ofstream(route.store / builds[0] / "entry.json", std::ios::app) << "\n";
+  const fs::path index_file = route.store / "process-library.json";
+  auto index = nlohmann::json::parse(std::ifstream(index_file));
+  for (auto &row : index.at("Sections"))
+  {
+    if (row.at("name") == builds[1])
+    {
+      row["entry_json_sha256"] = std::string(64, '0');
+    }
+  }
+  std::ofstream(index_file, std::ios::trunc) << index.dump(1);
+  ReadServedBuildRecords(MPI_COMM_WORLD, route, options, served, changed);
+  REQUIRE(changed.ma.size() == unchanged.ma.size());
+  CHECK(unchanged.ma.size() == (Mpi::Root(MPI_COMM_WORLD) ? 2u : 0u));
+  for (const auto &[name, m] : unchanged.ma)
+  {
+    CAPTURE(name);
+    const auto &c = changed.ma.at(name);
+    REQUIRE((m.has_value() && c.has_value()));
+    CHECK((c->b_conv == m->b_conv && c->r == m->r && c->r_bar == m->r_bar));
+    const auto &e = changed.entry.at(name), &u = unchanged.entry.at(name);
+    CHECK((e.list == u.list && e.key == u.key && e.build == u.build));
+  }
+  for (auto &[name, c] : route.checked)
+  {
+    c.files.reset();
+  }
+  ServedBuildRecords disk;
+  std::string stop;
+  try
+  {
+    ReadServedBuildRecords(MPI_COMM_WORLD, route, options, served, disk);
+  }
+  catch (const std::runtime_error &e)
+  {
+    stop = e.what();
+  }
+  CHECK(stop.find("refused at its second read") != std::string::npos);
+}
+
 // A STOP NAMED ON EVERY RANK (StopOnAnyRank): the second build's entry cannot be read (a
 // copy of the store, its entry.json no JSON); build i is read by rank i mod P, so from 2
 // ranks on rank 1 alone meets it. Every rank stops with the build's name, the ranks that
@@ -197,6 +272,13 @@ TEST_CASE_METHOD(
   options.developer = true;
   ServingRoute route;
   route.store = store;
+  // The store read before the solve read the entry whole (it changed after it). A 3D build
+  // keeps no files in the route (the runs name section builds alone): read from the disk.
+  route.checked = StoreReadCheckedEntries(StoreDir(), options);
+  for (auto &[name, c] : route.checked)
+  {
+    c.files.reset();
+  }
   ServedBuildRecords held;
   std::string stop;
   try

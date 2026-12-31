@@ -1097,6 +1097,14 @@ CellIndicator CellFromArrays(const std::vector<int> &slots,
   return {std::move(segments), radius, tie_tolerance, slot, dimension};
 }
 
+namespace
+{
+
+// The points every table of gradients of this process has evaluated past its cap.
+std::size_t gradients_past_cap_of_process = 0;
+
+}  // namespace
+
 std::size_t ReferenceValueTable::KeyHash::operator()(const Key &key) const noexcept
 {
   // The element's address and the three coordinates' bits, mixed word by word.
@@ -1124,10 +1132,19 @@ ReferenceValueTable ReferenceValueTable::VectorShapes(std::size_t max_bytes)
   return shapes;
 }
 
+ReferenceValueTable ReferenceValueTable::Gradients(std::size_t max_bytes)
+{
+  ReferenceValueTable gradients(false);
+  gradients.gradients = true;
+  gradients.max_bytes = max_bytes;
+  return gradients;
+}
+
 const ReferenceValueTable::Values &
 ReferenceValueTable::Get(const mfem::FiniteElement &fe, const mfem::IntegrationPoint &ip)
 {
   MFEM_VERIFY(!vector_shapes, "A table of vector shapes holds no basis gradients!");
+  MFEM_VERIFY(!gradients, "A table of gradients is read by Gradient alone!");
   const Key key = KeyOf(fe, ip);
   if (const auto it = table.find(key); it != table.end())
   {
@@ -1166,6 +1183,34 @@ const mfem::DenseMatrix &ReferenceValueTable::VectorShape(const mfem::FiniteElem
   values.dshape.SetSize(fe.GetDof(), fe.GetDim());
   fe.CalcVShape(ip, values.dshape);
   return values.dshape;
+}
+
+const mfem::DenseMatrix &ReferenceValueTable::Gradient(const mfem::FiniteElement &fe,
+                                                       const mfem::IntegrationPoint &ip)
+{
+  MFEM_VERIFY(gradients, "A table of basis values or of shapes holds no gradients!");
+  const Key key = KeyOf(fe, ip);
+  if (const auto it = table.find(key); it != table.end())
+  {
+    return it->second.dshape;
+  }
+  // An entry's bytes as VectorShape counts them: the gradients, the map's node, a bucket.
+  const std::size_t bytes =
+      sizeof(double) * static_cast<std::size_t>(fe.GetDof() * fe.GetDim()) +
+      sizeof(std::pair<const Key, Values>) + 3 * sizeof(void *);
+  const bool keep = kept_bytes + bytes <= max_bytes;
+  Values &values = keep ? table[key] : scratch;
+  kept_bytes += keep ? bytes : 0;
+  past_cap += keep ? 0 : 1;
+  gradients_past_cap_of_process += keep ? 0 : 1;
+  values.dshape.SetSize(fe.GetDof(), fe.GetDim());
+  fe.CalcDShape(ip, values.dshape);
+  return values.dshape;
+}
+
+std::size_t ReferenceValueTable::GradientsPastCapOfProcess()
+{
+  return gradients_past_cap_of_process;
 }
 
 void ReferenceValueTable::Transform(const mfem::FiniteElement &fe,
@@ -1871,11 +1916,79 @@ CellMatrix AssembleCellMatrix(mfem::ParFiniteElementSpace &fespace,
 
 CellIntegrand PotentialDensity(const mfem::ParGridFunction &phi)
 {
-  const int dim = phi.ParFESpace()->GetParMesh()->SpaceDimension();
-  return [&phi, grad = mfem::Vector(dim), flux = mfem::Vector(dim)](
+  return PotentialDensity(phi,
+                          std::make_shared<ReferenceValueTable>(
+                              ReferenceValueTable::Gradients(kCellIntegrandTableBytes)));
+}
+
+CellIntegrand PotentialDensity(const mfem::ParGridFunction &phi,
+                               std::shared_ptr<ReferenceValueTable> gradients)
+{
+  if (!gradients)
+  {
+    throw std::invalid_argument("PotentialDensity: a table of reference gradients");
+  }
+  const mfem::ParFiniteElementSpace *fespace = phi.ParFESpace();
+  const int dim = fespace->GetParMesh()->SpaceDimension();
+  // GridFunction::GetGradient at an own element is its dof values (GetElementDofValues),
+  // dshape = CalcDShape(ip) on dof x fe->GetDim(), gh = dshape^T values and grad =
+  // InverseJacobian()^T gh (MultTranspose twice). The potential does not change while the
+  // integrand is used: its values are taken once an element (at its first point); an H1
+  // simplex's reference gradients depend on the point alone: kept (Gradient: the bits of
+  // that evaluation); an element of one Jacobian (HasPointIndependentJacobian) holds the
+  // same nonzero numbers in its inverse at every point: its first point's is used (a zero's
+  // sign reaches no energy: every sum of them starts at +0). The products are those MFEM
+  // calls themselves in GetGradient's order: the value is GetGradient's to the bit. Any
+  // other transformation (not an own element of such a space) is GetGradient's own.
+  struct Element
+  {
+    int number = -1;
+    const mfem::FiniteElement *fe = nullptr;
+    mfem::Vector values;
+    bool kept = false, one_jacobian = false, inverse_set = false;
+    mfem::DenseMatrix inverse;
+  };
+  return [&phi, fespace, at = Element(), gradients = std::move(gradients),
+          gh = mfem::Vector(), grad = mfem::Vector(dim), flux = mfem::Vector(dim)](
              mfem::ElementTransformation &T, const mfem::DenseMatrix &eps) mutable
   {
-    phi.GetGradient(T, grad);
+    const bool own = T.ElementType == mfem::ElementTransformation::ELEMENT &&
+                     T.ElementNo < fespace->GetNE();
+    if (own && T.ElementNo != at.number)
+    {
+      at.number = T.ElementNo;
+      at.fe = fespace->GetFE(at.number);
+      at.kept = fespace->GetVDim() == 1 &&
+                (typeid(*at.fe) == typeid(mfem::H1_TetrahedronElement) ||
+                 typeid(*at.fe) == typeid(mfem::H1_TriangleElement));
+      at.one_jacobian = at.kept && HasPointIndependentJacobian(T);
+      at.inverse_set = false;
+      if (at.kept)
+      {
+        phi.GetElementDofValues(at.number, at.values);
+      }
+    }
+    if (!own || !at.kept)
+    {
+      phi.GetGradient(T, grad);
+      eps.Mult(grad, flux);
+      return grad * flux;
+    }
+    gh.SetSize(at.fe->GetDim());
+    gradients->Gradient(*at.fe, T.GetIntPoint()).MultTranspose(at.values, gh);
+    if (!at.one_jacobian)
+    {
+      T.InverseJacobian().MultTranspose(gh, grad);
+    }
+    else
+    {
+      if (!at.inverse_set)
+      {
+        at.inverse = T.InverseJacobian();
+        at.inverse_set = true;
+      }
+      at.inverse.MultTranspose(gh, grad);
+    }
     eps.Mult(grad, flux);
     return grad * flux;
   };

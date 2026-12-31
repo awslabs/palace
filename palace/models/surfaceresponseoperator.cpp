@@ -3231,7 +3231,8 @@ void CheckResponseLibraryAtLoad(const IoData &iodata, MPI_Comm comm, bool prefli
   }
   // On the root: the library by the run's own reader with the run's flags (PreflightOnly
   // reads as WriteSurfaceResponseRequirements does), its refusal a row; one message.
-  std::string message, record;
+  // refusal: the Maxwell route's at load (the root's), told by every rank's stop.
+  std::string message, record, refusal;
   int level = 0;  // 0: no row; 1: rows the run goes on with; 2: stop
   if (Mpi::Root(comm))
   {
@@ -3289,7 +3290,6 @@ void CheckResponseLibraryAtLoad(const IoData &iodata, MPI_Comm comm, bool prefli
     record = LibraryMismatchJson(request->library_mismatch).dump();
     // Identification v2's Maxwell route: its refusals at load, by name (named edit E-24;
     // rulings WM-R58 m6, m7, WM-R60); a throw is a refusal, told on every rank below.
-    std::string refusal;
     try
     {
       refusal = identv2::MaxwellRouteRefusalAtLoad(iodata, *request, version4);
@@ -3304,7 +3304,7 @@ void CheckResponseLibraryAtLoad(const IoData &iodata, MPI_Comm comm, bool prefli
     }
   }
   Mpi::Broadcast(1, &level, 0, comm);
-  for (std::string *text : {&message, &record})
+  for (std::string *text : {&message, &record, &refusal})
   {
     int size = static_cast<int>(text->size());
     Mpi::Broadcast(1, &size, 0, comm);
@@ -3325,7 +3325,8 @@ void CheckResponseLibraryAtLoad(const IoData &iodata, MPI_Comm comm, bool prefli
     std::cout << std::flush;
     Mpi::Barrier(comm);
     MFEM_ABORT("The response-correction library check at load stops the run (the rows "
-               "above; nothing was meshed)!");
+               "above; nothing was meshed)"
+               << (refusal.empty() ? std::string("!") : ": " + refusal));
   }
 }
 

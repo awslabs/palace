@@ -29,6 +29,7 @@
 #include <catch2/catch_test_macros.hpp>
 #include <nlohmann/json.hpp>
 #include <catch2/generators/catch_generators.hpp>
+#include "identificationv2checkedentriestesting.hpp"
 #include "models/identificationv2contactruns.hpp"
 #include "models/identificationv2field.hpp"
 #include "utils/communication.hpp"
@@ -683,8 +684,12 @@ TEST_CASE("IdentificationV2 mesh side: a rank's index rows are the whole index's
       }
     }
   }
+  // The store read's checked entries (the root's) give each name's box parent and files.
+  const CheckedEntries checked =
+      root ? StoreReadCheckedEntries(StoreDir(), options) : CheckedEntries{};
+  std::map<std::string, EntryFiles> files;
   const auto mine =
-      IndexRowsOfNames(root ? whole : StoreIndex{}, StoreDir(), names, MPI_COMM_WORLD);
+      IndexRowsOfNames(root ? whole : StoreIndex{}, checked, names, MPI_COMM_WORLD, &files);
   std::vector<std::string> want, got;  // the rows' names, in the whole index's order
   for (const auto &row : whole.rows)
   {
@@ -719,7 +724,7 @@ TEST_CASE("IdentificationV2 mesh side: a rank's index rows are the whole index's
   }
   HeldEntries a, b;
   HoldEntries(a, StoreDir(), whole, names, options);
-  HoldEntries(b, StoreDir(), mine, names, options);
+  HoldEntries(b, StoreDir(), mine, names, options, &files);  // no entry.json opened
   REQUIRE(a.builds.size() == b.builds.size());
   for (const auto &[name, x] : a.builds)
   {
@@ -731,7 +736,7 @@ TEST_CASE("IdentificationV2 mesh side: a rank's index rows are the whole index's
   StoreIndex refused;
   refused.refusal = StoreRefusal{"STAMP", "a planted refusal"};
   const auto none =
-      IndexRowsOfNames(root ? refused : StoreIndex{}, StoreDir(), names, MPI_COMM_WORLD);
+      IndexRowsOfNames(root ? refused : StoreIndex{}, checked, names, MPI_COMM_WORLD);
   CHECK((none.rows.empty() && none.refusal && none.refusal->check == "STAMP" &&
          none.refusal->what == "a planted refusal" && none.fields.is_null()));
 }

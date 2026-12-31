@@ -4,13 +4,19 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstring>
 #include <fstream>
 #include <iterator>
+#include <limits>
+#include <map>
+#include <memory>
 #include <string>
 #include <vector>
+#include <fmt/format.h>
 #include <mfem.hpp>
 #include <catch2/catch_test_macros.hpp>
 #include "fixtures.hpp"
+#include "identificationv2checkedentriestesting.hpp"
 #include "models/identificationv2application.hpp"
 #include "models/identificationv2cellread.hpp"
 #include "models/identificationv2electrostaticserving.hpp"
@@ -459,6 +465,7 @@ TEST_CASE("IdentificationV2 Maxwell serving A MAXWELL RUN THROUGH THE SERVING'S 
   plan.stretches = {home};
   ServingRoute route;
   route.store = MaxwellStore();
+  route.checked = StoreReadCheckedEntries(MaxwellStore(), MaxwellOptions());
   route.owner_row = {100, 101};
   ServingRunSettings settings = {MaxwellSettings(), 4, 1.9};
   settings.models.walk.record_visits = false;  // set by ServeMaxwellEnergies itself
@@ -620,6 +627,7 @@ RunCheckServing ServeRunChecks(MPI_Comm comm)
   out.plan.stretches = {home};
   ServingRoute route;
   route.store = MaxwellStore();
+  route.checked = StoreReadCheckedEntries(MaxwellStore(), MaxwellOptions());
   StationRun key;
   key.claim_kind = 0, key.stretch = 7, key.s_lo = 0.0, key.s_hi = 20.0;
   route.handover = RouteHandOver(HandOver());  // an empty hand-over, written explicitly
@@ -1066,6 +1074,645 @@ TEST_CASE("IdentificationV2 Maxwell serving A_MAX OVER A FIELD'S BOOKED READS (t
       root ? std::vector<std::uint8_t>(7, 1) : std::vector<std::uint8_t>{};
   auto again = reads;
   CHECK_THROWS(FinishMaxwellReads(again, 2, comm, short_table));
+}
+
+TEST_CASE("IdentificationV2 Maxwell serving THE STORED MODELS' PARTS LINE (log only): the "
+          "schedule's receipts and the words by node from planted rows",
+          "[identificationv2][Serial][Parallel]")
+{
+  // The receipts: round 0 gives rank 1's cells 7 + 10 and node 0 (ranks 0, 1) 5 + 7 + 10;
+  // round 1 rank 0 3, rank 2 (node 2) 4.
+  const std::vector<std::int64_t> round = {0, 0, 1, 1, 0}, w = {5, 7, 3, 4, 10};
+  const std::vector<int> cell = {0, 1, 0, 2, 1}, node = {0, 0, 2};
+  CHECK(RoundReceipts(round, w, cell, node) == std::array<double, 2>{17.0, 22.0});
+  CHECK(RoundReceipts({}, {}, {}, node) == std::array<double, 2>{0.0, 0.0});
+  // Four ranks on two nodes (named 0 and 2): node 2's ranks rise 2.0 and 0.25 GB, node 0's
+  // 0.5 and 0; the cells' side sits on node 2, the owners' side on node 0.
+  std::array<ChunkRounds, 4> r;
+  const double rise[4] = {0.5e9, 0.0, 2.0e9, 0.25e9}, owned[4] = {1e5, 2e5, 5e4, 5e4},
+               got[4] = {1e4, 0.0, 1e6, 3e6}, line[4] = {1.0, 0.5, 3.0, 2.0},
+               pieces[4] = {100, 0, 900, 0}, given[4] = {0, 0, 400, 0},
+               helped[4] = {0, 250, 0, 150};
+  std::vector<double> rows;
+  for (int k = 0; k < 4; k++)
+  {
+    r[k].high_water_before = 1.0e9, r[k].high_water_after = 1.0e9 + rise[k];
+    r[k].owned_most = owned[k], r[k].received_most = got[k], r[k].seconds[6] = line[k];
+    r[k].pieces = pieces[k], r[k].given = given[k], r[k].helped = helped[k];
+    r[k].budget = 1.0e4, r[k].lines = true, r[k].receipts = {123.0, 456.0};
+    r[k].rounds = 5.0, r[k].above_node = 1.0, r[k].unbounded = {3.0, 789.0, 1011.0};
+    if (k == 3)
+    {
+      r[k].above_own = 2.0, r[k].above_triangles = 3.0e5, r[k].above_largest = 2.0e5;
+    }
+    const auto row = StoredModelsRow(r[k], (k < 2) ? 0 : 2);
+    CHECK(row[0] == ((k < 2) ? 0.0 : 2.0));
+    rows.insert(rows.end(), row.begin(), row.end());
+  }
+  // 2 parts: 2,048 + 2 x 224 = 2,496 B a stored triangle (kChunkBytesLines).
+  const std::string words = StoredModelsPartsWords(rows, r[0], 2);
+  CAPTURE(words);
+  for (
+      const char *says :
+      {"the line integrals 3.00 s at most (rank 2), 0.50 s at least",
+       "the loads 0.00 s at most (rank 0), 0.00 s at least",
+       "; the parts whose seconds include a wait for the slowest rank (collectives within "
+       "them): the walls located (the locator built, the vertices found), the walk (its "
+       "mesh tables built, the walker, its exchanges), the loads, the vertices' values, "
+       "the pieces gathered, the feet (the line integrals: the levelled call's own work, "
+       "its waits out);",
+       "the line pieces a rank's cells hold 900 at most (rank 2), 0 at least, 400 given to "
+       "helping ranks, 400 helped, 500 integrated on a rank at most (rank 2)",
+       "123 on a rank's cells and 456 on a node's ranks in a round at most over 5 rounds, "
+       "1 "
+       "placements above their node's bound (a round of their own there); as the schedule "
+       "without the node bound would give: 789 and 1011 over 3 rounds",
+       "BY NODE (2 nodes, each named by its lowest rank): the high water rose 2.250 GB at "
+       "most, on node 2 (2 of its 2 ranks' marks moved), 1.375 GB on the mean node, the "
+       "marks of 3 of 4 ranks moved in all",
+       "on that node the owners' side 0.250 GB and the cells' side 9.984 GB a round at "
+       "most "
+       "(its ranks' most rounds summed, 2496 B a stored triangle), 2 placements above the "
+       "budget held whole (0.749 GB, the largest 0.499 GB), its ranks' chunks 0.050 GB",
+       "the most over the nodes: the owners' side 0.749 GB (node 0), the cells' side 9.984 "
+       "GB (node 2), the placements held whole 0.749 GB (node 2)"})
+  {
+    CHECK(words.find(says) != std::string::npos);
+  }
+  // The line itself on every rank (collective): it ends on every rank.
+  ChunkRounds mine;
+  mine.high_water_after = 1.0;
+  PrintStoredModelsParts(MPI_COMM_WORLD, mine, 2);
+}
+
+namespace
+{
+
+// THE LEVELLING'S BOX: MaxwellBox(6) with, where `one_rank`, every cell whose centroid lies
+// below x = 20 um on the last rank (five sixths of the box: its cells receive most of the
+// walls' pieces) and the layer beyond dealt in blocks over the other ranks; else the
+// default partition.
+std::unique_ptr<mfem::ParMesh> LevelBox(MPI_Comm comm, bool one_rank)
+{
+  auto serial = MaxwellBox(6);
+  const int P = Mpi::Size(comm), NE = serial.GetNE();
+  if (!one_rank || P == 1)
+  {
+    return std::make_unique<mfem::ParMesh>(comm, serial);
+  }
+  std::vector<int> part(static_cast<std::size_t>(NE), -1);
+  int outer = 0;
+  for (int e = 0; e < NE; e++)
+  {
+    mfem::Array<int> v;
+    serial.GetElementVertices(e, v);
+    double x = 0.0;
+    for (int k = 0; k < v.Size(); k++)
+    {
+      x += serial.GetVertex(v[k])[0] / v.Size();
+    }
+    const bool inside = x < 20.0;
+    part[static_cast<std::size_t>(e)] = inside ? P - 1 : -1;
+    outer += inside ? 0 : 1;
+  }
+  for (int e = 0, k = 0; e < NE; e++)
+  {
+    if (part[static_cast<std::size_t>(e)] < 0)
+    {
+      part[static_cast<std::size_t>(e)] = (k++ * (P - 1)) / outer;
+    }
+  }
+  return std::make_unique<mfem::ParMesh>(comm, serial, part.data());
+}
+
+// n served owners (on the caller's rank) of the two builds, turned by quarter turns about
+// the box's centre, their centres within 3 um of it: their walls' cells are central.
+std::vector<ServedPlacement> CentralPlacements(HeldEntries &held, int n)
+{
+  const std::array<std::array<double, 4>, 4> turns = {{{1.0, 0.0, 0.0, 1.0},
+                                                       {0.0, 1.0, -1.0, 0.0},
+                                                       {-1.0, 0.0, 0.0, -1.0},
+                                                       {0.0, -1.0, 1.0, 0.0}}};
+  std::vector<ServedPlacement> block;
+  for (int k = 0; k < n; k++)
+  {
+    block.push_back(MaxwellServed(k, (k % 2 == 0) ? kOneGroupBuild : kThreeGroupBuild, held,
+                                  turns[static_cast<std::size_t>(k % 4)],
+                                  {3.0 * (k % 3 - 1), 3.0 * ((k / 3) % 3 - 1)}));
+  }
+  return block;
+}
+
+// Two records' served numbers to the bit (the cause, word and drive; per part the groups'
+// potentials, the amplitudes, energies, sub-slot energies, cell energy and contact).
+bool SameServing(const PlacementServing &a, const PlacementServing &b)
+{
+  bool same = a.by == b.by && a.word == b.word && a.drive == b.drive &&
+              a.fields.size() == b.fields.size();
+  for (std::size_t f = 0; same && f < a.fields.size(); f++)
+  {
+    const auto &x = a.fields[f], &y = b.fields[f];
+    same = x.groups.potential == y.groups.potential &&
+           x.groups.conductors == y.groups.conductors && x.amplitudes == y.amplitudes &&
+           Energies(x.energies) == Energies(y.energies) && x.cell == y.cell &&
+           std::memcmp(&x.contact, &y.contact, sizeof(double)) == 0 &&
+           x.slot_energies.size() == y.slot_energies.size();
+    for (std::size_t k = 0; same && k < x.slot_energies.size(); k++)
+    {
+      same = Energies(x.slot_energies[k]) == Energies(y.slot_energies[k]);
+    }
+  }
+  return same;
+}
+
+}  // namespace
+
+TEST_CASE(
+    "IdentificationV2 Maxwell serving THE LINE INTEGRALS LEVELLED: IntegrateLinePieces' "
+    "values to the bit, one rank's cells holding every piece or the pieces spread",
+    "[identificationv2][Serial][Parallel]")
+{
+  // Six central walls walked by the serving (the walk alone; second-order fields: the
+  // levelling reads no order) on a box whose last rank holds five sixths of the cells. Each
+  // chunk's pieces integrated unlevelled once, then levelled: (a) as held, with no round
+  // bound and at about four pieces a packet round; (b) the last rank's alone (the others'
+  // lists emptied: one rank's cells holding every piece); (c) the last rank's held five
+  // times beside the others' (THE SCALE: nearly all the pieces of many placements): every
+  // value equal to the bit; every rank integrates at most the target (every cell here an
+  // exact tetrahedron); the pieces given are the pieces helped; (b) and (c) reported per
+  // rank (counts, not seconds).
+  MPI_Comm comm = MPI_COMM_WORLD;
+  const int P = Mpi::Size(comm), rank = Mpi::Rank(comm);
+  const auto index = ReadStoreIndex(MaxwellStore(), MaxwellOptions());
+  const auto settings = MaxwellSettings();
+  const double tau = settings.walk.tau;
+  HeldEntries held;
+  auto block =
+      Mpi::Root(comm) ? CentralPlacements(held, 6) : std::vector<ServedPlacement>();
+  const auto mesh = LevelBox(comm, true);
+  mfem::ND_FECollection nd(2, 3);
+  mfem::ParFiniteElementSpace space(mesh.get(), &nd);
+  mfem::ParGridFunction E(&space), E2(&space);
+  mfem::VectorFunctionCoefficient field(3, BoxField);
+  E.ProjectCoefficient(field);
+  E2 = E;
+  E2 *= 2.0;
+  const MaxwellFieldParts parts[2] = {{&E, nullptr}, {&E, &E2}};
+  WalkMesh walk(*mesh);
+  std::array<double, 4> scale = {0.0, 0.0, 0.0, 0.0};  // (b), (c): held, integrated
+  const auto level = [&](const std::vector<LinePiece> &local,
+                         const std::vector<double> &plain, const WalkedChunk &chunk,
+                         double bytes, double *seen)
+  {
+    std::array<double, 4> c = {};
+    const auto levelled = IntegrateLinePiecesLevelled(walk, local, chunk.walked.visits,
+                                                      parts, tau, bytes, &c);
+    CHECK(levelled == plain);
+    CHECK(c[3] > 0.0);  // this rank's own seconds in the call (log only)
+    double sums[3] = {c[0], c[1], c[2]};
+    Mpi::GlobalSum(3, sums, comm);
+    CHECK(sums[1] == sums[2]);
+    CHECK(c[0] == static_cast<double>(local.size()));
+    CHECK(c[0] - c[1] + c[2] <= std::ceil(sums[0] / P));
+    if (seen != nullptr)
+    {
+      seen[0] += c[0], seen[1] += c[0] - c[1] + c[2];
+    }
+  };
+  const ChunkConsumer consumer = [&](const WalkedChunk &chunk)
+  {
+    if (chunk.last)
+    {
+      return;
+    }
+    const auto local = ClipVisitedLines(walk, chunk.walked.visits, tau);
+    const auto plain = IntegrateLinePieces(walk, local, chunk.walked.visits, parts, tau);
+    level(local, plain, chunk, std::numeric_limits<double>::infinity(), nullptr);
+    level(local, plain, chunk, 3.0e3, nullptr);
+    const bool last = rank == P - 1;
+    level(last ? local : std::vector<LinePiece>(), last ? plain : std::vector<double>(),
+          chunk, 4.0e4, scale.data());
+    std::vector<LinePiece> planted;
+    std::vector<double> planted_plain;
+    for (int k = 0; k < (last ? 5 : 1); k++)
+    {
+      planted.insert(planted.end(), local.begin(), local.end());
+      planted_plain.insert(planted_plain.end(), plain.begin(), plain.end());
+    }
+    level(planted, planted_plain, chunk, 4.0e4, scale.data() + 2);
+  };
+  const std::vector<const mfem::ParGridFunction *> none;  // the walk alone
+  ServeStoredModels(*mesh, block, held, MaxwellStore(), index, MaxwellOptions(), none, {},
+                    settings, consumer);
+  double pieces = scale[2];
+  Mpi::GlobalSum(1, &pieces, comm);
+  CHECK(pieces > 0.0);  // the walls were walked
+  WARN(fmt::format(
+      "THE SCALE ({} ranks; the last rank holds five sixths of the cells): rank "
+      "{}: (b) the last rank's pieces alone: held {:.0f}, integrated {:.0f} "
+      "levelled; (c) the last rank's five times: held {:.0f}, integrated {:.0f}",
+      P, rank, scale[0], scale[1], scale[2], scale[3]));
+}
+
+TEST_CASE("IdentificationV2 Maxwell serving ServeStoredModels AT TRIANGLE BUDGETS 1, 2, 7 "
+          "AND ALL: every served record equal to the bit, its line integrals levelled",
+          "[identificationv2][Serial][Parallel]")
+{
+  // The six central walls served through the product's consumer (MaxwellChunkConsumer: a
+  // round's packets within the chunk's bytes) at four budgets: the rounds change, every
+  // record does not; the pieces given are the pieces helped; with the central cells on the
+  // last rank of several, pieces are given at every budget.
+  MPI_Comm comm = MPI_COMM_WORLD;
+  const int P = Mpi::Size(comm);
+  const auto index = ReadStoreIndex(MaxwellStore(), MaxwellOptions());
+  const auto settings = MaxwellSettings();
+  for (const bool one_rank : {true, false})
+  {
+    CAPTURE(one_rank);
+    HeldEntries held;
+    auto block =
+        Mpi::Root(comm) ? CentralPlacements(held, 6) : std::vector<ServedPlacement>();
+    const auto mesh = LevelBox(comm, one_rank);
+    mfem::ND_FECollection nd(2, 3);  // second order: equality alone is read
+    mfem::ParFiniteElementSpace space(mesh.get(), &nd);
+    mfem::ParGridFunction E(&space), E2(&space);
+    mfem::VectorFunctionCoefficient field(3, BoxField);
+    E.ProjectCoefficient(field);
+    E2 = E;
+    E2 *= 2.0;
+    const MaxwellFieldParts parts[2] = {{&E, nullptr}, {&E, &E2}};
+    WalkMesh walk(*mesh);
+    const MaxwellFeet feet;  // these walls hold no R2.3 segment
+    std::vector<std::vector<PlacementServing>> out;
+    std::vector<ChunkRounds> made;
+    for (const std::int64_t budget :
+         {std::int64_t{1}, std::int64_t{2}, std::int64_t{7}, kServingTriangleBudget})
+    {
+      CAPTURE(budget);
+      auto block_copy = block;
+      auto held_copy = held;
+      MaxwellServingState state = {walk, parts, settings.walk.tau, &feet, {}, {}, {}};
+      state.t_um = settings.t_um;
+      ServingSettings s = settings;
+      s.triangle_budget = budget;
+      const std::vector<const mfem::ParGridFunction *> none;
+      ChunkRounds rounds;
+      out.push_back(ServeStoredModels(*mesh, block_copy, held_copy, MaxwellStore(), index,
+                                      MaxwellOptions(), none, {}, s,
+                                      MaxwellChunkConsumer(state), &rounds));
+      double moved[3] = {rounds.given, rounds.helped, rounds.pieces};
+      Mpi::GlobalSum(3, moved, comm);
+      CHECK(moved[0] == moved[1]);
+      CHECK(moved[2] > 0.0);
+      CHECK(((one_rank && P > 1) ? moved[0] > 0.0 : true));
+      made.push_back(rounds);
+    }
+    CHECK(made.front().rounds > made.back().rounds);  // budget 1: a placement a round
+    for (std::size_t k = 0; k + 1 < out.size(); k++)
+    {
+      CAPTURE(k);
+      REQUIRE(out[k].size() == out.back().size());
+      for (std::size_t i = 0; i < out[k].size(); i++)
+      {
+        CAPTURE(i);
+        CHECK(SameServing(out[k][i], out.back()[i]));
+      }
+    }
+  }
+}
+
+TEST_CASE("IdentificationV2 Maxwell serving THE LEVELLING'S PLAN AND ITS STOPS: known "
+          "answers; a packet that does not read, a value given to no slot or to two",
+          "[identificationv2][Serial][Parallel]")
+{
+  // 12 pieces on 4 ranks: the target 3; rank 0 gives [3, 6) to 1, [6, 9) to 2, [9, 10) to
+  // 3 (its room 1); one round unbounded; at 250 B a round and 100 B a piece the giver's
+  // three transfers share the round: a piece a round, 3 rounds.
+  const std::vector<std::int64_t> load = {10, 0, 0, 2};
+  const std::vector<double> bytes(4, 100.0);
+  for (const double round : {std::numeric_limits<double>::infinity(), 250.0, 0.0})
+  {
+    const auto plan = PlanLevelling(load, bytes, round);
+    CHECK(plan.target == 3);
+    REQUIRE(plan.transfers.size() == 3);
+    const std::int64_t want[3][4] = {{1, 3, 3, 0}, {2, 6, 3, 0}, {3, 9, 1, 0}};
+    for (std::size_t k = 0; k < 3; k++)
+    {
+      const auto &t = plan.transfers[k];
+      CHECK((t.giver == 0 && t.helper == want[k][0] && t.first == want[k][1] &&
+             t.count == want[k][2]));
+      CHECK(t.slice == ((round == 250.0) ? 1 : t.count));
+    }
+    CHECK(plan.rounds == ((round == 250.0) ? 3 : 1));
+  }
+  CHECK(PlanLevelling(std::vector<std::int64_t>{4, 4, 4}, std::vector<double>(3, 1.0), 1.0)
+            .transfers.empty());
+  const auto two =
+      PlanLevelling(std::vector<std::int64_t>{5, 0}, std::vector<double>{1.0, 1.0}, 2.0);
+  CHECK((two.target == 3 && two.transfers.size() == 1 && two.transfers[0].first == 3 &&
+         two.transfers[0].count == 2 && two.transfers[0].slice == 2 && two.rounds == 1));
+  // THE STOPS, on every rank alike: a packet cut short, of another space, naming no cell,
+  // holding more pieces than its slice; values not a packet's pieces; a slot written twice;
+  // a slot never written.
+  mfem::ND_FECollection nd(4, 3);
+  const mfem::FiniteElement &tet =
+      *nd.FiniteElementForGeometry(mfem::Geometry::TETRAHEDRON);
+  const double dof = tet.GetDof();
+  const auto reads = [&](const std::vector<double> &packet, std::size_t most,
+                         std::size_t parts = 1, std::size_t G = 1)
+  {
+    try
+    {
+      HelpPieces(tet, packet, most, parts, G);
+    }
+    catch (const std::logic_error &e)
+    {
+      return std::string(e.what()).find("a packet of line pieces does not read") !=
+             std::string::npos;
+    }
+    return false;
+  };
+  std::vector<double> one = {dof, 1.0, 1.0, 1.0, 1.0};  // one cell, one piece of one point
+  one.resize(5 + 9 + tet.GetDof() + 8, 0.25);
+  one[5 + 9 + tet.GetDof()] = 0.0;  // the piece's cell: the first
+  CHECK(HelpPieces(tet, one, 1, 1, 1).size() == 1);
+  CHECK(reads({dof, 1.0, 1.0}, 1));
+  CHECK(reads({dof + 1.0, 1.0, 1.0, 0.0, 0.0}, 1));
+  CHECK(reads(std::vector<double>(one.begin(), one.end() - 1), 1));
+  auto stray = one;
+  stray[5 + 9 + tet.GetDof()] = 1.0;  // a cell the packet does not hold
+  CHECK(reads(stray, 1));
+  CHECK(reads(one, 0));
+  // A header whose field parts, rule size or dofs are not the helping rank's own, though
+  // its size reads by it: refused by name.
+  CHECK(reads(one, 1, 2, 1));
+  CHECK(reads(one, 1, 1, 2));
+  CHECK(reads({1.0e30, 1.0, 1.0, 0.0, 0.0}, 1));
+  const std::vector<double> none = {dof, 1.0, 1.0, 0.0, 0.0};  // every piece kept home
+  CHECK(HelpPieces(tet, none, 0, 1, 1).empty());
+  const auto stops = [](const auto &work, const char *says)
+  {
+    try
+    {
+      work();
+    }
+    catch (const std::logic_error &e)
+    {
+      return std::string(e.what()).find(says) != std::string::npos;
+    }
+    return false;
+  };
+  std::vector<double> values(2 * 4, 0.0);
+  std::vector<std::uint8_t> written(4, 0);
+  const LevelledPacket packet = {1, 1, 4, {2}};  // pieces 1 and 3 given, 2 kept home
+  const std::vector<double> got = {1.0, 2.0, 3.0, 4.0};
+  CHECK(stops([&] { PutLevelledValues(values, written, 2, packet, {got.data(), 2}); },
+              "a helping rank's values are not its packet's pieces"));
+  PutLevelledValues(values, written, 2, packet, got);
+  CHECK(values == std::vector<double>{0.0, 0.0, 1.0, 2.0, 0.0, 0.0, 3.0, 4.0});
+  CHECK(stops([&] { PutLevelledValues(values, written, 2, packet, got); },
+              "a value given to no slot or to two"));
+  written = {1, 1, 0, 1};
+  CHECK(stops([&] { CheckLevelledSlots(written); }, "a value given to no slot or to two"));
+  written[2] = 1;
+  CheckLevelledSlots(written);
+  const LevelledPacket beyond = {1, 3, 5, {}};
+  CHECK(stops([&] { PutLevelledValues(values, written, 2, beyond, got); },
+              "a helping rank's values are not its packet's pieces"));
+}
+
+TEST_CASE(
+    "IdentificationV2 Maxwell serving THE LEVELLED INTEGRALS' STOP ON EVERY RANK: one "
+    "rank's defect told after the collectives",
+    "[identificationv2][Serial][Parallel]")
+{
+  // The last rank holds a piece of a triangle it has no visit of (IntegrateLinePieces' own
+  // defect); every rank takes part in the levelling and every rank stops, named.
+  MPI_Comm comm = MPI_COMM_WORLD;
+  const int P = Mpi::Size(comm), rank = Mpi::Rank(comm);
+  auto serial = MaxwellBox(2);
+  mfem::ParMesh mesh(comm, serial);
+  mfem::ND_FECollection nd(2, 3);
+  mfem::ParFiniteElementSpace space(&mesh, &nd);
+  mfem::ParGridFunction E(&space);
+  E = 1.0;
+  const MaxwellFieldParts parts[1] = {{&E, nullptr}};
+  WalkMesh walk(mesh);
+  std::vector<LinePiece> pieces;
+  if (rank == P - 1)
+  {
+    LinePiece stray;
+    stray.owner = 0, stray.triangle = 7, stray.element = 0, stray.t1 = 1.0;
+    pieces.push_back(stray);
+  }
+  std::string told;
+  try
+  {
+    IntegrateLinePiecesLevelled(walk, pieces, {}, parts, 0.01, 1.0);
+  }
+  catch (const std::runtime_error &e)
+  {
+    told = e.what();
+  }
+  CHECK(told.find("IDENTIFICATION v2 STOP") != std::string::npos);
+  CHECK(told.find("a piece has no visit of its triangle") != std::string::npos);
+}
+
+TEST_CASE("IdentificationV2 Maxwell serving THE LEVELLED INTEGRALS' AGREEMENT BEFORE THE "
+          "ROUNDS: one rank's defect in the set-up stops every rank before any round",
+          "[identificationv2][Serial][Parallel]")
+{
+  // The last rank's field parts sit on two spaces (IntegrateSegmentPieces' own check, in
+  // the set-up beside the values' allocation and the plan): every rank stops, named, where
+  // the ranks agree before the rounds, so no rank reaches its counts.
+  MPI_Comm comm = MPI_COMM_WORLD;
+  const int P = Mpi::Size(comm), rank = Mpi::Rank(comm);
+  auto serial = MaxwellBox(2);
+  mfem::ParMesh mesh(comm, serial);
+  mfem::ND_FECollection nd(1, 3);
+  mfem::ParFiniteElementSpace space(&mesh, &nd), other(&mesh, &nd);
+  mfem::ParGridFunction E(&space), F(&other);
+  E = 1.0, F = 1.0;
+  const MaxwellFieldParts parts[1] = {{&E, (rank == P - 1) ? &F : nullptr}};
+  WalkMesh walk(mesh);
+  std::array<double, 4> counts = {-1.0, -1.0, -1.0, -1.0};
+  std::string told;
+  try
+  {
+    IntegrateLinePiecesLevelled(walk, {}, {}, parts, 0.01, 1.0, &counts);
+  }
+  catch (const std::runtime_error &e)
+  {
+    told = e.what();
+  }
+  CHECK(told.find("IDENTIFICATION v2 STOP") != std::string::npos);
+  CHECK(told.find("do not share one Nedelec space") != std::string::npos);
+  CHECK(counts == std::array<double, 4>{-1.0, -1.0, -1.0, -1.0});
+}
+
+TEST_CASE("IdentificationV2 Maxwell serving THE ROUNDS BOUNDED BY NODE ON THE RECEIVING "
+          "SIDE: ScheduleRounds with planted cell and node maps",
+          "[identificationv2][Serial]")
+{
+  // Each round's triangles by (owner) and by (the node of the cell's rank), and its rounds.
+  const auto per_round = [](const std::vector<std::int64_t> &round,
+                            const std::vector<std::int64_t> &w, const std::vector<int> &key)
+  {
+    std::map<std::pair<std::int64_t, int>, std::int64_t> sum;
+    for (std::size_t k = 0; k < round.size(); k++)
+    {
+      sum[{round[k], key[k]}] += w[k];
+    }
+    return sum;
+  };
+  // 4 ranks on nodes 0 (ranks 0, 1) and 2 (ranks 2, 3); a budget of 10 a rank: a node's
+  // bound 20. Six placements of 8 whose cells are all on node 0: the owners need 2 rounds,
+  // node 0's 48 triangles 3 (two a round).
+  const std::vector<int> owner = {0, 1, 2, 3, 0, 1}, cell = {0, 1, 0, 1, 0, 1},
+                         node = {0, 0, 2, 2};
+  const std::vector<std::int64_t> w(6, 8);
+  const auto plain = ScheduleRounds(owner, w, cell, 4, 10);
+  double above = -1.0;
+  const auto bounded = ScheduleRounds(owner, w, cell, 4, 10, nullptr, node, &above);
+  CHECK(*std::max_element(plain.begin(), plain.end()) == 1);
+  CHECK(*std::max_element(bounded.begin(), bounded.end()) == 2);
+  CHECK(above == 0.0);
+  std::vector<int> node_of_cell, owners(owner);
+  for (const int c : cell)
+  {
+    node_of_cell.push_back(node[static_cast<std::size_t>(c)]);
+  }
+  for (const auto &[at, sum] : per_round(bounded, w, node_of_cell))
+  {
+    CHECK(sum <= 20);
+  }
+  for (const auto &[at, sum] : per_round(bounded, w, owners))
+  {
+    CHECK(sum <= 10);
+  }
+  // A placement above its node's bound: a round of its own there, counted.
+  auto owner2 = owner, cell2 = cell;
+  auto w2 = w;
+  owner2.push_back(2), cell2.push_back(3), w2.push_back(25);
+  const auto alone = ScheduleRounds(owner2, w2, cell2, 4, 10, nullptr, node, &above);
+  CHECK(above == 1.0);
+  for (std::size_t k = 0; k + 1 < alone.size(); k++)
+  {
+    CHECK((node[static_cast<std::size_t>(cell2[k])] != 2 || alone[k] != alone.back()));
+  }
+  // One node of all four ranks (its bound 40 never binds here): the schedule without it.
+  CHECK(ScheduleRounds(owner, w, cell, 4, 10, nullptr, std::vector<int>(4, 0), &above) ==
+        plain);
+  CHECK_THROWS(ScheduleRounds(owner, w, cell, 4, 10, nullptr, std::vector<int>{0, 0}));
+  // THE CHIP'S SHAPE (the eigenmode run with the field rule: 2 rounds; the most loaded
+  // node's cells receiving about three node-chunks): 20 nodes of 8 ranks, a budget of
+  // 1,000; each rank owns two placements of 500 to 1,000 triangles (2 rounds by the
+  // owners); node 0's ranks hold the cells of a tenth of them (about 24,000 triangles:
+  // three of its 8,000). The rounds with the bound and without, reported.
+  std::vector<int> o, c, n(160);
+  std::vector<std::int64_t> t;
+  std::uint64_t lcg = 12345;
+  const auto next = [&lcg]
+  {
+    lcg = lcg * 6364136223846793005ULL + 1442695040888963407ULL;
+    return lcg >> 33;
+  };
+  for (int r = 0; r < 160; r++)
+  {
+    n[static_cast<std::size_t>(r)] = r / 8;
+    for (int p = 0; p < 2; p++)
+    {
+      o.push_back(r), t.push_back(static_cast<std::int64_t>(500 + next() % 501));
+      c.push_back((next() % 10 == 0) ? static_cast<int>(next() % 8)
+                                     : 8 + static_cast<int>(next() % 152));
+    }
+  }
+  const auto chip0 = ScheduleRounds(o, t, c, 160, 1000);
+  const auto chip = ScheduleRounds(o, t, c, 160, 1000, nullptr, n, &above);
+  const auto R0 = *std::max_element(chip0.begin(), chip0.end()) + 1,
+             R = *std::max_element(chip.begin(), chip.end()) + 1;
+  std::vector<int> nc;
+  for (const int x : c)
+  {
+    nc.push_back(n[static_cast<std::size_t>(x)]);
+  }
+  for (const auto &[at, sum] : per_round(chip, t, nc))
+  {
+    CHECK(sum <= 8000);
+  }
+  CHECK(R >= R0);
+  WARN(
+      fmt::format("THE CHIP'S SHAPE: {} placements; rounds without the node bound {}, with "
+                  "it {}; placements above their node's bound {:.0f}",
+                  t.size(), R0, R, above));
+}
+
+TEST_CASE(
+    "IdentificationV2 Maxwell serving THE LINE INTEGRALS ON CELLS WHOSE JACOBIAN VARIES: "
+    "every piece kept on its cell's rank, its values the unlevelled form's",
+    "[identificationv2][Serial][Parallel]")
+{
+  // A box of second-order nodes bent smoothly (no cell keeps one inverse Jacobian at its
+  // points): the last rank holds the pieces of a small triangle in its first cell forty
+  // times over (the others none); the levelled integrals give none away and every value is
+  // IntegrateLinePieces' to the bit. On the straight box the same holding is given away.
+  MPI_Comm comm = MPI_COMM_WORLD;
+  const int P = Mpi::Size(comm), rank = Mpi::Rank(comm);
+  for (const bool bent : {true, false})
+  {
+    CAPTURE(bent);
+    auto serial = MaxwellBox(3);
+    if (bent)
+    {
+      serial.SetCurvature(2);  // nodes by vdim: x y z a node
+      mfem::GridFunction &x = *serial.GetNodes();
+      for (int i = 0; i + 2 < x.Size(); i += 3)
+      {
+        const double a = x(i), b = x(i + 1), c = x(i + 2);
+        x(i) += 0.8 * std::sin(b / 7.0 + c / 11.0),
+            x(i + 1) += 0.8 * std::sin(c / 7.0 + a / 13.0);
+        x(i + 2) += 0.8 * std::sin(a / 9.0 + b / 7.0);
+      }
+    }
+    mfem::ParMesh mesh(comm, serial);
+    mfem::ND_FECollection nd(2, 3);
+    mfem::ParFiniteElementSpace space(&mesh, &nd);
+    mfem::ParGridFunction E(&space);
+    mfem::VectorFunctionCoefficient field(3, BoxField);
+    E.ProjectCoefficient(field);
+    const MaxwellFieldParts parts[1] = {{&E, nullptr}};
+    WalkMesh walk(mesh);
+    std::vector<WalkVisit> visits;
+    std::vector<LinePiece> pieces;
+    if (rank == P - 1 && mesh.GetNE() > 0)
+    {
+      mfem::ElementTransformation &T = *mesh.GetElementTransformation(0);
+      mfem::IntegrationPoint centre;
+      centre.Set3(0.25, 0.25, 0.25);
+      mfem::Vector x0;
+      T.Transform(centre, x0);
+      WalkVisit v;
+      v.vertex = {Point3{x0(0), x0(1), x0(2)}, Point3{x0(0) + 0.4, x0(1), x0(2)},
+                  Point3{x0(0), x0(1) + 0.4, x0(2)}};
+      v.elements = {0};
+      visits.push_back(v);
+      for (int k = 0; k < 40 * kLineSegments; k++)
+      {
+        LinePiece piece;
+        piece.segment = k % kLineSegments, piece.element = 0, piece.t1 = 1.0;
+        pieces.push_back(piece);
+      }
+    }
+    const double tau = MaxwellSettings().walk.tau;
+    const auto plain = IntegrateLinePieces(walk, pieces, visits, parts, tau);
+    std::array<double, 4> c = {};
+    const auto levelled =
+        IntegrateLinePiecesLevelled(walk, pieces, visits, parts, tau, 2.0e4, &c);
+    CHECK(levelled == plain);
+    double given = c[1];
+    Mpi::GlobalSum(1, &given, comm);
+    CHECK(((bent || P == 1) ? given == 0.0 : given > 0.0));
+  }
 }
 
 }  // namespace palace::identv2
