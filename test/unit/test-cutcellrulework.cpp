@@ -859,9 +859,8 @@ TEST_CASE("CutCellRule work a table's byte law holds at its bound", "[CutCell][S
     CHECK(smaller.Kept() == k - 1);
     CHECK(smaller.PastCap() == 2);
   }
-  // The process's count of the points tables of gradients evaluated past their cap (the
-  // electrostatic energies' stage line): every such point, and none of a table of shapes.
-  const std::size_t before = Table::GradientsPastCapOfProcess();
+  // A table's own count of the points it evaluated past its cap (what the electrostatic
+  // energies' stage line reads from the table its caller made): every such point.
   auto none = Table::Gradients(0);
   auto shapes = Table::VectorShapes(0);
   for (int i = 0; i < 3; i++)
@@ -872,7 +871,6 @@ TEST_CASE("CutCellRule work a table's byte law holds at its bound", "[CutCell][S
   none.Gradient(h2, ir.IntPoint(0));
   CHECK(none.PastCap() == 4);
   CHECK(shapes.PastCap() == 3);
-  CHECK(Table::GradientsPastCapOfProcess() - before == 4);
 }
 
 // The potential's kept integrand (PotentialDensity) against GetGradient's (the old body)

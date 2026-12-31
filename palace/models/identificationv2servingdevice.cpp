@@ -779,28 +779,33 @@ void DeviceCellEnergies(const cutcell::PartitionCellRules &rules,
                         const cutcell::CellIntegrand &q,
                         const cutcell::Permittivity &epsilon,
                         const std::vector<std::int64_t> &record, double to_joule,
-                        std::size_t f, std::vector<ServedRecord> &records)
+                        std::size_t f, std::vector<ServedRecord> &records,
+                        const cutcell::ReferenceValueTable *gradients)
 {
   const auto started = std::chrono::steady_clock::now();  // its stage line (WR-R25 (A))
   EnergyScaleOrThrow(to_joule);
   MPI_Comm comm = fespace.GetComm();
   StopOnAnyRank(comm, SlotRecordsRefusal(comm, record, rules.slots, f, records));
-  const std::size_t past_before = cutcell::ReferenceValueTable::GradientsPastCapOfProcess();
+  const std::size_t past_before = gradients ? gradients->PastCap() : 0;
   const auto e = cutcell::ApplyPartitionCellRules(rules, fespace, q, epsilon);
-  // The rule points the integrand's tables of gradients evaluated past their bound, summed
+  // The rule points the integrand's table of gradients evaluated past its bound, summed
   // over the ranks (each such point is evaluated as before: slower, not different).
-  auto past = static_cast<std::int64_t>(
-      cutcell::ReferenceValueTable::GradientsPastCapOfProcess() - past_before);
-  Mpi::GlobalSum(1, &past, comm);
+  auto past = static_cast<std::int64_t>(gradients ? gradients->PastCap() - past_before : 0);
+  if (gradients != nullptr)
+  {
+    Mpi::GlobalSum(1, &past, comm);
+  }
   if (Mpi::Root(comm))
   {
     SetDeviceCellRecords(e, record, to_joule, records);
   }
   PrintServingStage(
       comm,
-      fmt::format("the device cells' energies, part {} (rule points past the kept "
-                  "gradients' bound: {})",
-                  f, past),
+      (gradients != nullptr)
+          ? fmt::format("the device cells' energies, part {} (rule points past the kept "
+                        "gradients' bound: {})",
+                        f, past)
+          : fmt::format("the device cells' energies, part {}", f),
       started);
 }
 

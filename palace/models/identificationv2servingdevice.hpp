@@ -173,15 +173,16 @@ cutcell::PartitionCellRules DeviceCellRules(const mfem::ParFiniteElementSpace &f
 // THE DEVICE CELLS' ENERGIES OF FIELD PART f ON RULES FORMED (ruling WR-R34): record[i]
 // the record at f of the rules' i-th wanted slot; what DeviceCellEnergies sets, bit for
 // bit, with the same refusals (a record not one a slot is refused as one outside the
-// root's); its stage line, with the rule points the integrand's tables of gradients
-// evaluated past their bound (ReferenceValueTable::GradientsPastCapOfProcess) summed over
-// the ranks. Collective.
+// root's); its stage line, with the integrand's table of gradients named (the one its
+// caller made for it), the rule points that table evaluated past its bound during the
+// apply, summed over the ranks. Collective.
 void DeviceCellEnergies(const cutcell::PartitionCellRules &rules,
                         const mfem::ParFiniteElementSpace &fespace,
                         const cutcell::CellIntegrand &q,
                         const cutcell::Permittivity &epsilon,
                         const std::vector<std::int64_t> &record, double to_joule,
-                        std::size_t f, std::vector<ServedRecord> &records);
+                        std::size_t f, std::vector<ServedRecord> &records,
+                        const cutcell::ReferenceValueTable *gradients = nullptr);
 
 // THE DEVICE CELLS' ENERGIES OF THE FIELDS OF ONE GEOMETRY, THE RULES NEVER HELD: the
 // fields f0, f0 + 1, .. (one integrand q[i] and one slot records list record[i] each:
