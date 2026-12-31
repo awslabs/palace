@@ -645,9 +645,15 @@ void TableRowStream::EndRow()
   {
     if (column.data.size() != 1 || column.text.size() != (column.print_as_text ? 1 : 0))
     {
-      throw std::logic_error(fmt::format(
-          "identification v2 serving: a table's row with {} cells in column {}{}",
-          column.data.size(), column.name, column.print_as_text ? " (text)" : ""));
+      // One cell of the other kind (a text cell also holds a NaN in `data`): its cause.
+      const std::string cause =
+          (column.data.size() != 1)
+              ? fmt::format("{} cells in column {}{}", column.data.size(), column.name,
+                            column.print_as_text ? " (text)" : "")
+          : column.print_as_text
+              ? fmt::format("a number in text column {}", column.name)
+              : fmt::format("a text cell in number column {}", column.name);
+      throw std::logic_error("identification v2 serving: a table's row with " + cause);
     }
   }
   if (os_)

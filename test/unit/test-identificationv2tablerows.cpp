@@ -17,6 +17,8 @@
 #include <mpi.h>
 #include <fmt/format.h>
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/matchers/catch_matchers_string.hpp>
+#include "models/identificationv2.hpp"
 #include "models/identificationv2electrostaticserving.hpp"
 #include "models/identificationv2maxwellruncheck.hpp"
 #include "models/identificationv2sha256.hpp"
@@ -526,6 +528,92 @@ TEST_CASE("IdentificationV2 served tables written by rows: the row stream writes
         t["x"] << 1.0;
         t["w"] << 2.0;
       });
+}
+
+namespace
+{
+
+// The root's refusal of one row of an index, a number and a text column (empty: none); the
+// serving's callers tell it on every process by StopOnRootText.
+std::string RootRowRefusal(const std::function<void(Table &)> &cells)
+{
+  int rank = 0;
+  MPI_Comm_rank(MPI_COMM_WORLD, &rank);
+  std::string text;
+  if (rank == 0)
+  {
+    Table t;
+    t.insert(Column::Integer("i", "index"));
+    t.insert("x", "x (J)");
+    t.insert(Column::Text("w", "word"));
+    std::ostringstream out;
+    TableRowStream rows(t, out);
+    cells(t);
+    try
+    {
+      rows.EndRow();
+    }
+    catch (const std::logic_error &e)
+    {
+      text = e.what();
+    }
+  }
+  return text;
+}
+
+}  // namespace
+
+TEST_CASE("IdentificationV2 served tables written by rows: the row stream's refusal names "
+          "a text cell in a number column, one text on every rank",
+          "[identificationv2tablerows][Serial][Parallel]")
+{
+  using Catch::Matchers::ContainsSubstring;
+  const std::string text = RootRowRefusal(
+      [](Table &t)
+      {
+        t["i"] << 1.0;
+        t["x"] << std::string("a");
+        t["w"] << std::string("b");
+      });
+  const std::string count = RootRowRefusal(
+      [](Table &t)  // x without its cell: its count
+      {
+        t["i"] << 1.0;
+        t["w"] << std::string("b");
+      });
+  int rank = 0;
+  MPI_Comm_rank(MPI_COMM_WORLD, &rank);
+  if (rank == 0)
+  {
+    CHECK(text == "identification v2 serving: a table's row with a text cell in number "
+                  "column x");
+    CHECK(count == "identification v2 serving: a table's row with 0 cells in column x");
+  }
+  CHECK_THROWS_WITH(StopOnRootText(MPI_COMM_WORLD, text),
+                    ContainsSubstring("a table's row with a text cell in number column x"));
+}
+
+TEST_CASE("IdentificationV2 served tables written by rows: the row stream's refusal names "
+          "a number in a text column, one text on every rank",
+          "[identificationv2tablerows][Serial][Parallel]")
+{
+  using Catch::Matchers::ContainsSubstring;
+  const std::string text = RootRowRefusal(
+      [](Table &t)
+      {
+        t["i"] << 1.0;
+        t["x"] << 1.0;
+        t["w"] << 2.0;
+      });
+  int rank = 0;
+  MPI_Comm_rank(MPI_COMM_WORLD, &rank);
+  if (rank == 0)
+  {
+    CHECK(text ==
+          "identification v2 serving: a table's row with a number in text column w");
+  }
+  CHECK_THROWS_WITH(StopOnRootText(MPI_COMM_WORLD, text),
+                    ContainsSubstring("a table's row with a number in text column w"));
 }
 
 TEST_CASE("IdentificationV2 served tables written by rows: a failed write of the per-owner "

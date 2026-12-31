@@ -75,9 +75,10 @@ inline constexpr std::array<const char *, kServedByCount> kServedByNames = {
 // EndRow writes the row to `os` by Table::append_row (the tables' one formatter) and
 // empties the columns; the constructor writes the header. The bytes on `os` are those
 // WriteFullTableTrunc writes for the table holding every row: a cell's text depends on its
-// column and its value only. std::logic_error at EndRow: a column without its one cell,
-// with two, or a text column given a number. A failed stream takes no more rows (its writer
-// reports the failure).
+// column and its value only. std::logic_error at EndRow: a column without its one cell or
+// with two; one cell of the other kind is named by its cause ("a text cell in number
+// column <name>", "a number in text column <name>"). A failed stream takes no more rows
+// (its writer reports the failure).
 class TableRowStream
 {
 public:
