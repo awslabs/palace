@@ -201,7 +201,7 @@ println("READY")
 flush(stdout)
 for line in eachline(stdin)
     parts = split(strip(line))
-    length(parts) in 8:18 || continue  # NL-R7: 11th the row law, 12th the vertex ladder's r; 13th the gap field; 14th zmax; 15th cap; 16th wall end; 17th far form; 18th cure ends
+    length(parts) in 8:19 || continue  # NL-R7: 11th the row law, 12th the vertex ladder's r; 13th the gap field; 14th zmax; 15th cap; 16th wall end; 17th far form; 18th cure ends; 19th the cure's fold r
     d, tag = parts[1], parts[2]
     r, t, lcf, lcfar, vcz = parse.(Float64, parts[3:7])
     b11 = parse(Int, parts[8]) == 1
@@ -216,7 +216,9 @@ for line in eachline(stdin)
     wall_end = length(parts) >= 16 ? parse(Float64, parts[16]) : NaN  # the 16th: BF-R11, R14's wall-end bound (um)
     far = length(parts) >= 17 ? String(parts[17]) : nothing   # the 17th: the far recipe's form (absent: today's recipe)
     far === nothing || far in FAR_FORMS || error("the far form $(far) is not one of $(FAR_FORMS)")
-    ends = length(parts) == 18 ? read_ends(parts[18]) : NO_ENDS   # the 18th: the cure's ends (the far recipe)
+    ends = length(parts) >= 18 ? read_ends(parts[18]) : NO_ENDS   # the 18th: the cure's ends (the far recipe)
+    fold_r = length(parts) >= 19 ? parse(Float64, parts[19]) : NaN   # the 19th: the attempt's r for the cure's fold where
+    PolygonWindowMesh.CURE_FOLD_R_UM[] = fold_r                       # it is not the ladder's r (far_law.jl); NaN: the ladder's
     thickset = name -> joinpath(d, vz ? replace(name, r"\.json$" => ".vz.json") : name)
     rec = Dict{String, Any}(
         "radial_um" => r,

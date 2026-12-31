@@ -344,11 +344,23 @@ std::string RowsRefusedAtRead(const Library &library);
 // first step): the root's build names (`root`, read on the root alone) on every rank; rank
 // r reads block r of them (ReadEntryFiles) and sends it to the root, which keeps them by
 // name; a block a rank could not read is left out (ReadLibrary then reads its files on the
-// root). Collective: the root's map (empty elsewhere); `blocks` the blocks the root kept.
+// root). Collective: the root's map (empty elsewhere); `readings` the root's readings of
+// the blocks (EntryFilesReadings; zero elsewhere). The blocks' readings: the blocks the
+// root kept; the slowest rank's seconds in its own block's reads and that rank (the lowest
+// of equal ones); the median of the ranks' seconds (the lower middle one); the most file
+// operations one rank made in its block: its calls by a file's path, counted by
+// ReadEntryFiles as they are made (entry.json opened, its size asked where it opened,
+// entry.npz looked for; the reads of an opened file are not counted).
+struct EntryFilesReadings
+{
+  int blocks = 0, slowest_rank = 0;
+  double slowest_seconds = 0.0, median_seconds = 0.0;
+  std::int64_t most_operations = 0;
+};
 std::map<std::string, EntryFiles> SpreadEntryFiles(MPI_Comm comm,
                                                    const std::filesystem::path &store,
                                                    const std::vector<std::string> &root,
-                                                   int &blocks);
+                                                   EntryFilesReadings &readings);
 
 // THE CANDIDATES' SHEET CONTACTS OVER THE RANKS (ruling WR-R41 (3); WireLookup's 3D
 // lookup): the root's builds (`root`: each one's name and entry.json's bytes, on the root

@@ -15,6 +15,7 @@
 #include <string>
 #include <vector>
 #include <mpi.h>
+#include <unistd.h>
 #include <fmt/format.h>
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/matchers/catch_matchers_string.hpp>
@@ -32,6 +33,49 @@ namespace
 {
 
 namespace fs = std::filesystem;
+
+// A SCRATCH FOLDER OF ONE PROCESS: under the temporary directory, named by its stem, a
+// process id and a rank, made empty at the start and removed when the case ends (also when
+// a check throws), so that two runs of this file at once on one host never share a folder.
+// make: this process makes and removes it (a case whose ranks write into the root's folder
+// names it on every rank by the root's id and makes it on the root alone).
+class ScratchFolder
+{
+public:
+  ScratchFolder(const std::string &stem, long pid, int rank, bool make = true)
+    : path_(fs::temp_directory_path() / fmt::format("{}-{}-{}", stem, pid, rank)),
+      make_(make)
+  {
+    if (make_)
+    {
+      fs::remove_all(path_);
+      fs::create_directories(path_);
+    }
+  }
+  ~ScratchFolder()
+  {
+    if (make_)
+    {
+      std::error_code error;
+      fs::remove_all(path_, error);
+    }
+  }
+  ScratchFolder(const ScratchFolder &) = delete;
+  ScratchFolder &operator=(const ScratchFolder &) = delete;
+  const fs::path &Path() const { return path_; }
+
+private:
+  fs::path path_;
+  bool make_;
+};
+
+// This process's own scratch folder (its id and its rank in MPI_COMM_WORLD).
+ScratchFolder OwnScratchFolder(const std::string &stem)
+{
+  int rank = 0;
+  MPI_Comm_rank(MPI_COMM_WORLD, &rank);
+  return ScratchFolder(stem, static_cast<long>(getpid()), rank);
+}
 
 // THE REFERENCE WRITERS (this file's only): the per-owner and the per-run tables as they
 // were written before their rows were written one at a time: every cell given by its
@@ -362,9 +406,8 @@ TEST_CASE(
     "the run checks have the whole table's bytes",
     "[identificationv2tablerows][Serial]")
 {
-  const auto dir = fs::temp_directory_path() / "idv2-table-rows";
-  fs::remove_all(dir);
-  fs::create_directories(dir);
+  const auto scratch = OwnScratchFolder("idv2-table-rows");
+  const auto &dir = scratch.Path();
   const auto raw = MakeRaw(3);
   const auto points = MakePoints(3);
   const std::string rows = (dir / "rows.csv").string(),
@@ -398,7 +441,6 @@ TEST_CASE(
   }
   CHECK(Slurp(rows).find("short; wall") != std::string::npos);
   CHECK(compared == 15);
-  fs::remove_all(dir);
 }
 
 TEST_CASE(
@@ -406,9 +448,8 @@ TEST_CASE(
     "and a failed write leaves no file, no temporary file, and the old file",
     "[identificationv2tablerows][Serial]")
 {
-  const auto dir = fs::temp_directory_path() / "idv2-table-rows-refused";
-  fs::remove_all(dir);
-  fs::create_directories(dir);
+  const auto scratch = OwnScratchFolder("idv2-table-rows-refused");
+  const auto &dir = scratch.Path();
   const auto path = dir / "owners.csv";
   {
     std::ofstream(path) << "the old file\n";
@@ -465,7 +506,6 @@ TEST_CASE(
     CHECK(entry.path().extension() != ".tmp");
   }
   CHECK(files == 3);  // owners.csv, a-file, a-folder: no temporary file left
-  fs::remove_all(dir);
 }
 
 TEST_CASE("IdentificationV2 served tables written by rows: the row stream writes the whole "
@@ -668,11 +708,12 @@ TEST_CASE("IdentificationV2 served tables written by rows: a failed write of the
 {
   int rank = 0;
   MPI_Comm_rank(MPI_COMM_WORLD, &rank);
-  const auto dir = fs::temp_directory_path() / "idv2-table-rows-ranks";
+  long pid = static_cast<long>(getpid());  // the root's folder, named alike on every rank
+  MPI_Bcast(&pid, 1, MPI_LONG, 0, MPI_COMM_WORLD);
+  const ScratchFolder scratch("idv2-table-rows-ranks", pid, 0, rank == 0);
+  const auto &dir = scratch.Path();
   if (rank == 0)
   {
-    fs::remove_all(dir);
-    fs::create_directories(dir);
     std::ofstream(dir / "a-file") << "x";
   }
   MPI_Barrier(MPI_COMM_WORLD);
@@ -692,7 +733,6 @@ TEST_CASE("IdentificationV2 served tables written by rows: a failed write of the
   if (rank == 0)
   {
     CHECK(!fs::exists(dir / "a-file" / "owners.csv"));
-    fs::remove_all(dir);
   }
 }
 
@@ -740,9 +780,8 @@ TEST_CASE(
   MPI_Comm_rank(MPI_COMM_WORLD, &rank);
   if (rank == 0)  // the writers' process
   {
-    const auto dir = fs::temp_directory_path() / "idv2-table-rows-scale";
-    fs::remove_all(dir);
-    fs::create_directories(dir);
+    const auto scratch = OwnScratchFolder("idv2-table-rows-scale");
+    const auto &dir = scratch.Path();
     const std::string rows = (dir / "rows.csv").string(),
                       whole = (dir / "whole.csv").string();
     auto compare = [&](const char *table, std::size_t n,
@@ -781,7 +820,6 @@ TEST_CASE(
       const auto w = Measured([&] { ReferenceRunChecks(whole, checks, raw); });
       compare("the run checks of a twelve-field Maxwell run", kRuns, r, w);
     }
-    fs::remove_all(dir);
   }
   MPI_Barrier(MPI_COMM_WORLD);
 }

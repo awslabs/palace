@@ -450,6 +450,29 @@ UnreadRunsServedShare(std::span<const ServedRun> runs,
   return out;
 }
 
+namespace internal
+{
+
+void SetPartsWedgesAndContacts(bool root, std::span<const SolvedPart> parts,
+                               const PotentialDeviceCellCounts &device,
+                               const ServedEnergies &served, ServedSolve &out)
+{
+  for (std::size_t f = 0; f < parts.size(); f++)
+  {
+    if (root)
+    {
+      out.parts[f].boundary_wedges = device.boundary_wedges[f];
+      out.parts[f].contacts =
+          (f < served.contacts.size()) ? served.contacts[f] : ContactCounts{};
+      AddSectionContactCounts(served.runs, f, out.parts[f].contacts);
+      out.parts[f].contacts.unread_served_share =
+          UnreadRunsServedShare(served.runs, served.records, f);  // review B m5
+    }
+  }
+}
+
+}  // namespace internal
+
 ServedSolve ServeSolvedRun(mfem::ParMesh &mesh, const ServingRoute &route,
                            std::span<const SolvedPart> parts, const SolvedRun &run)
 {
@@ -622,59 +645,24 @@ ServedSolve ServeSolvedRun(mfem::ParMesh &mesh, const ServingRoute &route,
   StopOnAnyRank(comm, local_error);
   Mpi::Print(comm, "{}\n", DevicePiecesKeptLine(comm, pieces));
   const std::vector<std::uint8_t> record_served = RecordsServedOf(comm, served.records);
-  // The device cells' rules once a geometry (WR-R34): a part whose cells are those of the
-  // rules' part (SameCellGeometry, one space; agreed over the ranks) is applied to them.
-  std::optional<cutcell::PartitionCellRules> rules;
-  DeviceCells first;
-  std::size_t rules_part = 0, builds = 0;
-  const auto cells_started = std::chrono::steady_clock::now();
-  for (std::size_t f = 0; f < parts.size(); f++)
+  // The device cells' rules once a group (PotentialDeviceCellEnergies: the parts in a row
+  // whose cells are one geometry on one space, agreed over the ranks), streamed, never
+  // held; the root's per-part numbers after the energies (they read none of them).
+  std::vector<const mfem::ParGridFunction *> potentials;
+  for (const SolvedPart &part : parts)
   {
-    DeviceCells at;
-    try
-    {
-      at = DeviceCellsAt(pieces, classify, table, record_served, f);
-    }
-    catch (const std::exception &e)
-    {
-      local_error = std::string("the device cells: ") + e.what();
-    }
-    StopOnAnyRank(comm, local_error);
-    ShareDeviceCellSlots(comm, at);
-    if (root)
-    {
-      out.parts[f].boundary_wedges = at.boundary_wedges;
-      out.parts[f].contacts =
-          (f < served.contacts.size()) ? served.contacts[f] : ContactCounts{};
-      AddSectionContactCounts(served.runs, f, out.parts[f].contacts);
-      out.parts[f].contacts.unread_served_share =
-          UnreadRunsServedShare(served.runs, served.records, f);  // review B m5
-    }
-    const auto &fespace = *parts[f].potential->ParFESpace();
-    bool same = rules.has_value() && SameCellGeometry(first, at) &&
-                &fespace == parts[rules_part].potential->ParFESpace();
-    Mpi::Broadcast(1, &same, 0, comm);  // the root's whole cells decide
-    if (!same)
-    {
-      // Other cells on the held rules' space: an element whose near segments and owned
-      // slots are the held rules' keeps its rules (WR-R41 (2)); else a fresh build.
-      const bool held =
-          rules.has_value() && &fespace == parts[rules_part].potential->ParFESpace();
-      rules = held ? DeviceCellRules(fespace, at, f, std::move(*rules), first)
-                   : DeviceCellRules(fespace, at, f);
-      rules_part = f, builds++;
-    }
-    DeviceCellEnergies(*rules, fespace, cutcell::PotentialDensity(*parts[f].potential),
-                       run.epsilon, at.record, joule / (volt * volt), f, served.records);
-    if (!same)
-    {
-      first = std::move(at);
-    }
+    potentials.push_back(part.potential);
   }
+  const auto cells_started = std::chrono::steady_clock::now();
+  const auto cells_of = [&](std::size_t f)
+  { return DeviceCellsAt(pieces, classify, table, record_served, f); };
+  const PotentialDeviceCellCounts device = PotentialDeviceCellEnergies(
+      comm, potentials, cells_of, run.epsilon, joule / (volt * volt), served.records);
+  const std::size_t builds = device.rule_builds;
+  internal::SetPartsWedgesAndContacts(root, parts, device, served, out);
   PrintServingStage(
       comm, fmt::format("the device cells: {} fields on {} rules", parts.size(), builds),
       cells_started);
-  rules.reset(), first = DeviceCells{};  // the rules' memory freed before E_cons
   // E_cons and MA's numbers on the root (the served builds' entries read over the ranks,
   // JSON only, once for this serving: ReadServedBuildRecords).
   ServedBuildRecords held;
