@@ -1138,9 +1138,10 @@ TEST_CASE("IdentificationV2 Maxwell serving THE STORED MODELS' PARTS LINE (log o
 namespace
 {
 
-// THE LEVELLING'S BOX: MaxwellBox(6) with, where `one_rank`, every cell within [-20, 20]^3
-// um on the last rank (its cells receive nearly every central wall's pieces) and the rest
-// dealt in blocks over the other ranks; else the default partition.
+// THE LEVELLING'S BOX: MaxwellBox(6) with, where `one_rank`, every cell whose centroid lies
+// below x = 20 um on the last rank (five sixths of the box: its cells receive most of the
+// walls' pieces) and the layer beyond dealt in blocks over the other ranks; else the
+// default partition.
 std::unique_ptr<mfem::ParMesh> LevelBox(MPI_Comm comm, bool one_rank)
 {
   auto serial = MaxwellBox(6);
@@ -1155,16 +1156,12 @@ std::unique_ptr<mfem::ParMesh> LevelBox(MPI_Comm comm, bool one_rank)
   {
     mfem::Array<int> v;
     serial.GetElementVertices(e, v);
-    bool inside = true;
-    for (int d = 0; d < 3; d++)
+    double x = 0.0;
+    for (int k = 0; k < v.Size(); k++)
     {
-      double c = 0.0;
-      for (int k = 0; k < v.Size(); k++)
-      {
-        c += serial.GetVertex(v[k])[d] / v.Size();
-      }
-      inside = inside && std::abs(c) < 20.0;
+      x += serial.GetVertex(v[k])[0] / v.Size();
     }
+    const bool inside = x < 20.0;
     part[static_cast<std::size_t>(e)] = inside ? P - 1 : -1;
     outer += inside ? 0 : 1;
   }
@@ -1225,84 +1222,85 @@ TEST_CASE(
     "values to the bit, one rank's cells holding every piece or the pieces spread",
     "[identificationv2][Serial][Parallel]")
 {
-  // Six central walls walked by the serving (the walk alone): each chunk's pieces
-  // integrated unlevelled and levelled at three round bounds (none, about 13 pieces a
-  // packet round, one piece a round): every value equal to the bit; every rank integrates
-  // at most the target (every cell here an exact tetrahedron); the pieces given are the
-  // pieces helped. THE SCALE: the last rank's pieces held five times (planted counts): its
-  // pieces before the levelling and every rank's integrated after, reported (counts, not
-  // seconds).
+  // Six central walls walked by the serving (the walk alone; second-order fields: the
+  // levelling reads no order) on a box whose last rank holds five sixths of the cells. Each
+  // chunk's pieces integrated unlevelled once, then levelled: (a) as held, with no round
+  // bound and at about four pieces a packet round; (b) the last rank's alone (the others'
+  // lists emptied: one rank's cells holding every piece); (c) the last rank's held five
+  // times beside the others' (THE SCALE: nearly all the pieces of many placements): every
+  // value equal to the bit; every rank integrates at most the target (every cell here an
+  // exact tetrahedron); the pieces given are the pieces helped; (b) and (c) reported per
+  // rank (counts, not seconds).
   MPI_Comm comm = MPI_COMM_WORLD;
   const int P = Mpi::Size(comm), rank = Mpi::Rank(comm);
   const auto index = ReadStoreIndex(MaxwellStore(), MaxwellOptions());
   const auto settings = MaxwellSettings();
   const double tau = settings.walk.tau;
-  for (const bool one_rank : {true, false})
+  HeldEntries held;
+  auto block =
+      Mpi::Root(comm) ? CentralPlacements(held, 6) : std::vector<ServedPlacement>();
+  const auto mesh = LevelBox(comm, true);
+  mfem::ND_FECollection nd(2, 3);
+  mfem::ParFiniteElementSpace space(mesh.get(), &nd);
+  mfem::ParGridFunction E(&space), E2(&space);
+  mfem::VectorFunctionCoefficient field(3, BoxField);
+  E.ProjectCoefficient(field);
+  E2 = E;
+  E2 *= 2.0;
+  const MaxwellFieldParts parts[2] = {{&E, nullptr}, {&E, &E2}};
+  WalkMesh walk(*mesh);
+  std::array<double, 4> scale = {0.0, 0.0, 0.0, 0.0};  // (b), (c): held, integrated
+  const auto level = [&](const std::vector<LinePiece> &local,
+                         const std::vector<double> &plain, const WalkedChunk &chunk,
+                         double bytes, double *seen)
   {
-    CAPTURE(one_rank);
-    HeldEntries held;
-    auto block =
-        Mpi::Root(comm) ? CentralPlacements(held, 6) : std::vector<ServedPlacement>();
-    const auto mesh = LevelBox(comm, one_rank);
-    mfem::ND_FECollection nd(4, 3);
-    mfem::ParFiniteElementSpace space(mesh.get(), &nd);
-    mfem::ParGridFunction E(&space), E2(&space);
-    mfem::VectorFunctionCoefficient field(3, BoxField);
-    E.ProjectCoefficient(field);
-    E2 = E;
-    E2 *= 2.0;
-    const MaxwellFieldParts parts[2] = {{&E, nullptr}, {&E, &E2}};
-    WalkMesh walk(*mesh);
-    std::array<double, 4> scale = {0.0, 0.0, 0.0, 0.0};  // held / integrated: all, planted
-    const auto level = [&](const std::vector<LinePiece> &local, const WalkedChunk &chunk,
-                           double bytes, double *seen)
+    std::array<double, 3> c = {};
+    const auto levelled = IntegrateLinePiecesLevelled(walk, local, chunk.walked.visits,
+                                                      parts, tau, bytes, &c);
+    CHECK(levelled == plain);
+    double sums[3] = {c[0], c[1], c[2]};
+    Mpi::GlobalSum(3, sums, comm);
+    CHECK(sums[1] == sums[2]);
+    CHECK(c[0] == static_cast<double>(local.size()));
+    CHECK(c[0] - c[1] + c[2] <= std::ceil(sums[0] / P));
+    if (seen != nullptr)
     {
-      const auto plain = IntegrateLinePieces(walk, local, chunk.walked.visits, parts, tau);
-      std::array<double, 3> c = {};
-      const auto levelled = IntegrateLinePiecesLevelled(walk, local, chunk.walked.visits,
-                                                        parts, tau, bytes, &c);
-      CHECK(levelled == plain);
-      double sums[3] = {c[0], c[1], c[2]};
-      Mpi::GlobalSum(3, sums, comm);
-      CHECK(sums[1] == sums[2]);
-      CHECK(c[0] == static_cast<double>(local.size()));
-      CHECK(c[0] - c[1] + c[2] <= std::ceil(sums[0] / P));
-      if (seen != nullptr)
-      {
-        seen[0] += c[0], seen[1] += c[0] - c[1] + c[2];
-      }
-    };
-    const ChunkConsumer consumer = [&](const WalkedChunk &chunk)
+      seen[0] += c[0], seen[1] += c[0] - c[1] + c[2];
+    }
+  };
+  const ChunkConsumer consumer = [&](const WalkedChunk &chunk)
+  {
+    if (chunk.last)
     {
-      if (chunk.last)
-      {
-        return;
-      }
-      const auto local = ClipVisitedLines(walk, chunk.walked.visits, tau);
-      level(local, chunk, std::numeric_limits<double>::infinity(), nullptr);
-      level(local, chunk, 4.0e4, nullptr);
-      level(local, chunk, 1.0, scale.data());
-      std::vector<LinePiece> planted;  // the last rank's pieces held five times
-      for (int k = 0; k < ((rank == P - 1) ? 5 : 1); k++)
-      {
-        planted.insert(planted.end(), local.begin(), local.end());
-      }
-      level(planted, chunk, 4.0e4, scale.data() + 2);
-    };
-    const std::vector<const mfem::ParGridFunction *> none;  // the walk alone
-    ServeStoredModels(*mesh, block, held, MaxwellStore(), index, MaxwellOptions(), none, {},
-                      settings, consumer);
-    double pieces = scale[0];
-    Mpi::GlobalSum(1, &pieces, comm);
-    CHECK(pieces > 0.0);  // the walls were walked
-    WARN(fmt::format("THE SCALE ({} ranks, {}): rank {}: pieces held {:.0f}, integrated "
-                     "{:.0f} levelled; planted: held {:.0f}, integrated {:.0f}",
-                     P,
-                     one_rank ? "the central cells on the last rank"
-                              : "the default "
-                                "partition",
-                     rank, scale[0], scale[1], scale[2], scale[3]));
-  }
+      return;
+    }
+    const auto local = ClipVisitedLines(walk, chunk.walked.visits, tau);
+    const auto plain = IntegrateLinePieces(walk, local, chunk.walked.visits, parts, tau);
+    level(local, plain, chunk, std::numeric_limits<double>::infinity(), nullptr);
+    level(local, plain, chunk, 3.0e3, nullptr);
+    const bool last = rank == P - 1;
+    level(last ? local : std::vector<LinePiece>(), last ? plain : std::vector<double>(),
+          chunk, 4.0e4, scale.data());
+    std::vector<LinePiece> planted;
+    std::vector<double> planted_plain;
+    for (int k = 0; k < (last ? 5 : 1); k++)
+    {
+      planted.insert(planted.end(), local.begin(), local.end());
+      planted_plain.insert(planted_plain.end(), plain.begin(), plain.end());
+    }
+    level(planted, planted_plain, chunk, 4.0e4, scale.data() + 2);
+  };
+  const std::vector<const mfem::ParGridFunction *> none;  // the walk alone
+  ServeStoredModels(*mesh, block, held, MaxwellStore(), index, MaxwellOptions(), none, {},
+                    settings, consumer);
+  double pieces = scale[2];
+  Mpi::GlobalSum(1, &pieces, comm);
+  CHECK(pieces > 0.0);  // the walls were walked
+  WARN(fmt::format(
+      "THE SCALE ({} ranks; the last rank holds five sixths of the cells): rank "
+      "{}: (b) the last rank's pieces alone: held {:.0f}, integrated {:.0f} "
+      "levelled; (c) the last rank's five times: held {:.0f}, integrated {:.0f}",
+      P, rank, scale[0], scale[1], scale[2], scale[3]));
 }
 
 TEST_CASE("IdentificationV2 Maxwell serving ServeStoredModels AT TRIANGLE BUDGETS 1, 2, 7 "
@@ -1324,7 +1322,7 @@ TEST_CASE("IdentificationV2 Maxwell serving ServeStoredModels AT TRIANGLE BUDGET
     auto block =
         Mpi::Root(comm) ? CentralPlacements(held, 6) : std::vector<ServedPlacement>();
     const auto mesh = LevelBox(comm, one_rank);
-    mfem::ND_FECollection nd(4, 3);
+    mfem::ND_FECollection nd(2, 3);  // second order: equality alone is read
     mfem::ParFiniteElementSpace space(mesh.get(), &nd);
     mfem::ParGridFunction E(&space), E2(&space);
     mfem::VectorFunctionCoefficient field(3, BoxField);
