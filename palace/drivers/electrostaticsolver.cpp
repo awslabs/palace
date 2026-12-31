@@ -2924,6 +2924,9 @@ ElectrostaticSolver::Solve(const std::vector<std::unique_ptr<Mesh>> &mesh) const
   if (v2_route)
   {
     BlockTimer response_timer(Timer::POSTPRO_RESPONSE);
+    // What the solves left and no later step on this route reads goes before the serving:
+    // the error estimator, its operators and their vectors (the indicators: `indicator`).
+    estimator.reset();
     std::set<int> indices;
     for (const auto &source : v2_raw)
     {

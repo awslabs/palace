@@ -659,7 +659,9 @@ EigenSolver::Solve(const std::vector<std::unique_ptr<Mesh>> &mesh) const
   B.UseDevice(true);
 
   // Initialize structures for storing and reducing the results of error estimation.
-  const FluxErrorEstimator<ComplexVector> estimator(space_op, iodata);
+  std::optional<FluxErrorEstimator<ComplexVector>> estimator_held(std::in_place, space_op,
+                                                                  iodata);
+  const auto &estimator = *estimator_held;  // released by the route alone (below)
   ComplexVector E_corrected, D, D_corrected;
   if (post_op.NeedsRecoveredElectricFlux())
   {
@@ -1744,10 +1746,11 @@ EigenSolver::Solve(const std::vector<std::unique_ptr<Mesh>> &mesh) const
               (2 * M_PI),
           0);
       raw.ports = post_op.GetCachedModePorts();  // the join's fingerprint
+      // The last mode (no solve follows: the solver went before the loop) waits for Finish.
       v2_batch->Add(identv2::MaxwellPartsInVolts(
                         E, space_op.GetNDSpace().Get(),
                         iodata.units.Dimensionalize<Units::ValueType::VOLTAGE>(1.0)),
-                    raw);
+                    raw, i + 1 == num_report);
     }
     if (mark_not_applied)
     {
@@ -1787,6 +1790,9 @@ EigenSolver::Solve(const std::vector<std::unique_ptr<Mesh>> &mesh) const
   // and palace.json's SurfaceResponse.V2Serving.
   if (v2_route)
   {
+    // What the solves left and no later step reads goes before that batch: the error
+    // estimator, its operators and their vectors (the indicators are in `indicator`).
+    estimator_held.reset();
     if (v2_batch)
     {
       v2_batch->Finish();
