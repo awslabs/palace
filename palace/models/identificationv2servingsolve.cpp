@@ -450,6 +450,29 @@ UnreadRunsServedShare(std::span<const ServedRun> runs,
   return out;
 }
 
+namespace internal
+{
+
+void SetPartsWedgesAndContacts(bool root, std::span<const SolvedPart> parts,
+                               const PotentialDeviceCellCounts &device,
+                               const ServedEnergies &served, ServedSolve &out)
+{
+  for (std::size_t f = 0; f < parts.size(); f++)
+  {
+    if (root)
+    {
+      out.parts[f].boundary_wedges = device.boundary_wedges[f];
+      out.parts[f].contacts =
+          (f < served.contacts.size()) ? served.contacts[f] : ContactCounts{};
+      AddSectionContactCounts(served.runs, f, out.parts[f].contacts);
+      out.parts[f].contacts.unread_served_share =
+          UnreadRunsServedShare(served.runs, served.records, f);  // review B m5
+    }
+  }
+}
+
+}  // namespace internal
+
 ServedSolve ServeSolvedRun(mfem::ParMesh &mesh, const ServingRoute &route,
                            std::span<const SolvedPart> parts, const SolvedRun &run)
 {
@@ -636,18 +659,7 @@ ServedSolve ServeSolvedRun(mfem::ParMesh &mesh, const ServingRoute &route,
   const PotentialDeviceCellCounts device = PotentialDeviceCellEnergies(
       comm, potentials, cells_of, run.epsilon, joule / (volt * volt), served.records);
   const std::size_t builds = device.rule_builds;
-  for (std::size_t f = 0; f < parts.size(); f++)
-  {
-    if (root)
-    {
-      out.parts[f].boundary_wedges = device.boundary_wedges[f];
-      out.parts[f].contacts =
-          (f < served.contacts.size()) ? served.contacts[f] : ContactCounts{};
-      AddSectionContactCounts(served.runs, f, out.parts[f].contacts);
-      out.parts[f].contacts.unread_served_share =
-          UnreadRunsServedShare(served.runs, served.records, f);  // review B m5
-    }
-  }
+  internal::SetPartsWedgesAndContacts(root, parts, device, served, out);
   PrintServingStage(
       comm, fmt::format("the device cells: {} fields on {} rules", parts.size(), builds),
       cells_started);
