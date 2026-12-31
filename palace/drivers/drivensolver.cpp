@@ -170,6 +170,12 @@ ErrorIndicator DrivenSolver::SweepUniform(SpaceOperator &space_op) const
   // held; the operator's record saved and the operator dropped (the solves and outputs are
   // the raw run's); each post-processed field served alone after its outputs (QM5 (A)).
   const auto v2_route = TakeMaxwellServingRoute(response_correction);
+  // The driven points' key without the route (a backstop of the load check): every rank,
+  // before any solve.
+  MFEM_VERIFY(v2_route || !iodata.solver.surface_response_correction ||
+                  iodata.solver.surface_response_correction->corrected_frequencies.empty(),
+              "Response-correction \"CorrectedFrequencies\" is read on identification v2's "
+              "route alone: this run has no such route!");
   identv2::MaxwellRunRecord v2_record;
   std::optional<identv2::MaxwellFieldBatch> v2_batch;  // at most 16 fields held (M2)
   if (v2_route)
@@ -493,14 +499,18 @@ ErrorIndicator DrivenSolver::SweepUniform(SpaceOperator &space_op) const
                            space_op.GetNDSpace().GetParMesh(), *v2_route,
                            *surface_participation, v2_record);
         }
-        v2_batch->Add(identv2::MaxwellPartsInVolts(
-                          E, space_op.GetNDSpace().Get(),
-                          iodata.units.Dimensionalize<Units::ValueType::VOLTAGE>(1.0)),
-                      identv2::MaxwellFieldRawOf(
-                          post_op.GetCachedMaxwellEnergies(), int(omega_i) + 1,
-                          iodata.units.Dimensionalize<Units::ValueType::FREQUENCY>(omega) /
-                              (2 * M_PI),
-                          int(excitation_idx)));
+        // A point "CorrectedFrequencies" does not name hands its raw energies alone.
+        identv2::AddDrivenSweepPoint(
+            *v2_batch, *iodata.solver.surface_response_correction, omega_i,
+            post_op.GetCachedMaxwellEnergies(),
+            iodata.units.Dimensionalize<Units::ValueType::FREQUENCY>(omega) / (2 * M_PI),
+            int(excitation_idx),
+            [&]
+            {
+              return identv2::MaxwellPartsInVolts(
+                  E, space_op.GetNDSpace().Get(),
+                  iodata.units.Dimensionalize<Units::ValueType::VOLTAGE>(1.0));
+            });
       }
 
       // Calculate and record the error indicators.
@@ -574,6 +584,10 @@ ErrorIndicator DrivenSolver::SweepAdaptive(SpaceOperator &space_op) const
   // IDENTIFICATION v2's ROUTE (MX5b; contract 5): as the uniform sweep's; each output
   // frequency's expanded field served alone after its outputs (QM5 (A)).
   const auto v2_route = TakeMaxwellServingRoute(response_correction);
+  MFEM_VERIFY(v2_route || !iodata.solver.surface_response_correction ||
+                  iodata.solver.surface_response_correction->corrected_frequencies.empty(),
+              "Response-correction \"CorrectedFrequencies\" is read on identification v2's "
+              "route alone: this run has no such route!");
   identv2::MaxwellRunRecord v2_record;
   std::optional<identv2::MaxwellFieldBatch> v2_batch;  // at most 16 fields held (M2)
   if (v2_route)
@@ -1135,14 +1149,18 @@ ErrorIndicator DrivenSolver::SweepAdaptive(SpaceOperator &space_op) const
                          space_op.GetNDSpace().GetParMesh(), *v2_route,
                          *surface_participation, v2_record);
       }
-      v2_batch->Add(
-          identv2::MaxwellPartsInVolts(
-              E, space_op.GetNDSpace().Get(),
-              iodata.units.Dimensionalize<Units::ValueType::VOLTAGE>(1.0)),
-          identv2::MaxwellFieldRawOf(
-              post_op.GetCachedMaxwellEnergies(), int(omega_i) + 1,
-              iodata.units.Dimensionalize<Units::ValueType::FREQUENCY>(omega) / (2 * M_PI),
-              excitation_idx));
+      // A point "CorrectedFrequencies" does not name hands its raw energies alone.
+      identv2::AddDrivenSweepPoint(
+          *v2_batch, *iodata.solver.surface_response_correction, omega_i,
+          post_op.GetCachedMaxwellEnergies(),
+          iodata.units.Dimensionalize<Units::ValueType::FREQUENCY>(omega) / (2 * M_PI),
+          excitation_idx,
+          [&]
+          {
+            return identv2::MaxwellPartsInVolts(
+                E, space_op.GetNDSpace().Get(),
+                iodata.units.Dimensionalize<Units::ValueType::VOLTAGE>(1.0));
+          });
     }
   };
 
