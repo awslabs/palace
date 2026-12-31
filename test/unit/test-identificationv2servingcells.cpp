@@ -22,6 +22,7 @@
 #include <mfem.hpp>
 #include <catch2/catch_test_macros.hpp>
 #include <nlohmann/json.hpp>
+#include "cutcellruletesting.hpp"
 #include "models/identificationv2cellread.hpp"
 #include "models/identificationv2contactruns.hpp"
 #include "models/identificationv2elementimage.hpp"
@@ -1620,6 +1621,23 @@ TEST_CASE(
   }
 }
 
+namespace
+{
+
+// One part's device cells' energies by the serving's streamed form (one integrand, its
+// cells' slot records): the records, the stops and the stage lines a run's part takes.
+void OnePartStreamed(const mfem::ParFiniteElementSpace &fespace,
+                     const cutcell::CellIntegrand &q, const cutcell::Permittivity &epsilon,
+                     const DeviceCells &cells, double to_joule, std::size_t f,
+                     std::vector<ServedRecord> &records)
+{
+  DeviceCellEnergiesStreamed(
+      fespace, std::span<const cutcell::CellIntegrand>(&q, 1), epsilon, cells,
+      std::span<const std::vector<std::int64_t>>(&cells.record, 1), to_joule, f, records);
+}
+
+}  // namespace
+
 TEST_CASE("IdentificationV2 serving THE DEVICE CELLS' ENERGIES: the hand route's cells by "
           "closed form, the whole mesh as the field's energy, at every rank count",
           "[identificationv2][Serial][Parallel]")
@@ -1680,10 +1698,10 @@ TEST_CASE("IdentificationV2 serving THE DEVICE CELLS' ENERGIES: the hand route's
     mfem::ParGridFunction phi(&fespace);
     mfem::FunctionCoefficient y([](const mfem::Vector &p) { return p(1); });
     phi.ProjectCoefficient(y);
-    const auto q = cutcell::PotentialDensity(phi);
-    rule = cutcell::PartitionCellEnergies(fespace, q, eps2, c.segments, c.radius,
-                                          c.tie_tolerance, c.slots);
-    DeviceCellEnergies(fespace, q, eps2, c, 3.0, f, recs);
+    const auto q = cutcell::testing::PotentialDensity(phi);
+    rule = cutcell::testing::PartitionCellEnergies(fespace, q, eps2, c.segments, c.radius,
+                                                   c.tie_tolerance, c.slots);
+    OnePartStreamed(fespace, q, eps2, c, 3.0, f, recs);
     return recs;
   };
   const double pi = std::numbers::pi, R = 0.5;
@@ -1761,7 +1779,8 @@ TEST_CASE("IdentificationV2 serving THE DEVICE CELLS' ENERGIES: the hand route's
   double energy = phi * Kphi;  // this rank's elements' sum
   Mpi::GlobalSum(1, &energy, world);
   std::vector<ServedRecord> recs = mine;
-  DeviceCellEnergies(fespace, cutcell::PotentialDensity(phi), eps2, whole, 3.0, 0, recs);
+  OnePartStreamed(fespace, cutcell::testing::PotentialDensity(phi), eps2, whole, 3.0, 0,
+                  recs);
   if (root)
   {
     const double E = 1.5 * energy;
@@ -1769,11 +1788,11 @@ TEST_CASE("IdentificationV2 serving THE DEVICE CELLS' ENERGIES: the hand route's
                recs[7].record.cell_device, E);
     CHECK(std::abs(recs[7].record.cell_device / E - 1.0) <= 1e-11);
   }
-  CHECK_THROWS_AS(DeviceCellEnergies(fespace, cutcell::PotentialDensity(phi), eps2, whole,
-                                     0.0, 0, recs),
+  CHECK_THROWS_AS(OnePartStreamed(fespace, cutcell::testing::PotentialDensity(phi), eps2,
+                                  whole, 0.0, 0, recs),
                   std::invalid_argument);
-  CHECK_THROWS_AS(DeviceCellEnergies(fespace, cutcell::PotentialDensity(phi), eps2, whole,
-                                     3.0, 1, recs),
+  CHECK_THROWS_AS(OnePartStreamed(fespace, cutcell::testing::PotentialDensity(phi), eps2,
+                                  whole, 3.0, 1, recs),
                   std::runtime_error);
   // THE PARTS ON ONE GEOMETRY (rulings WR-R33 (2), WR-R34): part 0's cells and their copy
   // with every slot moved up by 100 (an order-kept relabelling) are one geometry; slots
@@ -1826,17 +1845,20 @@ TEST_CASE("IdentificationV2 serving THE DEVICE CELLS' ENERGIES: the hand route's
   mfem::ParGridFunction psi(&fespace);
   mfem::FunctionCoefficient tilt([](const mfem::Vector &p) { return p(1) - p(0) * p(2); });
   psi.ProjectCoefficient(tilt);
-  const auto q0 = cutcell::PotentialDensity(phi), q1 = cutcell::PotentialDensity(psi);
+  const auto q0 = cutcell::testing::PotentialDensity(phi),
+             q1 = cutcell::testing::PotentialDensity(psi);
   std::vector<ServedRecord> apart = mine, together = mine;
-  DeviceCellEnergies(fespace, q0, eps2, c0, 3.0, 0, apart);
-  DeviceCellEnergies(fespace, q1, eps2, c1, 3.0, 1, apart);
-  const auto rules = DeviceCellRules(fespace, c0, 0);
-  DeviceCellEnergies(rules, fespace, q0, eps2, c0.record, 3.0, 0, together);
-  DeviceCellEnergies(rules, fespace, q1, eps2, c1.record, 3.0, 1, together);
+  identv2::testing::DeviceCellEnergies(fespace, q0, eps2, c0, 3.0, 0, apart);
+  identv2::testing::DeviceCellEnergies(fespace, q1, eps2, c1, 3.0, 1, apart);
+  const auto rules = identv2::testing::DeviceCellRules(fespace, c0, 0);
+  identv2::testing::DeviceCellEnergies(rules, fespace, q0, eps2, c0.record, 3.0, 0,
+                                       together);
+  identv2::testing::DeviceCellEnergies(rules, fespace, q1, eps2, c1.record, 3.0, 1,
+                                       together);
   // The rules of the relabelled copy serve part 0 as its own (the i-th slot to the i-th).
   std::vector<ServedRecord> relabelled = mine;
-  DeviceCellEnergies(DeviceCellRules(fespace, up, 0), fespace, q0, eps2, c0.record, 3.0, 0,
-                     relabelled);
+  identv2::testing::DeviceCellEnergies(identv2::testing::DeviceCellRules(fespace, up, 0),
+                                       fespace, q0, eps2, c0.record, 3.0, 0, relabelled);
   for (const std::int64_t k : c0.record)
   {
     const auto j = static_cast<std::size_t>(k);
@@ -1876,8 +1898,9 @@ TEST_CASE("IdentificationV2 serving THE DEVICE CELLS' ENERGIES: the hand route's
   CHECK_THROWS_AS(DeviceCellEnergiesStreamed(fespace, q01, eps2, c0,
                                              std::span(r01).first(1), 3.0, 0, streamed),
                   std::invalid_argument);
-  CHECK_THROWS_AS(DeviceCellEnergies(rules, fespace, q0, eps2, std::vector<std::int64_t>{},
-                                     3.0, 0, recs),
+  const std::vector<std::vector<std::int64_t>> none = {{}};
+  CHECK_THROWS_AS(DeviceCellEnergiesStreamed(fespace, std::span(q01).first(1), eps2, c0,
+                                             none, 3.0, 0, recs),
                   std::runtime_error);
 }
 
@@ -2228,7 +2251,7 @@ TEST_CASE("IdentificationV2 serving THE DEVICE CELLS A RANK'S RULES CAN REACH: t
   mfem::ParGridFunction phi(&fespace);
   mfem::FunctionCoefficient xy([](const mfem::Vector &p) { return p(0) * p(0) + p(1); });
   phi.ProjectCoefficient(xy);
-  const auto q = cutcell::PotentialDensity(phi);
+  const auto q = cutcell::testing::PotentialDensity(phi);
   const cutcell::Permittivity eps2 = [](int, mfem::DenseMatrix &e)
   {
     e = 0.0;
@@ -2360,9 +2383,9 @@ TEST_CASE("IdentificationV2 serving THE DEVICE CELLS A RANK'S RULES CAN REACH: t
       CHECK((bits(shared.scale[0]) == bits(c.scale[0]) &&
              bits(shared.scale[1]) == bits(c.scale[1]) &&
              bits(shared.scale[2]) == bits(c.scale[2])));
-      const auto rules_w = DeviceCellRules(fespace, w, f);
-      const auto rules_c = DeviceCellRules(fespace, c, f);
-      const auto rules_s = DeviceCellRules(fespace, shared, f);
+      const auto rules_w = identv2::testing::DeviceCellRules(fespace, w, f);
+      const auto rules_c = identv2::testing::DeviceCellRules(fespace, c, f);
+      const auto rules_s = identv2::testing::DeviceCellRules(fespace, shared, f);
       double built = static_cast<double>(rules_w.elements.size());
       Mpi::GlobalSum(1, &built, world);
       // Some rank's elements own a served slot (a rank may own none; the gap form's records
@@ -2371,8 +2394,10 @@ TEST_CASE("IdentificationV2 serving THE DEVICE CELLS A RANK'S RULES CAN REACH: t
       CHECK(SameRules(rules_w, w.segments, rules_c, c.segments));
       CHECK(SameRules(rules_w, w.segments, rules_s, shared.segments));
       std::vector<ServedRecord> e_w = root ? all : std::vector<ServedRecord>{}, e_s = e_w;
-      DeviceCellEnergies(rules_w, fespace, q, eps2, w.record, 3.0, f, e_w);
-      DeviceCellEnergies(rules_s, fespace, q, eps2, shared.record, 3.0, f, e_s);
+      identv2::testing::DeviceCellEnergies(rules_w, fespace, q, eps2, w.record, 3.0, f,
+                                           e_w);
+      identv2::testing::DeviceCellEnergies(rules_s, fespace, q, eps2, shared.record, 3.0, f,
+                                           e_s);
       for (std::size_t k = 0; k < e_w.size(); k++)
       {
         const auto &a = e_w[k].record, &b = e_s[k].record;
@@ -2386,16 +2411,21 @@ TEST_CASE("IdentificationV2 serving THE DEVICE CELLS A RANK'S RULES CAN REACH: t
         continue;
       }
       // A stop on one rank told on every rank: cells cut for another mesh (the root's whole
-      // where shared), a rank's slot not among the root's, the build refused on the root.
+      // where shared), a rank's slot not among the root's, the build refused on the root
+      // (the serving's streamed form of the part).
       mfem::ParMesh other(world, serial);
       mfem::ParFiniteElementSpace elsewhere(&other, &fec);
-      CHECK_THROWS_AS(DeviceCellRules(elsewhere, c, 0), std::runtime_error);
+      std::vector<ServedRecord> e_x = root ? all : std::vector<ServedRecord>{};
+      CHECK_THROWS_AS(OnePartStreamed(elsewhere, q, eps2, c, 3.0, 0, e_x),
+                      std::runtime_error);
       DeviceCells refused = c;
       refused.radius = root ? -1.0 : refused.radius;
-      CHECK_THROWS_AS(DeviceCellRules(fespace, refused, 0), std::runtime_error);
+      CHECK_THROWS_AS(OnePartStreamed(fespace, q, eps2, refused, 3.0, 0, e_x),
+                      std::runtime_error);
       if (size > 1)
       {
-        CHECK_THROWS_AS(DeviceCellRules(elsewhere, shared, 0), std::runtime_error);
+        CHECK_THROWS_AS(OnePartStreamed(elsewhere, q, eps2, shared, 3.0, 0, e_x),
+                        std::runtime_error);
         DeviceCells lost = root ? w : DeviceCellsAt(cut, classify, table, flags, 0);
         if (!root)
         {
@@ -3366,10 +3396,10 @@ TEST_CASE("IdentificationV2 serving THE POTENTIALS' DEVICE CELLS A GROUP AT A TI
         ShareDeviceCellSlots(world, c);
         const auto own = std::make_shared<cutcell::ReferenceValueTable>(
             cutcell::ReferenceValueTable::Gradients(bound));
-        DeviceCellEnergies(DeviceCellRules(*potentials[f]->ParFESpace(), c, f),
-                           *potentials[f]->ParFESpace(),
-                           cutcell::PotentialDensity(*potentials[f], own), eps, c.record,
-                           3.0, f, apart);
+        identv2::testing::DeviceCellEnergies(
+            identv2::testing::DeviceCellRules(*potentials[f]->ParFESpace(), c, f),
+            *potentials[f]->ParFESpace(), cutcell::PotentialDensity(*potentials[f], own),
+            eps, c.record, 3.0, f, apart);
         own_past[f] = static_cast<long long>(own->PastCap());
       }
       Mpi::GlobalSum(5, own_past.data(), world);
@@ -3466,7 +3496,7 @@ TEST_CASE("IdentificationV2 serving THE POTENTIALS' DEVICE CELLS HOLD ONE BLOCK 
   std::vector<ServedRecord> apart = mine, grouped = mine;
   DeviceCells c = cells_of(0);
   ShareDeviceCellSlots(world, c);
-  const auto held = DeviceCellRules(S, c, 0);
+  const auto held = identv2::testing::DeviceCellRules(S, c, 0);
   std::size_t held_bytes = 0;  // the block law's bytes of every element's rules
   for (const auto &element : held.elements)
   {
@@ -3486,8 +3516,9 @@ TEST_CASE("IdentificationV2 serving THE POTENTIALS' DEVICE CELLS HOLD ONE BLOCK 
     ShareDeviceCellSlots(world, cf);
     const auto own = std::make_shared<cutcell::ReferenceValueTable>(
         cutcell::ReferenceValueTable::Gradients(cutcell::kCellIntegrandTableBytes));
-    DeviceCellEnergies(held, S, cutcell::PotentialDensity(*potentials[f], own), eps,
-                       cf.record, 3.0, f, apart);
+    identv2::testing::DeviceCellEnergies(held, S,
+                                         cutcell::PotentialDensity(*potentials[f], own),
+                                         eps, cf.record, 3.0, f, apart);
   }
   const PotentialDeviceCellCounts n =
       PotentialDeviceCellEnergies(world, potentials, cells_of, eps, 3.0, grouped);

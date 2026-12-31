@@ -22,6 +22,7 @@
 #include <vector>
 #include <mfem.hpp>
 #include <catch2/catch_test_macros.hpp>
+#include "cutcellruletesting.hpp"
 #include "models/cutcellrule.hpp"
 #include "utils/communication.hpp"
 
@@ -328,7 +329,8 @@ TEST_CASE(
         const double x = draw(), y = draw(), z = (dim == 3) ? draw() : 0.0;
         segments.push_back({slots[k % slots.size()], {x, y, z}, {0.0, 0.0, 0.0}});
       }
-      const auto rules = cutcell::BuildPartitionCellRules(fespace, segments, R, tol, slots);
+      const auto rules =
+          cutcell::testing::BuildPartitionCellRules(fespace, segments, R, tol, slots);
       mfem::IsoparametricTransformation T;
       std::size_t stored = 0, different = 0, met = 0;
       for (int e = 0; e < mesh.GetNE(); e++)
@@ -488,7 +490,8 @@ TEST_CASE("CutCellRule work an element's list of rules holds exactly its rules",
   mfem::ND_FECollection fec(1, 3);
   mfem::ParFiniteElementSpace fespace(&mesh, &fec);
   const auto segments = DenseEdge(3);
-  const auto built = cutcell::BuildPartitionCellRules(fespace, segments, R, tol, slots);
+  const auto built =
+      cutcell::testing::BuildPartitionCellRules(fespace, segments, R, tol, slots);
   std::size_t spare = 0, owning_more = 0;
   for (const auto &element : built.elements)
   {
@@ -547,9 +550,9 @@ TEST_CASE("CutCellRule work a list cut to the reach of a process's rules builds 
       }
     }
     CHECK(cut.size() + 2 <= whole.size());
-    const auto a = cutcell::BuildPartitionCellRules(fespace, whole, R, tol, slots);
-    const auto b = cutcell::BuildPartitionCellRules(fespace, cut, R, tol, slots, false,
-                                                    cutcell::SegmentsScale(whole));
+    const auto a = cutcell::testing::BuildPartitionCellRules(fespace, whole, R, tol, slots);
+    const auto b = cutcell::testing::BuildPartitionCellRules(
+        fespace, cut, R, tol, slots, false, cutcell::SegmentsScale(whole));
     // Each process's verdict over every process before the collective below: a fault on
     // one fails every process here instead of leaving the others waiting.
     bool same_count = a.elements.size() == b.elements.size();
@@ -895,16 +898,16 @@ TEST_CASE("CutCellRule work the potential's kept integrand is GetGradient's to t
         mfem::ParGridFunction phi(&fespace);
         ProjectWorkPotential(phi, p);
         phi.ExchangeFaceNbrData();
-        auto kept = cutcell::PotentialDensity(phi), old = GetGradientDensity(phi);
+        auto kept = cutcell::testing::PotentialDensity(phi), old = GetGradientDensity(phi);
         compare(mesh, {{&kept, &old}}, p, true);
         CHECK(different == 0);
         const std::vector<int> slots = {5, 0, 3};
-        const auto a = cutcell::PartitionCellEnergies(
-            fespace, cutcell::PotentialDensity(phi), WorkPermittivity, DenseEdge(dim), 0.06,
-            1e-12, slots);
-        const auto b = cutcell::PartitionCellEnergies(fespace, GetGradientDensity(phi),
-                                                      WorkPermittivity, DenseEdge(dim),
-                                                      0.06, 1e-12, slots);
+        const auto a = cutcell::testing::PartitionCellEnergies(
+            fespace, cutcell::testing::PotentialDensity(phi), WorkPermittivity,
+            DenseEdge(dim), 0.06, 1e-12, slots);
+        const auto b = cutcell::testing::PartitionCellEnergies(
+            fespace, GetGradientDensity(phi), WorkPermittivity, DenseEdge(dim), 0.06, 1e-12,
+            slots);
         REQUIRE(a.size() == slots.size());
         for (std::size_t k = 0; k < slots.size(); k++)
         {
@@ -945,7 +948,8 @@ TEST_CASE("CutCellRule work the potential's kept integrand is GetGradient's to t
   mfem::ParGridFunction hex_phi(&hex_space);
   ProjectWorkPotential(hex_phi, 3);
   hex_phi.ExchangeFaceNbrData();
-  auto hex_kept = cutcell::PotentialDensity(hex_phi), hex_old = GetGradientDensity(hex_phi);
+  auto hex_kept = cutcell::testing::PotentialDensity(hex_phi),
+       hex_old = GetGradientDensity(hex_phi);
   compare(hex_mesh, {{&hex_kept, &hex_old}}, 2, true);
   CHECK(different == 0);
   CHECK(evaluated > 0);
@@ -983,7 +987,7 @@ TEST_CASE("CutCellRule work four potentials on a cut of many cells by the kept i
   }
   const std::vector<int> slots = {0, 1, 2, 3, 4, 5};
   const auto rules =
-      cutcell::BuildPartitionCellRules(fespace, segments, 0.05, 1e-12, slots);
+      cutcell::testing::BuildPartitionCellRules(fespace, segments, 0.05, 1e-12, slots);
   const auto bits = [](double x) { return std::bit_cast<std::uint64_t>(x); };
   double seconds[2] = {0.0, 0.0};
   std::size_t different = 0;
@@ -992,11 +996,11 @@ TEST_CASE("CutCellRule work four potentials on a cut of many cells by the kept i
     mfem::ParGridFunction phi(&fespace);
     ProjectWorkPotential(phi, source);
     const auto t0 = std::chrono::steady_clock::now();
-    const auto old = cutcell::ApplyPartitionCellRules(
+    const auto old = cutcell::testing::ApplyPartitionCellRules(
         rules, fespace, GetGradientDensity(phi), WorkPermittivity);
     const auto t1 = std::chrono::steady_clock::now();
-    const auto kept = cutcell::ApplyPartitionCellRules(
-        rules, fespace, cutcell::PotentialDensity(phi), WorkPermittivity);
+    const auto kept = cutcell::testing::ApplyPartitionCellRules(
+        rules, fespace, cutcell::testing::PotentialDensity(phi), WorkPermittivity);
     const auto t2 = std::chrono::steady_clock::now();
     seconds[0] += std::chrono::duration<double>(t1 - t0).count();
     seconds[1] += std::chrono::duration<double>(t2 - t1).count();
@@ -1005,9 +1009,9 @@ TEST_CASE("CutCellRule work four potentials on a cut of many cells by the kept i
     // integrands meet each element in turn): this source's energies to the bit.
     mfem::ParGridFunction other(&fespace);
     ProjectWorkPotential(other, (source + 1) % 4);
-    const cutcell::CellIntegrand q_other = cutcell::PotentialDensity(other),
-                                 q_this = cutcell::PotentialDensity(phi);
-    const auto in_turn = cutcell::ApplyPartitionCellRules(
+    const cutcell::CellIntegrand q_other = cutcell::testing::PotentialDensity(other),
+                                 q_this = cutcell::testing::PotentialDensity(phi);
+    const auto in_turn = cutcell::testing::ApplyPartitionCellRules(
         rules, fespace,
         [&](mfem::ElementTransformation &T, const mfem::DenseMatrix &eps)
         {
@@ -1031,7 +1035,7 @@ TEST_CASE("CutCellRule work four potentials on a cut of many cells by the kept i
     std::set<std::array<std::uint64_t, 3>> distinct;
     std::size_t asked = 0;
     const cutcell::CellIntegrand q = cutcell::PotentialDensity(phi, table);
-    const auto counted = cutcell::ApplyPartitionCellRules(
+    const auto counted = cutcell::testing::ApplyPartitionCellRules(
         rules, fespace,
         [&](mfem::ElementTransformation &T, const mfem::DenseMatrix &eps)
         {
@@ -1085,7 +1089,7 @@ TEST_CASE("CutCellRule work four potentials streamed on one table count each its
   }
   const std::vector<int> slots = {0, 1, 2, 3, 4, 5};
   const auto rules =
-      cutcell::BuildPartitionCellRules(fespace, segments, 0.05, 1e-12, slots);
+      cutcell::testing::BuildPartitionCellRules(fespace, segments, 0.05, 1e-12, slots);
   std::size_t held_bytes = 0;  // the blocks' law's bytes of every element's rules
   for (const auto &element : rules.elements)
   {
@@ -1115,7 +1119,7 @@ TEST_CASE("CutCellRule work four potentials streamed on one table count each its
     {
       const auto own = std::make_shared<cutcell::ReferenceValueTable>(
           cutcell::ReferenceValueTable::Gradients(bound));
-      held.push_back(cutcell::ApplyPartitionCellRules(
+      held.push_back(cutcell::testing::ApplyPartitionCellRules(
           rules, fespace, cutcell::PotentialDensity(*p, own), WorkPermittivity));
       own_past.push_back(own->PastCap());
     }
