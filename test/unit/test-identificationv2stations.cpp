@@ -2280,8 +2280,9 @@ TEST_CASE(
   // identical stretches of distinct owners through a box of 1-um cells, as many as one
   // stretch's pieces make 10^6. Over the ranks the records sent are the records got, one
   // a piece (its id, t0, t1, the p + 1 values of the one field, the walls census's
-  // report); the pieces by item hold each record once more, a vector a piece; the seeds,
-  // their records and the walked lists are still held when the values' exchange starts.
+  // report); the pieces by item are an index into the records got, one pointer a piece,
+  // nothing beyond it; the seeds, their records and the walked lists are still held when
+  // the values' exchange starts.
   HeldEntries held;
   held.builds.emplace("sec", SectionBuild("sec", 3.0, 6, 6));
   BoxSpec box;
@@ -2314,7 +2315,7 @@ TEST_CASE(
   CHECK(pieces == one * static_cast<double>(count));
   CHECK(pieces >= 1e6);
   CHECK(sum[2] == sum[3]);
-  CHECK(sum[4] == pieces * (sizeof(std::vector<double>) + 8.0 * (record - 1.0)));
+  CHECK(sum[4] == pieces * static_cast<double>(sizeof(const double *)));
   CHECK(sum[0] > 0.0);
   CHECK(sum[1] > 0.0);
   CHECK(sum[5] > 0.0);
