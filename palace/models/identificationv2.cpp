@@ -716,12 +716,12 @@ RouteIdentification(const config::ElectrostaticSolverData::ResponseCorrectionDat
                    request.translational_domain_correction !=
                        ResponseCorrection::TranslationalDomainCorrection::FIXED_FLUX),
               kVersion4MaxwellParkedModeStop);
-  // The pages the matching's stages freed are given back before the solves (the C library
-  // keeps them otherwise, on every rank, to the run's end). No value is read or changed.
-  Mpi::Print(comm,
-             "Identification v2: the matching's freed memory given back to the system: "
-             "{:.3f} GB over the ranks\n",
-             GiveBackFreedMemory(comm) / 1e9);
+  // MEASUREMENT PROTOTYPE (test only): THE MATCHING'S GIVE-BACK IS SKIPPED: the pages the
+  // matching's stages freed stay with the C library under the solves (main gives them back
+  // here, before the solves). No value is read or changed. A memory line in its place.
+  Mpi::Print(comm, "Identification v2: the matching's freed memory is NOT given back to "
+                   "the system (measurement prototype)\n");
+  PrintMemoryLine(comm, "the matching's end, no give-back");
   return route;
 }
 

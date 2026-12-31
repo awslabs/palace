@@ -219,7 +219,14 @@ std::string TimedServingPlanLine(const ServingRoute &route);
 // most, X GB in all; high water X GB at most, X GB in all' (the high water: each rank's
 // getrusage maximum RSS, which the kernel may update after the current RSS; the sum is not
 // a simultaneous peak).
+// MEASUREMENT PROTOTYPE (test only): the words go on with the C library's own two numbers,
+// '; the heap in use X GB at most, X GB in all; the heap free X GB at most, X GB in all'
+// (glibc's mallinfo2: the bytes in blocks in use, mapped blocks included, and the free
+// bytes the heap keeps; zero elsewhere).
 std::string ServingMemoryWords(MPI_Comm comm);
+// MEASUREMENT PROTOTYPE (test only): one log line on the root, 'Measurement prototype,
+// memory: <what>; <the memory over the ranks>'. Collective; no value is read or changed.
+void PrintMemoryLine(MPI_Comm comm, std::string_view what);
 // A serving stage's line (WR-R25 (A); collective: WR-R41 (4)): on the root,
 // 'Identification v2 serving, stage times: <what> X s; the root's high water X GB; <the
 // memory over the ranks>', X the seconds since `started`.

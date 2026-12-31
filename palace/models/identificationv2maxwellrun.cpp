@@ -1047,6 +1047,8 @@ void MaxwellFieldBatch::AddNotCorrected(const MaxwellFieldRaw &raw)
 void MaxwellFieldBatch::Serve()
 {
   BlockTimer bt(Timer::POSTPRO_RESPONSE);
+  // MEASUREMENT PROTOTYPE (test only): a memory line at the batch's start.
+  PrintMemoryLine(mesh.GetComm(), "the batch's start");
   std::vector<MaxwellSolvedField> fields(held.size());
   double bytes = 0.0;
   for (std::size_t F = 0; F < held.size(); F++)
