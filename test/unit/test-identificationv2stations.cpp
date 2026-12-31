@@ -2282,7 +2282,8 @@ TEST_CASE(
   // a piece (its id, t0, t1, the p + 1 values of the one field, the walls census's
   // report); the pieces by item are an index into the records got, one pointer a piece,
   // nothing beyond it; the seeds, their records and the walked lists are given back at
-  // their last read: none is held when the values' exchange starts.
+  // their last read: none is held when the values' exchange starts; every knot the walls
+  // census reads from the pieces' reports holds its leaf's longest edge.
   HeldEntries held;
   held.builds.emplace("sec", SectionBuild("sec", 3.0, 6, 6));
   BoxSpec box;
@@ -2300,10 +2301,21 @@ TEST_CASE(
                                   {{10, -5, 0}, {10, 5, 0}}));
     }
     SectionApplicationBytes bytes;
-    RunStations(mesh, stretches, held, Quadratic, 2, 1.0, 0.0, {}, &bytes);
-    std::array<double, 7> sum = {bytes.seeds,  bytes.walked, bytes.sent,       bytes.got,
+    const auto run = RunStations(mesh, stretches, held, Quadratic, 2, 1.0, 0.0, {}, &bytes);
+    std::array<double, 9> sum = {bytes.seeds,  bytes.walked, bytes.sent,       bytes.got,
                                  bytes.pieces, bytes.tables, bytes.at_exchange};
-    Mpi::GlobalSum(7, sum.data(), mesh.GetComm());
+    for (const auto &a : run.apps)  // the census's knots: each read holds its leaf's edge
+    {
+      for (const auto &station : a.knot_edges)
+      {
+        for (const double e : station)
+        {
+          sum[7] += std::isfinite(e) ? 1.0 : 0.0;
+          sum[8] += (std::isfinite(e) && e != std::sqrt(3.0)) ? 1.0 : 0.0;
+        }
+      }
+    }
+    Mpi::GlobalSum(9, sum.data(), mesh.GetComm());
     return sum;
   };
   const double one = walk(1)[3] / (8.0 * record);  // one stretch's pieces
@@ -2320,6 +2332,8 @@ TEST_CASE(
   CHECK(sum[1] > 0.0);
   CHECK(sum[5] > 0.0);
   CHECK(sum[6] == 0.0);
+  CHECK(sum[7] > 0.0);  // every cell of the box is a cube's tetrahedron: edge sqrt(3) um
+  CHECK(sum[8] == 0.0);
 }
 
 TEST_CASE(
