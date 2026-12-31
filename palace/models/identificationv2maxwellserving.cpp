@@ -685,7 +685,8 @@ LevelPlan PlanLevelling(std::span<const std::int64_t> load,
 }
 
 std::vector<double> HelpPieces(const mfem::FiniteElement &tet,
-                               std::span<const double> packet, std::size_t most)
+                               std::span<const double> packet, std::size_t most,
+                               std::size_t parts, std::size_t G)
 {
   const auto refuse = [](const char *why)
   {
@@ -707,15 +708,15 @@ std::vector<double> HelpPieces(const mfem::FiniteElement &tet,
   {
     throw refuse("cut short");
   }
-  const double small = 1 << 20, most_rest = static_cast<double>(rest);
-  const std::size_t dof = count(packet[0], small), parts = count(packet[1], small),
-                    G = count(packet[2], small), cells = count(packet[3], most_rest),
-                    pieces = count(packet[4], most_rest);
-  if (tet.GetDim() != 3 || dof != static_cast<std::size_t>(tet.GetDof()) || parts == 0 ||
-      G == 0)
+  const double most_rest = static_cast<double>(rest);
+  const auto dof = static_cast<std::size_t>(tet.GetDof());
+  if (tet.GetDim() != 3 || parts == 0 || G == 0 || packet[0] != static_cast<double>(dof) ||
+      packet[1] != static_cast<double>(parts) || packet[2] != static_cast<double>(G))
   {
-    throw refuse("not of this space's tetrahedron");
+    throw refuse("its header's dofs, field parts or rule are not this rank's");
   }
+  const std::size_t cells = count(packet[3], most_rest),
+                    pieces = count(packet[4], most_rest);
   const std::size_t a_cell = 9 + dof * parts, a_piece = 4 + 4 * G;
   if (cells > rest / a_cell || pieces > (rest - cells * a_cell) / a_piece ||
       rest != cells * a_cell + pieces * a_piece)
@@ -950,7 +951,7 @@ std::vector<double> IntegrateLinePiecesLevelled(WalkMesh &walk,
               throw std::logic_error(stop + "a packet of line pieces does not read (a "
                                             "packet beyond its transfer's rounds)");
             }
-            const auto out = HelpPieces(*tet, packet, s1 - s0);
+            const auto out = HelpPieces(*tet, packet, s1 - s0, parts, rule.x.size());
             auto &kept = back[static_cast<std::size_t>(t.giver)];
             kept.insert(kept.end(), out.begin(), out.end());
             helped += static_cast<double>(out.size() / parts);

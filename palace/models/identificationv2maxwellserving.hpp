@@ -107,7 +107,8 @@ LevelPlan PlanLevelling(std::span<const std::int64_t> load,
 
 // A PACKET OF LINE PIECES a giving rank sent `helper`: its pieces [first, last) but `here`
 // (increasing: integrated on the giving rank). HelpPieces: a packet's values (2 x fields a
-// piece) on the space's tetrahedron `tet`, at most `most` pieces; PutLevelledValues: a
+// piece) on the space's tetrahedron `tet`, at most `most` pieces, its header's dofs, field
+// parts and rule size `tet`'s, `parts` and `G` (this rank's own); PutLevelledValues: a
 // helper's values to their pieces' slots (`written` counts each slot's writes);
 // CheckLevelledSlots: every slot written once. Each refuses by a named
 // std::logic_error (a packet that does not read; a value given to no slot or to two).
@@ -118,7 +119,8 @@ struct LevelledPacket
   std::vector<std::size_t> here;
 };
 std::vector<double> HelpPieces(const mfem::FiniteElement &tet,
-                               std::span<const double> packet, std::size_t most);
+                               std::span<const double> packet, std::size_t most,
+                               std::size_t parts, std::size_t G);
 void PutLevelledValues(std::span<double> values, std::span<std::uint8_t> written,
                        std::size_t parts, const LevelledPacket &packet,
                        std::span<const double> got);

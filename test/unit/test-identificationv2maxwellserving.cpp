@@ -1412,11 +1412,12 @@ TEST_CASE("IdentificationV2 Maxwell serving THE LEVELLING'S PLAN AND ITS STOPS: 
   const mfem::FiniteElement &tet =
       *nd.FiniteElementForGeometry(mfem::Geometry::TETRAHEDRON);
   const double dof = tet.GetDof();
-  const auto reads = [&](const std::vector<double> &packet, std::size_t most)
+  const auto reads = [&](const std::vector<double> &packet, std::size_t most,
+                         std::size_t parts = 1, std::size_t G = 1)
   {
     try
     {
-      HelpPieces(tet, packet, most);
+      HelpPieces(tet, packet, most, parts, G);
     }
     catch (const std::logic_error &e)
     {
@@ -1428,7 +1429,7 @@ TEST_CASE("IdentificationV2 Maxwell serving THE LEVELLING'S PLAN AND ITS STOPS: 
   std::vector<double> one = {dof, 1.0, 1.0, 1.0, 1.0};  // one cell, one piece of one point
   one.resize(5 + 9 + tet.GetDof() + 8, 0.25);
   one[5 + 9 + tet.GetDof()] = 0.0;  // the piece's cell: the first
-  CHECK(HelpPieces(tet, one, 1).size() == 1);
+  CHECK(HelpPieces(tet, one, 1, 1, 1).size() == 1);
   CHECK(reads({dof, 1.0, 1.0}, 1));
   CHECK(reads({dof + 1.0, 1.0, 1.0, 0.0, 0.0}, 1));
   CHECK(reads(std::vector<double>(one.begin(), one.end() - 1), 1));
@@ -1436,8 +1437,13 @@ TEST_CASE("IdentificationV2 Maxwell serving THE LEVELLING'S PLAN AND ITS STOPS: 
   stray[5 + 9 + tet.GetDof()] = 1.0;  // a cell the packet does not hold
   CHECK(reads(stray, 1));
   CHECK(reads(one, 0));
+  // A header whose field parts, rule size or dofs are not the helping rank's own, though
+  // its size reads by it: refused by name.
+  CHECK(reads(one, 1, 2, 1));
+  CHECK(reads(one, 1, 1, 2));
+  CHECK(reads({1.0e30, 1.0, 1.0, 0.0, 0.0}, 1));
   const std::vector<double> none = {dof, 1.0, 1.0, 0.0, 0.0};  // every piece kept home
-  CHECK(HelpPieces(tet, none, 0).empty());
+  CHECK(HelpPieces(tet, none, 0, 1, 1).empty());
   const auto stops = [](const auto &work, const char *says)
   {
     try
