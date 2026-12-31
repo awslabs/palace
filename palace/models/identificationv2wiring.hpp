@@ -334,8 +334,9 @@ std::string RowsRefusedAtRead(const Library &library);
 // the blocks (EntryFilesReadings; zero elsewhere). The blocks' readings: the blocks the
 // root kept; the slowest rank's seconds in its own block's reads and that rank (the lowest
 // of equal ones); the median of the ranks' seconds (the lower middle one); the most file
-// operations one rank made (ReadEntryFiles: one open of entry.json and one look for
-// entry.npz a name).
+// operations one rank made in its block: its calls by a file's path, counted by
+// ReadEntryFiles as they are made (entry.json opened, its size asked where it opened,
+// entry.npz looked for; the reads of an opened file are not counted).
 struct EntryFilesReadings
 {
   int blocks = 0, slowest_rank = 0;

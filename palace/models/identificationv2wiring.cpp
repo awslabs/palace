@@ -1288,13 +1288,13 @@ std::map<std::string, EntryFiles> SpreadEntryFiles(MPI_Comm comm,
   { return static_cast<std::size_t>(static_cast<std::int64_t>(names.size()) * r / P); };
   std::string out;  // per name: flags (json, npz, npz_unknown), the json's size, its bytes
   const auto read_start = std::chrono::steady_clock::now();
-  double own[2] = {0.0, 0.0};  // this rank's seconds and file operations in its block
+  double own[2] = {0.0, 0.0};   // this rank's seconds and file operations in its block
+  std::int64_t path_calls = 0;  // as ReadEntryFiles makes them
   try
   {
     for (auto k = lo(me); k < lo(me + 1); k++)
     {
-      own[1] += 2.0;  // entry.json opened, entry.npz looked for
-      const EntryFiles f = ReadEntryFiles(store, names[k]);
+      const EntryFiles f = ReadEntryFiles(store, names[k], &path_calls);
       const std::int64_t size = f.json ? static_cast<std::int64_t>(f.json->size()) : -1;
       out.push_back(static_cast<char>(2 * f.npz + 4 * f.npz_unknown));
       out.append(reinterpret_cast<const char *>(&size), sizeof(size));
@@ -1307,6 +1307,7 @@ std::map<std::string, EntryFiles> SpreadEntryFiles(MPI_Comm comm,
   }
   own[0] =
       std::chrono::duration<double>(std::chrono::steady_clock::now() - read_start).count();
+  own[1] = static_cast<double>(path_calls);
   readings = EntryFilesReadings{};
   std::vector<double> all(me == 0 ? 2 * static_cast<std::size_t>(P) : 0);
   MPI_Gather(own, 2, MPI_DOUBLE, all.data(), 2, MPI_DOUBLE, 0, comm);
