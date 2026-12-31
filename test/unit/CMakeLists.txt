@@ -89,6 +89,7 @@ add_executable(unit-tests
   ${CMAKE_CURRENT_SOURCE_DIR}/test-strattonchu.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/test-strumpack.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/test-surfacecharge.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/test-surfaceflux.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/test-surfacefunctional.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/test-postoperator-boundary-viz.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/test-superconductorsheetoperator.cpp
