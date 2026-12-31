@@ -1,0 +1,208 @@
+diff --git a/src/sparse/EliminationTreeMPIDist.cpp b/src/sparse/EliminationTreeMPIDist.cpp
+index ff3f8924..4d6f0cae 100644
+--- a/src/sparse/EliminationTreeMPIDist.cpp
++++ b/src/sparse/EliminationTreeMPIDist.cpp
+@@ -309,6 +309,37 @@ namespace strumpack {
+                   << " isolated_seq_mean=" << double(seq_total) / P_
+                   << " procs_with_isolated_rows_only=" << only << std::endl;
+       }
++      // LAB: stored zeros. Rows whose off-diagonal elements are all
++      // stored zeros or absent (rows which dropping the stored zeros
++      // would leave without off-diagonal elements), and the stored
++      // zeros among the off-diagonal elements.
++      std::vector<long long> zs(5, 0);
++      for (integer_t i=0; i<A.local_rows(); i++) {
++        const integer_t row = A.begin_row() + i;
++        long long off = 0, zero = 0;
++        for (integer_t k=A.ptr()[i]; k<A.ptr()[i+1]; k++) {
++          if (A.ind()[k] == row) continue;
++          off++;
++          if (A.val()[k] == scalar_t(0.)) zero++;
++        }
++        zs[0] += A.ptr()[i+1] - A.ptr()[i];
++        zs[1] += off;
++        zs[2] += zero;
++        if (off == zero) zs[3]++;
++        if (off == zero && off) zs[4]++;
++      }
++      comm_.all_reduce(zs, MPI_SUM);
++      if (comm_.is_root())
++        std::cout << "#LAB4Z rows=" << A.size() << " P=" << P_
++                  << " ordering=" << get_name(opts.reordering_method())
++                  << " nnz=" << zs[0] << " offdiag=" << zs[1]
++                  << " offdiag_zeros=" << zs[2]
++                  << " offdiag_zeros_frac="
++                  << (zs[1] ? double(zs[2]) / zs[1] : 0.)
++                  << " zero_rows=" << zs[3]
++                  << " zero_rows_frac=" << double(zs[3]) / A.size()
++                  << " zero_rows_with_stored_zeros=" << zs[4]
++                  << std::endl;
+     }
+   }
+ 
+diff --git a/src/sparse/ordering/LabComponents.hpp b/src/sparse/ordering/LabComponents.hpp
+new file mode 100644
+index 00000000..52275fdd
+--- /dev/null
++++ b/src/sparse/ordering/LabComponents.hpp
+@@ -0,0 +1,103 @@
++/*
++ * LAB (not for a pull request): statistics line "#LAB4C" of the
++ * connected components of the graph of a matrix which is ordered on
++ * one process, printed with the environment variable
++ * STRUMPACK_LAB_STATS (see MatrixReorderingMPI::nested_dissection).
++ *
++ *   #LAB4C rows= components= largest= outside_largest=
++ *          outside_frac= c1= c2_10= c11_100= c101_1000= c1001_10000=
++ *          c10001_= r1= r2_10= r11_100= r101_1000= r1001_10000=
++ *          r10001_= second= third= outside_zero_rows= time=
++ *
++ * components: connected components of the graph (the symmetrized
++ * sparsity pattern, stored zeros included); largest: rows of the
++ * largest one; outside_largest: rows of all the others; cA_B (rA_B):
++ * number of components (rows in components) with A to B rows, the
++ * largest component not counted; second, third: rows of the second
++ * and third largest; outside_zero_rows: rows outside the largest
++ * component whose off-diagonal elements are all stored zeros or
++ * absent (-1 when the flags are not given); time: seconds of the
++ * traversal on the process which holds the graph.
++ */
++#ifndef STRUMPACK_ORDERING_LAB_COMPONENTS_HPP
++#define STRUMPACK_ORDERING_LAB_COMPONENTS_HPP
++
++#include <algorithm>
++#include <chrono>
++#include <iostream>
++#include <vector>
++
++namespace strumpack {
++  namespace lab_components {
++
++    /**
++     * n rows, CSR pattern ptr/ind (symmetric; the diagonal may be
++     * stored). zero_row: empty, or one flag per row.
++     */
++    template<typename integer_t> void print
++    (integer_t n, const integer_t* ptr, const integer_t* ind,
++     const std::vector<char>& zero_row) {
++      auto t0 = std::chrono::steady_clock::now();
++      std::vector<integer_t> comp(n, -1), stack;
++      std::vector<long long> size, zeros;
++      for (integer_t s=0; s<n; s++) {
++        if (comp[s] >= 0) continue;
++        const integer_t c = size.size();
++        long long rows = 0, z = 0;
++        comp[s] = c;
++        stack.push_back(s);
++        while (!stack.empty()) {
++          const integer_t i = stack.back();
++          stack.pop_back();
++          rows++;
++          if (!zero_row.empty() && zero_row[i]) z++;
++          for (integer_t k=ptr[i]; k<ptr[i+1]; k++) {
++            const integer_t j = ind[k];
++            if (comp[j] < 0) {
++              comp[j] = c;
++              stack.push_back(j);
++            }
++          }
++        }
++        size.push_back(rows);
++        zeros.push_back(z);
++      }
++      std::size_t big = 0;
++      for (std::size_t c=1; c<size.size(); c++)
++        if (size[c] > size[big]) big = c;
++      const long long lim[5] = {1, 10, 100, 1000, 10000};
++      long long cnt[6] = {0, 0, 0, 0, 0, 0}, rws[6] = {0, 0, 0, 0, 0, 0},
++        outside = 0, zout = 0, second = 0, third = 0;
++      for (std::size_t c=0; c<size.size(); c++) {
++        if (c == big) continue;
++        int b = 0;
++        while (b < 5 && size[c] > lim[b]) b++;
++        cnt[b]++;
++        rws[b] += size[c];
++        outside += size[c];
++        zout += zeros[c];
++        if (size[c] > second) { third = second; second = size[c]; }
++        else if (size[c] > third) third = size[c];
++      }
++      const double t = std::chrono::duration<double>
++        (std::chrono::steady_clock::now() - t0).count();
++      std::cout << "#LAB4C rows=" << n << " components=" << size.size()
++                << " largest=" << (size.empty() ? 0 : size[big])
++                << " outside_largest=" << outside
++                << " outside_frac=" << (n ? double(outside) / n : 0.)
++                << " c1=" << cnt[0] << " c2_10=" << cnt[1]
++                << " c11_100=" << cnt[2] << " c101_1000=" << cnt[3]
++                << " c1001_10000=" << cnt[4] << " c10001_=" << cnt[5]
++                << " r1=" << rws[0] << " r2_10=" << rws[1]
++                << " r11_100=" << rws[2] << " r101_1000=" << rws[3]
++                << " r1001_10000=" << rws[4] << " r10001_=" << rws[5]
++                << " second=" << second << " third=" << third
++                << " outside_zero_rows="
++                << (zero_row.empty() ? -1LL : zout)
++                << " time=" << t << std::endl;
++    }
++
++  } // end namespace lab_components
++} // end namespace strumpack
++
++#endif // STRUMPACK_ORDERING_LAB_COMPONENTS_HPP
+diff --git a/src/sparse/ordering/MatrixReorderingMPI.cpp b/src/sparse/ordering/MatrixReorderingMPI.cpp
+index eb9f5d88..3142bc89 100644
+--- a/src/sparse/ordering/MatrixReorderingMPI.cpp
++++ b/src/sparse/ordering/MatrixReorderingMPI.cpp
+@@ -37,6 +37,7 @@
+ 
+ #include "MatrixReorderingMPI.hpp"
+ #include "Pts1Lab.hpp"
++#include "LabComponents.hpp"
+ #include "sparse/SetupLab.hpp"
+ #include "StrumpackConfig.hpp"
+ #include "sparse/CSRGraph.hpp"
+@@ -265,6 +266,44 @@ namespace strumpack {
+       auto Aseq = A.gather_graph();
+       lab_t[1] = MPI_Wtime();
+       pts1::add("gather", lab_steps.lap());
++      if (lab_stats) {
++        // LAB (not for a pull request): line "#LAB4C", the connected
++        // components of the graph which is ordered on one process
++        // (LabComponents.hpp). One flag per row is gathered: the
++        // off-diagonal elements of the row are all stored zeros or
++        // absent. Not part of the times of "#LAB4T".
++        const double lab_c0 = MPI_Wtime();
++        const integer_t lrows = A.local_rows();
++        std::vector<char> lflag(lrows), flag;
++        for (integer_t i=0; i<lrows; i++) {
++          const integer_t row = A.begin_row() + i;
++          lflag[i] = 1;
++          for (integer_t k=A.ptr()[i]; k<A.ptr()[i+1]; k++)
++            if (A.ind()[k] != row && A.val()[k] != scalar_t(0.)) {
++              lflag[i] = 0;
++              break;
++            }
++        }
++        std::vector<int> cnts, displs;
++        if (!rank) {
++          flag.resize(A.size());
++          cnts.resize(P);
++          displs.resize(P);
++          for (int p=0; p<P; p++) {
++            cnts[p] = A.dist()[p+1] - A.dist()[p];
++            displs[p] = A.dist()[p];
++          }
++        }
++        MPI_Gatherv(lflag.data(), lrows, MPI_CHAR, flag.data(),
++                    cnts.data(), displs.data(), MPI_CHAR, 0,
++                    comm_->comm());
++        if (Aseq)
++          lab_components::print
++            (Aseq->size(), Aseq->ptr(), Aseq->ind(), flag);
++        lab_t[0] += MPI_Wtime() - lab_c0;
++        lab_t[1] = MPI_Wtime();
++        lab_steps.lap();
++      }
+       SeparatorTree<integer_t> global_sep_tree;
+       if (Aseq) { // only root
+         switch (opts.reordering_method()) {
