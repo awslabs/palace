@@ -13,6 +13,7 @@
 #include "linalg/complexcoarse.hpp"
 #include "linalg/cudss.hpp"
 #include "linalg/cudsscomplex.hpp"
+#include "linalg/freedof.hpp"
 #include "linalg/gmg.hpp"
 #include "linalg/jacobi.hpp"
 #include "linalg/mumps.hpp"
@@ -425,6 +426,14 @@ ConfigurePreconditionerSolver(const config::LinearSolverData &linear,
                      ? "as a real-valued system of twice the size"
                      : "in complex arithmetic");
     }
+  }
+
+  // The sparse direct solvers are given the system of the free unknowns of their operator,
+  // without its eliminated essential true dofs.
+  if (pc && (type == LinearSolver::SUPERLU || type == LinearSolver::STRUMPACK ||
+             type == LinearSolver::STRUMPACK_MP || type == LinearSolver::MUMPS))
+  {
+    pc = std::make_unique<FreeDofSolver<OperType>>(comm, std::move(pc), print);
   }
 
   // Construct the actual solver, which has the right value type.

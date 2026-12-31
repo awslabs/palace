@@ -18,6 +18,7 @@
 #include "linalg/complexcsr.hpp"
 #include "linalg/cudss.hpp"
 #include "linalg/cudsscomplex.hpp"
+#include "linalg/freedof.hpp"
 #include "linalg/iterative.hpp"
 #include "linalg/ksp.hpp"
 #include "linalg/mumps.hpp"
@@ -537,6 +538,19 @@ public:
   using ComplexKspSolver::ComplexKspSolver;
 
   Solver<ComplexOperator> *GetPreconditioner() { return pc.get(); }
+
+  // The solver which gives a sparse direct solver the system of the free unknowns of the
+  // preconditioner matrix (nullptr if there is none, as for cuDSS), and the sparse direct
+  // solver.
+  FreeDofSolver<ComplexOperator> *GetFreeDofSolver()
+  {
+    return dynamic_cast<FreeDofSolver<ComplexOperator> *>(pc.get());
+  }
+  Solver<ComplexOperator> *GetDirectSolver()
+  {
+    auto *free_pc = GetFreeDofSolver();
+    return free_pc ? free_pc->GetSolver() : pc.get();
+  }
 };
 
 // Driven problem on a cube of lossy dielectric with PEC walls at z = 0 and z = 1 (essential
@@ -584,6 +598,17 @@ struct DrivenTestProblem
   {
     return std::make_unique<InspectableComplexKspSolver>(iodata, space_op->GetNDSpaces(),
                                                          &space_op->GetH1Spaces());
+  }
+
+  // Local number of unknowns which are not on the PEC walls.
+  int GetNumFreeTrueDofs()
+  {
+    auto &fespace = space_op->GetNDSpace().Get();
+    mfem::Array<int> ess_bdr(fespace.GetParMesh()->bdr_attributes.Max()), ess_tdofs;
+    ess_bdr = 0;
+    ess_bdr[0] = ess_bdr[5] = 1;
+    fespace.GetEssentialTrueDofs(ess_bdr, ess_tdofs);
+    return fespace.GetTrueVSize() - ess_tdofs.Size();
   }
 
   // Solve the driven problem at the given multiple of the sample frequency, from a zero
@@ -645,13 +670,29 @@ TEST_CASE("ComplexKspSolver sparse direct solver with ComplexCoarseSolve",
   // Reference: the solution with the real-valued approximation of the preconditioner
   // matrix.
   ComplexVector E_ref;
-  int n = 0;
   {
     DrivenTestProblem problem(LinearOptions(type, json{{"ComplexCoarseSolve", false}}));
     auto ksp = problem.MakeKspSolver();
     problem.Solve(*ksp, 1.0, E_ref);
-    n = E_ref.Size();
   }
+
+  // Local number of unknowns of the matrix which is factored: the solver is given the
+  // system without the unknowns of the PEC walls (except cuDSS).
+  auto NumSolverUnknowns = [&](DrivenTestProblem &problem, InspectableComplexKspSolver &ksp)
+  {
+    auto *free_pc = ksp.GetFreeDofSolver();
+    CHECK((free_pc != nullptr) == (type != "cuDSS"));
+    if (!free_pc)
+    {
+      return E_ref.Size();
+    }
+    const int n_free = problem.GetNumFreeTrueDofs();
+    HYPRE_BigInt n_free_glob = n_free;
+    Mpi::GlobalSum(1, &n_free_glob, comm);
+    CHECK(free_pc->GetFreeGlobalSize() == n_free_glob);
+    CHECK(n_free_glob < problem.space_op->GetNDSpace().GlobalTrueVSize());
+    return n_free;
+  };
 
   // Complex arithmetic, also with the ParMETIS column ordering, with small entries dropped
   // (the eliminated entries of the essential boundary conditions), for STRUMPACK with
@@ -676,10 +717,11 @@ TEST_CASE("ComplexKspSolver sparse direct solver with ComplexCoarseSolve",
     INFO("options " << options.dump());
     DrivenTestProblem problem(LinearOptions(type, options));
     auto ksp = problem.MakeKspSolver();
-    auto *pc = dynamic_cast<ComplexCoarseSolver *>(ksp->GetPreconditioner());
+    auto *pc = dynamic_cast<ComplexCoarseSolver *>(ksp->GetDirectSolver());
     REQUIRE(pc);
     ComplexVector E;
     CHECK(problem.Solve(*ksp, 1.0, E) <= 2);
+    CHECK((ksp->GetFreeDofSolver() != nullptr) == (type != "cuDSS"));
     CHECK(IsComplexArithmeticSolver(type, pc->GetComplexSolver()));
     CHECK(!pc->GetRealSolver());
     E -= E_ref;
@@ -706,7 +748,7 @@ TEST_CASE("ComplexKspSolver sparse direct solver with ComplexCoarseSolve",
       INFO("options " << options.dump());
       DrivenTestProblem problem(LinearOptions(type, options), true);
       auto ksp = problem.MakeKspSolver();
-      auto *pc = dynamic_cast<ComplexCoarseSolver *>(ksp->GetPreconditioner());
+      auto *pc = dynamic_cast<ComplexCoarseSolver *>(ksp->GetDirectSolver());
       REQUIRE(pc);
       ComplexVector E;
       CHECK(problem.Solve(*ksp, 1.0, E) <= 2);
@@ -714,7 +756,7 @@ TEST_CASE("ComplexKspSolver sparse direct solver with ComplexCoarseSolve",
       auto *real_pc =
           dynamic_cast<MfemWrapperSolver<ComplexOperator> *>(pc->GetRealSolver());
       REQUIRE(real_pc);
-      CHECK(real_pc->GetSolver().Height() == n);
+      CHECK(real_pc->GetSolver().Height() == NumSolverUnknowns(problem, *ksp));
       E -= E_ref0;
       CHECK(linalg::Norml2(comm, E) / linalg::Norml2(comm, E_ref0) < 1.0e-8);
     }
@@ -727,11 +769,11 @@ TEST_CASE("ComplexKspSolver sparse direct solver with ComplexCoarseSolve",
     DrivenTestProblem problem(
         LinearOptions("STRUMPACK-MP", json{{"ComplexCoarseSolve", true}}));
     auto ksp = problem.MakeKspSolver();
-    auto *pc = dynamic_cast<MfemWrapperSolver<ComplexOperator> *>(ksp->GetPreconditioner());
+    auto *pc = dynamic_cast<MfemWrapperSolver<ComplexOperator> *>(ksp->GetDirectSolver());
     REQUIRE(pc);
     ComplexVector E;
     problem.Solve(*ksp, 1.0, E);
-    CHECK(pc->GetSolver().Height() == 2 * n);
+    CHECK(pc->GetSolver().Height() == 2 * NumSolverUnknowns(problem, *ksp));
   }
 
   // The real-valued approximation (also with small entries dropped), and the real-valued
@@ -745,11 +787,11 @@ TEST_CASE("ComplexKspSolver sparse direct solver with ComplexCoarseSolve",
     INFO("options " << options.dump());
     DrivenTestProblem problem(LinearOptions(type, options));
     auto ksp = problem.MakeKspSolver();
-    auto *pc = dynamic_cast<MfemWrapperSolver<ComplexOperator> *>(ksp->GetPreconditioner());
+    auto *pc = dynamic_cast<MfemWrapperSolver<ComplexOperator> *>(ksp->GetDirectSolver());
     REQUIRE(pc);
     ComplexVector E;
     problem.Solve(*ksp, 1.0, E);
-    CHECK(pc->GetSolver().Height() == n);
+    CHECK(pc->GetSolver().Height() == NumSolverUnknowns(problem, *ksp));
   }
 }
 
@@ -770,7 +812,7 @@ TEST_CASE("ComplexCoarseSolver zero imaginary part",
   INFO("type " << type);
   DrivenTestProblem problem(LinearOptions(type, json{{"ComplexCoarseSolve", true}}));
   auto ksp = problem.MakeKspSolver();
-  auto *pc = dynamic_cast<ComplexCoarseSolver *>(ksp->GetPreconditioner());
+  auto *pc = dynamic_cast<ComplexCoarseSolver *>(ksp->GetDirectSolver());
   REQUIRE(pc);
   CHECK((!pc->GetRealSolver() && !pc->GetComplexSolver()));
 
