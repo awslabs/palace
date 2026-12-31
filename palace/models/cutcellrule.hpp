@@ -6,6 +6,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <functional>
@@ -152,8 +153,8 @@ int ElementCandidateClass(mfem::ElementTransformation &T, const CellIndicator &c
 // the elements with an owned slot, their (element, owned slot) pairs, the segments near
 // them (summed over the elements), the sub-element balls classified, the rule points
 // sampled (each once for all slots of its element) and kept (both levels), the elements
-// whose rules a rebuild took from held rules (RebuildPartitionCellRules: nothing sampled
-// for them), and the seconds of the element loop.
+// whose rules were taken from held rules (none: the build forms every element's; its stage
+// line prints the count), and the seconds of the element loop.
 struct PartitionWork
 {
   std::int64_t elements = 0, slot_elements = 0, near_segments = 0, balls = 0, points = 0,
@@ -376,7 +377,7 @@ PartitionCellEnergies(const mfem::ParFiniteElementSpace &fespace, const CellInte
 // meets it (increasing; none may), its index in `slots` and its rules at levels 2 and 3
 // (BuildSlotRules at the space's rule order), in element order; the build's work. Each such
 // element also keeps its rule order and its near segments (indices in the build's segments,
-// in their order): a rebuild's test (RebuildPartitionCellRules, ruling WR-R41 (2)).
+// in their order; a streamed block's bytes count them).
 struct PartitionCellRules
 {
   struct Element
@@ -422,20 +423,6 @@ PartitionCellRules BuildPartitionCellRules(const mfem::ParFiniteElementSpace &fe
                                            const std::vector<int> &slots,
                                            bool axisymmetric = false,
                                            std::array<double, 3> whole_scale = {});
-// THE RULES OF NEW CELLS FROM HELD RULES (ruling WR-R41 (2)): BuildPartitionCellRules of
-// the same arguments BIT FOR BIT (every element, slot index, point and weight), but an
-// element whose rule order and near segments are those `held` keeps at it (end points bit
-// for bit, in their order; held_segments: the segments `held` was built of), their slots
-// paired one to one by an order-kept relabelling that keeps which are wanted (held_slots:
-// `held`'s wanted), takes its rules from `held` instead of building them (the cut cell
-// reads a slot only by == and min). Nothing is taken when the mesh, the radius, the tie
-// tolerance, the axisymmetric flag or the segments' count differ. `held` is left empty.
-PartitionCellRules RebuildPartitionCellRules(
-    const mfem::ParFiniteElementSpace &fespace, const std::vector<Segment> &segments,
-    double radius, double tie_tolerance, const std::vector<int> &slots,
-    PartitionCellRules &&held, const std::vector<Segment> &held_segments,
-    const std::vector<int> &held_slots, bool axisymmetric = false,
-    std::array<double, 3> whole_scale = {});
 // The largest |end coordinate| of the segments, per coordinate (the build's own
 // expressions: first and first + direction): the whole_scale of the lists cut from them.
 std::array<double, 3> SegmentsScale(const std::vector<Segment> &segments);
@@ -502,6 +489,46 @@ StreamedCellEnergies StreamPartitionCellEnergies(
 
 namespace internal
 {
+
+// A total over elements, compensated for its roundoff (Neumaier): a partition changes only
+// the order in which the elements' sums are added, and a plain running sum of millions of
+// rule points carries that order's roundoff (measured 1.9e-11 relative at 2 processes in
+// 3D) above the 1e-13 a partition may move a cell integral.
+struct CompensatedSum
+{
+  double sum = 0.0, compensation = 0.0;
+  void Add(double value)
+  {
+    const double t = sum + value;
+    compensation +=
+        (std::abs(sum) >= std::abs(value)) ? (sum - t) + value : (value - t) + sum;
+    sum = t;
+  }
+  double Value() const { return sum + compensation; }
+};
+
+// THE RULES' BUILD (BuildPartitionCellRules' one loop, the streamed form's): each
+// element's rules moved to `sink` in element order (the sink's to hold or drop); the rules
+// returned hold no element and the build's work. The unit cases' held rules are this build
+// with a sink that keeps every element.
+using ElementSink = std::function<void(PartitionCellRules::Element &&)>;
+PartitionCellRules BuildPartitionCellRulesInto(const mfem::ParFiniteElementSpace &fespace,
+                                               const std::vector<Segment> &segments,
+                                               double radius, double tie_tolerance,
+                                               const std::vector<int> &slots,
+                                               bool axisymmetric,
+                                               std::array<double, 3> whole_scale,
+                                               const ElementSink &sink);
+
+// ONE ELEMENT'S ENERGIES ADDED TO THE SLOTS' SUMS (the streamed form's per-element body,
+// never inlined): the element's transformation and permittivity, then per slot it holds
+// (in its stored order) and level the rule's energy into sums[k] (`at` null: the slot's
+// index k) or sums[at[k]].
+void AddElementEnergies(const PartitionCellRules::Element &element, mfem::ParMesh &mesh,
+                        bool axisymmetric, const CellIntegrand &q,
+                        const Permittivity &epsilon, mfem::IsoparametricTransformation &T,
+                        mfem::DenseMatrix &eps, mfem::Vector &x,
+                        std::array<CompensatedSum, 2> *sums, const std::int64_t *at);
 
 // For the unit cases only: StreamPartitionCellEnergies with its blocks closed at
 // block_bytes of rules or at block_elements elements, whichever comes first (the product's

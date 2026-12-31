@@ -678,27 +678,6 @@ cutcell::PartitionCellRules DeviceCellRules(const mfem::ParFiniteElementSpace &f
   return rules;
 }
 
-cutcell::PartitionCellRules DeviceCellRules(const mfem::ParFiniteElementSpace &fespace,
-                                            const DeviceCells &cells, std::size_t f,
-                                            cutcell::PartitionCellRules &&held,
-                                            const DeviceCells &held_cells,
-                                            bool axisymmetric)
-{
-  const auto started = std::chrono::steady_clock::now();  // its stage line (WR-R34 (2))
-  auto rules =
-      DeviceCellRulesBy(fespace, cells,
-                        [&]
-                        {
-                          return cutcell::RebuildPartitionCellRules(
-                              fespace, cells.segments, cells.radius, cells.tie_tolerance,
-                              cells.slots, std::move(held), held_cells.segments,
-                              held_cells.slots, axisymmetric, cells.scale);
-                        });
-  MPI_Comm comm = fespace.GetComm();
-  PrintServingStage(comm, DeviceCellRulesStage(comm, f, rules.work), started);
-  return rules;
-}
-
 namespace
 {
 

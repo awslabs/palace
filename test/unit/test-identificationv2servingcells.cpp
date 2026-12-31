@@ -2193,8 +2193,7 @@ TEST_CASE("IdentificationV2 serving THE DEVICE CELLS A RANK'S RULES CAN REACH: t
   // cut cells with the whole cells' slots, records and scale build the whole cells' rules
   // on every rank (every element, slot, point and weight; the near segments by value) and
   // set every record's cell energies bit for bit; the root's whole cells shared give the
-  // same; part 1's rules rebuilt from part 0's held rules on the cut cells (the serving's
-  // held rebuild) are the whole cells' too.
+  // same.
   const MPI_Comm world = Mpi::World();
   const bool root = Mpi::Root(world);
   const int size = Mpi::Size(world);
@@ -2238,7 +2237,6 @@ TEST_CASE("IdentificationV2 serving THE DEVICE CELLS A RANK'S RULES CAN REACH: t
       e(i, i) = 2.0;
     }
   };
-  double kept = 0.0;  // the elements whose rules a held rebuild took, over the forms
   for (const int form : {0, 1, 2, 3})
   {
     auto in = DeviceRouteRoot(form == 1 || form == 3);
@@ -2350,8 +2348,6 @@ TEST_CASE("IdentificationV2 serving THE DEVICE CELLS A RANK'S RULES CAN REACH: t
     CHECK(site_at == cut.sites.size());
     Mpi::GlobalSum(1, &beyond, world);
     CHECK((form != 3 || size != 2 || beyond > 0.0));  // the gap is met at 2 ranks
-    std::optional<cutcell::PartitionCellRules> held;  // part 0's rules on its cut cells
-    DeviceCells held_cells;
     for (std::size_t f = 0; f < 2; f++)
     {
       const DeviceCells w = DeviceCellsAt(whole, classify, table, flags, f);
@@ -2374,15 +2370,6 @@ TEST_CASE("IdentificationV2 serving THE DEVICE CELLS A RANK'S RULES CAN REACH: t
       CHECK((form == 3 || built > 0.0));
       CHECK(SameRules(rules_w, w.segments, rules_c, c.segments));
       CHECK(SameRules(rules_w, w.segments, rules_s, shared.segments));
-      if (held.has_value())
-      {
-        // The serving's held rebuild (a part after a part of other cells): part 1's rules
-        // from part 0's held rules on the cut cells are the whole cells' fresh build.
-        const auto again = DeviceCellRules(fespace, c, f, std::move(*held), held_cells);
-        CHECK(SameRules(rules_w, w.segments, again, c.segments));
-        kept += static_cast<double>(again.work.kept);
-      }
-      held = rules_c, held_cells = c;
       std::vector<ServedRecord> e_w = root ? all : std::vector<ServedRecord>{}, e_s = e_w;
       DeviceCellEnergies(rules_w, fespace, q, eps2, w.record, 3.0, f, e_w);
       DeviceCellEnergies(rules_s, fespace, q, eps2, shared.record, 3.0, f, e_s);
@@ -2418,8 +2405,6 @@ TEST_CASE("IdentificationV2 serving THE DEVICE CELLS A RANK'S RULES CAN REACH: t
       }
     }
   }
-  Mpi::GlobalSum(1, &kept, world);
-  CHECK(kept > 0.0);  // the held rebuild took some element's rules on some rank
 }
 
 TEST_CASE("IdentificationV2 serving THE ROOT'S CELLS DECIDE A REBUILD: two fields whose "

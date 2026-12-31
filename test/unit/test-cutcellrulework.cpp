@@ -374,67 +374,6 @@ TEST_CASE(
   }
 }
 
-// A rebuild from held rules against a fresh build: some elements keep their held rules
-// (taken, not copied) and those near a moved piece are built again; every element, slot
-// index, point, weight, rule order and weights array is the fresh build's bit for bit, and
-// the held rules are left empty.
-TEST_CASE("CutCellRule work a rebuild taking the held rules equals a fresh build",
-          "[CutCell][Serial][Parallel]")
-{
-  const double R = 0.06, tol = 1e-12;
-  const std::vector<int> slots = {0, 2, 4, 5};
-  for (const int dim : {2, 3})
-  {
-    mfem::Mesh serial = CoarseMesh(dim, 0);
-    serial.UniformRefinement();
-    mfem::ParMesh mesh(Mpi::World(), serial);
-    mfem::ND_FECollection fec(1, dim);
-    mfem::ParFiniteElementSpace fespace(&mesh, &fec);
-    const std::vector<Segment> held_segments = DenseEdge(dim);
-    std::vector<Segment> segments = held_segments;
-    segments.back().first[0] -= 0.05;  // the sparse line's last piece moved
-    auto held = cutcell::BuildPartitionCellRules(fespace, held_segments, R, tol, slots);
-    const auto fresh = cutcell::BuildPartitionCellRules(fespace, segments, R, tol, slots);
-    const auto out = cutcell::RebuildPartitionCellRules(
-        fespace, segments, R, tol, slots, std::move(held), held_segments, slots);
-    CHECK(held.elements.empty());
-    REQUIRE(out.elements.size() == fresh.elements.size());
-    std::size_t different = 0;
-    for (std::size_t n = 0; n < out.elements.size(); n++)
-    {
-      const auto &a = out.elements[n], &b = fresh.elements[n];
-      different += (a.element == b.element && a.order == b.order && a.near == b.near &&
-                    a.slots.size() == b.slots.size())
-                       ? 0
-                       : 1;
-      for (std::size_t k = 0; k < std::min(a.slots.size(), b.slots.size()); k++)
-      {
-        different += (a.slots[k].first == b.slots[k].first) ? 0 : 1;
-        for (int l = 0; l < 2; l++)
-        {
-          const auto &u = a.slots[k].second.level[l], &v = b.slots[k].second.level[l];
-          different += RuleDifference(u, v);
-          const mfem::Array<double> &w = u.GetWeights(), &x = v.GetWeights();
-          for (int p = 0; p < w.Size() && w.Size() == x.Size(); p++)
-          {
-            different +=
-                (std::bit_cast<std::uint64_t>(w[p]) == std::bit_cast<std::uint64_t>(x[p]))
-                    ? 0
-                    : 1;
-          }
-        }
-      }
-    }
-    INFO("dim " << dim << " kept " << out.work.kept << " of " << out.elements.size());
-    CHECK(different == 0);
-    std::int64_t counts[2] = {
-        out.work.kept, static_cast<std::int64_t>(out.elements.size()) - out.work.kept};
-    Mpi::GlobalSum(2, counts, Mpi::World());
-    CHECK(counts[0] > 0);  // held rules taken
-    CHECK(counts[1] > 0);  // and rules built again
-  }
-}
-
 // A table of vector shapes (the Maxwell cells' integrand's kept reference shapes) against
 // MFEM's CalcVShape: the bits of the evaluation for every point of two Nedelec orders,
 // kept below the byte law and evaluated past it (counted), the same on a second reading.
@@ -535,8 +474,8 @@ TEST_CASE("CutCellRule work one Jacobian at every point of an affine simplex",
 }
 
 // The stored rules' lists hold no spare room: an element owns many slots of a dense edge
-// and builds rules for few of them; its list is reserved to its built rules (a fresh build)
-// or to its held ones (a rebuild), never to the slots it owns.
+// and builds rules for few of them; its list is reserved to its built rules, never to the
+// slots it owns.
 TEST_CASE("CutCellRule work an element's list of rules holds exactly its rules",
           "[CutCell][Serial][Parallel]")
 {
@@ -549,24 +488,17 @@ TEST_CASE("CutCellRule work an element's list of rules holds exactly its rules",
   mfem::ND_FECollection fec(1, 3);
   mfem::ParFiniteElementSpace fespace(&mesh, &fec);
   const auto segments = DenseEdge(3);
-  auto held = cutcell::BuildPartitionCellRules(fespace, segments, R, tol, slots);
+  const auto built = cutcell::BuildPartitionCellRules(fespace, segments, R, tol, slots);
   std::size_t spare = 0, owning_more = 0;
-  for (const auto &element : held.elements)
-  {
-    spare += element.slots.capacity() - element.slots.size();
-  }
-  const auto out = cutcell::RebuildPartitionCellRules(fespace, segments, R, tol, slots,
-                                                      std::move(held), segments, slots);
-  for (const auto &element : out.elements)
+  for (const auto &element : built.elements)
   {
     spare += element.slots.capacity() - element.slots.size();
     owning_more += (element.slots.size() < slots.size()) ? 1 : 0;
   }
   CHECK(spare == 0);
-  std::int64_t counts[2] = {static_cast<std::int64_t>(owning_more), out.work.kept};
-  Mpi::GlobalSum(2, counts, Mpi::World());
-  CHECK(counts[0] > 0);  // elements with fewer rules than slots wanted
-  CHECK(counts[1] > 0);  // and held rules taken
+  auto counts = static_cast<std::int64_t>(owning_more);
+  Mpi::GlobalSum(1, &counts, Mpi::World());
+  CHECK(counts > 0);  // elements with fewer rules than slots wanted
 }
 
 // A list cut to a process's reach: of DenseEdge's segments and two far ones (beyond every
