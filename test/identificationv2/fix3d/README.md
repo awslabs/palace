@@ -76,11 +76,14 @@ one core (318-529, the mesher 1,006-1,024); legs K1 28.6, W2 25.3 at 4 ranks (Pa
 largest rank 1,047 MB); entry K1 13.8, W2 15.0 (563); W1 NOT-BUILT 0.4; section 125.3 at 4 ranks (763);
 index 0.2; check-store 0.0; collect 0.2: about 7 minutes.
 
-A RE-MAKE DOES NOT GIVE THE COMMITTED BYTES BACK (run2 against run1, one binary, one host): the mesh, the
-configuration and the NOT-BUILT W1's arrays are bit-equal; the BUILT entries' solved arrays are equal to
-2.5e-12 of their largest entry (W2; K1 8.5e-14, the section 4.7e-13; their basis arrays bit-equal); every
-entry.json differs (its creation time, the archive's sha256), hence the index. MANIFEST.tsv PINS THE
-COMMITTED BYTES, not a re-make; no case needs a re-make.
+A RE-MAKE DOES NOT GIVE THE COMMITTED BYTES BACK (two re-makes against the committed fixture, one binary, one
+host each): the mesh, the configuration and the NOT-BUILT W1's arrays are bit-equal; the BUILT entries'
+solved arrays differ by at most 1e-9 of an array's largest entry (max |a - b| over max |a|, the two re-makes:
+W2 2.5e-12 and 5.5e-13, K1 8.5e-14 and 8.5e-14, the section 4.7e-13 and 7.4e-10, its block DB_s0); their basis
+arrays are bit-equal. Every entry.json differs: its creation time and its archive's sha256; in the 3D entries
+the recorded sha256 of the problem's inputs (the preflight configuration carries the work folder's absolute
+paths); in the section's entry the recorded binary path and its convergence numbers (b_conv, delta, r); hence
+the index. MANIFEST.tsv PINS THE COMMITTED BYTES, not a re-make; no case needs a re-make.
 
 WHAT THE FIXTURE CANNOT HOLD: a flip chip (a facing sheet, bumps), a junction gap, a pocket wall (a substrate
 trench), a fillet or a compound corner, Ls sheets and cracks, box values, adaptive rounds that re-match a
