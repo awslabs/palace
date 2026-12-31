@@ -365,6 +365,9 @@ the record removed, when the record's binding is that command's). What a launche
 | SIGKILL of the step's process | no END line (a step with no END line was killed); its workers end their groups; the record kept: the same command continues; the samples step's scratch folder (samples-<id> under --scratch, default the system's temporary directory) is left: a person removes it (no later start does) | 137 |
 | SIGKILL of a worker | `FAILED WORKER-DIED` with the work its record keeps, `END rc=1` | 1 |
 
+After a stop that lands while a worker starts, a traceback of that worker may follow the END line: the END line and
+the exit code are the step's result (read the END line by its prefix, not as the output's last line).
+
 THE ENTRY STEP'S TWO JSON FILES (the job driver writes them; until it is installed, write them by
 hand from `build-list.tsv` and the harness's run directories: the path with no job driver):
 
