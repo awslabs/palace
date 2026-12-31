@@ -872,6 +872,64 @@ palace::test::CustomCheck TestFloquetSParams(double rtol, double atol, bool line
   };
 }
 
+// The Floquet port S-parameters of a plane wave against those of the Floquet port
+// excitation with the same incident wave, as complex values in the same run: the column
+// S[..][pw_ex] against S[..][port_ex], for the orders which carry power (not NaN) and are
+// not negligible (above -200 dB in either).
+palace::test::CustomCheck TestFloquetPlaneWave(int port_ex, int pw_ex, double atol)
+{
+  return [port_ex, pw_ex, atol](palace::Table &actual, palace::Table &,
+                                const std::filesystem::path &)
+  {
+    auto Find = [&actual](const std::string &header) -> const palace::Column *
+    {
+      for (const auto &column : actual)
+      {
+        if (column.header_text == header)
+        {
+          return &column;
+        }
+      }
+      return nullptr;
+    };
+    const std::string port_tag = "][" + std::to_string(port_ex) + "]";
+    const std::string pw_tag = "][" + std::to_string(pw_ex) + "]";
+    std::size_t n_compared = 0;
+    for (const auto &column : actual)
+    {
+      const auto &header = column.header_text;
+      const auto pos = header.find(port_tag + "| (dB)");
+      if (header.rfind("|S[", 0) != 0 || pos == std::string::npos)
+      {
+        continue;
+      }
+      const std::string mode = header.substr(3, pos - 3);
+      const auto *abs_pw = Find("|S[" + mode + pw_tag + "| (dB)");
+      const auto *arg_port = Find("arg(S[" + mode + port_tag + ") (deg.)");
+      const auto *arg_pw = Find("arg(S[" + mode + pw_tag + ") (deg.)");
+      REQUIRE(abs_pw);
+      REQUIRE(arg_port);
+      REQUIRE(arg_pw);
+      for (std::size_t row = 0; row < actual.n_rows(); row++)
+      {
+        const double db_port = column.data[row], db_pw = abs_pw->data[row];
+        INFO("row " << row + 1 << ", mode " << mode);
+        CHECK(std::isnan(db_port) == std::isnan(db_pw));
+        if (std::isnan(db_port) || std::isnan(db_pw) || db_port < -200.0 || db_pw < -200.0)
+        {
+          continue;
+        }
+        auto S = [](double db, double deg)
+        { return std::polar(std::pow(10.0, db / 20.0), deg * std::numbers::pi / 180.0); };
+        CHECK(std::abs(S(db_port, arg_port->data[row]) - S(db_pw, arg_pw->data[row])) <=
+              atol);
+        n_compared++;
+      }
+    }
+    CHECK(n_compared > 0);
+  };
+}
+
 // Reciprocity of the coupling between a wave port and the specular order of a Floquet port,
 // compared as complex values: S[w][f] of port-S.csv, with the Floquet port excited, and
 // S[Pf(0;0)..][w] of port-floquet-S.csv, with the wave port excited, are equal for a
@@ -3478,6 +3536,38 @@ TEST_CASE("cylinder_driven_wave_tm_aniso", "[Serial][Parallel][GPU][Regression]"
                                   "driven_wave_tm_aniso", opts);
 }
 
+// Without periodic boundaries, a Floquet wave vector is only a change of gauge, so that the
+// S-parameters of a guide between two wave ports do not depend on it. For the TM01 mode of
+// the lossless guide of cylinder_driven_wave_tm, of radius 2.74 cm and length 5.48 cm, with
+// a wave vector across and along the guide: S₂₁ = exp(−ikₙL) (here within 4e-3, from the
+// mesh of the circle, as without the wave vector) and |S₁₁| is −106 dB. Without the phase
+// of the wave vector in the modes of the ports, |S₂₁| = 0.72.
+TEST_CASE("cylinder_driven_wave_tm_floquet", "[Serial][Parallel][GPU][Regression]")
+{
+  palace::test::RegressionOptions opts;
+  opts.paraview_fields = false;
+  opts.unstored_files = {"domain-E.csv", "error-indicators.csv"};
+  opts.custom_checks["port-S.csv"] = TestWavePortMatchedGuide(
+      [](double k) { return std::sqrt(2.08 * k * k - std::pow(2.404826 / 2.74e-2, 2)); },
+      5.48e-2, -90.0, 5.0e-3);
+  palace::test::RunRegressionCase("cylinder", "driven_wave_tm_floquet.json",
+                                  "driven_wave_tm_floquet", opts);
+}
+
+// The same guide in an adaptive sweep, whose reduced model has the modal correction g u wᵀ
+// with the phase of the wave vector.
+TEST_CASE("cylinder_driven_wave_tm_floquet_adaptive", "[Serial][Parallel][GPU][Regression]")
+{
+  palace::test::RegressionOptions opts;
+  opts.paraview_fields = false;
+  opts.unstored_files = {"domain-E.csv", "error-indicators.csv"};
+  opts.custom_checks["port-S.csv"] = TestWavePortMatchedGuide(
+      [](double k) { return std::sqrt(2.08 * k * k - std::pow(2.404826 / 2.74e-2, 2)); },
+      5.48e-2, -50.0, 2.0e-2);
+  palace::test::RunRegressionCase("cylinder", "driven_wave_tm_floquet_adaptive.json",
+                                  "driven_wave_tm_floquet_adaptive", opts);
+}
+
 // A uniform PEC guide, W x H x L = 1 x 0.4 x 1 m, at 0.5 GHz, between two wave ports, with
 // μ = diag(μx, μy, μz) = diag(2, 3, 1): the port mode with E along y has kₙ² = μx (k² -
 // (π/W)²/μz), the propagation constant of μy without the rotation of μ⁻¹ in the plane of
@@ -3525,6 +3615,53 @@ TEST_CASE("rectangular_guide_driven_aniso_rotated", "[Serial][Parallel][GPU][Reg
   opts.custom_checks["port-S.csv"] = TestWavePortMatchedGuide({}, 1.0, -50.0, 0.0);
   palace::test::RunRegressionCase("rectangular_guide", "driven_aniso_rotated.json",
                                   "aniso_rotated", opts);
+}
+
+// The TE10 mode of the same guide in vacuum at 0.2 GHz, with a Floquet wave vector across
+// it (30 degrees), on which the S-parameters do not depend, as for
+// cylinder_driven_wave_tm_floquet: S₂₁ = exp(−ikₙL) (here within 7e-4) and |S₁₁| is −83 dB.
+// Without the phase of the wave vector in the modes of the ports, |S₂₁| = 0.86.
+TEST_CASE("rectangular_guide_driven_floquet", "[Serial][Parallel][GPU][Regression]")
+{
+  palace::test::RegressionOptions opts;
+  opts.paraview_fields = false;
+  opts.unstored_files = {"domain-E.csv", "error-indicators.csv"};
+  opts.custom_checks["port-S.csv"] = TestWavePortMatchedGuide(
+      [](double k) { return std::sqrt(k * k - std::pow(std::numbers::pi, 2)); }, 1.0, -70.0,
+      2.0e-3);
+  palace::test::RunRegressionCase("rectangular_guide", "driven_floquet.json", "floquet",
+                                  opts);
+}
+
+// The guide of rectangular_guide_driven_floquet between a wave port and a lumped port, with
+// a Floquet wave vector across and along it which scales with frequency. The S-parameters
+// and the voltages of both ports do not depend on it: the reference is the result without
+// it, here within 3e-6. Without the phase of the wave vector in the ports, the phase of S₂₁
+// changes by 29 and 34 degrees.
+TEST_CASE("rectangular_guide_driven_floquet_lumped", "[Serial][Parallel][GPU][Regression]")
+{
+  palace::test::RegressionOptions opts;
+  opts.rtol = 1.0e-4;
+  opts.paraview_fields = false;
+  opts.unstored_files = {"domain-E.csv", "error-indicators.csv", "port-I.csv",
+                         "port-Z.csv"};
+  palace::test::RunRegressionCase("rectangular_guide", "driven_floquet_lumped.json",
+                                  "floquet_lumped", opts);
+}
+
+// The same in an adaptive sweep, where the source of the lumped port is assembled at each
+// frequency. The reference is the result of a uniform sweep without the wave vector.
+TEST_CASE("rectangular_guide_driven_floquet_lumped_adaptive",
+          "[Serial][Parallel][GPU][Regression]")
+{
+  palace::test::RegressionOptions opts;
+  opts.rtol = 1.0e-3;
+  opts.paraview_fields = false;
+  opts.unstored_files = {"domain-E.csv", "error-indicators.csv", "port-I.csv",
+                         "port-Z.csv"};
+  palace::test::RunRegressionCase("rectangular_guide",
+                                  "driven_floquet_lumped_adaptive.json",
+                                  "floquet_lumped_adaptive", opts);
 }
 
 // A uniform guide, W x H x L = 1 x 0.5 x 2 m, between PEC plates y = 0 and y = H, with
@@ -3919,6 +4056,23 @@ TEST_CASE("iris_filter_wave_eigen", "[Serial][Parallel][Regression]")
   palace::test::RunRegressionCase("iris_filter", "wave_eigen.json", "wave_eigen", opts);
 }
 
+// The same guide with a Floquet wave vector, which is only a change of gauge without
+// periodic boundaries, so that the reference is that of iris_filter_wave_eigen. Without the
+// phase of the wave vector in the modal correction at complex frequency, Q is 21.8 instead
+// of 22.4.
+TEST_CASE("iris_filter_wave_eigen_floquet", "[Serial][Parallel][Regression]")
+{
+  palace::test::RegressionOptions opts;
+  opts.rtol = 1.0e-3;
+  opts.atol = 1.0e-16;
+  opts.excluded_columns = eigen_excluded;
+  opts.unstored_files = {"domain-E.csv", "error-indicators.csv"};
+  opts.skip_rowcount = true;
+  opts.paraview_fields = false;
+  palace::test::RunRegressionCase("iris_filter", "wave_eigen_floquet.json",
+                                  "wave_eigen_floquet", opts);
+}
+
 // Circuit synthesis of the two-port iris-coupled slab-loaded guide (hybrid/LSM port, W
 // rank>=2). The inductive irises make the cavity a strongly-coupled |S21| resonance, so the
 // greedy real-frequency samples capture the pole and the synthesized root reproduces the
@@ -4050,6 +4204,36 @@ TEST_CASE("dielectric_grating_adaptive", "[Serial][Parallel][GPU][Regression]")
   opts.custom_checks["port-floquet-S.csv"] = TestFloquetSParams(1.0e-3, 1.0e-4, true);
   palace::test::RunRegressionCase("dielectric_grating", "dielectric_grating_adaptive.json",
                                   "adaptive", opts);
+}
+
+// The cell of dielectric_grating_uniform on a structured hexahedral mesh at 12 GHz (the
+// specular orders and the orders (+-1, 0)), with a total-field region |z| < 1 cm around the
+// bar, illuminated at 30 deg from below in TE by its Floquet port 1 (excitation 1) and by a
+// plane wave (excitation 3), and from above in TM by its Floquet port 2 (excitation 2) and
+// by a plane wave (excitation 4). The polarizations of the plane waves are along the TE and
+// TM unit vectors of the ports. The S-parameters of the plane waves are normalized to them,
+// and agree with those of the port excitations to the discretization error of the incident
+// field (below 2e-3 here); all satisfy the power balance.
+TEST_CASE("dielectric_grating_planewave", "[Serial][Parallel][GPU][Regression]")
+{
+  palace::test::RegressionOptions opts;
+  opts.rtol = 1.0e-3;
+  opts.atol = 1.0e-16;
+  opts.excluded_columns = {"Maximum", "Minimum"};
+  opts.paraview_fields = false;
+  auto check_ref = TestFloquetSParams(opts.rtol, opts.atol);
+  auto check_te = TestFloquetPlaneWave(1, 3, 2.0e-3);
+  auto check_tm = TestFloquetPlaneWave(2, 4, 2.0e-3);
+  opts.custom_checks["port-floquet-S.csv"] =
+      [check_ref, check_te, check_tm](palace::Table &actual, palace::Table &reference,
+                                      const std::filesystem::path &path)
+  {
+    check_ref(actual, reference, path);
+    check_te(actual, reference, path);
+    check_tm(actual, reference, path);
+  };
+  palace::test::RunRegressionCase("dielectric_grating", "dielectric_grating_planewave.json",
+                                  "planewave", opts);
 }
 
 // Mixed Floquet + lumped/wave port S-parameter tests: all port families share the unit
@@ -4438,13 +4622,23 @@ TEST_CASE("patch_antenna_pml", "[Serial][Parallel][GPU][Regression]")
 // constant permittivity ε(ω) solved at each frequency. The Floquet S-parameters are
 // compared as complex values, so that their phases are checked too, with an absolute
 // tolerance of 1e-8 (-160 dB): the orders that are not excited are round-off below -170
-// dB, and the excited orders, down to -52 dB, are compared to the relative tolerance.
+// dB, and the excited orders, down to -52 dB, are compared to the relative tolerance. The
+// power balance (within 1.5e-4) needs the phase of the Floquet wave vector in the mode of
+// the wave port: without it, up to 2e-3 of the power is lost.
 TEST_CASE("floquet_wave_dispersive", "[Serial][Parallel][GPU][Regression]")
 {
   palace::test::RegressionOptions opts;
   opts.rtol = 1.0e-5;
   opts.atol = 1.0e-16;
-  opts.custom_checks["port-floquet-S.csv"] = ComparePortSParameters(opts.rtol, 1.0e-8);
+  opts.custom_checks["port-floquet-S.csv"] =
+      [compare = ComparePortSParameters(opts.rtol, 1.0e-8),
+       power = TestFloquetSParams(1.5e-4, 1.0e-8, /*linear=*/true)](
+          palace::Table &actual, palace::Table &reference,
+          const std::filesystem::path &actual_path)
+  {
+    compare(actual, reference, actual_path);
+    power(actual, reference, actual_path);
+  };
   opts.paraview_fields = false;
   palace::test::RunRegressionCase("floquet_wave", "floquet_wave_dispersive.json",
                                   "floquet_wave_dispersive", opts);
@@ -4617,28 +4811,30 @@ TEST_CASE("farfield_interior", "[Serial][Parallel][GPU][Regression]")
 // it propagates, |E_mn| = lambda |r E| / (A cos theta_mn): the reflected order from the
 // face below the slab, and the scattered part of the transmitted order (the transmitted
 // wave less the incident one) from the face above it, both against the Fresnel solution.
-// This checks the Floquet phase of the far field through a solve.
+// This checks the Floquet phase of the far field through a solve. The Floquet port
+// S-parameters, normalized to the plane wave, are the Fresnel reflection and transmission
+// with the phase of the vacuum between the slab and the ports, 3.75 cm on each side.
 TEST_CASE("farfield_planewave_slab", "[Serial][Parallel][GPU][Regression]")
 {
+  constexpr std::complex<double> imaginary{0.0, 1.0};
+  const double frequency = 2.0e9, c0 = 299792458.0, wavelength = c0 / frequency;
+  const double k0 = 2.0 * std::numbers::pi / wavelength, n = 2.0, d = 0.005;
+  const double area = 0.04 * 0.01, theta = std::numbers::pi / 6.0, gap = 0.0375;
+  const double cos_1 = std::cos(theta),
+               cos_2 = std::sqrt(1.0 - std::pow(std::sin(theta) / n, 2));
+  const double r_12 = (cos_1 - n * cos_2) / (cos_1 + n * cos_2);  // TE
+  const auto q = std::exp(-imaginary * k0 * n * d * cos_2);
+  const auto denominator = 1.0 - r_12 * r_12 * q * q;
+  const auto reflection = r_12 * (1.0 - q * q) / denominator;
+  const auto transmission = (1.0 + r_12) * (1.0 - r_12) * q / denominator;
   palace::test::RegressionOptions opts;
   opts.paraview_fields = false;
   opts.unstored_files = {"domain-E.csv", "error-indicators.csv"};
   opts.custom_checks["farfield-rE.csv"] =
-      [](palace::Table &actual, palace::Table &, const std::filesystem::path &)
+      [=](palace::Table &actual, palace::Table &, const std::filesystem::path &)
   {
     REQUIRE(actual.n_rows() == 2);
     REQUIRE(actual.n_cols() == 10);
-    constexpr std::complex<double> imaginary{0.0, 1.0};
-    const double frequency = 2.0e9, c0 = 299792458.0, wavelength = c0 / frequency;
-    const double k0 = 2.0 * std::numbers::pi / wavelength, n = 2.0, d = 0.005;
-    const double area = 0.04 * 0.01, theta = std::numbers::pi / 6.0;
-    const double cos_1 = std::cos(theta),
-                 cos_2 = std::sqrt(1.0 - std::pow(std::sin(theta) / n, 2));
-    const double r_12 = (cos_1 - n * cos_2) / (cos_1 + n * cos_2);  // TE
-    const auto q = std::exp(-imaginary * k0 * n * d * cos_2);
-    const auto denominator = 1.0 - r_12 * r_12 * q * q;
-    const auto reflection = r_12 * (1.0 - q * q) / denominator;
-    const auto transmission = (1.0 + r_12) * (1.0 - r_12) * q / denominator;
     const auto scattered = transmission - std::exp(-imaginary * k0 * cos_1 * d);
     for (std::size_t row = 0; row < 2; row++)
     {
@@ -4654,6 +4850,26 @@ TEST_CASE("farfield_planewave_slab", "[Serial][Parallel][GPU][Regression]")
       const double expected =
           std::abs((theta_mn < 0.5 * std::numbers::pi) ? scattered : reflection);
       CHECK_THAT(amplitude, Catch::Matchers::WithinRel(expected, 1.0e-3));
+    }
+  };
+  // The TE unit vector k_t x n of port 2, whose outward normal is +z, is opposite to that
+  // of port 1, so the transmitted TE amplitude is -t. The TM channels vanish.
+  opts.custom_checks["port-floquet-S.csv"] =
+      [=](palace::Table &actual, palace::Table &, const std::filesystem::path &)
+  {
+    REQUIRE(actual.n_rows() == 1);
+    REQUIRE(actual.n_cols() == 9);
+    const auto vacuum = std::exp(-2.0 * imaginary * k0 * cos_1 * gap);
+    for (std::size_t col = 1; col + 1 < actual.n_cols(); col += 2)
+    {
+      const auto &header = actual[col].header_text;
+      INFO("Floquet channel: " << header);
+      const auto S = std::polar(std::pow(10.0, actual[col].data[0] / 20.0),
+                                actual[col + 1].data[0] * std::numbers::pi / 180.0);
+      const auto expected = (header == "|S[P1(0;0)TE][1]| (dB)")   ? reflection * vacuum
+                            : (header == "|S[P2(0;0)TE][1]| (dB)") ? -transmission * vacuum
+                                                                   : std::complex<double>{};
+      CHECK(std::abs(S - expected) < 1.0e-4);
     }
   };
   palace::test::RunRegressionCase("dielectric_slab", "farfield_planewave.json",
@@ -4804,6 +5020,22 @@ TEST_CASE("coaxial_lumped_wave", "[Serial][Parallel][GPU][Regression]")
   opts.custom_checks["port-Z.csv"] = TestWavePortInputImpedance(2, opts);
   palace::test::RunRegressionCase("coaxial", "coaxial_lumped_wave.json", "lumped_wave",
                                   opts);
+}
+
+// The lossless line between two coaxial lumped ports, one of them without excitation, with
+// a Floquet wave vector across and along it, on which the S-parameters do not depend (see
+// rectangular_guide_driven_floquet_lumped): the reference is the result without it, here
+// within 2e-4. Without the phase of the wave vector in the ports, the phase of S₂₁ changes
+// by 92 degrees.
+TEST_CASE("coaxial_lumped_floquet", "[Serial][Parallel][GPU][Regression]")
+{
+  palace::test::RegressionOptions opts;
+  opts.paraview_fields = false;
+  opts.unstored_files = {"domain-E.csv", "error-indicators.csv", "port-I.csv",
+                         "port-V.csv"};
+  opts.custom_checks["port-S.csv"] = ComparePortSParameters(1.0e-3, 0.0);
+  palace::test::RunRegressionCase("coaxial", "coaxial_lumped_floquet.json",
+                                  "lumped_floquet", opts);
 }
 
 // Uniform coaxial line of finite-conductivity conductors between two wave ports, whose port
@@ -6108,11 +6340,14 @@ TEST_CASE("cavity2d_eigenmode_partial", "[Serial][Parallel][Regression]")
   opts.excluded_files = {"error-indicators.csv"};
   opts.linear_solver_policy = force_default_solver;
   opts.custom_checks["eig.csv"] =
-      [=](palace::Table &actual, palace::Table &reference, const std::filesystem::path &)
+      [=](palace::Table &actual, palace::Table &reference, const std::filesystem::path &csv)
   {
     // Fewer modes than requested converged, and all of them are written.
     CHECK(actual.n_rows() >= num_compared);
     CHECK(actual.n_rows() < num_requested);
+    std::ifstream meta(csv.parent_path() / "palace.json");
+    CHECK(nlohmann::json::parse(meta).at("ConvergenceFailures").at(0).at("Check") ==
+          "EigenmodeCount");
     auto col = [](palace::Table &t, const std::string &key)
     {
       for (std::size_t c = 0; c < t.n_cols(); ++c)

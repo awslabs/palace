@@ -479,6 +479,51 @@ TEST_CASE("WavePortOperator-LossyModeProjection", "[waveportoperator][Serial][Pa
   }
 }
 
+// The port field which seeds the basis of the circuit synthesis is the port mode itself, so
+// its projection onto the mode is the one of the incident wave (√2 times the mode), 1,
+// divided by √2, up to the phase normalization of the field. This holds on conforming
+// meshes and on nonconforming ones, without refinement or with a locally refined port.
+TEST_CASE("WavePortOperator-SynthesisFieldOnNonconformingMesh",
+          "[waveportoperator][Serial][Parallel]")
+{
+  const auto [nonconforming, refined] =
+      GENERATE(table<bool, bool>({{false, false}, {true, false}, {true, true}}));
+  CAPTURE(nonconforming, refined);
+  const auto dir = fs::path(PALACE_TEST_DATA_DIR) / "regression" / "input" / "coaxial";
+  auto config = IoData::ParseAndValidate((dir / "wave_losstan.json").string().c_str());
+  config["Model"]["Mesh"] = (dir / config["Model"]["Mesh"].get<std::string>()).string();
+  config["Problem"]["Output"] = "";
+  config["Solver"]["Order"] = 2;
+  if (nonconforming)
+  {
+    config["Model"]["Refinement"] = {{"MaxIts", 1}};
+  }
+  if (refined)
+  {
+    config["Model"]["Refinement"]["Boxes"] = {{{"Levels", 1},
+                                               {"BoundingBoxMin", {0.0, -3.0, -1.0}},
+                                               {"BoundingBoxMax", {3.0, 3.0, 1.0}}}};
+  }
+  IoData iodata(config, false);
+  auto mesh = LoadScaleParMesh(iodata, Mpi::World());
+  REQUIRE(mesh.back()->Get().Nonconforming() == nonconforming);
+  SpaceOperator space_op(iodata, mesh);
+  auto &nd_fespace = space_op.GetNDSpace();
+  const double omega = 2.0 * std::numbers::pi *
+                       iodata.units.Nondimensionalize<Units::ValueType::FREQUENCY>(10.0);
+  for (const int port : {1, 2})
+  {
+    ComplexVector e;
+    space_op.GetWavePortFieldVectorPrimaryEt(port, omega, e);
+    GridFunction E(nd_fespace, true);
+    E.Real().SetFromTrueDofs(e.Real());
+    E.Imag().SetFromTrueDofs(e.Imag());
+    const double S = std::abs(space_op.GetWavePortOp().GetPort(port).GetSParameter(E));
+    CAPTURE(port);
+    CHECK_THAT(S * std::numbers::sqrt2, WithinAbs(1.0, 1.0e-8));
+  }
+}
+
 // The complex-ω wave-port contribution comes from one owned evaluation per port. The full
 // operator is the same when built again (from the kept solve, or a new one after the
 // tolerance is set again through the public synthesis setter, which invalidates the kept
@@ -1814,4 +1859,27 @@ TEST_CASE("Floquet incident wave has one watt time-averaged power",
   CHECK_THAT(iodata.units.Dimensionalize<Units::ValueType::POWER>(
                  std::abs(linalg::Dot(comm, e, rhs)) / (4.0 * omega)),
              WithinRel(1.0, 1.0e-10));
+}
+
+// The linear solves of a wave port mode run only on the ranks of the port, but every rank
+// knows whether they converged.
+TEST_CASE("WavePortOperator-Failure", "[waveportoperator][Serial][Parallel]")
+{
+  MPI_Comm comm = Mpi::World();
+  auto config = LoadCpwWaveConfig();
+  auto &unconverged = config["Boundaries"]["WavePort"][0];
+  unconverged["MaxIts"] = 3;
+  unconverged["KSPTol"] = 1.0e-22;
+  IoData iodata(config, /*print=*/false);
+  auto mesh_io = LoadScaleParMesh(iodata, comm);
+  SpaceOperator space_op(iodata, mesh_io);
+  auto &wp_op = space_op.GetWavePortOp();
+  const double omega = 2.0 * std::numbers::pi *
+                       iodata.units.Nondimensionalize<Units::ValueType::FREQUENCY>(7.0);
+  wp_op.GetModalCorrectionOperator(omega, space_op.GetNDSpace(), mfem::Array<int>());
+  for (const auto &[idx, data] : wp_op)
+  {
+    const auto &[error, tol] = data.failure;
+    CHECK((error > tol) == (idx == unconverged["Index"].get<int>()));
+  }
 }

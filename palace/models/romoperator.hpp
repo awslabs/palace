@@ -256,10 +256,11 @@ protected:
   // restricted to the port submesh (V_wp, kept on the host and extended as the basis
   // grows) and the port-space mode forms refreshed by WavePortData::Initialize, without
   // any per-frequency assembly and projection of HDM-size vectors. sV_wp_full caches
-  // Vᵀs_full of every port at the frequency of the last SolvePROM.
+  // Vᵀs_full of every port at the frequency of the last SolvePROM, and uV_wp_full that of
+  // the mode as a source, which only differs with a Floquet phase.
   std::map<int, std::vector<Vector>> V_wp;
   std::size_t V_wp_dim = 0;
-  std::map<int, Eigen::VectorXcd> sV_wp_full;
+  std::map<int, Eigen::VectorXcd> sV_wp_full, uV_wp_full;
 
   // Add the wave-port modal correction Wᵣ(ω) to Ar and cache the pairings of the basis
   // with the mode of every wave port at ω.

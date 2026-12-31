@@ -39,6 +39,9 @@ struct SolverData;
 
 }  // namespace config
 
+// Precision of the index column of the CSV files (frequency, time, mode, ...).
+int PrecIndexCol(const ProblemType solver_t);
+
 // Advance declaration.
 template <ProblemType solver_t>
 class PostOperator;
@@ -282,7 +285,6 @@ namespace _impl
 // Filling pattern of rows of column groups — needed to validate reload position of
 // previous data. Make it public in an _impl namespace for testing.
 std::vector<std::size_t> table_expected_filling(std::size_t m_idx_row, std::size_t ex_idx_i,
-                                                std::size_t nr_rows,
                                                 std::size_t nr_col_blocks);
 
 }  // namespace _impl
@@ -325,9 +327,8 @@ protected:
   double row_idx_v;          // Value of row index (time, freq..); must be dimensionful
   std::size_t m_ex_idx = 0;  // ex_idx_v: Excitation index value (= ex_idx_v_all[ex_idx_i])
 
-  // Required in validation of re-loaded table (driven), otherwise just to reserve space.
-  // Transient (adaptive time-stepping) or eigenvalue (converged eigenvalues) solver output
-  // may differ from expectation.
+  // Used to reserve space. Transient (adaptive time-stepping) or eigenvalue (converged
+  // eigenvalues) solver output may differ from expectation.
   std::size_t nr_expected_measurement_rows = 1;
 
   // Stored column groups (excitations). Default single "0" for solvers without excitations.

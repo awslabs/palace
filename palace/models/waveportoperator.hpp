@@ -20,6 +20,7 @@
 #include "linalg/ksp.hpp"
 #include "linalg/operator.hpp"
 #include "linalg/vector.hpp"
+#include "models/floquetphase.hpp"
 #include "models/modeeigensolver.hpp"
 #include "utils/configfile.hpp"
 #include "utils/labels.hpp"
@@ -74,6 +75,10 @@ public:
   // and the port boundary condition its term along them (GetModeEdgeIntegrator).
   bool second_order_farfield_edges = false;
 
+  // The Floquet phase of the mode as a source and projection of the solution, if it has one
+  // (set by SetUpFloquetPhase).
+  FloquetPhase floquet_phase;
+
   // The edges of the cross-section on second-order absorbing boundaries, for each element
   // of the port submesh: its local edges there, the coefficient μ⁻¹c of the absorbing
   // boundary for the material of the element (with its high-frequency permittivity), and
@@ -93,6 +98,9 @@ public:
   // matching the local mass. Both zero until the first Initialize().
   std::complex<double> modal_reaction = 0.0;
   std::complex<double> modal_reaction_scalar = 0.0;
+
+  // The failure of the linear solves of the last mode solve (BaseKspSolver::TakeFailure).
+  std::array<double, 2> failure{};
 
   // Finite element spaces on the port submesh, and the Dirichlet true DoFs of the port mode
   // problem (those of the ND space, then those of the H1 space offset by the number of ND
@@ -156,6 +164,8 @@ private:
   // The last converged complex-ω solve, for reuse (SolveComplexMode).
   ModeSolve mode_cache;
 
+  void UpdateFailure();
+
   // Warn once if the selected mode is evanescent (Re kₙ² < 0).
   bool warned_evanescent = false;
   void WarnEvanescent(std::complex<double> kn, std::complex<double> omega);
@@ -187,6 +197,12 @@ private:
   std::unique_ptr<GridFunction> port_E0t, port_E0n, port_S0t, port_E;
   std::unique_ptr<mfem::LinearForm> port_sr, port_si;
   std::unique_ptr<mfem::LinearForm> port_sr_scalar, port_si_scalar;
+
+  // With a Floquet phase, the forms above have that of a projection, and these the opposite
+  // one of a source. Only the reduced model uses them: they are assembled by the first
+  // LocalModePairing after each Initialize.
+  mutable std::unique_ptr<mfem::LinearForm> port_ur, port_ui, port_ur_scalar,
+      port_ui_scalar;
 
   // libCEED surface functional for port power computation, replacing per-call boundary
   // LinearForm assembly in the legacy path when supported.
@@ -227,6 +243,10 @@ public:
   const auto &GetAttrList() const { return attr_list; }
   const auto &GetAttrMarker() const { return attr_marker; }
 
+  // Give the port the phase of the Floquet wave vector of the materials, for its boundary
+  // on the parent mesh.
+  void SetUpFloquetPhase(UnfoldedBoundary boundary);
+
   void Initialize(double omega);
 
   // Restrict a real-valued field on the parent ND space (given as a grid function on the
@@ -245,7 +265,8 @@ public:
   {
     std::complex<double> full, scalar;
   };
-  ModePairing LocalModePairing(const mfem::Vector &e_port) const;
+  // With a Floquet phase, the mode is taken as a projection, or as a source if requested.
+  ModePairing LocalModePairing(const mfem::Vector &e_port, bool source = false) const;
 
   // Tighten the cross-section EVP tolerances for wave-port circuit synthesis, so kₙ(ω) and
   // M(ω) are not sampled below the port-mode accuracy floor (which would make the synthesis
@@ -289,11 +310,12 @@ public:
   // For a converged complex-ω mode: the raw unconjugated reactions R_full, R_scalar of its
   // field and, if both are nonzero, its full and scalar-admittance n×H vectors on the
   // parent ND space (W = (−iω/R) s sᵀ does not depend on the EVP scale/phase of the mode).
+  // With a Floquet phase, also the vectors w of W = (−iω/R) s wᵀ (ModalCorrectionTerm).
   // The field exists only within the call. Collective.
   struct ModalShape
   {
     std::complex<double> R_full = 0.0, R_scalar = 0.0;
-    std::unique_ptr<ComplexVector> s_full, s_scalar;
+    std::unique_ptr<ComplexVector> s_full, s_scalar, w_full, w_scalar;
   };
   ModalShape AssembleModalShape(const ModeSolve &mode, FiniteElementSpace &nd_fespace,
                                 const mfem::Array<int> &nd_dbc_tdof_list);
@@ -304,11 +326,11 @@ public:
   // Modal n×H coefficient used to inject the excitation and to assemble the wave-port LHS
   // operator. With include_gradient=false the ∇ₜEₙ longitudinal-gradient term is dropped
   // (scalar-admittance n×H), matching the sparse local boundary mass; used to build
-  // W_scalar.
+  // W_scalar. With floquet_phase, phase_sign is 1 for a source and -1 for a projection.
   std::unique_ptr<mfem::VectorCoefficient>
-  GetModeExcitationCoefficientReal(bool include_gradient = true) const;
+  GetModeExcitationCoefficientReal(bool include_gradient = true, int phase_sign = 1) const;
   std::unique_ptr<mfem::VectorCoefficient>
-  GetModeExcitationCoefficientImag(bool include_gradient = true) const;
+  GetModeExcitationCoefficientImag(bool include_gradient = true, int phase_sign = 1) const;
 
   // The term of the second-order absorbing boundary condition along the edges of the port
   // on such boundaries, which the absorbing faces beyond the port give the port boundary
@@ -509,12 +531,15 @@ public:
   // the PROM / adaptive sweep can build the Galerkin projection Wᵣ = Σ_k g_k
   // (Vᵀs_k)(Vᵀs_k)ᵀ directly instead of applying the matrix-free operator. `s` lives on the
   // parent ND true-dof space with essential dofs eliminated; `g = ±iω/R`; `port` is the
-  // index of the wave port the term belongs to.
+  // index of the wave port the term belongs to. With a Floquet phase, the term is
+  // g·s·wᵀ, where s has the phase of a source and w that of a projection, and otherwise w
+  // is null.
   struct ModalCorrectionTerm
   {
     std::unique_ptr<ComplexVector> s;
     std::complex<double> g;
     int port;
+    std::unique_ptr<ComplexVector> w = nullptr;
   };
 
   // Assemble the rank-1 terms of the modal correction W = Σ_ports (W_full − W_scalar) over
@@ -574,7 +599,7 @@ public:
   struct ModalCorrectionSample
   {
     bool active = false;
-    std::unique_ptr<ComplexVector> s_full, s_scalar;
+    std::unique_ptr<ComplexVector> s_full, s_scalar, w_full, w_scalar;
     std::complex<double> g_full = 0.0, g_scalar = 0.0;
   };
   std::vector<int>

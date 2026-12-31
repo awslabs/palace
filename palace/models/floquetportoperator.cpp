@@ -11,6 +11,7 @@
 #include "fem/integrator.hpp"
 #include "linalg/densematrix.hpp"
 #include "models/materialoperator.hpp"
+#include "models/modeoperatorassembly.hpp"
 #include "utils/communication.hpp"
 #include "utils/configfile.hpp"
 #include "utils/geodata.hpp"
@@ -183,7 +184,9 @@ FloquetPortData::FloquetPortData(const config::FloquetPortData &data,
     }
   }
 
-  // Compute port normal and area using geodata utilities.
+  // Compute port normal and area using geodata utilities. The port is on the true boundary,
+  // whose elements MFEM orients outward (Mesh::Finalize), so the normal points out of the
+  // domain.
   {
     port_normal = mesh::GetSurfaceNormal(mesh, bdr_marker);
     port_area = mesh::GetSurfaceArea(mesh, bdr_marker);
@@ -675,12 +678,16 @@ void FloquetPortData::Initialize(double omega)
     }
     if (order.m == 0 && order.n == 0)
     {
-      // The Robin reference keeps the complex outgoing root of an order which carries
-      // power, also with Re{γ²} ≤ 0 in a lossy medium (Re ε < 0). A lossless evanescent or
-      // cutoff order carries none and keeps a zero reference; ComputeIncidentNormalization
-      // rejects it as the incident mode.
-      gamma0 = (ModalPower(order, true) > 0.0) ? OutgoingPropagationConstant(order.gamma_sq)
-                                               : 0.0;
+      // The Robin reference is all that the orders above MaxOrder see of the port medium.
+      // It is the root of this order if it carries power outward, or if Re ε < 0: the
+      // evanescent orders then all have reactances of one sign, and reflect less from the
+      // root than from zero. For Re ε > 0, the reactance of the TM orders has the opposite
+      // sign and can resonate with the root, so the reference of any other evanescent order
+      // is zero. ComputeIncidentNormalization rejects an order which carries no power
+      // outward as the incident mode.
+      gamma0 = (ModalPower(order, true) > 0.0 || mu_eps_port.real() < 0.0)
+                   ? mode_assembly::PropagationConstant(order.gamma_sq)
+                   : 0.0;
     }
   }
 }
@@ -725,13 +732,13 @@ std::complex<double> FloquetPortData::ComputeDtNFullCoeff(const FloquetOrder &or
                                                           bool is_te) const
 {
   // Return the full DtN coefficient g_full = iλ/(μ|Γ|) (NOT the correction g_full -
-  // g_uniform). The outgoing root covers propagating (iγ), evanescent (|γ|), and lossy
-  // orders alike.
+  // g_uniform). The root covers propagating (iγ) and evanescent (|γ|) orders alike, also
+  // with loss or gain.
   if (order.gamma_sq == 0.0)
   {
     return 0.0;
   }
-  const auto gamma = OutgoingPropagationConstant(order.gamma_sq);
+  const auto gamma = mode_assembly::PropagationConstant(order.gamma_sq);
   return 1i * DtNEigenvalue(is_te, gamma, omega0, mu_eps_port) / (mu_r_port * port_area);
 }
 
@@ -741,28 +748,8 @@ double FloquetPortData::ModalPower(const FloquetOrder &order, bool is_te) const
   {
     return 0.0;  // Cutoff
   }
-  return DtNEigenvalue(is_te, OutgoingPropagationConstant(order.gamma_sq), omega0,
-                       mu_eps_port)
-      .real();
-}
-
-std::complex<double>
-FloquetPortData::OutgoingPropagationConstant(std::complex<double> gamma_sq)
-{
-  // The principal root, Re{γ} ≥ 0, keeps the outgoing direction of propagation for any
-  // medium: Im{γ} < 0 (decay) for a passive one, Im{γ} > 0 (growth) for a gain medium,
-  // which a general PoleResidue model may have. A lossless evanescent order (γ² < 0) lies
-  // on the branch cut: take the limit Im{γ²} → 0⁻, the decaying root −i|γ|. The port is
-  // only evaluated at real frequencies (driven problems). The lossless roots are formed
-  // from the real square root: std::sqrt of a complex number on the negative real axis
-  // can return a real part of round-off size (1e-16 with libc++), which ModalPower > 0
-  // would count as a propagating order.
-  if (gamma_sq.imag() == 0.0)
-  {
-    return (gamma_sq.real() < 0.0) ? std::complex<double>(0.0, -std::sqrt(-gamma_sq.real()))
-                                   : std::complex<double>(std::sqrt(gamma_sq.real()), -0.0);
-  }
-  return std::sqrt(gamma_sq);
+  const auto gamma = mode_assembly::PropagationConstant(order.gamma_sq);
+  return DtNEigenvalue(is_te, gamma, omega0, mu_eps_port).real();
 }
 
 std::complex<double> FloquetPortData::DtNEigenvalue(bool is_te, std::complex<double> gamma,
@@ -1076,6 +1063,25 @@ bool FloquetPortOperator::AddExcitationVector(int excitation_idx, double omega,
     nnz |= port.AddExcitationVector(omega, RHS);
   }
   return nnz;
+}
+
+std::optional<int>
+FloquetPortOperator::GetIlluminatedPort(const mfem::Vector &direction) const
+{
+  std::optional<int> illuminated;
+  for (const auto &[idx, port] : ports)
+  {
+    const double kn = direction * port.GetNormal();
+    if (std::abs(kn) <= 1.0e-6 || (kn < 0.0 && illuminated))
+    {
+      return std::nullopt;
+    }
+    if (kn < 0.0)
+    {
+      illuminated = idx;
+    }
+  }
+  return illuminated;
 }
 
 mfem::Array<int> FloquetPortOperator::GetAttrList() const

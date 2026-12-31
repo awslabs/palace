@@ -621,6 +621,35 @@ specifying an offset distance ``d`` for each wave port:
 Lumped and Floquet ports have ``d = 0``, so the S-parameters between a wave port and a port of
 another type carry the factor of the wave port once, whichever of the two is excited.
 
+With a [Floquet wave vector](#Floquet-periodic-boundary-conditions) ``\bm{k}_p``, the
+solution and the field output are the periodic envelope ``\bm{E}_p`` of the physical field
+``\bm{E}``, while lumped ports, wave ports, surface currents, and current dipoles are
+defined for ``\bm{E}``. Their sources, S-parameters, and voltages include the Floquet phase
+``e^{-i \bm{k}_p \cdot \bm{x}}`` between the two. The phase of the S-parameters between a
+lumped or wave port and a Floquet port therefore depends on the origin of the mesh
+coordinates. At periodic boundaries:
+
+  - A lumped port, wave port, or surface current which goes through the cell from one side
+    to the opposite one continues in the neighboring cells with their phases. It takes the
+    phase of the part of ``\bm{k}_p`` perpendicular to this direction. Along it, lumped
+    ports and surface currents are uniform in ``\bm{E}_p``. The phase of such a port to
+    others depends on the origin of the mesh coordinates along this direction, as for a
+    Floquet port. With `"FloquetReferenceFrequency"`, a wave vector longer by a reciprocal
+    lattice vector along the port describes another port.
+  - The mode of such a wave port depends on the component of ``\bm{k}_p`` along this
+    direction, but is calculated without it. A warning is printed if it is not zero.
+  - The parts of a port or surface current which is cut by the sides of the cell are joined
+    across them. Its phase is that of the copy which contains the part with the lowest
+    corner (the lowest ``x``, then ``y``, then ``z`` coordinate). A uniform lumped port can
+    only be cut along its `"Direction"`, and a coaxial one not at all.
+  - Elements or areas of the same port which do not touch each other are joined each by
+    itself, so the sides of the cell must not separate them. The same holds for the two
+    `"PolarityAttributes"` of a wave port.
+
+Wave ports which touch second-order absorbing boundaries do not include the phase, and a
+warning is printed. They lose power, as they only partly couple to their own mode, and their
+phase to other ports is wrong.
+
 ## Adaptive driven solver and reduced-order modeling
 
 The driven solver assembles a frequency-dependent linear system of the form
