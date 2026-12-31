@@ -58,6 +58,25 @@ end
         @test rec.cuts == 0 && rec.folds[1][3:4] == (10.0, 0.0) && rec.folds[1][5] ≈ inside
     end
 end
+# AT THE BOUND EXACTLY the station's first-row top is the joint's (orient(P, P + r n, J_top) = r (s - r cot(w / 2)) = 0):
+# the quad is a triangle; the band's strict sign test then goes by round-off (it refuses at 90, 60 and 174.25 degrees
+# and passes 150 degrees with an edge of round-off length), so the cure's own comparison s <= bound decides
+function first_row_tops(w, s)
+    bases = [(0.0, 0.0), (s, 0.0), (2.0, 0.0), (2.0, 2.0), (cos(w), sin(w))]
+    chain = P.MetalChain(true, bases, [1, 1, 2, 3, 4], [true, false, true, true, true], nothing, nothing, Int32(0), Int32(0))
+    columns, _, _ = P.chain_columns(chain, fill(1, 5), fill(10.0, 5), [RAD], deg2rad(90.0), P.BandStatistics())
+    return [only(c.nodes[1] for c in columns if c.base == b) for b in bases[1:2]]
+end
+@testset "an end at the bound exactly: no station, one fold record; the band's quad there a triangle" begin
+    for w in WEDGES
+        e = curve(1, (0.0, 0.0), (10.0, 0.0), 10, 11)
+        n, rec = cured(e, [(bound(w), 0.0)], Dict((Int32(1), Int32(10)) => w); phi_a=w)
+        @test !at(n, bound(w)) && rec.cuts == 0 && length(rec.folds) == 1
+        @test rec.folds[1] == (bound(w), 0.0, 0.0, 0.0, bound(w), bound(w))
+        j, p = first_row_tops(w, bound(w))
+        @test hypot(j[1] - p[1], j[2] - p[2]) <= 1.0e-15
+    end
+end
 # a star at the point 10 = (0, 0): curve 1 east, curve 2 at 45 degrees, curve 3 from the west into it; point 20 = (5, 5):
 # curve 4 (metal) north to (5, 6), curve 5 (no metal: a wall) east to (6, 5)
 const STAR = [curve(1, (0.0, 0.0), (1.0, 0.0), 10, 11), curve(2, (0.0, 0.0), (sqrt(0.5), sqrt(0.5)), 10, 12),
