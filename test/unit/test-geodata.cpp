@@ -799,8 +799,15 @@ TEST_CASE_METHOD(palace::test::SharedTempDir,
   CHECK(mesh->CheckBdrElementOrientation(false) == 0);
 
   // The geometry of the mesh is unchanged.
-  REQUIRE(mesh->GetNodes());
-  CHECK(mesh->GetNodes()->FESpace()->GetMaxElementOrder() == order);
+  if (order == 1)
+  {
+    CHECK(!mesh->GetNodes());
+  }
+  else
+  {
+    REQUIRE(mesh->GetNodes());
+    CHECK(mesh->GetNodes()->FESpace()->GetMaxElementOrder() == order);
+  }
   double area = 0.0;
   for (int e = 0; e < mesh->GetNE(); e++)
   {
@@ -897,7 +904,8 @@ TEST_CASE_METHOD(palace::test::SharedTempDir, "Interior boundary mesh cracking",
   }
   const int nv = mesh.GetNV(), nv_cut = nv + 9;  // 3 x 3 vertices on the sheet
 
-  auto LoadMesh = [&](const json &boundaries, const json &model, const fs::path &path)
+  auto LoadMesh = [&](const json &boundaries, const json &model, const fs::path &path,
+                      bool parallel_nc = true)
   {
     json config = {{"Problem", {{"Type", "Eigenmode"}, {"Verbose", 0}}},
                    {"Model", {{"Mesh", path.string()}}},
@@ -906,7 +914,7 @@ TEST_CASE_METHOD(palace::test::SharedTempDir, "Interior boundary mesh cracking",
                    {"Solver", {{"Eigenmode", {{"Target", 1.0}}}}}};
     config["Model"].update(model);
     IoData iodata(config, false);
-    return mesh::Load(iodata, Mpi::World());
+    return mesh::Load(iodata, Mpi::World(), parallel_nc);
   };
   auto NumVertices = [&](const json &boundaries, const json &model)
   { return LoadMesh(boundaries, model, mesh_path)->GetNV(); };
@@ -1058,8 +1066,8 @@ TEST_CASE_METHOD(palace::test::SharedTempDir, "Interior boundary mesh cracking",
   CHECK_NOTHROW(LoadMesh(Impedance(false), none, nc_path));
   CHECK_NOTHROW(LoadMesh({{"PEC", {{"Attributes", {7}}}}}, none, nc_path));
   CHECK_NOTHROW(LoadMesh({{"PMC", {{"Attributes", {7}}}}}, off, nc_path));
-  CHECK(LoadMesh(Impedance(true), none, nc_cut_path)->GetNV() == nv_nc_cut);
-  CHECK(LoadMesh({{"PMC", {{"Attributes", {7}}}}}, none, nc_cut_path)->GetNV() ==
+  CHECK(LoadMesh(Impedance(true), none, nc_cut_path, false)->GetNV() == nv_nc_cut);
+  CHECK(LoadMesh({{"PMC", {{"Attributes", {7}}}}}, none, nc_cut_path, false)->GetNV() ==
         nv_nc_cut);
 }
 
@@ -1244,6 +1252,131 @@ TEST_CASE_METHOD(palace::test::SharedTempDir, "CrackQuadrilateralCorners",
   }
   CHECK(n_crack == 8);
   CHECK(n_merged == 0);
+}
+
+TEST_CASE_METHOD(palace::test::SharedTempDir, "CrackDisplacement2D", "[geodata][Serial]")
+{
+  // An interior boundary (attribute 5) made of the two edges of x = 0.5 around the center
+  // of the unit square. Cracked, only the center vertex is duplicated, and its copies are
+  // moved apart, with and without nodes.
+  const auto type = GENERATE(mfem::Element::TRIANGLE, mfem::Element::QUADRILATERAL);
+  const int order = GENERATE(1, 2);
+  CAPTURE(type, order);
+  auto mesh = mfem::Mesh::MakeCartesian2D(4, 4, type);
+  mfem::Array<mfem::Element *> sheet;
+  mfem::Array<int> sheet_faces, fv;
+  for (int f = 0; f < mesh.GetNumFaces(); f++)
+  {
+    mesh.GetFaceVertices(f, fv);
+    const double *x0 = mesh.GetVertex(fv[0]), *x1 = mesh.GetVertex(fv[1]);
+    if (x0[0] == 0.5 && x1[0] == 0.5 && std::abs(0.5 * (x0[1] + x1[1]) - 0.5) < 0.2)
+    {
+      sheet.Append(mesh.GetFace(f)->Duplicate(&mesh));
+      sheet.Last()->SetAttribute(5);
+      sheet_faces.Append(f);
+    }
+  }
+  REQUIRE(sheet.Size() == 2);
+  mesh.AddBdrElements(sheet, sheet_faces);
+  mesh.SetAttributes();
+  if (order > 1)
+  {
+    mesh.SetCurvature(order);
+  }
+  const auto mesh_path = temp_dir / "crack-2d.mesh";
+  {
+    std::ofstream fo(mesh_path);
+    mesh.Print(fo);
+  }
+
+  json config = {
+      {"Problem", {{"Type", "Eigenmode"}, {"Verbose", 0}}},
+      {"Model", {{"Mesh", mesh_path.string()}, {"CrackDisplacementFactor", 1.0e-3}}},
+      {"Domains", {{"Materials", {{{"Attributes", {1}}}}}}},
+      {"Boundaries",
+       {{"Impedance", {{{"Attributes", {5}}, {"Ls", 1.0e-12}, {"Crack", true}}}}}},
+      {"Solver", {{"Eigenmode", {{"Target", 1.0}}}}}};
+  IoData iodata(config, false);
+  auto cracked = mesh::Load(iodata, Mpi::World());
+  REQUIRE(cracked);
+  REQUIRE(cracked->GetNV() == mesh.GetNV() + 1);
+  if (const auto *nodes = cracked->GetNodes())
+  {
+    nodes->HostRead();
+  }
+  std::vector<double> x_center;
+  for (int v = 0; v < cracked->GetNV(); v++)
+  {
+    double x[3] = {0.0, 0.0, 0.0};
+    cracked->GetNode(v, x);
+    if (std::abs(x[0] - 0.5) < 0.1 && std::abs(x[1] - 0.5) < 0.1)
+    {
+      x_center.push_back(x[0]);
+    }
+  }
+  REQUIRE(x_center.size() == 2);
+  CHECK(std::abs(x_center[0] - x_center[1]) > 1.0e-4);
+}
+
+TEST_CASE_METHOD(palace::test::SharedTempDir, "Mesh without nodes", "[geodata][Serial]")
+{
+  // The square 0.25 < x, y < 0.75 of the unit square has attribute 1, the rest 2.
+  auto mesh = mfem::Mesh::MakeCartesian2D(4, 4, mfem::Element::TRIANGLE);
+  for (int e = 0; e < mesh.GetNE(); e++)
+  {
+    mfem::Vector c;
+    mesh.GetElementCenter(e, c);
+    c -= 0.5;
+    mesh.SetAttribute(e, (c.Normlinf() < 0.25) ? 1 : 2);
+  }
+  mesh.SetAttributes();
+  json config = {{"Problem", {{"Type", "Eigenmode"}, {"Verbose", 0}}},
+                 {"Model", json::object()},
+                 {"Domains", {{"Materials", {{{"Attributes", {1}}}}}}},
+                 {"Boundaries", json::object()},
+                 {"Solver", {{"Eigenmode", {{"Target", 1.0}}}}}};
+
+  SECTION("No boundary elements left")
+  {
+    // The boundary elements are removed with the elements of attribute 2, and none are
+    // added. With RemoveCurvature, the distributed mesh has no nodes either.
+    const bool remove_curvature = GENERATE(false, true);
+    CAPTURE(remove_curvature);
+    config["Model"]["RemoveCurvature"] = remove_curvature;
+    config["Model"]["AddInterfaceBoundaryElements"] = false;
+    const auto path = temp_dir / "inner.mesh";
+    {
+      std::ofstream fo(path);
+      mesh.Print(fo);
+    }
+    config["Model"]["Mesh"] = path.string();
+    IoData iodata(config, false);
+    const auto inner = mesh::ReadMesh(iodata, Mpi::World());
+    CHECK(inner->GetNE() == 8);
+    CHECK((inner->GetNodes() == nullptr) == remove_curvature);
+    if (!remove_curvature)
+    {
+      CHECK(inner->GetNBE() == 0);
+    }
+  }
+
+  SECTION("Unused vertex")
+  {
+    mesh.AddVertex(100.0, 0.0);
+    const auto path = temp_dir / "unused.vtk";
+    {
+      std::ofstream fo(path);
+      mesh.PrintVTK(fo);
+    }
+    config["Model"]["Mesh"] = path.string();
+    config["Domains"]["Materials"][0]["Attributes"] = {1, 2};
+    IoData iodata(config, false);
+    const auto used = mesh::Load(iodata, Mpi::World());
+    REQUIRE(used);
+    mfem::Vector bbmin, bbmax;
+    used->GetBoundingBox(bbmin, bbmax);
+    CHECK(bbmax(0) == 1.0);
+  }
 }
 
 TEST_CASE("Mesh with fewer elements than processes", "[geodata][Serial][Parallel]")
