@@ -407,6 +407,15 @@ download_patch(STRUMPACK_PATCH_FILES "${CMAKE_BINARY_DIR}/extern/STRUMPACK-patch
 list(APPEND STRUMPACK_PATCH_FILES
   "${CMAKE_SOURCE_DIR}/extern/patch/STRUMPACK/strumpack_pr187.diff"
 )
+# Add an option, 0 by default, for a cost per front, in factor entries, in the weights of
+# the proportional mapping by factor size. With a cost, a subtree of very many small fronts,
+# like the fronts of thousands of small connected components of the matrix graph, is spread
+# over several processes instead of being left to one, which every solve then waits for.
+# These are the source changes of a change proposed to STRUMPACK, without its test, which
+# needs test infrastructure added after STRUMPACK 8.1.0
+list(APPEND STRUMPACK_PATCH_FILES
+  "${CMAKE_SOURCE_DIR}/extern/patch/STRUMPACK/strumpack_front_cost.diff"
+)
 
 include(ExternalProject)
 ExternalProject_Add(strumpack
