@@ -101,7 +101,7 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     S-parameters of a Floquet port are de-embedded to a reference plane inside the model,
     each diffraction order with its own normal propagation constant, for the excitations of
     ports and of plane waves. SchemaVer 8-1-0
-    [PR XXXX](https://github.com/awslabs/palace/pull/XXXX).
+    [PR 1452](https://github.com/awslabs/palace/pull/1452).
 
 #### Interface Changes
 
