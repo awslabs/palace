@@ -800,10 +800,9 @@ std::vector<double> IntegrateLinePiecesLevelled(WalkMesh &walk,
   MPI_Comm comm = walk.mesh.GetComm();
   const int P = Mpi::Size(comm), rank = Mpi::Rank(comm);
   const std::size_t parts = 2 * fields.size(), n = pieces.size();
-  std::vector<double> values(parts * n, 0.0);
   if (fields.empty())
   {
-    return values;  // IntegrateLinePieces' answer (the batch's fields: every rank alike)
+    return {};  // IntegrateLinePieces' answer (the batch's fields: every rank alike)
   }
   const std::string stop = "IDENTIFICATION v2 STOP in the Maxwell line integrals: ";
   std::string error;  // this rank's first defect, told on every rank after the collectives
@@ -822,14 +821,18 @@ std::vector<double> IntegrateLinePiecesLevelled(WalkMesh &walk,
     }
   };
   // THE SPACE (IntegrateSegmentPieces' own check, on no piece), its tetrahedron and rule;
-  // this rank's pieces, a piece's packet bytes at most, the round's bytes.
+  // this rank's pieces, a piece's packet bytes at most, the round's bytes; its values and
+  // each slot's writes (once at the end).
   std::unique_ptr<HeldCell> cell;
   const mfem::FiniteElement *tet = nullptr;
   GaussLegendreRule rule;
+  std::vector<double> values;
+  std::vector<std::uint8_t> written;
   std::array<double, 3> mine = {static_cast<double>(n), 0.0, packet_bytes};
   fallible(
       [&]
       {
+        values.assign(parts * n, 0.0), written.assign(n, 0);
         IntegrateSegmentPieces(walk.mesh, {}, fields,
                                [](std::size_t) { return LineSegment{}; });
         const mfem::ParFiniteElementSpace &fes = *fields[0].re->ParFESpace();
@@ -852,19 +855,27 @@ std::vector<double> IntegrateLinePiecesLevelled(WalkMesh &walk,
     load[r] = static_cast<std::int64_t>(all[3 * r]), bytes[r] = all[3 * r + 1];
     round_bytes = std::min(round_bytes, all[3 * r + 2]), packs = packs && bytes[r] > 0.0;
   }
-  const LevelPlan plan = packs ? PlanLevelling(load, bytes, round_bytes) : LevelPlan{};
+  LevelPlan plan;
   std::vector<LevelTransfer> gives, helps;  // this rank's, in the plan's order
-  for (const auto &t : plan.transfers)
-  {
-    if (t.giver == rank)
-    {
-      gives.push_back(t);
-    }
-    if (t.helper == rank)
-    {
-      helps.push_back(t);
-    }
-  }
+  fallible(
+      [&]
+      {
+        plan = packs ? PlanLevelling(load, bytes, round_bytes) : LevelPlan{};
+        for (const auto &t : plan.transfers)
+        {
+          if (t.giver == rank)
+          {
+            gives.push_back(t);
+          }
+          if (t.helper == rank)
+          {
+            helps.push_back(t);
+          }
+        }
+      });
+  // THE RANKS AGREE BEFORE THE ROUNDS: a defect so far on any rank (the space, the values,
+  // the plan) stops every rank here, named, before any round's exchange.
+  StopOnAnyRank(comm, error);
   // ITS OWN PIECES: all but the given range [a, b) (the pieces beyond its target).
   const auto a = gives.empty() ? n : static_cast<std::size_t>(gives.front().first);
   const auto b =
@@ -877,7 +888,6 @@ std::vector<double> IntegrateLinePiecesLevelled(WalkMesh &walk,
         static_cast<std::size_t>(t.first + s0),
         static_cast<std::size_t>(t.first + std::min(t.count, s0 + t.slice)));
   };
-  std::vector<std::uint8_t> written(n, 0);  // each slot's writes: once at the end
   PieceScratch scratch;
   const std::function<LineSegment(std::size_t)> segment_of = [&](std::size_t i)
   { return VisitSegment(walk, visits, pieces[i], tau); };

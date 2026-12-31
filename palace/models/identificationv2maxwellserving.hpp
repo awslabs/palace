@@ -75,8 +75,10 @@ IntegrateSegmentPieces(mfem::ParMesh &mesh, std::span<const LinePiece> pieces,
 // tetrahedron with one inverse Jacobian to the bit at its points stays on its cell's rank
 // (IntegrateSegmentPieces). Every value goes to its piece's slot: IntegrateLinePieces'
 // values to the bit at every rank count. `counts`: this rank's pieces, given, helped. A
-// packet that does not read, a value given to no slot or to two, or IntegrateLinePieces'
-// defects stop every rank, named, after the collectives.
+// defect before the rounds on any rank (the space, the values' allocation, the plan) stops
+// every rank, named, before the first round; a packet that does not read, a value given to
+// no slot or to two, or IntegrateLinePieces' defects stop every rank, named, after the
+// collectives.
 std::vector<double> IntegrateLinePiecesLevelled(WalkMesh &walk,
                                                 std::span<const LinePiece> pieces,
                                                 std::span<const WalkVisit> visits,

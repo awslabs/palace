@@ -1506,6 +1506,38 @@ TEST_CASE(
   CHECK(told.find("a piece has no visit of its triangle") != std::string::npos);
 }
 
+TEST_CASE("IdentificationV2 Maxwell serving THE LEVELLED INTEGRALS' AGREEMENT BEFORE THE "
+          "ROUNDS: one rank's defect in the set-up stops every rank before any round",
+          "[identificationv2][Serial][Parallel]")
+{
+  // The last rank's field parts sit on two spaces (IntegrateSegmentPieces' own check, in
+  // the set-up beside the values' allocation and the plan): every rank stops, named, where
+  // the ranks agree before the rounds, so no rank reaches its counts.
+  MPI_Comm comm = MPI_COMM_WORLD;
+  const int P = Mpi::Size(comm), rank = Mpi::Rank(comm);
+  auto serial = MaxwellBox(2);
+  mfem::ParMesh mesh(comm, serial);
+  mfem::ND_FECollection nd(1, 3);
+  mfem::ParFiniteElementSpace space(&mesh, &nd), other(&mesh, &nd);
+  mfem::ParGridFunction E(&space), F(&other);
+  E = 1.0, F = 1.0;
+  const MaxwellFieldParts parts[1] = {{&E, (rank == P - 1) ? &F : nullptr}};
+  WalkMesh walk(mesh);
+  std::array<double, 3> counts = {-1.0, -1.0, -1.0};
+  std::string told;
+  try
+  {
+    IntegrateLinePiecesLevelled(walk, {}, {}, parts, 0.01, 1.0, &counts);
+  }
+  catch (const std::runtime_error &e)
+  {
+    told = e.what();
+  }
+  CHECK(told.find("IDENTIFICATION v2 STOP") != std::string::npos);
+  CHECK(told.find("do not share one Nedelec space") != std::string::npos);
+  CHECK(counts == std::array<double, 3>{-1.0, -1.0, -1.0});
+}
+
 TEST_CASE("IdentificationV2 Maxwell serving THE ROUNDS BOUNDED BY NODE ON THE RECEIVING "
           "SIDE: ScheduleRounds with planted cell and node maps",
           "[identificationv2][Serial]")
