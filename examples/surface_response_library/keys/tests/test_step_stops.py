@@ -4,7 +4,8 @@
 command run with the stop planted at a line of its own (keys.tests.planted): a stop at the first line of the step's
 finally still ends with ONE END line, rc 143 and the process's exit code alike, after its STOPPED word; a stop at the END
 line's own line is ignored there (the line is printed with the step's own rc), and so is one on main's return line (the
-command's stops held to its exit: its exit code is its END line's rc); an in-process caller gets its handlers back."""
+command's stops held to its exit: its exit code is its END line's rc); an in-process caller gets its handlers back; a
+stop that lands as the step's handlers are set ends with its STOPPED word and its END line too."""
 import contextlib
 import importlib
 import io
@@ -15,6 +16,9 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest import mock
+
+from keys import stepend
 
 LIB = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 FINALLY_FIRST, END_LINE, RETURN_LINE = "stepend.hold_stops()", 'stepend.print_end("', "    return rc"
@@ -93,3 +97,24 @@ class StopAtTheEnd(unittest.TestCase):
             with self.subTest(step=name), tempfile.TemporaryDirectory() as t, contextlib.redirect_stdout(io.StringIO()):
                 self.assertEqual(importlib.import_module(module).main(args(t)), 2)
                 self.assertIs(signal.getsignal(signal.SIGTERM), mine)
+
+    def test_a_stop_as_the_handlers_are_set_ends_with_its_word_and_one_end_line(self):
+        real, mine = stepend.stop_on_signals, {s: signal.getsignal(s) for s in stepend.STOP_SIGNALS}
+
+        def stop_as_set():   # SIGTERM's handler set, then a stop lands before stop_on_signals has returned
+            signal.signal(signal.SIGTERM, stepend._stop)
+            os.kill(os.getpid(), signal.SIGTERM)
+            return real()
+        for module, name, word, args in self.STEPS:
+            with self.subTest(step=name), tempfile.TemporaryDirectory() as t:
+                out, code = io.StringIO(), None
+                try:
+                    with mock.patch.object(stepend, "stop_on_signals", stop_as_set), contextlib.redirect_stdout(out):
+                        importlib.import_module(module).main(args(t))
+                except stepend.Stopped as x:
+                    code = x.code
+                finally:
+                    [signal.signal(s, h) for s, h in mine.items()]
+                lines = out.getvalue().splitlines()
+                self.assertEqual((code, [x.split()[:3] for x in lines], lines and lines[-1].split()[3]),
+                                 (143, [[word, "STOPPED", "SIGTERM"], ["STEP", name, "END"]], "rc=143"), lines)

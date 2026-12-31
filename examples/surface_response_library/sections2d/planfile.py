@@ -143,8 +143,9 @@ def main(argv=None, restore=True):
     def stopped(x):   # the stop's word, with the phase it reached and the work its record keeps; its code
         print("PLANFILE STOPPED %s phase=%s done=%d of %d kept" % (x.signame, state["phase"], state["done"], state["total"]))
         return x.code
-    before = stepend.stop_on_signals()   # a stop signal ends the step as an error does, with its END line
+    before = None   # the handlers before (restore_signals'): set first in the try, so a stop as they are set ends by name
     try:
+        before = stepend.stop_on_signals()   # a stop signal ends the step as an error does, with its END line
         rc = run_step(a, state)
     except stepend.Stopped as x:   # wherever it came (the plan, a word's handler, run_step's finally)
         rc = stopped(x)

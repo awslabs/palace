@@ -553,8 +553,9 @@ def main(argv, restore=True):
     def stopped(x):   # the stop's word, with the models cut that the record keeps; its code
         print("SAMPLES STOPPED %s %s cut=%d of %d kept" % (x.signame, a.plan_dir, state["done"], state["total"]))
         return x.code
-    before = stepend.stop_on_signals()   # a stop signal ends the step as an error does, with its END line
+    before = None   # the handlers before (restore_signals'): set first in the try, so a stop as they are set ends by name
     try:
+        before = stepend.stop_on_signals()   # a stop signal ends the step as an error does, with its END line
         rc = run_step(a, given, state)
     except stepend.Stopped as x:   # wherever it came (the work, a word's handler)
         rc = stopped(x)
