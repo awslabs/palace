@@ -224,7 +224,10 @@ void TakeStoredModel(ServedPlacement &sp, HeldEntries &held, const fs::path &sto
 // records (WR-R7: writable; member p's is serving[members[p]]). The consumer is called on
 // every rank once a chunk (an empty chunk too), after the chunk's own records are set, and
 // once more after the last chunk (`last`: no member, the whole block's records): it may be
-// collective; what it sets is read when the fallback set is formed.
+// collective; what it sets is read when the fallback set is formed. `triangle_budget`: the
+// chunk's stored triangles a rank (ServingSettings' budget as the byte law set it);
+// `rounds`: the stage's parts (log only; null: none counted).
+struct ChunkRounds;
 struct WalkedChunk
 {
   const std::vector<std::size_t> &members;
@@ -234,6 +237,8 @@ struct WalkedChunk
   const HeldEntries &held;
   std::vector<PlacementServing> &serving;
   bool last = false;
+  std::int64_t triangle_budget = kServingTriangleBudget;
+  ChunkRounds *rounds = nullptr;
 };
 using ChunkConsumer = std::function<void(const WalkedChunk &)>;
 
@@ -265,11 +270,36 @@ std::vector<std::int64_t> ScheduleRounds(std::span<const int> owner,
 // order. Scalar fields (none: the walk alone, for `consumer`). `rounds` (when set): the
 // walk calls every rank made (the run's rounds) and the placements larger than the triangle
 // budget (each a round of its own), summed over the ranks; the schedule's load
-// (ScheduleRounds). Collective.
+// (ScheduleRounds); this rank's parts (log only, PrintStoredModelsParts). Collective.
+// THE PARTS (no value, count or decision reads them): `seconds` this rank's own by part
+// (kStoredModelsPartNames) summed over its rounds, each read before the collective that
+// ends the part where one does; the stored triangles it owns and its cells receive (the
+// visits, else the held points' triangles), the most in a round; its placements above the
+// budget (held whole) and their triangles, the largest; the line pieces its cells held,
+// gave to helping ranks and helped; its high water before and after the stage (bytes); the
+// budget and the walls' law (kChunkBytesLines where the visits are recorded); the root's
+// schedule's most triangles a rank's cells and a node's ranks receive in a round.
+inline constexpr std::array<const char *, 10> kStoredModelsPartNames = {
+    "the walls located (the locator built, the vertices found)",
+    "the walk (its mesh tables built, the walker, its exchanges)",
+    "the loads",
+    "the vertices' values",
+    "the records",
+    "the line pieces",
+    "the line integrals",
+    "the pieces gathered",
+    "the feet",
+    "the reads"};
 struct ChunkRounds
 {
   double rounds = 0.0, above = 0.0;
   std::array<double, 2> load = {0.0, 0.0};
+  std::array<double, kStoredModelsPartNames.size()> seconds = {};
+  double owned_most = 0.0, received_most = 0.0, above_own = 0.0, above_triangles = 0.0,
+         above_largest = 0.0, pieces = 0.0, given = 0.0, helped = 0.0;
+  double high_water_before = 0.0, high_water_after = 0.0, budget = 0.0;
+  bool lines = false;
+  std::array<double, 2> receipts = {0.0, 0.0};
 };
 std::vector<PlacementServing>
 ServeStoredModels(mfem::ParMesh &mesh, std::vector<ServedPlacement> &block,
@@ -288,6 +318,32 @@ std::vector<std::vector<std::size_t>>
 RoundsOfBlocks(mfem::ParMesh &mesh, const std::vector<ServedPlacement> &block,
                const std::vector<PlacementServing> &out, const HeldEntries &held,
                const ServingSettings &settings, ChunkRounds &made);
+
+// THE SCHEDULE'S RECEIPTS (pure; log only): over the rounds round[k] of placements of w[k]
+// triangles on their centres' cells' ranks cell[k], the most triangles one rank's cells and
+// one node's ranks (node[r]: rank r's node, any number naming it) receive in a round.
+std::array<double, 2> RoundReceipts(std::span<const std::int64_t> round,
+                                    std::span<const std::int64_t> w,
+                                    std::span<const int> cell, std::span<const int> node);
+
+// THE STORED MODELS' PARTS LINE (log only; collective; after the stage line): every rank's
+// row (StoredModelsRow of ServeStoredModels' `rounds`, its node the ranks that share its
+// memory, MPI_COMM_TYPE_SHARED, named by its lowest rank) gathered on the root, there
+// StoredModelsPartsWords printed. `parts`: the batch's field parts (a stored triangle's
+// bytes by the walls' law).
+void PrintStoredModelsParts(MPI_Comm comm, const ChunkRounds &rounds, std::size_t parts);
+// One rank's row of the parts line: its node, then the parts of `rounds` in their order
+// (seconds, owned_most to helped, the high water before and after).
+inline constexpr std::size_t kStoredModelsRow = 21;
+std::array<double, kStoredModelsRow> StoredModelsRow(const ChunkRounds &rounds, int node);
+// The words of the parts line from every rank's row (rank order): per part the most (its
+// rank) and the least; the line pieces; the schedule's receipts (the root's `rounds`); BY
+// NODE: the largest rise of the high water (a node's ranks' rises summed), the ranks whose
+// mark moved, the mean node's rise; on that node and the most over the nodes the owners'
+// and the cells' side (its ranks' most a round summed, at the law's bytes a stored
+// triangle) and the placements above the budget held whole, beside the node's chunks.
+std::string StoredModelsPartsWords(std::span<const double> rows, const ChunkRounds &rounds,
+                                   std::size_t parts);
 
 // THE GROUP POINTS OF A SECTION RUN, in the section frame (rulings WR-R5, WR-R77 (review
 // B's major 1); the contract's erratum E1): per wall group k a point at EVERY interval of

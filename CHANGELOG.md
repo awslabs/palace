@@ -3524,6 +3524,13 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
 
 #### Performance Improvements
 
+  - THE STORED MODELS' STAGE BY ITS PARTS (identification v2): after the stored models'
+    stage line, one log line gives what its rounds' seconds are made of (each part's own
+    seconds: the most, with its process, and the least), the line pieces held, given and
+    helped, the most stored triangles one process's cells and one node's processes receive
+    in a round, and by node (the processes that share a memory) the largest rise of the high
+    water, the processes whose mark moved, the owners' and the cells' side a round and the
+    placements held whole above the chunk. No value changes.
   - THE SECTION PASS OPENS NO entry.json (identification v2): the store read before the
     solve, which already reads every served build's entry.json over the processes and
     checks it on the root against its sha256, keeps on the root each build's sha256 and box

@@ -4,6 +4,7 @@
 #include "models/identificationv2maxwellserving.hpp"
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <cstdint>
 #include <limits>
@@ -429,26 +430,44 @@ ReadMaxwellChunk(WalkMesh &walk, const std::vector<Placement> &placements,
                  const LocatedWalls &located, const WalkedWalls &walked,
                  const HeldEntries &held, MaxwellHeldWalls &walls,
                  std::span<const MaxwellFieldParts> fields, double tau,
-                 const MaxwellFeet &feet, double t_um)
+                 const MaxwellFeet &feet, double t_um, ChunkRounds *rounds)
 {
   MPI_Comm comm = walk.mesh.GetComm();
   const std::size_t nf = fields.size();
   std::string error;
   std::vector<LinePiece> local;
   std::vector<double> values;
+  auto lap = std::chrono::steady_clock::now();  // the stage's parts (log only)
+  const auto part = [&](std::size_t k, bool count = true)
+  {
+    const auto now = std::chrono::steady_clock::now();
+    if (rounds != nullptr && count)
+    {
+      rounds->seconds.at(k) += std::chrono::duration<double>(now - lap).count();
+    }
+    lap = now;
+  };
   try
   {
     local = ClipVisitedLines(walk, walked.visits, tau);
+    part(5);
     values = IntegrateLinePieces(walk, local, walked.visits, fields, tau);
   }
   catch (const std::exception &e)
   {
     error = e.what(), local.clear(), values.clear();
   }
+  part(6);
   StopOnAnyRank(comm, error);
+  part(6, false);
   std::vector<double> carried;
+  if (rounds != nullptr)
+  {
+    rounds->pieces += static_cast<double>(local.size());
+  }
   const auto owned =
       GatherLinePieces(local, values, static_cast<int>(2 * nf), comm, carried);
+  part(7);
   // R2.3'S FEET (MX2b): each walked placement's wall held on its owner, then the feet.
   std::vector<const MaxwellWall *> wall_of(placements.size(), nullptr);
   try
@@ -465,8 +484,11 @@ ReadMaxwellChunk(WalkMesh &walk, const std::vector<Placement> &placements,
   {
     error = std::string("IDENTIFICATION v2 STOP in the Maxwell read: ") + e.what();
   }
+  part(8);
   StopOnAnyRank(comm, error);
+  part(8, false);
   const auto foot = ReadMaxwellFeet(walk, placements, located, held, wall_of, fields, feet);
+  part(8);
   std::vector<MaxwellPlacementRead> out(placements.size());
   try
   {
@@ -506,6 +528,7 @@ ReadMaxwellChunk(WalkMesh &walk, const std::vector<Placement> &placements,
   {
     error = std::string("IDENTIFICATION v2 STOP in the Maxwell read: ") + e.what();
   }
+  part(9);
   StopOnAnyRank(comm, error);
   return out;
 }
@@ -658,7 +681,7 @@ ChunkConsumer MaxwellChunkConsumer(MaxwellServingState &state)
     }
     auto reads = ReadMaxwellChunk(state.walk, chunk.placements, chunk.located, chunk.walked,
                                   chunk.held, state.walls, state.fields, state.tau,
-                                  *state.feet, state.t_um);
+                                  *state.feet, state.t_um, chunk.rounds);
     // The chunk's shape (the wiring's: a member a placement, each a serving slot), checked
     // on every rank alike before the reads are kept (ruling WM-R66: no stop of one rank).
     bool defect =

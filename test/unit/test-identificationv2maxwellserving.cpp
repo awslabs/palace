@@ -1071,4 +1071,64 @@ TEST_CASE("IdentificationV2 Maxwell serving A_MAX OVER A FIELD'S BOOKED READS (t
   CHECK_THROWS(FinishMaxwellReads(again, 2, comm, short_table));
 }
 
+TEST_CASE("IdentificationV2 Maxwell serving THE STORED MODELS' PARTS LINE (log only): the "
+          "schedule's receipts and the words by node from planted rows",
+          "[identificationv2][Serial][Parallel]")
+{
+  // The receipts: round 0 gives rank 1's cells 7 + 10 and node 0 (ranks 0, 1) 5 + 7 + 10;
+  // round 1 rank 0 3, rank 2 (node 2) 4.
+  const std::vector<std::int64_t> round = {0, 0, 1, 1, 0}, w = {5, 7, 3, 4, 10};
+  const std::vector<int> cell = {0, 1, 0, 2, 1}, node = {0, 0, 2};
+  CHECK(RoundReceipts(round, w, cell, node) == std::array<double, 2>{17.0, 22.0});
+  CHECK(RoundReceipts({}, {}, {}, node) == std::array<double, 2>{0.0, 0.0});
+  // Four ranks on two nodes (named 0 and 2): node 2's ranks rise 2.0 and 0.25 GB, node 0's
+  // 0.5 and 0; the cells' side sits on node 2, the owners' side on node 0.
+  std::array<ChunkRounds, 4> r;
+  const double rise[4] = {0.5e9, 0.0, 2.0e9, 0.25e9}, owned[4] = {1e5, 2e5, 5e4, 5e4},
+               got[4] = {1e4, 0.0, 1e6, 3e6}, line[4] = {1.0, 0.5, 3.0, 2.0},
+               pieces[4] = {100, 0, 900, 0}, given[4] = {0, 0, 400, 0},
+               helped[4] = {0, 250, 0, 150};
+  std::vector<double> rows;
+  for (int k = 0; k < 4; k++)
+  {
+    r[k].high_water_before = 1.0e9, r[k].high_water_after = 1.0e9 + rise[k];
+    r[k].owned_most = owned[k], r[k].received_most = got[k], r[k].seconds[6] = line[k];
+    r[k].pieces = pieces[k], r[k].given = given[k], r[k].helped = helped[k];
+    r[k].budget = 1.0e4, r[k].lines = true, r[k].receipts = {123.0, 456.0};
+    if (k == 3)
+    {
+      r[k].above_own = 2.0, r[k].above_triangles = 3.0e5, r[k].above_largest = 2.0e5;
+    }
+    const auto row = StoredModelsRow(r[k], (k < 2) ? 0 : 2);
+    CHECK(row[0] == ((k < 2) ? 0.0 : 2.0));
+    rows.insert(rows.end(), row.begin(), row.end());
+  }
+  // 2 parts: 2,048 + 2 x 224 = 2,496 B a stored triangle (kChunkBytesLines).
+  const std::string words = StoredModelsPartsWords(rows, r[0], 2);
+  CAPTURE(words);
+  for (
+      const char *says :
+      {"the line integrals 3.00 s at most (rank 2), 0.50 s at least",
+       "the loads 0.00 s at most (rank 0), 0.00 s at least",
+       "the line pieces a rank's cells hold 900 at most (rank 2), 0 at least, 400 given to "
+       "helping ranks, 400 helped, 500 integrated on a rank at most (rank 2)",
+       "123 on a rank's cells and 456 on a node's ranks in a round at most",
+       "BY NODE (2 nodes, each named by its lowest rank): the high water rose 2.250 GB at "
+       "most, on node 2 (2 of its 2 ranks' marks moved), 1.375 GB on the mean node, the "
+       "marks of 3 of 4 ranks moved in all",
+       "on that node the owners' side 0.250 GB and the cells' side 9.984 GB a round at "
+       "most "
+       "(its ranks' most rounds summed, 2496 B a stored triangle), 2 placements above the "
+       "budget held whole (0.749 GB, the largest 0.499 GB), its ranks' chunks 0.050 GB",
+       "the most over the nodes: the owners' side 0.749 GB (node 0), the cells' side 9.984 "
+       "GB (node 2), the placements held whole 0.749 GB (node 2)"})
+  {
+    CHECK(words.find(says) != std::string::npos);
+  }
+  // The line itself on every rank (collective): it ends on every rank.
+  ChunkRounds mine;
+  mine.high_water_after = 1.0;
+  PrintStoredModelsParts(MPI_COMM_WORLD, mine, 2);
+}
+
 }  // namespace palace::identv2

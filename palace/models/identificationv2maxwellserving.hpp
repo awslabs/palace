@@ -132,13 +132,13 @@ struct MaxwellPlacementRead
 // contact runs at the matching tolerance `t_um`). `placements`, `located` and
 // `walked` as ServeChunk walked them (walked.offsets[p]: placement p's first triangle); a
 // placement with no triangle is skipped (empty record). A defect on any rank stops every
-// rank.
+// rank. `rounds` (when set): the stage's parts this rank adds (log only).
 std::vector<MaxwellPlacementRead>
 ReadMaxwellChunk(WalkMesh &walk, const std::vector<Placement> &placements,
                  const LocatedWalls &located, const WalkedWalls &walked,
                  const HeldEntries &held, MaxwellHeldWalls &walls,
                  std::span<const MaxwellFieldParts> fields, double tau,
-                 const MaxwellFeet &feet, double t_um);
+                 const MaxwellFeet &feet, double t_um, ChunkRounds *rounds = nullptr);
 
 // THE RUN'S A_max AND THE READINGS (contract 3.2; ruling P7M-R6, R19; collective, after the
 // last chunk): per field A_max = the largest entry amplitude A_e of the rank's reads, an
