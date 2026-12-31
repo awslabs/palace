@@ -156,7 +156,8 @@ class BuildLibrary(unittest.TestCase):
         mesh, cfg, out = (os.path.join(self.tmp, n) for n in ("device.msh", "config.json", "dev.npz"))
         se.dump(cfg, synth_mesh.write(mesh))
         rc, lines = run(["device", "--mesh", mesh, "--config", cfg, "--out", out])
-        self.assertEqual((rc, lines[-1].split()[:2]), (0, ["DEVICE", "OK"]))
+        self.assertEqual((rc, lines[-2].split()[:2]), (0, ["DEVICE", "OK"]))   # then the plan phase's END line
+        self.assertRegex(lines[-1], r"^STEP device END rc=0 done=1 total=1 wall=\d+$")
         dev, back = device.read_device(mesh, entry.load(cfg)), localdev.Device(out)
         self.assertEqual(sorted(dev), sorted(k for k in back if k in dev))
         for k in dev:

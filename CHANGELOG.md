@@ -2593,6 +2593,32 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     `joined_after_signal` names the seed way, `first-seed`, never the front's 2); the set's table
     counts the models built by the seed way beside its depth line; the recheck re-joins such a model
     at its seed. No Palace code or output changes.
+  - THE PLAN STEPS OF A LIBRARY BUILD RESUMABLE, PARALLEL AND TELLING (every output file is
+    byte-equal to before for the same inputs): `devcut.build_library samples` takes `--workers W`:
+    each model's cut and each forced sample's builds are units of its row and device alone, made by
+    W forked workers (each loading a set's device when it first needs one) and kept by rank, so
+    `samples.json` is the same for any W and any order of completion; the units made are kept in
+    `samples.json.resume` until the file is written, so a stopped step started again makes only the
+    rest (a resume record of another plan, device, solver, recipe or code is refused,
+    `SAMPLES-RESUME`). `sections2d.planfile` keeps its weight pass's jobs and its greedy's state in
+    `<out>.resume` (refused for other inputs, `PLAN-RESUME`, and so is a folder there that holds
+    work without its binding; the binding is removed last); its `--nproc` workers are spawned and
+    read a store of the sections instead of a forked copy of the parent. A worker that dies (a
+    signal, the memory killer) ends the step by name, `WORKER-DIED`, within seconds, the work made
+    before it kept for the restart; each worker leads a process group of its own with the mesher
+    and join processes it starts, killed with it, and ends when the step's process ends, so no
+    process of a step outlives it (a `SIGCHLD` that the step inherits ignored is set to its default,
+    so a dead worker's id stays the step's until it is waited for); `SIGTERM`, `SIGINT` and `SIGHUP`
+    end a step the same way
+    (`STOPPED <signal>`, then its END line, rc 143, 130 and 129; a signal the launcher's job ignores
+    stays ignored, and a stop once the file is renamed, or after the END line, is ignored: the exit
+    code is the END line's rc); a step killed between that rename
+    and its record's removal is ended by the same command (rc 0); a full
+    disk is `DISK-FULL`, and a failed write leaves no temporary file. Both print a progress line
+    every minute on stderr. Every step of
+    the plan phase (`device`, `keys.poolpreflight`, `keys.plan3d`, `samples`, `sections2d.planfile`,
+    `sections2d.buildlist`) ends with one line `STEP <name> END rc=<n> done=<k> total=<n> wall=<s>`
+    after its own line. No Palace code or output changes.
 
   - THE FAR RECIPE `p10b-recipe-13` (version-2 name `-14`) beside today's `p10b-recipe-11` / `-12`,
     which stays the default and whose meshes do not change: a plan builds it only when its

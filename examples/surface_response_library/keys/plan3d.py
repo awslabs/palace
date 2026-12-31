@@ -34,6 +34,7 @@ from devcut import recipe as DR
 from . import cover3d as C
 from . import pairs as PR
 from . import problem3d as P3
+from . import stepend
 from .poolpreflight import POOL_FILE
 
 MATCHING_TOLERANCE_R = 0.02  # t, the rule constant (decisions 2439, 2513; P6-R7)
@@ -536,6 +537,16 @@ def main(argv=None):
         help="1 | 2 (default the recipe's, P10BC-R142): 2: the plan rows carry the K record's box (page 7e's B, P10BC-R96 Q1)",
     )
     a = ap.parse_args(argv)
+    t_start, out = time.time(), {"rc": 1, "done": 0}
+    try:
+        out["rc"] = _main(a, out)
+        return out["rc"]
+    finally:  # the step's last line, for a harness: rc 0 only with the plan's files written whole
+        stepend.print_end("plan3d", out["rc"], out["done"], out["done"], t_start)
+
+
+def _main(a, out):
+    """the command's work on the arguments A; OUT['done']: the models of its build list once written."""
     if os.path.exists(a.out):
         print("PLAN3D REFUSED %s exists: a plan is written once" % a.out)
         return 2
@@ -573,6 +584,8 @@ def main(argv=None):
     if pool_sha:   # copied byte for byte (its sha256 in plan-run.json): the builders' samples step routes by it
         shutil.copyfile(pool, os.path.join(a.out, POOL_FILE))
     c = rec["counts"]
+    new = c["representatives_new"]
+    out["done"] = sum(new.values()) if isinstance(new, dict) else int(new)
     print(
         "PLAN3D OK %s new=%s seeds=%d not_built=%d wall=%.0fs"
         % (

@@ -32,10 +32,12 @@ import json
 import os
 import re
 import shutil
+import time
 
 import numpy as np
 
 from . import problem3d as P3
+from . import stepend
 
 LABEL_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,15}\Z")
 LABEL_RULE = "1 to 16 characters of A-Z a-z 0-9 _ . - (no slash, no space), the first a letter or digit"
@@ -127,6 +129,15 @@ def main(argv=None):
                     help="a product preflight directory and its label (LABEL_RULE); one or more")
     ap.add_argument("--out", required=True, help="the pooled preflight's directory (new)")
     a = ap.parse_args(argv)
+    t0, rc = time.time(), 1
+    try:
+        rc = _main(a)
+        return rc
+    finally:  # the step's last line, for a harness: rc 0 only with the pooled preflight written whole
+        stepend.print_end("poolpreflight", rc, int(rc == 0), 1, t0)
+
+
+def _main(a):
     try:
         doc = pool([(label, os.path.abspath(d)) for label, d in a.set], os.path.abspath(a.out))
     except (OSError, ValueError, KeyError, P3.PreflightRefused) as err:

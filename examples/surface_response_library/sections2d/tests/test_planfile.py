@@ -71,7 +71,7 @@ class PlanFileTest(unittest.TestCase):
             os.makedirs(os.path.dirname(listed))
             rc, said = run(BL.main, ["--stations", st_dir, "--record", rec_dir, "--plan", out, "--out", listed])
             self.assertEqual(rc, 0, said)
-            self.assertTrue(said.rstrip("\n").endswith(" plan_sha256=%s" % sha), said)
+            self.assertTrue(said.splitlines()[0].endswith(" plan_sha256=%s" % sha), said)
             self.assertEqual([r["smp_sha256"] for r in BL.read(listed)], [r["sha"] for r in doc["reps"]])
 
     def test_the_cover_weighs_the_section_stations_alone_a_3d_claim_s_are_its_model_s(self):  # P10BC-R80 (4)
