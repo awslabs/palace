@@ -3197,6 +3197,97 @@ double PostOperator<solver_t>::MeasureAndPrintAll(int step, const Vector &v,
   }
   return measurement_cache.TotalFieldEnergy().value();
 }
+
+template <ProblemType solver_t>
+typename PostOperator<solver_t>::ParticipationCapacitances
+PostOperator<solver_t>::MeasureParticipationCapacitances(
+    const std::vector<Vector> &potentials)
+  requires(solver_t == ProblemType::ELECTROSTATIC)
+{
+  BlockTimer bt0(Timer::POSTPRO);
+  ParticipationCapacitances matrices;
+  const int n = static_cast<int>(potentials.size());
+  const auto comm = fem_op->GetComm();
+
+  // Domain energies, with the operators of the domain energies of the individual
+  // potentials: (C_k)ᵢⱼ = Vⱼᵀ Pᵀ M_k P Vᵢ for domain k, with P the prolongation from the
+  // true dofs, applied to one potential at a time.
+  if (!dom_post_op.M_i.empty())
+  {
+    const auto &P = *fem_op->GetH1Space().GetProlongationMatrix();
+    Vector t(P.Width());
+    t.UseDevice(true);
+    for (const auto &[idx, ops] : dom_post_op.M_i)
+    {
+      matrices.domain[idx].SetSize(n);
+      matrices.domain[idx] = 0.0;
+    }
+    for (int i = 0; i < n; i++)
+    {
+      SetVGridFunction(potentials[i], false);
+      for (const auto &[idx, ops] : dom_post_op.M_i)
+      {
+        if (!ops.first)
+        {
+          continue;
+        }
+        ops.first->Mult(V->Real(), dom_post_op.D);
+        P.MultTranspose(dom_post_op.D, t);
+        auto &C = matrices.domain.at(idx);
+        for (int j = i; j < n; j++)
+        {
+          C(i, j) = linalg::LocalDot(potentials[j], t);
+        }
+      }
+    }
+    for (auto &[idx, C] : matrices.domain)
+    {
+      Mpi::GlobalSum(n * n, C.Data(), comm);
+      for (int i = 0; i < n; i++)
+      {
+        for (int j = 0; j < i; j++)
+        {
+          C(i, j) = C(j, i);
+        }
+      }
+    }
+  }
+
+  // Interface dielectric energies, from the bilinear forms U_k of the interface energies
+  // with the quadrature, evaluation sides, and integrands of the interface dielectric
+  // postprocessing, evaluated with each field once: (C_k)ᵢⱼ = 2 U_k(Eᵢ, Eⱼ) for the real
+  // fields Eᵢ = -∇Vᵢ.
+  if (!surf_post_op.eps_surfs.empty())
+  {
+    const auto &Grad = fem_op->GetGradMatrix();
+    Vector e(Grad.Height());
+    e.UseDevice(true);
+    const auto forms = surf_post_op.GetInterfaceElectricFieldEnergyMatrices(
+        n,
+        [&](int k) -> mfem::ParGridFunction &
+        {
+          // E = -∇V on the true dofs, as for the individual solutions.
+          e = 0.0;
+          Grad.AddMult(potentials[k], e, -1.0);
+          E->Real().SetFromTrueDofs(e);
+          return E->Real();
+        });
+    for (const auto &[idx, B] : forms)
+    {
+      auto &C = matrices.surface[idx];
+      C.SetSize(n);
+      for (int i = 0; i < n; i++)
+      {
+        for (int j = 0; j < n; j++)
+        {
+          C(i, j) = 2.0 * B(i, j);
+        }
+      }
+    }
+  }
+  return matrices;
+}
+
 template <ProblemType solver_t>
 double PostOperator<solver_t>::MeasureAndPrintAll(int step, const Vector &a,
                                                   const Vector &b, int idx)

@@ -596,6 +596,24 @@ public:
   double MeasureAndPrintAll(int step, const Vector &v, const Vector &e, int idx)
     requires(solver_t == ProblemType::ELECTROSTATIC);
 
+  // Bilinear forms of the electric field energy in each domain energy postprocessing region
+  // and of the interface dielectric energy of each interface dielectric postprocessing
+  // surface, over a set of potentials Vᵢ given by their true dofs (the terminal
+  // excitations). They are normalized like the Maxwell capacitance matrix: the energy of
+  // V = ∑ᵢ aᵢ Vᵢ is ½ aᵀ C a. The domain matrices use the operators of the domain energies,
+  // and the interface matrices the quadrature, evaluation sides, and integrands of the
+  // interface energies (SurfacePostOperator::GetInterfaceElectricFieldEnergyMatrices), so
+  // that their diagonal entries are twice the energies measured for each potential. The
+  // nondimensional matrices are keyed by postprocessing index. Overwrites the potential and
+  // electric field grid functions. Collective.
+  struct ParticipationCapacitances
+  {
+    std::map<int, mfem::DenseMatrix> domain, surface;
+  };
+  ParticipationCapacitances
+  MeasureParticipationCapacitances(const std::vector<Vector> &potentials)
+    requires(solver_t == ProblemType::ELECTROSTATIC);
+
   double MeasureAndPrintAll(int step, const Vector &a, const Vector &b, int idx)
     requires(solver_t == ProblemType::MAGNETOSTATIC);
 

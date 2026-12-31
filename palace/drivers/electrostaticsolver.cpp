@@ -3,6 +3,9 @@
 
 #include "electrostaticsolver.hpp"
 
+#include <string>
+#include <utility>
+#include <vector>
 #include <mfem.hpp>
 #include <nlohmann/json.hpp>
 #include "fem/errorindicator.hpp"
@@ -154,6 +157,11 @@ mfem::DenseMatrix ElectrostaticSolver::PostprocessTerminals(
   mfem::DenseMatrix Cinv(C);
   Cinv.Invert();  // In-place, uses LAPACK (when available) and should be cheap
 
+  // The participation-weighted capacitance matrices of the domain energy and interface
+  // dielectric postprocessing: the bilinear forms of their energies over the terminal
+  // excitations, normalized like C (collective).
+  const auto Cp = post_op.MeasureParticipationCapacitances(V);
+
   // Only root writes to disk (every process has full matrices).
   if (!root)
   {
@@ -161,35 +169,61 @@ mfem::DenseMatrix ElectrostaticSolver::PostprocessTerminals(
   }
   using VT = Units::ValueType;
 
-  // Write capacitance matrix data.
-  auto PrintMatrix = [&terminal_sources, this](const std::string &file,
-                                               const std::string &name,
-                                               const std::string &unit,
-                                               const mfem::DenseMatrix &mat, double scale)
+  // Write matrices over the terminals to a file: a column for each terminal j of each
+  // matrix, with the header "<label>[i][j] <unit>".
+  using LabeledMatrices = std::vector<std::pair<std::string, const mfem::DenseMatrix *>>;
+  auto PrintMatrices = [&terminal_sources, this](const std::string &file,
+                                                 const std::string &unit, double scale,
+                                                 const LabeledMatrices &mats)
   {
     TableWithCSVFile output(post_dir / file);
     output.table.insert(Column("i", "i", 0, 0, 2, ""));
-    int j = 0;
-    for (const auto &[idx2, data2] : terminal_sources)
+    for (const auto &[idx, data] : terminal_sources)
     {
-      output.table.insert(fmt::format("i2{}", idx2),
-                          fmt::format("{}[i][{}] {}", name, idx2, unit));
-      // Use the fact that iterator over i and j is the same span.
-      output.table["i"] << idx2;
-
-      auto &col = output.table[fmt::format("i2{}", idx2)];
-      for (std::size_t i = 0; i < terminal_sources.size(); i++)
+      output.table["i"] << double(idx);
+    }
+    for (const auto &[label, mat] : mats)
+    {
+      int j = 0;
+      for (const auto &[idx, data] : terminal_sources)
       {
-        col << mat(i, j) * scale;
+        const auto key = fmt::format("{}i2{}", label, idx);
+        output.table.insert(key, fmt::format("{}[i][{}] {}", label, idx, unit));
+        auto &col = output.table[key];
+        for (std::size_t i = 0; i < terminal_sources.size(); i++)
+        {
+          col << (*mat)(i, j) * scale;
+        }
+        j++;
       }
-      j++;
     }
     output.WriteFullTableTrunc();
   };
   const double F = iodata.units.Dimensionalize<VT::CAPACITANCE>(1.0);
-  PrintMatrix("terminal-C.csv", "C", "(F)", C, F);
-  PrintMatrix("terminal-Cinv.csv", "C⁻¹", "(1/F)", Cinv, 1.0 / F);
-  PrintMatrix("terminal-Cm.csv", "C_m", "(F)", Cm, F);
+  PrintMatrices("terminal-C.csv", "(F)", F, {{"C", &C}});
+  PrintMatrices("terminal-Cinv.csv", "(1/F)", 1.0 / F, {{"C⁻¹", &Cinv}});
+  PrintMatrices("terminal-Cm.csv", "(F)", F, {{"C_m", &Cm}});
+
+  // The participation-weighted capacitance matrices, labeled "<name>[k]" by postprocessing
+  // index k: for terminal voltages V, the energy of domain or surface k is ½ Vᵀ Cp_k V and
+  // its participation ratio is (Vᵀ Cp_k V) / (Vᵀ C V).
+  auto Labeled = [](const std::string &name, const std::map<int, mfem::DenseMatrix> &mats)
+  {
+    LabeledMatrices labeled;
+    for (const auto &[k, mat] : mats)
+    {
+      labeled.emplace_back(fmt::format("{}[{}]", name, k), &mat);
+    }
+    return labeled;
+  };
+  if (!Cp.domain.empty())
+  {
+    PrintMatrices("domain-Cp.csv", "(F)", F, Labeled("Cp_elec", Cp.domain));
+  }
+  if (!Cp.surface.empty())
+  {
+    PrintMatrices("surface-Cp.csv", "(F)", F, Labeled("Cp_surf", Cp.surface));
+  }
 
   // Also write out a file with terminal voltage excitations.
   {

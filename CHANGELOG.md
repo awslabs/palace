@@ -32,6 +32,12 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     normalized like `rom-C-re.csv`, so that `yᴴ C_Γ y / yᴴ Re{C} y` is the surface
     participation ratio of a field with synthesized coordinates `y`.
     [PR 1156](https://github.com/awslabs/palace/pull/1156).
+  - Electrostatic simulations with domain energy or interface dielectric postprocessing now
+    also write the participation-weighted capacitance matrices of the postprocessed domains
+    and interfaces over the terminals, to `domain-Cp.csv` and `surface-Cp.csv`. Normalized
+    like the Maxwell capacitance matrix, they give the participation ratios of any terminal
+    voltages, for example those of the modes of a circuit model, without additional
+    simulations. [PR 1123](https://github.com/awslabs/palace/pull/1123).
   - Added `Solver.Driven.AdaptiveSaveBasis`: the adaptive frequency sweep writes its
     reduced-order basis and the curl of the basis as grid functions, and the reduced
     solution coefficients at every output frequency to `rom-basis-coefficients.csv`, so the
