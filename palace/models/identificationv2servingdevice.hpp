@@ -7,6 +7,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <span>
 #include <string>
 #include <vector>
@@ -17,6 +18,7 @@
 namespace mfem
 {
 class ParFiniteElementSpace;
+class ParGridFunction;
 class ParMesh;
 }  // namespace mfem
 
@@ -191,12 +193,59 @@ void DeviceCellEnergies(const cutcell::PartitionCellRules &rules,
 // seconds without the energies'). Every field's refusals before the build; a throw of the
 // build or of an integrand on any rank is told on every rank before the reductions.
 // Memory: one block's rules (less than cutcell::kCellRulesBlockBytes beyond the element
-// that closes it), per field 48 B a slot this process meets and its records. Collective.
-void DeviceCellEnergiesStreamed(
+// that closes it), per field 48 B a slot this process meets and its records. With the
+// table of gradients the integrands share named (potentials on one space: ONE table a
+// group), each field's energies' line prints the rule points that table evaluated past
+// its bound while that field's sums took the blocks, summed over the ranks (each counts
+// what a table of its own would), and the counts are returned (per field; empty without
+// a table). Collective.
+std::vector<std::int64_t> DeviceCellEnergiesStreamed(
     const mfem::ParFiniteElementSpace &fespace, std::span<const cutcell::CellIntegrand> q,
     const cutcell::Permittivity &epsilon, const DeviceCells &cells,
     std::span<const std::vector<std::int64_t>> record, double to_joule, std::size_t f0,
-    std::vector<ServedRecord> &records, bool axisymmetric = false);
+    std::vector<ServedRecord> &records, bool axisymmetric = false,
+    const cutcell::ReferenceValueTable *gradients = nullptr);
+
+// THE DEVICE CELLS' ENERGIES OF A RUN'S SOLVED POTENTIALS, A GROUP AT A TIME (the
+// electrostatic route; MaxwellDeviceCellEnergies serves the Maxwell fields so): part f's
+// cells cells_of(f) (a throw on any rank told on every rank); the parts in a row whose
+// cells are the same (SameCellGeometry) on the same space, agreed over the ranks (the
+// root's whole cells decide), form a group served by ONE streamed build of the cut-cell
+// rules, never held (DeviceCellEnergiesStreamed: a block's rules built, read by each part's
+// sums with PotentialDensity of its potential on ONE table of gradients of
+// cutcell::kCellIntegrandTableBytes made for the group, dropped). Every part's records bit
+// for bit what DeviceCellRules once a geometry and DeviceCellEnergies a part (a table of
+// its own each) set, with the same lines in the same order, each part's count of points
+// past the bound its own table's; a group on the space of the group before is built afresh
+// (its rules line keeps no element's rules from the part before). The next part's cells
+// are formed before a group's energies (cells_of is called in the parts' order). Returns
+// per part its cells' boundary wedges and its count of points past the bound (summed over
+// the ranks), and the number of rule builds. Collective.
+struct PotentialDeviceCellCounts
+{
+  std::vector<std::int64_t> boundary_wedges, points_past_bound;
+  std::size_t rule_builds = 0;
+};
+PotentialDeviceCellCounts
+PotentialDeviceCellEnergies(MPI_Comm comm,
+                            std::span<const mfem::ParGridFunction *const> potentials,
+                            const std::function<DeviceCells(std::size_t)> &cells_of,
+                            const cutcell::Permittivity &epsilon, double to_joule,
+                            std::vector<ServedRecord> &records);
+
+namespace internal
+{
+
+// For the unit cases only: PotentialDeviceCellEnergies with each group's table of
+// gradients of table_bytes (the product's: cutcell::kCellIntegrandTableBytes), by the same
+// body.
+PotentialDeviceCellCounts PotentialDeviceCellEnergiesOnTables(
+    MPI_Comm comm, std::span<const mfem::ParGridFunction *const> potentials,
+    const std::function<DeviceCells(std::size_t)> &cells_of,
+    const cutcell::Permittivity &epsilon, double to_joule,
+    std::vector<ServedRecord> &records, std::size_t table_bytes);
+
+}  // namespace internal
 
 }  // namespace palace::identv2
 

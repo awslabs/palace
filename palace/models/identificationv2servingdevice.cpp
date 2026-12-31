@@ -10,6 +10,7 @@
 #include <cmath>
 #include <limits>
 #include <map>
+#include <memory>
 #include <optional>
 #include <stdexcept>
 #include <string>
@@ -803,13 +804,12 @@ void DeviceCellEnergies(const cutcell::PartitionCellRules &rules,
       started);
 }
 
-void DeviceCellEnergiesStreamed(const mfem::ParFiniteElementSpace &fespace,
-                                std::span<const cutcell::CellIntegrand> q,
-                                const cutcell::Permittivity &epsilon,
-                                const DeviceCells &cells,
-                                std::span<const std::vector<std::int64_t>> record,
-                                double to_joule, std::size_t f0,
-                                std::vector<ServedRecord> &records, bool axisymmetric)
+std::vector<std::int64_t> DeviceCellEnergiesStreamed(
+    const mfem::ParFiniteElementSpace &fespace, std::span<const cutcell::CellIntegrand> q,
+    const cutcell::Permittivity &epsilon, const DeviceCells &cells,
+    std::span<const std::vector<std::int64_t>> record, double to_joule, std::size_t f0,
+    std::vector<ServedRecord> &records, bool axisymmetric,
+    const cutcell::ReferenceValueTable *gradients)
 {
   const auto started = std::chrono::steady_clock::now();  // the rules' stage line
   const auto seconds = [](double s)
@@ -829,14 +829,14 @@ void DeviceCellEnergiesStreamed(const mfem::ParFiniteElementSpace &fespace,
     StopOnAnyRank(comm,
                   SlotRecordsRefusal(comm, record[i], cells.slots.size(), f0 + i, records));
   }
-  const auto streamed =
-      DeviceCellRulesBy(fespace, cells,
-                        [&]
-                        {
-                          return cutcell::StreamPartitionCellEnergies(
-                              fespace, q, epsilon, cells.segments, cells.radius,
-                              cells.tie_tolerance, cells.slots, axisymmetric, cells.scale);
-                        });
+  const auto streamed = DeviceCellRulesBy(
+      fespace, cells,
+      [&]
+      {
+        return cutcell::StreamPartitionCellEnergies(
+            fespace, q, epsilon, cells.segments, cells.radius, cells.tie_tolerance,
+            cells.slots, axisymmetric, cells.scale, gradients);
+      });
   double energy = 0.0;  // the build's line: its own seconds, the energies' apart
   for (const double s : streamed.energy_seconds)
   {
@@ -844,6 +844,13 @@ void DeviceCellEnergiesStreamed(const mfem::ParFiniteElementSpace &fespace,
   }
   PrintServingStage(comm, DeviceCellRulesStage(comm, f0, streamed.work),
                     started + seconds(energy));
+  // The rule points the shared table evaluated past its bound a field, summed over the
+  // ranks (each such point is evaluated as before: slower, not different).
+  std::vector<std::int64_t> past(streamed.past_cap.begin(), streamed.past_cap.end());
+  if (gradients != nullptr)
+  {
+    Mpi::GlobalSum(static_cast<int>(past.size()), past.data(), comm);
+  }
   for (std::size_t i = 0; i < q.size(); i++)
   {
     const auto at = std::chrono::steady_clock::now();
@@ -852,9 +859,123 @@ void DeviceCellEnergiesStreamed(const mfem::ParFiniteElementSpace &fespace,
     {
       SetDeviceCellRecords(e, record[i], to_joule, records);
     }
-    PrintServingStage(comm, fmt::format("the device cells' energies, part {}", f0 + i),
+    PrintServingStage(comm,
+                      (gradients != nullptr)
+                          ? fmt::format("the device cells' energies, part {} (rule points "
+                                        "past the kept gradients' bound: {})",
+                                        f0 + i, past[i])
+                          : fmt::format("the device cells' energies, part {}", f0 + i),
                       at - seconds(streamed.energy_seconds[i]));
   }
+  return past;
 }
+
+namespace
+{
+
+// PotentialDeviceCellEnergies' body, each group's table of gradients of table_bytes.
+PotentialDeviceCellCounts
+PotentialCellEnergiesOnTables(MPI_Comm comm,
+                              std::span<const mfem::ParGridFunction *const> potentials,
+                              const std::function<DeviceCells(std::size_t)> &cells_of,
+                              const cutcell::Permittivity &epsilon, double to_joule,
+                              std::vector<ServedRecord> &records, std::size_t table_bytes)
+{
+  for (const mfem::ParGridFunction *phi : potentials)
+  {
+    if (phi == nullptr)
+    {
+      throw std::invalid_argument(
+          "the device cells' energies: a part without its potential");
+    }
+  }
+  // A GROUP: the parts f0 to f - 1 in a row whose cells are one geometry on one space.
+  std::optional<DeviceCells> first;
+  std::vector<std::vector<std::int64_t>> group_record;
+  std::size_t f0 = 0;
+  PotentialDeviceCellCounts out;
+  out.boundary_wedges.assign(potentials.size(), 0);
+  out.points_past_bound.assign(potentials.size(), 0);
+  std::string local_error;
+  const auto serve = [&](std::size_t end)  // the group's parts f0 to end - 1
+  {
+    const auto gradients = std::make_shared<cutcell::ReferenceValueTable>(
+        cutcell::ReferenceValueTable::Gradients(table_bytes));
+    std::vector<cutcell::CellIntegrand> q;
+    for (std::size_t f = f0; f < end; f++)
+    {
+      q.push_back(cutcell::PotentialDensity(*potentials[f], gradients));
+    }
+    const auto past = DeviceCellEnergiesStreamed(*potentials[f0]->ParFESpace(), q, epsilon,
+                                                 *first, group_record, to_joule, f0,
+                                                 records, false, gradients.get());
+    std::copy(past.begin(), past.end(),
+              out.points_past_bound.begin() + static_cast<std::ptrdiff_t>(f0));
+  };
+  for (std::size_t f = 0; f < potentials.size(); f++)
+  {
+    DeviceCells at;
+    try
+    {
+      at = cells_of(f);
+    }
+    catch (const std::exception &e)
+    {
+      local_error = std::string("the device cells: ") + e.what();
+    }
+    StopOnAnyRank(comm, local_error);
+    ShareDeviceCellSlots(comm, at);
+    out.boundary_wedges[f] = at.boundary_wedges;
+    bool same = first.has_value() && SameCellGeometry(*first, at) &&
+                potentials[f]->ParFESpace() == potentials[f0]->ParFESpace();
+    Mpi::Broadcast(1, &same, 0, comm);  // the root's whole cells decide
+    if (same)
+    {
+      group_record.push_back(std::move(at.record));
+      continue;
+    }
+    if (first.has_value())
+    {
+      serve(f);  // the next part's cells are formed before the group's energies
+    }
+    group_record.clear();
+    group_record.push_back(std::move(at.record));
+    first = std::move(at);
+    f0 = f, out.rule_builds++;
+  }
+  if (first.has_value())
+  {
+    serve(potentials.size());
+  }
+  return out;
+}
+
+}  // namespace
+
+PotentialDeviceCellCounts
+PotentialDeviceCellEnergies(MPI_Comm comm,
+                            std::span<const mfem::ParGridFunction *const> potentials,
+                            const std::function<DeviceCells(std::size_t)> &cells_of,
+                            const cutcell::Permittivity &epsilon, double to_joule,
+                            std::vector<ServedRecord> &records)
+{
+  return PotentialCellEnergiesOnTables(comm, potentials, cells_of, epsilon, to_joule,
+                                       records, cutcell::kCellIntegrandTableBytes);
+}
+
+namespace internal
+{
+
+PotentialDeviceCellCounts PotentialDeviceCellEnergiesOnTables(
+    MPI_Comm comm, std::span<const mfem::ParGridFunction *const> potentials,
+    const std::function<DeviceCells(std::size_t)> &cells_of,
+    const cutcell::Permittivity &epsilon, double to_joule,
+    std::vector<ServedRecord> &records, std::size_t table_bytes)
+{
+  return PotentialCellEnergiesOnTables(comm, potentials, cells_of, epsilon, to_joule,
+                                       records, table_bytes);
+}
+
+}  // namespace internal
 
 }  // namespace palace::identv2

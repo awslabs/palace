@@ -3292,3 +3292,119 @@ TEST_CASE("IdentificationV2 serving THE BATCH'S CANDIDATE GRID: a port point alo
   CHECK((root ? stopped == 0 : true));
   CHECK((Mpi::Size(world) == 1 || any > 0.0));  // the case sees a missed port point
 }
+
+TEST_CASE("IdentificationV2 serving THE POTENTIALS' DEVICE CELLS A GROUP AT A TIME: every "
+          "record, count and build those of the rules once a geometry and the energies a "
+          "part, on one and on two geometries",
+          "[identificationv2][Serial][Parallel]")
+{
+  // Tetrahedra of [-1, 6] x [-0.75, 0.75]^2 (order 2) in slabs of x over the ranks (at 8
+  // ranks the last hold no rules). Five parts on two geometries, A (slots 0 and 1) and B
+  // (slot 0's segment longer), and two spaces: the cells A, A, B, A on space S and A on S2
+  // form the groups {0, 1}, {2}, {3}, {4}: four builds, each group's parts on ONE table;
+  // all on A and S: one group, one build. Against DeviceCellRules a part and
+  // DeviceCellEnergies with a table of its own: every record's numbers BIT FOR BIT, each
+  // part's count of points past the bound (summed over the ranks) its own table's, at a
+  // bound of 16 KiB (some past) and the product's (none past); the boundary wedges handed
+  // through.
+  const MPI_Comm world = Mpi::World();
+  const bool root = Mpi::Root(world);
+  const int size = Mpi::Size(world);
+  const auto bits = [](double x) { return std::bit_cast<std::uint64_t>(x); };
+  auto serial =
+      mfem::Mesh::MakeCartesian3D(28, 6, 6, mfem::Element::TETRAHEDRON, 7.0, 1.5, 1.5);
+  serial.Transform([](const mfem::Vector &p, mfem::Vector &q)
+                   { q = p, q(0) -= 1.0, q(1) -= 0.75, q(2) -= 0.75; });
+  std::vector<int> part(serial.GetNE());
+  for (int e = 0; e < serial.GetNE(); e++)
+  {
+    mfem::Vector c(3);
+    serial.GetElementCenter(e, c);
+    part[e] =
+        std::clamp(static_cast<int>(std::floor((c(0) + 1.0) / 7.0 * size)), 0, size - 1);
+  }
+  mfem::ParMesh mesh(world, serial, part.data());
+  mfem::H1_FECollection fec(2, 3);
+  mfem::ParFiniteElementSpace S(&mesh, &fec), S2(&mesh, &fec);
+  std::vector<std::unique_ptr<mfem::ParGridFunction>> phi;
+  for (int f = 0; f < 6; f++)  // 0 to 3 and 5 on S, 4 on S2
+  {
+    phi.push_back(std::make_unique<mfem::ParGridFunction>((f != 4) ? &S : &S2));
+    mfem::FunctionCoefficient g(
+        [f](const mfem::Vector &x)
+        { return std::sin(x(0) + 0.3 * f) * x(1) + f * x(2) * x(0); });
+    phi.back()->ProjectCoefficient(g);
+  }
+  const cutcell::Permittivity eps = [](int, mfem::DenseMatrix &e)
+  {
+    e.SetSize(3);
+    e = 0.0;
+    e(0, 0) = 2.0, e(1, 1) = 3.0, e(2, 2) = 5.0;
+  };
+  std::vector<ServedRecord> mine;
+  for (int k = 0; root && k < 10; k++)
+  {
+    ServedRecord &r = mine.emplace_back();
+    r.record.field.field = k / 2;
+    r.cell_word = (k % 2 == 1) ? "D-ABSENT" : kCellReadWord;
+  }
+  for (const bool two : {true, false})
+  {
+    const auto cells_of = [two](std::size_t f)
+    {
+      DeviceCells c;
+      c.segments = {{0, {0.25, 0.25, 0.0}, {1.5, 0.0, 0.0}},
+                    {1, {3.0, -0.25, 0.125}, {0.0, 0.0, 0.5}}};
+      c.segments[0].direction[0] += (two && f == 2) ? 2.5 : 0.0;  // B
+      c.slots = {0, 1}, c.record = {std::int64_t(2 * f), std::int64_t(2 * f + 1)};
+      c.radius = 0.3, c.tie_tolerance = 1e-12, c.boundary_wedges = std::int64_t(f + 1);
+      return c;
+    };
+    std::vector<const mfem::ParGridFunction *> potentials;
+    for (std::size_t f = 0; f < 5; f++)
+    {
+      potentials.push_back(phi[(two || f < 4) ? f : 5].get());
+    }
+    for (const std::size_t bound :
+         {std::size_t{16} << 10, cutcell::kCellIntegrandTableBytes})
+    {
+      INFO("two geometries " << two << " bound " << bound);
+      std::vector<ServedRecord> apart = mine, grouped = mine;
+      std::vector<long long> own_past(5);
+      for (std::size_t f = 0; f < 5; f++)
+      {
+        DeviceCells c = cells_of(f);
+        ShareDeviceCellSlots(world, c);
+        const auto own = std::make_shared<cutcell::ReferenceValueTable>(
+            cutcell::ReferenceValueTable::Gradients(bound));
+        DeviceCellEnergies(DeviceCellRules(*potentials[f]->ParFESpace(), c, f),
+                           *potentials[f]->ParFESpace(),
+                           cutcell::PotentialDensity(*potentials[f], own), eps, c.record,
+                           3.0, f, apart);
+        own_past[f] = static_cast<long long>(own->PastCap());
+      }
+      Mpi::GlobalSum(5, own_past.data(), world);
+      const PotentialDeviceCellCounts n =
+          identv2::internal::PotentialDeviceCellEnergiesOnTables(
+              world, potentials, cells_of, eps, 3.0, grouped, bound);
+      CHECK(n.rule_builds == (two ? 4 : 1));
+      for (std::size_t f = 0; f < 5; f++)
+      {
+        INFO("part " << f);
+        CHECK(n.boundary_wedges[f] == std::int64_t(f + 1));
+        CHECK(n.points_past_bound[f] == own_past[f]);
+        CHECK(((own_past[f] > 0) == (bound < cutcell::kCellIntegrandTableBytes)));
+      }
+      for (std::size_t k = 0; k < mine.size(); k++)
+      {
+        INFO("record " << k);
+        const auto &a = apart[k].record, &b = grouped[k].record;
+        CHECK((apart[k].cell_device_evaluated && grouped[k].cell_device_evaluated));
+        CHECK(a.cell_device > 0.0);
+        CHECK((bits(b.cell_device) == bits(a.cell_device) &&
+               bits(b.cell_bar) == bits(a.cell_bar) &&
+               bits(b.cell_device_d) == bits(a.cell_device_d)));
+      }
+    }
+  }
+}
