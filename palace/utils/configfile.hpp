@@ -4,6 +4,7 @@
 #ifndef PALACE_UTILS_CONFIG_FILE_HPP
 #define PALACE_UTILS_CONFIG_FILE_HPP
 
+#include <algorithm>
 #include <array>
 #include <complex>
 #include <map>
@@ -1888,6 +1889,21 @@ public:
     static constexpr StoredModelPlacing kStoredModelPlacingDefault =
         StoredModelPlacing::ALL;
     StoredModelPlacing stored_model_placing = kStoredModelPlacingDefault;
+
+    // The driven sweep's corrected points on identification v2's route
+    // ("CorrectedFrequencies", GHz): empty (the key absent), every post-processed point;
+    // else the named sample frequencies, matched and snapped to the sweep's samples as
+    // "Save" is, and their sample indices in corrected_indices (sorted; SolverData). The
+    // other points are not served: their corrected cells read NaN, named and counted
+    // (palace/models/identificationv2maxwellrun.hpp). A driven run only (IoData).
+    std::vector<double> corrected_frequencies;
+    std::vector<std::size_t> corrected_indices;
+    // True when the key is absent or names the sweep's sample `index`.
+    bool CorrectsSample(std::size_t index) const
+    {
+      return corrected_frequencies.empty() ||
+             std::binary_search(corrected_indices.begin(), corrected_indices.end(), index);
+    }
 
     // The old route's keys this block gives ("Magnetic", "ConductorConsistency",
     // "TraceCoupling", "MortarOversampling", "SolveTol", "AllowElectricOnlyFallback"),

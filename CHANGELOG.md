@@ -49,6 +49,22 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     key `"StoredModelPlacing"` of the response-correction block: `"All"` (the default: every
     stored model placed, as before) or `"ByEnergy"` (the rule above). SchemaVer 9-1-0
 
+  - THE DRIVEN POINTS IDENTIFICATION v2 CORRECTS, BY NAME: the new key
+    `"CorrectedFrequencies"` of `Solver.SurfaceResponseCorrection` lists the sample
+    frequencies (GHz) of a driven sweep corrected after the solve, matched as
+    `Solver.Driven.Save` is (of an adaptive sweep, its post-processed points); absent,
+    every post-processed point is corrected, as before. A point not named is not served:
+    its rows of `surface-participation.csv` keep their raw `p` and `Q` and read NaN in
+    their corrected columns, with the reason
+    `frequency not corrected (CorrectedFrequencies)` and the summary `DO-NOT-USE`;
+    `palace.json`'s `V2Serving` counts them (`NotCorrected`) and lists each in `Fields`
+    with `Corrected: false`; the log names them. A named point's outputs are those of a
+    run that corrects every point. Refused by name on an eigenmode or boundary-mode run,
+    in the electrostatic block, and at load where the run holds no new route; on an
+    electrostatic, magnetostatic or transient run the whole `SurfaceResponseCorrection`
+    block is refused already, and an empty list by the configuration schema. SchemaVer
+    9-2-0
+
   - THE CHOLESKY FRONTS OF STRUMPACK, CHOSEN BY THE PROBLEM TYPE (rulings CF-R1, CF-R2,
     CF-R11): for the symmetric positive definite matrix of an electrostatic or transient
     problem, STRUMPACK factors its dense fronts by Cholesky (`F11 = L L^H`, one triangular
