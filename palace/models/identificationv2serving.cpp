@@ -606,10 +606,30 @@ std::string ServingMemoryWords(MPI_Comm comm)
 {
   const auto current = memory_reporting::GetCurrentMemoryStats(comm);
   const auto peak = memory_reporting::GetPeakMemoryStats(comm);
-  return fmt::format("over the ranks: current {:.3f} GB at most, {:.3f} GB in all; high "
-                     "water {:.3f} GB at most, {:.3f} GB in all",
-                     double(current.max) / 1e9, double(current.sum) / 1e9,
-                     double(peak.max) / 1e9, double(peak.sum) / 1e9);
+  // MEASUREMENT PROTOTYPE (test only): the heap's bytes in use (mapped blocks included)
+  // and the free bytes it keeps: the largest rank's and the ranks' sum.
+  double heap[2] = {0.0, 0.0};
+#if defined(__GLIBC__)
+  const struct mallinfo2 info = mallinfo2();
+  heap[0] = static_cast<double>(info.uordblks) + static_cast<double>(info.hblkhd);
+  heap[1] = static_cast<double>(info.fordblks);
+#endif
+  double most[2] = {heap[0], heap[1]}, sum[2] = {heap[0], heap[1]};
+  Mpi::GlobalMax(2, most, comm);
+  Mpi::GlobalSum(2, sum, comm);
+  return fmt::format(
+      "over the ranks: current {:.3f} GB at most, {:.3f} GB in all; high "
+      "water {:.3f} GB at most, {:.3f} GB in all; the heap in use {:.3f} GB "
+      "at most, {:.3f} GB in all; the heap free {:.3f} GB at most, {:.3f} GB "
+      "in all",
+      double(current.max) / 1e9, double(current.sum) / 1e9, double(peak.max) / 1e9,
+      double(peak.sum) / 1e9, most[0] / 1e9, sum[0] / 1e9, most[1] / 1e9, sum[1] / 1e9);
+}
+
+void PrintMemoryLine(MPI_Comm comm, std::string_view what)
+{
+  const std::string memory = ServingMemoryWords(comm);
+  Mpi::Print(comm, "Measurement prototype, memory: {}; {}\n", what, memory);
 }
 
 void PrintServingStage(MPI_Comm comm, std::string_view what,

@@ -1047,6 +1047,19 @@ void MaxwellFieldBatch::AddNotCorrected(const MaxwellFieldRaw &raw)
 void MaxwellFieldBatch::Serve()
 {
   BlockTimer bt(Timer::POSTPRO_RESPONSE);
+  // MEASUREMENT PROTOTYPE (test only): THE BATCH'S FIRST ACT: what the solves freed and the
+  // C library kept goes back to the system before the serving's first stage (a memory
+  // step: no value reads it); a memory line before it, the stage's line after it.
+  PrintMemoryLine(mesh.GetComm(), "the batch's start, before its give-back");
+  {
+    const auto started = std::chrono::steady_clock::now();
+    const double given = GiveBackFreedMemory(mesh.GetComm());
+    PrintServingStage(mesh.GetComm(),
+                      fmt::format("the batch's start ({:.3f} GB given back to the system, "
+                                  "summed over the ranks)",
+                                  given / 1e9),
+                      started);
+  }
   std::vector<MaxwellSolvedField> fields(held.size());
   double bytes = 0.0;
   for (std::size_t F = 0; F < held.size(); F++)

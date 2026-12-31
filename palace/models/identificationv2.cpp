@@ -718,10 +718,13 @@ RouteIdentification(const config::ElectrostaticSolverData::ResponseCorrectionDat
               kVersion4MaxwellParkedModeStop);
   // The pages the matching's stages freed are given back before the solves (the C library
   // keeps them otherwise, on every rank, to the run's end). No value is read or changed.
+  // MEASUREMENT PROTOTYPE (test only): a memory line before and after the give-back.
+  PrintMemoryLine(comm, "the matching's end, before its give-back");
   Mpi::Print(comm,
              "Identification v2: the matching's freed memory given back to the system: "
              "{:.3f} GB over the ranks\n",
              GiveBackFreedMemory(comm) / 1e9);
+  PrintMemoryLine(comm, "the matching's end, after its give-back");
   return route;
 }
 

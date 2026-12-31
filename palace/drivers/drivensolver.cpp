@@ -25,6 +25,7 @@
 #include "linalg/vector.hpp"
 #include "models/floquetportoperator.hpp"
 #include "models/identificationv2maxwellrun.hpp"
+#include "models/identificationv2serving.hpp"
 #include "models/lumpedportoperator.hpp"
 #include "models/planewaveoperator.hpp"
 #include "models/portexcitations.hpp"
@@ -386,6 +387,8 @@ ErrorIndicator DrivenSolver::SweepUniform(SpaceOperator &space_op) const
 
       Mpi::Print("\n");
       ksp->Mult(RHS, E);
+      // MEASUREMENT PROTOTYPE (test only): the ranks' memory with the solver alive.
+      identv2::PrintMemoryLine(space_op.GetComm(), "driven: after a solve");
       E_prev.Push(E);
       if (response_correction && !response_correction->IsRawFallback() &&
           response_correction->HasConductorConsistencyProbes())
@@ -440,6 +443,8 @@ ErrorIndicator DrivenSolver::SweepUniform(SpaceOperator &space_op) const
         K.reset();
         C.reset();
         M.reset();
+        // MEASUREMENT PROTOTYPE (test only): the ranks' memory with the solver released.
+        identv2::PrintMemoryLine(space_op.GetComm(), "driven: after the solver's release");
       }
 
       // Start Post-processing.
