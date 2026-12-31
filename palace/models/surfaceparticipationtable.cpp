@@ -808,7 +808,9 @@ std::string ParticipationInformation(const SurfaceParticipationRow &row)
   if (row.version4_route && !(row.resolution_read && row.resolution_information.empty()))
   {
     parts.push_back(row.resolution_read ? row.resolution_information
-                                        : kParticipationV2ResolutionNotEvaluated);
+                    : row.reason == kParticipationFrequencyNotCorrected
+                        ? kParticipationV2ResolutionNotCorrected
+                        : kParticipationV2ResolutionNotEvaluated);
   }
   if (!row.placing_information.empty())
   {

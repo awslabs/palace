@@ -25,6 +25,7 @@
 #include <catch2/matchers/catch_matchers_string.hpp>
 #include "embedded_schema.hpp"
 #include "linalg/ksp.hpp"
+#include "utils/communication.hpp"
 #include "utils/configfile.hpp"
 #include "utils/enum_string.hpp"
 #include "utils/iodata.hpp"
@@ -4996,4 +4997,101 @@ TEST_CASE("Electrostatic BlockSolveSize refusals at load", "[config][Serial]")
       {"TargetInterfaces", {1}},
       {"UnmatchedPolicy", "Error"}};
   Refused(correction, "is not supported with a \"ResponseCorrection\"");
+}
+
+TEST_CASE("Identification v2 CorrectedFrequencies: the sweep's samples it names, matched "
+          "as Save is; refused by name elsewhere",
+          "[config][Serial]")
+{
+  const json correction = {{"Library", "fabrication-process.json"},
+                           {"TargetInterfaces", {1}},
+                           {"Developer", true},
+                           {"IdentificationV2", true}};
+  json config = {
+      {"Problem", {{"Type", "Driven"}, {"Output", "test_output"}}},
+      {"Model", {{"Mesh", "test.msh"}}},
+      {"Domains", {{"Materials", {{{"Attributes", {1}}}}}}},
+      {"Boundaries", json::object()},
+      {"Solver",
+       {{"Driven",
+         {{"Samples", {{{"MinFreq", 2.0}, {"MaxFreq", 4.0}, {"FreqStep", 0.5}}}}}},
+        {"SurfaceResponseCorrection", correction}}}};
+  {
+    // The key absent: every post-processed point is corrected.
+    const IoData iodata(config, false);
+    REQUIRE(iodata.solver.surface_response_correction);
+    CHECK(iodata.solver.surface_response_correction->corrected_frequencies.empty());
+    CHECK(iodata.solver.surface_response_correction->CorrectsSample(3));
+  }
+  auto &key = config["Solver"]["SurfaceResponseCorrection"]["CorrectedFrequencies"];
+  key = json::array({3.5, 2.0 + 1.0e-12, 2.0, 4.0});
+  {
+    // Matched within the sweep's tolerance, snapped to its samples, sorted, once each.
+    const IoData iodata(config, false);
+    const auto &data = *iodata.solver.surface_response_correction;
+    CHECK(data.corrected_indices == std::vector<std::size_t>{0, 3, 4});
+    CHECK(data.corrected_frequencies == std::vector<double>{2.0, 3.5, 4.0});
+    CHECK(data.CorrectsSample(0));
+    CHECK_FALSE(data.CorrectsSample(1));
+    CHECK_FALSE(data.CorrectsSample(2));
+    CHECK(data.CorrectsSample(3));
+    CHECK(data.CorrectsSample(4));
+  }
+  auto Refused = [](const json &changed, const std::string &message)
+  {
+    CHECK_THROWS_WITH(IoData(changed, false), Catch::Matchers::ContainsSubstring(message));
+  };
+  auto changed = config;
+  changed["Solver"]["SurfaceResponseCorrection"]["CorrectedFrequencies"] =
+      json::array({2.25});
+  Refused(changed, "in \"CorrectedFrequencies\" must be an explicitly sampled frequency");
+  changed["Solver"]["SurfaceResponseCorrection"]["CorrectedFrequencies"] = json::array();
+  Refused(changed, "\"CorrectedFrequencies\" must be a non-empty list");
+  changed = config;
+  // Without the route the key is refused at load, by the library check (not here).
+  changed["Solver"]["SurfaceResponseCorrection"].erase("IdentificationV2");
+  CHECK_NOTHROW(IoData(changed, false));
+  changed = config;
+  changed["Problem"]["Type"] = "Eigenmode";
+  changed["Solver"].erase("Driven");
+  changed["Solver"]["Eigenmode"] = {{"Target", 1.0}};
+  Refused(changed, "\"CorrectedFrequencies\" names the points of a driven sweep");
+  CHECK_THROWS_WITH(
+      config::ElectrostaticSolverData(
+          json{{"ResponseCorrection", config["Solver"]["SurfaceResponseCorrection"]}}),
+      Catch::Matchers::ContainsSubstring("it is refused in the electrostatic block"));
+}
+
+// The problem-type refusal of "CorrectedFrequencies" on every rank, not the root's alone:
+// an eigenmode run with the key stops each process by the key's name.
+TEST_CASE("Identification v2 CorrectedFrequencies: refused by name on every rank of an "
+          "eigenmode run",
+          "[config][Serial][Parallel]")
+{
+  const json config = {{"Problem", {{"Type", "Eigenmode"}, {"Output", "test_output"}}},
+                       {"Model", {{"Mesh", "test.msh"}}},
+                       {"Domains", {{"Materials", {{{"Attributes", {1}}}}}}},
+                       {"Boundaries", json::object()},
+                       {"Solver",
+                        {{"Eigenmode", {{"Target", 1.0}}},
+                         {"SurfaceResponseCorrection",
+                          {{"Library", "fabrication-process.json"},
+                           {"TargetInterfaces", {1}},
+                           {"Developer", true},
+                           {"IdentificationV2", true},
+                           {"CorrectedFrequencies", {2.0}}}}}}};
+  int refused = 0;
+  try
+  {
+    const IoData iodata(config, false);
+  }
+  catch (const std::exception &e)
+  {
+    refused = std::string(e.what()).find("\"CorrectedFrequencies\" names the points of a "
+                                         "driven sweep") != std::string::npos;
+  }
+  CHECK(refused == 1);
+  int ranks_refused = refused;  // every rank's own refusal, summed over the ranks
+  Mpi::GlobalSum(1, &ranks_refused, Mpi::World());
+  CHECK(ranks_refused == Mpi::Size(Mpi::World()));
 }
