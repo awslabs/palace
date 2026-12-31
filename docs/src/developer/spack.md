@@ -288,6 +288,42 @@ one for that dependency as well. You can check that Spack finds it with
 spack info local.mfem | head -n 4
 ```
 
+#### Where to Put a Patch
+
+Does *Palace* work without the patch, with the dependency versions of `spack-packages`?
+
+  - **No**: it does not build, crashes, or gives wrong results. Put the patch in the recipe,
+    `spack_repo/local/packages/palace/package.py`.
+  - **Yes**: the patch makes it faster, for example. Put the patch in the package of the
+    dependency in `spack_repo/optional`.
+
+The recipe is also the one of `spack-packages`, where its patches change the dependency
+for every other package in the environment, so it has to carry as few as possible. In both
+cases, add the patch to the superbuild too (`cmake/External*.cmake`).
+
+The `build-test-x64-gcc-recipe` job of the `Spack` workflow builds and tests *Palace*
+without the optional patches. If it fails with your change and the other jobs pass, *Palace*
+needs a patch that is in `spack_repo/optional`: move it to the recipe.
+
+#### Optional Patches of the Dependencies
+
+The other CI jobs and the containers use the optional patches. To use them in your
+environment, list `spack_repo/optional` in `spack.yaml`, before the local repository so
+that it takes precedence:
+
+```yaml
+spack:
+  specs:
+    - local.palace@develop
+  repos:
+    - ~/repos/palace/spack_repo/optional
+    - ~/repos/palace/spack_repo/local
+```
+
+Spack sorts the patches of a dependency by the name of the package that declares them. The
+patches of `hypre`, `libxsmm` and `mfem` in `spack_repo/optional` apply before those of the
+recipe, and the ones of `strumpack` and `superlu_dist` after them.
+
 #### Dependency Versions
 
 The Spack CI jobs build the dependency versions of the superbuild, in
@@ -315,7 +351,8 @@ useful for catching errors early.
 ### Working with source code patches
 
 *Palace* requires some patches in some of the dependencies (primarily MFEM).
-Spack handles this, but there are a few common pitfalls.
+See [Where to Put a Patch](@ref "Where to Put a Patch") to add one. Spack handles
+the patches, but there are a few common pitfalls.
 
 First, patches are evaluated at concretization. This is because patches are
 embedded in the hash, which is computed at concretization. If you are iterating

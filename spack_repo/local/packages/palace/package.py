@@ -197,68 +197,18 @@ class Palace(CMakePackage, CudaPackage, ROCmPackage):
         depends_on("strumpack+openmp", when="+openmp")
         depends_on("strumpack~openmp", when="~openmp")
 
-    # The STRUMPACK version of the superbuild, with
-    # https://github.com/pghysels/STRUMPACK/pull/163 for faster distributed solves, its
-    # fix https://github.com/pghysels/STRUMPACK/pull/164, the solver changes of
-    # https://github.com/pghysels/STRUMPACK/pull/165 for faster distributed triangular
-    # solves with a few right-hand sides, and the copies in extern/patch/STRUMPACK of the
-    # source and CMake changes of https://github.com/pghysels/STRUMPACK/pull/169, which
-    # allow setting the PBLAS block size (see the local strumpack package) and use these
-    # solves only for the block sizes they handle, of the source changes of
-    # https://github.com/pghysels/STRUMPACK/pull/171, which lower the memory of the
-    # distributed solver, of the source changes of the STRUMPACK commits 3f30760d and
-    # 668cd1b8 by the STRUMPACK maintainer, which fix the pivoting of the distributed BLR
-    # fronts (to be removed with the next STRUMPACK release), of the source changes of
-    # https://github.com/pghysels/STRUMPACK/pull/174, which add the option to store the
-    # permutation of the distributed solver once per node, and of the source changes of
-    # https://github.com/pghysels/STRUMPACK/pull/173, which add the option to invert the
-    # triangular factors of the distributed fronts (selective inversion), with
-    # https://github.com/pghysels/STRUMPACK/pull/180 for matrices with 2^31 or more
-    # nonzeros, and with the copies of the source changes of
-    # https://github.com/pghysels/STRUMPACK/pull/176,
-    # https://github.com/pghysels/STRUMPACK/pull/177 and
-    # https://github.com/pghysels/STRUMPACK/pull/178 for the selective inversion, which keep
-    # the triangular factors of the fronts stored compressed, decide the inversion of the
-    # two triangular factors of a front separately, and do not invert a factor U that a
-    # lower bound of its condition number rejects. Kept off the `with` blocks so the Palace
-    # variants are not folded into the patch condition.
+    # The patches of the dependencies, here and below, are the ones that Palace needs to build
+    # and for correct results. The others, mostly for performance, are in spack_repo/optional of
+    # the Palace repository. They are off the `with` blocks so the Palace variants are not
+    # folded into the patch conditions.
+
+    # The STRUMPACK commits 3f30760d and 668cd1b8 (without their other changes), which fix the
+    # pivoting of the distributed BLR fronts, and
+    # https://github.com/pghysels/STRUMPACK/pull/180 for matrices with 2^31 or more nonzeros
     depends_on(
-        "strumpack@8.1.0",
+        "strumpack@8.1:",
         when="@0.20:+strumpack",
         patches=[
-            patch(
-                "https://github.com/pghysels/STRUMPACK/commit/"
-                "4b657da56db958f4e00d2396a8fbb568f5cb3c16.diff?full_index=1",
-                sha256="b9a4d57b05a1790c6858f570d7a2c7fb82b7b4b6d6feaa39a364b0d56fefe092",
-                when="@8.1.0",
-            ),
-            patch(
-                "https://github.com/pghysels/STRUMPACK/commit/"
-                "f94faa48ce857905ef68f2826d05d92218a66e26.diff?full_index=1",
-                sha256="9e5d099fcb55b2a5630ad2fa2ac961bdccabffe3304282183eb911395da2aa4b",
-                when="@8.1.0",
-            ),
-            patch(
-                "https://raw.githubusercontent.com/awslabs/palace/"
-                "0bbc11478dd7faa1a5f89b4f52d34c1205273e1f/extern/patch/STRUMPACK/"
-                "strumpack_pr165.diff",
-                sha256="b5032afa23be7511413e4532c85799e2f89d7ed1a379dde23537f8aa5a116294",
-                when="@8.1.0",
-            ),
-            patch(
-                "https://raw.githubusercontent.com/awslabs/palace/"
-                "2c04dcfe57fa535eb5cfa9c6be71bf788ec6f371/extern/patch/STRUMPACK/"
-                "strumpack_pr169.diff",
-                sha256="4bca6102f23e111f4353f9e57dd58f61dbee95b5030d08b80591a9f4e6eb8117",
-                when="@8.1.0",
-            ),
-            patch(
-                "https://raw.githubusercontent.com/awslabs/palace/"
-                "8a1824f67bfe176f74075e9e3938fa8267c0695f/extern/patch/STRUMPACK/"
-                "strumpack_pr171.diff",
-                sha256="781f79e96d4ff55cc914617885d64f869ea001314841c8c30b94d5073685e71a",
-                when="@8.1.0",
-            ),
             patch(
                 "https://raw.githubusercontent.com/awslabs/palace/"
                 "b87fe1cbf98a5dcd4850c5c967ada69e1c15dea7/extern/patch/STRUMPACK/"
@@ -267,177 +217,26 @@ class Palace(CMakePackage, CudaPackage, ROCmPackage):
                 when="@8.1.0",
             ),
             patch(
-                "https://raw.githubusercontent.com/awslabs/palace/"
-                "10662658723d4d16f672c9d9f50540dc8dd732c9/extern/patch/STRUMPACK/"
-                "strumpack_pr174.diff",
-                sha256="9637614a092f57a708ca773a28f8271f8845662e03af5af45376c8ced3b95735",
-                when="@8.1.0",
-            ),
-            patch(
-                "https://raw.githubusercontent.com/awslabs/palace/"
-                "0b00898094ba6aea3f4f4f55da5e428c6bd40eb5/extern/patch/STRUMPACK/"
-                "strumpack_pr173.diff",
-                sha256="b1c059fd008af16e53f036bdcc9ea14b3d33b79b3a05ad06f12175b46b2e6d06",
-                when="@8.1.0",
-            ),
-            patch(
                 "https://github.com/pghysels/STRUMPACK/commit/"
                 "c5698897e9a0c38599b8935787a4333fc21452d5.diff?full_index=1",
                 sha256="391a89c1b7b9bb8f974a8bb1cb81886f8ed64999be0f8b0e48197e7cc4f35c0a",
                 when="@8.1.0",
             ),
-            patch(
-                "https://raw.githubusercontent.com/awslabs/palace/"
-                "cd74a14c07a0d30b15b6d1006fe60f557d4e9da6/extern/patch/STRUMPACK/"
-                "strumpack_pr176.diff",
-                sha256="03c374e4d4563605ae26f2b4d45c444ce57c600799535c40f4752b61917e2be2",
-                when="@8.1.0",
-            ),
-            patch(
-                "https://raw.githubusercontent.com/awslabs/palace/"
-                "cd74a14c07a0d30b15b6d1006fe60f557d4e9da6/extern/patch/STRUMPACK/"
-                "strumpack_pr177.diff",
-                sha256="b752eaf788b932e5773efef12259256c4b355abfa3190b567eb1b31933401c4b",
-                when="@8.1.0",
-            ),
-            patch(
-                "https://raw.githubusercontent.com/awslabs/palace/"
-                "cd74a14c07a0d30b15b6d1006fe60f557d4e9da6/extern/patch/STRUMPACK/"
-                "strumpack_pr178.diff",
-                sha256="1e521490c2875e6c64752da5705cc8452c2ec37456b1ee5e37f853b9dfa4a21c",
-                when="@8.1.0",
-            ),
         ],
     )
 
-    # The SuperLU_DIST version of the superbuild, with the copies in
-    # extern/patch/superlu_dist of https://github.com/xiaoyeli/superlu_dist/pull/250,
-    # https://github.com/xiaoyeli/superlu_dist/pull/251,
-    # https://github.com/xiaoyeli/superlu_dist/pull/252 and
-    # https://github.com/xiaoyeli/superlu_dist/pull/253 for lower communication costs in
-    # the symbolic factorization, refactorizations and solves, and of
-    # https://github.com/xiaoyeli/superlu_dist/pull/254,
-    # https://github.com/xiaoyeli/superlu_dist/pull/255 and
-    # https://github.com/xiaoyeli/superlu_dist/pull/256 for the solves with a 3D process
-    # grid. Kept off the `with` blocks so the Palace variants are not folded into the patch
-    # condition.
+    # Without ParMETIS, SuperLU_DIST has the METIS ordering since 9.4.0.
+    # https://github.com/xiaoyeli/superlu_dist/pull/254 fixes the solves with a 3D process grid.
     depends_on(
-        "superlu-dist@9.3.1",
+        "superlu-dist@9.4:",
         when="@0.20:+superlu-dist",
         patches=[
             patch(
                 "https://raw.githubusercontent.com/awslabs/palace/"
-                "1fb75437c2a2ed7d75fdb8a055a84b523adfe9a7/extern/patch/superlu_dist/"
-                "superlu_dist_pr250.diff",
-                sha256="d8c22daed9ed89b982f7f12dd62db5509cc5a5a852c6f57bd10b3d7f330273ab",
-                when="@9.3.1",
-            ),
-            patch(
-                "https://raw.githubusercontent.com/awslabs/palace/"
-                "1fb75437c2a2ed7d75fdb8a055a84b523adfe9a7/extern/patch/superlu_dist/"
-                "superlu_dist_pr251.diff",
-                sha256="fbda88f8172a04bc7bbcda7f5fb8e5e697a92d3bd26682e7693703dae03d54f6",
-                when="@9.3.1",
-            ),
-            patch(
-                "https://raw.githubusercontent.com/awslabs/palace/"
-                "1fb75437c2a2ed7d75fdb8a055a84b523adfe9a7/extern/patch/superlu_dist/"
-                "superlu_dist_pr252.diff",
-                sha256="7b84bceb7e45333aaabdf38ce85c19d58aa20febd55bf664c4279669335a47dc",
-                when="@9.3.1",
-            ),
-            patch(
-                "https://raw.githubusercontent.com/awslabs/palace/"
-                "1fb75437c2a2ed7d75fdb8a055a84b523adfe9a7/extern/patch/superlu_dist/"
-                "superlu_dist_pr253.diff",
-                sha256="8de4200968cfc3d8c2d5a5e60ec2c00c624dc6668d510a709dd79eb475ebfa34",
-                when="@9.3.1",
-            ),
-            patch(
-                "https://raw.githubusercontent.com/awslabs/palace/"
-                "9f786de7afad77086a2a3a2bbadfe5eb324bb24b/extern/patch/superlu_dist/"
+                "5ef6ed948ed5efb23f4780bc14840c76a3cb0f22/extern/patch/superlu_dist/"
                 "superlu_dist_pr254.diff",
-                sha256="6e52065a7f276e3db2b1b3a1ca91b3e03131a7a65751ad988a23d3de2b12bd1f",
-                when="@9.3.1",
-            ),
-            patch(
-                "https://raw.githubusercontent.com/awslabs/palace/"
-                "9f786de7afad77086a2a3a2bbadfe5eb324bb24b/extern/patch/superlu_dist/"
-                "superlu_dist_pr255.diff",
-                sha256="686b940b832c560d8fb703f8591cc7f39bedd78646b376142654187973b61bf7",
-                when="@9.3.1",
-            ),
-            patch(
-                "https://raw.githubusercontent.com/awslabs/palace/"
-                "9f786de7afad77086a2a3a2bbadfe5eb324bb24b/extern/patch/superlu_dist/"
-                "superlu_dist_pr256.diff",
-                sha256="f9658bc250bfdb7add6dd7087611f63bc1779eccd60505ea97118fe4f802c17a",
-                when="@9.3.1",
-            ),
-        ],
-    )
-
-    # As in the superbuild, https://github.com/hypre-space/hypre/pull/1650 (builds with
-    # CUDA 13.5), https://github.com/hypre-space/hypre/pull/1651 (hybrid Gauss-Seidel
-    # relaxation without the halo exchange of a zero initial guess), the implementation of
-    # https://github.com/hypre-space/hypre/pull/1652, with fixes (multicomponent vectors in
-    # hybrid Gauss-Seidel and Gaussian elimination), and the copies in extern/patch/hypre of
-    # the patch for AMS with a fixed number of iterations (no residual norms with a zero
-    # tolerance, and the zero flag of the initial guess used and maintained) and of the patch
-    # for the AMS coarse-level agglomeration (a prototype for
-    # https://github.com/hypre-space/hypre/issues/1654), which applies after it. Kept off
-    # the `with` blocks so the Palace variants are not folded into the patch conditions.
-    depends_on(
-        "hypre",
-        when="@0.20:",
-        patches=[
-            patch(
-                "https://github.com/hypre-space/hypre/commit/"
-                "ff50a2832ee666e356f785f0ae8ed3b36f66e30f.patch?full_index=1",
-                sha256="1c9e7d3897a131431b1586cb5139617f2891080975b39ca260158c43460cb494",
-                when="@3.2.0:3.2.1",
-            ),
-            patch(
-                "https://github.com/hypre-space/hypre/commit/"
-                "2f3d54fe8aa3169e4820eeafad4a672922ea77d6.patch?full_index=1",
-                sha256="bb064764fda6d2fcf853821cfad54415a5a234bf67420a0b6fd0c6c59dbe902f",
-                when="@3.2.0:3.2.1",
-            ),
-            patch(
-                "https://raw.githubusercontent.com/awslabs/palace/"
-                "3cc6475f2c247c8f35588b7bbf4f06e58e9fa499/extern/patch/hypre/"
-                "hypre_multicomponent_relax.diff",
-                sha256="fb6f85c347503c9b1d5de7b10caaa542816c3b33bb2af4f73ba10651a7743e2a",
-                when="@3.2.0:3.2.1",
-            ),
-            patch(
-                "https://raw.githubusercontent.com/awslabs/palace/"
-                "a8da5d214eb2992c225fc601b640a097b8766e39/extern/patch/hypre/"
-                "hypre_ams_fixed_iterations.diff",
-                sha256="441d1709c745fc74707087511f3f1bdb2a2924e1502305586ab945f24639bb54",
-                when="@3.2.0:3.2.1",
-            ),
-            patch(
-                "https://raw.githubusercontent.com/awslabs/palace/"
-                "d67d010416475b56381e565001ad168568df15ac/extern/patch/hypre/"
-                "hypre_ams_coarse_agglomeration.diff",
-                sha256="e72059250253adc29275a936a0ab322b9d8f231aa72a486c8c74755dfb2f152c",
-                when="@3.2.0:3.2.1",
-            ),
-        ],
-    )
-
-    # macOS SDK from xcrun (https://github.com/libxsmm/libxsmm/pull/1116), off the `with`
-    # blocks so the Palace variants are not folded into the patch condition
-    depends_on(
-        "libxsmm",
-        when="@develop+libxsmm",
-        patches=[
-            patch(
-                "https://github.com/libxsmm/libxsmm/commit/"
-                "94fc7c10209f20c043d08b53d3df9f9345c78339.diff?full_index=1",
-                sha256="18cdac5e852c070dffee5edeb8480cee6549f36efef61c17f2a5aee3acbc4f54",
-                when="@2.1.0",
+                sha256="2b2b92f6658c04056d5c75d552f7e5ffb2cd9385d296b8bb2ecf7f5208d20bea",
+                when="@9.4.0",
             ),
         ],
     )
@@ -614,20 +413,6 @@ class Palace(CMakePackage, CudaPackage, ROCmPackage):
                 sha256="4613a04c1cad8953b640c415ad093f4206390bc9bc49ad5d7042ec3bb8f6b470",
                 when="@4.10.0",
             ),
-            # https://github.com/mfem/mfem/pull/5353 as it is today, only for MFEM after
-            # 4.10.0: the pull request from the commit of MFEM master that is merged into
-            # it (dfa8f4e...bac7e22), without its CHANGELOG entry, which does not apply to
-            # the CHANGELOG of MFEM master. It stands for the two patches above, since
-            # MFEM master has mfem/mfem#5711 and the pull request applies the
-            # DofTransformation in its delta assembly the same way (remove once the pull
-            # request is merged upstream and Lookahead flags it)
-            patch(
-                "https://raw.githubusercontent.com/awslabs/palace/"
-                "ced75cfd261f92b7fbcb577c40704fe0fdec3802/extern/patch/mfem/"
-                "mfem_pr5353_develop.diff",
-                sha256="17f06d2bf113d728d95af757e4c038d77288ad881ad48f41943515548b38885e",
-                when="@4.10.1:",
-            ),
             # https://github.com/mfem/mfem/pull/5494 (from the PR range)
             patch(
                 "https://github.com/mfem/mfem/compare/"
@@ -658,31 +443,12 @@ class Palace(CMakePackage, CudaPackage, ROCmPackage):
                 sha256="97ddf27f24f7595b411a00eb3426d4675b2bdfc0a3f797f330cbb483281272fc",
                 when="@4.10:",
             ),
-            # https://github.com/mfem/mfem/pull/5698 (narrow to @4.10.0 once
-            # merged upstream and Lookahead flags it)
+            # https://github.com/mfem/mfem/pull/5698
             patch(
                 "https://github.com/mfem/mfem/commit/"
                 "e38d2e051b05ba10e27eeb96dfc556ce6424c649.diff?full_index=1",
                 sha256="ea248283d410f4d0cb98fff988aa34cd9d75bd57998f8d01cbbd4377139f3ea3",
-                when="@4.10:",
-            ),
-            # https://github.com/mfem/mfem/pull/5698, two later commits of the same pull
-            # request, only for MFEM after 4.10.0, where the point matrices of the
-            # refinement transformations are DenseMatrixStack: the second commit declares
-            # them so in NCMesh::GetRootTransforms. The first one renames the parameter of
-            # that function, and the second is written against the new name (remove both
-            # once the pull request is merged upstream and Lookahead flags them)
-            patch(
-                "https://github.com/mfem/mfem/commit/"
-                "96e6cce0aa2fa8c9603251137b8fe3c5895e9a7e.diff?full_index=1",
-                sha256="e75a210ce208f288e042414c792dbb7a9fcda0309f538204885cbfc4fd95c9b5",
-                when="@4.10.1:",
-            ),
-            patch(
-                "https://github.com/mfem/mfem/commit/"
-                "f452170f0782e90d24cfb655eabc10c28f639c05.diff?full_index=1",
-                sha256="ff02a291c5c099c3d55e4d0167338f9d76143291f5e0c842f8971f40550a6336",
-                when="@4.10.1:",
+                when="@4.10.0",
             ),
             # https://github.com/mfem/mfem/pull/5610
             patch(
@@ -706,15 +472,6 @@ class Palace(CMakePackage, CudaPackage, ROCmPackage):
                 "d7d1f7f944d81f6f30a62a59ad70bf10f6ca1810.diff?full_index=1",
                 sha256="343b7d3b1762dd1edcbeacf9c80088b9993ec2a5e19fe578ef2e47a76b8cec14",
                 when="@4.10.0",
-            ),
-            # https://github.com/mfem/mfem/pull/5721 (c79f309), without its CHANGELOG
-            # entry (narrow to @4.10.0 once merged upstream and Lookahead flags it)
-            patch(
-                "https://raw.githubusercontent.com/awslabs/palace/"
-                "ced75cfd261f92b7fbcb577c40704fe0fdec3802/extern/patch/mfem/"
-                "mfem_pr5721.diff",
-                sha256="fab2cfd281681aa3e79f1779137ed9ffe56cd697d0d847cce1fbdecfce84c382",
-                when="@4.10:",
             ),
             # https://github.com/mfem/mfem/pull/5731: setters for the supernode sizes of
             # SuperLUSolver
@@ -740,31 +497,13 @@ class Palace(CMakePackage, CudaPackage, ROCmPackage):
                 sha256="da325c815dc513f0bc9fc32c17757e82144eaeee5ad734d8b537e816e630c856",
                 when="@4.10.0",
             ),
-            # https://github.com/mfem/mfem/pull/5780: without GPU support in hypre,
-            # HypreParVector wraps the host data of hypre as MemoryType::HOST, so that the
-            # debug device does not protect its pages
-            patch(
-                "https://raw.githubusercontent.com/awslabs/palace/"
-                "48f86fa81ed110995e8bf6eda738650673077b2c/extern/patch/mfem/"
-                "mfem_pr5780.diff",
-                sha256="07c7214581cb5c11a4999e7bc473a67a16ae6a400c7220e1b2d743600fdee6f4",
-                when="@4.10.0",
-            ),
             # https://github.com/mfem/mfem/pull/5436: a process without elements reads
             # the nodes of its part of a mesh
             patch(
                 "https://raw.githubusercontent.com/awslabs/palace/"
-                "cf89d7a4a3b7a34010ef70afccc33c6f6a784224/extern/patch/mfem/"
+                "9ca470aa918a40bcd1294e386f061428fb16d5b9/extern/patch/mfem/"
                 "mfem_pr5436.diff",
-                sha256="5affda3dcb7f749ea6e3f19633f00ec65b469635dc1e421d2517ef0a7c05e081",
-                when="@4.10.0",
-            ),
-            # https://github.com/mfem/mfem/pull/5791: ParMesh::PrintInfo reduces defined
-            # element sizes from a process without elements
-            patch(
-                "https://github.com/mfem/mfem/commit/"
-                "74e2b71ebf798d0e64c9be3c0792eb3759dc58a4.diff?full_index=1",
-                sha256="16843fe49626ded2f85e4f883a65128c2ad218ce56e41c6974f6a9d5828e5850",
+                sha256="1fd8b4e6dd1581b21d9db50639b911da7d13a69928a811d8673e7317dff648ca",
                 when="@4.10.0",
             ),
         ],
@@ -774,16 +513,6 @@ class Palace(CMakePackage, CudaPackage, ROCmPackage):
         "mfem",
         when="@develop",
         patches=[
-            # https://github.com/mfem/mfem/pull/5754 (narrow to @4.10.0 once merged upstream and
-            # Lookahead flags it): a conforming parallel space builds its prolongation again on
-            # all processes when it is updated
-            patch(
-                "https://raw.githubusercontent.com/awslabs/palace/"
-                "7cd9da1d2e2c77e4e272f668504f5e2f90de756a/extern/patch/mfem/"
-                "mfem_pr5754.diff",
-                sha256="8a5cfeaf4fa4d7f9e9fe656413096beb8bad0d6ac46558c3484a368e1695577a",
-                when="@4.10:",
-            ),
             # https://github.com/mfem/mfem/pull/5817 (narrow to @4.10.0 once merged upstream
             # and Lookahead flags it): parallel spaces on nonconforming meshes with prisms
             # constrain the interior edges of master faces whose slave faces are on other

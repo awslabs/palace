@@ -10,6 +10,9 @@ This directory contains patches for upstream
 build correctly. These patches address upstream issues, apply urgent fixes
 before PRs are merged, and ensure CI stability.
 
+The patches of the sources of the dependencies are not here: the ones that Palace needs
+are in its recipe (`spack_repo/local`), and the others in `spack_repo/optional`.
+
 Generate patches using `git diff` with the `.diff` extension:
 
 ```bash

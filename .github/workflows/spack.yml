@@ -113,6 +113,21 @@ jobs:
           toolchain: intel-oneapi
           additional-test-cases: transmon_coarse
 
+  # The Palace recipe alone, as users of spack-packages have it, without the optional patches
+  # of the dependencies that the other jobs add
+  build-test-x64-gcc-recipe:
+    needs: filter
+    if: needs.filter.outputs.test == 'true'
+    runs-on: [self-hosted, x64]
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: ./.github/actions/palace-ci
+        with:
+          toolchain: gcc
+          optional-patches: 'false'
+          additional-test-cases: transmon_coarse
+
   build-test-arm64-gcc:
     needs: filter
     if: needs.filter.outputs.test == 'true'
@@ -167,6 +182,7 @@ jobs:
       - build-x64-gcc-openmp
       - build-test-x64-llvm
       - build-test-x64-intel
+      - build-test-x64-gcc-recipe
       - build-test-arm64-gcc
       - build-test-arm64-llvm
       - build-test-arm64-gcc-armpl

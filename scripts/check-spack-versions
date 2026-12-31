@@ -70,7 +70,7 @@ ALLOWED = {
     # The CUDA files of Palace do not compile with fmt 12.2.0 and 12.2.1, which lack
     # fmtlib/fmt#4813, so the superbuild builds 12.1.0, which Spack builds only with CUDA
     # (Umpire requires it)
-    ("fmt", "12.1.0", "12.2.0"),
+    ("fmt", "12.1.0", "12.2.1"),
 }
 
 ENTRY = re.compile(r'^\s*set\(EXTERN_(\w+?)_(GIT_TAG|URL)\s+"([^"]*)"', re.M)

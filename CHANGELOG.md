@@ -498,6 +498,11 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     ([catchorg/Catch2#3239](https://github.com/catchorg/Catch2/issues/3239)), so that the
     unit tests on MFEM's debug device and on GPUs failed.
     [PR 1383](https://github.com/awslabs/palace/pull/1383).
+  - Updated SuperLU_DIST and LIBXSMM.
+    [PR 1440](https://github.com/awslabs/palace/pull/1440).
+  - The Spack recipe only has the dependency patches that *Palace* needs for correct
+    results. The others are in `spack_repo/optional`.
+    [PR 1440](https://github.com/awslabs/palace/pull/1440).
 
 ## [0.20.0] - 2026-11-23
 

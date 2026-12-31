@@ -30,7 +30,11 @@ inputs:
   spack-packages-commit:
     description: 'spack-packages commit used by the builtin Spack repository'
     required: false
-    default: '83a7913e7f6e0f46b403dca3f1bba7598d3d188e'
+    default: 'a2cf61f905c78bffcb2c2cc6ea603be13b81f338'
+  optional-patches:
+    description: 'Apply the optional patches of the dependencies, in spack_repo/optional'
+    required: false
+    default: 'true'
   test-cases:
     description: 'Test cases: "default", "long", or space-separated list'
     required: false
@@ -226,8 +230,12 @@ runs:
         CUDAEOF
         fi
 
+        echo "  repos:" >> spack.yaml
+        if [[ "${{ inputs.optional-patches }}" == "true" ]]; then
+          # Before spack_repo/local, to take precedence over it
+          echo "  - spack_repo/optional" >> spack.yaml
+        fi
         cat << EOF >> spack.yaml
-          repos:
           - spack_repo/local
           mirrors:
             spack:

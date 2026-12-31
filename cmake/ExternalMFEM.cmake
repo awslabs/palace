@@ -559,12 +559,12 @@ download_patch(MFEM_PATCH_FILES "${MFEM_PATCH_DIR}"
 )
 # https://github.com/mfem/mfem/pull/5436
 # A process without elements reads the nodes of its part of a mesh: Mesh::Loader takes
-# their vector dimension from their space, not from a typical element. Its test is placed
-# after those of mfem#5761, where Spack applies the version without them with fuzz.
+# their vector dimension from their space, not from a typical element. Without its test, so
+# that it applies with any set of the other patches.
 download_patch(MFEM_PATCH_FILES "${MFEM_PATCH_DIR}"
   mfem_pr5436.diff
-  "https://raw.githubusercontent.com/awslabs/palace/9823b1a10c05cf62a418fdf3a56813695e8a0315/extern/patch/mfem/mfem_pr5436.diff"
-  9c1413680457c5d8b0558dc35888f63c8af1b979332d8fa31a61796639964dd0
+  "https://raw.githubusercontent.com/awslabs/palace/9ca470aa918a40bcd1294e386f061428fb16d5b9/extern/patch/mfem/mfem_pr5436.diff"
+  1fd8b4e6dd1581b21d9db50639b911da7d13a69928a811d8673e7317dff648ca
 )
 # https://github.com/mfem/mfem/pull/5791
 # ParMesh::PrintInfo reduces defined element sizes and condition numbers from a process

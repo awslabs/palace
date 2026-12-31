@@ -75,6 +75,11 @@ about the available configuration options and dependencies can be found using
 tutorial](https://spack-tutorial.readthedocs.io/en/latest/tutorial_basics.html)
 for an introduction.
 
+The recipe patches the dependencies only where *Palace* needs it for correct results. The
+containers and the build from source also have patches that make some of the dependencies
+faster. To add them to a Spack build, see the
+[developer documentation](@ref "Optional Patches of the Dependencies").
+
 If you are developing *Palace*, refer to the [Working with
 Spack](developer/spack.md) page.
 
