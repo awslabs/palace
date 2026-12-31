@@ -4015,12 +4015,16 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     every owned end inside a metal curve is a station, but an end whose station would fold the
     band's first row at its curve's end point is recorded unmatched): an owned stretch's end at
     s <= r / tan(w / 2) from an end point of its metal curve (w the narrower of the curve's two
-    side wedges there whose neighbouring curve is metal; r the vertex ladder's r) makes no
+    side wedges there whose neighbouring curve is metal; r the first row of the attempt the
+    level is made from, so that an end has one answer at every level of a model: a finer level
+    of the junction-gap class, whose vertex ladder is not held, reads it from the mesh job's
+    19th token, written only there) makes no
     station (`far_law.jl` `cure_cuts`): the band's quad there would not be strictly convex and
     the band mesher refused the model (NO-MESH), at 90-degree vertices and at joints of a few
     degrees that are no ladder vertex alike. The end is listed in the thick mesh's
     `band.cure.unmatched_ends`, so in `build.json` `far.cure`, with its `vertex`, its
-    `distance_um` from it and `fold_bound_um`; `unmatched` counts it. The vertex ladder keeps
+    `distance_um` from it and `fold_bound_um`; `unmatched` counts it; `far.cure.at_vertex`
+    lists each such end once. The vertex ladder keeps
     its first rung at 2 r / tan(phi / 2) or more (phi <= w), so no station of a mesh the recipe
     made before lies inside the bound: every model the recipe built builds to the same bytes and
     the recipe names do not move. A STATED LIMIT: an end a fraction of a nanometre beside a
