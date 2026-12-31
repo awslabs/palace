@@ -80,6 +80,9 @@ class ResumeRecord:
             with open(b) as f:
                 if json.load(f) != binding:
                     raise ValueError("PLAN-RESUME: %s was made for other inputs: a person removes it" % path)
+        elif set(os.listdir(path)) != {"store"} or os.listdir(os.path.join(path, "store")):   # work, no binding
+            raise ValueError("PLAN-RESUME: %s holds work but no binding.json (a removal cut short, or not a record of "
+                             "this step): a person removes it" % path)
         else:
             _replace(b, lambda f: f.write(json.dumps(binding, sort_keys=True).encode()))
 
@@ -103,7 +106,20 @@ class ResumeRecord:
         _replace(os.path.join(self.path, "greedy.npz"), lambda f: np.savez(f, **state))
 
     def remove(self):
-        shutil.rmtree(self.path, ignore_errors=True)
+        remove_record(self.path)
+
+
+def remove_record(path):
+    """the resume record at PATH removed with its binding.json last: a removal cut short (a SIGKILL) leaves a record that
+    still names its inputs (the same command takes it up or ends its removal), never work without a binding."""
+    if os.path.isdir(path):
+        for f in sorted(os.listdir(path), key=lambda f: f == "binding.json"):
+            p = os.path.join(path, f)
+            try:   # as before, an error ignored (a record left with work and no binding is refused by name)
+                shutil.rmtree(p) if os.path.isdir(p) and not os.path.islink(p) else os.remove(p)
+            except OSError:
+                pass
+    shutil.rmtree(path, ignore_errors=True)
 
 
 class Progress:

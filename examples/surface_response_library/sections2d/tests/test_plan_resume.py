@@ -9,6 +9,7 @@ import io
 import json
 import os
 import random
+import shutil
 import signal
 import tempfile
 import time
@@ -101,6 +102,19 @@ class Resume(unittest.TestCase):
             PL.plan(self.ms, self.sh, self.w + 1, T_R, resume_dir=d)
         self.assertTrue(str(x.exception).startswith("PLAN-RESUME"), str(x.exception))
 
+    def test_the_record_s_removal_takes_its_binding_last_and_work_without_a_binding_is_refused_by_name(self):
+        d, gone = os.path.join(self.tmp.name, "r"), []
+        PL.plan(self.ms, self.sh, self.w, T_R, resume_dir=d)   # a finished plan's record (the step removes it)
+        rm, tree = os.remove, shutil.rmtree
+        with mock.patch.object(os, "remove", lambda p: (gone.append(os.path.basename(p)), rm(p))), \
+                mock.patch.object(shutil, "rmtree", lambda p, **k: (gone.append(os.path.basename(p)), tree(p, **k))):
+            PL.remove_record(d)
+        self.assertEqual((gone[-2:], os.path.exists(d)), (["binding.json", "r"], False))
+        PL.plan(self.ms, self.sh, self.w, T_R, resume_dir=d)
+        os.remove(os.path.join(d, "binding.json"))   # a removal cut short with its binding first: work, no binding
+        with self.assertRaises(ValueError) as x:
+            PL.plan(self.ms, self.sh, self.w + 1, T_R, resume_dir=d)
+        self.assertTrue(str(x.exception).startswith("PLAN-RESUME") and "no binding.json" in str(x.exception))
 
 
 def slowed_plan(ms, sh, w, d, nproc):
@@ -269,18 +283,18 @@ class NoScratchStoreLeft(unittest.TestCase):
 
 class WholeBesideRecord(unittest.TestCase):
     def test_a_stop_after_the_rename_is_ignored_and_a_restart_beside_the_record_ends_0(self):
-        real = PF.shutil.rmtree
+        real = PL.remove_record
 
-        def ended_here(path, *a, **k):   # a SIGTERM as the record is to be removed, which is left as a SIGKILL leaves it
+        def ended_here(path):   # a SIGTERM as the record is to be removed, which is left as a SIGKILL leaves it
             if path != out + PF.RESUME_SUFFIX:
-                return real(path, *a, **k)
+                return real(path)
             os.kill(os.getpid(), signal.SIGTERM)
         with tempfile.TemporaryDirectory() as tmp:
             st_dir, rec_dir = station_files(tmp)
             args, out = ["--stations", st_dir, "--record", rec_dir, "--out"], os.path.join(tmp, "PLAN.json")
             said = io.StringIO()
             with mock.patch("sys.stdout", said), mock.patch("sys.stderr", new_callable=io.StringIO):
-                with mock.patch.object(PF.shutil, "rmtree", ended_here):
+                with mock.patch.object(PL, "remove_record", ended_here):
                     self.assertEqual(PF.main(args + [out]), 0)   # the stop after the file's rename is ignored
                 self.assertTrue(os.path.isfile(os.path.join(out + PF.RESUME_SUFFIX, "binding.json")))
                 ref = open(out, "rb").read()

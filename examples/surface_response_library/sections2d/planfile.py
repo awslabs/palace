@@ -37,7 +37,6 @@ import hashlib
 import json
 import os
 import resource
-import shutil
 import time
 
 import numpy as np
@@ -85,7 +84,7 @@ def whole_beside_record(out, sets, state):
     with open(out, "rb") as f:
         data = f.read()
     rec = json.loads(data)["record"]
-    shutil.rmtree(out + RESUME_SUFFIX, ignore_errors=True)
+    PL.remove_record(out + RESUME_SUFFIX)   # its binding.json last
     state.update(done=rec["members"] - rec["unserved"], total=rec["members"])
     print("PLANFILE OK %s sha256=%s whole (renamed before its call ended; its record removed)" % (out, hashlib.sha256(data).hexdigest()))
     return 0
@@ -207,7 +206,7 @@ def run_step(a, state):
             raise
         print("PLANFILE FAILED DISK-FULL (%s: %s)" % (type(err).__name__, err))
         return 2
-    shutil.rmtree(a.out + RESUME_SUFFIX, ignore_errors=True)  # the file is whole: the plan's resume record has served
+    PL.remove_record(a.out + RESUME_SUFFIX)  # the file is whole: the plan's resume record has served (its binding last)
     state.update(done=doc["record"]["members"] - doc["record"]["unserved"], total=doc["record"]["members"])
     peak = max(resource.getrusage(w).ru_maxrss for w in (resource.RUSAGE_SELF, resource.RUSAGE_CHILDREN)) / 2**20
     print("PLANFILE OK %s reps=%d problems=%d sha256=%s wall=%.0fs peak_gb=%.2f"
