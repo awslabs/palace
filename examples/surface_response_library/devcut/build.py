@@ -164,7 +164,8 @@ def cure_record(d, ends_file, steps):
     """THE CURE'S COUNT of a build in the far recipe (build.json far.cure): over each meshed step of STEPS, the cure record
     (band.cure) of its thick meshes (the own plane's: the one mesh of a step given the ends): the ends given, matched and
     unmatched summed over the meshes, the unmatched ends with their mesh and distance, the shortest interval of a cut
-    curve; a meshed step with no cure record while the ends file holds ends is named in without_record."""
+    curve; a meshed step with no cure record while the ends file holds ends is named in without_record; the ends of the
+    fold form (their station would fold the band at a joint: far_law.jl) once each in at_vertex (absent: none)."""
     with open(ends_file) as f:
         n = len(json.load(f)["ends"])
     out = {"ends_per_mesh": n, "meshes": [], "ends": 0, "matched": 0, "unmatched": 0, "unmatched_ends": [],
@@ -181,6 +182,12 @@ def cure_record(d, ends_file, steps):
             out["unmatched_ends"] += [dict(u, mesh=name) for u in c["unmatched_ends"]]
             s = [x for x in (out["shortest_interval_um"], c.get("shortest_interval_um")) if x is not None]
             out["shortest_interval_um"] = min(s) if s else None
+    once = {}   # the fold form's ends ('vertex'), each once: one answer an end at every level of the build, by its attempt's r
+    for u in out["unmatched_ends"]:
+        if "vertex" in u:
+            once.setdefault((u["x"], u["y"]), {k: u[k] for k in ("x", "y", "vertex", "distance_um", "fold_bound_um")})
+    if once:
+        out["at_vertex"] = list(once.values())
     return out
 
 

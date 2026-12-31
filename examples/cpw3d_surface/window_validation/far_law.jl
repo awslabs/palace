@@ -38,11 +38,14 @@ const CURE_RECORD = Ref{Any}(CURE_ZERO)
 # phi <= w (vertex_ladder_stations), twice the bound or more: only the cure can put a station inside it. So an end at
 # s <= r / tan(w / 2) from an end point of its curve makes NO station: it is recorded unmatched with that end point and its
 # distance (CURE_RECORD[].folds). w is the smaller of the curve's two side wedges at J whose neighbouring curve is metal
-# (a side ending at a non-metal curve, a wall end, takes no bound); r is the ladder's r (the band's first row where the
-# ladder is not held; the base level's where it is: an end without a station at the base has none at any held level).
+# (a side ending at a non-metal curve, a wall end, takes no bound); r is the first row of the attempt the mesh's level is
+# made from (the model's base or its retry: CURE_FOLD_R_UM, the job's 19th token, where it is not the ladder's r, as at a
+# finer level of a class whose ladder is not held): ONE ANSWER AN END AT EVERY LEVEL OF A MODEL, by the base's bound.
 const CURE_SIDE_WEDGES = Ref(Dict{Tuple{Int32, Int32}, Float64}())   # (curve tag, end point tag) => w (rad), w < pi
+const CURE_FOLD_R_UM = Ref(NaN)   # the attempt's r for the fold (devcut/mesher.jl sets it each job); NaN: the ladder's r
 cure_fold_um(curve, k::Int, radial_um::Float64) =
-    (w = get(CURE_SIDE_WEDGES[], (curve.tag, curve.points[k]), NaN); isnan(w) ? -Inf : radial_um / tan(0.5 * w))
+    (w = get(CURE_SIDE_WEDGES[], (curve.tag, curve.points[k]), NaN);
+     isnan(w) ? -Inf : (isnan(CURE_FOLD_R_UM[]) ? radial_um : CURE_FOLD_R_UM[]) / tan(0.5 * w))
 # CURE_SIDE_WEDGES of a plan's curves (every curve, metal or not, by its end point tags): around each point the curves'
 # bearings in order; for a metal curve the gap to its neighbour on each side whose neighbour is metal; the smaller kept
 function cure_side_wedges(curves)

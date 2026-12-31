@@ -116,3 +116,18 @@ end
     @test length(u) == 2 && u[1]["y"] == 2.0e-5 && !haskey(u[1], "vertex")
     @test u[2]["x"] == 0.004 && u[2]["vertex"] == [0.0, 0.0] && u[2]["distance_um"] == 0.004 && u[2]["fold_bound_um"] ≈ RAD
 end
+@testset "one answer an end at every level of a model: a finer level decides by its attempt's r (CURE_FOLD_R_UM)" begin
+    e, w, half = STAR[1], Dict((Int32(1), Int32(10)) => 0.5pi), 0.5 * RAD   # a 90-degree joint; the finer level's r
+    function at_level(fold_r)
+        P.CURE_ENDS[], P.CURE_SIDE_WEDGES[], P.CURE_RECORD[], P.CURE_FOLD_R_UM[] = [(0.007, 0.0)], w, P.CURE_ZERO, fold_r
+        try
+            return first(P.cure_curve_nodes(e, T, half, 0.5pi, NaN)), P.CURE_RECORD[]
+        finally
+            P.CURE_ENDS[], P.CURE_SIDE_WEDGES[], P.CURE_FOLD_R_UM[] = Tuple{Float64, Float64}[], NO_WEDGES, NaN
+        end
+    end
+    n, rec = at_level(NaN)   # the level's own r (bound 5 nm): its quad is convex at 7 nm, a station
+    @test at(n, 0.007) && isempty(rec.folds)
+    n, rec = at_level(RAD)   # the base's r (bound 10 nm): no station at this level either, the base's bound recorded
+    @test !at(n, 0.007) && length(rec.folds) == 1 && rec.folds[1][6] ≈ RAD
+end
