@@ -171,7 +171,9 @@ cutcell::PartitionCellRules DeviceCellRules(const mfem::ParFiniteElementSpace &f
 // THE DEVICE CELLS' ENERGIES OF FIELD PART f ON RULES FORMED (ruling WR-R34): record[i]
 // the record at f of the rules' i-th wanted slot; what DeviceCellEnergies sets, bit for
 // bit, with the same refusals (a record not one a slot is refused as one outside the
-// root's); its stage line. Collective.
+// root's); its stage line, with the rule points the integrand's tables of gradients
+// evaluated past their bound (ReferenceValueTable::GradientsPastCapOfProcess) summed over
+// the ranks. Collective.
 void DeviceCellEnergies(const cutcell::PartitionCellRules &rules,
                         const mfem::ParFiniteElementSpace &fespace,
                         const cutcell::CellIntegrand &q,

@@ -784,12 +784,23 @@ void DeviceCellEnergies(const cutcell::PartitionCellRules &rules,
   EnergyScaleOrThrow(to_joule);
   MPI_Comm comm = fespace.GetComm();
   StopOnAnyRank(comm, SlotRecordsRefusal(comm, record, rules.slots, f, records));
+  const std::size_t past_before = cutcell::ReferenceValueTable::GradientsPastCapOfProcess();
   const auto e = cutcell::ApplyPartitionCellRules(rules, fespace, q, epsilon);
+  // The rule points the integrand's tables of gradients evaluated past their bound, summed
+  // over the ranks (each such point is evaluated as before: slower, not different).
+  auto past = static_cast<std::int64_t>(
+      cutcell::ReferenceValueTable::GradientsPastCapOfProcess() - past_before);
+  Mpi::GlobalSum(1, &past, comm);
   if (Mpi::Root(comm))
   {
     SetDeviceCellRecords(e, record, to_joule, records);
   }
-  PrintServingStage(comm, fmt::format("the device cells' energies, part {}", f), started);
+  PrintServingStage(
+      comm,
+      fmt::format("the device cells' energies, part {} (rule points past the kept "
+                  "gradients' bound: {})",
+                  f, past),
+      started);
 }
 
 void DeviceCellEnergiesStreamed(const mfem::ParFiniteElementSpace &fespace,
