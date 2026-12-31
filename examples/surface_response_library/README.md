@@ -57,8 +57,9 @@ configuration. This directory holds the Python package `devcut/`:
     two-plane cut's per-plane thick meshes are joined with the same pinned Gmsh. In the far
     recipe the own plane's thick mesh takes each owned end inside a metal curve as a station
     (the cut's cure, `far_law.jl`), but an end within r / tan(w / 2) of an end point of its
-    curve (w the curve's narrower side wedge there; r the first row of the attempt the level is
-    made from, one answer an end at every level of a model) would fold the band's first row: it makes
+    curve (w the narrower of the curve's two side wedges there whose neighbouring curve is metal;
+    r the first row of the attempt the level is made from, one answer an end at every level of a
+    model) would fold the band's first row: it makes
     no station and is listed unmatched with that end point (`build.json` `far.cure`
     `unmatched_ends`, key `vertex`). A STATED LIMIT, in two forms: an end just outside that bound
     (1.0006 times it, beside a 90-degree end point), where the band's first-row quad is nearly a
