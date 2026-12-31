@@ -1,0 +1,238 @@
+diff --git a/src/sparse/ordering/MatrixReorderingMPI.cpp b/src/sparse/ordering/MatrixReorderingMPI.cpp
+index 281d80ed..8d83270f 100644
+--- a/src/sparse/ordering/MatrixReorderingMPI.cpp
++++ b/src/sparse/ordering/MatrixReorderingMPI.cpp
+@@ -647,6 +647,18 @@ namespace strumpack {
+       auto sub_etree =
+         spsymetree(my_sub_graph.ptr(), my_sub_graph.ptr()+1,
+                    my_sub_graph.ind(), sub_n, lo);
++      if (opts.reordering_method() == ReorderingStrategy::METIS_TREE &&
++          pts1::mtb_isolated()) { // LAB: the switch
++        // the rows without off-diagonal elements, which are the first
++        // of the subgraph, join the fronts of leaves of the tree
++        std::vector<bool> isolated(sub_n);
++        for (integer_t i=0; i<sub_n; i++)
++          isolated[i] = std::all_of
++            (my_sub_graph.ind()+my_sub_graph.ptr(i),
++             my_sub_graph.ind()+my_sub_graph.ptr(i+1),
++             [&](integer_t c) { return c == lo + i; });
++        metis_tree_attach_isolated(sub_etree, isolated);
++      }
+       auto seps = separators_from_etree(sub_etree, post);
+       ltree_ = SeparatorTree<integer_t>(seps);
+       for (integer_t i=0; i<sub_n; i++) {
+diff --git a/src/sparse/ordering/MetisTreeReordering.hpp b/src/sparse/ordering/MetisTreeReordering.hpp
+index ea268e7f..fbf5a038 100644
+--- a/src/sparse/ordering/MetisTreeReordering.hpp
++++ b/src/sparse/ordering/MetisTreeReordering.hpp
+@@ -76,6 +76,17 @@
+  * on their side of the middle of the range in both (see the loop in
+  * metis_tree_nested_dissection), so that fewer rows change process.
+  *
++ * Rows without off-diagonal elements (the rows of eliminated
++ * unknowns, for instance) are not part of the graph that is split.
++ * They can be anywhere in the ordering, but METIS leaves the vertices
++ * without edges on one side of a separator, so that level after level
++ * they would gather in a few subtrees, whose rows need no work: the
++ * solver, which gives every subtree processes in proportion to its
++ * work, would let one process factor and solve all of them. They are
++ * dealt evenly to the leaves instead, in the order of the matrix, and
++ * come first in their leaf. In the local tree of a leaf they join the
++ * fronts of its leaves (see metis_tree_attach_isolated).
++ *
+  * Every message goes from the first process of a range to a process
+  * that waits for exactly this message, and METIS is deterministic, so
+  * the ordering only depends on the gathered graph, with the order of
+@@ -100,6 +111,70 @@ namespace strumpack {
+                     std::min(integer_t(P), n / min_rows_per_leaf));
+   }
+ 
++  /**
++   * Makes the isolated vertices of a graph part of the fronts of the
++   * leaves of its elimination tree. etree[i] is the parent of vertex
++   * i, or the number of vertices for a root, and isolated[i] says
++   * that vertex i has no neighbour in the matrix, so that it is a
++   * root without children (a vertex that is not is left alone).
++   *
++   * The separator tree that separators_from_etree builds from an
++   * elimination forest joins its trees below a front without rows,
++   * in two halves with the same number of vertices: the isolated
++   * vertices, two fronts each, end up together on one side, which
++   * needs no work, and where the proportional mapping has several
++   * processes for the two sides, one of them gets nothing else.
++   * Here an isolated vertex becomes the only child of the next
++   * vertex after it that is a leaf of the elimination tree, and the
++   * parent of the isolated vertex that was given to this leaf before
++   * it: separators_from_etree puts a vertex in the front of its only
++   * child, so these vertices take the first columns of the front of
++   * that leaf. This adds no front and couples no unknowns: the new
++   * columns of the front are zero outside its diagonal. A leaf gets
++   * as many isolated vertices as it takes to place all of them, but
++   * not more than 16, to bound the size of its front; isolated
++   * vertices without a leaf after them, or beyond this bound, stay
++   * roots.
++   */
++  template<typename integer_t> void
++  metis_tree_attach_isolated(std::vector<integer_t>& etree,
++                             const std::vector<bool>& isolated) {
++    const integer_t n = etree.size(), max_per_leaf = 16;
++    // single[i]: an isolated vertex; leaf[i]: a leaf that is not
++    std::vector<bool> leaf(n, true), single(n);
++    for (integer_t i=0; i<n; i++)
++      if (etree[i] != n) leaf[etree[i]] = false;
++    for (integer_t i=0; i<n; i++) {
++      single[i] = isolated[i] && leaf[i] && etree[i] == n;
++      if (single[i]) leaf[i] = false;
++    }
++    const integer_t nr_single =
++      std::count(single.begin(), single.end(), true),
++      nr_leaves = std::count(leaf.begin(), leaf.end(), true);
++    if (!nr_single || !nr_leaves) return;
++    const integer_t per_leaf =
++      std::min(max_per_leaf, (nr_single + nr_leaves - 1) / nr_leaves);
++    // next is the leaf that gets isolated vertices, of which last is
++    // the latest of count
++    integer_t next = 0, count = 0, last = 0;
++    for (integer_t i=0; i<n; i++) {
++      if (!single[i]) continue;
++      if (next <= i) {
++        next = i + 1;
++        count = 0;
++      }
++      while (next < n && !leaf[next]) next++;
++      if (next == n) break;
++      if (count) etree[last] = i;
++      etree[i] = next;
++      last = i;
++      if (++count == per_leaf) {
++        next++;
++        count = 0;
++      }
++    }
++  }
++
+   /**
+    * Vertex separator of the graph (xadj, adj) from METIS: part[i]
+    * becomes 0 or 1 for a vertex of one of the two parts and 2 for a
+@@ -312,7 +387,8 @@ namespace strumpack {
+    * output perm[i] is the position of row i in the new ordering; not
+    * used on the other processes
+    * \param tree on output, on every process, the distributed
+-   * separator tree: leaf k is the subgraph of process k
++   * separator tree: leaf k is the subgraph of process k, and starts
++   * with its share of the rows without off-diagonal elements
+    * \return 0, or the error code of METIS (on every process)
+    */
+   template<typename scalar_t,typename integer_t> int
+@@ -325,18 +401,42 @@ namespace strumpack {
+     MetisTreeGraph<integer_t> g;
+     pts1::Timer lab_steps; // LAB
+     double lab_split = 0., lab_send = 0., lab_leaf = 0.;
++    // the rows without off-diagonal elements (on the root), which
++    // are not in the graph: see the top of this file
++    std::vector<integer_t> isolated;
+     if (auto Aseq = A.gather_graph()) { // only root
+-      g.xadj.reserve(n+1);
++      // vertex[i] is the vertex of row i, -1 for an isolated row (no
++      // off-diagonal element in its row and in its column)
++      std::vector<idx_t> vertex(n, -1);
++      for (integer_t i=0; i<n; i++)
++        for (integer_t k=Aseq->ptr(i); k<Aseq->ptr(i+1); k++)
++          if (Aseq->ind(k) != i) vertex[i] = vertex[Aseq->ind(k)] = 0;
++      // LAB: without STRUMPACK_MTB_ISOLATED, the ordering as it was,
++      // with these rows in the graph
++      if (!pts1::mtb_isolated()) std::fill(vertex.begin(), vertex.end(), 0);
++      isolated.reserve(std::count(vertex.begin(), vertex.end(), -1));
++      g.rows.reserve(n - isolated.capacity());
++      for (integer_t i=0; i<n; i++)
++        if (vertex[i] == -1) isolated.push_back(i);
++        else {
++          vertex[i] = g.rows.size();
++          g.rows.push_back(i);
++        }
++      g.xadj.reserve(g.rows.size()+1);
+       g.adj.reserve(Aseq->edges());
+       g.xadj.push_back(0);
+-      for (integer_t i=0; i<n; i++) { // remove diagonal elements
++      for (auto i : g.rows) { // remove diagonal elements
+         for (integer_t k=Aseq->ptr(i); k<Aseq->ptr(i+1); k++)
+-          if (Aseq->ind(k) != i) g.adj.push_back(Aseq->ind(k));
++          if (Aseq->ind(k) != i) g.adj.push_back(vertex[Aseq->ind(k)]);
+         g.xadj.push_back(g.adj.size());
+       }
+-      g.rows.resize(n);
+-      std::iota(g.rows.begin(), g.rows.end(), integer_t(0));
+     } // the gathered graph is freed here, before the first separator
++    // leaf k gets the isolated rows [share(k), share(k+1)) of the list
++    long long nr_isolated = isolated.size();
++    comm.broadcast(nr_isolated);
++    auto share = [nr_isolated,leaves](int k) {
++      return std::size_t(nr_isolated * k / leaves);
++    };
+     // The nodes of the separator tree are numbered in postorder, so a
+     // subtree with k leaves is 2k-1 consecutive nodes ending with its
+     // root, and its first k/2 leaves are the first subtree of the root.
+@@ -392,7 +492,7 @@ namespace strumpack {
+       int e = g.order(options, ordered);
+       lab_leaf = lab_steps.lap();
+       if (e != METIS_OK) ierr = e;
+-      sizes[node] = g.rows.size();
++      sizes[node] = g.rows.size() + (share(rank+1) - share(rank));
+       g = MetisTreeGraph<integer_t>();
+     }
+     pts1::add("mt_split", lab_split);
+@@ -413,7 +513,9 @@ namespace strumpack {
+     for (std::size_t i=0; i<sizes.size(); i++)
+       tree.sizes[i+1] = tree.sizes[i] + sizes[i];
+     // process 0 gets the rows of every node from the process that
+-    // numbered them: they take the positions of the node, in order
++    // numbered them: they take the positions of the node, in order,
++    // after the isolated rows of the process in its leaf, the last of
++    // its nodes
+     if (rank && rank < leaves) {
+       comm.send(nodes, 0, 0);
+       comm.send(ordered, 0, 0);
+@@ -424,9 +526,12 @@ namespace strumpack {
+         ordered = comm.recv<integer_t>(p, 0);
+       }
+       auto row = ordered.begin();
+-      for (auto node : nodes)
+-        for (auto i=tree.sizes[node]; i<tree.sizes[node+1]; i++)
+-          perm[*row++] = i;
++      for (auto node : nodes) {
++        auto i = tree.sizes[node];
++        if (node == nodes.back())
++          for (auto k=share(p); k<share(p+1); k++) perm[isolated[k]] = i++;
++        for (; i<tree.sizes[node+1]; i++) perm[*row++] = i;
++      }
+     }
+     // set the children of the root of the subtree with k leaves that
+     // starts with node first, and return this root
+diff --git a/src/sparse/ordering/Pts1Lab.hpp b/src/sparse/ordering/Pts1Lab.hpp
+index 5ae2021a..704cfcac 100644
+--- a/src/sparse/ordering/Pts1Lab.hpp
++++ b/src/sparse/ordering/Pts1Lab.hpp
+@@ -31,6 +31,11 @@
+ //       the hybrid, in thousandths (METIS default 200)
+ //   STRUMPACK_PTS1_LEAFMAP=1        every leaf of the distributed tree stays on one
+ //       process (acts only when the tree has one leaf per process)
++//   STRUMPACK_MTB_ISOLATED=1        (ordering METIS_TREE; read once per process) the rows
++//       without off-diagonal elements are not part of the graph that METIS splits, every
++//       leaf of the distributed tree gets the same number of them, and in the tree of a
++//       leaf they join the fronts of its leaves. Unset or 0: these rows are vertices of
++//       the graph, as they were.
+ #ifndef STRUMPACK_PTS1_LAB_HPP
+ #define STRUMPACK_PTS1_LAB_HPP
+ 
+@@ -51,6 +56,11 @@ namespace strumpack {
+       auto s = std::getenv(name);
+       return (s && *s) ? std::atoi(s) : def;
+     }
++    // LAB: see STRUMPACK_MTB_ISOLATED above
++    inline bool mtb_isolated() {
++      static const bool on = env_int("STRUMPACK_MTB_ISOLATED", 0) != 0;
++      return on;
++    }
+     inline double env_double(const char* name, double def) {
+       auto s = std::getenv(name);
+       return (s && *s) ? std::atof(s) : def;
