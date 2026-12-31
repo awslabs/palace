@@ -2170,10 +2170,10 @@ double CellRuleReach(double radius, double r, double tie_tolerance, double scale
 
 // BuildPartitionCellRules, an element's rules taken from `held` (when not null) where
 // KeepElementRules finds them this build's (ruling WR-R41 (2)).
-// With a `sink`, each element's rules are handed to it and dropped in place of being kept
-// (the rules returned hold no element; the work's counts are the build's): the same loop
-// body, so an element's rules are the kept build's bit for bit.
-using ElementSink = std::function<void(const PartitionCellRules::Element &)>;
+// With a `sink`, each element's rules are moved to it in place of being kept (the rules
+// returned hold no element; the work's counts are the build's): the same loop body, so an
+// element's rules are the kept build's bit for bit.
+using ElementSink = std::function<void(PartitionCellRules::Element &&)>;
 PartitionCellRules BuildRulesFrom(const mfem::ParFiniteElementSpace &fespace,
                                   const std::vector<Segment> &segments, double radius,
                                   double tie_tolerance, const std::vector<int> &slots,
@@ -2340,7 +2340,7 @@ PartitionCellRules BuildRulesFrom(const mfem::ParFiniteElementSpace &fespace,
     }
     if (sink != nullptr)
     {
-      (*sink)(stored);  // read and dropped: no element's rules are kept
+      (*sink)(std::move(stored));  // the sink's to hold or drop: none kept here
       continue;
     }
     out.elements.push_back(std::move(stored));
@@ -2433,6 +2433,23 @@ AddElementEnergies(const PartitionCellRules::Element &element, mfem::ParMesh &me
   }
 }
 
+// AN ELEMENT'S RULES' BYTES (a streamed block's law): its record, its lists' capacities
+// and its rules' points (a rule's weights are filled by GetWeights alone: never here).
+std::size_t ElementRulesBytes(const PartitionCellRules::Element &element)
+{
+  std::size_t bytes =
+      sizeof(element) + element.near.capacity() * sizeof(std::uint32_t) +
+      element.slots.capacity() * sizeof(std::pair<std::size_t, ElementRules>);
+  for (const auto &slot : element.slots)
+  {
+    for (const auto &rule : slot.second.level)
+    {
+      bytes += static_cast<std::size_t>(rule.Capacity()) * sizeof(mfem::IntegrationPoint);
+    }
+  }
+  return bytes;
+}
+
 }  // namespace
 
 std::vector<std::array<double, 2>>
@@ -2465,12 +2482,18 @@ ApplyPartitionCellRules(const PartitionCellRules &rules,
   return energies;
 }
 
-StreamedCellEnergies
-StreamPartitionCellEnergies(const mfem::ParFiniteElementSpace &fespace,
-                            std::span<const CellIntegrand> q, const Permittivity &epsilon,
-                            const std::vector<Segment> &segments, double radius,
-                            double tie_tolerance, const std::vector<int> &slots,
-                            bool axisymmetric, std::array<double, 3> whole_scale)
+namespace
+{
+
+// StreamPartitionCellEnergies' body, its blocks closed at block_bytes of rules or at
+// block_elements elements, whichever comes first.
+StreamedCellEnergies StreamInBlocks(const mfem::ParFiniteElementSpace &fespace,
+                                    std::span<const CellIntegrand> q,
+                                    const Permittivity &epsilon,
+                                    const std::vector<Segment> &segments, double radius,
+                                    double tie_tolerance, const std::vector<int> &slots,
+                                    bool axisymmetric, std::array<double, 3> whole_scale,
+                                    std::size_t block_bytes, std::size_t block_elements)
 {
   auto &mesh = *fespace.GetParMesh();
   const int dim = mesh.SpaceDimension();
@@ -2484,7 +2507,29 @@ StreamPartitionCellEnergies(const mfem::ParFiniteElementSpace &fespace,
   mfem::IsoparametricTransformation T;
   mfem::DenseMatrix eps(dim);
   mfem::Vector x(dim);
-  const ElementSink sink = [&](const PartitionCellRules::Element &element)
+  // The block: its elements in the build's order and their rules' bytes. Every integrand's
+  // sums take the block's elements in turn, then the block is dropped.
+  std::vector<PartitionCellRules::Element> block;
+  std::size_t bytes = 0;
+  const auto energies = [&]
+  {
+    for (std::size_t i = 0; i < q.size(); i++)
+    {
+      const auto started = std::chrono::steady_clock::now();
+      for (const auto &element : block)
+      {
+        AddElementEnergies(element, mesh, axisymmetric, q[i], epsilon, T, eps, x,
+                           totals[i].data(), met_at.data());
+      }
+      out.energy_seconds[i] +=
+          std::chrono::duration<double>(std::chrono::steady_clock::now() - started).count();
+    }
+    out.blocks += block.empty() ? 0 : 1;
+    out.block_bytes = std::max(out.block_bytes, bytes);
+    block.clear();
+    bytes = 0;
+  };
+  const ElementSink sink = [&](PartitionCellRules::Element &&element)
   {
     for (const auto &slot : element.slots)
     {
@@ -2498,13 +2543,13 @@ StreamPartitionCellEnergies(const mfem::ParFiniteElementSpace &fespace,
         }
       }
     }
-    for (std::size_t i = 0; i < q.size(); i++)
+    const std::size_t own = ElementRulesBytes(element);
+    out.element_bytes = std::max(out.element_bytes, own);
+    bytes += own;
+    block.push_back(std::move(element));
+    if (bytes >= block_bytes || block.size() >= block_elements)
     {
-      const auto started = std::chrono::steady_clock::now();
-      AddElementEnergies(element, mesh, axisymmetric, q[i], epsilon, T, eps, x,
-                         totals[i].data(), met_at.data());
-      out.energy_seconds[i] +=
-          std::chrono::duration<double>(std::chrono::steady_clock::now() - started).count();
+      energies();
     }
   };
   out.work = BuildRulesFrom(fespace, segments, radius, tie_tolerance, slots, axisymmetric,
@@ -2512,8 +2557,9 @@ StreamPartitionCellEnergies(const mfem::ParFiniteElementSpace &fespace,
                  .work;
   for (const double s : out.energy_seconds)
   {
-    out.work.seconds -= s;  // the build's own
+    out.work.seconds -= s;  // the build's own (the energies of the blocks closed in it)
   }
+  energies();  // the last block
   out.local.resize(q.size());
   for (std::size_t i = 0; i < q.size(); i++)
   {
@@ -2525,6 +2571,20 @@ StreamPartitionCellEnergies(const mfem::ParFiniteElementSpace &fespace,
     std::vector<std::array<CompensatedSum, 2>>().swap(totals[i]);
   }
   return out;
+}
+
+}  // namespace
+
+StreamedCellEnergies
+StreamPartitionCellEnergies(const mfem::ParFiniteElementSpace &fespace,
+                            std::span<const CellIntegrand> q, const Permittivity &epsilon,
+                            const std::vector<Segment> &segments, double radius,
+                            double tie_tolerance, const std::vector<int> &slots,
+                            bool axisymmetric, std::array<double, 3> whole_scale)
+{
+  return StreamInBlocks(fespace, q, epsilon, segments, radius, tie_tolerance, slots,
+                        axisymmetric, whole_scale, kCellRulesBlockBytes,
+                        std::numeric_limits<std::size_t>::max());
 }
 
 std::vector<std::array<double, 2>> StreamedCellEnergies::Energies(std::size_t i,
@@ -2541,6 +2601,16 @@ std::vector<std::array<double, 2>> StreamedCellEnergies::Energies(std::size_t i,
 
 namespace internal
 {
+
+StreamedCellEnergies StreamPartitionCellEnergiesInBlocks(
+    const mfem::ParFiniteElementSpace &fespace, std::span<const CellIntegrand> q,
+    const Permittivity &epsilon, const std::vector<Segment> &segments, double radius,
+    double tie_tolerance, const std::vector<int> &slots, bool axisymmetric,
+    std::array<double, 3> whole_scale, std::size_t block_bytes, std::size_t block_elements)
+{
+  return StreamInBlocks(fespace, q, epsilon, segments, radius, tie_tolerance, slots,
+                        axisymmetric, whole_scale, block_bytes, block_elements);
+}
 
 void ElementBallsTwoWays(const mfem::ParMesh &mesh,
                          std::vector<std::array<double, 4>> &built,

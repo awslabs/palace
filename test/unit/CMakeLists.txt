@@ -164,6 +164,7 @@ add_executable(unit-tests
   ${CMAKE_CURRENT_SOURCE_DIR}/test-identificationv2providerspread.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/test-identificationv2servingsolve.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/test-identificationv2handoverindex.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/test-identificationv2spreadcall.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/test-initialguess.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/test-interfaceownership.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/test-interfaceregion.cpp
