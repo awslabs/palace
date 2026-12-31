@@ -2,7 +2,10 @@
 // SPDX-License-Identifier: Apache-2.0
 
 #include <algorithm>
+#include <fstream>
 #include <memory>
+#include <numeric>
+#include <random>
 #include <utility>
 #include <vector>
 #include <mfem.hpp>
@@ -29,7 +32,7 @@ bool Partition(mfem::ParMesh &mesh, int color, mfem::Array<int> &partitioning)
 {
   MPI_Comm comm = mesh.GetComm(), node_comm;
   MPI_Comm_split(comm, color, Mpi::Rank(comm), &node_comm);
-  const bool ok = mesh::PartitionOnNodes(mesh, node_comm, partitioning);
+  const bool ok = mesh::PartitionOnNodes(comm, node_comm, mesh, partitioning);
   MPI_Comm_free(&node_comm);
   bool all = ok, any = ok;
   Mpi::GlobalAnd(1, &all, comm);
@@ -195,6 +198,70 @@ TEST_CASE_METHOD(palace::test::SharedTempDir,
   CHECK(faces < faces_consecutive);
 }
 
+TEST_CASE("Partition of a serial mesh", "[partition][Parallel][Regression]")
+{
+  MPI_Comm comm = Mpi::World();
+  const int rank = Mpi::Rank(comm), size = Mpi::Size(comm);
+  auto smesh = std::make_unique<mfem::Mesh>(mfem::Mesh::MakeCartesian3D(
+      8, 8, 8, GENERATE(mfem::Element::HEXAHEDRON, mfem::Element::TETRAHEDRON)));
+
+  // Shuffle the elements, so that consecutive elements are far from each other.
+  mfem::Array<int> order(smesh->GetNE());
+  std::iota(order.begin(), order.end(), 0);
+  std::shuffle(order.begin(), order.end(), std::mt19937(1));
+  smesh->ReorderElements(order);
+  if (GENERATE(false, true))
+  {
+    smesh->EnsureNCMesh(true);
+    smesh->GeneralRefinement(mfem::Array<int>({0, 1, 2, 3}), 1, 1);
+  }
+  const int ne = smesh->GetNE();
+  mfem::Array<int> consecutive(ne);
+  for (int e = 0; e < ne; e++)
+  {
+    consecutive[e] = e * size / ne;
+  }
+  mfem::ParMesh reference(comm, *smesh, consecutive.GetData());
+  IoData iodata(Units(1.0, 1.0));
+  const auto mesh = mesh::Partition(iodata, std::move(smesh), comm);
+  CHECK(mesh->GetGlobalNE() == ne);
+  CHECK(mesh::GetImbalanceRatio(*mesh) < 1.1 + 8.0 * size / ne);  // Or a few elements
+  const int faces = CountFaces(*mesh, rank),
+            faces_consecutive = CountFaces(reference, rank);
+  CAPTURE(size, faces, faces_consecutive);
+  CHECK(2 * faces < faces_consecutive);
+}
+
+TEST_CASE_METHOD(test::SharedTempDir, "Partition of a mesh from a file",
+                 "[partition][Parallel][Regression]")
+{
+  // Element e is between x = e and e + 1. The processes take the elements in turn.
+  MPI_Comm comm = Mpi::World();
+  const int rank = Mpi::Rank(comm), size = Mpi::Size(comm), ne = 4 * size;
+  auto smesh = std::make_unique<mfem::Mesh>(mfem::Mesh::MakeCartesian3D(
+      ne, 1, 1, mfem::Element::HEXAHEDRON, ne, 1.0, 1.0, /*sfc_ordering=*/false));
+  IoData iodata(Units(1.0, 1.0));
+  iodata.model.partitioning = (temp_dir / "partitioning.txt").string();
+  iodata.model.refinement.max_it = GENERATE(0, 1);  // Sent by parts, or whole
+  if (rank == 0)
+  {
+    std::ofstream file(iodata.model.partitioning);
+    file << "number_of_elements " << ne << "\nnumber_of_processors " << size << "\n";
+    for (int e = 0; e < ne; e++)
+    {
+      file << e % size << "\n";
+    }
+  }
+  const auto mesh = mesh::Partition(iodata, std::move(smesh), comm);
+  REQUIRE(mesh->GetNE() == 4);
+  for (int e = 0; e < 4; e++)
+  {
+    mfem::Vector center;
+    mesh->GetElementCenter(e, center);
+    CHECK(static_cast<int>(center[0]) % size == rank);
+  }
+}
+
 TEST_CASE("Partition of a mesh with few elements on nodes",
           "[partition][Parallel][Regression]")
 {
@@ -227,6 +294,10 @@ TEST_CASE("Partition of a mesh with few elements on nodes",
     Rebalance(mesh);
     CHECK(mesh->GetGlobalNE() == size - 1);
     CHECK(mesh->GetNE() <= 1);
+
+    auto smesh = mfem::Mesh::MakeCartesian3D(size - 1, 1, 1, mfem::Element::HEXAHEDRON);
+    const auto part = mesh::GetMeshPartitioning(comm, rank == 0 ? &smesh : nullptr);
+    CHECK(std::ranges::adjacent_find(part) == part.end());
   }
 }
 

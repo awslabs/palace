@@ -30,6 +30,7 @@
 #include "utils/geodata.hpp"
 #include "utils/outputdir.hpp"
 #include "utils/partition.hpp"
+#include "utils/timer.hpp"
 
 namespace palace::mesh
 {
@@ -1460,7 +1461,9 @@ std::unique_ptr<mfem::ParMesh> PartitionNCMeshFile(MPI_Comm comm, NCMeshFile &fi
   }
   if (Mpi::Size(comm) > 1)
   {
-    RebalanceNonconformingMesh(*mesh);
+    const auto partitioning = GetMeshPartitioning(comm, mesh.get());
+    BlockTimer bt(Timer::REDISTRIBUTION);
+    mesh->Rebalance(partitioning);
   }
   return mesh;
 }

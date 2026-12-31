@@ -406,11 +406,13 @@ The categories for breaking down the total simulation time are:
 
 ```
 Initialization                  // < Time spent initializing the device, parsing the
-                                //   configuration file, and preprocessing and
-                                //   partitioning the mesh
+                                //   configuration file, and preprocessing the mesh
   MPI Startup                   // < Time spent initializing MPI, which includes waiting
                                 //   for all processes to start (on runs over many
                                 //   nodes, this can dominate Initialization)
+Mesh Partition                  // < Time spent partitioning new and adapted meshes
+Mesh Redistribution             // < Time spent moving the elements of adapted meshes to
+                                //   their new processes
 Operator Construction           // < Time spent constructing finite element spaces and
                                 //   setting up linear and bilinear forms on those spaces
   Wave Ports                    // < Time spent configuring and computing the modes
@@ -438,7 +440,8 @@ Estimation                      // < Time spent computing element-wise error est
                                 //   solve
   Solve                         // < Solve time for error estimation global linear solve
 Adaptation                      // < Time spent performing adaptive mesh refinement (AMR)
-  Rebalancing                   // < Rebalancing time for AMR simulations with rebalancing
+  Rebalancing                   // < Rebalancing time for AMR simulations with rebalancing,
+                                //   mostly to save the adapted mesh
 Postprocessing                  // < Time spent in postprocessing once the field solution
                                 //   has been computed
   Far Fields                    // < Time spent computing surface integrals to extrapolate

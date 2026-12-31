@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 
 #
-# Build Scotch and PT-Scotch (for the partition of nonconforming meshes)
+# Build Scotch and PT-Scotch (for the partition of meshes)
 #
 
 # Force build order
