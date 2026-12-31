@@ -1423,6 +1423,11 @@ row`, the `run`; `served by` and `word`; the stored entry that served it by `sto
 minus the records' thin energy in the box plus their served energy in it. Per Type
 `holds target <Type>` (1 or 0) says whether the record holds a target region of the Type:
 a 1 beside a 0 thin energy is a region at zero field (it adds its served energy alone).
+A record is served where its `word` is `-` and its `served by` is not `raw`. A 3D owner
+whose stored model falls back at a field keeps that cause in `served by` on its 3D row
+with the same `word` (`served` 0: that row is not served), and its run rows serve the
+rest. A field's corrected Type total is its raw total plus, over the served records
+holding that Type's target (`holds target <Type>` = 1), `served` less `thin`.
 Two pieces of an owner's stretch are one chain where one's last point equals the other's
 first exactly; a served record carries its piece count, and served pieces whose device
 cells were not evaluated are counted by it.
@@ -3873,12 +3878,19 @@ fields (modes, frequencies, sources), add their spreads s, not in quadrature. In
 `NearEdge`, `ThinNotPlaced`, `Estimate`, `Spread`; per target entry `Entry`, `Boxed`,
 `ThinNotPlaced`, `Estimate`, `Spread`; for each, `EstimatedBySample` and
 `ThinNotPlacedShare`; in J), in the `information` of each row of
-`surface-participation.csv` (`3D models not placed: estimate D/U +- 5s/U of the value`) and
-on a log line after the field's totals. A row where an owner not placed holds the row's
+`surface-participation.csv` (`3D models not placed: estimate D/U +- 5s/U of the row's
+energy`, U the row's corrected energy: the estimate of what the owners not placed would
+have added to it) and on a log line after the field's totals. The row's
+`p corrected (fixed-trace)` = U / E_cons also moves, opposite in sign, by E_cons's own
+share, which no line estimates: an owner not placed takes its cut-cell terms out of E_cons
+(measured at most 3e-7 of the value on two full-chip pairs, a driven and an electrostatic
+run, and on a small test window); `p corrected over the raw total` moves by U's share
+alone. A row where an owner not placed holds the row's
 region (energy or area in the field's own reading, whatever its thin energy: a region of
 thin energy 0 can still be served, as MA's often is) but on which no sampled owner has a
 term is NOT ESTIMATED BY THE SAMPLE (its D = 0 would read as nothing lost): it prints that
-and its thin energy not placed as a share of the value (`Estimate` and `Spread` null), and
+and its thin energy not placed as a share of the row's energy (`Estimate` and `Spread`
+null), and
 the log line counts such target rows; that thin share is no bound of the loss, which is
 that thin energy's correction (larger or smaller than it). A batch
 places the union of its fields' owners; a field's outputs do not depend on its batch (the

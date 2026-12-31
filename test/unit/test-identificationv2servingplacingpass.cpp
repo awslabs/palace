@@ -139,7 +139,7 @@ TEST_CASE("IdentificationV2 placing pass: the estimate of a field by known answe
          j["Entries"][2]["Boxed"] == true && j["Entries"][2]["Estimate"] == 0.5));
   CHECK(!j.contains("BatchPlaced"));  // no number of the batch in a file
   CHECK(PlacingRowInformation(s.type[0], s.thin_not_placed[0], true, 10.0) ==
-        "3D models not placed: estimate +5.00e-01 +- 2.24e+00 of the value");
+        "3D models not placed: estimate +5.00e-01 +- 2.24e+00 of the row's energy");
   CHECK(PlacingRowInformation(s.type[0], s.thin_not_placed[0], true, 0.0) ==
         "3D models not placed: estimate +5.00e+00 +- 2.24e+01 J");
   const std::string line = PlacingEstimateLine(s, 0, {10.0, 0.0, 0.0});
@@ -400,17 +400,17 @@ TEST_CASE("IdentificationV2 placing pass: a row whose owners not placed hold its
   CHECK(PlacingEstimated(h.entry[1], true));
   CHECK(PlacingRowInformation(h.entry[0], 0.03, true, 2.0) ==
         "3D models not placed: not estimated by the sample (no sampled owner on this row); "
-        "thin 1.50e-02 of the value not placed (the loss is its correction; not bounded by "
-        "it)");
+        "thin 1.50e-02 of the row's energy not placed (the loss is its correction; not "
+        "bounded by it)");
   CHECK(PlacingRowInformation(h.entry[0], 0.03, true, 0.0) ==
         "3D models not placed: not estimated by the sample (no sampled owner on this row); "
         "thin 3.00e-02 J not placed (the loss is its correction; not bounded by it)");
   CHECK(PlacingRowInformation(h.type[2], 0.0, true, 2.0) ==
         "3D models not placed: not estimated by the sample (no sampled owner on this row); "
-        "thin 0.00e+00 of the value not placed (the loss is its correction; not bounded by "
-        "it)");
+        "thin 0.00e+00 of the row's energy not placed (the loss is its correction; not "
+        "bounded by it)");
   CHECK(PlacingRowInformation(h.entry[1], 0.01, true, 2.0) ==
-        "3D models not placed: estimate +5.00e-01 +- 1.25e+00 of the value");
+        "3D models not placed: estimate +5.00e-01 +- 1.25e+00 of the row's energy");
   // surface-participation.csv writes its cells unquoted: no sentence may hold a comma.
   for (const double value : {2.0, 0.0})
   {
