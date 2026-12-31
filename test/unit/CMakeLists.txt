@@ -261,6 +261,7 @@ add_executable(unit-tests
   ${CMAKE_CURRENT_SOURCE_DIR}/test-identificationv2tablerows.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/test-tablecsv-cells.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/test-identificationv2edgesorder.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/test-identificationv2curvaturepieces.cpp
 )
 
 if(PALACE_WITH_ENZYME)

@@ -245,30 +245,10 @@ void FillClaimReadings(ClaimSet &claims, const std::vector<KeptPolyline> &kept,
   }
 }
 
-// The packed readings of one call of kStationCurvature placed at their chains' stations.
-template <class Place>
-void PlaceCurvatures(const std::vector<std::string> &read,
-                     const std::vector<std::size_t> &chains_read,
-                     const std::vector<std::vector<std::size_t>> &at, const Place &place)
-{
-  for (std::size_t j = 0; j < chains_read.size(); j++)
-  {
-    SpreadReader from{read.at(j)};
-    PointReading r;
-    r.code = from.Vector<std::int8_t>();
-    r.kR = from.Vector<double>();
-    if (r.code.size() != at[chains_read[j]].size() || r.kR.size() != r.code.size())
-    {
-      throw std::runtime_error(
-          "identification v2 device stage: a chain's station readings came back short");
-    }
-    place(chains_read[j], r);
-  }
-}
-
 // kR and kap at every station (erratum E12, P3B-R37 (b), site (3)): P2's Read of the
 // station's chain at its reading coordinate (ReadingOfKept of its kept s), ONE call a chain
-// for all its stations (wording W-78-5: BuildStationLists' per-station hook left unset);
+// for all its stations (wording W-78-5: BuildStationLists' per-station hook left unset), or
+// over the ranks one a piece of a long chain's stations, whose answers are the chain's;
 // kR where P2 reads SECTION times the chain's metal side (+1 metal_left: kap > 0 where the
 // metal is convex, as the recorder's statement_kR), NaN elsewhere; kap = kR / R.
 void ReadStationCurvature(StationList &S, const std::vector<KeptPolyline> &kept,
@@ -280,13 +260,14 @@ void ReadStationCurvature(StationList &S, const std::vector<KeptPolyline> &kept,
   {
     at[static_cast<std::size_t>(S.chain[i])].push_back(i);
   }
-  // A chain's reading placed at its stations (code, kR of Read, in the stations' order).
-  const auto place = [&](std::size_t ch, const PointReading &r)
+  // A chain's reading placed at its stations from its first (code, kR of Read, in the
+  // stations' order): the whole chain's from station 0, or a piece's.
+  const auto place = [&](std::size_t ch, std::size_t first, const PointReading &r)
   {
     const double side = in.statement->chains[ch].reading.metal_left ? 1.0 : -1.0;
-    for (std::size_t k = 0; k < at[ch].size(); k++)
+    for (std::size_t k = 0; k < r.code.size(); k++)
     {
-      const std::size_t i = at[ch][k];
+      const std::size_t i = at[ch][first + k];
       S.kR[i] =
           (r.code[k] == 0) ? r.kR[k] * side : std::numeric_limits<double>::quiet_NaN();
       S.kap[i] = S.kR[i] / in.R;
@@ -306,31 +287,20 @@ void ReadStationCurvature(StationList &S, const std::vector<KeptPolyline> &kept,
   };
   if (in.spread)
   {
-    // One item a chain (X, its reading, its stations' coordinates), read over the ranks in
-    // calls of at most kSpreadCallBytes and placed in the chains' order. Where a call does
-    // not complete, every chain is read again below, one by one, so that a stop is raised
-    // where the loop raises it.
+    // The chains' stations read over the ranks, a chain longer than a fair share of them in
+    // pieces (SpreadStationCurvatures). Where a call does not complete, every chain is read
+    // again below, one by one, so that a stop is raised where the loop raises it.
     try
     {
-      std::vector<std::size_t> chains_read;  // the chains of `items`
-      std::vector<std::string> items;
-      std::size_t bytes = 0;
+      std::vector<const ChainReading *> readings;
+      std::vector<std::size_t> stations;
       for (std::size_t ch = 0; ch < at.size(); ch++)
       {
-        if (!at[ch].empty())
-        {
-          chains_read.push_back(ch);
-          items.push_back(PackStationCurvatureItem(
-              in.statement->X, in.statement->chains[ch].reading, coordinates(ch)));
-          bytes += items.back().size();
-        }
-        if (!items.empty() && (bytes >= kSpreadCallBytes || ch + 1 == at.size()))
-        {
-          PlaceCurvatures(in.spread->Run(SpreadKind::kStationCurvature, items), chains_read,
-                          at, place);
-          chains_read.clear(), items.clear(), bytes = 0;
-        }
+        readings.push_back(at[ch].empty() ? nullptr : &in.statement->chains[ch].reading);
+        stations.push_back(at[ch].size());
       }
+      SpreadStationCurvatures(*in.spread, in.statement->X, readings, stations, coordinates,
+                              place);
       return;
     }
     catch (const std::exception &)
@@ -342,7 +312,7 @@ void ReadStationCurvature(StationList &S, const std::vector<KeptPolyline> &kept,
   {
     if (!at[ch].empty())
     {
-      place(ch, Read(guard, in.statement->chains[ch].reading, coordinates(ch)));
+      place(ch, 0, Read(guard, in.statement->chains[ch].reading, coordinates(ch)));
     }
   }
 }
