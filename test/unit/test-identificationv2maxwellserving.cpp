@@ -11,6 +11,7 @@
 #include <mfem.hpp>
 #include <catch2/catch_test_macros.hpp>
 #include "fixtures.hpp"
+#include "identificationv2checkedentriestesting.hpp"
 #include "models/identificationv2application.hpp"
 #include "models/identificationv2cellread.hpp"
 #include "models/identificationv2electrostaticserving.hpp"
@@ -459,6 +460,7 @@ TEST_CASE("IdentificationV2 Maxwell serving A MAXWELL RUN THROUGH THE SERVING'S 
   plan.stretches = {home};
   ServingRoute route;
   route.store = MaxwellStore();
+  route.checked = StoreReadCheckedEntries(MaxwellStore(), MaxwellOptions());
   route.owner_row = {100, 101};
   ServingRunSettings settings = {MaxwellSettings(), 4, 1.9};
   settings.models.walk.record_visits = false;  // set by ServeMaxwellEnergies itself
@@ -620,6 +622,7 @@ RunCheckServing ServeRunChecks(MPI_Comm comm)
   out.plan.stretches = {home};
   ServingRoute route;
   route.store = MaxwellStore();
+  route.checked = StoreReadCheckedEntries(MaxwellStore(), MaxwellOptions());
   StationRun key;
   key.claim_kind = 0, key.stretch = 7, key.s_lo = 0.0, key.s_hi = 20.0;
   route.handover = RouteHandOver(HandOver());  // an empty hand-over, written explicitly

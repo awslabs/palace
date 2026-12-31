@@ -231,9 +231,12 @@ void ReadServedBuildRecords(MPI_Comm comm, const ServingRoute &route,
   {
     dealt.push_back(names[i]);
   }
+  std::map<std::string, EntryFiles> files;  // the kept bytes of builds served from them
   try
   {
-    rows = names.empty() ? StoreIndex() : IndexRowsOfNames(index, route.store, dealt, comm);
+    rows = names.empty() ? StoreIndex()
+                         : IndexRowsOfNames(index, route.checked, dealt, comm, &files,
+                                            CheckedFilesSent::kServed);
   }
   catch (const std::exception &e)
   {
@@ -256,8 +259,10 @@ void ReadServedBuildRecords(MPI_Comm comm, const ServingRoute &route,
       {
         throw std::logic_error("a served build is not in the store's index: " + names[i]);
       }
+      const auto kept = files.find(names[i]);  // described from the bytes it served from
       const StoredBuild build =
-          ReadStoredBuild(route.store, rows, *row->second, false, json);
+          ReadStoredBuild(route.store, rows, *row->second, false, json,
+                          (kept != files.end()) ? &kept->second : nullptr);
       if (build.refusal)
       {
         throw std::logic_error("a served build's entry is refused at its second read: " +

@@ -14,6 +14,8 @@
 #include <vector>
 #include <mfem.hpp>
 #include <catch2/catch_test_macros.hpp>
+#include "fixtures.hpp"
+#include "identificationv2checkedentriestesting.hpp"
 #include "models/identificationv2library.hpp"
 #include "models/identificationv2servingenergies.hpp"
 #include "models/identificationv2servingplacing.hpp"
@@ -1052,9 +1054,11 @@ TEST_CASE("IdentificationV2 serving THE PLAN'S PIECES IN BYTES: every field kept
   CHECK_THROWS_AS(UnpackServedStretches(run_bytes + "x"), std::runtime_error);
 }
 
-TEST_CASE("IdentificationV2 serving THE DRIVER: the blocks to the ranks, the fallback and "
-          "the section pass, one canonical list at every rank count",
-          "[identificationv2][Serial][Parallel]")
+TEST_CASE_METHOD(
+    palace::test::PerRankTempDir,
+    "IdentificationV2 serving THE DRIVER: the blocks to the ranks, the fallback and "
+    "the section pass, one canonical list at every rank count",
+    "[identificationv2][Serial][Parallel]")
 {
   HeldEntries all;
   ServingPlan plan;
@@ -1083,7 +1087,15 @@ TEST_CASE("IdentificationV2 serving THE DRIVER: the blocks to the ranks, the fal
   plan.stretches[0].stretch.places_xi = {0.0, 10.0};
   plan.stretches[0].stretch.unread_places = {12, 12};
   ServingRoute route;
-  route.store = EnergiesStore();
+  // The store as the section pass meets it: its section builds' entry.json gone (the pass
+  // holds them from the store read's checked files and opens none).
+  route.store = temp_dir / "store";
+  fs::copy(EnergiesStore(), route.store, fs::copy_options::recursive);
+  for (const auto &r : index.rows)
+  {
+    REQUIRE((r.family != "SECTION" || fs::remove(route.store / r.name / "entry.json")));
+  }
+  route.checked = StoreReadCheckedEntries(EnergiesStore(), Options());
   for (std::int64_t o = 0; o < 10; o++)
   {
     route.owner_row.push_back(100 + o);

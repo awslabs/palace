@@ -1101,7 +1101,7 @@ ServedEnergies ServeEnergies(mfem::ParMesh &mesh, const ServingRoute &route,
     std::string rows_error;
     try
     {
-      block_rows = IndexRowsOfNames(index, route.store, names, comm);
+      block_rows = IndexRowsOfNames(index, route.checked, names, comm);
     }
     catch (const std::exception &e)
     {
@@ -1306,13 +1306,17 @@ ServedEnergies ServeEnergies(mfem::ParMesh &mesh, const ServingRoute &route,
       names.insert(local[i].builds.begin(), local[i].builds.end());
     }
   }
-  StoreIndex section_rows;  // M2: the index rows of those builds (collective)
+  StoreIndex section_rows;  // M2: the index rows of those builds (collective), their files
+  std::map<std::string, EntryFiles> section_files;  // the root's (no entry.json opened)
   double rows_sections = 0.0;
   try
   {
-    section_rows = IndexRowsOfNames(index, route.store, {names.begin(), names.end()}, comm);
+    section_rows = IndexRowsOfNames(index, route.checked, {names.begin(), names.end()},
+                                    comm, &section_files);
     rows_sections = static_cast<double>(section_rows.rows.size());
-    HoldEntries(sections, route.store, section_rows, {names.begin(), names.end()}, options);
+    HoldEntries(sections, route.store, section_rows, {names.begin(), names.end()}, options,
+                &section_files);
+    section_files.clear();
     for (std::size_t i = 0; i < local.size(); i++)
     {
       if (run_rank[i] != rank)

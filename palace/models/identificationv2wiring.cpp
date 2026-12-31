@@ -1524,6 +1524,31 @@ std::string RowsRefusedAtRead(const Library &library)
       rows, first->build.row.name, first->refusal->check, first->refusal->what);
 }
 
+CheckedEntries WiredCheckedEntries(const Library &library, const HandOver &handover,
+                                   const std::vector<std::string> &builds,
+                                   const std::filesystem::path &store,
+                                   std::map<std::string, EntryFiles> &files)
+{
+  CheckedEntries checked;
+  for (const auto &entry : library.entries)
+  {
+    checked.emplace(entry.build.row.name, CheckedEntryOf(entry.build));
+  }
+  std::set<std::string> held;  // the section pass's builds: the runs' candidates
+  for (const StationRun &run : handover.runs)
+  {
+    for (const LookupCandidate &c : run.answer.candidates)
+    {
+      if (c.entry < builds.size())
+      {
+        held.insert(builds[c.entry]);
+      }
+    }
+  }
+  KeepEntryFiles(checked, store, held, files);
+  return checked;
+}
+
 WiredLookup WireLookup(MPI_Comm comm, const ResponseCorrection &request,
                        const Version4Run &v4, const WiringRoot *root,
                        const std::filesystem::path &dir)
@@ -1563,7 +1588,7 @@ WiredLookup WireLookup(MPI_Comm comm, const ResponseCorrection &request,
     }
   }
   int blocks = 0;
-  const auto entry_files = SpreadEntryFiles(comm, v4.store, rows, blocks);
+  auto entry_files = SpreadEntryFiles(comm, v4.store, rows, blocks);
   const auto files_read = std::chrono::steady_clock::now();
   // The candidates' contacts (WR-R41 (3)): those read over the ranks, each taken once; the
   // others read on the root, counted with their archives' bytes and seconds.
@@ -1720,6 +1745,24 @@ WiredLookup WireLookup(MPI_Comm comm, const ResponseCorrection &request,
   // The build names stay on the root (ruling WR-R75, MAJOR-3): the root's serving plan
   // alone reads them.
   out.builds = std::move(names);
+  // The files of the builds the hand-over's runs name kept on the root for the section pass
+  // (no rank opens their entry.json there); the store read's other files go with it.
+  std::string files_stop;
+  if (Mpi::Root(comm))
+  {
+    try
+    {
+      out.checked = WiredCheckedEntries(*library, out.handover.Whole(), out.builds,
+                                        v4.store, entry_files);
+    }
+    catch (const std::exception &e)
+    {
+      files_stop = "IDENTIFICATION v2 STOP in the wiring (package P6): the files of the "
+                   "section pass's builds cannot be kept: " +
+                   std::string(e.what());
+    }
+  }
+  StopOnRootText(comm, files_stop);
   std::int64_t bytes =
       Mpi::Root(comm) ? static_cast<std::int64_t>(PackHandOver(out.handover.Whole()).size())
                       : 0;
