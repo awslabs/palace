@@ -2574,14 +2574,18 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     `samples.json.resume` until the file is written, so a stopped step started again makes only the
     rest (a resume record of another plan, device, solver, recipe or code is refused,
     `SAMPLES-RESUME`). `sections2d.planfile` keeps its weight pass's jobs and its greedy's state in
-    `<out>.resume` (refused for other inputs, `PLAN-RESUME`); its `--nproc` workers are spawned and
+    `<out>.resume` (refused for other inputs, `PLAN-RESUME`, and so is a folder there that holds
+    work without its binding; the binding is removed last); its `--nproc` workers are spawned and
     read a store of the sections instead of a forked copy of the parent. A worker that dies (a
     signal, the memory killer) ends the step by name, `WORKER-DIED`, within seconds, the work made
     before it kept for the restart; each worker leads a process group of its own with the mesher
     and join processes it starts, killed with it, and ends when the step's process ends, so no
-    process of a step outlives it; `SIGTERM`, `SIGINT` and `SIGHUP` end a step the same way
+    process of a step outlives it (a `SIGCHLD` that the step inherits ignored is set to its default,
+    so a dead worker's id stays the step's until it is waited for); `SIGTERM`, `SIGINT` and `SIGHUP`
+    end a step the same way
     (`STOPPED <signal>`, then its END line, rc 143, 130 and 129; a signal the launcher's job ignores
-    stays ignored, and a stop once the file is renamed is ignored); a step killed between that rename
+    stays ignored, and a stop once the file is renamed, or after the END line, is ignored: the exit
+    code is the END line's rc); a step killed between that rename
     and its record's removal is ended by the same command (rc 0); a full
     disk is `DISK-FULL`, and a failed write leaves no temporary file. Both print a progress line
     every minute on stderr. Every step of
