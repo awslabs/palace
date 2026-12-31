@@ -3526,7 +3526,9 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
 
   - THE STORED MODELS' STAGE BY ITS PARTS (identification v2): after the stored models'
     stage line, one log line gives what its rounds' seconds are made of (each part's own
-    seconds: the most, with its process, and the least), the line pieces held, given and
+    seconds: the most, with its process, and the least; the parts whose seconds include a
+    wait for the slowest process are named, and the line integrals' seconds are each
+    process's own work), the line pieces held, given and
     helped, the most stored triangles one process's cells and one node's processes receive
     in a round, and by node (the processes that share a memory) the largest rise of the high
     water, the processes whose mark moved, the owners' and the cells' side a round and the

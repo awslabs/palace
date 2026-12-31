@@ -278,14 +278,16 @@ ScheduleRounds(std::span<const int> owner, std::span<const std::int64_t> w,
 // (ScheduleRounds); this rank's parts (log only, PrintStoredModelsParts). Collective.
 // THE PARTS (no value, count or decision reads them): `seconds` this rank's own by part
 // (kStoredModelsPartNames) summed over its rounds, each read before the collective that
-// ends the part where one does; the stored triangles it owns and its cells receive (the
-// visits, else the held points' triangles), the most in a round; its placements above the
-// budget (held whole) and their triangles, the largest; the line pieces its cells held,
-// gave to helping ranks and helped; its high water before and after the stage (bytes); the
-// budget and the walls' law (kChunkBytesLines where the visits are recorded); the root's
-// schedule's most triangles a rank's cells and a node's ranks receive in a round, its
-// placements above their node's bound, and the schedule without the node bound's rounds and
-// receipts (log only: no value reads the comparison).
+// ends the part where one does (a part of kStoredModelsPartWaits holds collectives within
+// it, so its seconds include a wait for the slowest rank; the line integrals' are the
+// levelled call's own work, its waits out); the stored triangles it owns and its cells
+// receive (the visits, else the held points' triangles), the most in a round; its
+// placements above the budget (held whole) and their triangles, the largest; the line
+// pieces its cells held, gave to helping ranks and helped; its high water before and after
+// the stage (bytes); the budget and the walls' law (kChunkBytesLines where the visits are
+// recorded); the root's schedule's most triangles a rank's cells and a node's ranks receive
+// in a round, its placements above their node's bound, and the schedule without the node
+// bound's rounds and receipts (log only: no value reads the comparison).
 inline constexpr std::array<const char *, 10> kStoredModelsPartNames = {
     "the walls located (the locator built, the vertices found)",
     "the walk (its mesh tables built, the walker, its exchanges)",
@@ -297,6 +299,8 @@ inline constexpr std::array<const char *, 10> kStoredModelsPartNames = {
     "the pieces gathered",
     "the feet",
     "the reads"};
+inline constexpr std::array<bool, kStoredModelsPartNames.size()> kStoredModelsPartWaits = {
+    true, true, true, true, false, false, false, true, true, false};
 struct ChunkRounds
 {
   double rounds = 0.0, above = 0.0;

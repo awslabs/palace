@@ -867,6 +867,17 @@ std::string StoredModelsPartsWords(std::span<const double> rows, const ChunkRoun
     words += fmt::format("{}{} {:.2f} s at most (rank {}), {:.2f} s at least",
                          (k > 0) ? "; " : "", kStoredModelsPartNames[k], m, r, l);
   }
+  words += "; the parts whose seconds include a wait for the slowest rank (collectives "
+           "within them):";
+  for (std::size_t k = 0, said = 0; k < S; k++)
+  {
+    if (kStoredModelsPartWaits[k])
+    {
+      words += fmt::format("{} {}", (said++ > 0) ? "," : "", kStoredModelsPartNames[k]);
+    }
+  }
+  words += fmt::format(" ({}: the levelled call's own work, its waits out)",
+                       kStoredModelsPartNames[6]);
   double given = 0.0, helped = 0.0, done = 0.0;  // the line pieces
   std::size_t done_at = 0;
   for (std::size_t r = 0; r < P; r++)

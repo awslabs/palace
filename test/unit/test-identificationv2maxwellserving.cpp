@@ -1116,6 +1116,11 @@ TEST_CASE("IdentificationV2 Maxwell serving THE STORED MODELS' PARTS LINE (log o
       const char *says :
       {"the line integrals 3.00 s at most (rank 2), 0.50 s at least",
        "the loads 0.00 s at most (rank 0), 0.00 s at least",
+       "; the parts whose seconds include a wait for the slowest rank (collectives within "
+       "them): the walls located (the locator built, the vertices found), the walk (its "
+       "mesh tables built, the walker, its exchanges), the loads, the vertices' values, "
+       "the pieces gathered, the feet (the line integrals: the levelled call's own work, "
+       "its waits out);",
        "the line pieces a rank's cells hold 900 at most (rank 2), 0 at least, 400 given to "
        "helping ranks, 400 helped, 500 integrated on a rank at most (rank 2)",
        "123 on a rank's cells and 456 on a node's ranks in a round at most over 5 rounds, "
@@ -1259,10 +1264,11 @@ TEST_CASE(
                          const std::vector<double> &plain, const WalkedChunk &chunk,
                          double bytes, double *seen)
   {
-    std::array<double, 3> c = {};
+    std::array<double, 4> c = {};
     const auto levelled = IntegrateLinePiecesLevelled(walk, local, chunk.walked.visits,
                                                       parts, tau, bytes, &c);
     CHECK(levelled == plain);
+    CHECK(c[3] > 0.0);  // this rank's own seconds in the call (log only)
     double sums[3] = {c[0], c[1], c[2]};
     Mpi::GlobalSum(3, sums, comm);
     CHECK(sums[1] == sums[2]);
@@ -1529,7 +1535,7 @@ TEST_CASE("IdentificationV2 Maxwell serving THE LEVELLED INTEGRALS' AGREEMENT BE
   E = 1.0, F = 1.0;
   const MaxwellFieldParts parts[1] = {{&E, (rank == P - 1) ? &F : nullptr}};
   WalkMesh walk(mesh);
-  std::array<double, 3> counts = {-1.0, -1.0, -1.0};
+  std::array<double, 4> counts = {-1.0, -1.0, -1.0, -1.0};
   std::string told;
   try
   {
@@ -1541,7 +1547,7 @@ TEST_CASE("IdentificationV2 Maxwell serving THE LEVELLED INTEGRALS' AGREEMENT BE
   }
   CHECK(told.find("IDENTIFICATION v2 STOP") != std::string::npos);
   CHECK(told.find("do not share one Nedelec space") != std::string::npos);
-  CHECK(counts == std::array<double, 3>{-1.0, -1.0, -1.0});
+  CHECK(counts == std::array<double, 4>{-1.0, -1.0, -1.0, -1.0});
 }
 
 TEST_CASE("IdentificationV2 Maxwell serving THE ROUNDS BOUNDED BY NODE ON THE RECEIVING "
@@ -1699,7 +1705,7 @@ TEST_CASE(
     }
     const double tau = MaxwellSettings().walk.tau;
     const auto plain = IntegrateLinePieces(walk, pieces, visits, parts, tau);
-    std::array<double, 3> c = {};
+    std::array<double, 4> c = {};
     const auto levelled =
         IntegrateLinePiecesLevelled(walk, pieces, visits, parts, tau, 2.0e4, &c);
     CHECK(levelled == plain);

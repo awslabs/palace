@@ -796,7 +796,7 @@ std::vector<double> IntegrateLinePiecesLevelled(WalkMesh &walk,
                                                 std::span<const WalkVisit> visits,
                                                 std::span<const MaxwellFieldParts> fields,
                                                 double tau, double packet_bytes,
-                                                std::array<double, 3> *counts)
+                                                std::array<double, 4> *counts)
 {
   MPI_Comm comm = walk.mesh.GetComm();
   const int P = Mpi::Size(comm), rank = Mpi::Rank(comm);
@@ -807,8 +807,10 @@ std::vector<double> IntegrateLinePiecesLevelled(WalkMesh &walk,
   }
   const std::string stop = "IDENTIFICATION v2 STOP in the Maxwell line integrals: ";
   std::string error;  // this rank's first defect, told on every rank after the collectives
-  const auto fallible = [&error](const auto &work)
+  double worked = 0.0;  // this rank's own seconds: its guarded work, no collective
+  const auto fallible = [&error, &worked](const auto &work)
   {
+    const auto t0 = std::chrono::steady_clock::now();
     try
     {
       if (error.empty())
@@ -820,6 +822,7 @@ std::vector<double> IntegrateLinePiecesLevelled(WalkMesh &walk,
     {
       error = e.what();
     }
+    worked += std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
   };
   // THE SPACE (IntegrateSegmentPieces' own check, on no piece), its tetrahedron and rule;
   // this rank's pieces, a piece's packet bytes at most, the round's bytes; its values and
@@ -1009,7 +1012,7 @@ std::vector<double> IntegrateLinePiecesLevelled(WalkMesh &walk,
   fallible([&] { CheckLevelledSlots(written); });
   if (counts != nullptr)
   {
-    *counts = {static_cast<double>(n), given, helped};
+    *counts = {static_cast<double>(n), given, helped, worked};
   }
   StopOnAnyRank(comm, error);
   return values;
@@ -1047,15 +1050,16 @@ std::vector<MaxwellPlacementRead> ReadMaxwellChunk(
   part(5);
   StopOnAnyRank(comm, error);
   part(5, false);
-  std::array<double, 3> counted = {0.0, 0.0, 0.0};  // the pieces held, given, helped
+  std::array<double, 4> counted = {0.0, 0.0, 0.0, 0.0};  // held, given, helped; seconds
   values =
       IntegrateLinePiecesLevelled(walk, local, walked.visits, fields, tau, packet_bytes,
                                   &counted);  // collective: its defects stop every rank
-  part(6);
+  part(6, false);  // its own seconds (counted[3]): the waits for the slowest rank out
   std::vector<double> carried;
   if (rounds != nullptr)
   {
     rounds->pieces += counted[0], rounds->given += counted[1], rounds->helped += counted[2];
+    rounds->seconds.at(6) += counted[3];
   }
   const auto owned =
       GatherLinePieces(local, values, static_cast<int>(2 * nf), comm, carried);

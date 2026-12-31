@@ -74,7 +74,9 @@ IntegrateSegmentPieces(mfem::ParMesh &mesh, std::span<const LinePiece> pieces,
 // on the same numbers whichever rank runs it; a piece whose cell is not the space's
 // tetrahedron with one inverse Jacobian to the bit at its points stays on its cell's rank
 // (IntegrateSegmentPieces). Every value goes to its piece's slot: IntegrateLinePieces'
-// values to the bit at every rank count. `counts`: this rank's pieces, given, helped. A
+// values to the bit at every rank count. `counts`: this rank's pieces, given, helped, and
+// its own seconds in the call (its work; the waits in the agreement, the exchanges and the
+// last stop out), read before its last collective. A
 // defect before the rounds on any rank (the space, the values' allocation, the plan) stops
 // every rank, named, before the first round; a packet that does not read, a value given to
 // no slot or to two, or IntegrateLinePieces' defects stop every rank, named, after the
@@ -84,7 +86,7 @@ std::vector<double> IntegrateLinePiecesLevelled(WalkMesh &walk,
                                                 std::span<const WalkVisit> visits,
                                                 std::span<const MaxwellFieldParts> fields,
                                                 double tau, double packet_bytes,
-                                                std::array<double, 3> *counts = nullptr);
+                                                std::array<double, 4> *counts = nullptr);
 
 // THE LEVELLING'S PLAN (pure; the same on every rank): `load` every rank's pieces; a
 // transfer gives pieces [first, first + count) of `giver` to `helper`, at most `slice` a
