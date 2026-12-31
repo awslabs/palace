@@ -1166,6 +1166,15 @@ void WavePortData::SetUpExcitationVoltagePath(const std::vector<mfem::Vector> &v
   }
 }
 
+void WavePortData::UpdateFailure()
+{
+  if (const auto *ksp = mode_solver->GetLinearSolver())
+  {
+    failure = ksp->TakeFailure();
+  }
+  Mpi::Broadcast(2, failure.data(), port_root, port_mesh->GetComm());
+}
+
 double WavePortData::ModeShift(std::complex<double> omega) const
 {
   // A dispersive material on the port exceeds its high-frequency permittivity below its
@@ -1196,6 +1205,7 @@ void WavePortData::Initialize(double omega)
     BlockTimer bt(Timer::WAVE_PORT_SOLVE);
     const bool has_solver = (port_comm != MPI_COMM_NULL);
     auto result = mode_solver->Solve(omega, sigma);
+    UpdateFailure();
     if (has_solver)
     {
       MFEM_VERIFY(result.num_converged >= mode_idx,
@@ -1422,6 +1432,7 @@ WavePortData::ModeSolve WavePortData::SolveComplexMode(std::complex<double> omeg
   const double sigma = ModeShift(omega);
   const bool has_solver = (port_comm != MPI_COMM_NULL);
   const auto result = mode_solver->Solve(omega, sigma);
+  UpdateFailure();
   // Agree on every rank whether the mode converged, before the eigenpair is read. Ranks
   // without the port solver return no modes and do not vote.
   ModeSolve mode;

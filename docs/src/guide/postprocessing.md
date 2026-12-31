@@ -56,6 +56,55 @@ to an external library (for example the sparse direct solver `"ColumnOrdering"` 
 same resolved configuration can be printed without running a simulation by passing
 `--dry-run`.
 
+## Convergence failures
+
+`palace.json` lists the outputs which did not converge under `"ConvergenceFailures"`. An
+empty list means that all the checks below passed. If the simulation stops early, the list
+is missing or incomplete. For example, in this driven simulation the linear solves at 2 GHz
+and 2.5 GHz did not converge:
+
+```json
+"ConvergenceFailures": [
+  {
+    "Check": "LinearSolve",
+    "Output": {"Excitation": [1, 1], "FrequencyGHz": [2.0, 2.5]},
+    "Error": [0.00326515646, 0.00106837093],
+    "Tolerance": 1e-08
+  }
+]
+```
+
+Read the arrays by position: the second error is that of the second output, at 2.5 GHz. The
+frequencies are those of the CSV files. `"Error"` is `null` when it is not finite. An entry
+without an error has a `"Reason"`. The checks, and what to change, are:
+
+  - `"LinearSolve"`: the relative residual of the linear solve of the output. Increase
+    `"MaxIts"` in `config["Solver"]["Linear"]`. `"TransientLinearSolve"` is the largest
+    residual of all time steps, with an empty `"Output"`.
+  - `"FloquetCorrection"`: the same, for the linear solve which corrects the magnetic flux
+    density for the Floquet wave vector. It does not affect the frequencies and quality
+    factors of the modes.
+  - `"WavePortLinearSolve"`: the largest relative residual of the linear solves for the mode
+    of a wave port. Increase `"MaxIts"` of the wave port.
+  - `"AdaptiveSweep"`: the largest error estimate of the last `"AdaptiveConvergenceMemory"`
+    samples, `null` with too few samples. Increase `"AdaptiveMaxSamples"`. With a
+    `"Reason"`, the linear solves of the samples are not accurate enough: increase their
+    `"MaxIts"`, decrease their `"Tol"`, or increase `"AdaptiveTol"`.
+  - `"EigenmodeCount"`: fewer modes converged than requested, with the two numbers in
+    `"Output"`. The modes in the CSV files did converge. Increase `"MaxIts"` in
+    `config["Solver"]["Eigenmode"]`.
+  - `"EigenvalueEnergyBalance"`: the relative difference between the eigenvalue of a mode
+    and its energy balance, with ten times the `"Tol"` of the eigenvalue solver as the
+    tolerance. `Re{f}` can have a similar error. Decrease `"Tol"` in
+    `config["Solver"]["Linear"]`, or enable `"RefineNonlinear"` if it is off.
+  - `"EnergyBalance"`: `Im{f}` and `Q` are those of the eigenvalue, which are less accurate,
+    for the given `"Reason"`.
+
+The circuit synthesis and the linear solves which are not outputs, such as those for the
+samples of an adaptive sweep or for the error estimates, only print a warning. A uniform
+sweep continued with `"Restart"` keeps the failures of the previous run, also for a row
+which it solves again.
+
 ## Preprocessed mesh
 
 When
