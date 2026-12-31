@@ -1300,6 +1300,10 @@ TEST_CASE_METHOD(palace::test::SharedTempDir, "CrackDisplacement2D", "[geodata][
   auto cracked = mesh::Load(iodata, Mpi::World());
   REQUIRE(cracked);
   REQUIRE(cracked->GetNV() == mesh.GetNV() + 1);
+  if (const auto *nodes = cracked->GetNodes())
+  {
+    nodes->HostRead();
+  }
   std::vector<double> x_center;
   for (int v = 0; v < cracked->GetNV(); v++)
   {
