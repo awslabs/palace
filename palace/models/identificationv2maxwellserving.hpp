@@ -67,16 +67,20 @@ IntegrateSegmentPieces(mfem::ParMesh &mesh, std::span<const LinePiece> pieces,
 // THE LINE INTEGRALS LEVELLED OVER THE RANKS (collective; no value depends on it): from
 // every rank's piece count the target is the mean, rounded up; a rank above it gives its
 // pieces beyond the target, in their order, to the ranks below it, each up to its target,
-// givers and helpers matched in rank order (PlanLevelling); a round's packets hold at most
-// `packet_bytes` (the chunk's bytes) on a giving and on a helping rank, and a helping rank
-// integrates a round's packets before the next. A piece travels as its cell's inverse
-// Jacobian and local dofs and its own d and points, and is integrated by one compiled body
-// on the same numbers whichever rank runs it; a piece whose cell is not the space's
-// tetrahedron with one inverse Jacobian to the bit at its points stays on its cell's rank
-// (IntegrateSegmentPieces). Every value goes to its piece's slot: IntegrateLinePieces'
-// values to the bit at every rank count. `counts`: this rank's pieces, given, helped, and
-// its own seconds in the call (its work; the waits in the agreement, the exchanges and the
-// last stop out), read before its last collective. A
+// givers and helpers matched in rank order (PlanLevelling); a round's packets' payload
+// holds at most `packet_bytes` (the chunk's bytes) on a giving and on a helping rank, and a
+// helping rank integrates a round's packets before the next. NOT IN THAT BOUND: a header
+// of five doubles a packet; the exchange's second copy on each side (its send buffer beside
+// the packets, its receive buffer beside the packets received: up to about twice the
+// chunk's bytes while a round travels); the helped values (2 x fields doubles a helped
+// piece), held on the helping rank until the values' exchange after the last round. A
+// piece travels as its cell's inverse Jacobian and local dofs and its own d and points,
+// and is integrated by one compiled body on the same numbers whichever rank runs it; a
+// piece whose cell is not the space's tetrahedron with one inverse Jacobian to the bit at
+// its points stays on its cell's rank (IntegrateSegmentPieces). Every value goes to its
+// piece's slot: IntegrateLinePieces' values to the bit at every rank count. `counts`: this
+// rank's pieces, given, helped, and its own seconds in the call (its work; the waits in the
+// agreement, the exchanges and the last stop out), read before its last collective. A
 // defect before the rounds on any rank (the space, the values' allocation, the plan) stops
 // every rank, named, before the first round; a packet that does not read, a value given to
 // no slot or to two, or IntegrateLinePieces' defects stop every rank, named, after the
@@ -90,10 +94,11 @@ std::vector<double> IntegrateLinePiecesLevelled(WalkMesh &walk,
 
 // THE LEVELLING'S PLAN (pure; the same on every rank): `load` every rank's pieces; a
 // transfer gives pieces [first, first + count) of `giver` to `helper`, at most `slice` a
-// round, so that a round's packets hold at most `round_bytes` on the giver and on the
-// helper (a piece at most piece_bytes[giver], the bytes shared by the most transfers of
-// either); a piece above that alone; one round where `round_bytes` is not a positive
-// number. `rounds`: the most any transfer needs.
+// round, so that a round's packets' payload holds at most `round_bytes` on the giver and on
+// the helper (a piece at most piece_bytes[giver], the bytes shared by the most transfers of
+// either; the headers, the exchange's copies and the helped values are not counted: see
+// IntegrateLinePiecesLevelled); a piece above that alone; one round where `round_bytes` is
+// not a positive number. `rounds`: the most any transfer needs.
 struct LevelTransfer
 {
   int giver = 0, helper = 0;
