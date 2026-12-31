@@ -277,7 +277,8 @@ TEST_CASE(
     const FieldPlacing want = PlaceByEnergy(keys, types, {}, targets, settings.constants);
     const FieldPlacing &got = b.fields[F];
     CHECK((got.state == want.state && got.p == want.p && got.kept == want.kept &&
-           got.sampled == want.sampled && got.target_kept == want.target_kept));
+           got.sampled == want.sampled && got.target_kept == want.target_kept &&
+           got.target_beyond_types == want.target_beyond_types));
     CHECK(got.thin_not_placed == want.thin_not_placed);
     CHECK(got.holds_not_placed == want.holds_not_placed);
     const std::uint8_t held = (want.not_placed > 0) ? 1 : 0;  // the key ledger's regions

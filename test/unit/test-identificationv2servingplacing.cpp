@@ -192,7 +192,7 @@ TEST_CASE("IdentificationV2 placing: below the count and where the key cannot ra
 
 TEST_CASE(
     "IdentificationV2 placing: the line holds for every ranked Type; a box's own line "
-    "and count; a target entry's line is counted only",
+    "and count; a target entry's own line keeps",
     "[identificationv2][Serial]")
 {
   // SA [4, 0, 1, 0], MS [0, 4, 0, 1], both 5; the bar 0.2 x 5 = 1: B = 0.8, 0.8, 0.2, 0.2;
@@ -214,7 +214,8 @@ TEST_CASE(
   CHECK(sa.kept == 1);
   // SA [8, 4, 2, 1, 0.5, 0.5], 16, the bar 4: owners 0 and 1 kept. Box 0: two owners hold
   // its thin energy, fewer than the count 3: both kept. Box 1: three owners, its bar 0.25 x
-  // 8 = 2: owner 2 kept. Owner 3 is left alone (p = 1 / 4, its hash 0.6131): not placed.
+  // 8 = 2: owner 2 kept. Owner 3 is left alone (p = 1 / 4, its hash 0.6131): not placed
+  // without the target entry; the entry's own line (its bar 0.25 x 1) keeps it.
   const auto keys6 = Keys(6);
   std::vector<PlacingColumn> boxes(2);
   boxes[0].thin = {0, 0, 0, 0, 0.5, 0.25};
@@ -228,17 +229,25 @@ TEST_CASE(
   {
     c->holds = HeldWhereNotZero(c->thin);
   }
-  const auto boxed = PlaceByEnergy(keys6, OneType({8, 4, 2, 1, 0.5, 0.5}, 16), boxes,
-                                   targets, {0.25, 4, 3});
+  const auto types6 = OneType({8, 4, 2, 1, 0.5, 0.5}, 16);
+  const auto alone = PlaceByEnergy(keys6, types6, boxes, {}, {0.25, 4, 3});
   const std::vector<Placed> expect = {Placed::kKept, Placed::kKept, Placed::kKept,
                                       Placed::kNot,  Placed::kKept, Placed::kKept};
-  CHECK(boxed.state == expect);
-  CHECK(boxed.p[3] == 0.25);
-  CHECK(boxed.thin_not_placed[0] == 1.0);
-  REQUIRE(boxed.box_thin_not_placed.size() == 2);
-  CHECK(boxed.box_thin_not_placed[0] == 0.0);
-  CHECK(boxed.box_thin_not_placed[1] == 1.0);
+  CHECK(alone.state == expect);
+  CHECK(alone.p[3] == 0.25);
+  CHECK(alone.thin_not_placed[0] == 1.0);
+  REQUIRE(alone.box_thin_not_placed.size() == 2);
+  CHECK(alone.box_thin_not_placed[0] == 0.0);
+  CHECK(alone.box_thin_not_placed[1] == 1.0);
+  CHECK(alone.target_kept.empty());
+  const auto boxed = PlaceByEnergy(keys6, types6, boxes, targets, {0.25, 4, 3});
+  CHECK(boxed.state == std::vector<Placed>(6, Placed::kKept));
+  CHECK((boxed.kept == 6 && boxed.sampled == 0 && boxed.not_placed == 0));
+  CHECK(boxed.p[3] == 1.0);
+  CHECK(boxed.thin_not_placed[0] == 0.0);
+  CHECK(boxed.box_thin_not_placed == std::vector<double>{0.0, 0.0});
   CHECK(boxed.target_kept == std::vector<std::uint8_t>{0, 0, 0, 1, 0, 0});
+  CHECK(boxed.target_beyond_types == 1);
 }
 
 TEST_CASE("IdentificationV2 placing: the same sets whatever the owners' order; the "
@@ -403,6 +412,117 @@ TEST_CASE(
   CHECK((placing.kept == 1 && placing.sampled == 1 && placing.not_placed == 2));
   CHECK(std::abs(placing.p[0] - 0.1) <= 1e-15);
   CHECK(std::ldexp(static_cast<double>(PlacingHash(Key(0.0))), -64) < placing.p[0]);
+}
+
+// THE CHIP'S SHAPE (on two chips a small feature's rows moved outside their intervals: the
+// Types' line kept none of its holders). 5,000 owners, the default constants: SA 1 on
+// owners 0 to 19 and 1e-8 on each other; one target entry held by owners 100 to 199, four
+// of 6e-6, 92 of 6e-8 and four of 1e-10 (in their SA too), its near-edge energy theirs and
+// 1e-5 of section owners: about 1e-6 of the Type's 30. The Types' line keeps owners 0 to 19
+// alone; the entry's own line keeps its 96 largest holders (the four left hold 4e-10 <=
+// 1e-4 N_e); every owner booked without the entry is booked, the others' draws unchanged.
+TEST_CASE("IdentificationV2 placing: every target entry's own line keeps, in the chip's "
+          "shape; the booked set without it inside the new one",
+          "[identificationv2][Serial]")
+{
+  const std::size_t n = 5000;
+  const auto keys = Keys(n);
+  std::vector<double> sa(n, 1.0e-8);
+  std::fill(sa.begin(), sa.begin() + 20, 1.0);
+  std::vector<PlacingColumn> targets(1);
+  targets[0].thin.assign(n, 0.0);
+  for (std::size_t j = 0; j < 100; j++)
+  {
+    targets[0].thin[100 + j] = (j < 4) ? 6.0e-6 : (j < 96) ? 6.0e-8 : 1.0e-10;
+    sa[100 + j] += targets[0].thin[100 + j];
+  }
+  targets[0].holds = HeldWhereNotZero(targets[0].thin);
+  targets[0].near_edge = owners::ExactSum(targets[0].thin) + 1.0e-5;
+  const PlacingTypes types = OneType(sa, owners::ExactSum(sa) + 10.0);
+  const PlacingConstants constants;  // eps 1e-4, m 32, count 4,096
+  const FieldPlacing types_only = PlaceByEnergy(keys, types, {}, {}, constants);
+  const FieldPlacing f = PlaceByEnergy(keys, types, {}, targets, constants);
+  REQUIRE(types_only.whole == PlacedWhole::kNo);
+  CHECK(types_only.kept == 20);
+  REQUIRE(f.target_kept.size() == n);
+  std::int64_t on_lines = 0;
+  std::vector<double> row_left;
+  for (std::size_t o = 0; o < n; o++)
+  {
+    CAPTURE(o);
+    on_lines += f.target_kept[o];
+    CHECK(f.target_kept[o] == ((targets[0].thin[o] > 1.0e-9) ? 1 : 0));
+    CHECK((f.target_kept[o] == 0 || f.state[o] == Placed::kKept));
+    CHECK((types_only.state[o] == Placed::kNot || f.state[o] != Placed::kNot));
+    CHECK((f.target_kept[o] != 0 ||
+           (f.state[o] == types_only.state[o] && f.p[o] == types_only.p[o])));
+    if (f.state[o] == Placed::kNot)
+    {
+      row_left.push_back(targets[0].thin[o]);
+    }
+  }
+  CHECK(on_lines == 96);
+  CHECK(f.target_beyond_types == 96);
+  CHECK(f.kept == 116);
+  CHECK(f.kept + f.sampled + f.not_placed == static_cast<std::int64_t>(n));
+  // The row's thin energy not placed, and so its move where the full route serves twice the
+  // thin energy (delta = thin): at most eps of the row's near-edge energy.
+  CHECK(owners::ExactSum(row_left) <= constants.eps * targets[0].near_edge);
+}
+
+// THE ENTRIES' LINES AT THEIR EDGES (8 owners, the field's count 0, eps 1e-4; SA 1000 on
+// owners 0 and 1 and 0.171 on the others: the Types' line keeps 0 and 1). Entry A of 3D
+// owners alone (N_e = its holders' sum 100.150001): owners 0, 2, 3, 4 hold 100, 0.1, 0.05,
+// 1e-6: its bar 1.0015e-2 keeps 0, 2 and 3 (owner 0 on both lines: one owner). Entry B of
+// one owner (5, 1e-3): kept. Entry C of near-edge energy 0 (owners 4 and 5 hold its area,
+// no energy): keeps none. Entry D: owners 6 and 7 tie at 0.01, N_e 100.02 with section
+// owners: one is kept, the one first by the WHOLE key (their keys differ in the length
+// alone: owner 7's is the shorter).
+TEST_CASE("IdentificationV2 placing: the entries' lines of 3D owners alone, of one owner, "
+          "of no energy and of tied owners; the kept set a union",
+          "[identificationv2][Serial]")
+{
+  auto keys = Keys(8);
+  keys[6] = Key(6.0), keys[7] = Key(6.0);
+  keys[6].length = 2.0;
+  const std::vector<double> sa = {1000.0, 1000.0, 0.1, 0.05, 1.0e-6, 1.0e-3, 0.01, 0.01};
+  std::vector<PlacingColumn> targets(4);
+  targets[0].thin = {100.0, 0.0, 0.1, 0.05, 1.0e-6, 0.0, 0.0, 0.0};
+  targets[1].thin = {0.0, 0.0, 0.0, 0.0, 0.0, 1.0e-3, 0.0, 0.0};
+  targets[2].thin.assign(8, 0.0);
+  targets[3].thin = {0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.01, 0.01};
+  for (auto &t : targets)
+  {
+    t.holds = HeldWhereNotZero(t.thin);
+  }
+  targets[2].holds = {0, 0, 0, 0, 1, 1, 0, 0};
+  targets[0].near_edge = owners::ExactSum(targets[0].thin);
+  targets[1].near_edge = 1.0e-3, targets[2].near_edge = 0.0, targets[3].near_edge = 100.02;
+  const PlacingConstants constants = {1.0e-4, 32, 0};
+  const auto f =
+      PlaceByEnergy(keys, OneType(sa, owners::ExactSum(sa) + 10.0), {}, targets, constants);
+  REQUIRE(f.whole == PlacedWhole::kNo);
+  CHECK(f.target_kept == std::vector<std::uint8_t>{1, 0, 1, 1, 0, 1, 0, 1});
+  CHECK(f.target_beyond_types == 4);
+  CHECK(f.kept == 6);
+  for (const std::size_t o : std::vector<std::size_t>{0, 1, 2, 3, 5, 7})
+  {
+    CHECK(f.state[o] == Placed::kKept);
+  }
+  for (const std::size_t o : std::vector<std::size_t>{4, 6})
+  {
+    CHECK(f.state[o] != Placed::kKept);
+    CHECK((std::isfinite(f.p[o]) && f.p[o] > 0.0 && f.p[o] < 1.0));
+  }
+  for (std::size_t e = 0; e < targets.size(); e++)
+  {
+    std::vector<double> left;
+    for (std::size_t o = 0; o < 8; o++)
+    {
+      left.push_back((f.state[o] == Placed::kNot) ? targets[e].thin[o] : 0.0);
+    }
+    CHECK(owners::ExactSum(left) <= constants.eps * targets[e].near_edge);
+  }
 }
 
 }  // namespace palace
