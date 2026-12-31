@@ -1,6 +1,6 @@
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
-  "$id": "urn:palace:schema:7-1-0",
+  "$id": "urn:palace:schema:8-0-0",
   "title": "Configuration File Schema",
   "description": "Palace configuration file schema for 3D electromagnetic simulations.",
   "type": "object",
@@ -3106,7 +3106,7 @@
         },
         {
           "const": "Direct",
-          "description": "Use a sparse direct solver on the PML subdomain: the solver specified by `\"Type\"` if it is a sparse direct solver, otherwise the default sparse direct solver. The factorization is exact (without the low-rank compression of `\"STRUMPACKCompressionType\"`, and in double precision for `\"STRUMPACK-MP\"`), in complex arithmetic with SuperLU_DIST, STRUMPACK, and MUMPS (and as the equivalent real-valued system of twice the size with cuDSS)."
+          "description": "Use a sparse direct solver on the PML subdomain: the solver specified by `\"Type\"` if it is a sparse direct solver, otherwise the default sparse direct solver. The factorization is exact (without the low-rank compression of `\"STRUMPACKCompressionType\"`, and in double precision for `\"STRUMPACK-MP\"`), in complex arithmetic with SuperLU_DIST, STRUMPACK, MUMPS, and cuDSS."
         }
       ]
     },
@@ -3393,7 +3393,7 @@
         },
         "Restart": {
           "type": "integer",
-          "description": "1-based sample index from which to restart a partial frequency sweep (i.e. `\"Restart\": x` starts from the *x*-th sample of the combined sample set). Not valid for adaptive sweep.",
+          "description": "1-based index of the solve from which to restart a partial frequency sweep (i.e. `\"Restart\": x` starts from the *x*-th solve, as counted in the log). The sweep solves all excitations at each frequency before the next one. Not valid for adaptive sweep.",
           "exclusiveMinimum": 0,
           "default": 1
         },

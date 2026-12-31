@@ -56,6 +56,9 @@ public:
   // representing the action of the cross product with the Floquet wave vector.
   void Mult(const VecType &x, VecType &y) const;
   void AddMult(const VecType &x, VecType &y, ScalarType a = 1.0) const;
+
+  // See BaseKspSolver::TakeFailure.
+  auto TakeFailure() const { return ksp->TakeFailure(); }
 };
 
 }  // namespace palace

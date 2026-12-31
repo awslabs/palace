@@ -77,8 +77,7 @@ public:
     }
   }
 
-  // Forget the stored solutions, or also release their memory.
-  void Clear() { count = 0; }
+  // Forget the stored solutions and release their memory.
   void Release()
   {
     count = 0;

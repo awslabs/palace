@@ -173,9 +173,14 @@ TEST_CASE_METHOD(test::SharedTempDir, "Floquet port terminating an evanescent fi
   // which carries power, and so no S-parameters. The reflection is total,
   // S11 = r exp(−2i γ₁ L / 2) with γ₁ = √2 k₀ and the Fresnel coefficient
   // r = (λ₁ − λ₂) / (λ₁ + λ₂) of the DtN eigenvalues λ = γ (TE) and ω²ε/γ (TM), |r| = 1.
+  // With gain in the medium of port 2, from a Debye term with a negative increment, the
+  // field at port 2 still decays, and the reflection is amplified, |r| > 1. This medium is
+  // the vacuum, ε₂ = 0.95 + 0.05i, or a metal with a Drude term, ε₂ = −3.05 + 0.03i.
   using json = nlohmann::json;
   const bool is_te = GENERATE(true, false);
-  CAPTURE(is_te);
+  const auto [gain, metal] =
+      GENERATE(table<bool, bool>({{false, false}, {true, false}, {true, true}}));
+  CAPTURE(is_te, gain, metal);
   MPI_Comm comm = Mpi::World();
   IoData iodata{Units(1.0e-3, 1.0e-3)};
   iodata.model.L0 = 1.0e-3;
@@ -193,10 +198,28 @@ TEST_CASE_METHOD(test::SharedTempDir, "Floquet port terminating an evanescent fi
   constexpr double eps1 = 4.0, eps2 = 1.0;
   const double k0 = 2.0 * std::numbers::pi * 1.0e11 * 1.0e-3 / electromagnetics::c0_;
   const double kF = std::sqrt(eps1) * k0 * std::sin(std::numbers::pi / 4.0);
-  iodata.domains = config::DomainData(
-      json{{"Materials",
-            json::array({{{"Attributes", json::array({1})}, {"Permittivity", eps1}},
-                         {{"Attributes", json::array({2})}, {"Permittivity", eps2}}})}});
+  json permittivity2 = eps2;
+  std::complex<double> eps2_f = eps2;
+  if (gain)
+  {
+    constexpr double pole = -6.0e11, residue = -6.0e10;  // rad/s
+    eps2_f += residue / (2.0i * std::numbers::pi * 1.0e11 - pole);
+    json terms =
+        json::array({{{"Type", "PoleResidue"}, {"Pole", pole}, {"Residue", residue}}});
+    if (metal)
+    {
+      constexpr double plasma = 200.0, collision = 0.5;  // GHz
+      eps2_f -= plasma * plasma / (100.0 * (100.0 - 1i * collision));
+      terms.push_back({{"Type", "Drude"},
+                       {"PlasmaFrequency", plasma},
+                       {"CollisionFrequency", collision}});
+    }
+    permittivity2 = {{"HighFrequencyLimit", eps2}, {"Terms", terms}};
+  }
+  iodata.domains = config::DomainData(json{
+      {"Materials", json::array({{{"Attributes", json::array({1})}, {"Permittivity", eps1}},
+                                 {{"Attributes", json::array({2})},
+                                  {"Permittivity", permittivity2}}})}});
   // MakeCartesian3D boundary attributes: 1 (z = 0), 6 (z = L), 5 and 3 (x faces), 2 and
   // 4 (y faces).
   iodata.boundaries = config::BoundaryData(json{
@@ -241,8 +264,18 @@ TEST_CASE_METHOD(test::SharedTempDir, "Floquet port terminating an evanescent fi
   REQUIRE_THAT(omega, WithinRel(k0, 1.0e-12));
   auto &floquet_op = space_op.GetFloquetPortOp();
   floquet_op.Initialize(omega);
-  // The (0,0) order of port 2 carries no power, and its Robin reference is zero.
-  REQUIRE(floquet_op.GetPort(2).GetGamma0() == 0.0);
+  // The (0,0) order of port 2 carries no power outward. Its Robin reference is the decaying
+  // root in the metal, and otherwise zero.
+  const std::complex<double> gamma2 = -1i * std::sqrt(kF * kF - eps2_f * k0 * k0);
+  const auto gamma0 = floquet_op.GetPort(2).GetGamma0();
+  if (metal)
+  {
+    REQUIRE(std::abs(gamma0 - gamma2) < 1.0e-12 * k0);
+  }
+  else
+  {
+    REQUIRE(gamma0 == 0.0);
+  }
 
   ComplexVector E;
   {
@@ -272,13 +305,21 @@ TEST_CASE_METHOD(test::SharedTempDir, "Floquet port terminating an evanescent fi
   REQUIRE_NOTHROW(S1 = floquet_op.GetPort(1).GetAllSParameters(E_gf, true));
   REQUIRE_NOTHROW(S2 = floquet_op.GetPort(2).GetAllSParameters(E_gf));
   CHECK(S2.empty());
+  // An evanescent order cannot be the incident mode.
+  CHECK_THROWS(floquet_op.GetPort(2).GetAllSParameters(E_gf, true));
 
   const double gamma1 = std::sqrt(eps1 * k0 * k0 - kF * kF);
-  const std::complex<double> gamma2(0.0, -std::sqrt(kF * kF - eps2 * k0 * k0));
   const std::complex<double> lambda1 = is_te ? gamma1 : eps1 * k0 * k0 / gamma1;
-  const std::complex<double> lambda2 = is_te ? gamma2 : eps2 * k0 * k0 / gamma2;
+  const std::complex<double> lambda2 = is_te ? gamma2 : eps2_f * k0 * k0 / gamma2;
   const auto r = (lambda1 - lambda2) / (lambda1 + lambda2);
-  REQUIRE_THAT(std::abs(r), WithinRel(1.0, 1.0e-14));
+  if (gain)
+  {
+    REQUIRE(std::abs(r) > 1.001);
+  }
+  else
+  {
+    REQUIRE_THAT(std::abs(r), WithinRel(1.0, 1.0e-14));
+  }
   const auto S11_expected = r * std::exp(-1i * gamma1 * L);
   REQUIRE(S1.size() == 2);
   const auto S11 = S1.at({0, 0, is_te}), S11_cross = S1.at({0, 0, !is_te});
