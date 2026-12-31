@@ -486,6 +486,18 @@ void SpaceOperator::AddFrequencyDependentPermittivityA2Coefficients(
   }
 }
 
+void SpaceOperator::AddFrequencyDependentPermittivityA2Coefficients(
+    QuasistaticLimit qs, MaterialPropertyCoefficient &f)
+{
+  const double nu = std::sqrt(qs.nu2);
+  AddDampingCoefficients(nu, f);
+  for (std::size_t i = 0; i < mat_op.NumFrequencyDependentPermittivityMaterials(); i++)
+  {
+    AddFrequencyDependentPermittivityA2Coefficient(
+        i, mat_op.EvaluateFrequencyDependentPermittivityA2(i, nu).real(), f);
+  }
+}
+
 void SpaceOperator::CheckExcitations(ProblemType problem_type) const
 {
   if (problem_type == ProblemType::DRIVEN)
@@ -1587,15 +1599,17 @@ SpaceOperator::GetExtraSystemMatrix(QuasistaticLimit qs,
                                     Operator::DiagonalPolicy diag_policy)
 {
   // ω → 0 limit of A2(ω) for the screened quasistatic anchor solves, assembled as for the
-  // complex-ω overload; see the quasistatic AddExtraSystemBdrCoefficients overload.
+  // complex-ω overload; see the quasistatic AddExtraSystemBdrCoefficients and
+  // AddFrequencyDependentPermittivityA2Coefficients overloads.
   PrintHeader(GetH1Space(), GetNDSpace(), GetRTSpace(), print_hdr);
-  MaterialPropertyCoefficient dfbr(mat_op.MaxCeedBdrAttribute()),
-      dfbi(mat_op.MaxCeedBdrAttribute()), fbr(mat_op.MaxCeedBdrAttribute()),
-      fbi(mat_op.MaxCeedBdrAttribute()), frbr(mat_op.MaxCeedBdrAttribute()),
-      frbi(mat_op.MaxCeedBdrAttribute()), fpbr(mat_op.MaxCeedBdrAttribute()),
-      fpbi(mat_op.MaxCeedBdrAttribute());
+  MaterialPropertyCoefficient fr(mat_op.MaxCeedAttribute()),
+      dfbr(mat_op.MaxCeedBdrAttribute()), dfbi(mat_op.MaxCeedBdrAttribute()),
+      fbr(mat_op.MaxCeedBdrAttribute()), fbi(mat_op.MaxCeedBdrAttribute()),
+      frbr(mat_op.MaxCeedBdrAttribute()), frbi(mat_op.MaxCeedBdrAttribute()),
+      fpbr(mat_op.MaxCeedBdrAttribute()), fpbi(mat_op.MaxCeedBdrAttribute());
+  AddFrequencyDependentPermittivityA2Coefficients(qs, fr);
   AddExtraSystemBdrCoefficients(qs, dfbr, dfbi, fbr, fbi, frbr, frbi, &fpbr, &fpbi);
-  int empty[2] = {AreExactlyZero(dfbr, fbr, frbr, fpbr),
+  int empty[2] = {AreExactlyZero(fr, dfbr, fbr, frbr, fpbr),
                   AreExactlyZero(dfbi, fbi, frbi, fpbi)};
   Mpi::GlobalMin(2, empty, GetComm());
   if (empty[0] && empty[1])
@@ -1606,8 +1620,8 @@ SpaceOperator::GetExtraSystemMatrix(QuasistaticLimit qs,
   std::unique_ptr<Operator> ar, ai;
   if (!empty[0])
   {
-    ar = AssembleOperator(GetNDSpace(), nullptr, nullptr, &dfbr, &fbr, nullptr, &frbr,
-                          &fpbr, skip_zeros);
+    ar = AssembleOperator(GetNDSpace(), nullptr, &fr, &dfbr, &fbr, nullptr, &frbr, &fpbr,
+                          skip_zeros);
   }
   if (!empty[1])
   {
@@ -3175,9 +3189,9 @@ void SpaceOperator::AddExtraSystemBdrCoefficients(
   // The ω → 0 limit of the frequency-dependent boundary terms, defining the static system
   // stiffness K + A2(0) of the quasistatic (inductive-limit) anchor solves. As for the
   // damping matrix (whose iω·C term also vanishes), a boundary term contributes only if it
-  // stays finite and nonzero at DC, but for the finite conductivity terms, which vanish at
-  // DC and enter at the screening frequency s = ν, where they are real and positive and a
-  // good conductor is nearly PEC:
+  // stays finite and nonzero at DC, but for the finite conductivity terms, which enter at
+  // the screening frequency s = ν, where they are real and positive and a good conductor is
+  // nearly PEC:
   //  - Surface boundary terms: only an inductive rational surface impedance (Zs ~ s·L),
   //    which carries DC current, keeps a Robin term, to which the capacitive (s²) term of
   //    the polynomial part of the Robin coefficient of a rational surface impedance is

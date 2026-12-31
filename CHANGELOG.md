@@ -43,7 +43,8 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     response to the reduced basis as the column `anchor_<index>_re`, with the screening
     frequency, or a list of them, set by `Solver.Driven.AdaptiveCircuitSynthesisAnchorFreq`.
     SchemaVer 6-4-0
-    [PR 1157](https://github.com/awslabs/palace/pull/1157).
+    [PR 1157](https://github.com/awslabs/palace/pull/1157),
+    [PR 1425](https://github.com/awslabs/palace/pull/1425).
   - Incident plane wave excitations (`Domains.PlaneWave`) for driven simulations, with the
     total-field/scattered-field formulation, in the uniform and adaptive frequency sweeps.
     The outputs use the total field, the far field the scattered field, and with a far-field
@@ -61,7 +62,8 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     conductivity `σ(ω) = σ₁ - iσ₂`, in driven, boundary mode, and eigenmode simulations,
     and an optional `"Permittivity"` of the conductor on finite conductivity boundaries,
     which models superconducting films by their surface impedance. SchemaVer 6-7-0
-    [PR 1309](https://github.com/awslabs/palace/pull/1309).
+    [PR 1309](https://github.com/awslabs/palace/pull/1309),
+    [PR 1371](https://github.com/awslabs/palace/pull/1371).
   - Added shape and material sensitivities. With the `"Sensitivity"` section, *Palace*
     writes the derivatives of the capacitance and inductance matrices (electrostatic and
     magnetostatic simulations), and of the frequencies and quality factors of the eigenmodes,
@@ -384,6 +386,17 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     the number of local mesh elements!" when none of the requested modes is propagating,
     for example below cutoff (a regression of PR 1048, not in version 0.20.0).
     [PR 1355](https://github.com/awslabs/palace/pull/1355).
+  - Fixed the sign of `"Absorbing"` boundaries next to a material with a frequency-dependent
+    permittivity in eigenmode simulations: for some damped modes at a frequency where
+    Re{ε} < 0, for example below the plasma frequency of a `"Drude"` material, the boundary
+    condition was that of a growing instead of a decaying wave. In driven simulations, it
+    was for a permittivity with gain where Re{ε} < 0.
+    [PR 1371](https://github.com/awslabs/palace/pull/1371).
+  - Improved the convergence of the `"Hybrid"` nonlinear eigenvalue solver, most of all for
+    modes with strong damping: it took many iterations, stalled, or converged to a mode
+    farther from the target, and the eigenvectors of a degenerate mode could be nearly
+    parallel.
+    [PR 1371](https://github.com/awslabs/palace/pull/1371).
   - Fixed the PML quadrature unit test hanging on 3 or more MPI processes.
     [PR 1366](https://github.com/awslabs/palace/pull/1366).
   - Fixed two unit tests that failed on some numbers of MPI processes because they checked

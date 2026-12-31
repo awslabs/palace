@@ -168,9 +168,10 @@ public:
   // stiffness K + A2(0) of the quasistatic anchor solves of circuit synthesis. Only a
   // rational impedance boundary whose Robin coefficient has a nonzero static limit
   // contributes (SurfaceRationalImpedanceOperator::GetStaticRobinCoefficient, for example
-  // an inductive sheet, Zs ~ s·L): the scales of finite conductivity boundaries and of the
-  // absorbing boundaries next to a frequency-dependent material vanish as ω → 0, and the
-  // second-order absorbing terms, whose pole at ω = 0 has no static limit, are left out.
+  // an inductive sheet, Zs ~ s·L): without superconductors, the scales of finite
+  // conductivity boundaries and of the absorbing boundaries next to a frequency-dependent
+  // material vanish as ω → 0, and the second-order absorbing terms, whose pole at ω = 0 has
+  // no static limit, are left out.
   // No term is evaluated at ω = 0. For the screening s² = nu2 of the anchor solves, the
   // capacitive term nu2 q₂ of the polynomial part q₀ + q₁ s + q₂ s² of the Robin
   // coefficient of each rational impedance boundary is added too, as circuit synthesis puts

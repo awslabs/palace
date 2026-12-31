@@ -943,6 +943,7 @@ EigenSolver::Solve(const std::vector<std::unique_ptr<Mesh>> &mesh) const
                              iodata.solver.eigenmode.preconditioner_lag_tol);
     qn->SetMaxRestart(iodata.solver.eigenmode.max_restart);
     qn->SetLinearEigenvalueSquared(!quadratic);
+    qn->SetSymmetric(!space_op.GetMaterialOp().HasWaveVector());
     qn->SetLinearSolver(*ksp);
     qn->SetShiftInvert(1i * target);
     eigen = std::move(qn);

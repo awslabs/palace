@@ -1238,8 +1238,8 @@ public:
   // near-degenerate basis modes. The lowest frequency should sit well below the sweep band,
   // so that its anchor is the quasistatic (inductive-limit) response of the port; each
   // other frequency adds the screened response of the port at that imaginary frequency, of
-  // the lossless DC-limit model, to the basis. A 0 (default) is replaced on input by one
-  // tenth of the lowest sweep frequency.
+  // the quasistatic model, to the basis. A 0 (default) is replaced on input by one tenth of
+  // the lowest sweep frequency.
   std::vector<double> adaptive_circuit_synthesis_anchor_freq = {0.0};
 
   DrivenSolverData() = default;
