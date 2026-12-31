@@ -1603,4 +1603,72 @@ TEST_CASE("IdentificationV2 Maxwell serving THE ROUNDS BOUNDED BY NODE ON THE RE
                   t.size(), R0, R, above));
 }
 
+TEST_CASE(
+    "IdentificationV2 Maxwell serving THE LINE INTEGRALS ON CELLS WHOSE JACOBIAN VARIES: "
+    "every piece kept on its cell's rank, its values the unlevelled form's",
+    "[identificationv2][Serial][Parallel]")
+{
+  // A box of second-order nodes bent smoothly (no cell keeps one inverse Jacobian at its
+  // points): the last rank holds the pieces of a small triangle in its first cell forty
+  // times over (the others none); the levelled integrals give none away and every value is
+  // IntegrateLinePieces' to the bit. On the straight box the same holding is given away.
+  MPI_Comm comm = MPI_COMM_WORLD;
+  const int P = Mpi::Size(comm), rank = Mpi::Rank(comm);
+  for (const bool bent : {true, false})
+  {
+    CAPTURE(bent);
+    auto serial = MaxwellBox(3);
+    if (bent)
+    {
+      serial.SetCurvature(2);  // nodes by vdim: x y z a node
+      mfem::GridFunction &x = *serial.GetNodes();
+      for (int i = 0; i + 2 < x.Size(); i += 3)
+      {
+        const double a = x(i), b = x(i + 1), c = x(i + 2);
+        x(i) += 0.8 * std::sin(b / 7.0 + c / 11.0),
+            x(i + 1) += 0.8 * std::sin(c / 7.0 + a / 13.0);
+        x(i + 2) += 0.8 * std::sin(a / 9.0 + b / 7.0);
+      }
+    }
+    mfem::ParMesh mesh(comm, serial);
+    mfem::ND_FECollection nd(2, 3);
+    mfem::ParFiniteElementSpace space(&mesh, &nd);
+    mfem::ParGridFunction E(&space);
+    mfem::VectorFunctionCoefficient field(3, BoxField);
+    E.ProjectCoefficient(field);
+    const MaxwellFieldParts parts[1] = {{&E, nullptr}};
+    WalkMesh walk(mesh);
+    std::vector<WalkVisit> visits;
+    std::vector<LinePiece> pieces;
+    if (rank == P - 1 && mesh.GetNE() > 0)
+    {
+      mfem::ElementTransformation &T = *mesh.GetElementTransformation(0);
+      mfem::IntegrationPoint centre;
+      centre.Set3(0.25, 0.25, 0.25);
+      mfem::Vector x0;
+      T.Transform(centre, x0);
+      WalkVisit v;
+      v.vertex = {Point3{x0(0), x0(1), x0(2)}, Point3{x0(0) + 0.4, x0(1), x0(2)},
+                  Point3{x0(0), x0(1) + 0.4, x0(2)}};
+      v.elements = {0};
+      visits.push_back(v);
+      for (int k = 0; k < 40 * kLineSegments; k++)
+      {
+        LinePiece piece;
+        piece.segment = k % kLineSegments, piece.element = 0, piece.t1 = 1.0;
+        pieces.push_back(piece);
+      }
+    }
+    const double tau = MaxwellSettings().walk.tau;
+    const auto plain = IntegrateLinePieces(walk, pieces, visits, parts, tau);
+    std::array<double, 3> c = {};
+    const auto levelled =
+        IntegrateLinePiecesLevelled(walk, pieces, visits, parts, tau, 2.0e4, &c);
+    CHECK(levelled == plain);
+    double given = c[1];
+    Mpi::GlobalSum(1, &given, comm);
+    CHECK(((bent || P == 1) ? given == 0.0 : given > 0.0));
+  }
+}
+
 }  // namespace palace::identv2
