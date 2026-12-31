@@ -194,6 +194,13 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     of with METIS on one process, which takes much less time for large matrices.
     `config["Solver"]["Linear"]["ColumnOrdering"]: "METIS"` restores the previous ordering.
     SchemaVer 7-1-1 [PR 1449](https://github.com/awslabs/palace/pull/1449).
+  - The sparse direct solvers SuperLU_DIST, STRUMPACK, and MUMPS, in real and in complex
+    arithmetic, are given the matrix without the rows and columns of the eliminated
+    essential unknowns, which the assembled matrix keeps with a unit diagonal and stored
+    zeros. For the coarse solve of the coplanar waveguide example with lumped ports, where
+    17.8% of the unknowns are eliminated, the matrix has 29% fewer entries and the
+    STRUMPACK factors have 29% fewer. Results change at the level of the linear solver
+    tolerance. [PR XXXX](https://github.com/awslabs/palace/pull/XXXX).
 
 #### Bug Fixes
 
