@@ -1,0 +1,180 @@
+diff --git a/src/StrumpackOptions.cpp b/src/StrumpackOptions.cpp
+index f8c1f9d7..02b2b9db 100644
+--- a/src/StrumpackOptions.cpp
++++ b/src/StrumpackOptions.cpp
+@@ -190,6 +190,7 @@ namespace strumpack {
+        {"sp_enable_selective_inversion",  no_argument, 0, 55},
+        {"sp_disable_selective_inversion", no_argument, 0, 56},
+        {"sp_selective_inversion_max_cond", required_argument, 0, 57},
++       {"sp_proportional_mapping_front_cost", required_argument, 0, 64},
+        {"sp_verbose",                   no_argument, 0, 'v'},
+        {"sp_quiet",                     no_argument, 0, 'q'},
+        {"help",                         no_argument, 0, 'h'},
+@@ -431,6 +432,12 @@ namespace strumpack {
+                " recognized, use 'FLOPS', 'FACTOR_MEMORY', 'PEAK_MEMORY'"
+                        << std::endl;
+       } break;
++      case 64: {
++        std::istringstream iss(optarg);
++        double c;
++        iss >> c;
++        set_proportional_mapping_front_cost(c);
++      } break;
+       case 51: enable_openmp_tree(); break;
+       case 52: disable_openmp_tree(); break;
+       case 53: enable_shared_permutation(); break;
+@@ -571,6 +578,12 @@ namespace strumpack {
+               << "#          should be [FLOPS|FACTOR_MEMORY|PEAK_MEMORY]" << std::endl
+               << "#          type of proportional mapping"
+               << std::endl;
++    std::cout << "#   --sp_proportional_mapping_front_cost (default "
++              << proportional_mapping_front_cost() << ")" << std::endl
++              << "#          cost per front, in factor entries, in the weights"
++              << std::endl
++              << "#          of the FACTOR_MEMORY proportional mapping"
++              << std::endl;
+     std::cout << "#   --sp_enable_gpu" << std::endl;
+     std::cout << "#   --sp_disable_gpu" << std::endl;
+     std::cout << "#   --sp_gpu_streams (default "
+diff --git a/src/StrumpackOptions.hpp b/src/StrumpackOptions.hpp
+index 54030019..c7ee75a3 100644
+--- a/src/StrumpackOptions.hpp
++++ b/src/StrumpackOptions.hpp
+@@ -903,6 +903,41 @@ namespace strumpack {
+      */
+     void set_proportional_mapping(ProportionalMapping pmap) { prop_map_ = pmap; }
+ 
++    /**
++     * Set a cost per front, in factor entries, for the proportional
++     * mapping by factor size (ProportionalMapping::FACTOR_MEMORY) of
++     * the distributed solver (SparseSolverMPIDist). That mapping gives
++     * every subtree of the separator tree a number of processes in
++     * proportion to its weight, the number of factor entries of its
++     * fronts; with this option the weight of a subtree is that number
++     * plus the cost for each of its fronts. The time a front takes in
++     * a solve does not go to zero with its size, so a subtree of very
++     * many small fronts (for instance the fronts of thousands of small
++     * connected components of the matrix graph) takes more solve time
++     * than its factor entries account for; by factor entries alone it
++     * can end up on a single process, which then has many times the
++     * rows of the others and which every solve waits for. A cost of
++     * the order of 1000 entries spreads such a subtree over several
++     * processes; the mapping of the other subtrees changes by the
++     * share of the cost in their weight.
++     *
++     * Only the weights of the mapping change: the ordering, the
++     * separator tree and the fronts, hence the factors and their size,
++     * are the same for every value, and the solution changes only by
++     * the rounding of another distribution of the fronts. The default
++     * is 0: the mapping by factor entries alone. The option does
++     * nothing for the other types of proportional mapping, whose
++     * weights are not in factor entries. Like every option that
++     * affects the mapping, it must have the same value on all
++     * processes.
++     *
++     * \see set_proportional_mapping()
++     */
++    void set_proportional_mapping_front_cost(double cost) {
++      assert(cost >= 0);
++      prop_map_front_cost_ = cost;
++    }
++
+     /**
+      * Check if verbose output is enabled.
+      * \see set_verbose()
+@@ -1327,6 +1362,15 @@ namespace strumpack {
+      */
+     ProportionalMapping proportional_mapping() const { return prop_map_; }
+ 
++    /**
++     * Get the cost per front, in factor entries, of the proportional
++     * mapping by factor size.
++     * \see set_proportional_mapping_front_cost()
++     */
++    double proportional_mapping_front_cost() const {
++      return prop_map_front_cost_;
++    }
++
+     /**
+      * Get a (const) reference to an object holding various options
+      * pertaining to the HSS code, and data structures.
+@@ -1430,6 +1474,7 @@ namespace strumpack {
+     bool write_root_front_ = false;
+     bool print_comp_front_stats_ = false;
+     ProportionalMapping prop_map_ = ProportionalMapping::FLOPS;
++    double prop_map_front_cost_ = 0.;
+     bool use_openmp_tree_ = true;
+     bool shared_perm_ = false;
+     bool selective_inversion_ = false;
+diff --git a/src/sparse/EliminationTreeMPI.hpp b/src/sparse/EliminationTreeMPI.hpp
+index 857be29a..da7423ee 100644
+--- a/src/sparse/EliminationTreeMPI.hpp
++++ b/src/sparse/EliminationTreeMPI.hpp
+@@ -61,6 +61,15 @@ namespace strumpack {
+     long long dense_factor_nonzeros() const override;
+     const MPIComm& Comm() const { return comm_; }
+ 
++    /**
++     * For every process, the rows [first, second) of the reordered
++     * matrix that it factors and solves alone: those of the fronts
++     * that are not distributed.
++     */
++    const std::vector<SepRange>& subtree_ranges() const {
++      return subtree_ranges_;
++    }
++
+     ReturnCode inertia(integer_t& neg,
+                        integer_t& zero,
+                        integer_t& pos) const override;
+diff --git a/src/sparse/EliminationTreeMPIDist.cpp b/src/sparse/EliminationTreeMPIDist.cpp
+index 2d4e9d74..bc57e706 100644
+--- a/src/sparse/EliminationTreeMPIDist.cpp
++++ b/src/sparse/EliminationTreeMPIDist.cpp
+@@ -59,6 +59,12 @@ namespace strumpack {
+     float dsep_work, dleaf_work;
+     MPIComm::control_start("symbolic_factorization");
+     prop_map_ = opts.proportional_mapping();
++    // The weights of the mapping are computed once, by the process
++    // that owns a local subtree or a distributed separator
++    // (symb_fact), and sent to the processes that use them, so the
++    // mapping is the same on all processes for any value of the cost.
++    if (prop_map_ == ProportionalMapping::FACTOR_MEMORY)
++      prop_map_front_cost_ = opts.proportional_mapping_front_cost();
+     symb_fact(lupd, ltree_work, dist_upd, dsep_work, dleaf_upd, dleaf_work);
+     MPIComm::control_stop("symbolic_factorization");
+ 
+@@ -545,6 +551,8 @@ namespace strumpack {
+     upd[sep].shrink_to_fit();
+     float d1 = sep_end - sep_begin, d2 = upd[sep].size();
+     fs += d1*(d1 + 2.*d2); // factor size up to and including this node
++    // and, for the mapping by factor size, the cost per front
++    fs += prop_map_front_cost_;
+     switch (prop_map_) {
+     case ProportionalMapping::FLOPS: {
+       //          getrf            + 2 * trsm     + gemm
+@@ -674,6 +682,8 @@ namespace strumpack {
+         }
+         float d1 = sep_end - sep_begin, d2 = dist_upd.size();
+         fs += d1*(d1 + 2.*d2);   // factor size up to and including this node
++        // and, for the mapping by factor size, the cost per front
++        fs += prop_map_front_cost_;
+         switch (prop_map_) {
+         case ProportionalMapping::FLOPS: {
+           //          getrf            + 2 * trsm     + gemm
+diff --git a/src/sparse/EliminationTreeMPIDist.hpp b/src/sparse/EliminationTreeMPIDist.hpp
+index 2c46a33f..b9777a03 100644
+--- a/src/sparse/EliminationTreeMPIDist.hpp
++++ b/src/sparse/EliminationTreeMPIDist.hpp
+@@ -90,6 +90,12 @@ namespace strumpack {
+     Reord_t& nd_;
+     PropMapSparseMatrix<scalar_t,integer_t> Aprop_;
+     ProportionalMapping prop_map_;
++    /**
++     * The cost per front in the weights of the proportional mapping by
++     * factor size (SPOptions::set_proportional_mapping_front_cost), 0
++     * for the other types of mapping.
++     */
++    float prop_map_front_cost_ = 0.;
+ 
+     /**
+      * vector with A.local_rows() elements, storing for each row
