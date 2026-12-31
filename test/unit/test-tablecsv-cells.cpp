@@ -174,6 +174,64 @@ TEST_CASE("Table cells: a width and precision given to fmt as arguments write th
   CHECK(old_varied == 0);
 }
 
+TEST_CASE("Table cells: a NaN cell is the bare token the format string built for each cell "
+          "wrote, at every width and sign form the tables use",
+          "[tablecsv][Serial]")
+{
+  // A driven point the corrected frequencies do not name reads NaN in its corrected cells:
+  // "nan", never padded, in a float column of any padding (so any width), precision and
+  // sign (its own or the table's defaults) and in an integer column; as the cell, the row
+  // and the whole table.
+  using limits = std::numeric_limits<double>;
+  const std::vector<double> nans = {limits::quiet_NaN(), -limits::quiet_NaN(),
+                                    limits::signaling_NaN()};
+  const std::vector<std::optional<std::string>> signs = {std::nullopt, "+", "", " ", "-"};
+  std::size_t rows = 0, bare = 0;
+  auto check = [&](Table &table)
+  {
+    for (double nan : nans)
+    {
+      table["i"] << nan;
+      table["v"] << nan;
+      table["w"] << std::string("-");
+    }
+    std::string whole = table.format_header();
+    for (std::size_t j = 0; j < table.n_rows(); j++)
+    {
+      const std::string row = table.format_row(j);
+      rows += (row == ReferenceRow(table, j));
+      bare += (row.rfind("nan,nan,", 0) == 0);
+      whole += ReferenceRow(table, j);
+    }
+    CHECK(table.format_table() == whole);
+  };
+  for (std::size_t pad = 0; pad <= 9; pad++)
+  {
+    for (std::size_t prec = 0; prec <= 17; prec++)
+    {
+      for (const auto &sign : signs)
+      {
+        Table own;
+        own.insert(Column::Integer("i", "index"));
+        own.insert(Column("v", "a corrected value", 0, pad, prec, sign));
+        own.insert(Column::Text("w", "word"));
+        check(own);
+        Table defaults;
+        defaults.col_options.min_left_padding = pad;
+        defaults.col_options.float_precision = prec;
+        defaults.col_options.fmt_sign = sign.value_or("+");
+        defaults.insert(Column::Integer("i", "index"));
+        defaults.insert("v", "a corrected value");
+        defaults.insert(Column::Text("w", "word"));
+        check(defaults);
+      }
+    }
+  }
+  const std::size_t n = 10 * 18 * 5 * 2 * nans.size();
+  CHECK(rows == n);
+  CHECK(bare == n);
+}
+
 TEST_CASE("Table rows: every row and the whole table, with separators, padding and the "
           "empty cell, as the format string built for each cell wrote them",
           "[tablecsv][Serial]")

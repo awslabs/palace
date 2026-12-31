@@ -616,6 +616,52 @@ TEST_CASE("IdentificationV2 served tables written by rows: the row stream's refu
                     ContainsSubstring("a table's row with a number in text column w"));
 }
 
+TEST_CASE(
+    "IdentificationV2 served tables written by rows: a NaN cell is written by the row "
+    "stream as the format string built for each cell wrote it",
+    "[identificationv2tablerows][Serial]")
+{
+  // The corrected cells of a driven point the corrected frequencies do not name: NaN in an
+  // integer column, a float column of the defaults, of the driven index column's form and
+  // of a space sign, beside a text column: the stream's bytes = the header and the
+  // reference's rows.
+  using limits = std::numeric_limits<double>;
+  auto declare = [](Table &table)
+  {
+    table.insert(Column::Integer("i", "index"));
+    table.insert("e", "energy (J)");
+    table.insert(Column("f", "f (GHz)", 0, 0, 8, ""));
+    table.insert(Column("s", "s", 0, 3, 16, " "));
+    table.insert(Column::Text("w", "word"));
+  };
+  Table whole, table;
+  declare(whole);
+  declare(table);
+  std::ostringstream os;
+  {
+    TableRowStream rows(table, os);
+    for (double value : {limits::quiet_NaN(), -limits::quiet_NaN(), 1.5})
+    {
+      for (Table *t : {&whole, &table})
+      {
+        for (const char *name : {"i", "e", "f", "s"})
+        {
+          (*t)[name] << value;
+        }
+        (*t)["w"] << std::string("-");
+      }
+      rows.EndRow();
+    }
+  }
+  std::string reference = whole.format_header();
+  for (std::size_t j = 0; j < whole.n_rows(); j++)
+  {
+    reference += test::ReferenceRow(whole, j);
+  }
+  CHECK(os.str() == reference);
+  CHECK(os.str().find("nan,nan,nan,nan,") != std::string::npos);
+}
+
 TEST_CASE("IdentificationV2 served tables written by rows: a failed write of the per-owner "
           "file is told on every rank by name",
           "[identificationv2tablerows][Serial][Parallel]")
