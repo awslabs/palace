@@ -7,8 +7,8 @@
 #   make_fixture.sh WORK        WORK: a new scratch directory; the fixture goes to FIX3D_OUT (default
 #                               test/data/identificationv2/fix3d, which must not exist)
 #
-# Every step of make_fixture.py in order. The form: the island's corner K1 (plan rank 2) and the finger roots'
-# window W2 (rank 0) BUILT, the finger ends' window W1 (rank 3) stored NOT-BUILT, the pocket's corner K2 (rank 1) not
+# Every step of make_fixture.py in order. The form: the pocket's corner K1 (plan rank 2) and the finger roots'
+# window W2 (rank 0) BUILT, the finger ends' window W1 (rank 3) stored NOT-BUILT, the island's corner K2 (rank 1) not
 # built (its key absent: RAW, NO-MODEL); the straight section (SECTIONS.tsv model 0) built, the curved one not.
 set -euo pipefail
 HERE=$(cd "$(dirname "$0")" && pwd)

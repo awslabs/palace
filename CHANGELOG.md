@@ -2110,7 +2110,7 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     and a store of the builders' own entries at a TEST RECIPE defined in its generator
     (`test/identificationv2/fix3d/`; not in the builders' recipe table: one corner level, Order
     2, a coarser first row and wall bound, the product's one mode count, SYNTHETIC interface
-    layers): the island's corner and the finger roots' window BUILT, the finger ends' window
+    layers): the pocket's corner and the finger roots' window BUILT, the finger ends' window
     NOT-BUILT, the straight section (`test/data/identificationv2/fix3d/`, 11,741,894 B with its
     MANIFEST.tsv). New unit cases (`test-identificationv2fix3d.cpp`): the product's plan of the
     device against the store, the store read with every check and a planted byte of each pinned

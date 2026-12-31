@@ -4,8 +4,8 @@
 // THE FIXTURE FIX3D-A: a synthetic device (a pad in a pocket of the ground plane, two
 // ground fingers, a round hole, a port face; no chip data) whose store holds the builders'
 // own entries at a TEST RECIPE (test/identificationv2/fix3d: the generator, its recipe and
-// README): the island's corner K1 and the finger roots' window W2 BUILT, the finger ends'
-// window W1 stored NOT-BUILT, the pocket's corner K2 not built (its key absent), the
+// README): the pocket's corner K1 and the finger roots' window W2 BUILT, the finger ends'
+// window W1 stored NOT-BUILT, the island's corner K2 not built (its key absent), the
 // straight section built and the hole's curved one not. The cases: the product's plan of
 // the device against the store; the store read with every check on every rank and a planted
 // byte of each pinned file refused by name; the fixture's bytes against MANIFEST.tsv; the
@@ -97,7 +97,7 @@ std::string KeyOfBuild(const std::string &name)
 }
 
 // The four plan keys of the device (keys.plan3d on the product's preflight; the
-// generator's plan3d/build-list.tsv): K1 the island's corners, K2 the pocket's corners, W1
+// generator's plan3d/build-list.tsv): K1 the pocket's corners, K2 the island's corners, W1
 // the finger ends, W2 the finger roots.
 const std::string kK1 = "8fac5f4207e6484c4b9f3f92bf4bea37e9c5f9f7b2bc3ca04d5ec2ba12c37903";
 const std::string kK2 = "7ff3572843f2c67c60bc440afa5c420bbfa28ee8781c0331a5a3e49a5af84637";

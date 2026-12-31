@@ -5,9 +5,9 @@ SPDX-License-Identifier: Apache-2.0
 
 # The fixture FIX3D-A: a synthetic device served by the builders' own entries
 
-THE FORM (one served corner class and one served window class, within the bar): the store holds the island's corner K1 (4 places) and the finger roots' window W2
+THE FORM (one served corner class and one served window class, within the bar): the store holds the pocket's corner K1 (4 places) and the finger roots' window W2
 (4 places) BUILT, the finger ends' window W1 (2 places) stored NOT-BUILT (its basis kept, its leg not run),
-and the straight section BUILT; the pocket's corner K2 (4 places) and the hole's curved section are not
+and the straight section BUILT; the island's corner K2 (4 places) and the hole's curved section are not
 built (their keys absent: RAW, NO-MODEL). One index. `test/data/identificationv2/fix3d/`: 11,741,894 B (11.74 MB) with
 MANIFEST.tsv (the bar: 12 MB). The cases: `test/unit/test-identificationv2fix3d.cpp`.
 
