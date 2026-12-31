@@ -7,7 +7,11 @@
 #include <chrono>
 #include <cmath>
 #include <cstdint>
+#include <cstring>
 #include <limits>
+#include <map>
+#include <memory>
+#include <numeric>
 #include <stdexcept>
 #include <string>
 #include <tuple>
@@ -401,36 +405,610 @@ IntegrateSegmentPieces(mfem::ParMesh &mesh, std::span<const LinePiece> pieces,
   return values;
 }
 
+namespace
+{
+
+// A piece's segment from its visit's placed vertices (`visits`, ordered by (owner,
+// triangle): LineSegmentsOf); a piece with no visit of its triangle is a defect.
+LineSegment VisitSegment(WalkMesh &walk, std::span<const WalkVisit> visits,
+                         const LinePiece &piece, double tau)
+{
+  const auto at = std::lower_bound(
+      visits.begin(), visits.end(), piece, [](const WalkVisit &v, const LinePiece &p)
+      { return std::tie(v.owner, v.triangle) < std::tie(p.owner, p.triangle); });
+  if (at == visits.end() || at->owner != piece.owner || at->triangle != piece.triangle)
+  {
+    throw std::logic_error("IDENTIFICATION v2 STOP in the Maxwell line integrals: a "
+                           "piece has no visit of its triangle");
+  }
+  PlacedTriangle t;
+  t.vertex = at->vertex;
+  t.orientation = at->orientation;
+  return LineSegmentsOf(t, walk.lattice, tau)[piece.segment];
+}
+
+// THE ONE BODY OF A PIECE'S INTEGRALS ON A CELL OF ONE INVERSE JACOBIAN (never inlined:
+// the cell's rank and a rank that helps it run this code on the same numbers): per point
+// (x y z weight) CalcVShape(ip, reference) and Mult(reference, inverse, vshape), mfem's
+// CalcVShape(T, shape) of a Nedelec element; then per part c out[c] += weight (vshape^T
+// local[:, c]) . d: IntegrateSegmentPieces' arithmetic.
+[[gnu::noinline]] void
+AffinePieceIntegrals(const mfem::FiniteElement &fe, const mfem::DenseMatrix &inverse,
+                     const mfem::DenseMatrix &local, const double *d, const double *points,
+                     int count, mfem::DenseMatrix &reference, mfem::DenseMatrix &vshape,
+                     mfem::Vector &value, double *out)
+{
+  const int dof = local.Height(), parts = local.Width();
+  for (int g = 0; g < count; g++)
+  {
+    mfem::IntegrationPoint ip;
+    ip.Set(points[4 * g], points[4 * g + 1], points[4 * g + 2], points[4 * g + 3]);
+    fe.CalcVShape(ip, reference);
+    mfem::Mult(reference, inverse, vshape);
+    for (int c = 0; c < parts; c++)
+    {
+      const mfem::Vector column(const_cast<double *>(local.GetColumn(c)), dof);
+      vshape.MultTranspose(column, value);
+      double dot = 0.0;
+      for (int k = 0; k < 3; k++)
+      {
+        dot += value(k) * d[k];
+      }
+      out[c] += points[4 * g + 3] * dot;
+    }
+  }
+}
+
+// A piece's points as AffinePieceIntegrals reads them (x y z weight each).
+void PackPoints(const std::vector<LinePoint> &points, std::vector<double> &packed)
+{
+  packed.resize(4 * points.size());
+  for (std::size_t g = 0; g < points.size(); g++)
+  {
+    packed[4 * g] = points[g].ip.x, packed[4 * g + 1] = points[g].ip.y;
+    packed[4 * g + 2] = points[g].ip.z, packed[4 * g + 3] = points[g].weight;
+  }
+}
+
+// THE CELL OF A RUN OF PIECES (the pieces come triangle after triangle, a triangle's mostly
+// in one cell): its element, its local dofs of every field part (a real field's Im: 0, as
+// IntegrateSegmentPieces forms them) and its transformation; `inverse` its inverse Jacobian
+// at the first point asked. Exact(points): that inverse is, to the bit, the one at every
+// point of a piece (a piece of a cell whose Jacobian varies is never exact).
+struct HeldCell
+{
+  mfem::ParMesh &mesh;
+  const mfem::ParFiniteElementSpace &fes;
+  std::span<const MaxwellFieldParts> fields;
+  int element = -1, dof = 0;
+  const mfem::FiniteElement *fe = nullptr;
+  mfem::IsoparametricTransformation T;
+  mfem::DenseMatrix local, inverse;
+  bool inverse_set = false;
+  mfem::Array<int> vdofs;
+  mfem::DofTransformation doftrans;
+  mfem::Vector part;
+  void Hold(int e);
+  bool Exact(const std::vector<LinePoint> &points);
+};
+
+void HeldCell::Hold(int e)
+{
+  if (e == element)
+  {
+    return;
+  }
+  element = e, fe = fes.GetFE(e), dof = fe->GetDof(), inverse_set = false;
+  fes.GetElementVDofs(e, vdofs, doftrans);
+  local.SetSize(dof, static_cast<int>(2 * fields.size()));
+  local = 0.0;
+  for (std::size_t f = 0; f < fields.size(); f++)
+  {
+    for (int p = 0; p < 2; p++)
+    {
+      const mfem::ParGridFunction *gf = (p == 0) ? fields[f].re : fields[f].im;
+      if (gf)
+      {
+        gf->GetSubVector(vdofs, part);
+        doftrans.InvTransformPrimal(part);
+        std::copy(part.begin(), part.end(), local.GetColumn(static_cast<int>(2 * f) + p));
+      }
+    }
+  }
+  mesh.GetElementTransformation(e, &T);
+}
+
+bool HeldCell::Exact(const std::vector<LinePoint> &points)
+{
+  for (const auto &point : points)
+  {
+    T.SetIntPoint(&point.ip);
+    const mfem::DenseMatrix &J = T.InverseJacobian();
+    if (!inverse_set)
+    {
+      inverse = J, inverse_set = true;
+    }
+    if (J.Height() != 3 || J.Width() != 3 || inverse.Height() != 3 ||
+        inverse.Width() != 3 ||
+        std::memcmp(J.Data(), inverse.Data(), 9 * sizeof(double)) != 0)
+    {
+      return false;
+    }
+  }
+  return !points.empty();
+}
+
+// THE INTEGRALS OF ONE PIECE ON ITS CELL'S RANK into `out` (2 x fields, zero before): the
+// one body where its cell is the space's tetrahedron `tet` and Exact, else
+// IntegrateSegmentPieces on the piece alone (mfem's CalcVShape(T, shape) either way).
+struct PieceScratch
+{
+  mfem::DenseMatrix reference, vshape;
+  mfem::Vector value;
+  std::vector<double> packed;
+};
+void OwnPiece(HeldCell &cell, std::span<const LinePiece> pieces, std::size_t i,
+              const LineSegment &segment, const GaussLegendreRule &rule,
+              const mfem::FiniteElement *tet, PieceScratch &s, double *out)
+{
+  const auto points = PieceGaussPoints(cell.mesh, pieces[i], segment, rule);
+  cell.Hold(pieces[i].element);
+  if (cell.fe == tet && cell.Exact(points))
+  {
+    const double d[3] = {segment.p1[0] - segment.p0[0], segment.p1[1] - segment.p0[1],
+                         segment.p1[2] - segment.p0[2]};
+    PackPoints(points, s.packed);
+    s.reference.SetSize(cell.dof, 3), s.vshape.SetSize(cell.dof, 3), s.value.SetSize(3);
+    AffinePieceIntegrals(*cell.fe, cell.inverse, cell.local, d, s.packed.data(),
+                         static_cast<int>(points.size()), s.reference, s.vshape, s.value,
+                         out);
+    return;
+  }
+  const auto v = IntegrateSegmentPieces(cell.mesh, pieces.subspan(i, 1), cell.fields,
+                                        [&](std::size_t) { return segment; });
+  std::copy(v.begin(), v.end(), out);
+}
+
+// A PACKET: {dof, parts, points a piece, cells, pieces}; a cell: its inverse Jacobian (9)
+// and local dofs (dof x parts); a piece: its cell's place, d (3), its points (4 each).
+constexpr std::size_t kPacketHead = 5;
+
+// A transfer's slice [first, last) of a giving rank packed for `helper` into `packet`; a
+// piece whose cell is not the tetrahedron `tet` with one inverse Jacobian to the bit at its
+// points is integrated here (OwnPiece), written and kept in `here`.
+LevelledPacket PackSlice(HeldCell &cell, std::span<const LinePiece> pieces,
+                         std::size_t first, std::size_t last, int helper,
+                         const std::function<LineSegment(std::size_t)> &segment_of,
+                         const GaussLegendreRule &rule, const mfem::FiniteElement &tet,
+                         PieceScratch &s, std::vector<double> &values,
+                         std::vector<std::uint8_t> &written, std::vector<double> &packet)
+{
+  const std::size_t parts = 2 * cell.fields.size(), G = rule.x.size();
+  const std::size_t a_cell = 9 + static_cast<std::size_t>(tet.GetDof()) * parts;
+  LevelledPacket sent{helper, first, last, {}};
+  std::vector<double> cells, body;
+  std::map<int, std::size_t> slot;  // an element's latest place among the packet's cells
+  for (std::size_t i = first; i < last; i++)
+  {
+    const LineSegment segment = segment_of(i);
+    const auto points = PieceGaussPoints(cell.mesh, pieces[i], segment, rule);
+    cell.Hold(pieces[i].element);
+    if (cell.fe != &tet || points.size() != G || !cell.Exact(points))
+    {
+      OwnPiece(cell, pieces, i, segment, rule, &tet, s, &values[parts * i]);
+      written[i]++, sent.here.push_back(i);
+      continue;
+    }
+    auto at = slot.find(pieces[i].element);
+    if (at == slot.end() || std::memcmp(cells.data() + a_cell * at->second,
+                                        cell.inverse.Data(), 9 * sizeof(double)) != 0)
+    {  // a new cell, or one whose inverse differs from its earlier entry's
+      at = slot.insert_or_assign(pieces[i].element, cells.size() / a_cell).first;
+      cells.insert(cells.end(), cell.inverse.Data(), cell.inverse.Data() + 9);
+      cells.insert(cells.end(), cell.local.Data(), cell.local.Data() + (a_cell - 9));
+    }
+    PackPoints(points, s.packed);
+    body.insert(body.end(), {static_cast<double>(at->second), segment.p1[0] - segment.p0[0],
+                             segment.p1[1] - segment.p0[1], segment.p1[2] - segment.p0[2]});
+    body.insert(body.end(), s.packed.begin(), s.packed.end());
+  }
+  packet = {static_cast<double>(tet.GetDof()), static_cast<double>(parts),
+            static_cast<double>(G), static_cast<double>(cells.size() / a_cell),
+            static_cast<double>(last - first - sent.here.size())};
+  packet.insert(packet.end(), cells.begin(), cells.end());
+  packet.insert(packet.end(), body.begin(), body.end());
+  return sent;
+}
+
+}  // namespace
+
 std::vector<double> IntegrateLinePieces(WalkMesh &walk, std::span<const LinePiece> pieces,
                                         std::span<const WalkVisit> visits,
                                         std::span<const MaxwellFieldParts> fields,
                                         double tau)
 {
   const auto segment_of = [&](std::size_t i)
-  {
-    const auto &piece = pieces[i];
-    const auto at = std::lower_bound(
-        visits.begin(), visits.end(), piece, [](const WalkVisit &v, const LinePiece &p)
-        { return std::tie(v.owner, v.triangle) < std::tie(p.owner, p.triangle); });
-    if (at == visits.end() || at->owner != piece.owner || at->triangle != piece.triangle)
-    {
-      throw std::logic_error("IDENTIFICATION v2 STOP in the Maxwell line integrals: a "
-                             "piece has no visit of its triangle");
-    }
-    PlacedTriangle t;
-    t.vertex = at->vertex;
-    t.orientation = at->orientation;
-    return LineSegmentsOf(t, walk.lattice, tau)[piece.segment];
-  };
+  { return VisitSegment(walk, visits, pieces[i], tau); };
   return IntegrateSegmentPieces(walk.mesh, pieces, fields, segment_of);
 }
 
-std::vector<MaxwellPlacementRead>
-ReadMaxwellChunk(WalkMesh &walk, const std::vector<Placement> &placements,
-                 const LocatedWalls &located, const WalkedWalls &walked,
-                 const HeldEntries &held, MaxwellHeldWalls &walls,
-                 std::span<const MaxwellFieldParts> fields, double tau,
-                 const MaxwellFeet &feet, double t_um, ChunkRounds *rounds)
+LevelPlan PlanLevelling(std::span<const std::int64_t> load,
+                        std::span<const double> piece_bytes, double round_bytes)
+{
+  LevelPlan plan;
+  const auto P = static_cast<std::int64_t>(load.size());
+  if (P == 0 || piece_bytes.size() != load.size())
+  {
+    return plan;
+  }
+  const std::int64_t total = std::accumulate(load.begin(), load.end(), std::int64_t{0});
+  plan.target = (total + P - 1) / P;
+  std::size_t h = 0;  // the helper with room, and its room
+  const auto room_of = [&](std::size_t r)
+  { return std::max<std::int64_t>(0, plan.target - load[r]); };
+  while (h < load.size() && room_of(h) == 0)
+  {
+    h++;
+  }
+  std::int64_t room = (h < load.size()) ? room_of(h) : 0;
+  for (std::size_t g = 0; g < load.size(); g++)
+  {
+    for (std::int64_t first = plan.target; first < load[g] && h < load.size();)
+    {
+      const std::int64_t n = std::min(load[g] - first, room);
+      plan.transfers.push_back({static_cast<int>(g), static_cast<int>(h), first, n, 0});
+      first += n, room -= n;
+      while (room == 0 && h < load.size())
+      {
+        h++, room = (h < load.size()) ? room_of(h) : 0;
+      }
+    }
+  }
+  std::map<int, std::int64_t> of_giver,
+      of_helper;  // the transfers a rank gives or helps in
+  for (const auto &t : plan.transfers)
+  {
+    of_giver[t.giver]++, of_helper[t.helper]++;
+  }
+  for (auto &t : plan.transfers)
+  {
+    const auto share =
+        static_cast<double>(std::max(of_giver[t.giver], of_helper[t.helper]));
+    const double b = piece_bytes[static_cast<std::size_t>(t.giver)] * share;
+    const bool bounded = round_bytes > 0.0 && std::isfinite(round_bytes) && b > 0.0;
+    const double s = bounded ? std::floor(round_bytes / b) : static_cast<double>(t.count);
+    t.slice = std::max<std::int64_t>(
+        1, static_cast<std::int64_t>(std::min(s, static_cast<double>(t.count))));
+    plan.rounds = std::max(plan.rounds, (t.count + t.slice - 1) / t.slice);
+  }
+  return plan;
+}
+
+std::vector<double> HelpPieces(const mfem::FiniteElement &tet,
+                               std::span<const double> packet, std::size_t most)
+{
+  const auto refuse = [](const char *why)
+  {
+    return std::logic_error(
+        std::string("IDENTIFICATION v2 STOP in the Maxwell line "
+                    "integrals: a packet of line pieces does not read (") +
+        why + ")");
+  };
+  const std::size_t rest = (packet.size() >= kPacketHead) ? packet.size() - kPacketHead : 0;
+  const auto count = [&](double x, double bound)  // a header's count: a whole number
+  {
+    if (!(x >= 0.0 && x <= bound && x == std::floor(x)))
+    {
+      throw refuse("its header");
+    }
+    return static_cast<std::size_t>(x);
+  };
+  if (packet.size() < kPacketHead)
+  {
+    throw refuse("cut short");
+  }
+  const double small = 1 << 20, most_rest = static_cast<double>(rest);
+  const std::size_t dof = count(packet[0], small), parts = count(packet[1], small),
+                    G = count(packet[2], small), cells = count(packet[3], most_rest),
+                    pieces = count(packet[4], most_rest);
+  if (tet.GetDim() != 3 || dof != static_cast<std::size_t>(tet.GetDof()) || parts == 0 ||
+      G == 0)
+  {
+    throw refuse("not of this space's tetrahedron");
+  }
+  const std::size_t a_cell = 9 + dof * parts, a_piece = 4 + 4 * G;
+  if (cells > rest / a_cell || pieces > (rest - cells * a_cell) / a_piece ||
+      rest != cells * a_cell + pieces * a_piece)
+  {
+    throw refuse("its size is not its header's");
+  }
+  if (pieces > most)
+  {
+    throw refuse("more pieces than its round's slice");
+  }
+  std::vector<double> out(parts * pieces, 0.0);
+  mfem::DenseMatrix reference(static_cast<int>(dof), 3), vshape(static_cast<int>(dof), 3);
+  mfem::Vector value(3);
+  const double *cell0 = packet.data() + kPacketHead, *piece0 = cell0 + cells * a_cell;
+  for (std::size_t q = 0; q < pieces; q++)
+  {
+    const double *p = piece0 + q * a_piece;
+    const std::size_t k = count(p[0], most_rest);
+    if (k >= cells)
+    {
+      throw refuse("a piece names no cell of the packet");
+    }
+    double *c = const_cast<double *>(cell0 + k * a_cell);  // read only below
+    const mfem::DenseMatrix inverse(c, 3, 3);
+    const mfem::DenseMatrix local(c + 9, static_cast<int>(dof), static_cast<int>(parts));
+    AffinePieceIntegrals(tet, inverse, local, p + 1, p + 4, static_cast<int>(G), reference,
+                         vshape, value, &out[parts * q]);
+  }
+  return out;
+}
+
+void PutLevelledValues(std::span<double> values, std::span<std::uint8_t> written,
+                       std::size_t parts, const LevelledPacket &packet,
+                       std::span<const double> got)
+{
+  const std::string stop = "IDENTIFICATION v2 STOP in the Maxwell line integrals: ";
+  const std::size_t n = packet.last - packet.first, kept = packet.here.size();
+  if (packet.first > packet.last || packet.last > written.size() ||
+      values.size() != parts * written.size() || kept > n ||
+      got.size() != parts * (n - kept))
+  {
+    throw std::logic_error(stop + "a helping rank's values are not its packet's pieces");
+  }
+  std::size_t q = 0, h = 0;
+  for (std::size_t i = packet.first; i < packet.last; i++)
+  {
+    if (h < kept && packet.here[h] == i)
+    {
+      h++;
+      continue;
+    }
+    if (q == n - kept || written[i]++ != 0)
+    {
+      throw std::logic_error(stop + "a value given to no slot or to two");
+    }
+    std::copy_n(got.begin() + static_cast<std::ptrdiff_t>(parts * q), parts,
+                values.begin() + static_cast<std::ptrdiff_t>(parts * i));
+    q++;
+  }
+  if (h != kept || q != n - kept)
+  {
+    throw std::logic_error(stop + "a value given to no slot or to two");
+  }
+}
+
+void CheckLevelledSlots(std::span<const std::uint8_t> written)
+{
+  if (std::any_of(written.begin(), written.end(), [](std::uint8_t w) { return w != 1; }))
+  {
+    throw std::logic_error("IDENTIFICATION v2 STOP in the Maxwell line integrals: a value "
+                           "given to no slot or to two");
+  }
+}
+
+std::vector<double> IntegrateLinePiecesLevelled(WalkMesh &walk,
+                                                std::span<const LinePiece> pieces,
+                                                std::span<const WalkVisit> visits,
+                                                std::span<const MaxwellFieldParts> fields,
+                                                double tau, double packet_bytes,
+                                                std::array<double, 3> *counts)
+{
+  MPI_Comm comm = walk.mesh.GetComm();
+  const int P = Mpi::Size(comm), rank = Mpi::Rank(comm);
+  const std::size_t parts = 2 * fields.size(), n = pieces.size();
+  std::vector<double> values(parts * n, 0.0);
+  if (fields.empty())
+  {
+    return values;  // IntegrateLinePieces' answer (the batch's fields: every rank alike)
+  }
+  const std::string stop = "IDENTIFICATION v2 STOP in the Maxwell line integrals: ";
+  std::string error;  // this rank's first defect, told on every rank after the collectives
+  const auto fallible = [&error](const auto &work)
+  {
+    try
+    {
+      if (error.empty())
+      {
+        work();
+      }
+    }
+    catch (const std::exception &e)
+    {
+      error = e.what();
+    }
+  };
+  // THE SPACE (IntegrateSegmentPieces' own check, on no piece), its tetrahedron and rule;
+  // this rank's pieces, a piece's packet bytes at most, the round's bytes.
+  std::unique_ptr<HeldCell> cell;
+  const mfem::FiniteElement *tet = nullptr;
+  GaussLegendreRule rule;
+  std::array<double, 3> mine = {static_cast<double>(n), 0.0, packet_bytes};
+  fallible(
+      [&]
+      {
+        IntegrateSegmentPieces(walk.mesh, {}, fields,
+                               [](std::size_t) { return LineSegment{}; });
+        const mfem::ParFiniteElementSpace &fes = *fields[0].re->ParFESpace();
+        cell.reset(new HeldCell{walk.mesh, fes, fields});
+        tet = fes.FEColl()->FiniteElementForGeometry(mfem::Geometry::TETRAHEDRON);
+        rule = GaussLegendre(LineGaussCount(fes.GetMaxElementOrder()));
+        const double G = static_cast<double>(rule.x.size());
+        mine[1] = (tet == nullptr)
+                      ? 0.0  // no packet: nothing is levelled
+                      : 8.0 * (4.0 + 4.0 * G + 9.0 + tet->GetDof() * 1.0 * parts);
+      });
+  std::vector<double> all(3 * static_cast<std::size_t>(P));
+  MPI_Allgather(mine.data(), 3, MPI_DOUBLE, all.data(), 3, MPI_DOUBLE, comm);
+  std::vector<std::int64_t> load(static_cast<std::size_t>(P));
+  std::vector<double> bytes(static_cast<std::size_t>(P));
+  double round_bytes = all[2];  // the least over the ranks (alike on every rank)
+  bool packs = true;            // every rank can pack (a rank with a defect cannot)
+  for (std::size_t r = 0; r < load.size(); r++)
+  {
+    load[r] = static_cast<std::int64_t>(all[3 * r]), bytes[r] = all[3 * r + 1];
+    round_bytes = std::min(round_bytes, all[3 * r + 2]), packs = packs && bytes[r] > 0.0;
+  }
+  const LevelPlan plan = packs ? PlanLevelling(load, bytes, round_bytes) : LevelPlan{};
+  std::vector<LevelTransfer> gives, helps;  // this rank's, in the plan's order
+  for (const auto &t : plan.transfers)
+  {
+    if (t.giver == rank)
+    {
+      gives.push_back(t);
+    }
+    if (t.helper == rank)
+    {
+      helps.push_back(t);
+    }
+  }
+  // ITS OWN PIECES: all but the given range [a, b) (the pieces beyond its target).
+  const auto a = gives.empty() ? n : static_cast<std::size_t>(gives.front().first);
+  const auto b =
+      gives.empty() ? n : static_cast<std::size_t>(gives.back().first + gives.back().count);
+  const std::size_t K = n - (b - a), R = static_cast<std::size_t>(plan.rounds);
+  const auto slice_of = [](const LevelTransfer &t, std::size_t r)  // round r's [s0, s1)
+  {
+    const std::int64_t s0 = std::min(t.count, static_cast<std::int64_t>(r) * t.slice);
+    return std::pair<std::size_t, std::size_t>(
+        static_cast<std::size_t>(t.first + s0),
+        static_cast<std::size_t>(t.first + std::min(t.count, s0 + t.slice)));
+  };
+  std::vector<std::uint8_t> written(n, 0);  // each slot's writes: once at the end
+  PieceScratch scratch;
+  const std::function<LineSegment(std::size_t)> segment_of = [&](std::size_t i)
+  { return VisitSegment(walk, visits, pieces[i], tau); };
+  const auto own = [&](std::size_t j0, std::size_t j1)  // own pieces j0..j1, in order
+  {
+    fallible(
+        [&]
+        {
+          for (std::size_t j = j0; j < j1; j++)
+          {
+            const std::size_t i = (j < a) ? j : j - a + b;
+            OwnPiece(*cell, pieces, i, segment_of(i), rule, tet, scratch,
+                     &values[parts * i]);
+            written[i]++;
+          }
+        });
+  };
+  double given = 0.0, helped = 0.0;
+  if (R == 0)
+  {
+    own(0, K);
+  }
+  // ROUND r: the giving ranks' slices packed and sent; every rank its own pieces' r-th
+  // part, then the packets it got (each freed once integrated); the values back once.
+  std::vector<LevelledPacket> sent;
+  std::vector<std::vector<double>> back(static_cast<std::size_t>(P));  // helped, by giver
+  for (std::size_t r = 0; r < R; r++)
+  {
+    std::vector<std::vector<double>> to(static_cast<std::size_t>(P));
+    for (const auto &t : gives)
+    {
+      const auto [s0, s1] = slice_of(t, r);
+      fallible(
+          [&]
+          {
+            if (s0 < s1)
+            {
+              sent.push_back(PackSlice(*cell, pieces, s0, s1, t.helper, segment_of, rule,
+                                       *tet, scratch, values, written,
+                                       to[static_cast<std::size_t>(t.helper)]));
+              given += static_cast<double>(s1 - s0 - sent.back().here.size());
+            }
+          });
+    }
+    auto got = Exchange(std::move(to), comm);
+    own(K * r / R, K * (r + 1) / R);
+    for (const auto &t : helps)
+    {
+      const auto [s0, s1] = slice_of(t, r);
+      auto &packet = got[static_cast<std::size_t>(t.giver)];
+      fallible(
+          [&]
+          {
+            if (packet.empty())
+            {
+              return;  // a giving rank's own defect: told by it
+            }
+            if (s0 == s1)
+            {
+              throw std::logic_error(stop + "a packet of line pieces does not read (a "
+                                            "packet beyond its transfer's rounds)");
+            }
+            const auto out = HelpPieces(*tet, packet, s1 - s0);
+            auto &kept = back[static_cast<std::size_t>(t.giver)];
+            kept.insert(kept.end(), out.begin(), out.end());
+            helped += static_cast<double>(out.size() / parts);
+          });
+      std::vector<double>().swap(packet);
+    }
+    for (const auto &left : got)  // a packet from a rank that gives this one none
+    {
+      fallible(
+          [&]
+          {
+            if (!left.empty())
+            {
+              throw std::logic_error(stop + "a packet of line pieces does not read (from "
+                                            "no giving rank of this one)");
+            }
+          });
+    }
+  }
+  if (R > 0)
+  {
+    const auto returned = Exchange(std::move(back), comm);
+    std::vector<std::size_t> at(static_cast<std::size_t>(P), 0);  // values read a helper
+    for (const auto &packet : sent)
+    {
+      fallible(
+          [&]
+          {
+            const auto &v = returned.at(static_cast<std::size_t>(packet.helper));
+            const std::size_t k = parts * (packet.last - packet.first - packet.here.size());
+            auto &o = at[static_cast<std::size_t>(packet.helper)];
+            if (k > v.size() - o)
+            {
+              throw std::logic_error(stop + "a helping rank's values are not its packet's "
+                                            "pieces");
+            }
+            PutLevelledValues(values, written, parts, packet,
+                              std::span<const double>(v).subspan(o, k));
+            o += k;
+          });
+    }
+    for (std::size_t h = 0; h < at.size(); h++)
+    {
+      fallible(
+          [&]
+          {
+            if (at[h] != returned[h].size())
+            {
+              throw std::logic_error(stop + "a helping rank's values are not its packets' "
+                                            "pieces");
+            }
+          });
+    }
+  }
+  fallible([&] { CheckLevelledSlots(written); });
+  if (counts != nullptr)
+  {
+    *counts = {static_cast<double>(n), given, helped};
+  }
+  StopOnAnyRank(comm, error);
+  return values;
+}
+
+std::vector<MaxwellPlacementRead> ReadMaxwellChunk(
+    WalkMesh &walk, const std::vector<Placement> &placements, const LocatedWalls &located,
+    const WalkedWalls &walked, const HeldEntries &held, MaxwellHeldWalls &walls,
+    std::span<const MaxwellFieldParts> fields, double tau, const MaxwellFeet &feet,
+    double t_um, ChunkRounds *rounds, double packet_bytes)
 {
   MPI_Comm comm = walk.mesh.GetComm();
   const std::size_t nf = fields.size();
@@ -450,20 +1028,23 @@ ReadMaxwellChunk(WalkMesh &walk, const std::vector<Placement> &placements,
   try
   {
     local = ClipVisitedLines(walk, walked.visits, tau);
-    part(5);
-    values = IntegrateLinePieces(walk, local, walked.visits, fields, tau);
   }
   catch (const std::exception &e)
   {
-    error = e.what(), local.clear(), values.clear();
+    error = e.what(), local.clear();
   }
-  part(6);
+  part(5);
   StopOnAnyRank(comm, error);
-  part(6, false);
+  part(5, false);
+  std::array<double, 3> counted = {0.0, 0.0, 0.0};  // the pieces held, given, helped
+  values =
+      IntegrateLinePiecesLevelled(walk, local, walked.visits, fields, tau, packet_bytes,
+                                  &counted);  // collective: its defects stop every rank
+  part(6);
   std::vector<double> carried;
   if (rounds != nullptr)
   {
-    rounds->pieces += static_cast<double>(local.size());
+    rounds->pieces += counted[0], rounds->given += counted[1], rounds->helped += counted[2];
   }
   const auto owned =
       GatherLinePieces(local, values, static_cast<int>(2 * nf), comm, carried);
@@ -679,9 +1260,14 @@ ChunkConsumer MaxwellChunkConsumer(MaxwellServingState &state)
     {
       throw std::logic_error("the Maxwell serving state has no feet (MaxwellFeet)");
     }
+    // A round's line-piece packets within the chunk's bytes (its stored triangles by the
+    // walls' byte law at the batch's parts: Re and Im of every field).
+    const double packet_bytes =
+        static_cast<double>(chunk.triangle_budget) *
+        (kChunkBytesLines.once + kChunkBytesLines.a_part * 2.0 * state.fields.size());
     auto reads = ReadMaxwellChunk(state.walk, chunk.placements, chunk.located, chunk.walked,
                                   chunk.held, state.walls, state.fields, state.tau,
-                                  *state.feet, state.t_um, chunk.rounds);
+                                  *state.feet, state.t_um, chunk.rounds, packet_bytes);
     // The chunk's shape (the wiring's: a member a placement, each a serving slot), checked
     // on every rank alike before the reads are kept (ruling WM-R66: no stop of one rank).
     bool defect =

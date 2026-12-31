@@ -3530,7 +3530,12 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     helped, the most stored triangles one process's cells and one node's processes receive
     in a round, and by node (the processes that share a memory) the largest rise of the high
     water, the processes whose mark moved, the owners' and the cells' side a round and the
-    placements held whole above the chunk. No value changes.
+    placements held whole above the chunk. The stage's line integrals are levelled over the
+    processes: a process whose cells hold more line pieces than the mean (rounded up) gives
+    the rest to processes below it, a round's packets within the chunk's bytes; a piece's
+    integrals are formed by one compiled body on the same numbers wherever they run (a piece
+    of a cell whose inverse Jacobian is not one to the bit at its points stays on its cell's
+    process). No value changes.
   - THE SECTION PASS OPENS NO entry.json (identification v2): the store read before the
     solve, which already reads every served build's entry.json over the processes and
     checks it on the root against its sha256, keeps on the root each build's sha256 and box

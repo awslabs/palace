@@ -7,6 +7,7 @@
 #include <array>
 #include <cstdint>
 #include <functional>
+#include <limits>
 #include <map>
 #include <memory>
 #include <span>
@@ -63,6 +64,64 @@ IntegrateSegmentPieces(mfem::ParMesh &mesh, std::span<const LinePiece> pieces,
                        std::span<const MaxwellFieldParts> fields,
                        const std::function<LineSegment(std::size_t)> &segment_of);
 
+// THE LINE INTEGRALS LEVELLED OVER THE RANKS (collective; no value depends on it): from
+// every rank's piece count the target is the mean, rounded up; a rank above it gives its
+// pieces beyond the target, in their order, to the ranks below it, each up to its target,
+// givers and helpers matched in rank order (PlanLevelling); a round's packets hold at most
+// `packet_bytes` (the chunk's bytes) on a giving and on a helping rank, and a helping rank
+// integrates a round's packets before the next. A piece travels as its cell's inverse
+// Jacobian and local dofs and its own d and points, and is integrated by one compiled body
+// on the same numbers whichever rank runs it; a piece whose cell is not the space's
+// tetrahedron with one inverse Jacobian to the bit at its points stays on its cell's rank
+// (IntegrateSegmentPieces). Every value goes to its piece's slot: IntegrateLinePieces'
+// values to the bit at every rank count. `counts`: this rank's pieces, given, helped. A
+// packet that does not read, a value given to no slot or to two, or IntegrateLinePieces'
+// defects stop every rank, named, after the collectives.
+std::vector<double> IntegrateLinePiecesLevelled(WalkMesh &walk,
+                                                std::span<const LinePiece> pieces,
+                                                std::span<const WalkVisit> visits,
+                                                std::span<const MaxwellFieldParts> fields,
+                                                double tau, double packet_bytes,
+                                                std::array<double, 3> *counts = nullptr);
+
+// THE LEVELLING'S PLAN (pure; the same on every rank): `load` every rank's pieces; a
+// transfer gives pieces [first, first + count) of `giver` to `helper`, at most `slice` a
+// round, so that a round's packets hold at most `round_bytes` on the giver and on the
+// helper (a piece at most piece_bytes[giver], the bytes shared by the most transfers of
+// either); a piece above that alone; one round where `round_bytes` is not a positive
+// number. `rounds`: the most any transfer needs.
+struct LevelTransfer
+{
+  int giver = 0, helper = 0;
+  std::int64_t first = 0, count = 0, slice = 0;
+};
+struct LevelPlan
+{
+  std::int64_t target = 0, rounds = 0;
+  std::vector<LevelTransfer> transfers;
+};
+LevelPlan PlanLevelling(std::span<const std::int64_t> load,
+                        std::span<const double> piece_bytes, double round_bytes);
+
+// A PACKET OF LINE PIECES a giving rank sent `helper`: its pieces [first, last) but `here`
+// (increasing: integrated on the giving rank). HelpPieces: a packet's values (2 x fields a
+// piece) on the space's tetrahedron `tet`, at most `most` pieces; PutLevelledValues: a
+// helper's values to their pieces' slots (`written` counts each slot's writes);
+// CheckLevelledSlots: every slot written once. Each refuses by a named
+// std::logic_error (a packet that does not read; a value given to no slot or to two).
+struct LevelledPacket
+{
+  int helper = 0;
+  std::size_t first = 0, last = 0;
+  std::vector<std::size_t> here;
+};
+std::vector<double> HelpPieces(const mfem::FiniteElement &tet,
+                               std::span<const double> packet, std::size_t most);
+void PutLevelledValues(std::span<double> values, std::span<std::uint8_t> written,
+                       std::size_t parts, const LevelledPacket &packet,
+                       std::span<const double> got);
+void CheckLevelledSlots(std::span<const std::uint8_t> written);
+
 // A BUILD'S MAXWELL WALL, prepared once a run where a placement of it is first read: the
 // load (PrepareMaxwellWall: the stored sheet flags, the sheet planes of EntrySheetPlanes:
 // their refusal is the wall's, a STAMP word) and, on an accepted wall, its edges' readers
@@ -115,7 +174,8 @@ struct MaxwellPlacementRead
 };
 
 // THE MAXWELL READ OF A WALKED CHUNK (contract 3.1 (1)-(3); collective): the visited cells'
-// pieces (ClipVisitedLines on walked.visits), their integrals (IntegrateLinePieces)
+// pieces (ClipVisitedLines on walked.visits), their integrals (IntegrateLinePiecesLevelled,
+// a round's packets within `packet_bytes`: IntegrateLinePieces' values)
 // gathered on the owners with both parts of every field (GatherLinePieces); then per
 // placement of the chunk on its owner: its build's wall (`walls`), the tiling, the edge
 // integrals e in the stored edge order (per segment its pieces' partials, one a piece at
@@ -138,7 +198,8 @@ ReadMaxwellChunk(WalkMesh &walk, const std::vector<Placement> &placements,
                  const LocatedWalls &located, const WalkedWalls &walked,
                  const HeldEntries &held, MaxwellHeldWalls &walls,
                  std::span<const MaxwellFieldParts> fields, double tau,
-                 const MaxwellFeet &feet, double t_um, ChunkRounds *rounds = nullptr);
+                 const MaxwellFeet &feet, double t_um, ChunkRounds *rounds = nullptr,
+                 double packet_bytes = std::numeric_limits<double>::infinity());
 
 // THE RUN'S A_max AND THE READINGS (contract 3.2; ruling P7M-R6, R19; collective, after the
 // last chunk): per field A_max = the largest entry amplitude A_e of the rank's reads, an
