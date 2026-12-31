@@ -1,0 +1,132 @@
+// Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
+// SPDX-License-Identifier: Apache-2.0
+
+// THE DRIVER END TO END ON THE FIXTURE FIX3D-A, EIGENMODE AND DRIVEN: the executable's own
+// path (palace::Run) on the device's Maxwell forms of its configuration (made here from
+// config-es.json: the island and the ground PEC, a lumped port on the port face from the
+// island's top edge to the pocket wall, Order 1, the same response-correction block under
+// Solver.SurfaceResponseCorrection), against the fixture's store; every table of the run
+// against its kept reference (test/data/identificationv2/fix3d/expected-eigen/ and
+// expected-driven/, made by these cases' own runs with PALACE_FIX3D_KEEP set).
+
+#include <string>
+#include <catch2/catch_test_macros.hpp>
+#include <nlohmann/json.hpp>
+#include "fixtures.hpp"
+#include "identificationv2fix3dtesting.hpp"
+#include "utils/communication.hpp"
+
+using namespace palace;
+using namespace palace::test::fix3d;
+using json = nlohmann::json;
+
+namespace
+{
+
+// THE BOUNDS (a table's, relative to the larger modulus): ten times the largest relative
+// difference read over eight runs of one binary (1, 2, 4 and 8 ranks, twice each), rounded
+// up to a power of ten. The readings, eigenmode: domain-E 2.4e-7; eig (Re f) 4.3e-11;
+// error-indicators 5.1e-8; port-EPR 4.4e-9 (by modulus: the eigenvector's sign is free);
+// surface-Q-edge 1.7e-10; surface-Q 8.1e-11; surface-participation 5.7e-10; the runs' and
+// owners' tables 1.2e-5 (their wall misclosures); the serving's record 1.6e-7; port-I and
+// port-V free (the eigenvector's phase). Driven: domain-E 3.9e-5 (E_mag, a small part of
+// the field); error-indicators 4.8e-6; port-I, port-S (its phase), port-V 1.9e-7;
+// surface-Q-edge 1.2e-8; surface-Q 2.5e-9; surface-participation 2.9e-9; the runs' and
+// owners' tables 1.4e-5; the serving's record 3.5e-7.
+const KeptRules kEigenRules = {{{"domain-E.csv", 1.0e-5},
+                                {"eig.csv", 1.0e-9},
+                                {"error-indicators.csv", 1.0e-6},
+                                {"port-EPR.csv", 1.0e-7},
+                                {"surface-Q-edge.csv", 1.0e-8},
+                                {"surface-Q.csv", 1.0e-9},
+                                {"surface-participation.csv", 1.0e-8},
+                                {"surface-response-maxwell-runs.csv", 1.0e-3},
+                                {"surface-response-owners.csv", 1.0e-3},
+                                {"v2serving.json", 1.0e-5}},
+                               kRoundOffCells,
+                               {"p[1]"},
+                               {"port-I.csv", "port-V.csv"}};
+const KeptRules kDrivenRules = {{{"domain-E.csv", 1.0e-3},
+                                 {"error-indicators.csv", 1.0e-4},
+                                 {"port-I.csv", 1.0e-5},
+                                 {"port-S.csv", 1.0e-5},
+                                 {"port-V.csv", 1.0e-5},
+                                 {"surface-Q-edge.csv", 1.0e-6},
+                                 {"surface-Q.csv", 1.0e-7},
+                                 {"surface-participation.csv", 1.0e-7},
+                                 {"surface-response-maxwell-runs.csv", 1.0e-3},
+                                 {"surface-response-owners.csv", 1.0e-3},
+                                 {"v2serving.json", 1.0e-5}},
+                                kRoundOffCells,
+                                {},
+                                {}};
+
+// THE DEVICE'S MAXWELL FORM: problem `type`, the lumped port's own keys `port`.
+json MaxwellConfig(const std::filesystem::path &out, const std::string &type,
+                   const json &port)
+{
+  json c = EsConfig(out);
+  c["Problem"]["Type"] = type;
+  json correction = c["Solver"]["Electrostatic"]["ResponseCorrection"];
+  correction.erase("TraceCoupling");  // the record's route's key: refused on this route
+  c["Solver"].erase("Electrostatic");
+  c["Solver"]["SurfaceResponseCorrection"] = correction;
+  c["Solver"]["Order"] = 1;
+  c["Solver"]["Linear"] = {
+      {"Type", "Default"}, {"KSPType", "GMRES"}, {"Tol", 1.0e-8}, {"MaxIts", 500}};
+  c["Boundaries"].erase("Ground");
+  c["Boundaries"].erase("Terminal");
+  c["Boundaries"]["PEC"] = {{"Attributes", {5, 9}}};
+  json p = {{"Index", 1}, {"Attributes", {20}}, {"Direction", "+Y"}};
+  p.update(port);
+  c["Boundaries"]["LumpedPort"] = json::array({p});
+  return c;
+}
+
+// The serving's own record of a Maxwell run: its records and fields, printed.
+void CheckServed(const std::map<std::string, std::string> &live, const std::string &problem)
+{
+  if (!Mpi::Root(Mpi::World()))
+  {
+    return;
+  }
+  const auto v = json::parse(live.at("v2serving.json"));
+  Mpi::Print(Mpi::World(), "fix3d {}: the serving's record: {} records, {} fields\n",
+             problem, v.at("Records").dump(), v.at("Fields").size());
+  CHECK(v.at("Records").get<int>() >=
+        18);  // the eight placements' and the ten runs' a field
+  CHECK(v.at("Fields").size() >= 1);
+}
+
+}  // namespace
+
+TEST_CASE_METHOD(palace::test::SharedTempDir,
+                 "IdentificationV2 fix3d maxwell EIGENMODE END TO END: the island's mode "
+                 "through a lumped port of 20 nH on the port face; the driver serves the "
+                 "device by the stored models and the section and writes every table as "
+                 "its kept reference holds it",
+                 "[identificationv2][Serial][Parallel]")
+{
+  json c = MaxwellConfig(temp_dir / "eigen", "Eigenmode", {{"L", 20.0e-9}});
+  c["Solver"]["Eigenmode"] = {{"N", 1}, {"Target", 10.0}, {"Save", 0}};
+  const auto live = RunDriver(c);
+  CheckServed(live, "eigen");
+  CheckAgainstKept(live, "eigen", kEigenRules);
+}
+
+TEST_CASE_METHOD(
+    palace::test::SharedTempDir,
+    "IdentificationV2 fix3d maxwell DRIVEN END TO END at 5 GHz: a 50-ohm lumped "
+    "port on the port face; the driver serves the device by the stored models "
+    "and the section and writes every table as its kept reference holds it",
+    "[identificationv2][Serial][Parallel]")
+{
+  json c =
+      MaxwellConfig(temp_dir / "driven", "Driven", {{"R", 50.0}, {"Excitation", true}});
+  c["Solver"]["Driven"] = {{"Samples", json::array({{{"Type", "Point"}, {"Freq", {5.0}}}})},
+                           {"Save", {5.0}}};
+  c["Solver"]["SurfaceResponseCorrection"]["CorrectedFrequencies"] = {5.0};
+  const auto live = RunDriver(c);
+  CheckServed(live, "driven");
+  CheckAgainstKept(live, "driven", kDrivenRules);
+}

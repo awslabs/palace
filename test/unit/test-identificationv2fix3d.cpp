@@ -321,11 +321,12 @@ TEST_CASE("IdentificationV2 fix3d THE FIXTURE's BYTES: every file of the fixture
     CHECK(Sha256Hex(BytesIn(path)) == sha256);
     listed.insert(file);
   }
-  std::set<std::string> present;
-  for (const auto &e : fs::recursive_directory_iterator(FixtureDir()))
+  std::set<std::string>
+      present;  // the kept tables of the driver cases (expected-*/) apart:
+  for (const auto &e : fs::recursive_directory_iterator(FixtureDir()))  // read cell by cell
   {
     const auto rel = fs::relative(e.path(), FixtureDir()).generic_string();
-    if (e.is_regular_file() && rel != "MANIFEST.tsv")
+    if (e.is_regular_file() && rel != "MANIFEST.tsv" && rel.rfind("expected-", 0) != 0)
     {
       present.insert(rel);
     }
