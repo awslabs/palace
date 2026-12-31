@@ -253,10 +253,14 @@ TEST_CASE_METHOD(palace::test::PerRankTempDir,
     per += " " + std::to_string(n), all += n, holding += (n > 0) ? 1 : 0;
   }
   Mpi::Print(comm,
-             "fix3d stage dealt runs: {:d} ranks, the runs a rank:{} ({:d} ranks hold "
-             "runs)\n",
+             "fix3d stage dealt runs: {:d} ranks, the section pass's stretches a rank "
+             "holds:{} ({:d} ranks hold some)\n",
              P, per, holding);
-  CHECK(all == 10);  // the ten straight runs, each dealt once
+  // One rank holds the ten runs; over more ranks the stretches the ranks hold sum to more
+  // than ten (18, 30 and 44 at 2, 4 and 8 ranks: a stretch on more than one rank) and two
+  // ranks or more hold some; the runs' records stay one rank's to the bit (below).
+  CHECK((P > 1 || all == 10));
+  CHECK((P == 1 || (all >= 10 && holding >= 2)));
   REQUIRE(s.runs.size() == 10);
   std::set<std::int64_t> runs;
   std::map<std::string, int> words;
