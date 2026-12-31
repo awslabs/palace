@@ -364,6 +364,18 @@ struct SectionIntegrand
       foot;
 };
 
+// THE HOLDERS MADE IN ONE APPLICATION OF THE SECTIONS (a memory count in bytes, log only:
+// no value, count or decision reads it), a rank's, each as its vectors' sizes at its
+// largest: the seeds and their records, the walked pieces with their cells' visits, the
+// values' exchange's records sent and got, the pieces by owned item, the walk's and the
+// locator's tables; `at_exchange`: the seeds, their records and the walked lists still held
+// (their capacities) when the values' exchange starts.
+struct SectionApplicationBytes
+{
+  double seeds = 0.0, walked = 0.0, sent = 0.0, got = 0.0, pieces = 0.0, tables = 0.0,
+         at_exchange = 0.0;
+};
+
 // THE SECTIONS AT THEIR STATIONS OF THIS RANK'S BLOCK (design note 7.3, 7.4, 19.6): per
 // stretch the owner rank holds (rank_of), each station's wall placed and cut into its
 // sub-segments, each group's reading points as probes 2 tau long along +e_z; each item
@@ -375,13 +387,14 @@ struct SectionIntegrand
 // item's pieces by (t0, t1) and assembles b in the fixed order: BIT-EQUAL at every rank
 // count and partition given the same field. `excitation`: per field its largest potential
 // (the group spread's bar). Scalar fields; with `integrand` any fields it reads
-// (`excitation` then unread: it may be empty). Collective.
+// (`excitation` then unread: it may be empty). `bytes`: its holders' bytes (log only;
+// null: not counted). Collective.
 std::vector<StretchApplication> ApplySectionsAtStations(
     mfem::ParMesh &mesh, const std::vector<SectionStretch> &stretches,
     std::span<const int> rank_of, const std::vector<StretchStations> &stations,
     const HeldEntries &held, std::span<const mfem::ParGridFunction *const> fields,
     std::span<const double> excitation, const StationWalkSettings &settings,
-    const SectionIntegrand &integrand = {});
+    const SectionIntegrand &integrand = {}, SectionApplicationBytes *bytes = nullptr);
 
 // THE BINARY64 DEVELOPER DUMP OF THE SECTIONS (design note 14, T18-a; ruling P7-R13; the 3D
 // form's OwnerDumpFiles, followed): one OwnerDumpRecord a served station and field (owner,

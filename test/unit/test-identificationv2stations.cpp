@@ -27,6 +27,7 @@
 #include "models/identificationv2servingenergies.hpp"
 #include "models/identificationv2stations.hpp"
 #include "models/identificationv2walk.hpp"
+#include "models/identificationv2wallscensus.hpp"
 #include "utils/communication.hpp"
 #include "utils/npyarray.hpp"
 
@@ -548,7 +549,8 @@ struct StationRun
 StationRun RunStations(mfem::ParMesh &mesh, const std::vector<SectionStretch> &stretches,
                        const HeldEntries &held, const Field &g, int order,
                        double length_scale = 1.0, double t_um = 0.0,
-                       const SectionIntegrand &integrand = {})
+                       const SectionIntegrand &integrand = {},
+                       SectionApplicationBytes *bytes = nullptr)
 {
   StationRun run;
   const double R = 1.0, tau = kInFaceToleranceOverR * R, ls = length_scale;
@@ -569,7 +571,7 @@ StationRun RunStations(mfem::ParMesh &mesh, const std::vector<SectionStretch> &s
   const std::array<double, 1> excitation = {1.0};
   run.apps = ApplySectionsAtStations(
       mesh, stretches, run.blocks, run.stations, held, fields, excitation,
-      {tau * ls, kDeltaOutOverR * R * ls, ls, t_um}, integrand);
+      {tau * ls, kDeltaOutOverR * R * ls, ls, t_um}, integrand, bytes);
   return run;
 }
 
@@ -2268,4 +2270,53 @@ TEST_CASE(
                        "the section pass's run 7 (rank " + std::to_string(P - 1) +
                        ") is needed by the vertices of " + std::to_string(P - 1) +
                        " other ranks and was dealt to " + std::to_string(P - 2)));
+}
+
+TEST_CASE(
+    "IdentificationV2 stations: the holders of a walk of a million pieces by their bytes",
+    "[identificationv2][Serial][Parallel]")
+{
+  // The holders' count of one application (log only) on a walk of at least 10^6 pieces:
+  // identical stretches of distinct owners through a box of 1-um cells, as many as one
+  // stretch's pieces make 10^6. Over the ranks the records sent are the records got, one
+  // a piece (its id, t0, t1, the p + 1 values of the one field, the walls census's
+  // report); the pieces by item hold each record once more, a vector a piece; the seeds,
+  // their records and the walked lists are still held when the values' exchange starts.
+  HeldEntries held;
+  held.builds.emplace("sec", SectionBuild("sec", 3.0, 6, 6));
+  BoxSpec box;
+  box.n = {20, 16, 16};
+  box.h = 1.0;
+  auto serial = Box(box, false);
+  mfem::ParMesh mesh(MPI_COMM_WORLD, serial);
+  const double record = 3.0 + 3.0 + static_cast<double>(kWalkedKnotPieceValues);
+  const auto walk = [&](std::int64_t count)
+  {
+    std::vector<SectionStretch> stretches;
+    for (std::int64_t k = 0; k < count; k++)
+    {
+      stretches.push_back(Stretch(k, "sec", {0, 0, 0, 20, 0, 0}, 1.0, 19.0, 1, 1,
+                                  {{10, -5, 0}, {10, 5, 0}}));
+    }
+    SectionApplicationBytes bytes;
+    RunStations(mesh, stretches, held, Quadratic, 2, 1.0, 0.0, {}, &bytes);
+    std::array<double, 7> sum = {bytes.seeds,  bytes.walked, bytes.sent,       bytes.got,
+                                 bytes.pieces, bytes.tables, bytes.at_exchange};
+    Mpi::GlobalSum(7, sum.data(), mesh.GetComm());
+    return sum;
+  };
+  const double one = walk(1)[3] / (8.0 * record);  // one stretch's pieces
+  REQUIRE(one >= 100.0);
+  const auto count = static_cast<std::int64_t>(std::ceil(1e6 / one));
+  const auto sum = walk(count);
+  const double pieces = sum[3] / (8.0 * record);
+  CAPTURE(one, count, pieces, sum[0], sum[1], sum[4], sum[5], sum[6]);
+  CHECK(pieces == one * static_cast<double>(count));
+  CHECK(pieces >= 1e6);
+  CHECK(sum[2] == sum[3]);
+  CHECK(sum[4] == pieces * (sizeof(std::vector<double>) + 8.0 * (record - 1.0)));
+  CHECK(sum[0] > 0.0);
+  CHECK(sum[1] > 0.0);
+  CHECK(sum[5] > 0.0);
+  CHECK(sum[6] >= sum[0] + sum[1]);
 }
