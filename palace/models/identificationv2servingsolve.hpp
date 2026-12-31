@@ -213,11 +213,13 @@ std::vector<std::int64_t> CanonicalOwnersOf(std::span<const std::int32_t> row,
 // from route.cells_input); the class table on the root (CellClassTableOf), broadcast; the
 // cell ledgers (ServingCellLedgers, the density times joule); per part on the root
 // RawByType, V2TotalsOf, CheckServingLedgers, V2RowsOf; the device pieces once
-// (DevicePiecesOf), per part DeviceCellsAt and DeviceCellEnergies (PotentialDensity of the
-// part's potential, to_joule joule / volt^2), then ConsistentTotalOf with E_raw = raw_total
-// times joule; MA's numbers (MaServedOf). The results on the root (empty elsewhere). A
-// defect on any rank is told on every rank (std::runtime_error or the callees' own
-// exceptions, the same on every rank). Collective.
+// (DevicePiecesOf), the parts' DeviceCellsAt and their energies a group at a time
+// (PotentialDeviceCellEnergies: the parts in a row of one geometry on one space, one
+// streamed build of the rules a group, never held, PotentialDensity of each part's
+// potential on one table of gradients, to_joule joule / volt^2), then ConsistentTotalOf
+// with E_raw = raw_total times joule; MA's numbers (MaServedOf). The results on the root
+// (empty elsewhere). A defect on any rank is told on every rank (std::runtime_error or the
+// callees' own exceptions, the same on every rank). Collective.
 ServedSolve ServeSolvedRun(mfem::ParMesh &mesh, const ServingRoute &route,
                            std::span<const SolvedPart> parts, const SolvedRun &run);
 
