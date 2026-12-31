@@ -338,13 +338,18 @@ def build_at_depth(*args, **kwargs):
     """_build_at_depth(STARTED, *ARGS, **KWARGS)'s build record; every mesh worker that build started is stopped when an
     exception of any kind ends it (an error, a stop: a SystemExit), before its caller removes the model's folder (each
     of its returns stops its worker itself): no mesher outlives its build (a front or seed build again is a build of its
-    own, its worker stopped alike)."""
+    own, its worker stopped alike). A stop that lands while they are stopped (its handler holds any later one) leaves
+    none: each is stopped again (stop() of a stopped worker does nothing), then the stop is raised."""
     started = []
     try:
         return _build_at_depth(started, *args, **kwargs)
     except BaseException:
-        for w in started:
-            w.stop()
+        try:
+            for w in started:
+                w.stop()
+        finally:
+            for w in started:
+                w.stop()
         raise
 
 
