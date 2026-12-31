@@ -47,11 +47,13 @@ wall bound 8 R fails G7 at the base row. Every retry row of the recipe takes the
 row half of them), so that no retry falls back to the release's.
 
 THE TEST STORE'S OWN PROCESS: the interface layers are synthetic values, NO FABRICATED PROCESS OF
-OURS, so the product's load check refuses this store for any real configuration: by its layer rows (thickness
-and permittivity of each Type, EFFECT rows beyond the 1 % rule; the case THE TEST STORE's OWN PROCESS, with the
-public single-transmon library's layers). The metal profile (film 0.1, over-etch 0.05, 90 degrees, no
-rounding) stays the builders' own: `devcut.recipe.check_profile` refuses another by name, and the load check
-prints the profile and compares the layers and the substrate. THE SECTIONS' PROCESS: the section builder
+OURS. WHAT REFUSES: the product's load check compares the configuration's six layer numbers (the thickness and
+the permittivity of SA, MS and MA) with the index's and refuses the store where one differs beyond its 1 % rule
+(EFFECT rows; the case THE TEST STORE's OWN PROCESS, with the public single-transmon library's layers); a
+configuration whose six numbers are within 1 % of these is accepted. The metal profile (film 0.1, over-etch
+0.05, 90 degrees, no rounding) is NEVER COMPARED (no configuration field holds one; the load check only prints
+it); it stays the builders' own (`devcut.recipe.check_profile` refuses another by name at the build). R is the
+public 1.9 um. THE SECTIONS' PROCESS: the section builder
 writes its own process of record into every SMP (`sections2d.buildlist.PROCESS`): the recipe patches it to the
 synthetic layers (`fixture_recipe.patched`), else the section's key (the SMP's sha256) would not meet the key
 the product forms from the index's layers; the case THE PLAN checks that it does (the 10 section runs are

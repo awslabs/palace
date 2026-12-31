@@ -19,9 +19,10 @@ What the recipe changes against the builders' release recipes, and why:
     run on the desktop and the walls (V = K x wall nodes x 8 B) stay small (README.md: the gates that refused
     coarser numbers);
   - THE PROCESS: the interface layers (thickness and permittivity of SA, MS, MA) are SYNTHETIC: no fabricated process
-    of ours, so the reader's load check refuses this store for any real configuration; the metal profile
-    (film, over-etch, sidewall, roundings) stays the builders' own (devcut.recipe.check_profile refuses another by
-    name; the load check prints the profile and compares the layers and the substrate);
+    of ours: the product's load check refuses this store where a configuration's six layer numbers (thickness and
+    permittivity of SA, MS, MA) differ from these beyond 1 %; the metal profile (film, over-etch, sidewall,
+    roundings) is never compared by the product (the load check only prints it) and stays the builders' own
+    (devcut.recipe.check_profile refuses another by name at the build);
   - the mode count stays the product's one count (identificationv2library.hpp kModeCount = 160; a library of
     another count stops a run at load and its entries fail the lookup's K-SHORT).
 The sections keep the section builder's own element order (sections2d.build.ORDER, a dataclass default no name of
