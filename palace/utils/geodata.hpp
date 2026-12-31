@@ -47,7 +47,7 @@ class NodalFields;
 // in parallel instead (see ReadNCMeshCoarse): every process gets its coarse mesh, which
 // Partition refines, and iodata keeps the rest of the file for Partition. With `fields`,
 // the design velocities are read onto the mesh as read from the file, and follow its
-// preparation; the mesh is then read whole.
+// preparation; the mesh is then read whole. The mesh may have no nodes.
 std::unique_ptr<mfem::Mesh> Load(IoData &iodata, MPI_Comm comm, bool parallel_nc = true,
                                  NodalFields *fields = nullptr);
 

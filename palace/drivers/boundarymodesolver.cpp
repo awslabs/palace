@@ -273,6 +273,13 @@ void BoundaryModeSolver::Preprocess(IoData &iodata, std::unique_ptr<mfem::Mesh> 
   {
     MFEM_VERIFY(smesh->Dimension() == 3,
                 "BoundaryMode with \"Attributes\" requires a 3D input mesh!");
+
+    // Without nodes, the elements of a nonconforming cross-section can have mixed
+    // orientations without an error (see mesh::RebuildNonconformingMesh).
+    if (smesh->Nonconforming() && !iodata.model.remove_curvature)
+    {
+      smesh->EnsureNodes();
+    }
     Mpi::Print(" Extracting 2D submesh from 3D boundary attributes...\n");
 
     mfem::Array<int> attr_list;

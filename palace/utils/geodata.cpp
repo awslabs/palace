@@ -327,6 +327,11 @@ std::unique_ptr<mfem::Mesh> Load(IoData &iodata, MPI_Comm comm, bool parallel_nc
     constexpr bool refine = true, fix_orientation = false;
     const bool reorder = fields && smesh->Conforming() && (smesh->MeshGenerator() & 1);
     const auto record = reorder ? fields->TakeRecord() : NodalFields::Record{};
+    if (smesh->GetNBE() == 0 && !iodata.model.remove_curvature)
+    {
+      // MFEM would generate boundary elements for a mesh without them and without nodes.
+      smesh->EnsureNodes();
+    }
     smesh->Finalize(refine, fix_orientation);
     if (reorder)
     {
@@ -501,8 +506,8 @@ std::unique_ptr<mfem::ParMesh> Partition(IoData &iodata, std::unique_ptr<mfem::M
   Mpi::Broadcast(1, &use_mesh_partitioner, 0, comm);
 
   // For nonconformal AMR, each loading rank converts its own serial copy to NC here
-  // (after Load has done all preprocessing and EnsureNodes), before partitioning. The
-  // resulting ParMesh inherits the NC structure with Nodes intact.
+  // (after Load has done all preprocessing), before partitioning. The resulting ParMesh
+  // inherits the NC structure, and the nodes if there are any.
   if (use_amr && refinement.nonconformal && smesh)
   {
     // The design velocities are kept: the mesh keeps its numbering, which
@@ -538,9 +543,9 @@ std::unique_ptr<mfem::ParMesh> Partition(IoData &iodata, std::unique_ptr<mfem::M
   }
   ApplyPMLExtrusion(iodata, comm);
 
-  // A mesh read in parallel, from its coarse mesh on every process, with nodes as for a
-  // mesh read whole (see LoadMesh); or, if the file does not match, the whole mesh, read as
-  // without the parallel read and nondimensionalized as the coarse mesh was.
+  // A mesh read in parallel, from its coarse mesh on every process; or, if the file does
+  // not match, the whole mesh, read as without the parallel read and nondimensionalized as
+  // the coarse mesh was.
   const bool read_parallel_nc = static_cast<bool>(iodata.nc_mesh_file);
   std::unique_ptr<mfem::ParMesh> pmesh;
   if (auto nc_file = std::move(iodata.nc_mesh_file))
@@ -549,11 +554,7 @@ std::unique_ptr<mfem::ParMesh> Partition(IoData &iodata, std::unique_ptr<mfem::M
                                 iodata.units.GetMeshLengthRelativeScale(),
                                 refinement.maximum_imbalance);
     nc_file.reset();
-    if (pmesh)
-    {
-      pmesh->EnsureNodes();
-    }
-    else
+    if (!pmesh)
     {
       Mpi::Warning(comm,
                    "The mesh \"{}\" cannot be read in parallel, so it is read whole!\n",
@@ -677,6 +678,11 @@ std::unique_ptr<mfem::ParMesh> Partition(IoData &iodata, std::unique_ptr<mfem::M
     smesh.reset();
   }
 
+  // The serial mesh may have no nodes (see LoadMesh).
+  if (!iodata.model.remove_curvature)
+  {
+    pmesh->EnsureNodes();
+  }
   return pmesh;
 }
 
@@ -3318,9 +3324,16 @@ std::unique_ptr<mfem::Mesh> LoadMesh(const std::string &mesh_file, bool remove_c
   {
     mesh->SetCurvature(-1);
   }
+  else if (mesh->GetNodes())
+  {
+    mesh->EnsureNodes();  // Convert the nodes of a legacy MFEM collection to H1
+  }
   else
   {
-    mesh->EnsureNodes();
+    // Partition adds the nodes: they only repeat the vertices, and each change of the mesh
+    // updates them. The bounding box of a mesh without nodes is the one of its vertices:
+    // remove those of no element, which a VTK file can have.
+    mesh->RemoveUnusedVertices();
   }
   if (!boundaries.periodic.boundary_pairs.empty())
   {
@@ -5907,7 +5920,7 @@ int AddInterfaceBdrElements(IoData &iodata, std::unique_ptr<mfem::Mesh> &orig_me
         orig_mesh->bdr_attributes.Size() ? orig_mesh->bdr_attributes.Max() : 0;
     for (int f = 0; f < orig_mesh->GetNumFaces(); f++)
     {
-      if (new_face_bdr_elem[f] > 0)
+      if (new_face_bdr_elem.contains(f))
       {
         // Assign new unique attribute based on attached elements. Save so that the
         // attributes of e1 and e2 can be easily referenced using the new attribute. Since
@@ -6131,20 +6144,14 @@ int AddInterfaceBdrElements(IoData &iodata, std::unique_ptr<mfem::Mesh> &orig_me
         if (nodes)
         {
           nodes->FESpace()->GetFaceDofs(new_f, dofs);
-          for (int j = 0; j < dofs.Size(); j++)
-          {
-            NodeUpdate(dofs[j]);
-          }
         }
         else
         {
-          const mfem::Element *el = new_mesh->GetElement(e);
-          for (int j = 0; j < el->GetNFaceVertices(i); j++)
-          {
-            NodeUpdate(el->GetVertices()[(orig_mesh->Dimension() == 2
-                                              ? el->GetEdgeVertices(i)
-                                              : el->GetFaceVertices(i))[j]]);
-          }
+          new_mesh->GetFaceVertices(new_f, dofs);
+        }
+        for (int j = 0; j < dofs.Size(); j++)
+        {
+          NodeUpdate(dofs[j]);
         }
       }
     }
