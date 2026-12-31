@@ -94,6 +94,9 @@ int ConfigureStrumpackLabSwitches(int butterfly_l);
 //         (strumpack_mapping_rule.diff)
 //     64  STRUMPACK_MAPPING_SEQ_LIMIT=1.15: the same limit relaxed by 15% (32 and 64
 //         exclude each other)
+//    128  (pts-lab5) the sparse direct solvers which ConfigurePreconditionerSolver builds
+//         (SuperLU_DIST, STRUMPACK, MUMPS; real and complex arithmetic) are not given the
+//         eliminated essential unknowns of their operator (see FreeDofSolver); no variable
 //    256  STRUMPACK_SOLVE_GEMV=1: matrix-vector instead of matrix-matrix products for the
 //         update products of the distributed fronts with inverted factors, in solves with
 //         one right-hand side column: the complex arithmetic solver (the real-valued
@@ -101,7 +104,7 @@ int ConfigureStrumpackLabSwitches(int butterfly_l);
 //         act) (strumpack_solve_fixes.diff)
 //    512  STRUMPACK_SOLVE_KEEP=1: the work arrays of the part of a solve which one process
 //         does alone are kept from one solve to the next (strumpack_solve_fixes.diff)
-// 128 is not assigned. The profile (8) covers the solves of an elimination tree which have
+// The profile (8) covers the solves of an elimination tree which have
 // as many right-hand side columns as its first solve
 // (strumpack_solve_profile_columns.diff). The statistics lines "#LAB4I", "#LAB6", "#LAB4Z"
 // and "#LAB4C" of the new patches come with the value 2 of "STRUMPACKButterflyLevels".

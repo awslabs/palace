@@ -12,6 +12,7 @@
 #include "linalg/ams.hpp"
 #include "linalg/complexcoarse.hpp"
 #include "linalg/cudss.hpp"
+#include "linalg/freedof.hpp"
 #include "linalg/gmg.hpp"
 #include "linalg/jacobi.hpp"
 #include "linalg/mumps.hpp"
@@ -413,6 +414,21 @@ ConfigurePreconditionerSolver(const config::LinearSolverData &linear,
                  dynamic_cast<MfemWrapperSolver<OperType> *>(pc.get())
                      ? "as a real-valued system of twice the size"
                      : "in complex arithmetic");
+    }
+  }
+
+  // LAB (pts-lab5), not for a pull request: with the lab value 128 in the thousands of
+  // "STRUMPACKLossyPrecision" (see ConfigureStrumpackLabSwitchesSecondKey), the sparse
+  // direct solvers SuperLU_DIST, STRUMPACK and MUMPS are not given the eliminated essential
+  // unknowns of their operator (see FreeDofSolver), in real and in complex arithmetic. One
+  // log line per solver object has the number of unknowns before and after.
+  if ((linear.strumpack_lossy_precision / 1000) & 128)
+  {
+    if (type == LinearSolver::SUPERLU || type == LinearSolver::STRUMPACK ||
+        type == LinearSolver::STRUMPACK_MP || type == LinearSolver::MUMPS)
+    {
+      MFEM_VERIFY(pc, "Missing sparse direct solver!");
+      pc = std::make_unique<FreeDofSolver<OperType>>(comm, std::move(pc), 1);
     }
   }
 

@@ -16,6 +16,7 @@
 #include "fem/mesh.hpp"
 #include "linalg/complexcoarse.hpp"
 #include "linalg/complexcsr.hpp"
+#include "linalg/freedof.hpp"
 #include "linalg/iterative.hpp"
 #include "linalg/ksp.hpp"
 #include "linalg/mumps.hpp"
@@ -382,13 +383,14 @@ TEST_CASE("STRUMPACK lab switches of the second key", "[strumpack][Serial][Paral
   // of these variables once per process: the first pair of sums has them all, so that a
   // process which runs only this test case solves with the switches on.
   MPI_Comm comm = Mpi::World();
-  const auto sums = GENERATE(
-      std::pair{1 + 2 + 4 + 64 + 2048 + 4096 + 8192 + 16384 + 32768,
-                1 + 2 + 8 + 16 + 32 + 256 + 512},
-      std::pair{0, 0}, std::pair{0, 1}, std::pair{0, 2}, std::pair{0, 4}, std::pair{0, 8},
-      std::pair{0, 16}, std::pair{0, 32}, std::pair{0, 64}, std::pair{0, 256},
-      std::pair{0, 512}, std::pair{2, 1 + 4 + 8 + 64 + 512},
-      std::pair{1 + 2 + 4 + 64, 2 + 16 + 32 + 256}, std::pair{0, 1023 - 4 - 64 - 128});
+  const auto sums =
+      GENERATE(std::pair{1 + 2 + 4 + 64 + 2048 + 4096 + 8192 + 16384 + 32768,
+                         1 + 2 + 8 + 16 + 32 + 256 + 512},
+               std::pair{0, 0}, std::pair{0, 1}, std::pair{0, 2}, std::pair{0, 4},
+               std::pair{0, 8}, std::pair{0, 16}, std::pair{0, 32}, std::pair{0, 64},
+               std::pair{0, 256}, std::pair{0, 512}, std::pair{2, 1 + 4 + 8 + 64 + 512},
+               std::pair{1 + 2 + 4 + 64, 2 + 16 + 32 + 256}, std::pair{0, 128},
+               std::pair{0, 1023 - 4 - 64});
   const auto reorder =
       GENERATE(SymbolicFactorization::METIS, SymbolicFactorization::DEFAULT,
                SymbolicFactorization::PTSCOTCH);
@@ -983,6 +985,96 @@ TEST_CASE("ComplexKspSolver sparse direct solver with ComplexCoarseSolve",
     problem.Solve(*ksp, 1.0, E);
     CHECK(pc->GetSolver().Height() == n);
   }
+}
+
+TEST_CASE("ComplexKspSolver sparse direct solver without the eliminated unknowns",
+          "[strumpack][superlu][mumps][freedof][Serial][Parallel]")
+{
+  // LAB (pts-lab5): with the lab value 128 in the thousands of "STRUMPACKLossyPrecision",
+  // the sparse direct solver which ConfigurePreconditionerSolver builds is given the system
+  // of the free unknowns of the preconditioner matrix (the unknowns of the PEC walls are
+  // eliminated), for the same solution, with the real-valued approximation of the matrix,
+  // the complex-valued matrix (in complex arithmetic, or its real part in real arithmetic
+  // for a model without losses), and the real-valued system of twice the size of the mixed
+  // precision solver.
+  MPI_Comm comm = Mpi::World();
+  std::vector<std::string> types = SparseDirectSolverTypes();
+#if defined(MFEM_USE_STRUMPACK)
+  types.push_back("STRUMPACK-MP");
+#endif
+  const auto type = GENERATE_COPY(from_range(types));
+  const auto options =
+      GENERATE(json{{"ComplexCoarseSolve", false}}, json{{"ComplexCoarseSolve", true}},
+               json{{"ComplexCoarseSolve", true}, {"DropSmallEntries", true}},
+               json{{"ComplexCoarseSolve", true}, {"PCMatReal", true}});
+  const bool lossless = GENERATE(false, true);
+  INFO("type " << type << ", options " << options.dump() << ", lossless " << lossless);
+  constexpr int lab_precision = 128016;
+
+  ComplexVector E_ref;
+  int it_ref;
+  {
+    DrivenTestProblem problem(LinearOptions(type, options), lossless);
+    auto ksp = problem.MakeKspSolver();
+    CHECK(!dynamic_cast<FreeDofSolver<ComplexOperator> *>(ksp->GetPreconditioner()));
+    it_ref = problem.Solve(*ksp, 1.0, E_ref);
+  }
+
+  auto lab_options = options;
+  lab_options["STRUMPACKLossyPrecision"] = lab_precision;
+  DrivenTestProblem problem(LinearOptions(type, lab_options), lossless);
+  auto ksp = problem.MakeKspSolver();
+  auto *pc = dynamic_cast<FreeDofSolver<ComplexOperator> *>(ksp->GetPreconditioner());
+  REQUIRE(pc);
+  ComplexVector E;
+  const int it = problem.Solve(*ksp, 1.0, E);
+
+  // Number of free unknowns: those which are not on the PEC walls z = 0 and z = 1.
+  auto &fespace = problem.space_op->GetNDSpace().Get();
+  mfem::Array<int> ess_bdr(fespace.GetParMesh()->bdr_attributes.Max()), ess_tdofs;
+  ess_bdr = 0;
+  ess_bdr[0] = ess_bdr[5] = 1;
+  fespace.GetEssentialTrueDofs(ess_bdr, ess_tdofs);
+  HYPRE_BigInt n_ess = ess_tdofs.Size();
+  Mpi::GlobalSum(1, &n_ess, comm);
+  REQUIRE(n_ess > 0);
+  CHECK(pc->GetFreeGlobalSize() == fespace.GlobalTrueVSize() - n_ess);
+
+  // The solver which is wrapped is the one of the reference, for the smaller system.
+  if (auto *coarse = dynamic_cast<ComplexCoarseSolver *>(pc->GetSolver()))
+  {
+    CHECK((type != "STRUMPACK-MP" && options.value("ComplexCoarseSolve", false) &&
+           !options.value("PCMatReal", false)));
+    CHECK((coarse->GetRealSolver() != nullptr) == lossless);
+    CHECK(IsComplexArithmeticSolver(type, coarse->GetComplexSolver()) == !lossless);
+  }
+  else
+  {
+    auto *real_pc = dynamic_cast<MfemWrapperSolver<ComplexOperator> *>(pc->GetSolver());
+    REQUIRE(real_pc);
+    HYPRE_BigInt n_solver = real_pc->GetSolver().Height();
+    Mpi::GlobalSum(1, &n_solver, comm);
+    const bool block =
+        (type == "STRUMPACK-MP" && options.value("ComplexCoarseSolve", false) &&
+         !options.value("PCMatReal", false));
+    CHECK(n_solver == (block ? 2 : 1) * pc->GetFreeGlobalSize());
+  }
+
+  // The same solution within the tolerance of the Krylov solver. The mixed precision
+  // solver is not a linear operator (it refines its single precision solves), for which
+  // the solutions of the left-preconditioned Krylov solver differ by 1e-4 to 1e-2, with
+  // and without the eliminated unknowns, and the number of iterations changes.
+  const bool mixed = (type == "STRUMPACK-MP");
+  if (!mixed)
+  {
+    CHECK(std::abs(it - it_ref) <= 1);
+  }
+  E -= E_ref;
+  CHECK(linalg::Norml2(comm, E) < (mixed ? 5.0e-2 : 1.0e-9) * linalg::Norml2(comm, E_ref));
+
+  // A second operator, for which the solver reuses its reordering.
+  problem.Solve(*ksp, 1.2, E);
+  CHECK(pc->GetFreeGlobalSize() == fespace.GlobalTrueVSize() - n_ess);
 }
 
 TEST_CASE("ComplexCoarseSolver zero imaginary part",

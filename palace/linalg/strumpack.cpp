@@ -153,7 +153,7 @@ int ConfigureStrumpackLabSwitchesSecondKey(int lossy_prec)
   {
     return lossy_prec;
   }
-  constexpr int assigned = 1 + 2 + 4 + 8 + 16 + 32 + 64 + 256 + 512;
+  constexpr int assigned = 1 + 2 + 4 + 8 + 16 + 32 + 64 + 128 + 256 + 512;
   MFEM_VERIFY(!(lab & ~assigned), "The thousands of \"STRUMPACKLossyPrecision\" ("
                                       << lab
                                       << ") have a lab value which is not assigned!");
@@ -199,6 +199,12 @@ int ConfigureStrumpackLabSwitchesSecondKey(int lossy_prec)
   if (lab & 64)
   {
     Set("STRUMPACK_MAPPING_SEQ_LIMIT", "1.15", "mapping limit 1.15");
+  }
+  if (lab & 128)
+  {
+    // Nothing to set: see ConfigurePreconditionerSolver.
+    acting += acting.empty() ? "" : ", ";
+    acting += "eliminated unknowns not given to the direct solver";
   }
   if (lab & 256)
   {
