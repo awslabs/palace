@@ -8,6 +8,7 @@
 #include <fstream>
 #include <iterator>
 #include <limits>
+#include <map>
 #include <memory>
 #include <string>
 #include <vector>
@@ -1099,6 +1100,7 @@ TEST_CASE("IdentificationV2 Maxwell serving THE STORED MODELS' PARTS LINE (log o
     r[k].owned_most = owned[k], r[k].received_most = got[k], r[k].seconds[6] = line[k];
     r[k].pieces = pieces[k], r[k].given = given[k], r[k].helped = helped[k];
     r[k].budget = 1.0e4, r[k].lines = true, r[k].receipts = {123.0, 456.0};
+    r[k].rounds = 5.0, r[k].above_node = 1.0, r[k].unbounded = {3.0, 789.0, 1011.0};
     if (k == 3)
     {
       r[k].above_own = 2.0, r[k].above_triangles = 3.0e5, r[k].above_largest = 2.0e5;
@@ -1116,7 +1118,10 @@ TEST_CASE("IdentificationV2 Maxwell serving THE STORED MODELS' PARTS LINE (log o
        "the loads 0.00 s at most (rank 0), 0.00 s at least",
        "the line pieces a rank's cells hold 900 at most (rank 2), 0 at least, 400 given to "
        "helping ranks, 400 helped, 500 integrated on a rank at most (rank 2)",
-       "123 on a rank's cells and 456 on a node's ranks in a round at most",
+       "123 on a rank's cells and 456 on a node's ranks in a round at most over 5 rounds, "
+       "1 "
+       "placements above their node's bound (a round of their own there); as the schedule "
+       "without the node bound would give: 789 and 1011 over 3 rounds",
        "BY NODE (2 nodes, each named by its lowest rank): the high water rose 2.250 GB at "
        "most, on node 2 (2 of its 2 ranks' marks moved), 1.375 GB on the mean node, the "
        "marks of 3 of 4 ranks moved in all",
@@ -1499,6 +1504,103 @@ TEST_CASE(
   }
   CHECK(told.find("IDENTIFICATION v2 STOP") != std::string::npos);
   CHECK(told.find("a piece has no visit of its triangle") != std::string::npos);
+}
+
+TEST_CASE("IdentificationV2 Maxwell serving THE ROUNDS BOUNDED BY NODE ON THE RECEIVING "
+          "SIDE: ScheduleRounds with planted cell and node maps",
+          "[identificationv2][Serial]")
+{
+  // Each round's triangles by (owner) and by (the node of the cell's rank), and its rounds.
+  const auto per_round = [](const std::vector<std::int64_t> &round,
+                            const std::vector<std::int64_t> &w, const std::vector<int> &key)
+  {
+    std::map<std::pair<std::int64_t, int>, std::int64_t> sum;
+    for (std::size_t k = 0; k < round.size(); k++)
+    {
+      sum[{round[k], key[k]}] += w[k];
+    }
+    return sum;
+  };
+  // 4 ranks on nodes 0 (ranks 0, 1) and 2 (ranks 2, 3); a budget of 10 a rank: a node's
+  // bound 20. Six placements of 8 whose cells are all on node 0: the owners need 2 rounds,
+  // node 0's 48 triangles 3 (two a round).
+  const std::vector<int> owner = {0, 1, 2, 3, 0, 1}, cell = {0, 1, 0, 1, 0, 1},
+                         node = {0, 0, 2, 2};
+  const std::vector<std::int64_t> w(6, 8);
+  const auto plain = ScheduleRounds(owner, w, cell, 4, 10);
+  double above = -1.0;
+  const auto bounded = ScheduleRounds(owner, w, cell, 4, 10, nullptr, node, &above);
+  CHECK(*std::max_element(plain.begin(), plain.end()) == 1);
+  CHECK(*std::max_element(bounded.begin(), bounded.end()) == 2);
+  CHECK(above == 0.0);
+  std::vector<int> node_of_cell, owners(owner);
+  for (const int c : cell)
+  {
+    node_of_cell.push_back(node[static_cast<std::size_t>(c)]);
+  }
+  for (const auto &[at, sum] : per_round(bounded, w, node_of_cell))
+  {
+    CHECK(sum <= 20);
+  }
+  for (const auto &[at, sum] : per_round(bounded, w, owners))
+  {
+    CHECK(sum <= 10);
+  }
+  // A placement above its node's bound: a round of its own there, counted.
+  auto owner2 = owner, cell2 = cell;
+  auto w2 = w;
+  owner2.push_back(2), cell2.push_back(3), w2.push_back(25);
+  const auto alone = ScheduleRounds(owner2, w2, cell2, 4, 10, nullptr, node, &above);
+  CHECK(above == 1.0);
+  for (std::size_t k = 0; k + 1 < alone.size(); k++)
+  {
+    CHECK((node[static_cast<std::size_t>(cell2[k])] != 2 || alone[k] != alone.back()));
+  }
+  // One node of all four ranks (its bound 40 never binds here): the schedule without it.
+  CHECK(ScheduleRounds(owner, w, cell, 4, 10, nullptr, std::vector<int>(4, 0), &above) ==
+        plain);
+  CHECK_THROWS(ScheduleRounds(owner, w, cell, 4, 10, nullptr, std::vector<int>{0, 0}));
+  // THE CHIP'S SHAPE (the eigenmode run with the field rule: 2 rounds; the most loaded
+  // node's cells receiving about three node-chunks): 20 nodes of 8 ranks, a budget of
+  // 1,000; each rank owns two placements of 500 to 1,000 triangles (2 rounds by the
+  // owners); node 0's ranks hold the cells of a tenth of them (about 24,000 triangles:
+  // three of its 8,000). The rounds with the bound and without, reported.
+  std::vector<int> o, c, n(160);
+  std::vector<std::int64_t> t;
+  std::uint64_t lcg = 12345;
+  const auto next = [&lcg]
+  {
+    lcg = lcg * 6364136223846793005ULL + 1442695040888963407ULL;
+    return lcg >> 33;
+  };
+  for (int r = 0; r < 160; r++)
+  {
+    n[static_cast<std::size_t>(r)] = r / 8;
+    for (int p = 0; p < 2; p++)
+    {
+      o.push_back(r), t.push_back(static_cast<std::int64_t>(500 + next() % 501));
+      c.push_back((next() % 10 == 0) ? static_cast<int>(next() % 8)
+                                     : 8 + static_cast<int>(next() % 152));
+    }
+  }
+  const auto chip0 = ScheduleRounds(o, t, c, 160, 1000);
+  const auto chip = ScheduleRounds(o, t, c, 160, 1000, nullptr, n, &above);
+  const auto R0 = *std::max_element(chip0.begin(), chip0.end()) + 1,
+             R = *std::max_element(chip.begin(), chip.end()) + 1;
+  std::vector<int> nc;
+  for (const int x : c)
+  {
+    nc.push_back(n[static_cast<std::size_t>(x)]);
+  }
+  for (const auto &[at, sum] : per_round(chip, t, nc))
+  {
+    CHECK(sum <= 8000);
+  }
+  CHECK(R >= R0);
+  WARN(
+      fmt::format("THE CHIP'S SHAPE: {} placements; rounds without the node bound {}, with "
+                  "it {}; placements above their node's bound {:.0f}",
+                  t.size(), R0, R, above));
 }
 
 }  // namespace palace::identv2

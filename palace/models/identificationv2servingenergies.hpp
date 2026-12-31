@@ -253,12 +253,17 @@ using ChunkConsumer = std::function<void(const WalkedChunk &)>;
 // room in none. round[k]; `load` (when set): that sum and the most a rank's cells receive
 // in all, in triangles. A round's walk and line integrals end in collectives, so a round
 // costs its slowest rank: two placements whose cells one rank holds, in one round, cost
-// twice.
-std::vector<std::int64_t> ScheduleRounds(std::span<const int> owner,
-                                         std::span<const std::int64_t> w,
-                                         std::span<const int> cell, int ranks,
-                                         std::int64_t budget,
-                                         std::array<double, 2> *load = nullptr);
+// twice. THE RECEIVING SIDE BY NODE (where `node` is set: node[r] rank r's node, any number
+// naming it): a round also holds at most a node's ranks x `budget` triangles of placements
+// whose centres' cells are on that node's ranks (a placement above its node's bound alone
+// there, never cut, counted in `above_node`): a new round where its rank or its cells' node
+// has room in none. A rank's cells' receipts stay balanced, not bounded: one rank's cells
+// may still receive many chunks in a round; the node's sum is what is bounded.
+std::vector<std::int64_t>
+ScheduleRounds(std::span<const int> owner, std::span<const std::int64_t> w,
+               std::span<const int> cell, int ranks, std::int64_t budget,
+               std::array<double, 2> *load = nullptr, std::span<const int> node = {},
+               double *above_node = nullptr);
 
 // THE STORED MODELS OF A RANK'S BLOCK (contract 3.1, 5; design note 19.4, 19.5): each
 // placement taken (TakeStoredModel; a defect on any rank stops every rank, named); the
@@ -278,7 +283,9 @@ std::vector<std::int64_t> ScheduleRounds(std::span<const int> owner,
 // budget (held whole) and their triangles, the largest; the line pieces its cells held,
 // gave to helping ranks and helped; its high water before and after the stage (bytes); the
 // budget and the walls' law (kChunkBytesLines where the visits are recorded); the root's
-// schedule's most triangles a rank's cells and a node's ranks receive in a round.
+// schedule's most triangles a rank's cells and a node's ranks receive in a round, its
+// placements above their node's bound, and the schedule without the node bound's rounds and
+// receipts (log only: no value reads the comparison).
 inline constexpr std::array<const char *, 10> kStoredModelsPartNames = {
     "the walls located (the locator built, the vertices found)",
     "the walk (its mesh tables built, the walker, its exchanges)",
@@ -300,6 +307,8 @@ struct ChunkRounds
   double high_water_before = 0.0, high_water_after = 0.0, budget = 0.0;
   bool lines = false;
   std::array<double, 2> receipts = {0.0, 0.0};
+  std::array<double, 3> unbounded = {0.0, 0.0, 0.0};
+  double above_node = 0.0;
 };
 std::vector<PlacementServing>
 ServeStoredModels(mfem::ParMesh &mesh, std::vector<ServedPlacement> &block,

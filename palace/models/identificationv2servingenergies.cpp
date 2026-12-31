@@ -509,7 +509,8 @@ void TakeStoredModel(ServedPlacement &sp, HeldEntries &held, const fs::path &sto
 std::vector<std::int64_t> ScheduleRounds(std::span<const int> owner,
                                          std::span<const std::int64_t> w,
                                          std::span<const int> cell, int ranks,
-                                         std::int64_t budget, std::array<double, 2> *load)
+                                         std::int64_t budget, std::array<double, 2> *load,
+                                         std::span<const int> node, double *above_node)
 {
   const std::size_t n = w.size();
   const auto bad = [&](int r) { return r < 0 || r >= ranks; };
@@ -520,6 +521,23 @@ std::vector<std::int64_t> ScheduleRounds(std::span<const int> owner,
     throw std::logic_error("the rounds' schedule: not one rank and one cell's rank a "
                            "placement");
   }
+  // THE NODES (where set): a rank's node as an index; a node's bound its ranks x budget.
+  const bool by_node = !node.empty();
+  if (by_node && node.size() != static_cast<std::size_t>(ranks))
+  {
+    throw std::logic_error("the rounds' schedule: not one node a rank");
+  }
+  std::map<int, std::size_t> named;
+  std::vector<std::size_t> node_at(by_node ? node.size() : 0);
+  std::vector<std::int64_t> bound;
+  for (std::size_t r = 0; r < node_at.size(); r++)
+  {
+    const auto it = named.try_emplace(node[r], bound.size()).first;
+    bound.resize(std::max(bound.size(), it->second + 1), 0);
+    node_at[r] = it->second, bound[it->second] += budget;
+  }
+  std::vector<std::vector<std::int64_t>> node_room;  // per round and node: its cells' part
+  double above = 0.0;  // the placements above their node's bound
   std::vector<std::size_t> order(n);
   std::iota(order.begin(), order.end(), std::size_t{0});
   std::sort(order.begin(), order.end(), [&](std::size_t a, std::size_t b)
@@ -540,6 +558,11 @@ std::vector<std::int64_t> ScheduleRounds(std::span<const int> owner,
       {
         continue;  // its rank's round is full (or holds a placement above the budget)
       }
+      if (by_node && node_room[r][node_at[c]] > 0 &&
+          node_room[r][node_at[c]] + w[k] > bound[node_at[c]])
+      {
+        continue;  // its cells' node's round is full (or holds one above its bound)
+      }
       const double p = got[r][c] + static_cast<double>(w[k]);
       const double up = std::max(0.0, p - most[r]);
       if (best == room.size() || up < rise || (up == rise && p < peak))
@@ -550,8 +573,15 @@ std::vector<std::int64_t> ScheduleRounds(std::span<const int> owner,
     if (best == room.size())
     {
       room.emplace_back(ranks, 0), got.emplace_back(ranks, 0.0), most.push_back(0.0);
+      node_room.emplace_back(bound.size(), 0);
     }
     room[best][a] += (w[k] > budget) ? budget + 1 : w[k];
+    if (by_node)
+    {
+      const std::size_t m = node_at[c];
+      node_room[best][m] += (w[k] > bound[m]) ? bound[m] + 1 : w[k];
+      above += (w[k] > bound[m]) ? 1.0 : 0.0;
+    }
     got[best][c] += static_cast<double>(w[k]),
         most[best] = std::max(most[best], got[best][c]);
     round[k] = static_cast<std::int64_t>(best);
@@ -566,6 +596,10 @@ std::vector<std::int64_t> ScheduleRounds(std::span<const int> owner,
     }
     *load = {std::accumulate(most.begin(), most.end(), 0.0),
              *std::max_element(all.begin(), all.end())};
+  }
+  if (above_node != nullptr)
+  {
+    *above_node = above;
   }
   return round;
 }
@@ -653,7 +687,7 @@ RoundsOfBlocks(mfem::ParMesh &mesh, const std::vector<ServedPlacement> &block,
   MPI_Gatherv(mine.data(), count, MPI_INT64_T, all.data(), counts.data(), at.data(),
               MPI_INT64_T, 0, comm);
   std::vector<std::int64_t> sent;   // the root's: each placement's round, gathered
-  std::array<double, 5> head = {};  // the rounds; the schedule's load and receipts
+  std::array<double, 9> head = {};  // the rounds; the schedule's load and receipts
   try
   {
     if (root)
@@ -668,19 +702,29 @@ RoundsOfBlocks(mfem::ParMesh &mesh, const std::vector<ServedPlacement> &block,
               cell.push_back(static_cast<int>(all[k + 1]));
         }
       }
-      std::array<double, 2> load = {0.0, 0.0};
-      sent = ScheduleRounds(owner, w, cell, P, settings.triangle_budget, &load);
-      const auto last = std::max_element(sent.begin(), sent.end());
+      std::array<double, 2> load = {0.0, 0.0}, plain = {0.0, 0.0};
+      double above_node = 0.0;
+      sent = ScheduleRounds(owner, w, cell, P, settings.triangle_budget, &load, nodes,
+                            &above_node);
+      // THE SCHEDULE WITHOUT THE NODE BOUND (log only: what the bound bought and cost).
+      const auto unbounded =
+          ScheduleRounds(owner, w, cell, P, settings.triangle_budget, &plain);
+      const auto rounds_of = [](const std::vector<std::int64_t> &s)
+      {
+        const auto last = std::max_element(s.begin(), s.end());
+        return (last != s.end()) ? static_cast<double>(*last + 1) : 0.0;
+      };
       const auto receipts = RoundReceipts(sent, w, cell, nodes);
-      head = {(last != sent.end()) ? static_cast<double>(*last + 1) : 0.0, load[0], load[1],
-              receipts[0], receipts[1]};
+      const auto receipts0 = RoundReceipts(unbounded, w, cell, nodes);
+      head = {rounds_of(sent),      load[0],      load[1],      receipts[0], receipts[1],
+              rounds_of(unbounded), receipts0[0], receipts0[1], above_node};
     }
   }
   catch (const std::exception &e)
   {
     error += std::string(e.what()) + "\n", sent.assign(all.size() / 2, 0), head[0] = 1.0;
   }
-  Mpi::Broadcast(5, head.data(), 0, comm);
+  Mpi::Broadcast(9, head.data(), 0, comm);
   std::vector<int> half(root ? P : 0), half_at(root ? P : 0);
   for (int r = 0; r < P && root; r++)
   {
@@ -704,6 +748,7 @@ RoundsOfBlocks(mfem::ParMesh &mesh, const std::vector<ServedPlacement> &block,
   StopOnAnyRank(comm, error);
   made.rounds = static_cast<double>(R), made.load = {head[1], head[2]};
   made.receipts = {head[3], head[4]};
+  made.unbounded = {head[5], head[6], head[7]}, made.above_node = head[8];
   return rounds;
 }
 
@@ -835,10 +880,15 @@ std::string StoredModelsPartsWords(std::span<const double> rows, const ChunkRoun
                        "{:.0f} at least, {:.0f} given to helping ranks, {:.0f} helped, "
                        "{:.0f} integrated on a rank at most (rank {})",
                        pm, pr, pl, given, helped, done, done_at);
-  words += fmt::format("; the schedule's receipts (a placement's stored triangles on its "
-                       "centre's cell's rank): {:.0f} on a rank's cells and {:.0f} on a "
-                       "node's ranks in a round at most",
-                       rounds.receipts[0], rounds.receipts[1]);
+  words +=
+      fmt::format("; the schedule's receipts (a placement's stored triangles on its "
+                  "centre's cell's rank; a node's bound its ranks x the budget): {:.0f} "
+                  "on a rank's cells and {:.0f} on a node's ranks in a round at most "
+                  "over {:.0f} rounds, {:.0f} placements above their node's bound (a "
+                  "round of their own there); as the schedule without the node bound "
+                  "would give: {:.0f} and {:.0f} over {:.0f} rounds",
+                  rounds.receipts[0], rounds.receipts[1], rounds.rounds, rounds.above_node,
+                  rounds.unbounded[1], rounds.unbounded[2], rounds.unbounded[0]);
   struct Node
   {
     double rise = 0.0, moved = 0.0, ranks = 0.0, owned = 0.0, received = 0.0, above = 0.0,

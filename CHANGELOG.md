@@ -3535,7 +3535,13 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     the rest to processes below it, a round's packets within the chunk's bytes; a piece's
     integrals are formed by one compiled body on the same numbers wherever they run (a piece
     of a cell whose inverse Jacobian is not one to the bit at its points stays on its cell's
-    process). No value changes.
+    process). No value changes. The stored models' rounds are bounded on the receiving side
+    by node too: a round holds, for every node, at most its processes' chunks of the stored
+    triangles whose walls' cells are on that node (a placement above it a round of its own
+    there, counted); the parts line gives the most one process's cells and one node's
+    processes receive in a round with the bound and as the schedule without it would give.
+    A stated limit: one process's cells' receipts stay balanced, not bounded (they may still
+    receive many chunks in a round); the node's sum is what is bounded.
   - THE SECTION PASS OPENS NO entry.json (identification v2): the store read before the
     solve, which already reads every served build's entry.json over the processes and
     checks it on the root against its sha256, keeps on the root each build's sha256 and box
