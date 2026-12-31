@@ -1,0 +1,1317 @@
+diff --git a/src/sparse/EliminationTreeMPIDist.cpp b/src/sparse/EliminationTreeMPIDist.cpp
+index 4d369afd..5cacf970 100644
+--- a/src/sparse/EliminationTreeMPIDist.cpp
++++ b/src/sparse/EliminationTreeMPIDist.cpp
+@@ -38,6 +38,7 @@
+ #include "EliminationTreeMPIDist.hpp"
+ #include "sparse/ordering/Pts1Lab.hpp"
+ #include "sparse/SetupLab.hpp"
++#include "sparse/SolveProf.hpp"
+ #include "Redistribute.hpp"
+ #include "CSRMatrixMPI.hpp"
+ #include "PropMapSparseMatrix.hpp"
+@@ -440,6 +441,13 @@ namespace strumpack {
+     return this->root_->multifrontal_factorization(Aprop_, opts);
+   }
+ 
++  // LAB ONLY (not for a pull request): the profile of the solve
++  // prints its last block, see SolveProf.hpp
++  template<typename scalar_t,typename integer_t>
++  EliminationTreeMPIDist<scalar_t,integer_t>::~EliminationTreeMPIDist() {
++    solveprof::release(this);
++  }
++
+   template<typename scalar_t,typename integer_t> void
+   EliminationTreeMPIDist<scalar_t,integer_t>::multifrontal_solve_dist
+   (DenseM_t& x, const std::vector<integer_t>& dist) {
+@@ -454,6 +462,21 @@ namespace strumpack {
+     // (row,col,value) triplets and records the pattern. Subsequent
+     // solves only exchange the values.
+     auto& sp = solve_perm_[n];
++    // LAB ONLY (not for a pull request): profile of this solve, see
++    // SolveProf.hpp. A solve which sets up the pattern is not counted.
++    solveprof::Scope prof(this, n);
++    if (prof.unregistered()) {
++      std::vector<long long> all;
++      std::vector<int> local;
++      for (auto& f : all_pfronts_)
++        all.insert(all.end(), {f.P0, f.P, (long long)(f.dim_sep())});
++      for (auto& f : local_pfronts_)
++        local.insert(local.end(), {f.P0, f.P});
++      prof.register_tree
++        (comm_.comm(), Aprop_.size(),
++         local_range_.second - local_range_.first, all, local);
++    }
++    prof.start(!(sp.ready && sp.m == m));
+     if (sp.ready && sp.m == m) {
+       multifrontal_solve_dist_cached(x, sp);
+       return;
+@@ -569,7 +592,9 @@ namespace strumpack {
+       }
+     }
+ 
++    solveprof::mark_p(solveprof::P_IN); // LAB ONLY
+     this->root_->multifrontal_solve(Xloc, xdist.data());
++    solveprof::mark_p(solveprof::P_SOLVED); // LAB ONLY
+ 
+     rcnts = ibuf;
+     scnts = ibuf + P_;
+@@ -630,9 +655,11 @@ namespace strumpack {
+     std::vector<scalar_t> sval(sp.in_src_r.size()), rval(sp.in_dst_f.size());
+     for (std::size_t k=0; k<sval.size(); k++)
+       sval[k] = x(sp.in_src_r[k], sp.in_src_c[k]);
++    solveprof::mark_p(solveprof::P_IN_PACK); // LAB ONLY
+     comm_.all_to_allv_sparse
+       (sval.data(), sp.scnts.data(), sp.sdispls.data(), rval.data(),
+        sp.rcnts.data(), sp.rdispls.data());
++    solveprof::mark_p(solveprof::P_IN_COMM); // LAB ONLY
+ 
+     DenseM_t xloc(local_range_.second - local_range_.first, n);
+     DenseMW_t Xloc
+@@ -647,15 +674,19 @@ namespace strumpack {
+       (f < 0 ? xloc.data() : xdist[f].data())[sp.in_dst_off[i]] = rval[i];
+     }
+ 
++    solveprof::mark_p(solveprof::P_IN); // LAB ONLY
+     this->root_->multifrontal_solve(Xloc, xdist.data());
++    solveprof::mark_p(solveprof::P_SOLVED); // LAB ONLY
+ 
+     for (std::size_t k=0; k<rval.size(); k++) {
+       auto f = sp.out_src_f[k];
+       rval[k] = (f < 0 ? xloc.data() : xdist[f].data())[sp.out_src_off[k]];
+     }
++    solveprof::mark_p(solveprof::P_OUT_PACK); // LAB ONLY
+     comm_.all_to_allv_sparse
+       (rval.data(), sp.rcnts.data(), sp.rdispls.data(), sval.data(),
+        sp.scnts.data(), sp.sdispls.data());
++    solveprof::mark_p(solveprof::P_OUT_COMM); // LAB ONLY
+     for (std::size_t i=0; i<sval.size(); i++)
+       x(sp.out_dst_r[i], sp.out_dst_c[i]) = sval[i];
+   }
+diff --git a/src/sparse/EliminationTreeMPIDist.hpp b/src/sparse/EliminationTreeMPIDist.hpp
+index 963a39a8..662dd78b 100644
+--- a/src/sparse/EliminationTreeMPIDist.hpp
++++ b/src/sparse/EliminationTreeMPIDist.hpp
+@@ -62,6 +62,10 @@ namespace strumpack {
+     EliminationTreeMPIDist(const Opts_t& opts, const CSRMPI_t& A,
+                            Reord_t& nd, const MPIComm& comm);
+ 
++    // LAB ONLY (not for a pull request): prints the last block of
++    // the solve profile, see SolveProf.hpp
++    ~EliminationTreeMPIDist();
++
+     void update_values(const Opts_t& opts, const CSRMPI_t& A,
+                        Reord_t& nd);
+ 
+diff --git a/src/sparse/SolveProf.hpp b/src/sparse/SolveProf.hpp
+new file mode 100644
+index 00000000..f4b59f45
+--- /dev/null
++++ b/src/sparse/SolveProf.hpp
+@@ -0,0 +1,1002 @@
++/*
++ * LAB ONLY (not for a pull request): profile of the distributed
++ * multifrontal solve with one right-hand side column, switched on
++ * with the environment variable STRUMPACK_SOLVE_PROF (1 or 2, read
++ * once per process; unset or 0: no clock is read and nothing is
++ * stored or printed).
++ *
++ * Every process records, per solve, the time (since its own entry
++ * into the solve) at which each part of the solve ended, and for
++ * every distributed dense front it works on the time it reached the
++ * front, the time of each step of the front and the time it left
++ * it. The records are summed over the solves on each process. They
++ * are reduced over the processes, outside the solves, only when a
++ * block is printed: after each of the first two batches of solves
++ * (STRUMPACK_SOLVE_PROF_BATCH solves, default 64), every
++ * STRUMPACK_SOLVE_PROF_EVERY solves (default 1024, means over all
++ * the solves so far) and when the tree is destroyed. A solve which
++ * sets up the pattern of the right-hand side exchange (the first
++ * one) is timed but not counted. Solves with several columns and
++ * fronts which are not dense are not profiled.
++ *
++ * All lines start with "#SOLVE" and are printed by process 0.
++ * "t=" is the number of the tree (order of first solve), "b=" the
++ * number of the block. Times are means over the solves of the
++ * block, in milliseconds, except in the packed lines (microseconds).
++ *
++ * Once per tree:
++ *   #SOLVE TREE    sizes of the tree and the settings
++ *   #SOLVE SLEVEL  distributed fronts of one level (0 = root)
++ *   #SOLVE SCLASS  distributed fronts by number of processes
++ *                  P=min/mean/max rows=min/mean/max upd=min/mean/max
++ *   #SOLVE SEQ     rows, fronts, factor nonzeros, fronts0 and upd
++ *                  of the part of the tree that one process solves
++ *                  alone: min, mean, max, sum, the ten largest as
++ *                  value@process (fronts0: fronts with at most one
++ *                  row and no update row, as the front of a row
++ *                  without off-diagonal entries; upd: update rows
++ *                  summed over its fronts)
++ *   #SOLVE FRONTS  packed, per distributed front: P0,P,rows,upd
++ *                  (first process, processes, rows of the pivot
++ *                  block, rows of the update part). The fronts are
++ *                  numbered in the order of these lines; a front is
++ *                  the child of the smallest front whose range of
++ *                  processes contains its own.
++ *   #SOLVE PROCS   packed, per process: rows,fronts,nonzeros,fronts0,
++ *                  upd of its sequential part
++ * Per block:
++ *   #SOLVE BLOCK   kind (batch, cum, final), the solves it covers;
++ *                  entry_spread: wall clock of the last entry minus
++ *                  that of the first entry of a solve (mean/max over
++ *                  the last batch); wall: last exit minus first
++ *                  entry (mean/min/max over the last batch);
++ *                  entry_off: largest mean entry of a process after
++ *                  the earliest mean entry; blocks_ms: time process
++ *                  0 spent reducing and printing the blocks of this
++ *                  tree before this one (the cost of the profile
++ *                  apart from reading the clock)
++ *   #SOLVE PHASE   one phase, reduced over the processes (their
++ *                  means): min mean max, process of the max.
++ *                  rhs_in + seq_fwd + dist_fwd + dist_bwd + seq_bwd
++ *                  + sol_out = total on every process; the others
++ *                  are parts of these (rhs_in_pack and rhs_in_comm
++ *                  of rhs_in, seq_fwd_pre of seq_fwd, ...). dist_fwd
++ *                  and dist_bwd contain the waits for other
++ *                  processes, sol_out_comm the wait for the last one.
++ *   #SOLVE LAST    the phases of the process with the largest total
++ *   #SOLVE LEVEL   steps of the distributed fronts of one level
++ *   #SOLVE CLASS   the same by number of processes. Every value is
++ *                  a/b: mean and max over the fronts of the group.
++ *                  own_f, own_b: end of the step of the front
++ *                  minus the end of its last child (forward) or of
++ *                  its parent (backward). Then the steps (fwd, bwd:
++ *                  from reaching the front to leaving it) twice:
++ *                  after "last:" the time of the process which
++ *                  reached the front last, of those in its grid (it
++ *                  does not wait for the children), after "max:"
++ *                  the largest time over the processes of the front
++ *                  (it contains the wait for the other processes).
++ *   #SOLVE CHAIN   the chain which ends last, one line per link
++ *                  with its time (ms=; the times add up to the
++ *                  largest total of a process): the right-hand side
++ *                  into the tree layout and the sequential part of
++ *                  the process whose forward part ends last (ms:
++ *                  from the first to the second, measured: inside
++ *                  the sequential solve, pre: of which before its
++ *                  first front), the fronts above it up to the root
++ *                  (ms: end of the step minus the end of its last
++ *                  child), the fronts from the root down to the
++ *                  process whose backward part ends last (ms: end
++ *                  minus the end of the parent), that part, and the
++ *                  way back of the solution (until the last exit).
++ *                  For a front: its steps for the process which
++ *                  reached it last, of those in its grid (last:),
++ *                  and the largest over its processes (max:); piv:
++ *                  inv if the pivot block is applied as an inverse,
++ *                  tri for a triangular solve
++ *   #SOLVE PEND    packed, per process: in,seqf,seqf_end,seqb_beg,
++ *                  seqb,seqb_end,tot,off (see the enum below; off:
++ *                  mean wall clock of its entry after the earliest)
++ *   #SOLVE FEND    packed, per front: fe,be,inv (end of its forward
++ *                  and backward step, largest over its processes;
++ *                  inv: 1 L11 inverted, 2 U11 inverted, 3 both)
++ * With STRUMPACK_SOLVE_PROF=2, in the first block of a tree:
++ *   #SOLVE PROC    one line per process: its fronts as
++ *                  front:fa:fe:ba:be (microseconds)
++ */
++#ifndef STRUMPACK_SOLVE_PROF_HPP
++#define STRUMPACK_SOLVE_PROF_HPP
++
++#include <algorithm>
++#include <cstdio>
++#include <cstdlib>
++#include <iostream>
++#include <map>
++#include <sstream>
++#include <string>
++#include <vector>
++#include <time.h>
++#include <mpi.h>
++
++namespace strumpack {
++  namespace solveprof {
++
++    // Per process and solve. "t": time since the entry of the
++    // process into the solve, "d": duration.
++    enum {
++      P_IN_PACK,  // t: right-hand side values are in the send buffer
++      P_IN_COMM,  // t: they are exchanged
++      P_IN,       // t: the right-hand side is in the tree layout
++      P_SEQF,     // d: forward solve of the own sequential part
++      P_SEQF_PRE, // d: of which before its first front (the walks
++                  //    over its fronts for the size of the work
++                  //    arrays, and their allocation)
++      P_SEQF_END, // t: its end (P_IN if the process has none)
++      P_FWD_END,  // t: end of the forward solve of the tree
++      P_SEQB_BEG, // t: start of the backward solve of the own part
++      P_SEQB,     // d: backward solve of the own sequential part
++      P_SEQB_PRE, // d: of which before its first front
++      P_SEQB_END, // t: its end
++      P_SOLVED,   // t: end of the backward solve of the tree
++      P_OUT_PACK, // t: solution values are in the send buffer
++      P_OUT_COMM, // t: they are exchanged
++      P_TOT,      // t: exit
++      P_ENTRY,    // wall clock at entry, after a common origin
++      NP
++    };
++    // Per distributed front, process and solve.
++    enum {
++      F_FA,        // t: the process reaches the forward step
++      F_EA_PACK,   // d: extend-add of the right-hand side, packing
++      F_EA_COMM,   // d: its exchange
++      F_EA_UNPACK, // d: adding the received values
++      F_LASWP,     // d: row interchanges
++      F_PIV_F,     // d: solve with the pivot block (L11)
++      F_UPD_F,     // d: update product with F21
++      F_FE,        // t: end of the forward step
++      F_FWD,       // d: F_FE - F_FA
++      F_BA,        // t: the process reaches the backward step
++      F_UPD_B,     // d: update product with F12
++      F_PIV_B,     // d: solve with the pivot block (U11)
++      F_EX_PACK,   // d: extraction for the children, packing
++      F_EX_COMM,   // d: its exchange
++      F_EX_UNPACK, // d: copying the received values
++      F_BE,        // t: end of the backward step
++      F_BWD,       // d: F_BE - F_BA
++      F_INVL,      // solves in which L11 was applied as an inverse
++      F_INVU,      // the same for U11
++      F_ACT,       // solves in which the process was in the grid
++      NF
++    };
++    // Sequential part of a process: rows, fronts, factor nonzeros,
++    // fronts with at most one row and no update row (as the front of
++    // a row without off-diagonal entries), update rows summed over
++    // its fronts, subtrees, levels.
++    enum {
++      S_ROWS, S_FRONTS, S_NNZ, S_FRONTS0, S_UPD, S_PARTS, S_LEVELS, NS
++    };
++
++    struct Tree {
++      MPI_Comm comm = MPI_COMM_NULL;
++      int rank = 0, P = 1;
++      long id = 0;
++      bool registered = false, static_done = false, header_done = false;
++      long long rows = 0;
++      // all distributed fronts, in the same order on every process:
++      // first process, processes, rows
++      std::vector<int> fP0, fP;
++      std::vector<long long> frows;
++      // the fronts of this process: index in the list above, rows
++      // of the update part
++      std::vector<int> gid;
++      std::vector<double> fupd;
++      double seq[NS] = {0., 0., 0., 0., 0., 0., 0.};
++      double origin = 0.;
++      // solves counted in total, in the window, in cum; solves
++      // when the last cumulative block was printed; solves not
++      // counted and the time of the last of them
++      long nsolves = 0, nwin = 0, ncum = 0, nprinted = -1, nwarm = 0;
++      double warm = 0.;
++      // time this process spent reducing and printing the blocks
++      double block_time = 0.;
++      int blocks = 0, nring = 0;
++      // NP values of the process, then NF values per local front:
++      // sums over the solves of the current batch (win), of all
++      // batches before (cum), and of a solve that is not counted
++      std::vector<double> win, cum, scratch;
++      // wall clock at entry and exit of the solves of the last batch
++      std::vector<double> entry, exit;
++      // process 0: static data needed for every block
++      std::vector<double> gupd, gseq;
++      std::vector<int> parent, level, pfront;
++    };
++
++    struct State {
++      int mode = -1, batch = 64;
++      long every = 1024, ntrees = 0;
++      double* fr = nullptr;   // record of the front in progress
++      double* base = nullptr; // records of the fronts of this solve
++      bool warm = false;      // this solve is not counted
++      // entry, previous mark and arrival at the front in progress
++      // (monotonic clock), entry (wall clock)
++      double t0 = 0., last = 0., arrive = 0., wall0 = 0.;
++      double p[NP];           // the process in this solve
++    };
++    // (no dynamic initialization: nothing runs when the profile is off)
++    inline State state;
++    inline State& st() { return state; }
++    inline std::map<const void*,Tree>& trees() {
++      static std::map<const void*,Tree> t;
++      return t;
++    }
++    // the only thing the solve looks at when the profile is off
++    inline Tree* active = nullptr;
++
++    inline bool on() {
++      auto& s = st();
++      if (s.mode < 0) {
++        auto e = std::getenv("STRUMPACK_SOLVE_PROF");
++        s.mode = e ? std::max(0, std::atoi(e)) : 0;
++        if (auto b = std::getenv("STRUMPACK_SOLVE_PROF_BATCH"))
++          s.batch = std::max(1, std::atoi(b));
++        if (auto b = std::getenv("STRUMPACK_SOLVE_PROF_EVERY"))
++          s.every = std::max(1L, std::atol(b));
++        // a cumulative block is printed at the end of a batch
++        s.every = ((s.every + s.batch - 1) / s.batch) * s.batch;
++      }
++      return s.mode > 0;
++    }
++    inline double now() {
++      struct timespec ts;
++      clock_gettime(CLOCK_MONOTONIC, &ts);
++      return ts.tv_sec + 1e-9 * ts.tv_nsec;
++    }
++    inline double wall() {
++      struct timespec ts;
++      clock_gettime(CLOCK_REALTIME, &ts);
++      return ts.tv_sec + 1e-9 * ts.tv_nsec;
++    }
++
++    /** The time since the entry is stored as field k of the process. */
++    inline void mark_p(int k) {
++      if (active) st().p[k] = now() - st().t0;
++    }
++    /** Start of a sequential part: returns 0 when the profile is off. */
++    inline double seq_begin(int k) {
++      if (!active) return 0.;
++      auto& s = st();
++      double t = now();
++      if (k >= 0) s.p[k] = t - s.t0;
++      return t;
++    }
++    /** The time since tb is added to field k of the process. */
++    inline void seq_mark(int k, double tb) {
++      if (active) st().p[k] += now() - tb;
++    }
++    inline void seq_end(int kd, int ke, double tb) {
++      auto& s = st();
++      double t = now();
++      s.p[kd] += t - tb;
++      s.p[ke] = t - s.t0;
++    }
++    inline bool want_static() { return active && !active->static_done; }
++    inline void seq_static(long long nnz, long long fronts,
++                           long long fronts0, long long upd, int levels) {
++      auto q = active->seq;
++      q[S_NNZ] += double(nnz);
++      q[S_FRONTS] += double(fronts);
++      q[S_FRONTS0] += double(fronts0);
++      q[S_UPD] += double(upd);
++      q[S_PARTS] += 1.;
++      q[S_LEVELS] = std::max(q[S_LEVELS], double(levels));
++    }
++
++    /** The process reaches a step of its distributed front local. */
++    inline void front_begin(int local, int k) {
++      if (!active) return;
++      auto& s = st();
++      if (std::size_t(local) >= active->gid.size()) return;
++      s.fr = s.base + std::size_t(local) * NF;
++      double t = now();
++      s.fr[k] += t - s.t0;
++      s.arrive = s.last = t;
++    }
++    /** The time since the previous mark is step k of the front. */
++    inline void mark(int k) {
++      if (!active) return;
++      auto& s = st();
++      if (!s.fr) return;
++      double t = now();
++      s.fr[k] += t - s.last;
++      s.last = t;
++    }
++    inline void front_end(int ke, int kd, int local, long long upd,
++                          bool invL, bool invU, bool in_grid) {
++      if (!active) return;
++      auto& s = st();
++      if (!s.fr) return;
++      double t = now();
++      s.fr[ke] += t - s.t0;
++      s.fr[kd] += t - s.arrive;
++      if (ke == F_FE) {
++        if (invL) s.fr[F_INVL] += 1.;
++        if (invU) s.fr[F_INVU] += 1.;
++        if (in_grid) s.fr[F_ACT] += 1.;
++        if (!active->static_done) active->fupd[local] = double(upd);
++      }
++      s.fr = nullptr;
++    }
++
++    inline std::string ms(double seconds) {
++      char b[32];
++      std::snprintf(b, 32, "%.4f", 1e3 * seconds);
++      return b;
++    }
++    inline std::string us(double seconds) {
++      char b[32];
++      std::snprintf(b, 32, "%.1f", 1e6 * seconds);
++      return b;
++    }
++    inline std::string num(double v) {
++      char b[32];
++      std::snprintf(b, 32, "%.10g", v);
++      return b;
++    }
++    // classes of the number of processes of a front
++    enum { NCLASS = 7 };
++    inline int cls(int P) {
++      return P < 3 ? 0 : P < 8 ? 1 : P < 16 ? 2 : P < 64 ? 3 :
++        P < 256 ? 4 : P < 1024 ? 5 : 6;
++    }
++    inline const char* cls_name(int c) {
++      static const char* n[NCLASS] =
++        {"2", "3-7", "8-15", "16-63", "64-255", "256-1023", "1024+"};
++      return n[c];
++    }
++
++    /**
++     * Process 0: parent and level of every distributed front, and
++     * for every process the smallest front it works on. The ranges
++     * of processes of the fronts are nested, and those of the
++     * children of a front are disjoint.
++     */
++    inline void topology(Tree& r) {
++      const int nF = r.fP.size();
++      std::vector<int> ord(nF);
++      for (int i=0; i<nF; i++) ord[i] = i;
++      std::sort(ord.begin(), ord.end(), [&](int a, int b) {
++        if (r.fP0[a] != r.fP0[b]) return r.fP0[a] < r.fP0[b];
++        if (r.fP[a] != r.fP[b]) return r.fP[a] > r.fP[b];
++        return a < b; });
++      r.parent.assign(nF, -1);
++      r.level.assign(nF, 0);
++      r.pfront.assign(r.P, -1);
++      std::vector<int> stack;
++      for (int f : ord) {
++        while (!stack.empty()) {
++          int g = stack.back();
++          if (r.fP0[g] <= r.fP0[f] &&
++              r.fP0[f] + r.fP[f] <= r.fP0[g] + r.fP[g]) break;
++          stack.pop_back();
++        }
++        if (!stack.empty()) {
++          r.parent[f] = stack.back();
++          r.level[f] = r.level[stack.back()] + 1;
++        }
++        stack.push_back(f);
++        // fronts come after their ancestors, so the last one stays
++        for (int q=r.fP0[f]; q<r.fP0[f]+r.fP[f] && q<r.P; q++)
++          r.pfront[q] = f;
++      }
++    }
++
++    inline void stat_line(std::ostringstream& o, const Tree& r,
++                          const char* what, int f) {
++      std::vector<std::pair<double,int>> v(r.P);
++      double sum = 0.;
++      for (int p=0; p<r.P; p++) {
++        v[p] = {r.gseq[std::size_t(p)*NS+f], p};
++        sum += v[p].first;
++      }
++      std::sort(v.begin(), v.end(), [](const std::pair<double,int>& a,
++                                       const std::pair<double,int>& b) {
++        return a.first != b.first ? a.first > b.first : a.second < b.second;
++      });
++      o << "#SOLVE SEQ t=" << r.id << " what=" << what
++        << " min=" << num(v.back().first) << " mean=" << num(sum / r.P)
++        << " max=" << num(v[0].first) << " sum=" << num(sum)
++        << " max_over_mean=" << num(sum > 0 ? v[0].first * r.P / sum : 0.)
++        << " largest=";
++      for (int i=0; i<std::min(r.P,10); i++)
++        o << (i ? "," : "") << num(v[i].first) << "@" << v[i].second;
++      o << "\n";
++    }
++
++    /** Process 0: the lines which are printed once per tree. */
++    inline void header(std::ostringstream& o, Tree& r) {
++      auto& s = st();
++      const int nF = r.fP.size(), P = r.P;
++      int nlev = 0;
++      for (int f=0; f<nF; f++) nlev = std::max(nlev, r.level[f] + 1);
++      auto nnz = [&](int f) {
++        return double(r.frows[f]) * (r.frows[f] + 2. * r.gupd[f]);
++      };
++      double drows = 0., dnnz = 0., srows = 0., sfr = 0., snnz = 0., sf0 = 0.,
++        supd = 0.;
++      for (int f=0; f<nF; f++) {
++        drows += r.frows[f];
++        dnnz += nnz(f);
++      }
++      for (int p=0; p<P; p++) {
++        srows += r.gseq[std::size_t(p)*NS+S_ROWS];
++        sfr += r.gseq[std::size_t(p)*NS+S_FRONTS];
++        snnz += r.gseq[std::size_t(p)*NS+S_NNZ];
++        sf0 += r.gseq[std::size_t(p)*NS+S_FRONTS0];
++        supd += r.gseq[std::size_t(p)*NS+S_UPD];
++      }
++      o << "#SOLVE TREE t=" << r.id << " rows=" << r.rows << " P=" << P
++        << " dist_fronts=" << nF << " dist_rows=" << num(drows)
++        << " dist_nnz=" << num(dnnz) << " levels=" << nlev
++        << " seq_rows=" << num(srows) << " seq_fronts=" << num(sfr)
++        << " seq_nnz=" << num(snnz) << " seq_fronts0=" << num(sf0)
++        << " seq_upd=" << num(supd) << " batch=" << s.batch
++        << " every=" << s.every << " mode=" << s.mode << "\n";
++      auto group = [&](const char* tag, const char* key, int ng,
++                       const std::vector<int>& g,
++                       const char* (*name)(int)) {
++        for (int i=0; i<ng; i++) {
++          int n = 0;
++          double a[9] = {1e300, 0., 0., 1e300, 0., 0., 1e300, 0., 0.}, z = 0.;
++          for (int f=0; f<nF; f++) {
++            if (g[f] != i) continue;
++            n++;
++            double v[3] = {double(r.fP[f]), double(r.frows[f]), r.gupd[f]};
++            for (int k=0; k<3; k++) {
++              a[3*k] = std::min(a[3*k], v[k]);
++              a[3*k+1] += v[k];
++              a[3*k+2] = std::max(a[3*k+2], v[k]);
++            }
++            z += nnz(f);
++          }
++          if (!n) continue;
++          o << tag << " t=" << r.id << " " << key << "=";
++          if (name) o << name(i);
++          else o << i;
++          o << " fronts=" << n;
++          static const char* nm[3] = {"P", "rows", "upd"};
++          for (int k=0; k<3; k++)
++            o << " " << nm[k] << "=" << num(a[3*k]) << "/"
++              << num(a[3*k+1] / n) << "/" << num(a[3*k+2]);
++          o << " nnz=" << num(z) << "\n";
++        }
++      };
++      std::vector<int> c(nF);
++      for (int f=0; f<nF; f++) c[f] = cls(r.fP[f]);
++      group("#SOLVE SLEVEL", "level", nlev, r.level, nullptr);
++      group("#SOLVE SCLASS", "class", NCLASS, c, cls_name);
++      stat_line(o, r, "rows", S_ROWS);
++      stat_line(o, r, "fronts", S_FRONTS);
++      stat_line(o, r, "nnz", S_NNZ);
++      stat_line(o, r, "fronts0", S_FRONTS0);
++      stat_line(o, r, "upd", S_UPD);
++      for (int f=0; f<nF; f++) {
++        if (f % 16 == 0)
++          o << (f ? "\n" : "") << "#SOLVE FRONTS t=" << r.id << " first="
++            << f << " :";
++        o << " " << r.fP0[f] << "," << r.fP[f] << "," << r.frows[f] << ","
++          << num(r.gupd[f]);
++      }
++      if (nF) o << "\n";
++      for (int p=0; p<P; p++) {
++        if (p % 24 == 0)
++          o << (p ? "\n" : "") << "#SOLVE PROCS t=" << r.id << " first="
++            << p << " :";
++        auto q = &r.gseq[std::size_t(p)*NS];
++        o << " " << num(q[S_ROWS]) << "," << num(q[S_FRONTS]) << ","
++          << num(q[S_NNZ]) << "," << num(q[S_FRONTS0]) << ","
++          << num(q[S_UPD]);
++      }
++      o << "\n";
++    }
++
++    /**
++     * Collective on the communicator of the tree, outside a solve:
++     * reduce the sums v of n solves and print one block.
++     */
++    inline void print_block(Tree& r, const char* kind,
++                            const std::vector<double>& v, long n,
++                            long first) {
++      auto& s = st();
++      const double tb = now();
++      const double before = r.block_time;
++      // (process 0 returns at the end, the others after the last
++      // collective call)
++      struct Timer {
++        Tree& r;
++        double t;
++        ~Timer() { r.block_time += now() - t; }
++      } timer{r, tb};
++      const int P = r.P, rank = r.rank, nF = r.fP.size(),
++        nl = r.gid.size();
++      const std::size_t NFF = std::size_t(nF) * NF;
++      const double in = n > 0 ? 1. / n : 0.;
++      std::ostringstream o;
++      const int b = ++r.blocks;
++      if (!r.header_done) {
++        r.header_done = true;
++        if (!rank) {
++          r.gseq.resize(std::size_t(P) * NS);
++          r.gupd.resize(nF);
++        }
++        MPI_Gather(r.seq, NS, MPI_DOUBLE, r.gseq.data(), NS, MPI_DOUBLE,
++                   0, r.comm);
++        std::vector<double> upd(nF, 0.);
++        for (int i=0; i<nl; i++) upd[r.gid[i]] = r.fupd[i];
++        MPI_Reduce(upd.data(), r.gupd.data(), nF, MPI_DOUBLE, MPI_MAX,
++                   0, r.comm);
++        if (!rank) {
++          topology(r);
++          header(o, r);
++        }
++      }
++      // the processes
++      std::vector<double> pm(NP), pp(rank ? 0 : std::size_t(P) * NP);
++      for (int k=0; k<NP; k++) pm[k] = v[k] * in;
++      MPI_Gather(pm.data(), NP, MPI_DOUBLE, pp.data(), NP, MPI_DOUBLE,
++                 0, r.comm);
++      // the fronts: largest value over the processes of a front
++      // (mx), values of the process which reached the front last in
++      // the forward step and in the backward step (lt)
++      std::vector<double> loc(NFF, 0.), mx(rank ? 0 : NFF),
++        lt(rank ? 0 : NFF);
++      for (int i=0; i<nl; i++)
++        for (int k=0; k<NF; k++)
++          loc[std::size_t(r.gid[i])*NF+k] = v[NP+std::size_t(i)*NF+k] * in;
++      MPI_Reduce(loc.data(), mx.data(), int(NFF), MPI_DOUBLE, MPI_MAX, 0,
++                 r.comm);
++      {
++        struct DI { double v; int r; };
++        std::vector<DI> a(2*std::size_t(nF), DI{-1., rank}), am(a.size());
++        for (int i=0; i<nl; i++) {
++          // (a process of the front which is not in its grid only
++          // takes part in the exchanges with the children)
++          auto x = &v[NP+std::size_t(i)*NF];
++          const bool act = x[F_ACT] > 0.;
++          a[2*std::size_t(r.gid[i])].v = act ? x[F_FA] : -0.5;
++          a[2*std::size_t(r.gid[i])+1].v = act ? x[F_BA] : -0.5;
++        }
++        MPI_Allreduce(a.data(), am.data(), 2*nF, MPI_DOUBLE_INT,
++                      MPI_MAXLOC, r.comm);
++        std::vector<double> mine(NFF, 0.);
++        for (int i=0; i<nl; i++) {
++          auto g = std::size_t(r.gid[i]);
++          for (int k=0; k<NF; k++) {
++            bool bwd = k >= F_BA && k <= F_BWD;
++            if (am[2*g+(bwd?1:0)].r == rank) mine[g*NF+k] = loc[g*NF+k];
++          }
++        }
++        MPI_Reduce(mine.data(), lt.data(), int(NFF), MPI_DOUBLE, MPI_SUM,
++                   0, r.comm);
++      }
++      // entries and exits of the solves of the last batch
++      const int nr = r.nring;
++      std::vector<double> emin(nr), emax(nr), xmax(nr);
++      MPI_Reduce(r.entry.data(), emin.data(), nr, MPI_DOUBLE, MPI_MIN,
++                 0, r.comm);
++      MPI_Reduce(r.entry.data(), emax.data(), nr, MPI_DOUBLE, MPI_MAX,
++                 0, r.comm);
++      MPI_Reduce(r.exit.data(), xmax.data(), nr, MPI_DOUBLE, MPI_MAX,
++                 0, r.comm);
++      // one line per process with its fronts
++      const bool lines = s.mode >= 2 && b == 1;
++      std::vector<double> fl;
++      std::vector<int> cnt, dsp;
++      if (lines) {
++        std::vector<double> mf(std::size_t(nl) * 5);
++        for (int i=0; i<nl; i++) {
++          auto x = &v[NP+std::size_t(i)*NF];
++          auto y = &mf[std::size_t(i)*5];
++          y[0] = r.gid[i];
++          y[1] = x[F_FA] * in;
++          y[2] = x[F_FE] * in;
++          y[3] = x[F_BA] * in;
++          y[4] = x[F_BE] * in;
++        }
++        int c = 5 * nl;
++        if (!rank) cnt.resize(P);
++        MPI_Gather(&c, 1, MPI_INT, cnt.data(), 1, MPI_INT, 0, r.comm);
++        if (!rank) {
++          dsp.assign(P + 1, 0);
++          for (int p=0; p<P; p++) dsp[p+1] = dsp[p] + cnt[p];
++          fl.resize(dsp[P]);
++        }
++        MPI_Gatherv(mf.data(), c, MPI_DOUBLE, fl.data(), cnt.data(),
++                    dsp.data(), MPI_DOUBLE, 0, r.comm);
++      }
++      if (rank) return;
++
++      const std::string id =
++        " t=" + std::to_string(r.id) + " b=" + std::to_string(b);
++      auto pv = [&](int p, int k) { return pp[std::size_t(p)*NP+k]; };
++      double e0 = pv(0, P_ENTRY);
++      for (int p=1; p<P; p++) e0 = std::min(e0, pv(p, P_ENTRY));
++      double eoff = 0., sp = 0., spx = 0., wl = 0., wlmin = 1e300,
++        wlmax = 0.;
++      for (int p=0; p<P; p++) eoff = std::max(eoff, pv(p, P_ENTRY) - e0);
++      for (int i=0; i<nr; i++) {
++        sp += emax[i] - emin[i];
++        spx = std::max(spx, emax[i] - emin[i]);
++        wl += xmax[i] - emin[i];
++        wlmin = std::min(wlmin, xmax[i] - emin[i]);
++        wlmax = std::max(wlmax, xmax[i] - emin[i]);
++      }
++      o << "#SOLVE BLOCK" << id << " kind=" << kind << " solves=";
++      if (n > 0) o << first << "-" << first + n - 1;
++      else o << "none";
++      o << " n=" << n << " not_counted=" << r.nwarm
++        << " not_counted_ms=" << ms(r.warm) << " entry_spread="
++        << ms(nr ? sp / nr : 0.) << "/" << ms(spx) << " wall="
++        << ms(nr ? wl / nr : 0.) << "/" << ms(nr ? wlmin : 0.) << "/"
++        << ms(wlmax) << " over=" << nr << " entry_off=" << ms(eoff)
++        << " blocks_ms=" << ms(before) << "\n";
++      if (n <= 0) {
++        std::cout << o.str() << std::flush;
++        return;
++      }
++
++      // phases
++      enum { NPH = 13 };
++      static const char* phn[NPH] =
++        {"rhs_in", "rhs_in_pack", "rhs_in_comm", "seq_fwd", "dist_fwd",
++         "dist_bwd", "seq_bwd", "sol_out", "sol_out_pack", "sol_out_comm",
++         "total", "seq_fwd_pre", "seq_bwd_pre"};
++      auto phase = [&](int p, int h) {
++        switch (h) {
++        case 0: return pv(p, P_IN);
++        case 1: return pv(p, P_IN_PACK);
++        case 2: return pv(p, P_IN_COMM) - pv(p, P_IN_PACK);
++        case 3: return pv(p, P_SEQF);
++        case 4: return pv(p, P_FWD_END) - pv(p, P_IN) - pv(p, P_SEQF);
++        case 5: return pv(p, P_SOLVED) - pv(p, P_FWD_END) - pv(p, P_SEQB);
++        case 6: return pv(p, P_SEQB);
++        case 7: return pv(p, P_TOT) - pv(p, P_SOLVED);
++        case 8: return pv(p, P_OUT_PACK) - pv(p, P_SOLVED);
++        case 9: return pv(p, P_OUT_COMM) - pv(p, P_OUT_PACK);
++        case 10: return pv(p, P_TOT);
++        case 11: return pv(p, P_SEQF_PRE);
++        default: return pv(p, P_SEQB_PRE);
++        }
++      };
++      int plast = 0;
++      for (int h=0; h<NPH; h++) {
++        double lo = 1e300, hi = -1., sum = 0.;
++        int ph = 0;
++        for (int p=0; p<P; p++) {
++          double x = phase(p, h);
++          lo = std::min(lo, x);
++          sum += x;
++          if (x > hi) { hi = x; ph = p; }
++        }
++        if (h == 10) plast = ph;
++        o << "#SOLVE PHASE" << id << " name=" << phn[h] << " min=" << ms(lo)
++          << " mean=" << ms(sum / P) << " max=" << ms(hi) << " pmax=" << ph
++          << "\n";
++      }
++      o << "#SOLVE LAST" << id << " proc=" << plast;
++      for (int h : {0, 3, 4, 5, 6, 7, 10})
++        o << " " << phn[h] << "=" << ms(phase(plast, h));
++      o << "\n";
++
++      // end of the forward and backward step of the fronts; for each
++      // front the end of its last child (the sequential part of a
++      // process is a child of the smallest front of the process)
++      const double T = pv(plast, P_TOT);
++      std::vector<double> E(nF), B(nF), cm(nF, -1.), ownf(nF), ownb(nF);
++      std::vector<int> cmw(nF, -1); // front f: f, process q: -q-2, none: -1
++      for (int f=0; f<nF; f++) {
++        E[f] = mx[std::size_t(f)*NF+F_FE];
++        B[f] = mx[std::size_t(f)*NF+F_BE];
++      }
++      for (int f=0; f<nF; f++) {
++        int pa = r.parent[f];
++        if (pa >= 0 && E[f] > cm[pa]) { cm[pa] = E[f]; cmw[pa] = f; }
++      }
++      for (int q=0; q<P; q++) {
++        int pa = r.pfront[q];
++        if (pa >= 0 && pv(q, P_SEQF_END) > cm[pa]) {
++          cm[pa] = pv(q, P_SEQF_END);
++          cmw[pa] = -q-2;
++        }
++      }
++      for (int f=0; f<nF; f++) {
++        ownf[f] = E[f] - std::max(cm[f], 0.);
++        ownb[f] = B[f] - (r.parent[f] < 0 ? E[f] : B[r.parent[f]]);
++      }
++
++      // tables by level and by class
++      static const int steps[] =
++        {F_EA_PACK, F_EA_COMM, F_EA_UNPACK, F_LASWP, F_PIV_F, F_UPD_F,
++         F_FWD, F_UPD_B, F_PIV_B, F_EX_PACK, F_EX_COMM, F_EX_UNPACK, F_BWD};
++      static const char* stn[] =
++        {"ea_pack", "ea_comm", "ea_unpack", "laswp", "piv_f", "upd_f",
++         "fwd", "upd_b", "piv_b", "ex_pack", "ex_comm", "ex_unpack", "bwd"};
++      const int nst = sizeof(steps) / sizeof(steps[0]);
++      auto inv = [&](int f, int k) {
++        return mx[std::size_t(f)*NF+k] > 0.5;
++      };
++      int nlev = 0;
++      for (int f=0; f<nF; f++) nlev = std::max(nlev, r.level[f] + 1);
++      auto table = [&](const char* tag, const char* key, int ng,
++                       const std::vector<int>& g,
++                       const char* (*name)(int)) {
++        for (int i=0; i<ng; i++) {
++          int nf = 0, il = 0, iu = 0;
++          std::vector<double> sm(2*nst + 2, 0.), hi(2*nst + 2, 0.);
++          for (int f=0; f<nF; f++) {
++            if (g[f] != i) continue;
++            nf++;
++            il += inv(f, F_INVL);
++            iu += inv(f, F_INVU);
++            auto add = [&](int k, double x) {
++              sm[k] += x;
++              hi[k] = std::max(hi[k], x);
++            };
++            for (int k=0; k<nst; k++) {
++              add(k, mx[std::size_t(f)*NF+steps[k]]);
++              add(nst+2+k, lt[std::size_t(f)*NF+steps[k]]);
++            }
++            add(nst, ownf[f]);
++            add(nst+1, ownb[f]);
++          }
++          if (!nf) continue;
++          o << tag << id << " " << key << "=";
++          if (name) o << name(i);
++          else o << i;
++          o << " fronts=" << nf << " invL=" << il << " invU=" << iu;
++          auto put = [&](const char* n, int k) {
++            o << " " << n << "=" << ms(sm[k] / nf) << "/" << ms(hi[k]);
++          };
++          put("own_f", nst);
++          put("own_b", nst+1);
++          o << " last:";
++          for (int k=0; k<nst; k++) put(stn[k], nst+2+k);
++          o << " max:";
++          for (int k=0; k<nst; k++) put(stn[k], k);
++          o << "\n";
++        }
++      };
++      std::vector<int> c(nF);
++      for (int f=0; f<nF; f++) c[f] = cls(r.fP[f]);
++      table("#SOLVE LEVEL", "level", nlev, r.level, nullptr);
++      table("#SOLVE CLASS", "class", NCLASS, c, cls_name);
++
++      // the chain which ends last
++      auto front_line = [&](const char* step, int f, double own, double end,
++                            int k0, int k1) {
++        bool fw = k0 == F_EA_PACK;
++        o << "#SOLVE CHAIN" << id << " step=" << step << " level="
++          << r.level[f] << " front=" << f << " P=" << r.fP[f] << " rows="
++          << r.frows[f] << " upd=" << num(r.gupd[f]) << " piv="
++          << (inv(f, fw ? F_INVL : F_INVU) ? "inv" : "tri") << " ms="
++          << ms(own) << " end=" << ms(end) << " last:";
++        for (int k=k0; k<=k1; k++)
++          for (int j=0; j<nst; j++)
++            if (steps[j] == k)
++              o << " " << stn[j] << "=" << ms(lt[std::size_t(f)*NF+k]);
++        o << " max:";
++        for (int k=k0; k<=k1; k++)
++          for (int j=0; j<nst; j++)
++            if (steps[j] == k)
++              o << " " << stn[j] << "=" << ms(mx[std::size_t(f)*NF+k]);
++        o << "\n";
++      };
++      auto seq_line = [&](const char* step, int q, double t, double meas,
++                          double pre) {
++        auto sq = &r.gseq[std::size_t(q)*NS];
++        o << "#SOLVE CHAIN" << id << " step=" << step << " proc=" << q
++          << " ms=" << ms(t) << " measured=" << ms(meas) << " pre="
++          << ms(pre) << " rows=" << num(sq[S_ROWS]) << " fronts="
++          << num(sq[S_FRONTS]) << " nnz=" << num(sq[S_NNZ]) << " fronts0="
++          << num(sq[S_FRONTS0]) << " upd=" << num(sq[S_UPD]) << "\n";
++      };
++      if (nF) {
++        int root = 0;
++        for (int f=0; f<nF; f++)
++          if (r.parent[f] < 0 && r.fP[f] > r.fP[root]) root = f;
++        std::vector<int> ch;
++        int f = root, q = -1;
++        while (true) {
++          ch.push_back(f);
++          if (cmw[f] >= 0) f = cmw[f];
++          else {
++            q = -cmw[f]-2;
++            break;
++          }
++        }
++        if (q >= 0) {
++          o << "#SOLVE CHAIN" << id << " step=rhs_in proc=" << q << " ms="
++            << ms(pv(q, P_IN)) << "\n";
++          seq_line("seq_fwd", q, pv(q, P_SEQF_END) - pv(q, P_IN),
++                   pv(q, P_SEQF), pv(q, P_SEQF_PRE));
++        }
++        for (auto it=ch.rbegin(); it!=ch.rend(); ++it)
++          front_line("fwd", *it, ownf[*it], E[*it], F_EA_PACK, F_UPD_F);
++        q = 0;
++        for (int p=1; p<P; p++)
++          if (pv(p, P_SEQB_END) > pv(q, P_SEQB_END)) q = p;
++        ch.clear();
++        for (f=r.pfront[q]; f>=0; f=r.parent[f]) ch.push_back(f);
++        for (auto it=ch.rbegin(); it!=ch.rend(); ++it)
++          front_line("bwd", *it, ownb[*it], B[*it], F_UPD_B, F_EX_UNPACK);
++        seq_line("seq_bwd", q, pv(q, P_SEQB_END) -
++                 (ch.empty() ? pv(q, P_FWD_END) : B[ch[0]]), pv(q, P_SEQB),
++                 pv(q, P_SEQB_PRE));
++        o << "#SOLVE CHAIN" << id << " step=sol_out proc=" << q << " ms="
++          << ms(T - pv(q, P_SEQB_END)) << " last_exit_proc=" << plast << "\n";
++        o << "#SOLVE CHAIN" << id << " step=total ms=" << ms(T) << "\n";
++      }
++
++      // packed lines
++      for (int p=0; p<P; p++) {
++        if (p % 24 == 0)
++          o << (p ? "\n" : "") << "#SOLVE PEND" << id << " first=" << p
++            << " :";
++        o << " " << us(pv(p, P_IN)) << "," << us(pv(p, P_SEQF)) << ","
++          << us(pv(p, P_SEQF_END)) << "," << us(pv(p, P_SEQB_BEG)) << ","
++          << us(pv(p, P_SEQB)) << "," << us(pv(p, P_SEQB_END)) << ","
++          << us(pv(p, P_TOT)) << "," << us(pv(p, P_ENTRY) - e0);
++      }
++      o << "\n";
++      for (int f=0; f<nF; f++) {
++        if (f % 32 == 0)
++          o << (f ? "\n" : "") << "#SOLVE FEND" << id << " first=" << f
++            << " :";
++        o << " " << us(E[f]) << "," << us(B[f]) << ","
++          << (inv(f, F_INVL) ? 1 : 0) + (inv(f, F_INVU) ? 2 : 0);
++      }
++      if (nF) o << "\n";
++      if (lines)
++        for (int p=0; p<P; p++) {
++          o << "#SOLVE PROC" << id << " p=" << p << " :";
++          for (int i=dsp[p]; i<dsp[p+1]; i+=5)
++            o << " " << int(fl[i]) << ":" << us(fl[i+1]) << ":" << us(fl[i+2])
++              << ":" << us(fl[i+3]) << ":" << us(fl[i+4]);
++          o << "\n";
++        }
++      std::cout << o.str() << std::flush;
++    }
++
++    /** The batch is added to the cumulative sums. */
++    inline void fold(Tree& r) {
++      if (!r.nwin) return;
++      for (std::size_t i=0; i<r.win.size(); i++) {
++        r.cum[i] += r.win[i];
++        r.win[i] = 0.;
++      }
++      r.ncum += r.nwin;
++      r.nring = r.nwin;
++      r.nwin = 0;
++    }
++
++    /**
++     * A solve with ncols columns starts. When the tree is not known
++     * yet (unregistered()), the caller describes it (register_tree),
++     * then starts the clock (start).
++     */
++    struct Scope {
++      Tree* r = nullptr;
++      Scope(const void* owner, int ncols) {
++        if (on() && ncols == 1) r = &trees()[owner];
++      }
++      Scope(const Scope&) = delete;
++      Scope& operator=(const Scope&) = delete;
++      bool unregistered() const { return r && !r->registered; }
++      /**
++       * Collective. all: first process, processes and rows of every
++       * distributed front, in the same order on all processes;
++       * local: first process and processes of the fronts of this
++       * process, in the order of their local numbers.
++       */
++      void register_tree(MPI_Comm comm, long long rows, long long seq_rows,
++                         const std::vector<long long>& all,
++                         const std::vector<int>& local) {
++        r->registered = true;
++        r->comm = comm;
++        MPI_Comm_rank(comm, &r->rank);
++        MPI_Comm_size(comm, &r->P);
++        r->id = st().ntrees++;
++        r->rows = rows;
++        r->seq[S_ROWS] = double(seq_rows);
++        const std::size_t nF = all.size() / 3, nl = local.size() / 2;
++        std::map<std::pair<int,int>,int> index;
++        r->fP0.resize(nF);
++        r->fP.resize(nF);
++        r->frows.resize(nF);
++        for (std::size_t f=0; f<nF; f++) {
++          r->fP0[f] = all[3*f];
++          r->fP[f] = all[3*f+1];
++          r->frows[f] = all[3*f+2];
++          index[{r->fP0[f], r->fP[f]}] = f;
++        }
++        r->gid.resize(nl);
++        for (std::size_t i=0; i<nl; i++)
++          r->gid[i] = index.at({local[2*i], local[2*i+1]});
++        r->fupd.assign(nl, 0.);
++        r->win.assign(NP + nl * NF, 0.);
++        r->cum = r->win;
++        r->scratch.assign(nl * NF, 0.);
++        r->entry.assign(st().batch, 0.);
++        r->exit.assign(st().batch, 0.);
++        // a common origin for the wall clock of the entries
++        r->origin = double(long(wall()));
++        MPI_Bcast(&r->origin, 1, MPI_DOUBLE, 0, comm);
++      }
++      /** not_counted: this solve is not part of the statistics. */
++      void start(bool not_counted) {
++        if (!r) return;
++        auto& s = st();
++        s.warm = not_counted;
++        s.base = not_counted ? r->scratch.data() : r->win.data() + NP;
++        s.fr = nullptr;
++        std::fill(s.p, s.p+NP, 0.);
++        active = r;
++        s.wall0 = wall();
++        s.t0 = now();
++      }
++      ~Scope() {
++        if (!r || active != r) return;
++        auto& s = st();
++        const double tot = now() - s.t0;
++        active = nullptr;
++        r->static_done = true;
++        if (s.warm) {
++          r->nwarm++;
++          r->warm = tot;
++          return;
++        }
++        s.p[P_TOT] = tot;
++        s.p[P_ENTRY] = s.wall0 - r->origin;
++        if (s.p[P_SEQF_END] == 0.) s.p[P_SEQF_END] = s.p[P_IN];
++        if (s.p[P_SEQB_BEG] == 0.)
++          s.p[P_SEQB_BEG] = s.p[P_SEQB_END] = s.p[P_SOLVED];
++        for (int k=0; k<NP; k++) r->win[k] += s.p[k];
++        r->entry[r->nwin] = s.p[P_ENTRY];
++        r->exit[r->nwin] = s.p[P_ENTRY] + tot;
++        r->nwin++;
++        r->nsolves++;
++        if (r->nwin < s.batch) return;
++        // the end of a batch, on all processes
++        const long nb = r->nsolves / s.batch;
++        r->nring = r->nwin;
++        if (nb <= 2) print_block(*r, "batch", r->win, r->nwin, r->ncum);
++        fold(*r);
++        if (r->ncum % s.every == 0) {
++          print_block(*r, "cum", r->cum, r->ncum, 0);
++          r->nprinted = r->ncum;
++        }
++      }
++    };
++
++    /**
++     * The tree is destroyed, on all processes of its communicator:
++     * print the block of all its solves.
++     */
++    inline void release(const void* owner) {
++      if (!on()) return;
++      auto it = trees().find(owner);
++      if (it == trees().end()) return;
++      auto& r = it->second;
++      int finalized = 0;
++      MPI_Finalized(&finalized);
++      if (r.registered && !finalized) {
++        fold(r);
++        if (r.ncum != r.nprinted) print_block(r, "final", r.cum, r.ncum, 0);
++      }
++      if (active == &r) active = nullptr;
++      trees().erase(it);
++    }
++
++  } // end namespace solveprof
++} // end namespace strumpack
++
++#endif // STRUMPACK_SOLVE_PROF_HPP
+diff --git a/src/sparse/fronts/Front.cpp b/src/sparse/fronts/Front.cpp
+index 9cd3c25b..8f0a0bd6 100644
+--- a/src/sparse/fronts/Front.cpp
++++ b/src/sparse/fronts/Front.cpp
+@@ -34,6 +34,7 @@
+ 
+ #include "Front.hpp"
+ #if defined(STRUMPACK_USE_MPI)
++#include "sparse/SolveProf.hpp"
+ #include "ExtendAdd.hpp"
+ #include "FrontMPI.hpp"
+ #include "BLR/BLRExtendAdd.hpp"
+@@ -436,6 +437,7 @@ namespace strumpack {
+     TIMER_TIME(TaskType::FORWARD_SOLVE, 0, t_fwd);
+     forward_multifrontal_solve(bloc, bdist, CB, seqCB);
+     TIMER_STOP(t_fwd);
++    solveprof::mark_p(solveprof::P_FWD_END); // LAB ONLY
+     TIMER_TIME(TaskType::BACKWARD_SOLVE, 0, t_bwd);
+     backward_multifrontal_solve(bloc, bdist, CB, seqCB);
+     TIMER_STOP(t_bwd);
+@@ -445,6 +447,9 @@ namespace strumpack {
+   Front<scalar_t,integer_t>::forward_multifrontal_solve
+   (DenseM_t& bloc, DistM_t* bdist, DistM_t& bupd, DenseM_t& seqbupd,
+    int etree_level) const {
++    // LAB ONLY (not for a pull request): time of the sequential part
++    // of this process and, once, its size, see SolveProf.hpp
++    const double prof_t = solveprof::seq_begin(-1);
+     auto max_dupd = max_dim_upd();
+     auto lvls = levels();
+     std::vector<DenseM_t> CB(lvls);
+@@ -452,14 +457,35 @@ namespace strumpack {
+     //   cb = DenseM_t(max_dupd, bloc.cols());
+     for (std::size_t i=0; i<CB.size(); i++)
+       CB[i] = DenseM_t(max_dupd, bloc.cols());
++    solveprof::seq_mark(solveprof::P_SEQF_PRE, prof_t); // LAB ONLY
+     forward_multifrontal_solve(bloc, CB.data(), etree_level, 0);
+     seqbupd = CB[0];
++    if (prof_t > 0.) {
++      solveprof::seq_end(solveprof::P_SEQF, solveprof::P_SEQF_END, prof_t);
++      if (solveprof::want_static()) {
++        long long fronts = 0, fronts0 = 0, upd = 0;
++        std::vector<const Front<scalar_t,integer_t>*> todo(1, this);
++        while (!todo.empty()) {
++          auto f = todo.back();
++          todo.pop_back();
++          fronts++;
++          if (f->dim_sep() <= 1 && !f->dim_upd()) fronts0++;
++          upd += f->dim_upd();
++          if (f->lchild_) todo.push_back(f->lchild_.get());
++          if (f->rchild_) todo.push_back(f->rchild_.get());
++        }
++        solveprof::seq_static
++          (factor_nonzeros(), fronts, fronts0, upd, lvls);
++      }
++    }
+   }
+ 
+   template<typename scalar_t,typename integer_t> void
+   Front<scalar_t,integer_t>::backward_multifrontal_solve
+   (DenseM_t& yloc, DistM_t* ydist, DistM_t& yupd, DenseM_t& seqyupd,
+    int etree_level) const {
++    const double prof_t =
++      solveprof::seq_begin(solveprof::P_SEQB_BEG); // LAB ONLY
+     auto max_dupd = max_dim_upd();
+     auto lvls = levels();
+     std::vector<DenseM_t> CB(lvls);
+@@ -468,7 +494,10 @@ namespace strumpack {
+     for (std::size_t i=0; i<CB.size(); i++)
+       CB[i] = DenseM_t(max_dupd, yloc.cols());
+     CB[0] = seqyupd;
++    solveprof::seq_mark(solveprof::P_SEQB_PRE, prof_t); // LAB ONLY
+     backward_multifrontal_solve(yloc, CB.data(), etree_level, 0);
++    if (prof_t > 0.) // LAB ONLY
++      solveprof::seq_end(solveprof::P_SEQB, solveprof::P_SEQB_END, prof_t);
+   }
+ 
+   template<typename scalar_t,typename integer_t> void
+diff --git a/src/sparse/fronts/FrontDenseMPI.cpp b/src/sparse/fronts/FrontDenseMPI.cpp
+index 0777a6f2..94179ad5 100644
+--- a/src/sparse/fronts/FrontDenseMPI.cpp
++++ b/src/sparse/fronts/FrontDenseMPI.cpp
+@@ -34,6 +34,7 @@
+ #include <memory>
+ #include "FrontDenseMPI.hpp"
+ #include "sparse/ordering/Pts1Lab.hpp"
++#include "sparse/SolveProf.hpp"
+ #include "FrontBLRMPI.hpp"
+ #include "ExtendAdd.hpp"
+ #include "dense/DistTrsmNarrow.hpp"
+@@ -559,14 +560,19 @@ namespace strumpack {
+     if (this->dim_sep()) {
+       if (!laswp_plan_.ready()) laswp_plan_ = F11.laswp_plan(piv);
+       b.laswp(laswp_plan_);
++      solveprof::mark(solveprof::F_LASWP); // LAB ONLY
+       if (inverted_L_) {
+         trmm(Side::L, UpLo::L, Trans::N, Diag::U, scalar_t(1.), F11, b);
++        solveprof::mark(solveprof::F_PIV_F); // LAB ONLY
+         if (this->dim_upd())
+           gemm(Trans::N, Trans::N, scalar_t(-1.), F21, b, scalar_t(1.), bupd);
++        solveprof::mark(solveprof::F_UPD_F); // LAB ONLY
+       } else if (b.cols() == 1) {
+         trsv(UpLo::L, Trans::N, Diag::U, F11, b);
++        solveprof::mark(solveprof::F_PIV_F); // LAB ONLY
+         if (this->dim_upd())
+           gemv(Trans::N, scalar_t(-1.), F21, b, scalar_t(1.), bupd);
++        solveprof::mark(solveprof::F_UPD_F); // LAB ONLY
+       } else {
+         if (!trsm_narrow(UpLo::L, Diag::U, F11, b,
+                          &F11 == &F11_ ? &trsm_cache_[0] : nullptr))
+@@ -591,6 +597,9 @@ namespace strumpack {
+       rchild_->forward_multifrontal_solve
+         (bloc, bdist, CBr, seqCBr, etree_level);
+     DistM_t& b = bdist[this->sep_];
++    // LAB ONLY (not for a pull request): the steps of this front in
++    // the profile of the solve, see SolveProf.hpp
++    solveprof::front_begin(this->sep_, solveprof::F_FA);
+     bupd = DistM_t(grid(), this->dim_upd(), b.cols());
+     bupd.zero();
+     this->extend_add_b(b, bupd, CBl, CBr, seqCBl, seqCBr);
+@@ -605,6 +614,9 @@ namespace strumpack {
+     } else
+ #endif
+       fwd_solve_phase2(F11_, F12_, F21_, b, bupd);
++    solveprof::front_end // LAB ONLY
++      (solveprof::F_FE, solveprof::F_FWD, this->sep_, this->dim_upd(),
++       inverted_L_, inverted_U_, grid()->active());
+   }
+ 
+   template<typename scalar_t,typename integer_t> void
+@@ -635,11 +647,15 @@ namespace strumpack {
+       if (inverted_U_) {
+         if (this->dim_upd())
+           gemm(Trans::N, Trans::N, scalar_t(-1.), F12, yupd, scalar_t(1.), y);
++        solveprof::mark(solveprof::F_UPD_B); // LAB ONLY
+         trmm(Side::L, UpLo::U, Trans::N, Diag::N, scalar_t(1.), F11, y);
++        solveprof::mark(solveprof::F_PIV_B); // LAB ONLY
+       } else if (y.cols() == 1) {
+         if (this->dim_upd())
+           gemv(Trans::N, scalar_t(-1.), F12, yupd, scalar_t(1.), y);
++        solveprof::mark(solveprof::F_UPD_B); // LAB ONLY
+         trsv(UpLo::U, Trans::N, Diag::N, F11, y);
++        solveprof::mark(solveprof::F_PIV_B); // LAB ONLY
+       } else {
+         if (this->dim_upd())
+           gemm(Trans::N, Trans::N, scalar_t(-1.), F12, yupd, scalar_t(1.), y);
+@@ -656,6 +672,7 @@ namespace strumpack {
+   (DenseM_t& yloc, DistM_t* ydist, DistM_t& yupd, DenseM_t&,
+    int etree_level) const {
+     DistM_t& y = ydist[this->sep_];
++    solveprof::front_begin(this->sep_, solveprof::F_BA); // LAB ONLY
+ #if defined(STRUMPACK_USE_ZFP) || defined(STRUMPACK_USE_SZ3)
+     if (compressed_) {
+       const auto dupd = this->dim_upd();
+@@ -670,6 +687,9 @@ namespace strumpack {
+     DistM_t CBl, CBr;
+     DenseM_t seqCBl, seqCBr;
+     this->extract_b(y, yupd, CBl, CBr, seqCBl, seqCBr);
++    solveprof::front_end // LAB ONLY
++      (solveprof::F_BE, solveprof::F_BWD, this->sep_, this->dim_upd(),
++       inverted_L_, inverted_U_, grid()->active());
+     if (visit(lchild_))
+       lchild_->backward_multifrontal_solve
+         (yloc, ydist, CBl, seqCBl, etree_level);
+diff --git a/src/sparse/fronts/FrontMPI.cpp b/src/sparse/fronts/FrontMPI.cpp
+index bc332d71..cf1180a7 100644
+--- a/src/sparse/fronts/FrontMPI.cpp
++++ b/src/sparse/fronts/FrontMPI.cpp
+@@ -28,6 +28,7 @@
+  */
+ 
+ #include "FrontMPI.hpp"
++#include "sparse/SolveProf.hpp"
+ #include "FrontBLRMPI.hpp"
+ #include "ExtendAdd.hpp"
+ 
+@@ -188,10 +189,13 @@ namespace strumpack {
+       rchild_->extend_add_column_copy_to_buffers(CBr, seqCBr, sbuf, this);
+     std::vector<scalar_t,NoInit<scalar_t>> rbuf;
+     std::vector<scalar_t*> pbuf;
++    solveprof::mark(solveprof::F_EA_PACK); // LAB ONLY
+     Comm().all_to_all_v(sbuf, rbuf, pbuf, ea_b_rsizes_[b.cols()]);
++    solveprof::mark(solveprof::F_EA_COMM); // LAB ONLY
+     for (auto& ch : {lchild_.get(), rchild_.get()})
+       if (ch) ch->extend_add_column_copy_from_buffers
+                 (b, bupd, pbuf.data()+master(ch), this);
++    solveprof::mark(solveprof::F_EA_UNPACK); // LAB ONLY
+   }
+ 
+   template<typename scalar_t,typename integer_t> void
+@@ -213,11 +217,14 @@ namespace strumpack {
+                 (b, bupd, master(ch), sbuf, this);
+     std::vector<scalar_t,NoInit<scalar_t>> rbuf;
+     std::vector<scalar_t*> pbuf;
++    solveprof::mark(solveprof::F_EX_PACK); // LAB ONLY
+     Comm().all_to_all_v(sbuf, rbuf, pbuf, ex_b_rsizes_[b.cols()]);
++    solveprof::mark(solveprof::F_EX_COMM); // LAB ONLY
+     if (visit(lchild_))
+       lchild_->extract_column_copy_from_buffers(b, CBl, seqCBl, pbuf, this);
+     if (visit(rchild_))
+       rchild_->extract_column_copy_from_buffers(b, CBr, seqCBr, pbuf, this);
++    solveprof::mark(solveprof::F_EX_UNPACK); // LAB ONLY
+   }
+ 
+   template<typename scalar_t,typename integer_t> long long
