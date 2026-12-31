@@ -2829,6 +2829,50 @@ void HoldEntries(HeldEntries &held, const fs::path &store, const StoreIndex &ind
   }
 }
 
+namespace
+{
+
+template <typename T>
+double VectorBytes(const std::vector<T> &v)
+{
+  return static_cast<double>(v.size() * sizeof(T));
+}
+
+}  // namespace
+
+HeldBuildBytes HeldBytesOf(const StoredBuild &build)
+{
+  const auto &s = build.stored;
+  const auto &p = build.prepared;
+  HeldBuildBytes out;
+  out.heavy = VectorBytes(s.rows) + VectorBytes(p.mode_row) + VectorBytes(p.lift_row) +
+              VectorBytes(p.mass_reference) + VectorBytes(p.mass_lift) +
+              VectorBytes(build.sheet);
+  for (const auto &r : s.responses)
+  {
+    out.heavy += VectorBytes(r.Q);
+  }
+  for (const auto &x : build.segments)
+  {
+    out.heavy += VectorBytes(x);
+  }
+  out.residue = VectorBytes(s.X) + VectorBytes(s.cells) + VectorBytes(s.group) +
+                VectorBytes(s.row_kind) + VectorBytes(s.row_group) +
+                VectorBytes(s.check_combination) + VectorBytes(build.check2_combination) +
+                VectorBytes(build.check_energies) + VectorBytes(build.cell.DM0) +
+                VectorBytes(build.cell.DM1);
+  for (const auto &c : build.components)
+  {
+    out.residue += VectorBytes(c.sheet_groups) + VectorBytes(c.contact_groups);
+  }
+  for (const auto &c : build.cell.sub_slots)
+  {
+    out.residue +=
+        VectorBytes(c.D) + VectorBytes(c.DX) + VectorBytes(c.VM) + VectorBytes(c.MR);
+  }
+  return out;
+}
+
 std::optional<PlacedFrame> ComposePlacedFrame(const Placement &placement,
                                               const std::array<std::int64_t, 2> &reading,
                                               const StoredBuild &build)

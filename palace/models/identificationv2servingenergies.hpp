@@ -397,6 +397,8 @@ struct DealtStretches
   double near = 0.0;                 // this rank's near runs
   double bytes = 0.0;                // this rank's piece's bytes
   int rounds = 0;                    // the root's rounds of the deal
+  // Log only: the root's seconds packing the pieces, this rank's in the rounds' scatters.
+  double pack_seconds = 0.0, scatter_seconds = 0.0;
 };
 DealtStretches DealServedStretches(const std::vector<ServedStretch> &all,
                                    const std::vector<int> &rank_of,

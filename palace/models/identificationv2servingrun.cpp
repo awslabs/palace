@@ -2,9 +2,11 @@
 // SPDX-License-Identifier: Apache-2.0
 
 #include <algorithm>
+#include <array>
 #include <chrono>
 #include <cmath>
 #include <cstring>
+#include <iterator>
 #include <limits>
 #include <map>
 #include <set>
@@ -20,6 +22,7 @@
 #include "models/identificationv2servingenergies.hpp"
 #include "models/identificationv2servingplacing.hpp"
 #include "utils/communication.hpp"
+#include "utils/memoryreporting.hpp"
 
 // THE SERVING'S DRIVER (commit W3d; contract 1 S8, 3, 5): the plan's
 // placements to their ranks, the stored models served, the fallback set, the section pass
@@ -732,6 +735,14 @@ DealtStretches DealServedStretches(const std::vector<ServedStretch> &all,
   std::vector<std::size_t> at_whole = {0},
                            at_near = {0};  // run i's bytes: [at[i], at[i+1])
   std::string error;
+  auto lap = std::chrono::steady_clock::now();  // the two parts' seconds (log only)
+  const auto since = [&lap]()
+  {
+    const auto now = std::chrono::steady_clock::now();
+    const double s = std::chrono::duration<double>(now - lap).count();
+    lap = now;
+    return s;
+  };
   try  // the root's deal; a throw empties every part and is told after the rounds
   {
     if (root)
@@ -760,6 +771,7 @@ DealtStretches DealServedStretches(const std::vector<ServedStretch> &all,
   // THE ROUNDS: the root packs the pieces of the next ranks until the round holds the
   // packed list's bytes (beyond one piece); a rank reads its one piece.
   DealtStretches out;
+  out.pack_seconds = since();
   std::vector<std::int64_t> went;  // this rank's: the other ranks each run went to
   std::vector<char> data;
   std::vector<std::int64_t> counts(static_cast<std::size_t>(P), 0);
@@ -774,6 +786,7 @@ DealtStretches DealServedStretches(const std::vector<ServedStretch> &all,
       break;
     }
     out.rounds++, data.clear(), std::fill(counts.begin(), counts.end(), 0);
+    since();
     while (root && next < P && (data.empty() || data.size() < bound))
     {
       auto &ids = part[static_cast<std::size_t>(next)];
@@ -803,7 +816,9 @@ DealtStretches DealServedStretches(const std::vector<ServedStretch> &all,
       counts[static_cast<std::size_t>(next)] = static_cast<std::int64_t>(w.out.size());
       ids = {}, next++;
     }
+    out.pack_seconds += since();
     const auto piece = Mpi::ScattervLarge(data, counts, 0, comm);
+    out.scatter_seconds += since();
     try
     {
       if (!piece.empty())
@@ -998,6 +1013,133 @@ void PrintSectionPassParts(MPI_Comm comm, const std::array<double, 4> &seconds)
              "Identification v2 serving, the section pass's parts (a rank's own "
              "seconds): {}\n",
              words);
+}
+
+template <typename T>
+double BytesOf(const std::vector<T> &v)
+{
+  return static_cast<double>(v.size() * sizeof(T));
+}
+
+// A run's application's bytes, as its vectors' sizes (log only).
+double ApplicationBytes(const StretchApplication &a)
+{
+  double n = BytesOf(a.stations) + BytesOf(a.groups) + BytesOf(a.sums) +
+             BytesOf(a.contact) + BytesOf(a.spread) + BytesOf(a.knot_edges);
+  for (const auto &s : a.stations)
+  {
+    n += BytesOf(s.fields);
+    for (const auto &f : s.fields)
+    {
+      n += BytesOf(f.load) + BytesOf(f.amplitudes) + BytesOf(f.energies);
+    }
+  }
+  for (const auto &g : a.groups)
+  {
+    n += BytesOf(g.potential) + BytesOf(g.spread);
+  }
+  for (const auto &s : a.sums)
+  {
+    n += BytesOf(s[0]) + BytesOf(s[1]);
+  }
+  return n;
+}
+
+// The dealt runs', their stretches' and stations' bytes, as their vectors' sizes (log
+// only).
+double RunsBytes(const std::vector<ServedStretch> &list,
+                 const std::vector<SectionStretch> &stretches,
+                 const std::vector<StretchStations> &stations)
+{
+  double n = BytesOf(list) + BytesOf(stretches) + BytesOf(stations);
+  const auto stretch = [&n](const SectionStretch &s)
+  {
+    n += BytesOf(s.polyline) + BytesOf(s.group_points) + BytesOf(s.places_xi) +
+         BytesOf(s.unread_places);
+    for (const auto &g : s.group_points)
+    {
+      n += BytesOf(g);
+    }
+  };
+  for (const auto &r : list)
+  {
+    stretch(r.stretch);
+    n += BytesOf(r.builds) + BytesOf(r.unread_places);
+  }
+  std::for_each(stretches.begin(), stretches.end(), stretch);
+  for (const auto &s : stations)
+  {
+    n += BytesOf(s.breakpoints) + BytesOf(s.stations);
+  }
+  return n;
+}
+
+// A GROUP'S BYTES BY HOLDER AT ITS APPLICATION (log only): `h`, a rank's: the sections'
+// heavy members held, their residue, the applications so far, the walked pieces, the
+// exchange's records sent and got, the pieces by item, the seeds, the group's knot edges,
+// the dealt runs with their stretches and stations, the walk's and the locator's tables,
+// the rank's high-water mark after the application; each summed over the ranks and the most
+// a rank.
+void PrintSectionGroupBytes(MPI_Comm comm, int group, const std::array<double, 12> &h)
+{
+  auto sum = h, most = h;
+  Mpi::GlobalSum(12, sum.data(), comm);
+  Mpi::GlobalMax(12, most.data(), comm);
+  std::string words;
+  const std::array<const char *, 12> names = {"the sections' heavy members",
+                                              "their residue",
+                                              "the applications",
+                                              "the walked pieces",
+                                              "the exchange's records sent",
+                                              "got",
+                                              "the pieces by item",
+                                              "the seeds",
+                                              "the group's knot edges",
+                                              "the dealt runs, stretches and stations",
+                                              "the walk's and the locator's tables",
+                                              "the ranks' high water"};
+  for (std::size_t k = 0; k < 12; k++)
+  {
+    words += fmt::format("{}{} {:.3f} ({:.3f})", k ? ", " : "", names[k], sum[k] / 1e9,
+                         most[k] / 1e9);
+  }
+  Mpi::Print(comm,
+             "Identification v2 serving, the section pass's group {}: bytes by holder at "
+             "its application (summed over the ranks, the most a rank; GB): {}\n",
+             group, words);
+}
+
+// THE SECTION PASS'S BYTES BY HOLDER (log only): per holder a rank's bytes at their
+// give-back (`bytes`: the sections' heavy members, their residue, the runs' applications,
+// the census's knot edges, the dealt runs and stretches; then the application's own rise
+// of the rank's mark), summed over the ranks and the most a rank; the groups (`groups`: the
+// pass's, the same on every rank; `filled`: this rank's holding a run; `above`: its runs
+// above the bound, each a group of its own), the builds this rank read (`reads`) and its
+// high-water mark before the pass (`before`) and after it (`after`).
+void PrintSectionPassBytes(MPI_Comm comm, const std::array<double, 6> &bytes, int groups,
+                           double filled, double above, double reads, double before,
+                           double after)
+{
+  std::array<double, 11> sum = {}, most = {};
+  std::copy(bytes.begin(), bytes.end(), sum.begin());
+  sum[6] = filled, sum[7] = above, sum[8] = reads, sum[9] = before, sum[10] = after;
+  most = sum;
+  Mpi::GlobalSum(11, sum.data(), comm);
+  Mpi::GlobalMax(11, most.data(), comm);
+  Mpi::Print(comm,
+             "Identification v2 serving, the section pass's bytes by holder at their "
+             "give-back (summed over the ranks, the most a rank): the sections' heavy "
+             "members {:.3f} GB ({:.3f}), their residue {:.3f} ({:.3f}), the runs' "
+             "applications {:.3f} ({:.3f}), the census's knot edges {:.3f} ({:.3f}), the "
+             "dealt runs and stretches {:.3f} ({:.3f}); the application's own rise of a "
+             "rank's mark {:.3f} GB at most; the ranks' high water before the pass "
+             "{:.3f} GB ({:.3f}), after it {:.3f} ({:.3f}); {} groups (a rank holding a "
+             "run in {:.2f} on the mean, {:.0f} at most; runs above the bound, each a "
+             "group of its own, {:.0f}); {:.0f} builds read from the store, each once\n",
+             sum[0] / 1e9, most[0] / 1e9, sum[1] / 1e9, most[1] / 1e9, sum[2] / 1e9,
+             most[2] / 1e9, sum[3] / 1e9, most[3] / 1e9, sum[4] / 1e9, most[4] / 1e9,
+             most[5] / 1e9, sum[9] / 1e9, most[9] / 1e9, sum[10] / 1e9, most[10] / 1e9,
+             groups, sum[6] / Mpi::Size(comm), most[6], sum[7], sum[8]);
 }
 
 }  // namespace
@@ -1268,16 +1410,21 @@ ServedEnergies ServeEnergies(mfem::ParMesh &mesh, const ServingRoute &route,
     error = std::string(e.what()) + "\n";
   }
   StopOnAnyRank(comm, error);
+  const auto pass_mark =
+      static_cast<double>(memory_reporting::GetPeakMemory());  // log only
   DealtStretches dealt = DealServedStretches(pass, pass_rank, MeshVertexBox(mesh, ls),
                                              kInFaceToleranceOverR * R, comm);
-  std::array<double, 2> dealt_sum = {dealt.near, dealt.bytes}, dealt_most = dealt_sum;
+  std::array<double, 4> dealt_sum = {dealt.near, dealt.bytes, 0.0, 0.0},
+                        dealt_most = {dealt.near, dealt.bytes, dealt.pack_seconds,
+                                      dealt.scatter_seconds};
   Mpi::GlobalSum(2, dealt_sum.data(), comm);
-  Mpi::GlobalMax(2, dealt_most.data(), comm);
+  Mpi::GlobalMax(4, dealt_most.data(), comm);
   stage(fmt::format("the section pass's runs dealt to their ranks ({} runs on the root; "
                     "near runs {:.0f} summed over the ranks, {:.0f} at most a rank; {:.0f} "
-                    "bytes dealt summed over the ranks, {:.0f} at most a rank; {} rounds)",
+                    "bytes dealt summed over the ranks, {:.0f} at most a rank; {} rounds: "
+                    "the root's packing {:.3f} s, the scatters {:.3f} s at most a rank)",
                     pass.size(), dealt_sum[0], dealt_most[0], dealt_sum[1], dealt_most[1],
-                    dealt.rounds));
+                    dealt.rounds, dealt_most[2], dealt_most[3]));
   // From here on a run is indexed by its place in the rank's list `local`.
   const std::vector<ServedStretch> &local = dealt.list;
   const std::vector<std::int64_t> &global_of = dealt.global;
@@ -1368,10 +1515,37 @@ ServedEnergies ServeEnergies(mfem::ParMesh &mesh, const ServingRoute &route,
   const StationWalkSettings walk = {kInFaceToleranceOverR * R * ls, kDeltaOutOverR * R * ls,
                                     ls, settings.models.t_um};
   const bool own = !section_fields.empty();  // a Maxwell run's (WR-R10)
+  std::array<double, 6> holder = {};         // the bytes by holder (log only)
+  const double runs_bytes = RunsBytes(local, stretches, stations);
+  const auto mark = static_cast<double>(memory_reporting::GetPeakMemory());
+  SectionApplicationBytes passing;  // the call's passing holders (log only)
   auto apps = ApplySectionsAtStations(
       mesh, stretches, run_rank, stations, sections, own ? section_fields : fields,
-      own ? std::span<const double>{} : excitation, walk, integrand);
+      own ? std::span<const double>{} : excitation, walk, integrand, &passing);
+  holder[5] = static_cast<double>(memory_reporting::GetPeakMemory()) - mark;
   part_end(2);
+  {  // the pass's one group: its bytes by holder at its application (log only)
+    std::array<double, 12> h = {};
+    for (const auto &[name, b] : sections.builds)
+    {
+      const auto counted = HeldBytesOf(b);
+      h[0] += counted.heavy, h[1] += counted.residue;
+    }
+    for (const auto &a : apps)
+    {
+      h[2] += ApplicationBytes(a);
+      for (const auto &e : a.knot_edges)
+      {
+        h[8] += 8.0 * static_cast<double>(e.size());
+      }
+    }
+    h[3] = passing.walked, h[4] = passing.sent, h[5] = passing.got;
+    h[6] = passing.pieces, h[7] = passing.seeds, h[9] = runs_bytes;
+    h[10] = passing.tables;
+    h[11] = static_cast<double>(memory_reporting::GetPeakMemory());
+    PrintSectionGroupBytes(comm, 1, h);
+    holder[0] = h[0], holder[1] = h[1], holder[3] = h[8], holder[4] = runs_bytes;
+  }
   if (section_consumer)  // THE SECTION HOOK (WR-R7): before the runs' records are formed
   {
     section_consumer(SectionPass{stretches, stations, sections, apps});
@@ -1414,6 +1588,16 @@ ServedEnergies ServeEnergies(mfem::ParMesh &mesh, const ServingRoute &route,
   // here by name, on every rank, before a value of it is printed.
   part_end(3);
   StopOnAnyRank(comm, error + TakeExtendedReferenceRefusal());
+  for (const auto &a : apps)  // the applications at their drop (log only)
+  {
+    holder[2] += ApplicationBytes(a);
+  }
+  const double reads = static_cast<double>(sections.reads);
+  double holds = 0.0;  // this rank holds a run (log only), before its list is dropped
+  for (std::size_t i = 0; i < local.size() && holds == 0.0; i++)
+  {
+    holds = (run_rank[i] == rank) ? 1.0 : 0.0;
+  }
   sections = HeldEntries{};  // Q4: the held sections and the runs' applications dropped
   apps = decltype(apps)();
   dealt = DealtStretches{}, stretches = std::vector<SectionStretch>();  // the rank's runs
@@ -1424,6 +1608,8 @@ ServedEnergies ServeEnergies(mfem::ParMesh &mesh, const ServingRoute &route,
       "{:.3f} GB given back after them, summed over the ranks)",
       held_sections, run_distinct.size(), rows_sections, given_sections / 1e9));
   PrintSectionPassParts(comm, part_s);
+  PrintSectionPassBytes(comm, holder, 1, holds, 0.0, reads, pass_mark,
+                        static_cast<double>(memory_reporting::GetPeakMemory()));
   // THE CANONICAL GATHER; a fallback owner's runs at its fallback's parts only.
   ServedEnergies out;
   out.contacts = std::move(placement_contacts);

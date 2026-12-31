@@ -601,7 +601,7 @@ std::vector<StretchApplication> ApplySectionsAtStations(
     std::span<const int> rank_of, const std::vector<StretchStations> &stations,
     const HeldEntries &held, std::span<const mfem::ParGridFunction *const> fields,
     std::span<const double> excitation, const StationWalkSettings &settings,
-    const SectionIntegrand &integrand)
+    const SectionIntegrand &integrand, SectionApplicationBytes *bytes)
 {
   MPI_Comm comm = mesh.GetComm();
   const int size = Mpi::Size(comm), rank = Mpi::Rank(comm);
@@ -703,6 +703,8 @@ std::vector<StretchApplication> ApplySectionsAtStations(
   }
   // THE SEEDS (one per item end), located; each found seed starts its item in the holding
   // cell's rank.
+  SectionApplicationBytes counted;  // the passing holders' bytes (log only)
+  counted.seeds = 8.0 * static_cast<double>(seeds.size() + records.size());
   WalkMesh walk(mesh);
   const double knot_unit = WalkedKnotUnit(mesh);  // the walls census's band (collective)
   std::vector<std::vector<double>> to(size);
@@ -722,6 +724,7 @@ std::vector<StretchApplication> ApplySectionsAtStations(
     DistributedPointLocator locator(mesh, 3, 0, &PointsAcceptedByImageOnRank(),
                                     DistributedPointLocator::kCellLengthFromMesh);
     const auto found = locator.Locate(xyz, nullptr, false);
+    counted.tables += locator.HeldBytes();
     for (std::size_t i = 0; i < n; i++)
     {
       if (found.owners[i] < size && found.elements[i] >= 0)
@@ -735,6 +738,12 @@ std::vector<StretchApplication> ApplySectionsAtStations(
   }
   SegmentWalker walker(walk, settings.delta_out);
   WalkSegments(walker, std::move(to), comm);
+  for (const auto &item : walker.items)
+  {
+    counted.walked +=
+        static_cast<double>(sizeof(int) * (item.visited.size() + item.forwarded.size()) +
+                            sizeof(item.pieces[0]) * item.pieces.size());
+  }
   // THE PER-PIECE VALUES (design note 7.4 (2)): each held piece evaluated by its cell's
   // rank at its p + 1 parameters, every field; one record a piece to the item's owner: id,
   // t0, t1, then the values field after field.
@@ -779,7 +788,15 @@ std::vector<StretchApplication> ApplySectionsAtStations(
       r.insert(r.end(), knot.begin(), knot.end());  // the walls census's report
     }
   }
+  for (const auto &r : to)
+  {
+    counted.sent += 8.0 * static_cast<double>(r.size());
+  }
   const auto from = Exchange(std::move(to), comm);
+  for (const auto &r : from)
+  {
+    counted.got += 8.0 * static_cast<double>(r.size());
+  }
   // Per owned item its pieces, sorted by (t0, t1, values): the order every partition gives.
   const std::size_t record = 3 + F * m + kWalkedKnotPieceValues;
   std::vector<std::vector<std::vector<double>>> pieces(owned.size());
@@ -794,6 +811,16 @@ std::vector<StretchApplication> ApplySectionsAtStations(
   for (auto &p : pieces)
   {
     std::sort(p.begin(), p.end());
+    counted.pieces += static_cast<double>(sizeof(p[0]) * p.size());
+    for (const auto &x : p)
+    {
+      counted.pieces += 8.0 * static_cast<double>(x.size());
+    }
+  }
+  counted.tables += walk.HeldBytes();
+  if (bytes != nullptr)
+  {
+    *bytes = counted;
   }
   const auto values = [&](std::size_t id, std::size_t fi)
   {
