@@ -425,7 +425,16 @@ download_patch(STRUMPACK_PATCH_FILES "${CMAKE_BINARY_DIR}/extern/STRUMPACK-patch
 #   solves);
 # - the profile also for solves with several right-hand side columns;
 # - statistics lines of the stored zeros of the matrix and of the connected components of
-#   its graph
+#   its graph;
+# and (pts-lab5), in the same way (see ConfigureStrumpackLabSwitchesSecondKey):
+# - the small connected components of the matrix get separator trees of their own, hung
+#   below the leaves of the separator tree of the other rows, for every tree which is
+#   built from a permutation, and their statistics line;
+# - three changes of the proportional mapping: a cost per front in the work of a subtree
+#   with the mapping by factor size, a split of the processes of a front which minimizes
+#   the larger work per process of its two subtrees, and a split which minimizes the
+#   largest work of a process below a front with few processes;
+# - solve kernels for the sequential dense fronts with 2 to 4 right-hand side columns
 list(APPEND STRUMPACK_PATCH_FILES
   "${CMAKE_SOURCE_DIR}/extern/patch/STRUMPACK/strumpack_metis_tree.diff"
   "${CMAKE_SOURCE_DIR}/extern/patch/STRUMPACK/strumpack_ptscotch_ordering.diff"
@@ -440,6 +449,9 @@ list(APPEND STRUMPACK_PATCH_FILES
   "${CMAKE_SOURCE_DIR}/extern/patch/STRUMPACK/strumpack_solve_fixes.diff"
   "${CMAKE_SOURCE_DIR}/extern/patch/STRUMPACK/strumpack_solve_profile_columns.diff"
   "${CMAKE_SOURCE_DIR}/extern/patch/STRUMPACK/strumpack_lab_stats_components.diff"
+  "${CMAKE_SOURCE_DIR}/extern/patch/STRUMPACK/strumpack_forest_lab.diff"
+  "${CMAKE_SOURCE_DIR}/extern/patch/STRUMPACK/strumpack_solve_balance_lab.diff"
+  "${CMAKE_SOURCE_DIR}/extern/patch/STRUMPACK/strumpack_solve_kernels_lab.diff"
 )
 
 include(ExternalProject)

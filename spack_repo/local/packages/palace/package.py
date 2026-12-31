@@ -316,7 +316,10 @@ class Palace(CMakePackage, CudaPackage, ROCmPackage):
             # the setup changes, the two patches for the rows without off-diagonal
             # entries, the solve profile, the mapping limit with its statistics line, the
             # two changes of the solve, the profile of solves with several columns and the
-            # statistics lines of the stored zeros and of the connected components
+            # statistics lines of the stored zeros and of the connected components, and
+            # (pts-lab5) the small connected components below the leaves of the separator
+            # tree, the switches of the proportional mapping and the solve kernels for few
+            # right-hand side columns
             # (see cmake/ExternalSTRUMPACK.cmake), from the commits of this branch which
             # add the files.
             patch(
@@ -408,6 +411,27 @@ class Palace(CMakePackage, CudaPackage, ROCmPackage):
                 "cffc611a07be87a0c028d3ea3a6e05edb3a423cf/extern/patch/STRUMPACK/"
                 "strumpack_lab_stats_components.diff",
                 sha256="20401bce3bc1f7a51cf0b78af264eb04ab222bc6a41708bd767db975db14392d",
+                when="@8.1.0",
+            ),
+            patch(
+                "https://raw.githubusercontent.com/awslabs/palace/"
+                "88c1a3b7f79f4b440437cdf432861522dfb3fbaa/extern/patch/STRUMPACK/"
+                "strumpack_forest_lab.diff",
+                sha256="dce635baac4aba4947203a55e5c06858b621794e7868323aafb8ca1dd34b7c36",
+                when="@8.1.0",
+            ),
+            patch(
+                "https://raw.githubusercontent.com/awslabs/palace/"
+                "a115c0f6b1c3adf202be9af5a3221ac053061af6/extern/patch/STRUMPACK/"
+                "strumpack_solve_balance_lab.diff",
+                sha256="a712789eed5d1d84b929ee9319f92c02c78e30eebb923e1a5c0d99450ef094ab",
+                when="@8.1.0",
+            ),
+            patch(
+                "https://raw.githubusercontent.com/awslabs/palace/"
+                "a115c0f6b1c3adf202be9af5a3221ac053061af6/extern/patch/STRUMPACK/"
+                "strumpack_solve_kernels_lab.diff",
+                sha256="e853d464e6ecdafa29414b069f6f73b0775a2b006367a6e9fe9c62ce1877ec9d",
                 when="@8.1.0",
             ),
         ],
