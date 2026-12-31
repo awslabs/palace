@@ -111,6 +111,19 @@ public:
   // medium with loss or gain), or zero (see Initialize).
   std::complex<double> GetGamma0() const { return gamma0; }
 
+  // De-embedding factor exp(iγ_mn d) of the order (m, n) at the current frequency, with
+  // the outgoing propagation constant γ_mn of the order and the offset d of the port: it
+  // moves the reference plane of the S-parameters of the order by d into the model, both
+  // for an outgoing order observed at the port and for the incident order of the port
+  // when it is driven. 1 without an offset.
+  std::complex<double> GetDeembeddingFactor(int m, int n) const;
+  // The same for a wave with the normal propagation constant γ, such as a plane wave which
+  // enters through the port.
+  std::complex<double> GetDeembeddingFactor(std::complex<double> gamma) const
+  {
+    return std::exp(std::complex<double>(0.0, 1.0) * gamma * d_offset);
+  }
+
   // Check if mode (m, n, is_te) is part of the incident excitation at this port.
   // For linear polarization (TE/TM), only one matches. For circular (RHC/LHC), both do.
   [[nodiscard]] bool IsIncidentMode(int m, int n, bool is_te) const
@@ -206,6 +219,9 @@ private:
   // Port geometry, with the normal pointing out of the domain.
   mfem::Vector port_normal;
   double port_area;
+
+  // Offset distance for S-parameter de-embedding (nondimensional).
+  double d_offset;
 
   // Material properties at the port.
   // mu_r * eps_r (for propagation constant), at omega0: complex for a frequency-dependent

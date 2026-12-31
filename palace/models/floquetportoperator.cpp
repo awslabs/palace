@@ -17,6 +17,7 @@
 #include "utils/geodata.hpp"
 #include "utils/iodata.hpp"
 #include "utils/prettyprint.hpp"
+#include "utils/units.hpp"
 
 namespace palace
 {
@@ -62,7 +63,7 @@ FloquetPortData::FloquetPortData(const config::FloquetPortData &data,
                                  const Units &units, const MaterialOperator &mat_op_ref,
                                  mfem::ParFiniteElementSpace &nd_fespace)
   : excitation(data.excitation), mat_op(mat_op_ref), a1(3), a2(3), b1(3), b2(3), k_F(3),
-    port_normal(3), comm(nd_fespace.GetComm())
+    port_normal(3), d_offset(data.d_offset), comm(nd_fespace.GetComm())
 {
   // Set incident polarization coefficients: E_inc = α_TE ê_TE + α_TM ê_TM.
   const double inv_sqrt2 = 1.0 / std::numbers::sqrt2;
@@ -307,6 +308,11 @@ FloquetPortData::FloquetPortData(const config::FloquetPortData &data,
 
   Mpi::Print(" Floquet port: {:d} modes ({:d} orders x 2 polarizations)\n",
              static_cast<int>(2 * orders.size()), static_cast<int>(orders.size()));
+  if (d_offset > 0.0)
+  {
+    Mpi::Print(" Floquet port: de-embedding offset d = {:.3e} m\n",
+               units.Dimensionalize<Units::ValueType::LENGTH>(d_offset));
+  }
 }
 
 void FloquetPortData::ComputeReciprocalLattice(const mfem::Vector &a1,
@@ -750,6 +756,19 @@ double FloquetPortData::ModalPower(const FloquetOrder &order, bool is_te) const
   }
   const auto gamma = mode_assembly::PropagationConstant(order.gamma_sq);
   return DtNEigenvalue(is_te, gamma, omega0, mu_eps_port).real();
+}
+
+std::complex<double> FloquetPortData::GetDeembeddingFactor(int m, int n) const
+{
+  if (d_offset == 0.0)
+  {
+    return 1.0;
+  }
+  const auto it = std::ranges::find_if(orders, [m, n](const FloquetOrder &order)
+                                       { return order.m == m && order.n == n; });
+  MFEM_VERIFY(it != orders.end(),
+              "Floquet order (" << m << ", " << n << ") is not enumerated on the port!");
+  return GetDeembeddingFactor(mode_assembly::PropagationConstant(it->gamma_sq));
 }
 
 std::complex<double> FloquetPortData::DtNEigenvalue(bool is_te, std::complex<double> gamma,

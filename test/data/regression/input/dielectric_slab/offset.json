@@ -1,0 +1,32 @@
+{
+  "Problem": {"Type": "Driven", "Verbose": 1, "Output": "postpro/offset"},
+  "Model": {"Mesh": "mesh/slab.msh", "L0": 0.01},
+  "Domains": {
+    "Materials": [
+      {"Attributes": [1], "Permittivity": 1.0},
+      {"Attributes": [2], "Permittivity": 4.0}
+    ],
+    "PlaneWave": [
+      {"Index": 1, "Excitation": 2, "Attributes": [2], "Direction": [0.5, 0.0, 0.8660254037844386], "Polarization": "+Y"}
+    ]
+  },
+  "Boundaries": {
+    "Periodic": {
+      "BoundaryPairs": [
+        {"DonorAttributes": [1], "ReceiverAttributes": [2]},
+        {"DonorAttributes": [3], "ReceiverAttributes": [4]}
+      ],
+      "FloquetWaveVector": [0.20958450219516817, 0.0, 0.0],  // 30° incidence at every frequency
+      "FloquetReferenceFrequency": 2.0
+    },
+    "FloquetPort": [
+      {"Index": 1, "Attributes": [5], "Excitation": 1, "IncidentPolarization": "TE", "MaxOrder": 0, "Offset": 3.75},
+      {"Index": 2, "Attributes": [6], "MaxOrder": 0, "Offset": 1.0}
+    ]
+  },
+  "Solver": {
+    "Order": 3,
+    "Driven": {"MinFreq": 1.0, "MaxFreq": 3.0, "FreqStep": 0.5, "AdaptiveTol": 1.0e-8},
+    "Linear": {"Type": "Default", "KSPType": "GMRES", "Tol": 1.0e-10, "MaxIts": 200, "ComplexCoarseSolve": true}
+  }
+}

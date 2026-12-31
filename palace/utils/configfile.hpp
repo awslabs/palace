@@ -943,6 +943,9 @@ public:
   // Maximum diffraction order index to include. -1 = auto from geometry + frequency.
   int max_order = -1;
 
+  // Offset distance used for S-parameter de-embedding.
+  double d_offset = 0.0;
+
   FloquetPortData() = default;
   FloquetPortData(const json &port);
 };
@@ -1678,6 +1681,7 @@ void Nondimensionalize(const Units &units, SuperconductorData &data);
 void Nondimensionalize(const Units &units, LumpedPortData &data);
 void Nondimensionalize(const Units &units, PeriodicBoundaryData &data);
 void Nondimensionalize(const Units &units, WavePortData &data);
+void Nondimensionalize(const Units &units, FloquetPortData &data);
 void Nondimensionalize(const Units &units, SurfaceFluxData &data);
 void Nondimensionalize(const Units &units, InterfaceDielectricData &data);
 void Nondimensionalize(const Units &units, EigenSolverData &data);

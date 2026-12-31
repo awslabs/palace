@@ -1166,6 +1166,7 @@ FloquetPortData::FloquetPortData(const json &port)
   excitation = ParsePortExcitation(port, index);
   inc_polarization = port.value("IncidentPolarization", inc_polarization);
   max_order = port.value("MaxOrder", max_order);
+  d_offset = port.value("Offset", d_offset);
 }
 
 SurfaceCurrentApertureData::SurfaceCurrentApertureData(const json &aperture)
@@ -2597,6 +2598,11 @@ void Nondimensionalize(const Units &units, PeriodicBoundaryData &data)
   {
     k *= units.GetMeshLengthRelativeScale();
   }
+}
+
+void Nondimensionalize(const Units &units, FloquetPortData &data)
+{
+  data.d_offset /= units.GetMeshLengthRelativeScale();
 }
 
 void Nondimensionalize(const Units &units, WavePortData &data)

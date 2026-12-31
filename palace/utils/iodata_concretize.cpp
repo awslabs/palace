@@ -526,7 +526,8 @@ void ConcretizeBoundaries(const config::BoundaryData &boundaries,
       }
       const auto &fp = it->second;
       ApplyEntries(j_port, {{"Excitation", fp.excitation},
-                            {"IncidentPolarization", fp.inc_polarization}});
+                            {"IncidentPolarization", fp.inc_polarization},
+                            {"Offset", fp.d_offset}});
       if (fp.max_order >= 0)
       {
         Concretize(j_port, "MaxOrder", fp.max_order);

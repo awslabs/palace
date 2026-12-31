@@ -1485,6 +1485,12 @@ void IoData::NondimensionalizeInputs(std::unique_ptr<mfem::Mesh> &mesh)
     config::Nondimensionalize(units, data);
   }
 
+  // Floquet port offset distance.
+  for (auto &[idx, data] : boundaries.floquetport)
+  {
+    config::Nondimensionalize(units, data);
+  }
+
   // Center coordinates for surface flux.
   for (auto &[idx, data] : boundaries.postpro.flux)
   {
