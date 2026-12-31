@@ -1,0 +1,296 @@
+diff --git a/src/sparse/EliminationTreeMPIDist.cpp b/src/sparse/EliminationTreeMPIDist.cpp
+index 5cacf970..53a6158c 100644
+--- a/src/sparse/EliminationTreeMPIDist.cpp
++++ b/src/sparse/EliminationTreeMPIDist.cpp
+@@ -98,6 +98,21 @@ namespace strumpack {
+       }
+     }
+ 
++    {
++      // Optional: limit the work of the subtrees that are mapped to
++      // one process to STRUMPACK_MAPPING_SEQ_LIMIT times the smallest
++      // value that any mapping reaches (1: the smallest value). The
++      // value of the first process counts.
++      float factor = 0;
++      if (comm_.is_root())
++        if (auto s = std::getenv("STRUMPACK_MAPPING_SEQ_LIMIT"))
++          factor = std::atof(s);
++      comm_.broadcast(factor);
++      if (factor > 0)
++        limit_sequential_work
++          (std::max(factor, 1.f), ltree_work, dtree_work);
++    }
++
+     local_range_ = {A.size(), 0};
+     lab_t[1] = MPI_Wtime();
+     MPIComm::control_start("proportional_mapping");
+@@ -963,6 +978,139 @@ namespace strumpack {
+   }
+ 
+ 
++  /**
++   * The number of processes the subtree of sep needs, so that no
++   * subtree that is mapped to one process has more work than limit:
++   * one if its work is within the limit, else what its two subtrees
++   * need together (two for a front without two children: it gets a
++   * distributed front, and no process works alone). The count stops
++   * when it is above enough.
++   */
++  template<typename scalar_t,typename integer_t> int
++  EliminationTreeMPIDist<scalar_t,integer_t>::procs_needed
++  (integer_t sep, const integer_t* lchild, const integer_t* rchild,
++   const float* work, float limit, int enough) {
++    int needed = 0;
++    std::vector<integer_t> todo(1, sep);
++    while (!todo.empty() && needed <= enough) {
++      auto s = todo.back();
++      todo.pop_back();
++      if (work[s] <= limit) needed++;
++      else if (lchild[s] == -1 || rchild[s] == -1) needed += 2;
++      else {
++        todo.push_back(lchild[s]);
++        todo.push_back(rchild[s]);
++      }
++    }
++    return needed;
++  }
++
++  /**
++   * The number of processes Pl for the first subtree of a front with
++   * P processes, when the two subtrees need needed_l and needed_r
++   * processes for the limit: the proportional share, moved into
++   * [needed_l, P - needed_r].
++   */
++  template<typename scalar_t,typename integer_t> int
++  EliminationTreeMPIDist<scalar_t,integer_t>::limit_split
++  (int Pl, int P, int needed_l, int needed_r) const {
++    if (needed_l + needed_r > P) return Pl;
++    return std::max(needed_l, std::min(Pl, P - needed_r));
++  }
++
++  /**
++   * The proportional mapping gives every subtree a share of the
++   * processes in proportion to its work. A subtree with one process
++   * is factored and solved by that process alone, and the
++   * distributed fronts above it wait for the slowest of them. The
++   * work of a subtree includes its separators, and a subtree with
++   * large separators gets many processes for the rows that are left
++   * below them: the subtrees of single processes then differ in
++   * work by a factor of several.
++   *
++   * This computes a limit for the work of a subtree of a single
++   * process: factor times the smallest limit for which the processes
++   * suffice. The mapping then gives every subtree at least the
++   * processes it needs for that limit, and shares out the others in
++   * proportion to the work as before. With factor 1 the largest
++   * subtree of a single process is as small as a mapping of
++   * subtrees to ranges of processes can make it; a larger factor
++   * leaves more of the proportional shares, which balance the work
++   * of the distributed fronts.
++   *
++   * The smallest limit is found by bisection, to 1%. The local tree
++   * of every leaf of the distributed tree is known to its owner
++   * only, so every step gathers one number per process. Collective.
++   */
++  template<typename scalar_t,typename integer_t> void
++  EliminationTreeMPIDist<scalar_t,integer_t>::limit_sequential_work
++  (float factor, const std::vector<float>& local_subtree_work,
++   const std::vector<float>& dist_subtree_work) {
++    const auto& dtree = nd_.tree();
++    const auto& ltree = nd_.ltree();
++    if (dtree.is_empty() || P_ == 1) return;
++    std::vector<int> leaf_needed(P_);
++    dist_procs_needed_.resize(dtree.separators());
++    float limit = 0;
++    // a subtree within the limit needs one process, and so does
++    // every subtree of it
++    std::function<int(integer_t)> dist_needed = [&](integer_t dsep) {
++      int needed = 1;
++      if (dtree.is_leaf(dsep))
++        needed = leaf_needed[nd_.proc_dist_sep[dsep]];
++      else if (dtree.is_root(dsep) || dist_subtree_work[dsep] > limit)
++        // the root has all processes, and its work is not computed;
++        // above P_ only the fact counts
++        needed = std::min(dist_needed(dtree.lch[dsep]) +
++                          dist_needed(dtree.rch[dsep]), P_ + 1);
++      return dist_procs_needed_[dsep] = needed;
++    };
++    auto needed = [&](float l) {
++      limit = l;
++      leaf_needed[rank_] = ltree.is_empty() ? 1 :
++        procs_needed(ltree.root(), ltree.lch, ltree.rch,
++                     local_subtree_work.data(), limit, P_);
++      comm_.all_gather(leaf_needed.data(), 1);
++      std::fill(dist_procs_needed_.begin(), dist_procs_needed_.end(), 1);
++      return dist_needed(dtree.root());
++    };
++    // hi, the largest work of a subtree below the root, needs at
++    // most two processes; the processes do not suffice for lo
++    float lo = 0, hi = ltree.is_empty() ? 0 :
++      local_subtree_work[ltree.root()];
++    hi = comm_.all_reduce(hi, MPI_MAX);
++    for (auto w : dist_subtree_work) hi = std::max(hi, w);
++    // with enough processes to distribute every front there is
++    // nothing to limit
++    if (needed(0) <= P_) return;
++    for (int step=0; step<40 && hi-lo>0.01f*hi; step++) {
++      float mid = lo + (hi - lo) / 2;
++      if (needed(mid) <= P_) hi = mid;
++      else lo = mid;
++    }
++    seq_work_limit_ = factor * hi;
++    needed(seq_work_limit_);
++  }
++
++  template<typename scalar_t,typename integer_t>
++  std::vector<std::array<integer_t,4>>
++  EliminationTreeMPIDist<scalar_t,integer_t>::distributed_fronts() const {
++    std::vector<std::array<integer_t,4>> fronts;
++    fronts.reserve(all_pfronts_.size());
++    for (auto& f : all_pfronts_)
++      fronts.push_back
++        ({f.sep_begin, f.sep_end, integer_t(f.P0), integer_t(f.P)});
++    return fronts;
++  }
++
++  template<typename scalar_t,typename integer_t> std::vector<float>
++  EliminationTreeMPIDist<scalar_t,integer_t>::sequential_work() const {
++    std::vector<float> work(P_);
++    work[rank_] = local_seq_work_;
++    comm_.all_gather(work.data(), 1);
++    return work;
++  }
++
+   template<typename scalar_t,typename integer_t>
+   std::unique_ptr<Front<scalar_t,integer_t>>
+   EliminationTreeMPIDist<scalar_t,integer_t>::prop_map
+@@ -979,9 +1127,18 @@ namespace strumpack {
+       // only, instead of the whole tree
+       std::function<int(integer_t,integer_t,int)> split;
+       if (setup_lab::subtree())
+-        split = [&local_subtree_work](integer_t chl, integer_t chr, int Pm) {
+-          return sub_tree_split
+-            (local_subtree_work[chl], local_subtree_work[chr], Pm); };
++        split = [&](integer_t chl, integer_t chr, int Pm) {
++          int Pl = sub_tree_split
++            (local_subtree_work[chl], local_subtree_work[chr], Pm);
++          if (seq_work_limit_ > 0) {
++            auto& t = nd_.ltree();
++            auto w = local_subtree_work.data();
++            Pl = limit_split
++              (Pl, Pm,
++               procs_needed(chl, t.lch, t.rch, w, seq_work_limit_, Pm),
++               procs_needed(chr, t.lch, t.rch, w, seq_work_limit_, Pm));
++          }
++          return Pl; };
+       // LAB (not for a pull request), STRUMPACK_SETUP_NOWAIT: the owner
+       // does not wait for its sends there, see PendingSends
+       RedistSubTree<integer_t> sub_tree
+@@ -1007,7 +1164,11 @@ namespace strumpack {
+         front = create_frontal_matrix<scalar_t,integer_t>
+           (opts, dsep, dsep_begin, dsep_end, dsep_upd,
+            level, this->nr_fronts_, rank_ == P0);
+-        if (P0 == rank_) this->update_local_ranges(dsep_begin, dsep_end);
++        if (P0 == rank_) {
++          this->update_local_ranges(dsep_begin, dsep_end);
++          local_seq_work_ =
++            std::max(local_seq_work_, dist_subtree_work[dsep]);
++        }
+       } else {
+         auto fmpi = create_frontal_matrix<scalar_t,integer_t>
+           (opts, local_pfronts_.size(), dsep_begin, dsep_end, dsep_upd,
+@@ -1025,6 +1186,9 @@ namespace strumpack {
+     auto wl = dist_subtree_work[chl];
+     auto wr = dist_subtree_work[chr];
+     int Pl = std::max(1, std::min(int(std::round(P * wl / (wl + wr))), P-1));
++    if (seq_work_limit_ > 0)
++      Pl = limit_split
++        (Pl, P, dist_procs_needed_[chl], dist_procs_needed_[chr]);
+     if (pts1::env_int("STRUMPACK_PTS1_LEAFMAP", 0) &&
+         nd_.tree().separators() == 2*P_-1) {
+       // LAB (not for a pull request), STRUMPACK_PTS1_LEAFMAP: with one leaf of
+@@ -1091,7 +1255,10 @@ namespace strumpack {
+           front = create_frontal_matrix<scalar_t,integer_t>
+             (opts, m.sep, sep_beg, sep_end, upd,
+              m.level, this->nr_fronts_, rank_ == m.P0);
+-          if (m.P0 == rank_) this->update_local_ranges(sep_beg, sep_end);
++          if (m.P0 == rank_) {
++            this->update_local_ranges(sep_beg, sep_end);
++            local_seq_work_ = std::max(local_seq_work_, tree.work[m.sep]);
++          }
+         } else {
+           auto fmpi = create_frontal_matrix<scalar_t,integer_t>
+             (opts, local_pfronts_.size(), sep_beg, sep_end, upd,
+@@ -1117,6 +1284,13 @@ namespace strumpack {
+             // (the owner of the tree splits in the same way to find
+             // the fronts of each process, see RedistSubTree)
+             int Pl = sub_tree_split(tree.work[chl], tree.work[chr], m.P);
++            if (seq_work_limit_ > 0)
++              Pl = limit_split
++                (Pl, m.P,
++                 procs_needed(chl, tree.lchild, tree.rchild, tree.work,
++                              seq_work_limit_, m.P),
++                 procs_needed(chr, tree.lchild, tree.rchild, tree.work,
++                              seq_work_limit_, m.P));
+             int Pr = std::max(1, m.P - Pl);
+             fstack.emplace
+               (MapData{chl, m.P0, Pl, m.P0+m.P-Pr, Pr,
+diff --git a/src/sparse/EliminationTreeMPIDist.hpp b/src/sparse/EliminationTreeMPIDist.hpp
+index 662dd78b..1ae8c812 100644
+--- a/src/sparse/EliminationTreeMPIDist.hpp
++++ b/src/sparse/EliminationTreeMPIDist.hpp
+@@ -30,6 +30,7 @@
+ #define ELIMINATION_TREE_MPI_DIST_HPP
+ 
+ #include <algorithm>
++#include <array>
+ #include <cstddef>
+ #include <map>
+ 
+@@ -84,6 +85,22 @@ namespace strumpack {
+ 
+     void separator_reordering(const Opts_t& opts, const CSRMPI_t& A);
+ 
++    /**
++     * The result of the proportional mapping, for tests and
++     * statistics. In the nested dissection ordering:
++     * sequential_rows()[p] are the rows [first,second) of the subtree
++     * that process p factors and solves alone, and
++     * distributed_fronts() has for every front with more than one
++     * process {first row, one past its last row, first process,
++     * number of processes}. sequential_work() returns for every
++     * process the work estimate of its subtree, in the unit of the
++     * proportional mapping (collective).
++     */
++    const std::vector<std::pair<integer_t,integer_t>>&
++    sequential_rows() const { return subtree_ranges_; }
++    std::vector<std::array<integer_t,4>> distributed_fronts() const;
++    std::vector<float> sequential_work() const;
++
+   private:
+     using EliminationTreeMPI<scalar_t,integer_t>::comm_;
+     using EliminationTreeMPI<scalar_t,integer_t>::rank_;
+@@ -95,6 +112,23 @@ namespace strumpack {
+     PropMapSparseMatrix<scalar_t,integer_t> Aprop_;
+     ProportionalMapping prop_map_;
+ 
++    /**
++     * Limit for the work of a subtree that is mapped to one process
++     * (0: no limit), the number of processes every subtree of the
++     * distributed separator tree needs to respect it, and the work
++     * of the subtree of this process. See limit_sequential_work.
++     */
++    float seq_work_limit_ = 0;
++    std::vector<int> dist_procs_needed_;
++    float local_seq_work_ = 0;
++    void limit_sequential_work(float factor,
++                               const std::vector<float>& local_subtree_work,
++                               const std::vector<float>& dist_subtree_work);
++    static int procs_needed(integer_t sep, const integer_t* lchild,
++                            const integer_t* rchild, const float* work,
++                            float limit, int enough);
++    int limit_split(int Pl, int P, int needed_l, int needed_r) const;
++
+     /**
+      * vector with A.local_rows() elements, storing for each row
+      * which process has the corresponding separator entry

@@ -1,0 +1,33 @@
+diff --git a/src/sparse/EliminationTreeMPIDist.cpp b/src/sparse/EliminationTreeMPIDist.cpp
+index 53a6158c..ff3f8924 100644
+--- a/src/sparse/EliminationTreeMPIDist.cpp
++++ b/src/sparse/EliminationTreeMPIDist.cpp
+@@ -202,7 +202,28 @@ namespace strumpack {
+           if (p / node != rank_ / node) v[3]++;
+         }
+       comm_.all_reduce(v, MPI_SUM);
++      // LAB (not for a pull request): the work of the subtree of
++      // every process, in the unit of the proportional mapping, and
++      // the limit of STRUMPACK_MAPPING_SEQ_LIMIT (0: none)
++      auto seq_work = sequential_work();
+       if (comm_.is_root()) {
++        std::vector<std::pair<float,int>> w(P_);
++        double wsum = 0;
++        for (int p=0; p<P_; p++) {
++          w[p] = {seq_work[p], p};
++          wsum += seq_work[p];
++        }
++        std::sort(w.begin(), w.end());
++        int above = 0; // processes above 1.5 times the mean
++        for (auto& wp : w) if (wp.first > 1.5 * wsum / P_) above++;
++        std::cout << "#LAB6 P=" << P_ << " limit=" << seq_work_limit_
++                  << " seq_work_mean=" << wsum / P_
++                  << " seq_work_max=" << w[P_-1].first << "@" << w[P_-1].second
++                  << " ratio=" << w[P_-1].first / (wsum / P_)
++                  << " second=" << (P_ > 1 ? w[P_-2].first : 0)
++                  << " third=" << (P_ > 2 ? w[P_-3].first : 0)
++                  << " above_1.5_mean=" << above
++                  << " dist_fronts=" << all_pfronts_.size() << std::endl;
+         std::vector<std::pair<long long,int>> seq(P_);
+         long long total = 0;
+         for (int p=0; p<P_; p++) {
