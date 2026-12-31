@@ -1,0 +1,836 @@
+diff --git a/src/sparse/EliminationTreeMPIDist.cpp b/src/sparse/EliminationTreeMPIDist.cpp
+index 4d6f0cae..8ee4d565 100644
+--- a/src/sparse/EliminationTreeMPIDist.cpp
++++ b/src/sparse/EliminationTreeMPIDist.cpp
+@@ -265,7 +265,7 @@ namespace strumpack {
+                   << " dist_leaves=" << dist_leaves << std::endl;
+       }
+       // LAB: the rows without off-diagonal elements (isolated rows):
+-      // how many, the fronts made of them (add_isolated_fronts, with
++      // how many, the fronts made of them (add_independent_fronts, with
+       // STRUMPACK_ISO_FRONTS), and how many of them each process
+       // factors and solves alone
+       std::vector<long long> iso(P_ + 2, 0);
+@@ -309,6 +309,65 @@ namespace strumpack {
+                   << " isolated_seq_mean=" << double(seq_total) / P_
+                   << " procs_with_isolated_rows_only=" << only << std::endl;
+       }
++      // LAB: the small connected components (the small trees of the
++      // elimination forest) that got separator trees of their own
++      // below the leaves (add_independent_fronts, with
++      // STRUMPACK_FOREST): how many, their rows, the largest, the
++      // leaves that got them, and how many of their rows each process
++      // factors and solves alone
++      {
++        auto& forest = lab_forest();
++        std::vector<long long> fs(P_ + 3, 0), largest(1, forest.largest);
++        fs[P_] = forest.trees;
++        fs[P_+1] = forest.rows;
++        fs[P_+2] = forest.leaves;
++        // the processes in the order of their rows
++        std::vector<int> order;
++        for (int p=0; p<P_; p++)
++          if (subtree_ranges_[p].first < subtree_ranges_[p].second)
++            order.push_back(p);
++        std::sort(order.begin(), order.end(), [&](int a, int b) {
++          return subtree_ranges_[a].first < subtree_ranges_[b].first; });
++        for (auto& r : forest.ranges) {
++          const long long lo = r.first, hi = r.first + r.second;
++          // the first process whose rows end after lo
++          auto o = std::partition_point
++            (order.begin(), order.end(), [&](int p) {
++              return (long long)(subtree_ranges_[p].second) <= lo; });
++          for (; o!=order.end() &&
++                 (long long)(subtree_ranges_[*o].first)<hi; o++)
++            fs[*o] += std::min(hi, (long long)(subtree_ranges_[*o].second))
++              - std::max(lo, (long long)(subtree_ranges_[*o].first));
++        }
++        forest = LabForest();
++        comm_.all_reduce(fs, MPI_SUM);
++        comm_.all_reduce(largest, MPI_MAX);
++        if (comm_.is_root()) {
++          int most = 0, only = 0;
++          long long seq_total = 0;
++          for (int p=0; p<P_; p++) {
++            seq_total += fs[p];
++            if (fs[p] > fs[most]) most = p;
++            if (fs[p] && fs[p] == (long long)
++                (subtree_ranges_[p].second - subtree_ranges_[p].first))
++              only++;
++          }
++          std::cout << "#LAB4F rows=" << A.size() << " P=" << P_
++                    << " ordering=" << get_name(opts.reordering_method())
++                    << " ratio=" << lab_forest_ratio()
++                    << " trees=" << fs[P_]
++                    << " tree_rows=" << fs[P_+1]
++                    << " tree_rows_frac=" << double(fs[P_+1]) / A.size()
++                    << " largest=" << largest[0]
++                    << " leaves=" << fs[P_+2]
++                    << " moved_seq_max=" << fs[most] << "@" << most
++                    << " seq_rows_of_that_process="
++                    << subtree_ranges_[most].second -
++            subtree_ranges_[most].first
++                    << " moved_seq_mean=" << double(seq_total) / P_
++                    << " procs_with_moved_rows_only=" << only << std::endl;
++        }
++      }
+       // LAB: stored zeros. Rows whose off-diagonal elements are all
+       // stored zeros or absent (rows which dropping the stored zeros
+       // would leave without off-diagonal elements), and the stored
+diff --git a/src/sparse/SeparatorTree.cpp b/src/sparse/SeparatorTree.cpp
+index af68c9a9..eb9839c2 100644
+--- a/src/sparse/SeparatorTree.cpp
++++ b/src/sparse/SeparatorTree.cpp
+@@ -793,6 +793,20 @@ namespace strumpack {
+     return fronts;
+   }
+ 
++  int lab_forest_ratio() { // LAB
++    static const int ratio = []() {
++      auto s = std::getenv("STRUMPACK_FOREST");
++      const int v = (s && *s) ? std::max(0, std::atoi(s)) : 0;
++      return v == 1 ? small_tree_ratio : v;
++    }();
++    return ratio;
++  }
++
++  LabForest& lab_forest() { // LAB
++    static LabForest forest;
++    return forest;
++  }
++
+   template<typename integer_t> std::vector<bool>
+   isolated_rows(integer_t n, const integer_t* ptr, const integer_t* ind) {
+     std::vector<bool> isolated(n, true);
+@@ -802,90 +816,270 @@ namespace strumpack {
+     return isolated;
+   }
+ 
+-  template<typename integer_t> void
+-  add_isolated_fronts(std::vector<Separator<integer_t>>& seps,
+-                      integer_t nr_isolated, std::vector<integer_t>& post) {
++  template<typename integer_t> void add_independent_fronts
++  (std::vector<Separator<integer_t>>& seps, integer_t nr_isolated,
++   const std::vector<std::vector<Separator<integer_t>>>& trees,
++   std::vector<integer_t>& post) {
+     const std::size_t isolated = nr_isolated,
+       size = lab_isolated_front_size(), // LAB: not isolated_front_size
+       others = seps.empty() ? 0 : seps.back().sep_end,
+       leaves = std::count_if
+       (seps.begin(), seps.end(),
+        [](const Separator<integer_t>& s) { return s.lch == -1; });
+-    if (!isolated || !leaves || !size) return;
+-    // Two fronts per leaf, as long as there are leaves for that, and
+-    // at least two isolated vertices per leaf.
+-    const std::size_t used =
++    if ((!isolated && trees.empty()) || !leaves || (isolated && !size))
++      return;
++    // vertices and fronts of the trees
++    std::size_t small = 0, tree_fronts = 0;
++    for (auto& t : trees) {
++      small += t.back().sep_end;
++      tree_fronts += t.size();
++    }
++    // Two fronts of isolated vertices per leaf, as long as there are
++    // leaves for that, and at least two isolated vertices per leaf.
++    const std::size_t used = !isolated ? 0 :
+       std::min({leaves, (isolated + 2*size - 1) / (2*size),
+                 std::max(isolated / 2, std::size_t(1))});
+-    // new positions: of the isolated vertices, then of the positions
+-    // of the tree of the other vertices
+-    std::vector<integer_t> position(isolated + others);
++    // one tree per leaf, as long as there are leaves for that
++    const std::size_t hosts = std::min(leaves, trees.size());
++    // new positions: of the isolated vertices, of the positions of
++    // the trees, tree after tree, then of the positions of the tree
++    // of the other vertices
++    std::vector<integer_t> position(isolated + small + others);
+     std::vector<Separator<integer_t>> tree;
+-    tree.reserve(seps.size() + 2 * ((isolated + size - 1) / size + used));
++    tree.reserve(seps.size() + tree_fronts + 2 * trees.size() +
++                 2 * ((isolated + size - 1) / size + used));
+     std::vector<integer_t> id(seps.size()); // new number of a front
+     integer_t end = 0; // end of the latest front of the new tree
+     // leaf is the number of the next leaf, which is the u-th to get
+-    // isolated vertices if it is leaf u * leaves / used, and k is the
+-    // number of isolated vertices that have a front
+-    std::size_t leaf = 0, u = 0, k = 0;
++    // isolated vertices if it is leaf u * leaves / used, and the h-th
++    // to get trees if it is leaf h * leaves / hosts; k is the number
++    // of isolated vertices that have a front, t the number of trees
++    // that are in the new tree, v the number of their vertices, and
++    // dealt the number of vertices of the trees that have a leaf
++    std::size_t leaf = 0, u = 0, k = 0, h = 0, t = 0, v = 0, dealt = 0;
+     for (std::size_t f=0, q=0; f<seps.size(); f++) {
+       integer_t lch = -1, rch = -1;
+       if (seps[f].lch != -1) {
+         lch = id[seps[f].lch];
+         rch = id[seps[f].rch];
+-      } else if (leaf++ == u * leaves / used) {
+-        // this leaf gets the isolated vertices [k0, k0+count)
+-        u++;
+-        const std::size_t k0 = k, count = isolated * u / used - k0,
+-          fronts = std::max(std::size_t(2), (count + size - 1) / size);
+-        // the fronts [f0, f1) of these vertices and the fronts
+-        // without rows that join them: returns the root
++      } else {
++        // this leaf gets the isolated vertices [k0, k0+count), in
++        // `fronts` fronts, and the trees [t0, t0+count_trees)
++        const std::size_t k0 = k, t0 = t;
++        std::size_t count = 0, fronts = 0, count_trees = 0;
++        if (isolated && leaf == u * leaves / used) {
++          u++;
++          count = isolated * u / used - k0;
++        }
++        if (!trees.empty() && leaf == h * leaves / hosts) {
++          // the trees whose vertex in the middle is in the share of
++          // the first h leaves in the vertices of all trees
++          h++;
++          for (; t0+count_trees<trees.size(); count_trees++) {
++            const std::size_t rows = trees[t0+count_trees].back().sep_end;
++            if (h < hosts && (2 * dealt + rows) * hosts >= 2 * small * h)
++              break;
++            dealt += rows;
++          }
++        }
++        leaf++;
++        if (count == 1 && !count_trees)
++          position[k++] = end++; // joins this front
++        else if (count)
++          fronts = count == 1 ? 1 :
++            std::max(std::size_t(2), (count + size - 1) / size);
++        const std::size_t children = fronts + count_trees;
++        if (count_trees) lab_forest().leaves++; // LAB
++        // the children [c0, c1) and the fronts without rows that join
++        // them: returns the root
+         std::function<integer_t(std::size_t,std::size_t)> join =
+-          [&](std::size_t f0, std::size_t f1) -> integer_t {
+-            integer_t l = -1, r = -1;
+-            if (f1 - f0 == 1)
+-              while (k < k0 + count * f1 / fronts) position[k++] = end++;
+-            else {
+-              l = join(f0, (f0 + f1) / 2);
+-              r = join((f0 + f1) / 2, f1);
++          [&](std::size_t c0, std::size_t c1) -> integer_t {
++            if (c1 - c0 > 1) {
++              const integer_t l = join(c0, (c0 + c1) / 2),
++                r = join((c0 + c1) / 2, c1);
+               tree[l].pa = tree[r].pa = tree.size();
++              tree.emplace_back(end, -1, l, r);
++            } else if (c0 < fronts) {
++              // a front of isolated vertices
++              while (k < k0 + count * c1 / fronts) position[k++] = end++;
++              tree.emplace_back(end, -1, -1, -1);
++              lab_isolated_fronts()++; // LAB
++            } else {
++              // a tree: the root is its last front
++              const auto& s = trees[t++];
++              assert(s.back().pa == -1);
++              const integer_t first = tree.size(), rows = s.back().sep_end;
++              for (auto& front : s)
++                tree.emplace_back
++                  (end + front.sep_end,
++                   front.pa == -1 ? -1 : first + front.pa,
++                   front.lch == -1 ? -1 : first + front.lch,
++                   front.rch == -1 ? -1 : first + front.rch);
++              for (integer_t r=0; r<rows; r++)
++                position[isolated+v+r] = end + r;
++              // LAB: for the line #LAB4F, which empties the list
++              static const bool lab_stats =
++                std::getenv("STRUMPACK_LAB_STATS") != nullptr;
++              if (lab_stats) lab_forest().ranges.emplace_back(end, rows);
++              v += rows;
++              end += rows;
+             }
+-            tree.emplace_back(end, -1, l, r);
+             return tree.size() - 1;
+           };
+-        if (count == 1) position[k++] = end++; // joins this front
+-        else {
+-          lch = join(0, fronts / 2);
+-          rch = join(fronts / 2, fronts);
++        if (children == 1) {
++          // a single tree, next to a front without rows
++          tree.emplace_back(end, -1, -1, -1);
++          lch = tree.size() - 1;
++          rch = join(0, 1);
++        } else if (children) {
++          lch = join(0, children / 2);
++          rch = join(children / 2, children);
+         }
+       }
+-      while (q < std::size_t(seps[f].sep_end)) position[isolated+q++] = end++;
++      while (q < std::size_t(seps[f].sep_end))
++        position[isolated+small+q++] = end++;
+       id[f] = tree.size();
+       if (lch != -1) tree[lch].pa = tree[rch].pa = id[f];
+       tree.emplace_back(end, -1, lch, rch);
+     }
+-    lab_isolated_fronts() += std::count_if // LAB
+-      (tree.begin(), tree.end(), [](const Separator<integer_t>& s) {
+-        return s.lch == -1; }) - leaves + (isolated > 1 ? used : 0);
++    assert(k == isolated && t == trees.size() && v == small);
+     seps = std::move(tree);
+-    std::vector<integer_t> other(post.begin(), post.begin()+others);
+-    post.resize(isolated + others);
++    std::vector<integer_t> old(post.begin(), post.begin()+small+others);
++    post.resize(isolated + small + others);
+     std::copy(position.begin(), position.begin()+isolated, post.begin());
+-    for (std::size_t i=0; i<others; i++)
+-      post[isolated+i] = position[isolated+other[i]];
++    std::size_t i = 0;
++    for (auto& s : trees) // positions in a tree: after those before it
++      for (std::size_t first=i; i<first+s.back().sep_end; i++)
++        post[isolated+i] = position[isolated+first+old[i]];
++    for (; i<small+others; i++)
++      post[isolated+i] = position[isolated+small+old[i]];
++  }
++
++  /**
++   * The small trees of the elimination forest etree of the vertices
++   * of the graph (ptr, ind) that are not isolated, see
++   * small_tree_ratio, that are independent of the rest of the
++   * forest. perm[i] is the position of vertex i, where the
++   * nr_isolated isolated vertices come first, so etree[k] is the
++   * parent of the vertex at position nr_isolated + k, and
++   * etree.size() for a root. A tree is not independent if one of its
++   * vertices has neighbours outside of the graph, see
++   * build_sep_tree_from_perm, or in another tree (if the sparsity
++   * pattern is not symmetric: the elimination tree is the one of its
++   * upper triangle). A tree is small in comparison with the largest
++   * tree, or with matrix_rows vertices if that is more; the largest
++   * tree is not one of them in any case.
++   *
++   * The vertices of these trees are moved in front of the others,
++   * tree after tree, without changing the order of the vertices of a
++   * tree or of the others, so that the forest is the same one: perm
++   * and etree are updated. Returns the number of vertices of each of
++   * these trees.
++   */
++  template<typename integer_t> std::vector<integer_t>
++  small_trees_first(const integer_t* ptr, const integer_t* ind,
++                    std::vector<integer_t>& perm, integer_t nr_isolated,
++                    std::vector<integer_t>& etree,
++                    const std::vector<bool>* outside,
++                    integer_t matrix_rows) {
++    const integer_t n = perm.size(), m = etree.size();
++    std::vector<integer_t> small;
++    // LAB: only with the switch, and with its ratio
++    const integer_t ratio = lab_forest_ratio();
++    if (!ratio) return small;
++    if (std::count(etree.begin(), etree.end(), m) <= 1) return small;
++    // the root of the tree of every vertex (a parent comes after its
++    // children), and at the roots the number of vertices of the tree
++    std::vector<integer_t> root(m), rows(m, 0);
++    for (integer_t k=m-1; k>=0; k--) {
++      root[k] = etree[k] == m ? k : root[etree[k]];
++      rows[root[k]]++;
++    }
++    std::vector<bool> independent(m, true);
++    for (integer_t i=0; i<n; i++) {
++      if (perm[i] < nr_isolated) continue;
++      const auto r = root[perm[i]-nr_isolated];
++      if (outside && (*outside)[i]) independent[r] = false;
++      for (integer_t j=ptr[i]; j<ptr[i+1]; j++) {
++        // (LAB: the isolated rows can be given by the caller)
++        if (perm[ind[j]] < nr_isolated) continue;
++        const auto c = root[perm[ind[j]]-nr_isolated];
++        if (c != r) independent[r] = independent[c] = false;
++      }
++    }
++    const integer_t largest =
++      std::max_element(rows.begin(), rows.end()) - rows.begin(),
++      limit = std::max(rows[largest], matrix_rows) / ratio;
++    // first becomes the first position of every small tree, and the
++    // next free one while its vertices are numbered
++    std::vector<integer_t> first(m, -1);
++    integer_t next = 0;
++    for (integer_t k=0; k<m; k++)
++      // (LAB: without STRUMPACK_ISO_FRONTS, an isolated row is a
++      // tree of one vertex here)
++      if (root[k] == k && independent[k] && rows[k] <= limit &&
++          k != largest) {
++        small.push_back(rows[k]);
++        lab_forest().trees++; // LAB
++        lab_forest().rows += rows[k];
++        lab_forest().largest =
++          std::max(lab_forest().largest, (long long)(rows[k]));
++        first[k] = next;
++        next += rows[k];
++      }
++    if (small.empty()) return small;
++    std::vector<integer_t> position(m);
++    for (integer_t k=0; k<m; k++)
++      position[k] = first[root[k]] == -1 ? next++ : first[root[k]]++;
++    std::vector<integer_t> parent(m);
++    for (integer_t k=0; k<m; k++)
++      parent[position[k]] = etree[k] == m ? m : position[etree[k]];
++    etree.swap(parent);
++    for (integer_t i=0; i<n; i++)
++      if (perm[i] >= nr_isolated)
++        perm[i] = nr_isolated + position[perm[i]-nr_isolated];
++    return small;
++  }
++
++  /**
++   * The separator tree of the elimination tree, or forest, etree,
++   * in which etree.size() is the parent of a root, after the
++   * relaxed amalgamation of supernodes (amalgamate_separators with
++   * its default threshold of 32 unknowns: it collapses small
++   * subtrees into single leaf fronts, to reduce the number of tiny
++   * fronts). post[i] becomes the position of vertex i in this tree.
++   */
++  template<typename integer_t> std::vector<Separator<integer_t>>
++  amalgamated_separators(std::vector<integer_t>& etree,
++                         std::vector<integer_t>& post) {
++    auto seps = separators_from_etree(etree, post);
++    std::vector<integer_t> colperm;
++    integer_t amalg = 32;
++    seps = amalgamate_separators<integer_t>(seps, amalg, &colperm);
++    // Compose the amalgamation column reordering (if any) into the
++    // positions.  colperm[new_pos] = old_pos (old postorder position);
++    // its inverse maps old postorder position -> new position.
++    if (!colperm.empty()) {
++      std::vector<integer_t> colinv(colperm.size());
++      for (std::size_t p=0; p<colperm.size(); p++) colinv[colperm[p]] = p;
++      for (auto& p : post) p = colinv[p];
++    }
++    return seps;
+   }
+ 
+   template<typename integer_t> SeparatorTree<integer_t>
+   build_sep_tree_from_perm(const integer_t* ptr, const integer_t* ind,
+                            std::vector<integer_t>& perm,
+                            std::vector<integer_t>& iperm,
+-                           const std::vector<bool>* isolated) {
++                           const std::vector<bool>* isolated,
++                           const std::vector<bool>* outside,
++                           integer_t matrix_rows) {
+     auto n = perm.size();
+     // The rows without off-diagonal elements can be anywhere in the
+     // ordering: they come first, in the order they had, and the
+     // separator tree is the one of the other rows, with their fronts
+     // added to it at the end. (Such a matrix has an elimination
+-    // forest: without this, see add_isolated_fronts.)
++    // forest: without this, see add_independent_fronts.)
+     std::vector<bool> no_edges;
+     std::size_t nr_isolated = 0;
+     if (lab_isolated_front_size()) { // LAB: only with the switch
+@@ -908,24 +1102,30 @@ namespace strumpack {
+       etree.erase(etree.begin(), etree.begin()+nr_isolated);
+       for (auto& parent : etree) parent -= nr_isolated;
+     }
++    // So can the small connected components, which are the small
++    // trees of this forest: they come next, each with the separator
++    // tree of its own elimination tree. (LAB: with STRUMPACK_FOREST)
+     std::vector<integer_t> post(etree.size());
+-    auto seps = separators_from_etree(etree, post);
+-    // Relaxed supernode amalgamation: collapse small subtrees into single
+-    // leaf fronts to reduce the number of (tiny) fronts.
+-    std::vector<integer_t> colperm;
+-    // Default amalgamation threshold 32.
+-    integer_t amalg = 32;
+-    seps = amalgamate_separators<integer_t>(seps, amalg, &colperm);
+-    // Compose the amalgamation column reordering (if any) into the final
+-    // permutation.  colperm[new_pos] = old_pos (old postorder position);
+-    // its inverse maps old postorder position -> new position.
+-    if (!colperm.empty()) {
+-      std::vector<integer_t> colinv(colperm.size());
+-      for (std::size_t p=0; p<colperm.size(); p++) colinv[colperm[p]] = p;
+-      for (auto& p : post) p = colinv[p];
++    std::vector<std::vector<Separator<integer_t>>> trees;
++    integer_t small = 0;
++    for (integer_t rows : small_trees_first
++           (ptr, ind, perm, integer_t(nr_isolated), etree, outside,
++            matrix_rows)) {
++      std::vector<integer_t> tree(rows), tree_post(rows);
++      for (integer_t k=0; k<rows; k++)
++        tree[k] = std::min(etree[small+k] - small, rows);
++      trees.push_back(amalgamated_separators(tree, tree_post));
++      std::copy(tree_post.begin(), tree_post.end(), post.begin()+small);
++      small += rows;
+     }
+-    if (nr_isolated)
+-      add_isolated_fronts(seps, integer_t(nr_isolated), post);
++    // the forest of the rest, and its separator tree
++    etree.erase(etree.begin(), etree.begin()+small);
++    for (auto& parent : etree) parent -= small;
++    std::vector<integer_t> rest_post(etree.size());
++    auto seps = amalgamated_separators(etree, rest_post);
++    std::copy(rest_post.begin(), rest_post.end(), post.begin()+small);
++    if (nr_isolated || small)
++      add_independent_fronts(seps, integer_t(nr_isolated), trees, post);
+     for (std::size_t i=0; i<n; i++)
+       iperm[i] = post[perm[i]];
+     for (std::size_t i=0; i<n; i++)
+@@ -986,17 +1186,22 @@ namespace strumpack {
+   build_sep_tree_from_perm(const int* ptr, const int* ind,
+                            std::vector<int>& perm,
+                            std::vector<int>& iperm,
+-                           const std::vector<bool>* isolated);
++                           const std::vector<bool>* isolated,
++                           const std::vector<bool>* outside, int matrix_rows);
+   template SeparatorTree<long int>
+   build_sep_tree_from_perm(const long int* ptr, const long int* ind,
+                            std::vector<long int>& perm,
+                            std::vector<long int>& iperm,
+-                           const std::vector<bool>* isolated);
++                           const std::vector<bool>* isolated,
++                           const std::vector<bool>* outside,
++                           long int matrix_rows);
+   template SeparatorTree<long long int>
+   build_sep_tree_from_perm(const long long int* ptr, const long long int* ind,
+                            std::vector<long long int>& perm,
+                            std::vector<long long int>& iperm,
+-                           const std::vector<bool>* isolated);
++                           const std::vector<bool>* isolated,
++                           const std::vector<bool>* outside,
++                           long long int matrix_rows);
+ 
+   template std::vector<bool>
+   isolated_rows(int n, const int* ptr, const int* ind);
+@@ -1006,16 +1211,18 @@ namespace strumpack {
+   isolated_rows(long long int n, const long long int* ptr,
+                 const long long int* ind);
+ 
+-  template void
+-  add_isolated_fronts(std::vector<Separator<int>>& seps, int nr_isolated,
+-                      std::vector<int>& post);
+-  template void
+-  add_isolated_fronts(std::vector<Separator<long int>>& seps,
+-                      long int nr_isolated, std::vector<long int>& post);
+-  template void
+-  add_isolated_fronts(std::vector<Separator<long long int>>& seps,
+-                      long long int nr_isolated,
+-                      std::vector<long long int>& post);
++  template void add_independent_fronts
++  (std::vector<Separator<int>>& seps, int nr_isolated,
++   const std::vector<std::vector<Separator<int>>>& trees,
++   std::vector<int>& post);
++  template void add_independent_fronts
++  (std::vector<Separator<long int>>& seps, long int nr_isolated,
++   const std::vector<std::vector<Separator<long int>>>& trees,
++   std::vector<long int>& post);
++  template void add_independent_fronts
++  (std::vector<Separator<long long int>>& seps, long long int nr_isolated,
++   const std::vector<std::vector<Separator<long long int>>>& trees,
++   std::vector<long long int>& post);
+ 
+   template std::vector<int>
+   spsymetree(const int* acolst, const int* acolend,
+diff --git a/src/sparse/SeparatorTree.hpp b/src/sparse/SeparatorTree.hpp
+index dc354132..cbcdd438 100644
+--- a/src/sparse/SeparatorTree.hpp
++++ b/src/sparse/SeparatorTree.hpp
+@@ -31,6 +31,7 @@
+ 
+ #include <vector>
+ #include <memory>
++#include <utility>
+ #if defined(STRUMPACK_USE_MPI)
+ #include "misc/MPIWrapper.hpp"
+ #endif
+@@ -114,17 +115,35 @@ namespace strumpack {
+    * The rows without off-diagonal elements are not part of the
+    * elimination tree: they are moved to the front of the
+    * permutation, and their fronts are added to the separator tree of
+-   * the other rows, see add_isolated_fronts. isolated, if given, says
+-   * for every row whether it is one: this is needed for a graph
++   * the other rows, see add_independent_fronts. isolated, if given,
++   * says for every row whether it is one: this is needed for a graph
+    * (ptr, ind) that is only a part of the graph of a matrix, where a
+    * vertex without edges can have neighbours outside of the part. By
+    * default these are the vertices without edges, see isolated_rows.
++   *
++   * The small connected components of the graph, which are the small
++   * trees of the elimination forest (see small_tree_ratio), are not
++   * part of the elimination tree from which the separator tree is
++   * built either (LAB: with STRUMPACK_FOREST, see lab_forest_ratio):
++   * they are moved to the front of the permutation, after the rows
++   * without off-diagonal elements, and their separator trees are
++   * added to the separator tree of the other rows, see
++   * add_independent_fronts. outside, if given, says for every row
++   * whether it has off-diagonal elements that are not in (ptr, ind),
++   * for a graph that is only a part of the graph of a matrix: a
++   * vertex with neighbours outside of the part has update rows
++   * there, and so do the fronts of its component, which stay where
++   * the elimination forest of the part has them. matrix_rows is the
++   * number of rows of that matrix then: a component is small in
++   * comparison with the matrix, not with the part.
+    */
+   template<typename integer_t> SeparatorTree<integer_t>
+   build_sep_tree_from_perm(const integer_t* ptr, const integer_t* ind,
+                            std::vector<integer_t>& perm,
+                            std::vector<integer_t>& iperm,
+-                           const std::vector<bool>* isolated=nullptr);
++                           const std::vector<bool>* isolated=nullptr,
++                           const std::vector<bool>* outside=nullptr,
++                           integer_t matrix_rows=0);
+ 
+   /**
+    * The rows of the n x n sparsity pattern (ptr, ind) that have no
+@@ -136,7 +155,7 @@ namespace strumpack {
+ 
+   /**
+    * Largest number of isolated vertices in one front, see
+-   * add_isolated_fronts. A front of k such vertices stores k^2
++   * add_independent_fronts. A front of k such vertices stores k^2
+    * elements instead of k, but every front costs memory and time by
+    * itself. Measured with 1.1 million isolated rows next to 552,000
+    * rows of a 3D finite element matrix, on 24 processes, against one
+@@ -150,7 +169,7 @@ namespace strumpack {
+   const int isolated_front_size = 8;
+ 
+   /**
+-   * LAB: the fronts of isolated rows (add_isolated_fronts) are made
++   * LAB: the fronts of isolated rows (add_independent_fronts) are made
+    * only if the environment variable STRUMPACK_ISO_FRONTS is set to
+    * a number above 0, which is then used instead of
+    * isolated_front_size (8 is the value of the library, 1 gives one
+@@ -170,38 +189,94 @@ namespace strumpack {
+   long long& lab_isolated_fronts();
+ 
+   /**
+-   * Add the fronts of nr_isolated isolated vertices (vertices
+-   * without neighbours) to the separator tree seps of the other
+-   * vertices of a graph. post[i] is the position in this tree of
+-   * the i-th of the other vertices, and becomes the position in the
+-   * new tree of vertex i of the graph, in which the isolated
+-   * vertices come first.
++   * A tree of an elimination forest is small if it has at most
++   * 1/small_tree_ratio of the vertices of the largest tree (or of
++   * the matrix, for the forest of a part of its graph), see
++   * add_independent_fronts. Below a leaf of the separator tree, a
++   * tree is in the part that one process or thread factors and
++   * solves, unless its work alone is that of several: it should be
++   * smaller than such a part, which it is with this ratio on a
++   * thousand processes. A larger tree is better off next to the
++   * other trees at the top of the separator tree, where these trees
++   * together get processes in proportion to their work.
++   */
++  const int small_tree_ratio = 1024;
++
++  /**
++   * LAB: the small trees of an elimination forest get separator
++   * trees of their own below the leaves (add_independent_fronts)
++   * only if the environment variable STRUMPACK_FOREST is set to a
++   * number above 0: 1 for the ratio of the library,
++   * small_tree_ratio, a larger number for that ratio. Unset or 0,
++   * the value that this function returns then: the trees as they
++   * were, with the small trees in the elimination forest. Without
++   * STRUMPACK_ISO_FRONTS, an isolated row is a tree of one vertex
++   * of this forest, and is moved as such: one front per isolated
++   * row, next to a front without rows. Read once, at the first
++   * ordering.
++   */
++  int lab_forest_ratio();
++
++  /**
++   * LAB: the small trees that this process has moved below the
++   * leaves since the last statistics line (#LAB4F): their number,
++   * their rows, the rows of the largest, the leaves that got them,
++   * and, with STRUMPACK_LAB_STATS, the first position and the number
++   * of rows of each of them in the separator tree that was built
++   * (the caller adds the first position of that tree, if it is the
++   * tree of a leaf of a distributed tree).
++   */
++  struct LabForest {
++    long long trees = 0, rows = 0, largest = 0, leaves = 0;
++    std::vector<std::pair<long long,long long>> ranges;
++  };
++  LabForest& lab_forest();
++
++  /**
++   * Add fronts that are independent of the others, those of
++   * nr_isolated isolated vertices (vertices without neighbours) and
++   * the separator trees `trees` of small connected components, to
++   * the separator tree seps of the other vertices of a graph. The
++   * vertices of the graph are numbered in this order: the isolated
++   * vertices, those of the trees, tree after tree, and the others.
++   * post[i] is the position of the i-th vertex that is not
++   * isolated, in its tree (in trees, or in seps), and becomes the
++   * position in the new tree of vertex i of the graph.
+    *
+-   * The elimination tree of an isolated vertex is the vertex itself.
+-   * The separator tree that separators_from_etree builds from an
+-   * elimination forest joins its trees below a front without rows,
+-   * in two halves with the same number of vertices: the isolated
+-   * vertices, one front each, end up together on one side, which
+-   * needs no work. The solvers give every subtree processes or
+-   * threads in proportion to its work: with MPI, one process gets all
+-   * of these rows and nothing else, and every solve waits for it.
++   * The elimination tree of a graph that is not connected is a
++   * forest, with one tree per connected component. The separator
++   * tree that separators_from_etree builds from a forest joins its
++   * trees below a front without rows, in two halves with the same
++   * number of vertices: next to one large tree, all isolated
++   * vertices and all small components end up together on the other
++   * side, which needs little or no work. The solvers give every
++   * subtree processes or threads in proportion to its work: with
++   * MPI, one process gets all of these rows and nothing else, and
++   * every solve waits for it.
+    *
+    * Here the isolated vertices form fronts of at most
+    * isolated_front_size vertices, which are leaves, and these fronts
+-   * become the children of leaves of the tree of the other vertices.
+-   * The leaves that get them are spread evenly over all leaves, each
+-   * gets the same number of isolated vertices, and at least two
+-   * fronts (joined two by two, below fronts without rows, if there
+-   * are more). A front of isolated vertices has no update rows, so
+-   * nothing changes for the fronts of the other vertices, and the
++   * and the roots of the trees become the children of leaves of the
++   * tree of the other vertices. The leaves that get isolated
++   * vertices are spread evenly over all leaves, each gets the same
++   * number of them, and at least two fronts. So are the leaves that
++   * get trees, as many as there are trees if there are leaves for
++   * that: the trees are dealt to them in their order, so that every
++   * leaf gets about the same number of vertices. More than two
++   * children of a leaf are joined two by two, below fronts without
++   * rows. None of the added fronts has update rows outside of its
++   * tree, so nothing changes for the fronts of the other vertices,
++   * the fronts of a tree are those of its component alone, and the
+    * only new elements of the factors are the zeros between the
+    * isolated vertices of a front, less than isolated_front_size per
+    * isolated vertex. (A tree needs two children per front: a single
+-   * isolated vertex joins the front of a leaf instead.)
++   * isolated vertex joins the front of a leaf, and a single tree
++   * gets a front without rows as sibling.)
+    */
+-  template<typename integer_t> void
+-  add_isolated_fronts(std::vector<Separator<integer_t>>& seps,
+-                      integer_t nr_isolated, std::vector<integer_t>& post);
++  template<typename integer_t> void add_independent_fronts
++  (std::vector<Separator<integer_t>>& seps, integer_t nr_isolated,
++   const std::vector<std::vector<Separator<integer_t>>>& trees,
++   std::vector<integer_t>& post);
+ 
+   /*! \brief Symmetric elimination tree
+    *
+diff --git a/src/sparse/ordering/MatrixReorderingMPI.cpp b/src/sparse/ordering/MatrixReorderingMPI.cpp
+index 3142bc89..6b02aebc 100644
+--- a/src/sparse/ordering/MatrixReorderingMPI.cpp
++++ b/src/sparse/ordering/MatrixReorderingMPI.cpp
+@@ -675,10 +675,16 @@ namespace strumpack {
+       std::vector<integer_t> lptr(sub_n+1), lind;
+       lind.reserve(my_sub_graph.ptr(sub_n));
+       lptr[0] = 0;
++      // the rows with neighbours in the separators: a connected
++      // component of the subgraph gets a separator tree of its own
++      // below the leaves of the tree only if it has none (and if it
++      // is small in the matrix)
++      std::vector<bool> outside(sub_n, false);
+       for (integer_t i=0; i<sub_n; i++) {
+         for (auto j=my_sub_graph.ptr(i); j<my_sub_graph.ptr(i+1); j++) {
+           auto c = my_sub_graph.ind()[j];
+           if (c >= lo && c < hi) lind.push_back(c - lo);
++          else outside[i] = true;
+         }
+         lptr[i+1] = lind.size();
+       }
+@@ -688,8 +694,14 @@ namespace strumpack {
+       // those without neighbours in the matrix
+       std::vector<bool> isolated(sub_n);
+       for (integer_t i=0; i<sub_n; i++) isolated[i] = isolated_row(i);
++      // LAB (#LAB4F): the positions of the small trees that are moved
++      // are those of this subgraph
++      const std::size_t lab_moved = lab_forest().ranges.size();
+       ltree_ = metis_nested_dissection
+-        (sub_n, lptr.data(), lind.data(), lperm, liperm, opts, &isolated);
++        (sub_n, lptr.data(), lind.data(), lperm, liperm, opts, &isolated,
++         &outside, n);
++      for (std::size_t t=lab_moved; t<lab_forest().ranges.size(); t++)
++        lab_forest().ranges[t].first += lo;
+       for (integer_t i=0; i<sub_n; i++) {
+         iwork[lperm[i]] = i;
+         post[i] = lperm[i] + lo;
+@@ -719,7 +731,7 @@ namespace strumpack {
+         }
+       }
+       auto seps = separators_from_etree(sub_etree, post);
+-      if (nr_isolated) add_isolated_fronts(seps, nr_isolated, post);
++      if (nr_isolated) add_independent_fronts(seps, nr_isolated, {}, post);
+       ltree_ = SeparatorTree<integer_t>(seps);
+       for (integer_t i=0; i<sub_n; i++) {
+         iwork[post[i]] = i;
+diff --git a/src/sparse/ordering/MetisReordering.hpp b/src/sparse/ordering/MetisReordering.hpp
+index a38553a5..4b92bfba 100644
+--- a/src/sparse/ordering/MetisReordering.hpp
++++ b/src/sparse/ordering/MetisReordering.hpp
+@@ -206,8 +206,8 @@ namespace strumpack {
+   }
+ 
+   /**
+-   * isolated: see build_sep_tree_from_perm, which builds the separator
+-   * tree of METIS_NodeND.
++   * isolated, outside, matrix_rows: see build_sep_tree_from_perm,
++   * which builds the separator tree of METIS_NodeND.
+    */
+   // TODO throw an exception
+   template<typename scalar_t,typename integer_t>
+@@ -217,7 +217,9 @@ namespace strumpack {
+                           std::vector<integer_t>& perm,
+                           std::vector<integer_t>& iperm,
+                           const SPOptions<scalar_t>& opts,
+-                          const std::vector<bool>* isolated=nullptr) {
++                          const std::vector<bool>* isolated=nullptr,
++                          const std::vector<bool>* outside=nullptr,
++                          integer_t matrix_rows=0) {
+     std::vector<idx_t> xadj(n+1), adjncy(ptr[n]);
+     integer_t e = 0;
+     for (integer_t j=0; j<n; j++) {
+@@ -257,7 +259,8 @@ namespace strumpack {
+         sep_tree = aggressive_amalgamation(n, ptr, ind, perm, iperm, opts);
+       else
+ #endif
+-        sep_tree = build_sep_tree_from_perm(ptr, ind, perm, iperm, isolated);
++        sep_tree = build_sep_tree_from_perm
++          (ptr, ind, perm, iperm, isolated, outside, matrix_rows);
+     }
+     if (ierr != METIS_OK) {
+       std::cerr << "# ERROR: Metis nested dissection reordering failed"
+diff --git a/src/sparse/ordering/MetisTreeReordering.hpp b/src/sparse/ordering/MetisTreeReordering.hpp
+index eb49d2f4..3b61b5de 100644
+--- a/src/sparse/ordering/MetisTreeReordering.hpp
++++ b/src/sparse/ordering/MetisTreeReordering.hpp
+@@ -86,7 +86,7 @@
+  * dealt evenly to the leaves instead, in the order of the matrix, and
+  * come first in their leaf. In the separator tree of a leaf they
+  * have fronts of their own, below the leaves of the tree of its
+- * other rows (see add_isolated_fronts).
++ * other rows (see add_independent_fronts).
+  *
+  * Every message goes from the first process of a range to a process
+  * that waits for exactly this message, and METIS is deterministic, so
+@@ -113,7 +113,7 @@ namespace strumpack {
+   }
+ 
+   // LAB: the routine that the local trees of METIS_TREE used before
+-  // add_isolated_fronts, for STRUMPACK_ISO_FRONTS unset (see
++  // add_independent_fronts, for STRUMPACK_ISO_FRONTS unset (see
+   // lab_isolated_front_size): the isolated rows become columns of
+   // fronts of leaves, at most 16 per front.
+   /**
+diff --git a/src/sparse/ordering/Pts1Lab.hpp b/src/sparse/ordering/Pts1Lab.hpp
+index 233e2bd9..1ce2ecd6 100644
+--- a/src/sparse/ordering/Pts1Lab.hpp
++++ b/src/sparse/ordering/Pts1Lab.hpp
+@@ -40,9 +40,18 @@
+ //       PTSCOTCH, and METIS_TREE with STRUMPACK_MTB_ISOLATED; read once per process) the
+ //       rows without off-diagonal elements get fronts of their own, of at most this many
+ //       rows, below the leaves of the separator tree of the other rows, instead of one
+-//       subtree (see add_isolated_fronts and lab_isolated_front_size in
++//       subtree (see add_independent_fronts and lab_isolated_front_size in
+ //       sparse/SeparatorTree.hpp). Unset or 0: the trees as they were. With
+ //       STRUMPACK_LAB_STATS, the line "#LAB4I" counts these rows and their fronts.
++//   STRUMPACK_FOREST=1              (orderings METIS and the other sequential ones, and
++//       the leaves of PTSCOTCH; read once per process) the small connected components
++//       of the matrix, those with at most 1/1024 of the rows of the largest (a number
++//       above 1 replaces 1024), get separator trees of their own below the leaves of the
++//       separator tree of the other rows, instead of one subtree for all of them (see
++//       add_independent_fronts and lab_forest_ratio in sparse/SeparatorTree.hpp). Unset
++//       or 0: the trees as they were. Without STRUMPACK_ISO_FRONTS, a row without
++//       off-diagonal elements is such a component, of one row. With STRUMPACK_LAB_STATS,
++//       the line "#LAB4F" counts these components and their rows.
+ #ifndef STRUMPACK_PTS1_LAB_HPP
+ #define STRUMPACK_PTS1_LAB_HPP
+ 
