@@ -3970,6 +3970,17 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     width and precision as arguments instead of building and parsing a format string for
     every cell. No byte of any table changes; a table of 1,000,000 rows and 28 columns is
     written in 5.6 s where it took 12.2 s (one core).
+  - THE EDGE STAGE'S COMMON SUBDIVISION CHEAPER ON THE ROOT, AND THE STORE READ'S LINE
+    READS ITS BLOCKS APART: a subdivision's incidences are placed by their lower nodes and
+    sorted node by node, its split edges' sub-edges are merged into the others instead of
+    sorting all of them again, and the first subdivision searches the edges by their lower
+    nodes in the Morton order of the nodes, so that searches one after another meet the same
+    cells of the k-d tree. Each edge's split nodes and the sorted incidences are those of
+    before: no output changes. On a full chip's boundary at 4 processes the edge stage
+    takes 20.9 s where it took 24.3 to 24.9 s. The store read's line also
+    prints the slowest process's seconds in its own block of entry files with that process,
+    the median block's seconds, the most file operations of one process and the root's own
+    parse and checks of the entries.
 
 #### Bug Fixes
 
