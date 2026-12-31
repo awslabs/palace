@@ -26,7 +26,7 @@ Operator::Operator(int h, int w) : palace::Operator(h, w)
   op_t.resize(nt, nullptr);
   u.resize(nt, nullptr);
   v.resize(nt, nullptr);
-  sub_op_attr.resize(nt);
+  sub_op_elem.resize(nt);
   PalacePragmaOmp(parallel if (op.size() > 1))
   {
     const int id = utils::GetThreadNum();
@@ -64,7 +64,7 @@ Operator::~Operator()
 }
 
 void Operator::AddSubOperator(CeedOperator sub_op, CeedOperator sub_op_t,
-                              const std::vector<int> &attr_list)
+                              const SubOperatorElements &elem)
 {
   // This should be called from within a OpenMP parallel region.
   const int id = utils::GetThreadNum();
@@ -79,7 +79,7 @@ void Operator::AddSubOperator(CeedOperator sub_op, CeedOperator sub_op_t,
               "Dimensions mismatch for CeedOperator!");
   PalaceCeedCall(ceed, CeedOperatorCompositeAddSub(op[id], sub_op));
   PalaceCeedCall(ceed, CeedOperatorDestroy(&sub_op));
-  sub_op_attr[id].push_back(attr_list);
+  sub_op_elem[id].push_back(elem);
   if (sub_op_t)
   {
     Ceed ceed_t;
@@ -523,45 +523,22 @@ struct PackedSubset
 };
 
 // Identify the shared element subset covered by an imaginary leaf whose element restriction
-// differs from that of the real leaf it would pair with. The restriction handles cached by
-// the finite element space tie the two leaves to its full element list and to the subset of
-// that list, in the same mesh order and with the same orientation maps, so the recorded
-// positions address the real leaf's elements. Anything else stays unmatched.
-PackedSubset MatchPackedSubset(Ceed ceed, const FiniteElementSpace &fespace,
-                               const PackedLeaf &real, const PackedLeaf &imag)
+// differs from that of the real leaf it would pair with. Both must have been assembled on
+// the elements of the same geometry factor data, so the recorded positions address the real
+// leaf's elements. Anything else stays unmatched.
+PackedSubset MatchPackedSubset(Ceed ceed, const PackedLeaf &real,
+                               const SubOperatorElements &real_elem,
+                               const SubOperatorElements &imag_elem)
 {
+  if (!real_elem.data || real_elem.data != imag_elem.data ||
+      real_elem.subset != CeedElementSubset::Full ||
+      imag_elem.subset != CeedElementSubset::Active)
+  {
+    return {};
+  }
   CeedElemTopology topology;
   PalaceCeedCall(ceed, CeedBasisGetTopology(real.active.basis.value, &topology));
-  const auto geom = GetMfemTopology(topology);
-  const auto &geom_data_map = fespace.GetMesh().GetCeedGeomFactorData(ceed);
-  const auto it = geom_data_map.find(geom);
-  if (it == geom_data_map.end())
-  {
-    return {};
-  }
-  const auto &data = it->second;
-  if (data.indices.size() != static_cast<std::size_t>(real.elements) ||
-      data.active_indices.size() != static_cast<std::size_t>(imag.elements) ||
-      data.active_indices.empty() || data.active_indices.size() >= data.indices.size())
-  {
-    return {};
-  }
-  // The subset views of the real leaf's QData are derived from its strided layout.
-  bool strided;
-  PalaceCeedCall(ceed,
-                 CeedElemRestrictionIsStrided(real.qdata.restriction.value, &strided));
-  if (!strided)
-  {
-    return {};
-  }
-  if (real.active.restriction.value !=
-          fespace.GetCeedElemRestriction(ceed, geom, data, CeedElementSubset::Full) ||
-      imag.active.restriction.value !=
-          fespace.GetCeedElemRestriction(ceed, geom, data, CeedElementSubset::Active))
-  {
-    return {};
-  }
-  return {&data, geom};
+  return {real_elem.data, GetMfemTopology(topology)};
 }
 
 // Read the QData of a subset of a leaf's elements without copying any of it. Each offset
@@ -901,7 +878,8 @@ PackComplexOperator(std::unique_ptr<palace::Operator> &Ar,
       PackedSubset subset;
       if (fields[0][r]->active.restriction.value != fields[1][i]->active.restriction.value)
       {
-        subset = MatchPackedSubset(ceed, fespace, *fields[0][r], *fields[1][i]);
+        subset = MatchPackedSubset(ceed, *fields[0][r], real->GetSubOperatorElements(0, r),
+                                   imag->GetSubOperatorElements(0, i));
         if (!subset.data)
         {
           continue;
@@ -1298,7 +1276,7 @@ std::unique_ptr<Operator> CeedOperatorCoarsen(const Operator &op_fine,
                                               const FiniteElementSpace &fespace_coarse)
 {
   auto SingleOperatorCoarsen = [&fespace_coarse](Ceed ceed, CeedOperator op_fine,
-                                                 const std::vector<int> &attr_list,
+                                                 const SubOperatorElements &elem,
                                                  CeedOperator *op_coarse)
   {
     CeedBasis basis_fine;
@@ -1308,35 +1286,10 @@ std::unique_ptr<Operator> CeedOperatorCoarsen(const Operator &op_fine,
 
     // The coarse operator reuses the fine operator's quadrature data, so its finite element
     // restriction must consume the identical element subset in the same mesh order.
-    // Sub-operators can be restricted to the elements of given attributes, or to the shared
-    // element subset.
     const auto mfem_geom = GetMfemTopology(geom);
-    CeedElemRestriction restr_coarse;
-    if (!attr_list.empty())
-    {
-      const auto &geom_data =
-          fespace_coarse.GetMesh().GetCeedGeomFactorData(ceed, attr_list).at(mfem_geom);
-      restr_coarse =
-          fespace_coarse.GetCeedElemRestriction(ceed, mfem_geom, geom_data, attr_list);
-    }
-    else
-    {
-      const auto &geom_data =
-          fespace_coarse.GetMesh().GetCeedGeomFactorData(ceed).at(mfem_geom);
-      CeedElemRestriction restr_fine;
-      CeedInt num_elem;
-      PalaceCeedCall(ceed, CeedOperatorGetActiveElemRestriction(op_fine, &restr_fine));
-      PalaceCeedCall(ceed, CeedElemRestrictionGetNumElements(restr_fine, &num_elem));
-      CeedElementSubset subset = CeedElementSubset::Full;
-      if (num_elem != static_cast<CeedInt>(geom_data.indices.size()))
-      {
-        MFEM_VERIFY(num_elem == static_cast<CeedInt>(geom_data.active_indices.size()),
-                    "Fine operator uses an unknown element subset in CeedOperatorCoarsen!");
-        subset = CeedElementSubset::Active;
-      }
-      restr_coarse =
-          fespace_coarse.GetCeedElemRestriction(ceed, mfem_geom, geom_data, subset);
-    }
+    MFEM_VERIFY(elem.data, "Missing elements of the fine operator in CeedOperatorCoarsen!");
+    CeedElemRestriction restr_coarse =
+        fespace_coarse.GetCeedElemRestriction(ceed, mfem_geom, *elem.data, elem.subset);
     CeedBasis basis_coarse = fespace_coarse.GetCeedBasis(ceed, mfem_geom);
 
     PalaceCeedCall(ceed, CeedOperatorMultigridLevelCreate(op_fine, nullptr, restr_coarse,
@@ -1391,8 +1344,8 @@ std::unique_ptr<Operator> CeedOperatorCoarsen(const Operator &op_fine,
     for (CeedInt k = 0; k < nsub_ops_fine; k++)
     {
       CeedOperator sub_op_coarse, sub_op_coarse_t = nullptr;
-      const auto &attr_list = op_fine.GetSubOperatorAttributes(id, k);
-      SingleOperatorCoarsen(ceed, sub_ops_fine[k], attr_list, &sub_op_coarse);
+      const auto &elem = op_fine.GetSubOperatorElements(id, k);
+      SingleOperatorCoarsen(ceed, sub_ops_fine[k], elem, &sub_op_coarse);
       if (nsub_ops_fine_t > 0 && sub_ops_fine_t[k] == sub_ops_fine[k])
       {
         // A symmetric sub-operator shared as its own transpose.
@@ -1400,10 +1353,10 @@ std::unique_ptr<Operator> CeedOperatorCoarsen(const Operator &op_fine,
       }
       else if (nsub_ops_fine_t > 0)
       {
-        SingleOperatorCoarsen(ceed, sub_ops_fine_t[k], attr_list, &sub_op_coarse_t);
+        SingleOperatorCoarsen(ceed, sub_ops_fine_t[k], elem, &sub_op_coarse_t);
       }
       // Sub-operators owned by ceed::Operator.
-      op_coarse->AddSubOperator(sub_op_coarse, sub_op_coarse_t, attr_list);
+      op_coarse->AddSubOperator(sub_op_coarse, sub_op_coarse_t, elem);
     }
   }
 

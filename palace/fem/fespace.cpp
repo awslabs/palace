@@ -14,7 +14,6 @@
 #include "fem/libceed/restriction.hpp"
 #include "linalg/rap.hpp"
 #include "utils/communication.hpp"
-#include "utils/omp.hpp"
 
 namespace palace
 {
@@ -41,16 +40,8 @@ FiniteElementSpace::GetCeedElemRestriction(Ceed ceed, mfem::Geometry::Type geom,
                           data.active_indices.size() < data.indices.size();
   MFEM_ASSERT(!use_active || !data.active_indices.empty(),
               "Empty active subset in GetCeedElemRestriction!");
-  auto &restr_map = use_active ? active_restr : restr;
-  auto it = restr_map.find(ceed);
-  MFEM_ASSERT(it != restr_map.end(), "Unknown Ceed context in GetCeedElemRestriction!");
-  auto &geom_restr = it->second;
-  auto restr_it = geom_restr.find(geom);
-  if (restr_it != geom_restr.end())
-  {
-    return restr_it->second;
-  }
-
+  auto it = restr.find(ceed);
+  MFEM_ASSERT(it != restr.end(), "Unknown Ceed context in GetCeedElemRestriction!");
   std::vector<int> active_indices;
   if (use_active)
   {
@@ -63,9 +54,13 @@ FiniteElementSpace::GetCeedElemRestriction(Ceed ceed, mfem::Geometry::Type geom,
     }
   }
   const auto &indices = use_active ? active_indices : data.indices;
+  auto &val = it->second[{geom, indices}];
+  if (val)
+  {
+    return val;
+  }
   if (broken)
   {
-    CeedElemRestriction val;
     MFEM_VERIFY(mfem::Geometry::Dimension[geom] == GetParMesh().Dimension(),
                 "Only domain element restrictions are available for a broken space!");
     ceed::ElementDofRemap remap;
@@ -74,34 +69,9 @@ FiniteElementSpace::GetCeedElemRestriction(Ceed ceed, mfem::Geometry::Type geom,
     remap.ldof = broken->override_ldof.data();
     remap.l_size = broken->vsize;
     ceed::InitRestriction(Get(), indices, false, false, false, ceed, &val, &remap);
-    return geom_restr.emplace(geom, val).first->second;
+    return val;
   }
-  return geom_restr.emplace(geom, BuildCeedElemRestriction(*this, ceed, geom, indices))
-      .first->second;
-}
-
-CeedElemRestriction
-FiniteElementSpace::GetCeedElemRestriction(Ceed ceed, mfem::Geometry::Type geom,
-                                           const ceed::CeedGeomFactorData &data,
-                                           const std::vector<int> &attr_list) const
-{
-  if (attr_list.empty())
-  {
-    return GetCeedElemRestriction(ceed, geom, data);
-  }
-  // The map entries are inserted by each thread for its own Ceed context.
-  ceed::GeometryObjectMap<CeedElemRestriction> *restr_map;
-  PalacePragmaOmp(critical(GetCeedElemRestriction))
-  {
-    restr_map = &restr_attr[attr_list][ceed];
-  }
-  auto restr_it = restr_map->find(geom);
-  if (restr_it != restr_map->end())
-  {
-    return restr_it->second;
-  }
-  return restr_map->emplace(geom, BuildCeedElemRestriction(*this, ceed, geom, data.indices))
-      .first->second;
+  return val = BuildCeedElemRestriction(*this, ceed, geom, indices);
 }
 
 CeedElemRestriction
@@ -117,15 +87,12 @@ FiniteElementSpace::GetInterpCeedElemRestriction(Ceed ceed, mfem::Geometry::Type
   auto it = interp_restr.find(ceed);
   MFEM_ASSERT(it != interp_restr.end(),
               "Unknown Ceed context in GetInterpCeedElemRestriction!");
-  auto &restr_map = it->second;
-  auto restr_it = restr_map.find(geom);
-  if (restr_it != restr_map.end())
+  auto &val = it->second[{geom, data.indices}];
+  if (!val)
   {
-    return restr_it->second;
+    val = BuildCeedElemRestriction(*this, ceed, geom, data.indices, true, false);
   }
-  return restr_map
-      .emplace(geom, BuildCeedElemRestriction(*this, ceed, geom, data.indices, true, false))
-      .first->second;
+  return val;
 }
 
 CeedElemRestriction FiniteElementSpace::GetInterpRangeCeedElemRestriction(
@@ -140,15 +107,12 @@ CeedElemRestriction FiniteElementSpace::GetInterpRangeCeedElemRestriction(
   auto it = interp_range_restr.find(ceed);
   MFEM_ASSERT(it != interp_range_restr.end(),
               "Unknown Ceed context in GetInterpRangeCeedElemRestriction!");
-  auto &restr_map = it->second;
-  auto restr_it = restr_map.find(geom);
-  if (restr_it != restr_map.end())
+  auto &val = it->second[{geom, data.indices}];
+  if (!val)
   {
-    return restr_it->second;
+    val = BuildCeedElemRestriction(*this, ceed, geom, data.indices, true, true);
   }
-  return restr_map
-      .emplace(geom, BuildCeedElemRestriction(*this, ceed, geom, data.indices, true, true))
-      .first->second;
+  return val;
 }
 
 void FiniteElementSpace::ResetCeedObjects()
@@ -171,27 +135,19 @@ void FiniteElementSpace::ResetCeedObjects()
     }
   };
   DestroyRestrictions(restr);
-  DestroyRestrictions(active_restr);
   DestroyRestrictions(interp_restr);
   DestroyRestrictions(interp_range_restr);
-  for (auto &[attr_list, ceed_map] : restr_attr)
-  {
-    DestroyRestrictions(ceed_map);
-  }
-  restr_attr.clear();
   basis.clear();
   restr.clear();
-  active_restr.clear();
   interp_restr.clear();
   interp_range_restr.clear();
   for (std::size_t i = 0; i < ceed::internal::GetCeedObjects().size(); i++)
   {
     Ceed ceed = ceed::internal::GetCeedObjects()[i];
     basis.emplace(ceed, ceed::GeometryObjectMap<CeedBasis>());
-    restr.emplace(ceed, ceed::GeometryObjectMap<CeedElemRestriction>());
-    active_restr.emplace(ceed, ceed::GeometryObjectMap<CeedElemRestriction>());
-    interp_restr.emplace(ceed, ceed::GeometryObjectMap<CeedElemRestriction>());
-    interp_range_restr.emplace(ceed, ceed::GeometryObjectMap<CeedElemRestriction>());
+    restr.emplace(ceed, CeedElemRestrictionMap());
+    interp_restr.emplace(ceed, CeedElemRestrictionMap());
+    interp_range_restr.emplace(ceed, CeedElemRestrictionMap());
   }
 }
 

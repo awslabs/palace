@@ -26,6 +26,13 @@ class HypreCSRMatrix;
 namespace ceed
 {
 
+// The elements of a sub-operator: those of geometry factor data of the mesh, or the subset.
+struct SubOperatorElements
+{
+  const CeedGeomFactorData *data = nullptr;
+  CeedElementSubset subset = CeedElementSubset::Full;
+};
+
 //
 // Wrapper class for libCEED's CeedOperator, supporting composite operator construction and
 // application with multiple threads.
@@ -36,10 +43,8 @@ protected:
   std::vector<CeedOperator> op, op_t;
   std::vector<CeedVector> u, v;
 
-  // For each thread and sub-operator, the (global) domain attributes of the elements to
-  // which the sub-operator is restricted (empty for all elements, see
-  // BilinearForm::AddDomainIntegratorOnAttributes).
-  std::vector<std::vector<std::vector<int>>> sub_op_attr;
+  // For each thread and sub-operator, its elements (if given).
+  std::vector<std::vector<SubOperatorElements>> sub_op_elem;
   Vector dof_multiplicity;
   mutable Vector temp;
 
@@ -65,11 +70,11 @@ public:
   auto Size() const { return op.size(); }
 
   void AddSubOperator(CeedOperator sub_op, CeedOperator sub_op_t = nullptr,
-                      const std::vector<int> &attr_list = {});
+                      const SubOperatorElements &elem = {});
 
-  const auto &GetSubOperatorAttributes(std::size_t i, std::size_t k) const
+  const auto &GetSubOperatorElements(std::size_t i, std::size_t k) const
   {
-    return sub_op_attr[i][k];
+    return sub_op_elem[i][k];
   }
 
   void Finalize();

@@ -8,6 +8,8 @@
 #include <cstdint>
 #include <map>
 #include <memory>
+#include <unordered_map>
+#include <utility>
 #include <vector>
 #include <mfem.hpp>
 #include "fem/brokenspace.hpp"
@@ -32,15 +34,13 @@ private:
   // Reference to the underlying mesh object (not owned).
   Mesh &mesh;
 
-  // Members for constructing libCEED operators. active_restr caches the single shared
-  // active-domain or active-boundary subset for each geometry type.
+  // Members for constructing libCEED operators. The element restrictions are cached by
+  // element geometry type and list of elements.
+  using CeedElemRestrictionMap =
+      std::map<std::pair<mfem::Geometry::Type, std::vector<int>>, CeedElemRestriction>;
   mutable ceed::CeedObjectMap<CeedBasis> basis;
-  mutable ceed::CeedObjectMap<CeedElemRestriction> restr, active_restr, interp_restr,
+  mutable std::unordered_map<Ceed, CeedElemRestrictionMap> restr, interp_restr,
       interp_range_restr;
-
-  // Element restrictions for the elements of given (global) domain attributes, see
-  // Mesh::GetCeedGeomFactorData. Built on demand for each Ceed context.
-  mutable std::map<std::vector<int>, ceed::CeedObjectMap<CeedElemRestriction>> restr_attr;
 
   // Temporary storage for operator applications.
   mutable ComplexVector tx, lx, ly;
@@ -268,13 +268,6 @@ public:
   CeedElemRestriction GetCeedElemRestriction(
       Ceed ceed, mfem::Geometry::Type geom, const ceed::CeedGeomFactorData &data,
       ceed::CeedElementSubset subset = ceed::CeedElementSubset::Full) const;
-
-  // Return the element restriction object for the elements of the given geometry factor
-  // data restricted to the elements with the given (global, sorted) domain attributes (see
-  // Mesh::GetCeedGeomFactorData), or for the full element index list if attr_list is empty.
-  CeedElemRestriction GetCeedElemRestriction(Ceed ceed, mfem::Geometry::Type geom,
-                                             const ceed::CeedGeomFactorData &data,
-                                             const std::vector<int> &attr_list) const;
 
   // If the space has a special element restriction for discrete interpolators, return that.
   // Otherwise return the same restriction as given by GetCeedElemRestriction.

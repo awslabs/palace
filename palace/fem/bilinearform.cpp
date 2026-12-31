@@ -195,7 +195,7 @@ BilinearForm::PartialAssemble(const FiniteElementSpace &trial_fespace,
             PalaceCeedCall(ceed, CeedOperatorReferenceCopy(sub_op, &sub_op_t));
           }
           // Sub-operators owned by ceed::Operator.
-          op->AddSubOperator(sub_op, sub_op_t);
+          op->AddSubOperator(sub_op, sub_op_t, {&data, *subset});
         }
       }
     }
@@ -214,9 +214,9 @@ BilinearForm::PartialAssemble(const FiniteElementSpace &trial_fespace,
         const auto test_map_type =
             test_fespace.GetFEColl().GetMapType(mfem::Geometry::Dimension[geom]);
         CeedElemRestriction trial_restr =
-            trial_fespace.GetCeedElemRestriction(ceed, geom, data, attr_list);
+            trial_fespace.GetCeedElemRestriction(ceed, geom, data);
         CeedElemRestriction test_restr =
-            test_fespace.GetCeedElemRestriction(ceed, geom, data, attr_list);
+            test_fespace.GetCeedElemRestriction(ceed, geom, data);
         CeedBasis trial_basis = trial_fespace.GetCeedBasis(ceed, geom);
         CeedBasis test_basis = test_fespace.GetCeedBasis(ceed, geom);
         for (std::size_t k = 0; k < domain_integs.size(); k++)
@@ -243,7 +243,7 @@ BilinearForm::PartialAssemble(const FiniteElementSpace &trial_fespace,
             // A symmetric integrator is its own transpose.
             PalaceCeedCall(ceed, CeedOperatorReferenceCopy(sub_op, &sub_op_t));
           }
-          op->AddSubOperator(sub_op, sub_op_t, attr_list);  // Owned by ceed::Operator
+          op->AddSubOperator(sub_op, sub_op_t, {&data});  // Owned by ceed::Operator
         }
       }
     }
