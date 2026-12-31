@@ -7,9 +7,9 @@
 
 # Force build order
 if(PALACE_WITH_PARMETIS)
-  set(STRUMPACK_DEPENDENCIES scalapack parmetis)
+  set(STRUMPACK_DEPENDENCIES scalapack parmetis scotch)
 else()
-  set(STRUMPACK_DEPENDENCIES scalapack metis)
+  set(STRUMPACK_DEPENDENCIES scalapack metis scotch)
 endif()
 # if(PALACE_WITH_CUDA OR PALACE_WITH_HIP)
 #   list(APPEND STRUMPACK_DEPENDENCIES slate)
@@ -166,8 +166,9 @@ list(APPEND STRUMPACK_OPTIONS
   "-DTPL_ENABLE_PARMETIS=${PALACE_WITH_PARMETIS}"
   "-DTPL_METIS_LIBRARIES=${METIS_LIBRARIES}"
   "-DTPL_METIS_INCLUDE_DIRS=${CMAKE_INSTALL_PREFIX}/include"
-  "-DTPL_ENABLE_SCOTCH=OFF"
-  "-DTPL_ENABLE_PTSCOTCH=OFF"
+  "-DTPL_ENABLE_SCOTCH=ON"
+  "-DTPL_ENABLE_PTSCOTCH=ON"
+  "-DTPL_SCOTCH_PREFIX=${CMAKE_INSTALL_PREFIX}"
   "-DTPL_ENABLE_COMBBLAS=OFF"
   "-DTPL_ENABLE_PAPI=OFF"
   "-DTPL_SCALAPACK_LIBRARIES=${SCALAPACK_LIBRARIES}"
@@ -393,6 +394,19 @@ download_patch(STRUMPACK_PATCH_FILES "${CMAKE_BINARY_DIR}/extern/STRUMPACK-patch
   "https://raw.githubusercontent.com/awslabs/palace/cd74a14c07a0d30b15b6d1006fe60f557d4e9da6/extern/patch/STRUMPACK/strumpack_pr178.diff"
   1e521490c2875e6c64752da5705cc8452c2ec37456b1ee5e37f853b9dfa4a21c
 )
+# Remove the warning of the PT-Scotch ordering without MPI_THREAD_MULTIPLE, which it does
+# not need (https://github.com/pghysels/STRUMPACK/pull/185)
+download_patch(STRUMPACK_PATCH_FILES "${CMAKE_BINARY_DIR}/extern/STRUMPACK-patches"
+  strumpack_pr185.diff
+  "https://github.com/pghysels/STRUMPACK/commit/5e29cae6056525bc5d1e154768e4f67a99419dc6.diff?full_index=1"
+  ed72efb9368fda331bf6bd47038b1bd9ebbd06cedbd50959070bf534ec9924c5
+)
+# Add an option to set the strategy of the PT-Scotch ordering
+# (https://github.com/pghysels/STRUMPACK/pull/187), without its test, which needs test
+# infrastructure added after STRUMPACK 8.1.0
+list(APPEND STRUMPACK_PATCH_FILES
+  "${CMAKE_SOURCE_DIR}/extern/patch/STRUMPACK/strumpack_pr187.diff"
+)
 
 include(ExternalProject)
 ExternalProject_Add(strumpack
@@ -413,7 +427,17 @@ ExternalProject_Add(strumpack
 )
 
 # Save variables to cache
+include(GNUInstallDirs)
+if(BUILD_SHARED_LIBS)
+  set(_SCOTCH_LIB_SUFFIX ${CMAKE_SHARED_LIBRARY_SUFFIX})
+else()
+  set(_SCOTCH_LIB_SUFFIX ${CMAKE_STATIC_LIBRARY_SUFFIX})
+endif()
 set(_STRUMPACK_EXTRA_LIBRARIES)
+foreach(_lib ptscotch scotch ptscotcherr scotcherr)
+  list(APPEND _STRUMPACK_EXTRA_LIBRARIES
+    ${CMAKE_INSTALL_PREFIX}/${CMAKE_INSTALL_LIBDIR}/lib${_lib}${_SCOTCH_LIB_SUFFIX})
+endforeach()
 if(PALACE_WITH_STRUMPACK_BUTTERFLYPACK)
   list(APPEND _STRUMPACK_EXTRA_LIBRARIES ${_BUTTERFLYPACK_LIBRARIES})
 endif()
@@ -440,6 +464,6 @@ endif()
 if(NOT "${_STRUMPACK_EXTRA_LIBRARIES}" STREQUAL "")
   string(REPLACE ";" "$<SEMICOLON>" _STRUMPACK_EXTRA_LIBRARIES "${_STRUMPACK_EXTRA_LIBRARIES}")
   set(STRUMPACK_EXTRA_LIBRARIES ${_STRUMPACK_EXTRA_LIBRARIES} CACHE STRING
-    "List of extra library files for STRUMPACK"
+    "List of extra library files for STRUMPACK" FORCE
   )
 endif()

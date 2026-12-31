@@ -1,6 +1,6 @@
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
-  "$id": "urn:palace:schema:7-1-0",
+  "$id": "urn:palace:schema:7-1-1",
   "title": "Configuration File Schema",
   "description": "Palace configuration file schema for 3D electromagnetic simulations.",
   "type": "object",
@@ -3132,7 +3132,7 @@
       "oneOf": [
         {
           "const": "Default",
-          "description": "Use the sparse direct solver's default column ordering."
+          "description": "Use PT-Scotch with `\"STRUMPACK\"`, except METIS for the modes of a cross section, and the default column ordering of the other sparse direct solvers."
         },
         {
           "const": "METIS",
@@ -3906,7 +3906,7 @@
         },
         "ColumnOrdering": {
           "$ref": "#/$defs/SymbolicFactorization",
-          "description": "Column ordering algorithm for sparse direct solvers. If omitted, Palace uses the sparse direct solver's default ordering.",
+          "description": "Column ordering algorithm for sparse direct solvers. If omitted, Palace uses `\"Default\"`.",
           "x-palace-advanced": true
         },
         "STRUMPACKCompressionType": {

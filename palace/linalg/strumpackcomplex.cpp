@@ -46,7 +46,9 @@ void ConfigureOptions(strumpack::SPOptions<std::complex<double>> &opts,
       break;
     case SymbolicFactorization::PORD:
     case SymbolicFactorization::DEFAULT:
-      // Should have good default.
+#if defined(STRUMPACK_USE_PTSCOTCH)
+      opts.set_reordering_method(strumpack::ReorderingStrategy::PTSCOTCH);
+#endif
       break;
   }
   opts.disable_gpu();
@@ -99,6 +101,7 @@ void StrumpackComplexSolver::SetOperator(const ComplexOperator &op)
       ConfigureStrumpackCompression(solver->options(), compression, lr_tol, butterfly_l,
                                     lossy_prec);
       EnableStrumpackSharedPermutation(solver->options());
+      SetStrumpackPTScotchStrategy(solver->options());
       SetStrumpackFactorSizeMapping(solver->options());
       if (selective_inversion)
       {

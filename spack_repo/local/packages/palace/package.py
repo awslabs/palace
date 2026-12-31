@@ -189,6 +189,7 @@ class Palace(CMakePackage, CudaPackage, ROCmPackage):
     with when("+strumpack"):
         depends_on("fortran", type="build")
         depends_on("strumpack+butterflypack+zfp")
+        depends_on("strumpack+scotch", when="@0.21:")
         depends_on("strumpack+parmetis", when="@:0.19")
         depends_on("strumpack+parmetis", when="+parmetis")
         depends_on("strumpack~parmetis", when="~parmetis")
@@ -220,8 +221,11 @@ class Palace(CMakePackage, CudaPackage, ROCmPackage):
     # https://github.com/pghysels/STRUMPACK/pull/178 for the selective inversion, which keep
     # the triangular factors of the fronts stored compressed, decide the inversion of the
     # two triangular factors of a front separately, and do not invert a factor U that a
-    # lower bound of its condition number rejects. Kept off the `with` blocks so the Palace
-    # variants are not folded into the patch condition.
+    # lower bound of its condition number rejects, and for the PT-Scotch ordering with
+    # https://github.com/pghysels/STRUMPACK/pull/185 and the copy of the source changes of
+    # https://github.com/pghysels/STRUMPACK/pull/187, which add the option to set its
+    # strategy. Kept off the `with` blocks so the Palace variants are not folded into the
+    # patch condition.
     depends_on(
         "strumpack@8.1.0",
         when="@0.20:+strumpack",
@@ -305,6 +309,19 @@ class Palace(CMakePackage, CudaPackage, ROCmPackage):
                 "cd74a14c07a0d30b15b6d1006fe60f557d4e9da6/extern/patch/STRUMPACK/"
                 "strumpack_pr178.diff",
                 sha256="1e521490c2875e6c64752da5705cc8452c2ec37456b1ee5e37f853b9dfa4a21c",
+                when="@8.1.0",
+            ),
+            patch(
+                "https://github.com/pghysels/STRUMPACK/commit/"
+                "5e29cae6056525bc5d1e154768e4f67a99419dc6.diff?full_index=1",
+                sha256="ed72efb9368fda331bf6bd47038b1bd9ebbd06cedbd50959070bf534ec9924c5",
+                when="@8.1.0",
+            ),
+            patch(
+                "https://raw.githubusercontent.com/awslabs/palace/"
+                "de628d38bc48596cc7246acb974b6701a30de848/extern/patch/STRUMPACK/"
+                "strumpack_pr187.diff",
+                sha256="d910e918a8ca70bfedb82b83c8f35ca8438491e21e500f2f7960c5dda9002535",
                 when="@8.1.0",
             ),
         ],
@@ -472,7 +489,9 @@ class Palace(CMakePackage, CudaPackage, ROCmPackage):
     depends_on("metis~int64", when="~int64")
 
     # Palace finds PT-Scotch with the CMake package that only its CMake build installs.
+    # With threads, every process of STRUMPACK's ordering would use all cores.
     depends_on("scotch@7.0.18:+mpi build_system=cmake", when="@0.21:")
+    depends_on("scotch~threads determinism=FULL", when="@0.21:+strumpack")
     depends_on("scotch+shared", when="@0.21:+shared")
     depends_on("scotch~shared", when="@0.21:~shared")
     depends_on("scotch+int64", when="@0.21:+int64")

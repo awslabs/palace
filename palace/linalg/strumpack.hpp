@@ -4,6 +4,7 @@
 #ifndef PALACE_LINALG_STRUMPACK_HPP
 #define PALACE_LINALG_STRUMPACK_HPP
 
+#include <string>
 #include <mfem.hpp>
 
 #if defined(MFEM_USE_STRUMPACK)
@@ -36,6 +37,26 @@ inline void EnableStrumpackSharedPermutation(strumpack::SPOptions<ScalarType> &o
   if constexpr (requires { opts.enable_shared_permutation(); })
   {
     opts.enable_shared_permutation();
+  }
+}
+
+// Set the strategy of the PT-Scotch ordering, the default ordering of the coarse solvers:
+// nested dissection with multilevel separators, in the distributed graph and in the graph
+// of every process, for smaller factors on unstructured meshes than with the strategy of
+// STRUMPACK. As for the shared permutation, this does nothing with a STRUMPACK which lacks
+// the option.
+template <typename ScalarType>
+inline void SetStrumpackPTScotchStrategy(strumpack::SPOptions<ScalarType> &opts)
+{
+  if constexpr (requires { opts.set_ptscotch_strategy(""); })
+  {
+    // Separators of a graph on one process.
+    const std::string sep = "m{vert=120,low=h{pass=10},"
+                            "asc=b{width=3,bnd=f{bal=0.2},org=h{pass=10}f{bal=0.2}}}";
+    opts.set_ptscotch_strategy(
+        "n{ole=s,ose=s,osq=n{ole=s,ose=s,sep=" + sep +
+        "},sep=m{asc=b{width=3,strat=q{strat=f{bal=0.2}}},low=q{strat=" + sep +
+        "},vert=10000,dvert=10000,dlevl=0}}");
   }
 }
 
