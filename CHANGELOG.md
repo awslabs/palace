@@ -142,6 +142,11 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     one entry, so they cannot be empty. A `"VoltagePath"` needs at least two points, and a
     `"CurrentPath"` at least three. SchemaVer 7-0-0
     [PR 1370](https://github.com/awslabs/palace/pull/1370).
+  - Uniform driven sweeps with several excitations now solve all excitations at each
+    frequency before the next one. `config["Solver"]["Driven"]["Restart"]` and the solve
+    numbers in the log count the solves in this order, and the rows of `farfield-rE.csv` and
+    `farfield-rcs.csv` follow it. SchemaVer 8-0-0
+    [PR 1397](https://github.com/awslabs/palace/pull/1397).
   - A far-field surface (`Boundaries.Postprocessing.FarField`) on a periodic boundary (a
     donor or receiver attribute of `Boundaries.Periodic`) is now an error: it cuts through
     the periodic structure, and its integral is not a far field. So is an interior far-field
@@ -189,6 +194,9 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
   - Uniform driven frequency sweeps assemble the frequency-independent lumped port and
     surface current excitation once per excitation, on the excited boundary attributes
     only. [PR 1373](https://github.com/awslabs/palace/pull/1373).
+  - Uniform driven sweeps with several excitations assemble the system matrix and the
+    preconditioner, and solve for the wave port modes, once per frequency instead of once
+    per excitation and frequency. [PR 1397](https://github.com/awslabs/palace/pull/1397).
   - For eigenmode problems without frequency-dependent terms, such as wave ports or
     second-order absorbing boundaries, the linear solver applies the finest level of the
     multigrid preconditioner as the system operator, instead of the stiffness, damping, and

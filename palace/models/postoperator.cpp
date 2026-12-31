@@ -893,9 +893,6 @@ void PostOperator<solver_t>::InitializeParaviewDataCollection(
   {
     return;
   }
-  // Close any files held by the previous collection before switching output paths.
-  paraview.reset();
-  paraview_bdr.reset();
 
   auto paraview_root = post_dir / "paraview";
   fs::path paraview_dir_v = paraview_root / OutputFolderName(solver_t);
@@ -907,8 +904,16 @@ void PostOperator<solver_t>::InitializeParaviewDataCollection(
     paraview_dir_b /= sub_folder_name;
   }
   // Set up postprocessing for output to disk.
-  paraview = {paraview_dir_v, &fem_op->GetNDSpace().GetParMesh()};
-  paraview_bdr = {paraview_dir_b, &fem_op->GetNDSpace().GetParMesh()};
+  auto [it, created] =
+      paraview_collections.try_emplace(sub_folder_name.string(), paraview_dir_v,
+                                       paraview_dir_b, fem_op->GetNDSpace().GetParMesh());
+  paraview = &it->second.domain;
+  paraview_bdr = &it->second.boundary;
+  paraview_max_cycle = &it->second.max_cycle;
+  if (!created)
+  {
+    return;
+  }
 
   const mfem::VTKFormat format = mfem::VTKFormat::BINARY32;
   const bool use_ho = true;
@@ -922,7 +927,6 @@ void PostOperator<solver_t>::InitializeParaviewDataCollection(
 
   // Output mesh coordinate units same as input.
   paraview->SetCycle(-1);
-  paraview_max_cycle = -1;
   paraview->SetDataFormat(format);
   MFEM_VERIFY(use_ceed_domain_paraview,
               "ParaView domain output requires the libCEED point-field path!");
@@ -1424,7 +1428,7 @@ void PostOperator<solver_t>::WriteParaviewFields(double time, int step)
         units.Dimensionalize<Units::ValueType::FREQUENCY>(time) / (2.0 * std::numbers::pi);
   }
   paraview->SetCycle(step);
-  paraview_max_cycle = std::max(paraview_max_cycle, step);
+  *paraview_max_cycle = std::max(*paraview_max_cycle, step);
   paraview->SetTime(paraview_time);
   paraview_bdr->SetCycle(step);
   paraview_bdr->SetTime(paraview_time);
@@ -1464,7 +1468,7 @@ void PostOperator<solver_t>::WriteParaviewFieldsFinal(const ErrorIndicator *indi
   // non-used value to make the step identifiable within the data collection.
   mfem::ParMesh &mesh = E ? *E->ParFESpace()->GetParMesh() : *B->ParFESpace()->GetParMesh();
   mesh::ScopedDimensionalizeMesh dimensional_mesh(mesh, mesh_Lc0);
-  paraview->SetCycle(paraview_max_cycle + 1);
+  paraview->SetCycle(*paraview_max_cycle + 1);
   if (paraview->GetTime() < 1.0)
   {
     paraview->SetTime(99.0);
