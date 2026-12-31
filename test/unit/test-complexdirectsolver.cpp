@@ -279,14 +279,17 @@ TEST_CASE("STRUMPACK lab column orderings", "[strumpack][Serial][Parallel]")
 #if defined(STRUMPACK_USE_PTSCOTCH)
 TEST_CASE("STRUMPACK lab switches", "[strumpack][Serial][Parallel]")
 {
-  // LAB (pts-lab3): the thousands of "STRUMPACKButterflyLevels" set the environment
-  // variables of the STRUMPACK lab patch as documented at ConfigureStrumpackLabSwitches,
+  // LAB (pts-lab3, pts-lab4): the thousands of "STRUMPACKButterflyLevels" set the
+  // environment variables of the STRUMPACK lab patches as documented at
+  // ConfigureStrumpackLabSwitches,
   // the rest is the number of butterfly levels, and the complex arithmetic solver and the
   // real-valued solver solve accurately with the PT-Scotch ordering under each switch and
   // under combinations of them. The variables are unset before and restored after.
   MPI_Comm comm = Mpi::World();
-  const int lab = GENERATE(0, 3, 4, 8, 12, 16, 48, 64, 128, 256, 512, 768, 1024,
-                           4 + 8 + 16 + 64, 4 + 8 + 16 + 32 + 64 + 128 + 512, 2047);
+  const int lab =
+      GENERATE(0, 3, 4, 8, 12, 16, 48, 64, 128, 256, 512, 768, 1024, 4 + 8 + 16 + 64,
+               4 + 8 + 16 + 32 + 64 + 128 + 512, 2047, 2048, 4096, 8192, 16384, 32768,
+               2 + 4 + 8 + 2048 + 4096 + 8192 + 16384, 1 + 2 + 4 + 64 + 32768, 65535);
   CAPTURE(lab);
   auto Expect = [lab](int value, const char *text)
   { return (lab & value) ? text : nullptr; };
@@ -302,7 +305,12 @@ TEST_CASE("STRUMPACK lab switches", "[strumpack][Serial][Parallel]")
       {"STRUMPACK_PTS1_BAL", (lab & 1024) ? "0.05" : Expect(128, "0.1")},
       {"STRUMPACK_PTSCOTCH_NPROCS", nprocs[(lab / 256) & 3]},
       {"STRUMPACK_PTS1_UFACTOR", Expect(1024, "50")},
-      {"STRUMPACK_PTS1_LEAFMAP", Expect(1024, "1")}};
+      {"STRUMPACK_PTS1_LEAFMAP", Expect(1024, "1")},
+      {"STRUMPACK_SETUP_LEAF_GATHER", Expect(2048, "1")},
+      {"STRUMPACK_SETUP_SUBTREE", Expect(4096, "1")},
+      {"STRUMPACK_SETUP_NOWAIT", Expect(8192, "1")},
+      {"STRUMPACK_SETUP_LAZY_BLACS", Expect(16384, "1")},
+      {"STRUMPACK_SETUP_STATS", Expect(32768, "1")}};
   std::vector<std::unique_ptr<ScopedEnvironmentVariable>> restore;
   for (const auto &[name, value] : expected)
   {
@@ -360,6 +368,122 @@ TEST_CASE("STRUMPACK lab switches", "[strumpack][Serial][Parallel]")
   {
     unsetenv(name.c_str());
   }
+  TestComplexDirectSolver(solver, ref, 1.0e-11);
+  CheckVariables();
+}
+
+TEST_CASE("STRUMPACK lab switches of the second key", "[strumpack][Serial][Parallel]")
+{
+  // LAB (pts-lab4): the thousands of "STRUMPACKLossyPrecision" set the environment
+  // variables documented at ConfigureStrumpackLabSwitchesSecondKey, the rest is the
+  // precision, the value 16 flips the selective inversion of a coarse solver, and the
+  // complex arithmetic solver and the real-valued solver solve accurately with each of the
+  // three orderings of the lab build under the switches of both keys. STRUMPACK reads most
+  // of these variables once per process: the first pair of sums has them all, so that a
+  // process which runs only this test case solves with the switches on.
+  MPI_Comm comm = Mpi::World();
+  const auto sums = GENERATE(
+      std::pair{1 + 2 + 4 + 64 + 2048 + 4096 + 8192 + 16384 + 32768,
+                1 + 2 + 8 + 16 + 32 + 256 + 512},
+      std::pair{0, 0}, std::pair{0, 1}, std::pair{0, 2}, std::pair{0, 4}, std::pair{0, 8},
+      std::pair{0, 16}, std::pair{0, 32}, std::pair{0, 64}, std::pair{0, 256},
+      std::pair{0, 512}, std::pair{2, 1 + 4 + 8 + 64 + 512},
+      std::pair{1 + 2 + 4 + 64, 2 + 16 + 32 + 256}, std::pair{0, 1023 - 4 - 64 - 128});
+  const auto reorder =
+      GENERATE(SymbolicFactorization::METIS, SymbolicFactorization::DEFAULT,
+               SymbolicFactorization::PTSCOTCH);
+  const int lab = sums.first, lab2 = sums.second;
+  CAPTURE(lab, lab2, ToString(reorder));
+  auto Expect = [lab2](int value, const char *text)
+  { return (lab2 & value) ? text : nullptr; };
+  const std::vector<std::pair<std::string, const char *>> expected = {
+      {"STRUMPACK_MTB_ISOLATED", Expect(1, "1")},
+      {"STRUMPACK_ISO_FRONTS", (lab2 & 2) ? "8" : Expect(4, "1")},
+      {"STRUMPACK_SOLVE_PROF", Expect(8, "1")},
+      {"STRUMPACK_MAPPING_SEQ_LIMIT", (lab2 & 32) ? "1" : Expect(64, "1.15")},
+      {"STRUMPACK_SOLVE_GEMV", Expect(256, "1")},
+      {"STRUMPACK_SOLVE_KEEP", Expect(512, "1")}};
+  // Variables of the first key, which the solvers below set: restored after the test.
+  const std::vector<std::string> first_key = {
+      "STRUMPACK_PTS1_STATS",     "STRUMPACK_LAB_STATS",         "STRUMPACK_PTS1_SHARED",
+      "STRUMPACK_PTS1_KEEP_ROWS", "STRUMPACK_SETUP_LEAF_GATHER", "STRUMPACK_SETUP_SUBTREE",
+      "STRUMPACK_SETUP_NOWAIT",   "STRUMPACK_SETUP_LAZY_BLACS",  "STRUMPACK_SETUP_STATS"};
+  std::vector<std::unique_ptr<ScopedEnvironmentVariable>> restore;
+  for (const auto &[name, value] : expected)
+  {
+    restore.push_back(std::make_unique<ScopedEnvironmentVariable>(name, nullptr));
+  }
+  for (const auto &name : first_key)
+  {
+    restore.push_back(std::make_unique<ScopedEnvironmentVariable>(name, nullptr));
+  }
+  auto Unset = [&expected]()
+  {
+    for (const auto &[name, value] : expected)
+    {
+      unsetenv(name.c_str());
+    }
+  };
+  auto CheckVariables = [&expected]()
+  {
+    for (const auto &[name, value] : expected)
+    {
+      CAPTURE(name);
+      const char *set = std::getenv(name.c_str());
+      CHECK((set != nullptr) == (value != nullptr));
+      if (set && value)
+      {
+        CHECK(std::string(set) == value);
+      }
+    }
+  };
+
+  // Below 1000 nothing is set; the thousands are removed from the precision.
+  CHECK(ConfigureStrumpackLabSwitchesSecondKey(999) == 999);
+  for (const auto &[name, value] : expected)
+  {
+    CHECK(std::getenv(name.c_str()) == nullptr);
+  }
+  const int butterfly_l = 1000 * lab + 1, lossy_prec = 1000 * lab2 + 12;
+  CHECK(ConfigureStrumpackLabSwitchesSecondKey(lossy_prec) == 12);
+  CheckVariables();
+  Unset();
+
+  // The value 16 flips the selective inversion of a coarse solver, and nothing else does.
+  for (bool selective_inversion : {false, true})
+  {
+    CHECK(GetStrumpackLabSelectiveInversion(selective_inversion, lossy_prec) ==
+          (((lab2 & 16) != 0) != selective_inversion));
+    CHECK(GetStrumpackLabSelectiveInversion(selective_inversion, 12) ==
+          selective_inversion);
+  }
+  const bool selective_inversion = GetStrumpackLabSelectiveInversion(true, lossy_prec);
+
+  {
+    // The real-valued solver sets the variables when it is constructed, and passes the
+    // precision without the thousands to STRUMPACK.
+    struct Probe : public StrumpackSolver
+    {
+      using StrumpackSolver::StrumpackSolver;
+      int Precision() const { return this->solver_->options().lossy_precision(); }
+    };
+    Probe real_solver(comm, reorder, SparseCompression::ZFP, 0.0, butterfly_l, lossy_prec,
+                      true, 0);
+    CheckVariables();
+    CHECK(real_solver.Precision() == 12);
+  }
+  Unset();
+
+  // The complex arithmetic solver sets them when it creates its STRUMPACK solver object,
+  // before the first ordering.
+  StrumpackComplexSolver solver(comm, reorder, SparseCompression::NONE, 0.0, butterfly_l,
+                                lossy_prec, false, true, 0, selective_inversion);
+  MfemWrapperSolver<ComplexOperator> ref(
+      std::make_unique<StrumpackSolver>(comm, reorder, SparseCompression::NONE, 0.0,
+                                        butterfly_l, lossy_prec, true, 0, true,
+                                        selective_inversion),
+      true, true, false, true);
+  Unset();
   TestComplexDirectSolver(solver, ref, 1.0e-11);
   CheckVariables();
 }

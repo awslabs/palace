@@ -51,9 +51,11 @@ int ConfigureStrumpackLabSwitches(int butterfly_l)
   {
     return butterfly_l;
   }
-  // The STRUMPACK lab patch reads environment variables at every ordering and symbolic
-  // factorization. They are set here on every process of the solver, before its first
-  // ordering, and stay set for the run.
+  MFEM_VERIFY(lab < 65536, "The thousands of \"STRUMPACKButterflyLevels\" ("
+                               << lab << ") have a lab value which is not assigned!");
+  // The STRUMPACK lab patches read environment variables, at every ordering and symbolic
+  // factorization or once per process at their first use. They are set here on every
+  // process of the solver, before its first ordering, and stay set for the run.
   std::string acting;
   auto Set = [&acting](const char *name, const char *value, const char *what)
   {
@@ -116,11 +118,112 @@ int ConfigureStrumpackLabSwitches(int butterfly_l)
     Set("STRUMPACK_PTS1_UFACTOR", "50", "hybrid METIS separator imbalance 5%");
     Set("STRUMPACK_PTS1_LEAFMAP", "1", "every leaf on one process");
   }
+  // The setup changes (strumpack_setup_changes.diff): they act with every ordering.
+  if (lab & 2048)
+  {
+    Set("STRUMPACK_SETUP_LEAF_GATHER", "1", "leaf orderings to the node leaders in chunks");
+  }
+  if (lab & 4096)
+  {
+    Set("STRUMPACK_SETUP_SUBTREE", "1", "leaf trees sent per process");
+  }
+  if (lab & 8192)
+  {
+    Set("STRUMPACK_SETUP_NOWAIT", "1", "mapping sends not waited for");
+  }
+  if (lab & 16384)
+  {
+    Set("STRUMPACK_SETUP_LAZY_BLACS", "1", "BLACS contexts on demand");
+  }
+  if (lab & 32768)
+  {
+    Set("STRUMPACK_SETUP_STATS", "1", "setup statistics lines");
+  }
   Mpi::Print(" LAB pts-lab3: STRUMPACK lab switches {:d} for this solver object: {}{}\n",
              lab, acting.empty() ? "none" : acting,
-             (lab & ~3) ? " (ordering switches act with \"ColumnOrdering\": \"PTScotch\")"
-                        : " (no ordering switch)");
+             (lab & 2044) ? " (ordering switches act with \"ColumnOrdering\": \"PTScotch\")"
+                          : " (no ordering switch)");
   return butterfly_l % 1000;
+}
+
+int ConfigureStrumpackLabSwitchesSecondKey(int lossy_prec)
+{
+  const int lab = lossy_prec / 1000;
+  if (lab <= 0)
+  {
+    return lossy_prec;
+  }
+  constexpr int assigned = 1 + 2 + 4 + 8 + 16 + 32 + 64 + 256 + 512;
+  MFEM_VERIFY(!(lab & ~assigned), "The thousands of \"STRUMPACKLossyPrecision\" ("
+                                      << lab
+                                      << ") have a lab value which is not assigned!");
+  MFEM_VERIFY((lab & 6) != 6, "The lab values 2 and 4 of \"STRUMPACKLossyPrecision\" "
+                              "exclude each other!");
+  MFEM_VERIFY((lab & 96) != 96, "The lab values 32 and 64 of \"STRUMPACKLossyPrecision\" "
+                                "exclude each other!");
+  std::string acting;
+  auto Set = [&acting](const char *name, const char *value, const char *what)
+  {
+    setenv(name, value, 1);
+    acting += acting.empty() ? "" : ", ";
+    acting += what;
+  };
+  if (lab & 1)
+  {
+    Set("STRUMPACK_MTB_ISOLATED", "1",
+        "rows without off-diagonal entries dealt to the leaves (tree-parallel METIS)");
+  }
+  if (lab & 2)
+  {
+    Set("STRUMPACK_ISO_FRONTS", "8",
+        "fronts of at most 8 rows without off-diagonal entries");
+  }
+  if (lab & 4)
+  {
+    Set("STRUMPACK_ISO_FRONTS", "1", "one front per row without off-diagonal entries");
+  }
+  if (lab & 8)
+  {
+    Set("STRUMPACK_SOLVE_PROF", "1", "solve profile lines");
+  }
+  if (lab & 16)
+  {
+    // Nothing to set: see GetStrumpackLabSelectiveInversion.
+    acting += acting.empty() ? "" : ", ";
+    acting += "selective inversion of the coarse solvers flipped";
+  }
+  if (lab & 32)
+  {
+    Set("STRUMPACK_MAPPING_SEQ_LIMIT", "1", "mapping limit 1");
+  }
+  if (lab & 64)
+  {
+    Set("STRUMPACK_MAPPING_SEQ_LIMIT", "1.15", "mapping limit 1.15");
+  }
+  if (lab & 256)
+  {
+    Set("STRUMPACK_SOLVE_GEMV", "1", "matrix-vector update products (one column)");
+  }
+  if (lab & 512)
+  {
+    Set("STRUMPACK_SOLVE_KEEP", "1", "work arrays of the sequential solve kept");
+  }
+  Mpi::Print(" LAB pts-lab4: STRUMPACK lab switches of the second key {:d} for this solver "
+             "object: {}\n",
+             lab, acting);
+  return lossy_prec % 1000;
+}
+
+bool GetStrumpackLabSelectiveInversion(bool selective_inversion, int lossy_prec)
+{
+  if (!((lossy_prec / 1000) & 16))
+  {
+    return selective_inversion;
+  }
+  Mpi::Print(" LAB pts-lab4: selective inversion of this STRUMPACK coarse solver object "
+             "flipped: {}\n",
+             selective_inversion ? "off" : "on");
+  return !selective_inversion;
 }
 
 template <typename ScalarType>
@@ -130,8 +233,10 @@ void ConfigureStrumpackCompression(strumpack::SPOptions<ScalarType> &opts,
 {
   // LAB, not for a pull request: a "STRUMPACKButterflyLevels" of 1000 or more carries lab
   // switches in its thousands (see ConfigureStrumpackLabSwitches); the rest is the number
-  // of butterfly levels.
+  // of butterfly levels. The same for "STRUMPACKLossyPrecision" (see
+  // ConfigureStrumpackLabSwitchesSecondKey); the rest is the precision.
   butterfly_l = ConfigureStrumpackLabSwitches(butterfly_l);
+  lossy_prec = ConfigureStrumpackLabSwitchesSecondKey(lossy_prec);
   opts.set_compression(GetCompressionType(compression));
   switch (compression)
   {

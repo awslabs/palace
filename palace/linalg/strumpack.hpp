@@ -28,8 +28,8 @@ void ConfigureStrumpackCompression(strumpack::SPOptions<ScalarType> &opts,
 // variables of the STRUMPACK lab patch (strumpack_lab_switches.diff) on every process of
 // the solver, before its first ordering; they stay set for the run. One log line per solver
 // object names the switches which act. Below 1000 nothing is set and nothing is printed.
-// The ordering switches are for "ColumnOrdering": "PTScotch" (64 and 1024 also reach the
-// tree-parallel METIS ordering); none changes the other orderings.
+// The ordering switches 4 to 1024 are for "ColumnOrdering": "PTScotch" (64 and 1024 also
+// reach the tree-parallel METIS ordering); none changes the other orderings.
 //      1  statistics lines "#PTS1 ND" (wall time of the steps of an ordering) and
 //         "#PTS1 TREE" (hash of the permutation, leaves, separators per level), and
 //         "#PTS1 KEEP" with 64
@@ -55,8 +55,64 @@ void ConfigureStrumpackCompression(strumpack::SPOptions<ScalarType> &opts,
 //         PT-Scotch separators 5% (also with 128) and of the METIS separators of the
 //         hybrid 5%, and every leaf of the distributed tree stays on one process when the
 //         tree has one leaf per process
+// (pts-lab4) The setup changes of strumpack_setup_changes.diff, which act with every
+// ordering of the distributed solver and are read by STRUMPACK once per process:
+//   2048  with the permutation stored once per node (with "PTScotch": together with 4), the
+//         orderings of the subgraphs of the processes go to the first process of every
+//         node in chunks
+//   4096  a process is sent only its own fronts of a leaf of the distributed tree
+//   8192  the sends of the process mapping are not waited for
+//  16384  BLACS contexts of a distributed front on demand
+//  32768  statistics lines "#SETUP MAP", "#SETUP LEAF" (also printed with 2048 to 16384)
 // Example: 14001 is 2 + 4 + 8 with one butterfly level.
 int ConfigureStrumpackLabSwitches(int butterfly_l);
+
+// LAB (pts-lab4), not for a pull request: the same for a second key. A
+// "STRUMPACKLossyPrecision" of 1000 or more carries lab switches in its thousands; the rest
+// is the precision, which this returns (16016 is the value 16 with the default precision).
+// The thousands are a sum of the values below; a value which is not in the list is an
+// error. The environment variables are set on every process of the solver before its first
+// ordering and stay set for the run, so they reach every STRUMPACK solver object of the
+// run; STRUMPACK reads them once per process (the mapping limit: at every symbolic
+// factorization). One log line per solver object names the switches which act.
+//      1  STRUMPACK_MTB_ISOLATED=1: the tree-parallel METIS ordering ("Default") takes the
+//         rows without off-diagonal entries out of the graph and deals them evenly to the
+//         leaves of the distributed tree (strumpack_metis_tree_isolated_lab.diff)
+//      2  STRUMPACK_ISO_FRONTS=8: the rows without off-diagonal entries get fronts of their
+//         own of at most 8 rows, spread below the leaves of the separator tree, for
+//         "METIS", for the leaves of "PTScotch" and, together with 1, for the leaves of
+//         "Default" (strumpack_isolated_rows_lab.diff)
+//      4  STRUMPACK_ISO_FRONTS=1: the same with one front per row, which adds no entry to
+//         the factors (2 and 4 exclude each other)
+//      8  STRUMPACK_SOLVE_PROF=1: lines "#SOLVE ..." with a profile of the distributed
+//         solves (strumpack_solve_profile.diff)
+//     16  the selective inversion of the coarse solvers is flipped: on for a driven
+//     problem,
+//         off for the others (see GetStrumpackLabSelectiveInversion); no variable
+//     32  STRUMPACK_MAPPING_SEQ_LIMIT=1: the proportional mapping limits the work of the
+//         subtree of one process to the smallest possible value
+//         (strumpack_mapping_rule.diff)
+//     64  STRUMPACK_MAPPING_SEQ_LIMIT=1.15: the same limit relaxed by 15% (32 and 64
+//         exclude each other)
+//    256  STRUMPACK_SOLVE_GEMV=1: matrix-vector instead of matrix-matrix products for the
+//         update products of the distributed fronts with inverted factors, in solves with
+//         one right-hand side column: the complex arithmetic solver (the real-valued
+//         coarse solver of a complex system solves with two columns, where this does not
+//         act) (strumpack_solve_fixes.diff)
+//    512  STRUMPACK_SOLVE_KEEP=1: the work arrays of the part of a solve which one process
+//         does alone are kept from one solve to the next (strumpack_solve_fixes.diff)
+// 128 is not assigned. The profile (8) covers the solves of an elimination tree which have
+// as many right-hand side columns as its first solve
+// (strumpack_solve_profile_columns.diff). The statistics lines "#LAB4I", "#LAB6", "#LAB4Z"
+// and "#LAB4C" of the new patches come with the value 2 of "STRUMPACKButterflyLevels".
+int ConfigureStrumpackLabSwitchesSecondKey(int lossy_prec);
+
+// LAB (pts-lab4), not for a pull request: the selective inversion setting of a coarse
+// solver, which is the setting Palace derives from the problem type unless the thousands of
+// "STRUMPACKLossyPrecision" have the value 16, which flips it (with one log line). Only for
+// the coarse solvers of ConfigurePreconditionerSolver: the mode eigenvalue solver, the
+// solver of the PML regions and the mixed precision solver never invert.
+bool GetStrumpackLabSelectiveInversion(bool selective_inversion, int lossy_prec);
 
 // Prepare the PT-Scotch column ordering of STRUMPACK, which calls PT-Scotch without a
 // Scotch context: a Scotch built with threads would then start, and pin, one thread per

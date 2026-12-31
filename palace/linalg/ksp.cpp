@@ -316,7 +316,8 @@ ConfigurePreconditionerSolver(const config::LinearSolverData &linear,
                     linear.strumpack_compression_type, linear.strumpack_lr_tol,
                     linear.strumpack_butterfly_l, linear.strumpack_lossy_precision,
                     linear.reorder_reuse, print, true,
-                    linear.strumpack_selective_inversion);
+                    GetStrumpackLabSelectiveInversion(linear.strumpack_selective_inversion,
+                                                      linear.strumpack_lossy_precision));
               },
               [linear, comm, print]()
               {
@@ -324,7 +325,9 @@ ConfigurePreconditionerSolver(const config::LinearSolverData &linear,
                     comm, linear.sym_factorization, linear.strumpack_compression_type,
                     linear.strumpack_lr_tol, linear.strumpack_butterfly_l,
                     linear.strumpack_lossy_precision, linear.drop_small_entries,
-                    linear.reorder_reuse, print, linear.strumpack_selective_inversion);
+                    linear.reorder_reuse, print,
+                    GetStrumpackLabSelectiveInversion(linear.strumpack_selective_inversion,
+                                                      linear.strumpack_lossy_precision));
               },
               verbose > 0);
           break;
@@ -334,7 +337,8 @@ ConfigurePreconditionerSolver(const config::LinearSolverData &linear,
           linear, comm, linear.sym_factorization, linear.strumpack_compression_type,
           linear.strumpack_lr_tol, linear.strumpack_butterfly_l,
           linear.strumpack_lossy_precision, linear.reorder_reuse, print, true,
-          linear.strumpack_selective_inversion);
+          GetStrumpackLabSelectiveInversion(linear.strumpack_selective_inversion,
+                                            linear.strumpack_lossy_precision));
 #endif
       break;
     case LinearSolver::STRUMPACK_MP:
