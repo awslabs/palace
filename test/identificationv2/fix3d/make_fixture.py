@@ -360,7 +360,11 @@ def harness():
 
 def step_index(W):
     """the store's index process-library.json over every stored build (the harness's listing rule, stored_unlisted;
-    each row from its entry.json as the driver reads it, entry_reading) by the harness's writer, on the template's head."""
+    each row from its entry.json as the driver reads it, entry_reading) by the harness's writer, on the template's head.
+    THE HARNESS IS NOT IN THIS REPOSITORY (SPR_HARNESS): with the tree alone this step cannot run, so a designer cannot
+    re-make the index. THE ROW BELOW IS A COPY of the row the job driver forms for a stored build (the harness's
+    sprrun/build.py, where it lists a build in the index: key, name, entry.json's sha256, state, served, rank and a 3D
+    build's kind); the driver's check of a build's records directory is not run here (the fixture keeps no records)."""
     build, compose = harness()
     st = need(os.path.join(W, "store"))
     with open(need(os.path.join(W, "index-template.json"))) as f:

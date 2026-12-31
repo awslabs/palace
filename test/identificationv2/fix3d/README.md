@@ -63,9 +63,12 @@ default no name hands over) and its levels 2 h and h below the one stamped level
 
 `python-lock.txt`'s Python (numpy, scipy, shapely); Julia with the window mesher's pinned Manifest instantiated
 (`examples/surface_response_library/README.md`); the section mesher's gmsh Python API is the gmsh_jll artifact
-of that environment (`make_fixture.py gmsh_env`). THE INDEX WRITER IS THE RUN HARNESS'S, CALLED BY ITS PATH
-(`sprrun/compose.py` write_index, the tail of the job driver's one writer): INTERIM: the one writer is to move into the
-builders. The legs are the job driver's form made by the generator:
+of that environment (`make_fixture.py gmsh_env`). THE ONE COMMAND CALLS A RUN HARNESS THAT IS NOT IN THIS
+REPOSITORY (SPR_HARNESS): the index's one writer is the harness's job driver, called by its path (`sprrun/compose.py`
+write_index, the tail of that writer), so A DESIGNER WITH THE TREE ALONE CANNOT RE-MAKE THE INDEX (nor the fixture). The
+index's rows are a COPY, in `make_fixture.py step_index`, of the row the job driver forms when it lists a stored build
+(the harness's `sprrun/build.py`); the driver's check of a build's records directory is not run (the fixture keeps no
+records). INTERIM: the one writer is to move into the builders. The legs are the job driver's form made by the generator:
 each leg in `legs/<model>/<leg>/fetched` with `inputs.json` in the harness's form beside it and
 `postpro/palace_config_resolved.json` (paladin's name of the product's `config_resolved.json`). On the cloud
 desktop the whole command ran in one slot of 4 cores and 8 GB.
