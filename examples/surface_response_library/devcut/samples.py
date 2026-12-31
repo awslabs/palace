@@ -436,14 +436,17 @@ def make(D, given, solver=None, scratch=None, recipe_version=None, workers=1, pr
         count = {m["rank"]: m["count"] for m in models}
         forced_pass(models, record, workers_pool, progress, lambda k: job("fit", k, count[k]))   # CHECK_PASS_RULE
         progress.line()
-    finally:
-        try:
-            state.update(done=len(record.units["cut"]), total=len(rows))   # the models cut, kept in the record however it ends
-            progress.stop.set()
-            workers_pool is None or workers_pool.close()
-            _DEVICES.clear()                             # this process's devices (W = 1) are this call's only
-        finally:   # the scratch removed even if a stop lands above
-            shutil.rmtree(tmp, ignore_errors=True)
+    finally:   # the units are made (or the call ends by an error or a stop): its cleanup is not cut by a stop
+        try:   # stops ignored from here (a stop before that takes effect is raised here: the cleanup below still runs)
+            stepend.hold_stops()
+        finally:
+            try:
+                state.update(done=len(record.units["cut"]), total=len(rows))   # the models cut, kept in the record however it ends
+                progress.stop.set()
+                workers_pool is None or workers_pool.close()
+                _DEVICES.clear()                             # this process's devices (W = 1) are this call's only
+            finally:   # the scratch removed even if a stop lands above
+                shutil.rmtree(tmp, ignore_errors=True)
     pool = os.path.join(D, POOL_FILE)
     doc = {"samples_version": SAMPLES_VERSION, "solver": solver, "devices": devs, "plan": {
         "build_list_sha256": sha256(os.path.join(D, "build-list.tsv")), "models": len(rows),

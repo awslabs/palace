@@ -388,6 +388,29 @@ class NoScratchLeft(unittest.TestCase):
                     self.assertEqual(os.listdir(scratch), [])
 
 
+    def test_a_stop_as_the_scratch_folder_is_removed_is_ignored_the_folder_removed_and_the_file_written(self):
+        real = samples.shutil.rmtree
+
+        def stop_then_remove(path, *a, **k):   # a SIGTERM as make's cleanup removes its scratch (the units all made)
+            os.path.basename(path).startswith("samples-") and os.kill(os.getpid(), signal.SIGTERM)
+            return real(path, *a, **k)
+        with tempfile.TemporaryDirectory() as t:
+            dev, scratch = device(os.path.join(t, "d.npz"), "a" * 64), os.path.join(t, "scratch")
+            os.mkdir(scratch)
+            D, ps = plan_dir(os.path.join(t, "p"), list(KINDS)), patches()
+            before = stepend.stop_on_signals()
+            for q in ps:
+                q.start()
+            try:
+                with open(os.devnull, "w") as quiet, mock.patch.object(samples.shutil, "rmtree", stop_then_remove):
+                    samples.make(D, [(None, dev)], "MUMPS", scratch, workers=2, progress=samples.Progress(quiet))
+            finally:
+                for q in ps:
+                    q.stop()
+                stepend.restore_signals(before)
+            self.assertEqual(os.listdir(scratch), [])
+            self.assertTrue(os.path.isfile(os.path.join(D, samples.SAMPLES_FILE)))
+
 class WholeBesideRecord(unittest.TestCase):
     def test_a_stop_after_the_rename_is_ignored_and_a_restart_beside_the_record_ends_with_the_same_file(self):
         def ended_here(record):   # a SIGTERM as the record is to be removed, which is left as a SIGKILL there leaves it
@@ -412,3 +435,4 @@ class WholeBesideRecord(unittest.TestCase):
             h = signal.getsignal(signal.SIGTERM)
             run(plan_dir(os.path.join(t, "q"), list(KINDS)), dev, 1)
             self.assertIs(signal.getsignal(signal.SIGTERM), h)   # make alone (no step's handler set) holds no stop
+
