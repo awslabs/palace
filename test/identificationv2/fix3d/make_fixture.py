@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
 # SPDX-License-Identifier: Apache-2.0
-"""THE GENERATOR OF THE FIXTURE FIX3D-A (lane fixture-3d, package P1): the device's mesh, the product's PreflightOnly,
+"""THE GENERATOR OF THE FIXTURE FIX3D-A (a synthetic device whose plan serves stored 3D models): the device's mesh, the product's PreflightOnly,
 the plan of its 3D models and of its sections, the builders' steps of each model at the TEST RECIPE
 (fixture_recipe.py), the legs, the entries, the index and MANIFEST.tsv, into test/data/identificationv2/fix3d.
 
@@ -12,7 +12,7 @@ Each step reads only what the steps before it wrote under WORK, refuses an outpu
 WORK/steps.tsv (step, wall seconds, the largest resident size of the step's process and of its children in MB).
 Environment: PALACE (the palace launcher script of a build of this tree), LAUNCH (an MPI launch form up to the rank
 count, e.g. 'plaunch -np'), NP (ranks, default 4), JULIA (default julia), SPR_HARNESS (the run harness's directory: the
-index writer, INTERIM by ruling FX-R2 (a))."""
+index writer, INTERIM: the one writer is to move into the builders)."""
 import hashlib
 import json
 import os
@@ -33,7 +33,7 @@ LAYOUT = "fix3d-a"
 SET = "fix3d"
 R_UM = 1.9           # the matching radius of record (EdgeDistances)
 T_R = 0.02           # the matching tolerance of record
-NOT_BUILT_SERIAL = 1   # the NOT-BUILT window's serial (FX-R4: its only build)
+NOT_BUILT_SERIAL = 1   # the NOT-BUILT window's serial (its only build)
 SINGLE = {"OMP_NUM_THREADS": "1", "OPENBLAS_NUM_THREADS": "1", "MKL_NUM_THREADS": "1", "JULIA_NUM_THREADS": "1"}
 
 
@@ -183,7 +183,7 @@ def step_device(W):
 
 def step_model(W, rank):
     """RANK's model by the builders' steps that devcut.prepare runs (mesh, configure, traces, plan), at the test recipe:
-    ONE corner level (no --levels), no check sample (no samples step: FX-R2), the limit form NONE."""
+    ONE corner level (no --levels), no check sample (no samples step: no accuracy is claimed), the limit form NONE."""
     FR.builders_path()
     from devcut import build_library as BL
     from devcut import prepare
@@ -273,7 +273,7 @@ def step_entry(W, rank, serial=1, end_word="DONE"):
     """RANK's entry into W/store by the builders' entry writer (devcut.entry.write_entry) under the test recipe, handed
     what the job driver hands it (sprrun/build.py write_entry): the plan's row file + the build list's fields, and each
     leg's fetched directory with its end word and its cost in 192-core node-hours (the legs' cores x wall). END_WORD
-    other than DONE stores the model NOT-BUILT (cause LEG) under SERIAL: the fixture's one NOT-BUILT window (FX-R1 Q2)."""
+    other than DONE stores the model NOT-BUILT (cause LEG) under SERIAL: the fixture's one NOT-BUILT window."""
     FR.builders_path()
     from devcut import entry, prepare
     D = need(os.path.join(W, "plan3d"))
@@ -303,7 +303,8 @@ def step_entry(W, rank, serial=1, end_word="DONE"):
 
 def step_notbuilt(W, rank):
     """RANK's build stored NOT-BUILT, serial SERIAL: its legs handed NOT-RUN, the run harness's word for a leg that did
-    not run (they are not run: cause LEG); the window whose stations the sections serve (FX-R1 Q2, FX-R3)."""
+    not run (they are not run: cause LEG); the window the product then reads raw on this device (no 3D owner here holds a station
+    run of its own)."""
     step_entry(W, rank, serial=NOT_BUILT_SERIAL, end_word="NOT-RUN")
 
 
@@ -348,7 +349,7 @@ def node_build_child(argv):
 def harness():
     """the run harness's index writer by its path (SPR_HARNESS: sprrun/compose.py write_index = the tail of the job
     driver's one writer sprrun/build.py index: the one order, the served marks, its own index check, the rename). INTERIM
-    (ruling FX-R2 (a); MINORS 282: the one writer is to move into the builders)."""
+    (the one writer is to move into the builders)."""
     h = os.environ.get("SPR_HARNESS")
     if not h or not os.path.isfile(os.path.join(h, "sprrun", "compose.py")):
         raise Refused("SPR_HARNESS: %r is not the run harness's directory (sprrun/compose.py)" % h)
@@ -380,7 +381,7 @@ def step_index(W):
     print("INDEX %s Entries3D=%d Sections=%d" % (path, len(idx["Entries3D"]), len(idx["Sections"])), flush=True)
 
 
-EXPECTED = {("3d", 2): "BUILT", ("3d", 0): "BUILT", ("3d", 3): "NOT-BUILT", ("sections", 0): "BUILT"}   # FX-R4's form
+EXPECTED = {("3d", 2): "BUILT", ("3d", 0): "BUILT", ("3d", 3): "NOT-BUILT", ("sections", 0): "BUILT"}   # the stored form
 
 
 def layers_of(stamps):
@@ -463,7 +464,7 @@ def step_collect(W):
             if os.path.isfile(os.path.join(st, r["name"], n)):
                 shutil.copyfile(os.path.join(st, r["name"], n), os.path.join(out, "store", r["name"], n))
     files = sorted(os.path.relpath(os.path.join(d, n), out) for d, _, fs in os.walk(out) for n in fs)
-    lines = ["# THE FIXTURE FIX3D-A (lane fixture-3d, package P1): made by test/identificationv2/fix3d/make_fixture.sh; its test",
+    lines = ["# THE FIXTURE FIX3D-A (a synthetic device): made by test/identificationv2/fix3d/make_fixture.sh; its test",
              "# recipe (NOT a recipe of the builders): %s" % json.dumps(FR.constants(), sort_keys=True), tools_line(),
              "# file\tbytes\tsha256"]
     lines += ["%s\t%d\t%s" % (p, os.path.getsize(os.path.join(out, p)), sha256(os.path.join(out, p))) for p in files]

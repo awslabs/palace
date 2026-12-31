@@ -1,16 +1,16 @@
 // Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
 // SPDX-License-Identifier: Apache-2.0
 
-// THE FIXTURE FIX3D-A (lane fixture-3d, package P1; rulings FX-R1 to FX-R4): a synthetic
-// device (a pad in a pocket of the ground plane, two ground fingers, a round hole, a port
-// face; no chip data) whose store holds the builders' own entries at a TEST RECIPE
-// (test/identificationv2/fix3d: the generator, its recipe and README): the island's corner
-// K1 and the finger roots' window W2 BUILT, the finger ends' window W1 stored NOT-BUILT,
-// the pocket's corner K2 not built (its key absent), the straight section built and the
-// hole's curved one not. The cases: the product's plan of the device against the store; the
-// store read with every check on every rank and a planted byte of each pinned file refused
-// by name; the fixture's bytes against MANIFEST.tsv; the store refused at load for the
-// public single-transmon library's layers (the test store's process is synthetic).
+// THE FIXTURE FIX3D-A: a synthetic device (a pad in a pocket of the ground plane, two
+// ground fingers, a round hole, a port face; no chip data) whose store holds the builders'
+// own entries at a TEST RECIPE (test/identificationv2/fix3d: the generator, its recipe and
+// README): the island's corner K1 and the finger roots' window W2 BUILT, the finger ends'
+// window W1 stored NOT-BUILT, the pocket's corner K2 not built (its key absent), the
+// straight section built and the hole's curved one not. The cases: the product's plan of
+// the device against the store; the store read with every check on every rank and a planted
+// byte of each pinned file refused by name; the fixture's bytes against MANIFEST.tsv; the
+// store refused at load for the public single-transmon library's layers (the test store's
+// process is synthetic).
 
 #include <algorithm>
 #include <array>
@@ -171,8 +171,8 @@ TEST_CASE_METHOD(palace::test::PerRankTempDir,
     served[key].insert(plan.owner_by[i]);
   }
   // K1 and W2 by their builds; W1 by its NOT-BUILT build (no 3D owner of this device has a
-  // station run of its own, so a NOT-BUILT one is RAW by that word: WR-R61 (ii)); K2, whose
-  // key the store lacks, RAW by the lookup's NO-MODEL.
+  // station run of its own, so a NOT-BUILT one is RAW by that word); K2, whose key the
+  // store lacks, RAW by the lookup's NO-MODEL.
   INFO("members " << json(members).dump());
   CHECK(members == std::map<std::string, int>{
                        {kK1, 4}, {kW2, 4}, {"none: NOT-BUILT", 2}, {"none: NO-MODEL", 4}});

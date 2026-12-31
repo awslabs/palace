@@ -2104,14 +2104,14 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
 
 #### New Features
 
-  - THE FIXTURE FIX3D-A, A SYNTHETIC DEVICE SERVED BY THE BUILDERS' OWN ENTRIES (lane
-    fixture-3d, package P1; rulings FX-R1 to FX-R4): a pad in a pocket of the ground plane, two
-    ground fingers, a round hole and a port face (no chip data), its thin mesh, configuration
+  - THE FIXTURE FIX3D-A, A SYNTHETIC DEVICE SERVED BY THE BUILDERS' OWN ENTRIES: a pad in a
+    pocket of the ground plane, two ground fingers, a round hole and a port face (no chip
+    data), its thin mesh, configuration
     and a store of the builders' own entries at a TEST RECIPE defined in its generator
     (`test/identificationv2/fix3d/`; not in the builders' recipe table: one corner level, Order
     2, a coarser first row and wall bound, the product's one mode count, SYNTHETIC interface
     layers): the island's corner and the finger roots' window BUILT, the finger ends' window
-    NOT-BUILT, the straight section (`test/data/identificationv2/fix3d/`, 11,741,903 B with its
+    NOT-BUILT, the straight section (`test/data/identificationv2/fix3d/`, 11,741,894 B with its
     MANIFEST.tsv). New unit cases (`test-identificationv2fix3d.cpp`): the product's plan of the
     device against the store, the store read with every check and a planted byte of each pinned
     file refused by name, the bytes against MANIFEST.tsv, and the load check refusing the store

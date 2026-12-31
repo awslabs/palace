@@ -1,4 +1,4 @@
-# THE FIXTURE FIX3D-A (lane fixture-3d, package P1): made by test/identificationv2/fix3d/make_fixture.sh; its test
+# THE FIXTURE FIX3D-A (a synthetic device): made by test/identificationv2/fix3d/make_fixture.sh; its test
 # recipe (NOT a recipe of the builders): {"corner_levels": [], "first_row_um": [0.04, 1.0], "interface_layers": {"MA": [0.005, 6.0], "MS": [0.005, 8.0], "SA": [0.005, 5.0]}, "limit_form": "NONE", "mode_count": 160, "name": "test-fixture-1", "name_v2": "test-fixture-1-v2", "order_3d": 2, "section_levels_um": [0.002], "section_name": "test-fixture-1-sec", "section_name_v2": "test-fixture-1-sec-v2", "wall_dz_max_R": 4.0}
 # tools: python 3.13.12 numpy 2.5.5; palace binary sha256 7e39d091c42668eb7e2f7f2e6bb59954cd9ace0db600dc469cbd2c8d8cc977b8; harness sprrun/compose.py 267b225a171c425245b79302c9235ec3ba2bda6fcbe9365f014279c2c2ce0840 build.py 59c717adf1201f70082ce26659cb06b9f0d05a081e77b285f5bc50cd7340a8c5
 # file	bytes	sha256

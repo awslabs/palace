@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
 # SPDX-License-Identifier: Apache-2.0
-"""THE TEST RECIPE of the fixture FIX3D-A (lane fixture-3d, package P1; rulings FX-R1 (i)-(iii), FX-R2, FX-R3).
+"""THE TEST RECIPE of the fixture FIX3D-A (a synthetic device whose plan serves stored 3D models).
 
 A TEST RECIPE, NOT A RECIPE OF THE BUILDERS: it is defined here, as explicit constants, and is not in the builders'
 recipe table (examples/surface_response_library/devcut/recipe.py); no command of the builders names or reaches it. Its
@@ -11,18 +11,18 @@ the generator's process only (`patched`); NO BUILDER FILE IS CHANGED. Every outp
 afterwards (make_fixture.py check-store): a constant that did not reach a builder fails the generator by name.
 
 What the recipe changes against the builders' release recipes, and why:
-  - the name NAME in every entry's name and stamps (FX-R1 (iii));
+  - the name NAME in every entry's name and stamps (the mark of a test recipe);
   - ONE corner level (r only) and the limit form NONE, no check sample, no far check leg, no element-order legs, no
-    count check (FX-R2): the stored response is level r's alone; the fixture claims NO accuracy of any kind;
-  - the 3D legs at Order 2 (FX-R2; the release: 4), the base row's (r, t) = FIRST_ROW_UM and the wall bound
-    WALL_DZ_MAX_R (FX-R3; the release: (0.01, 0.25) um and 1 R; every retry row the test's base numbers): the legs
+    count check: the stored response is level r's alone; the fixture claims NO accuracy of any kind;
+  - the 3D legs at Order 2 (the release: 4), the base row's (r, t) = FIRST_ROW_UM and the wall bound
+    WALL_DZ_MAX_R (the release: (0.01, 0.25) um and 1 R; every retry row the test's base numbers): the legs
     run on the desktop and the walls (V = K x wall nodes x 8 B) stay small (README.md: the gates that refused
     coarser numbers);
   - THE PROCESS: the interface layers (thickness and permittivity of SA, MS, MA) are SYNTHETIC: no fabricated process
-    of ours, so the reader's load check refuses this store for any real configuration (FX-R1 (ii)); the metal profile
+    of ours, so the reader's load check refuses this store for any real configuration; the metal profile
     (film, over-etch, sidewall, roundings) stays the builders' own (devcut.recipe.check_profile refuses another by
     name; the load check prints the profile and compares the layers and the substrate);
-  - the mode count stays the product's one count (FX-R3: identificationv2library.hpp kModeCount = 160; a library of
+  - the mode count stays the product's one count (identificationv2library.hpp kModeCount = 160; a library of
     another count stops a run at load and its entries fail the lookup's K-SHORT).
 The sections keep the section builder's own element order (sections2d.build.ORDER, a dataclass default no name of
 the builders hands over); their library form is the recipe's (NONE, one stamped level; the section builder adds the
@@ -42,7 +42,7 @@ NAME = "test-fixture-1"                 # the meshes' recipe (build.json recipe.
 NAME_V2 = "test-fixture-1-v2"           # a version-2 3D entry's recipe segment (as -12 is -11's)
 SECTION_NAME = "test-fixture-1-sec"     # the sections' recipe version (sections2d.store.RECIPE_VERSION's place)
 SECTION_NAME_V2 = "test-fixture-1-sec-v2"
-MODE_COUNT = 160                        # the product's one count (unchanged: FX-R3)
+MODE_COUNT = 160                        # the product's one count (unchanged)
 CORNER_LEVELS = ()                      # one corner level: r alone
 LIMIT_FORM = "NONE"                     # one level: no extrapolation
 ORDER_3D = 2                            # the 3D legs' Solver.Order
