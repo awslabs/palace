@@ -167,6 +167,24 @@ function cure_ends_matched(curves)
     end
     return length(CURE_ENDS[]) - length(unmatched) - length(folded), unmatched, folded
 end
+# THE THICK MESH'S CURE RECORD (band.cure; devcut/build.py cure_record sums it into build.json far.cure): the ends given,
+# matched and unmatched; each unmatched end with its distance (um) from the nearest metal curve, or, for an end of the
+# fold form, from the end point it lies beside ('vertex') with the bound; the stations the cure made, those inside a
+# ladder, the shortest interval it made; STATIONS = the mesh's stations along its metal curves. Without a folded end the
+# record is today's, pair for pair.
+function cure_band_record(curves, stations::Int)
+    cure_matched, cure_unmatched, cure_folded = cure_ends_matched(curves)
+    unmatched_ends = [Dict("x" => u[1], "y" => u[2], "distance_um" => u[3]) for u in cure_unmatched]
+    isempty(cure_folded) || (unmatched_ends = vcat(unmatched_ends, [
+        Dict("x" => f[1], "y" => f[2], "distance_um" => f[5], "vertex" => [f[3], f[4]], "fold_bound_um" => f[6])
+        for f in cure_folded]))
+    return Dict(
+        "ends" => length(CURE_ENDS[]), "matched" => cure_matched,
+        "unmatched" => length(cure_unmatched) + length(cure_folded), "unmatched_ends" => unmatched_ends,
+        "cut_stations" => CURE_RECORD[].cuts, "in_ladder" => CURE_RECORD[].in_ladder,
+        "shortest_interval_um" => isfinite(CURE_RECORD[].shortest_um) ? CURE_RECORD[].shortest_um : nothing,
+        "stations" => stations)
+end
 
 # THE FAR-MESH LAW (the far recipe's form "law": devcut/mesher.jl far_plane_sizes sets FAR_LAW[] for each plan mesh
 # of a cut of that form; nothing: every hook below is inert). Along a metal curve the station spacing at a

@@ -96,3 +96,23 @@ end
         @test cured(e, ends, w; phi_a=wb) == cured(e, ends, NO_WEDGES; phi_a=wb)
     end
 end
+@testset "the thick mesh's cure record: today's pair for pair without a fold; the fold form's fields with one" begin
+    e, w = STAR[1], Dict((Int32(1), Int32(10)) => 0.5pi)
+    P.CURE_ENDS[], P.CURE_SIDE_WEDGES[], P.CURE_RECORD[] = [(0.5, 0.0), (0.5, 2.0e-5)], w, P.CURE_ZERO
+    P.cure_curve_nodes(e, T, RAD, 0.5pi, NaN)
+    m, un = P.cure_ends_matched([e])   # the record as the mesher wrote it before the fold form, pair for pair
+    old = Dict("ends" => length(P.CURE_ENDS[]), "matched" => m, "unmatched" => length(un),
+               "unmatched_ends" => [Dict("x" => u[1], "y" => u[2], "distance_um" => u[3]) for u in un],
+               "cut_stations" => P.CURE_RECORD[].cuts, "in_ladder" => P.CURE_RECORD[].in_ladder,
+               "shortest_interval_um" => isfinite(P.CURE_RECORD[].shortest_um) ? P.CURE_RECORD[].shortest_um : nothing,
+               "stations" => 7)
+    @test P.JSON.json(P.cure_band_record([e], 7), 2) == P.JSON.json(old, 2)
+    P.CURE_ENDS[], P.CURE_RECORD[] = [(0.004, 0.0), (0.5, 0.0), (0.5, 2.0e-5)], P.CURE_ZERO
+    P.cure_curve_nodes(e, T, RAD, 0.5pi, NaN)
+    rec = P.cure_band_record([e], 7)
+    P.CURE_ENDS[], P.CURE_SIDE_WEDGES[] = Tuple{Float64, Float64}[], NO_WEDGES
+    @test rec["ends"] == 3 && rec["matched"] == 1 && rec["unmatched"] == 2 && rec["cut_stations"] == 1
+    u = rec["unmatched_ends"]
+    @test length(u) == 2 && u[1]["y"] == 2.0e-5 && !haskey(u[1], "vertex")
+    @test u[2]["x"] == 0.004 && u[2]["vertex"] == [0.0, 0.0] && u[2]["distance_um"] == 0.004 && u[2]["fold_bound_um"] ≈ RAD
+end

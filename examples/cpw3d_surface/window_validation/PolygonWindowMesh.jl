@@ -1893,17 +1893,7 @@ function mesh_plan(
                     get(vertex_angles, c.points[1], NaN), get(vertex_angles, c.points[2], NaN); row_law=row_law)[1])
                 for c in curves if c.metal; init=0)))
         if !isempty(CURE_ENDS[])   # far_law.jl: the cure's stations and ends of this mesh (the far recipe only)
-            cure_matched, cure_unmatched, cure_folded = cure_ends_matched(curves)
-            unmatched_ends = [Dict("x" => u[1], "y" => u[2], "distance_um" => u[3]) for u in cure_unmatched]
-            isempty(cure_folded) || (unmatched_ends = vcat(unmatched_ends, [   # the fold form: the end, its joint, the bound
-                Dict("x" => f[1], "y" => f[2], "distance_um" => f[5], "vertex" => [f[3], f[4]], "fold_bound_um" => f[6])
-                for f in cure_folded]))
-            band_record["cure"] = Dict(
-                "ends" => length(CURE_ENDS[]), "matched" => cure_matched,
-                "unmatched" => length(cure_unmatched) + length(cure_folded), "unmatched_ends" => unmatched_ends,
-                "cut_stations" => CURE_RECORD[].cuts, "in_ladder" => CURE_RECORD[].in_ladder,
-                "shortest_interval_um" => isfinite(CURE_RECORD[].shortest_um) ? CURE_RECORD[].shortest_um : nothing,
-                "stations" => sum(length(v) for v in values(nodes_by_curve); init=0))
+            band_record["cure"] = cure_band_record(curves, sum(length(v) for v in values(nodes_by_curve); init=0))
         end
         statistics = BandStatistics()
         band_triangles = 0
