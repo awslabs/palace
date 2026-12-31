@@ -1049,6 +1049,19 @@ std::vector<StretchApplication> ApplySectionsAtStations(
           sf.amplitudes = ProjectWallLoad(b.stored, b.prepared, sf.load, use.potential);
           sf.energies = OwnedSlotEnergies(b.stored, sf.amplitudes, std::vector<int>{0});
           std::vector<double>().swap(sf.load);  // Q3 (WR-R58): no reader after this
+          if (settings.consume_amplitudes && b.cell.state == CellState::kRead)
+          {
+            try  // the amplitudes' one later reader: the run's cell form energy (W5)
+            {
+              sf.cell = OwnedCellEnergy(b.cell, sf.amplitudes, std::vector<int>{0});
+              std::vector<double>().swap(sf.amplitudes);  // no reader after this
+            }
+            catch (const std::logic_error &)
+            {
+              // Refused (a sub-slot or rows the cell form lacks): the amplitudes are kept
+              // and the records' own reading refuses them where it reads them.
+            }
+          }
         }
       }
       // THE STATION SUMS (design note 19.6): the sub-intervals in order, a sub-interval's

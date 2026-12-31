@@ -601,7 +601,8 @@ SubIntervalEnergies(const StretchApplication &app, const StretchStations &at, st
 
 // A run's cell form energy at part f (W5; page F8): SUM w_j a_j^T D a_j (ResponseEnergy on
 // the section's one owned sub-slot's D) over its p + 1 stations (set 0) in Gauss order,
-// the stations of a left-out sub-interval adding none (SubIntervalEnergies' rule).
+// the stations of a left-out sub-interval adding none (SubIntervalEnergies' rule); a
+// station's term as the walk formed it where it did (its amplitudes then dropped).
 double RunCellEnergy(const StretchApplication &app, const StretchStations &at,
                      std::size_t f, const StoredCell &cell)
 {
@@ -620,8 +621,10 @@ double RunCellEnergy(const StretchApplication &app, const StretchStations &at,
   {
     if (st[j].set == 0 && left_out[st[j].interval] == 0)
     {
-      const auto &a = app.stations[j].fields.at(f).amplitudes;
-      energy += st[j].weight * OwnedCellEnergy(cell, a, std::vector<int>{0});
+      const auto &x = app.stations[j].fields.at(f);
+      energy +=
+          st[j].weight *
+          (x.cell ? *x.cell : OwnedCellEnergy(cell, x.amplitudes, std::vector<int>{0}));
     }
   }
   return energy;
@@ -1504,7 +1507,7 @@ ServedEnergies ServeEnergies(mfem::ParMesh &mesh, const ServingRoute &route,
   Mpi::GlobalSum(1, &rows_sections, comm);
   part_lap = std::chrono::steady_clock::now();
   const StationWalkSettings walk = {kInFaceToleranceOverR * R * ls, kDeltaOutOverR * R * ls,
-                                    ls, settings.models.t_um};
+                                    ls, settings.models.t_um, true};
   const bool own = !section_fields.empty();  // a Maxwell run's (WR-R10)
   SectionApplicationBytes passing;           // the call's holders (log only)
   auto apps = ApplySectionsAtStations(

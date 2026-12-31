@@ -550,7 +550,7 @@ StationRun RunStations(mfem::ParMesh &mesh, const std::vector<SectionStretch> &s
                        const HeldEntries &held, const Field &g, int order,
                        double length_scale = 1.0, double t_um = 0.0,
                        const SectionIntegrand &integrand = {},
-                       SectionApplicationBytes *bytes = nullptr)
+                       SectionApplicationBytes *bytes = nullptr, bool consume = false)
 {
   StationRun run;
   const double R = 1.0, tau = kInFaceToleranceOverR * R, ls = length_scale;
@@ -571,7 +571,7 @@ StationRun RunStations(mfem::ParMesh &mesh, const std::vector<SectionStretch> &s
   const std::array<double, 1> excitation = {1.0};
   run.apps = ApplySectionsAtStations(
       mesh, stretches, run.blocks, run.stations, held, fields, excitation,
-      {tau * ls, kDeltaOutOverR * R * ls, ls, t_um}, integrand, bytes);
+      {tau * ls, kDeltaOutOverR * R * ls, ls, t_um, consume}, integrand, bytes);
   return run;
 }
 
@@ -2320,4 +2320,87 @@ TEST_CASE(
   CHECK(sum[1] > 0.0);
   CHECK(sum[5] > 0.0);
   CHECK(sum[6] == 0.0);
+}
+
+TEST_CASE(
+    "IdentificationV2 stations: a station's amplitudes consumed where its cell form's "
+    "energy is formed, the same bits otherwise",
+    "[identificationv2][Serial][Parallel]")
+{
+  // The walk told to consume the amplitudes (the serving's form) on a build whose cell form
+  // is read (planted: D = its own SA Q of slot 0) and on one whose cell form is not: every
+  // station and field of the first whose amplitudes the walk forms keeps none, its cell
+  // energy being OwnedCellEnergy of the amplitudes the walk not told keeps, to the bit; the
+  // second keeps its amplitudes and forms no cell energy; the loads, energies, group
+  // potentials and sums are the same bits in both forms, in every partition.
+  HeldEntries held;
+  StoredBuild planted = SectionBuild("read", 3.0, 6, 6);
+  planted.cell.state = CellState::kRead;
+  planted.cell.sub_slots.resize(1);
+  for (const auto &r : planted.stored.responses)
+  {
+    planted.cell.sub_slots[0].D =
+        (r.type == "SA" && r.slot == 0) ? r.Q : planted.cell.sub_slots[0].D;
+  }
+  REQUIRE_FALSE(planted.cell.sub_slots[0].D.empty());
+  held.builds.emplace("read", planted);
+  held.builds.emplace("sec", SectionBuild("sec", 3.0, 6, 6));
+  const std::vector<SectionStretch> stretches = {
+      Stretch(0, "read", {0, 0, 0, 20, 0, 0}, 1.0, 19.0, 1, 1, {{10, -5, 0}, {10, 5, 0}}),
+      Stretch(5, "sec", {4, -5, 2, 4, 5, 2}, 0.0, 10.0, 1, 1, {{7, 0, 2}, {1, 0, 2}})};
+  const BoxSpec box;
+  const auto same = [](const std::vector<TypeEnergy> &a, const std::vector<TypeEnergy> &b)
+  {
+    bool equal = a.size() == b.size();
+    for (std::size_t t = 0; equal && t < a.size(); t++)
+    {
+      equal = a[t].type == b[t].type && a[t].energy == b[t].energy;
+    }
+    return equal;
+  };
+  ForEachPartition(
+      [&](bool renumbered) { return Box(box, renumbered); },
+      [&](mfem::ParMesh &mesh)
+      {
+        const auto kept = RunStations(mesh, stretches, held, Quadratic, 2);
+        const auto used =
+            RunStations(mesh, stretches, held, Quadratic, 2, 1.0, 0.0, {}, nullptr, true);
+        REQUIRE(kept.apps.size() == used.apps.size());
+        double formed = 0.0, untold = 0.0;
+        for (std::size_t a = 0; a < kept.apps.size(); a++)
+        {
+          const auto &k = kept.apps[a], &u = used.apps[a];
+          const bool read = stretches[k.stretch].build == "read";
+          REQUIRE(k.stations.size() == u.stations.size());
+          for (std::size_t j = 0; j < k.stations.size(); j++)
+          {
+            for (std::size_t f = 0; f < k.stations[j].fields.size(); f++)
+            {
+              const auto &x = k.stations[j].fields[f], &y = u.stations[j].fields.at(f);
+              CHECK((x.load == y.load && same(x.energies, y.energies) && !x.cell));
+              if (read && !x.amplitudes.empty())
+              {
+                CHECK(y.amplitudes.empty());
+                CHECK((y.cell && *y.cell == OwnedCellEnergy(planted.cell, x.amplitudes,
+                                                            std::vector<int>{0})));
+                formed += 1.0;
+                continue;
+              }
+              CHECK((y.amplitudes == x.amplitudes && !y.cell));
+              untold += read ? 0.0 : 1.0;
+            }
+          }
+          for (std::size_t f = 0; f < k.groups.size(); f++)
+          {
+            CHECK((k.groups[f].potential == u.groups.at(f).potential &&
+                   k.groups[f].spread == u.groups[f].spread &&
+                   same(k.sums.at(f)[0], u.sums.at(f)[0]) &&
+                   same(k.sums[f][1], u.sums[f][1])));
+          }
+        }
+        std::array<double, 2> counts = {formed, untold};
+        Mpi::GlobalSum(2, counts.data(), mesh.GetComm());
+        CHECK(counts[0] > 0.0);
+        CHECK(counts[1] > 0.0);
+      });
 }

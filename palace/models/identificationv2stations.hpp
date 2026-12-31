@@ -248,22 +248,29 @@ std::array<double, 6> MeshVertexBox(mfem::ParMesh &mesh, double length_scale);
 // (the seeds' and the probes' offsets 2 tau), delta_out = kDeltaOutOverR R (the box reach
 // of the walk, and THE CLIP BAR: a station whose wall no piece covers over more than
 // delta_out is CLIPPED); length_scale: um to the mesh's unit; t_um the matching tolerance
-// (um; the contact runs' readable bar 2 t, ContactReadable: rulings WR-R27, WM-R12).
+// (um; the contact runs' readable bar 2 t, ContactReadable: rulings WR-R27, WM-R12);
+// consume_amplitudes: a station's amplitudes at a field are dropped once its cell form's
+// energy (OwnedCellEnergy over the owned slot 0, the one later reader of them: the run's
+// cell form energy) is formed where its build's cell form is read (D-READ).
 struct StationWalkSettings
 {
   double tau = 0.0, delta_out = 0.0, length_scale = 1.0, t_um = 0.0;
+  bool consume_amplitudes = false;
 };
 
 // ONE STATION AT ONE FIELD (design note 4.1, 7.4): the load b (one value a knot; emptied
 // once the K-vector is formed from it: Q3, ruling WR-R58), the
 // K-vector a = (alpha, beta) in the stored row order, the energies per interface type over
-// the owned slot 0 (J per 1-um slice). A STATION: CLIPPED when its uncovered wall length
+// the owned slot 0 (J per 1-um slice); `cell`, the cell form's energy over the owned slot 0
+// where it is formed in the walk (consume_amplitudes; the amplitudes then emptied). A
+// STATION: CLIPPED when its uncovered wall length
 // (um) exceeds the clip bar (ruling BR-R1 (2a) = P10BC-R15: left out of the sums, counted;
 // the fallback is commit p7-7's); per field its values.
 struct StationField
 {
   std::vector<double> load, amplitudes;
   std::vector<TypeEnergy> energies;
+  std::optional<double> cell;
 };
 struct StationRecord
 {
