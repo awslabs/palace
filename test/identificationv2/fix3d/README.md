@@ -24,7 +24,9 @@ Its constants are the generator's (no designer can select a test recipe); it is 
 of the builders names it. They reach the builders' own functions as the builders' own tests run them under
 other constants (`mock.patch.object` on the builders' names, `fixture_recipe.patched`, inside the
 generator's process only); NO BUILDER FILE IS CHANGED. The step `check-store` then reads every output against
-the constants and fails by name where one did not reach a builder.
+the constants and fails by name where one did not reach a builder; it also reads what was MADE, not only the
+constants handed over: each model's mesher's record (the first row (r, t) as meshed, the wall's interval 4 R), each
+BUILT 3D entry's V (161 rows, a column a wall node) and the section's stamped levels (0.004, 0.002 um).
 
 | constant | test recipe | the release's | why |
 |---|---|---|---|

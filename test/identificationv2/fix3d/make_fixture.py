@@ -13,6 +13,7 @@ WORK/steps.tsv (step, wall seconds, the largest resident size of the step's proc
 Environment: PALACE (the palace launcher script of a build of this tree), LAUNCH (an MPI launch form up to the rank
 count, e.g. 'plaunch -np'), NP (ranks, default 4), JULIA (default julia), SPR_HARNESS (the run harness's directory: the
 index writer, INTERIM: the one writer is to move into the builders)."""
+import glob
 import hashlib
 import json
 import os
@@ -395,7 +396,11 @@ def layers_of(stamps):
 def step_check(W):
     """EVERY OUTPUT AGAINST THE TEST RECIPE (fixture_recipe.py): a constant that did not reach a builder fails here, by
     name: the index's process, form and count; each stored build's name, state, stamps, levels, K and recorded recipe;
-    each 3D leg's Order and layers; the section's SMP layers (its key is the product's only with the index's layers)."""
+    each 3D leg's Order and layers; the section's SMP layers (its key is the product's only with the index's layers).
+    And WHAT WAS MADE, not only the constants the recipe hands over: each model's mesher's record (the first row (r, t) as
+    meshed, the wall's interval WALL_DZ_MAX_R x R), each BUILT 3D entry's V (K + 1 rows, a column a wall node) and the
+    section's stamped levels."""
+    import numpy
     bad, st = [], need(os.path.join(W, "store"))
     with open(need(os.path.join(st, "process-library.json"))) as f:
         idx = json.load(f)
@@ -421,8 +426,25 @@ def step_check(W):
                 bad.append("%s: recorded recipe %r" % (r["name"], {k: rc.get(k) for k in ("recipe_version", "wall_dz_max_R")}))
             if top == "3d" and e["state"] == "BUILT" and e["limit"]["levels_um"] != [FR.FIRST_ROW_UM[0]]:
                 bad.append("%s: levels %r (one corner level, r)" % (r["name"], e["limit"]["levels_um"]))
+            if top == "3d" and e["state"] == "BUILT":  # WHAT WAS MADE: the stored wall's V, K + 1 rows, a column a node
+                with numpy.load(os.path.join(st, r["name"], "entry.npz")) as z:
+                    v, x = z["V"].shape, z["X"].shape
+                bad += ["%s: V %r, X %r" % (r["name"], v, x)] if v != (FR.MODE_COUNT + 1, x[0]) else []
+            if top == "sections":  # the stamped levels as made: the recipe's, the builders' 2 h before a single h
+                lv = list(FR.SECTION_LEVELS_UM)
+                lv = ([2.0 * lv[0]] if len(lv) == 1 else []) + lv
+                bad += ["%s: levels %r, not %r" % (r["name"], e["limit"]["levels_um"], lv)] if e["limit"]["levels_um"] != lv else []
     bad += ["store: %r, expected %r" % (got, EXPECTED)] if got != EXPECTED else []
     for m in sorted(os.listdir(os.path.join(W, "models"))):
+        records = sorted(glob.glob(os.path.join(W, "models", m, "mesh", "*", "mesh-base.json")))
+        bad += ["%s: no mesher's record" % m] if not records else []
+        for path in records:  # WHAT WAS MESHED: the first row (r, t) and the wall's interval WALL_DZ_MAX_R x R
+            with open(path) as f:
+                mb = json.load(f)
+            made = (mb["radial_um"], mb["tangential_um"], mb["z_interval_max_um"])
+            want_mb = (FR.FIRST_ROW_UM[0], FR.FIRST_ROW_UM[1], FR.WALL_DZ_MAX_R * R_UM)
+            bad += ["%s: meshed %r, not %r" % (path, made, want_mb)] if any(
+                abs(u - w) > 1e-9 * max(1.0, abs(w)) for u, w in zip(made, want_mb)) else []
         legs = leg_rows(os.path.join(W, "models", m))
         bad += ["%s: legs %r (r alone)" % (m, [l for l, _ in legs])] if [l for l, _ in legs] != ["thick-r"] else []
         for leg, cfg in legs:
