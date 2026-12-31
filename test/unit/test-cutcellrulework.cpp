@@ -769,6 +769,68 @@ TEST_CASE("CutCellRule work the kept gradients are MFEM's evaluations to the bit
   CHECK_THROWS_AS(shapes.Gradient(h2, ir.IntPoint(0)), mfem::ErrorException);
 }
 
+// The byte law of a table of gradients and of one of vector shapes AT ITS BOUND, on the
+// entries of one element: an entry's bytes (the smallest table that keeps one point) are
+// at least its doubles and within 512 B more (the key, the two values' headers, the map's
+// link and hash and a bucket: about 140 B on a 64-bit build); a table of exactly k entries
+// keeps k distinct points and evaluates the next past the cap (on every reading), a table
+// a byte smaller keeps k - 1.
+TEST_CASE("CutCellRule work a table's byte law holds at its bound", "[CutCell][Serial]")
+{
+  using Table = cutcell::ReferenceValueTable;
+  const mfem::H1_TetrahedronElement h2(2);
+  const mfem::ND_TetrahedronElement nd2(2);
+  const mfem::IntegrationRule &ir = mfem::IntRules.Get(mfem::Geometry::TETRAHEDRON, 8);
+  constexpr std::size_t k = 5;
+  REQUIRE(static_cast<std::size_t>(ir.GetNPoints()) > k);
+  for (const bool vector : {false, true})
+  {
+    INFO((vector ? "vector shapes" : "gradients"));
+    const mfem::FiniteElement &fe =
+        vector ? static_cast<const mfem::FiniteElement &>(nd2) : h2;
+    const auto make = [vector](std::size_t bytes)
+    { return vector ? Table::VectorShapes(bytes) : Table::Gradients(bytes); };
+    const auto ask = [&](Table &table, std::size_t i)
+    {
+      const auto &ip = ir.IntPoint(static_cast<int>(i));
+      const mfem::DenseMatrix &m =
+          vector ? table.VectorShape(fe, ip) : table.Gradient(fe, ip);
+      CHECK(m.Height() == fe.GetDof());
+    };
+    std::size_t none = 0, one = std::size_t{1} << 20;  // tables keeping no point, one
+    while (one - none > 1)
+    {
+      const std::size_t bytes = none + (one - none) / 2;
+      auto table = make(bytes);
+      ask(table, 0);
+      (table.Kept() == 1 ? one : none) = bytes;
+    }
+    const std::size_t entry = one;
+    const std::size_t doubles =
+        sizeof(double) * static_cast<std::size_t>(fe.GetDof() * fe.GetDim());
+    INFO("entry " << entry << " B, doubles " << doubles << " B");
+    CHECK(entry > doubles);
+    CHECK(entry <= doubles + 512);
+    auto exact = make(k * entry);
+    for (int pass = 0; pass < 2; pass++)
+    {
+      for (std::size_t i = 0; i <= k; i++)
+      {
+        ask(exact, i);
+      }
+    }
+    CHECK(exact.Kept() == k);
+    CHECK(exact.PastCap() == 2);
+    auto smaller = make(k * entry - 1);
+    for (std::size_t i = 0; i <= k; i++)
+    {
+      ask(smaller, i);
+    }
+    CHECK(smaller.Kept() == k - 1);
+    CHECK(smaller.PastCap() == 2);
+  }
+}
+
 // The potential's kept integrand (PotentialDensity) against GetGradient's (the old body)
 // BIT FOR BIT: at every point of a rule of order 2p + 1 on every element visited in order
 // and again out of order (e, e', e), and on boundary elements (GetGradient's own), on
