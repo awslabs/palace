@@ -816,10 +816,12 @@ MaxwellServedEnergies ServeMaxwellEnergies(mfem::ParMesh &mesh, const ServingRou
     }
     StopOnAnyRank(mesh.GetComm(), error);
   };
+  // The census, the finish and the pieces of places once, after the pass's last group (the
+  // finish's scale is one over the pass; the pieces follow the finish).
   out.served = ServeEnergies(mesh, route, plan, options, {}, {}, settings,
                              out.walls->Placements(MaxwellChunkConsumer(state)),
-                             parts.size(), out.walls->Sections(finish), parts,
-                             MaxwellSectionIntegrand(sections), state.placing);
+                             parts.size(), {}, parts, MaxwellSectionIntegrand(sections),
+                             state.placing, out.walls->Sections(finish));
   out.read_bytes = MaxwellReadBytes(state.reads, sections);  // M1 MAJOR-1's law
   return out;
 }

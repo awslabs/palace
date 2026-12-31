@@ -9,6 +9,7 @@
 #include <cstdint>
 #include <functional>
 #include <map>
+#include <memory>
 #include <optional>
 #include <span>
 #include <string>
@@ -17,8 +18,15 @@
 #include "models/identificationv2contactruns.hpp"
 #include "models/identificationv2walk.hpp"
 
+namespace palace
+{
+class DistributedPointLocator;
+}  // namespace palace
+
 namespace palace::identv2
 {
+
+class WalkMesh;
 
 //
 // THE SECTIONS AT THEIR STATIONS (package P7, commit p7-5; design note 7.1, 7.3, 7.4, 7.5,
@@ -364,6 +372,38 @@ struct SectionIntegrand
       foot;
 };
 
+// THE PASS'S MESH TABLES, made once a pass and lent to each of its groups' applications
+// (each the same for every group): the walk's tables (their exact-test cells made on first
+// use), the walls census's knot unit and, on first need, the point locator by cell (a
+// point's answer is the locator's, per point). Collective: the constructor, and Locator()
+// where every rank asks it.
+class StationWalkTables
+{
+public:
+  explicit StationWalkTables(mfem::ParMesh &mesh);
+  ~StationWalkTables();
+  WalkMesh &Walk() { return *walk; }
+  double KnotUnit() const { return knot_unit; }
+  DistributedPointLocator &Locator();
+  // Its tables' bytes as their vectors' sizes (a memory count, log only).
+  double HeldBytes() const;
+
+private:
+  mfem::ParMesh &mesh;
+  std::unique_ptr<WalkMesh> walk;
+  double knot_unit = 0.0;
+  std::unique_ptr<DistributedPointLocator> locator;
+};
+
+// ONE APPLICATION'S PASSING HOLDERS' BYTES (a memory count, log only), a rank's, each at
+// its largest within the call: the seeds and their records, the walked pieces (with their
+// cells' visits), the values' exchange's records sent and got, the pieces sorted by owned
+// item.
+struct SectionApplicationBytes
+{
+  double seeds = 0.0, walked = 0.0, sent = 0.0, got = 0.0, pieces = 0.0;
+};
+
 // THE SECTIONS AT THEIR STATIONS OF THIS RANK'S BLOCK (design note 7.3, 7.4, 19.6): per
 // stretch the owner rank holds (rank_of), each station's wall placed and cut into its
 // sub-segments, each group's reading points as probes 2 tau long along +e_z; each item
@@ -375,13 +415,17 @@ struct SectionIntegrand
 // item's pieces by (t0, t1) and assembles b in the fixed order: BIT-EQUAL at every rank
 // count and partition given the same field. `excitation`: per field its largest potential
 // (the group spread's bar). Scalar fields; with `integrand` any fields it reads
-// (`excitation` then unread: it may be empty). Collective.
+// (`excitation` then unread: it may be empty). `group` (empty: every run): a run of this
+// rank is applied where its flag is not 0 (the section pass's groups of runs). `tables`:
+// the pass's mesh tables lent to the call (null: made for the call alone); `bytes`: its
+// passing holders' bytes (log only; null: not given). Collective.
 std::vector<StretchApplication> ApplySectionsAtStations(
     mfem::ParMesh &mesh, const std::vector<SectionStretch> &stretches,
     std::span<const int> rank_of, const std::vector<StretchStations> &stations,
     const HeldEntries &held, std::span<const mfem::ParGridFunction *const> fields,
     std::span<const double> excitation, const StationWalkSettings &settings,
-    const SectionIntegrand &integrand = {});
+    const SectionIntegrand &integrand = {}, std::span<const std::uint8_t> group = {},
+    StationWalkTables *tables = nullptr, SectionApplicationBytes *bytes = nullptr);
 
 // THE BINARY64 DEVELOPER DUMP OF THE SECTIONS (design note 14, T18-a; ruling P7-R13; the 3D
 // form's OwnerDumpFiles, followed): one OwnerDumpRecord a served station and field (owner,

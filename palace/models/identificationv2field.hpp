@@ -424,6 +424,19 @@ void HoldEntries(HeldEntries &held, const fs::path &store, const StoreIndex &ind
                  const std::vector<std::string> &names, const StoreReadOptions &options,
                  const std::map<std::string, EntryFiles> *files = nullptr);
 
+// A HELD BUILD'S BYTES (a memory law's count; no value reads it), as its vectors' sizes:
+// `heavy`, what ReleaseHeavyMembers gives back; `residue`, the other arrays it keeps; the
+// entry's JSON tree is not counted.
+struct HeldBuildBytes
+{
+  double heavy = 0.0, residue = 0.0;
+};
+HeldBuildBytes HeldBytesOf(const StoredBuild &build);
+// Gives back a held build's heavy members (the stored rows, the responses' Q, the prepared
+// entry's rows and masses, the segments, the sheet flags) and keeps the rest (the row,
+// refusal, entry, flags and words, X, group and the other arrays, the cell form).
+void ReleaseHeavyMembers(StoredBuild &build);
+
 // B's form of a frame (O, M): O two floats without -0.0, M two rows of two floats, each
 // entry canonical (C3), |M M^T - I| <= 1e-12 entrywise; R1 of problem.frames, and package
 // P6's library read of a 3D entry's frame (review 1 of lane P6b, MINOR-3).

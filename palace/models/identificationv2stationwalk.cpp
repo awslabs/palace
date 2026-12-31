@@ -596,19 +596,45 @@ double SectionContactDeparture(std::span<const ContactRun> runs,
   return ContactRunDeparture(runs, std::span(&phi, 1), std::span(&V, 1), drive);
 }
 
+StationWalkTables::StationWalkTables(mfem::ParMesh &mesh_)
+  : mesh(mesh_), walk(std::make_unique<WalkMesh>(mesh_)), knot_unit(WalkedKnotUnit(mesh_))
+{
+}
+
+StationWalkTables::~StationWalkTables() = default;
+
+DistributedPointLocator &StationWalkTables::Locator()
+{
+  if (!locator)
+  {
+    locator = std::make_unique<DistributedPointLocator>(
+        mesh, 3, 0, &PointsAcceptedByImageOnRank(),
+        DistributedPointLocator::kCellLengthFromMesh);
+  }
+  return *locator;
+}
+
+double StationWalkTables::HeldBytes() const
+{
+  return walk->HeldBytes() + (locator ? locator->HeldBytes() : 0.0);
+}
+
 std::vector<StretchApplication> ApplySectionsAtStations(
     mfem::ParMesh &mesh, const std::vector<SectionStretch> &stretches,
     std::span<const int> rank_of, const std::vector<StretchStations> &stations,
     const HeldEntries &held, std::span<const mfem::ParGridFunction *const> fields,
     std::span<const double> excitation, const StationWalkSettings &settings,
-    const SectionIntegrand &integrand)
+    const SectionIntegrand &integrand, std::span<const std::uint8_t> group,
+    StationWalkTables *tables, SectionApplicationBytes *bytes)
 {
   MPI_Comm comm = mesh.GetComm();
   const int size = Mpi::Size(comm), rank = Mpi::Rank(comm);
   const std::size_t F = fields.size();
   MFEM_VERIFY(F >= 1 && fields[0] &&
                   (excitation.size() == F || (integrand.station && excitation.empty())) &&
-                  rank_of.size() == stretches.size() && stations.size() == stretches.size(),
+                  rank_of.size() == stretches.size() &&
+                  stations.size() == stretches.size() &&
+                  (group.empty() || group.size() == stretches.size()),
               "The sections at their stations need a field, its excitation and a rank and "
               "stations a stretch!");
   const int order = fields[0]->ParFESpace()->GetMaxElementOrder(), m = order + 1;
@@ -635,7 +661,7 @@ std::vector<StretchApplication> ApplySectionsAtStations(
   };
   for (std::size_t i = 0; i < stretches.size(); i++)
   {
-    if (rank_of[i] != rank)
+    if (rank_of[i] != rank || (!group.empty() && group[i] == 0))
     {
       continue;
     }
@@ -702,9 +728,13 @@ std::vector<StretchApplication> ApplySectionsAtStations(
     apps.push_back(std::move(app));
   }
   // THE SEEDS (one per item end), located; each found seed starts its item in the holding
-  // cell's rank.
-  WalkMesh walk(mesh);
-  const double knot_unit = WalkedKnotUnit(mesh);  // the walls census's band (collective)
+  // cell's rank. The mesh's tables: the pass's lent ones, else the call's own.
+  SectionApplicationBytes counted;  // the passing holders' bytes (log only)
+  counted.seeds = 8.0 * static_cast<double>(seeds.size() + records.size());
+  std::optional<StationWalkTables> own;
+  StationWalkTables &made = (tables != nullptr) ? *tables : own.emplace(mesh);
+  WalkMesh &walk = made.Walk();
+  const double knot_unit = made.KnotUnit();  // the walls census's band (collective)
   std::vector<std::vector<double>> to(size);
   double count = static_cast<double>(seeds.size());
   Mpi::GlobalSum(1, &count, comm);
@@ -719,9 +749,7 @@ std::vector<StretchApplication> ApplySectionsAtStations(
         xyz(static_cast<int>(d * n + i)) = seeds[3 * i + d];
       }
     }
-    DistributedPointLocator locator(mesh, 3, 0, &PointsAcceptedByImageOnRank(),
-                                    DistributedPointLocator::kCellLengthFromMesh);
-    const auto found = locator.Locate(xyz, nullptr, false);
+    const auto found = made.Locator().Locate(xyz, nullptr, false);
     for (std::size_t i = 0; i < n; i++)
     {
       if (found.owners[i] < size && found.elements[i] >= 0)
@@ -735,6 +763,12 @@ std::vector<StretchApplication> ApplySectionsAtStations(
   }
   SegmentWalker walker(walk, settings.delta_out);
   WalkSegments(walker, std::move(to), comm);
+  for (const auto &item : walker.items)
+  {
+    counted.walked +=
+        static_cast<double>(sizeof(int) * (item.visited.size() + item.forwarded.size()) +
+                            sizeof(item.pieces[0]) * item.pieces.size());
+  }
   // THE PER-PIECE VALUES (design note 7.4 (2)): each held piece evaluated by its cell's
   // rank at its p + 1 parameters, every field; one record a piece to the item's owner: id,
   // t0, t1, then the values field after field.
@@ -779,7 +813,15 @@ std::vector<StretchApplication> ApplySectionsAtStations(
       r.insert(r.end(), knot.begin(), knot.end());  // the walls census's report
     }
   }
+  for (const auto &r : to)
+  {
+    counted.sent += 8.0 * static_cast<double>(r.size());
+  }
   const auto from = Exchange(std::move(to), comm);
+  for (const auto &r : from)
+  {
+    counted.got += 8.0 * static_cast<double>(r.size());
+  }
   // Per owned item its pieces, sorted by (t0, t1, values): the order every partition gives.
   const std::size_t record = 3 + F * m + kWalkedKnotPieceValues;
   std::vector<std::vector<std::vector<double>>> pieces(owned.size());
@@ -794,6 +836,15 @@ std::vector<StretchApplication> ApplySectionsAtStations(
   for (auto &p : pieces)
   {
     std::sort(p.begin(), p.end());
+    counted.pieces += static_cast<double>(sizeof(p[0]) * p.size());
+    for (const auto &x : p)
+    {
+      counted.pieces += 8.0 * static_cast<double>(x.size());
+    }
+  }
+  if (bytes != nullptr)
+  {
+    *bytes = counted;
   }
   const auto values = [&](std::size_t id, std::size_t fi)
   {

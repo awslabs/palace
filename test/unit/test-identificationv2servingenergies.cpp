@@ -8,6 +8,7 @@
 #include <limits>
 #include <map>
 #include <memory>
+#include <numeric>
 #include <string>
 #include <string_view>
 #include <tuple>
@@ -16,9 +17,11 @@
 #include <catch2/catch_test_macros.hpp>
 #include "fixtures.hpp"
 #include "identificationv2checkedentriestesting.hpp"
+#include "identificationv2servedbitstesting.hpp"
 #include "models/identificationv2library.hpp"
 #include "models/identificationv2servingenergies.hpp"
 #include "models/identificationv2servingplacing.hpp"
+#include "models/identificationv2wallscensus.hpp"
 #include "utils/communication.hpp"
 
 namespace palace::identv2
@@ -1102,35 +1105,151 @@ TEST_CASE_METHOD(
   }
   const std::vector<double> excitation = {1.0, 1.0};
   const ServingRunSettings settings = {Settings(), 4, 1.9};
-  const auto run = [&](mfem::ParMesh &mesh, PlacingBooked *placing = nullptr)
+  std::size_t last_calls = 0, last_finishes = 0;  // the hook's and the finish's calls
+  std::vector<std::size_t> last_sizes;            // its applications a call
+  std::vector<double> last_bytes;                 // a run's application bytes, in order
+  double last_heavy = -1.0;                       // the heavy bytes held at its first call
+  std::map<std::string, std::size_t> last_refused;  // a JSON-SHA build's first call
+  const auto run = [&](mfem::ParMesh &mesh, PlacingBooked *placing = nullptr,
+                       const ServingRunSettings *with = nullptr,
+                       WallsCensus *walls = nullptr)
   {
     DeviceFields fields(mesh);
-    // The part count given (WR-R7: the same as the fields'), the section hook once a rank.
-    std::size_t pass_calls = 0;
-    auto served = ServeEnergies(
-        mesh, route, Mpi::Root(mesh.GetComm()) ? plan : ServingPlan(), Options(),
-        fields.pointers, excitation, settings, {}, excitation.size(),
-        [&](const SectionPass &pass)
+    // The part count given (the same as the fields'), the section hook once a group.
+    std::size_t pass_calls = 0, finishes = 0;
+    last_sizes.clear(), last_bytes.clear(), last_heavy = -1.0, last_refused.clear();
+    const SectionConsumer hook = [&](const SectionPass &pass)
+    {
+      pass_calls++;
+      last_sizes.push_back(pass.applications.size());
+      for (const auto &a : pass.applications)
+      {
+        const auto &st = pass.stretches.at(a.stretch);
+        last_bytes.push_back(SectionRunBytes(
+            pass.stations.at(a.stretch).stations.size(),
+            pass.held.builds.at(st.build).stored.X.size() / 2, excitation.size()));
+      }
+      for (const auto &[name, b] : pass.held.builds)
+      {
+        last_heavy = (pass_calls == 1) ? std::max(last_heavy, 0.0) + HeldBytesOf(b).heavy
+                                       : last_heavy;
+        if (b.refusal && b.refusal->check == "JSON-SHA")
         {
-          pass_calls++;
-          CHECK(pass.stations.size() == pass.stretches.size());
-          CHECK(pass.applications.size() <= pass.stretches.size());
-          for (const auto &st : pass.stretches)  // set where the run's rank took its build
-          {
-            if (st.build == section && st.polyline == plan.stretches[0].stretch.polyline)
-            {
-              CHECK(st.unread_places == std::vector<std::uint8_t>{3, 5});
-            }
-          }
-        },
-        {}, {}, placing);
-    CHECK(pass_calls == 1);
+          last_refused.emplace(name, pass_calls);
+        }
+      }
+      CHECK(pass.stations.size() == pass.stretches.size());
+      CHECK(pass.applications.size() <= pass.stretches.size());
+      for (const auto &st : pass.stretches)  // set where the run's rank took its build
+      {
+        if (st.build == section && st.polyline == plan.stretches[0].stretch.polyline)
+        {
+          CHECK(st.unread_places == std::vector<std::uint8_t>{3, 5});
+        }
+      }
+    };
+    auto served =
+        ServeEnergies(mesh, route, Mpi::Root(mesh.GetComm()) ? plan : ServingPlan(),
+                      Options(), fields.pointers, excitation, with ? *with : settings, {},
+                      excitation.size(), walls ? walls->Sections(hook) : hook, {}, {},
+                      placing, [&](const SectionPass &) { finishes++; });
+    CHECK((with != nullptr || pass_calls == 1));
+    last_calls = pass_calls, last_finishes = finishes;
     return served;
   };
   auto whole_serial = DeviceBox(6), serial = DeviceBox(6);
   mfem::ParMesh whole(MPI_COMM_SELF, whole_serial), mesh(MPI_COMM_WORLD, serial);
   const auto reference = run(whole);
   const auto got = run(mesh);
+  // THE SECTION PASS IN GROUPS (a memory law): at one rank, bounds that close the first
+  // group after 1, 2 and 3 runs (counted from the one call: the heavy bytes its first run
+  // reads, each run's application bytes) and a bound of 1 B (every run above it: each its
+  // own group) give the one call's records and runs to the bit and its walls census (the
+  // pieces, the keys in order, the readings); the hook once a group, the finish once.
+  const auto census_bits = [](const WallsCensus &w, const ServedEnergies &s)
+  {
+    return ServedBits()
+        .Put(w.Keys())
+        .Put(w.Readings(s.records))
+        .Put(w.PlacesPieces(s.records))
+        .out;
+  };
+  {
+    WallsCensus base(whole, settings.R_um, settings.models.length_scale);
+    const auto a = run(whole, nullptr, nullptr, &base);
+    REQUIRE((last_calls == 1 && last_finishes == 1 && last_sizes.size() == 1));
+    REQUIRE((last_sizes[0] == 4 && last_bytes.size() == 4 && last_heavy > 0.0));
+    CHECK((ServedBits().Put(a).out == ServedBits().Put(reference).out));
+    const std::string a_census = census_bits(base, a);
+    const auto r = last_bytes;
+    std::vector<double> bounds = {1.0};
+    for (std::size_t k = 0; k < 3; k++)
+    {
+      bounds.push_back(last_heavy + std::accumulate(r.begin(), r.begin() + k + 1, 0.0));
+    }
+    const std::array<std::size_t, 4> first = {1, 1, 2, 3};
+    for (std::size_t i = 0; i < bounds.size(); i++)
+    {
+      CAPTURE(i, bounds[i]);
+      ServingRunSettings with = settings;
+      with.section_group_bytes = bounds[i];
+      WallsCensus walls(whole, settings.R_um, settings.models.length_scale);
+      const auto b = run(whole, nullptr, &with, &walls);
+      REQUIRE(!last_sizes.empty());
+      CHECK(last_sizes[0] == first[i]);
+      CHECK(std::accumulate(last_sizes.begin(), last_sizes.end(), std::size_t{0}) == 4);
+      CHECK((i > 0 || last_sizes == std::vector<std::size_t>{1, 1, 1, 1}));
+      CHECK((last_calls == last_sizes.size() && last_finishes == 1));
+      CHECK((ServedBits().Put(a).out == ServedBits().Put(b).out));
+      CHECK((census_bits(walls, b) == a_census));
+    }
+  }
+  // On all ranks: every run its own group against one call (a rank's groups follow its own
+  // runs; a rank holding fewer enters the later groups empty, and one holding none every
+  // group: at 5 ranks or more, for four runs).
+  {
+    ServingRunSettings tiny = settings;
+    tiny.section_group_bytes = 1.0;
+    WallsCensus one(mesh, settings.R_um, settings.models.length_scale),
+        many(mesh, settings.R_um, settings.models.length_scale);
+    const auto a = run(mesh, nullptr, nullptr, &one);
+    CHECK((last_calls == 1 && last_finishes == 1));
+    const auto b = run(mesh, nullptr, &tiny, &many);
+    auto calls = static_cast<double>(last_calls), least = -calls;
+    auto empty = static_cast<double>(std::count(last_sizes.begin(), last_sizes.end(), 0));
+    Mpi::GlobalMax(1, &calls, MPI_COMM_WORLD), Mpi::GlobalMax(1, &least, MPI_COMM_WORLD);
+    Mpi::GlobalSum(1, &empty, MPI_COMM_WORLD);
+    CHECK((calls == -least && calls >= 1.0 && last_finishes == 1));
+    CHECK((Mpi::Size(MPI_COMM_WORLD) < 5 || empty >= 1.0));
+    CHECK((ServedBits().Put(a).out == ServedBits().Put(b).out));
+    CHECK((ServedBits().Put(a).out == ServedBits().Put(got).out));
+    const std::string x = census_bits(one, a), y = census_bits(many, b);
+    CHECK((x == y));
+  }
+  // A RE-PINNED ROW IN A LATER GROUP: run 3 offers first a 3D build whose rows pin other
+  // bytes than the route's checked entry (the library changed during the run): held refused
+  // (JSON-SHA) in the group that reads it (a later one at one rank, every run its own
+  // group; the first in one call), its section taken; the records and runs those of one
+  // call to the bit.
+  {
+    REQUIRE(route.checked.contains(kThreeGroups));
+    const auto checked = route.checked;
+    const auto builds = plan.stretches[3].builds;
+    route.checked.at(kThreeGroups).sha256 = std::string(64, '0');
+    plan.stretches[3].builds.insert(plan.stretches[3].builds.begin(), kThreeGroups);
+    ServingRunSettings tiny = settings;
+    tiny.section_group_bytes = 1.0;
+    const auto a = run(whole);
+    CHECK(last_refused == std::map<std::string, std::size_t>{{kThreeGroups, 1}});
+    const auto b = run(whole, nullptr, &tiny);
+    REQUIRE(last_refused.size() == 1);
+    CHECK((last_refused.contains(kThreeGroups) && last_refused.at(kThreeGroups) > 1));
+    CAPTURE(last_calls, last_refused.at(kThreeGroups));
+    CHECK((ServedBits().Put(a).out == ServedBits().Put(b).out));
+    const auto c = run(mesh), d = run(mesh, nullptr, &tiny);
+    CHECK((ServedBits().Put(c).out == ServedBits().Put(d).out));
+    route.checked = checked, plan.stretches[3].builds = builds;
+  }
   // WR-R10: the section pass reads section_fields where they are given (the excitations
   // then empty): today's call, without an integrand, refuses that.
   {
@@ -1923,6 +2042,86 @@ TEST_CASE("IdentificationV2 serving THE KEPT TERMS' SLACK: the fields that keep 
     last = kept;
   }
   CHECK(last == 3);
+}
+
+TEST_CASE(
+    "IdentificationV2 serving THE SECTION PASS'S GROUPS' LAW by known answer: a run's "
+    "application bytes, the bound, a group's close",
+    "[identificationv2][Serial]")
+{
+  // kSectionKnotBytes, counted: a knot edge (8 B) once, a station's load (8 B) a part.
+  CHECK((kSectionKnotBytes.once == 8.0 && kSectionKnotBytes.a_part == 8.0));
+  CHECK(SectionRunBytes(3, 100, 1) == 3.0 * 100.0 * 16.0);
+  CHECK(SectionRunBytes(3, 100, 4) == 3.0 * 100.0 * 40.0);  // a Maxwell batch's parts
+  CHECK((SectionRunBytes(0, 100, 2) == 0.0 && SectionRunBytes(5, 0, 2) == 0.0));
+  // The bound: the chunk, never above the settings' most; at least 1 byte.
+  const double inf = std::numeric_limits<double>::infinity();
+  CHECK(SectionGroupBound(71.2e6, inf) == 71.2e6);  // a product run's: the chunk
+  CHECK(SectionGroupBound(71.2e6, 1.0e3) == 1.0e3);
+  CHECK((SectionGroupBound(0.5, inf) == 1.0 && SectionGroupBound(71.2e6, 0.0) == 1.0));
+  CHECK(SectionGroupBound(std::numeric_limits<double>::quiet_NaN(), inf) == 1.0);
+  // A group closes before a run only when it holds one and the two counts exceed the bound
+  // (equal stays); the first run of a group is taken whatever its bytes.
+  CHECK_FALSE(SectionGroupClosesBefore(false, 5.0e9, 5.0e9, 1.0));
+  CHECK_FALSE(SectionGroupClosesBefore(true, 60.0, 40.0, 100.0));
+  CHECK(SectionGroupClosesBefore(true, 60.0, 40.5, 100.0));
+  CHECK(SectionGroupClosesBefore(true, 100.5, 0.0, 100.0));
+  CHECK(SectionGroupClosesBefore(true, 0.0, 100.5, 100.0));
+}
+
+TEST_CASE("IdentificationV2 serving A HELD SECTION'S HEAVY MEMBERS GIVEN BACK: "
+          "ReleaseHeavyMembers keeps every other member, HeldBytesOf counts both parts",
+          "[identificationv2][Serial]")
+{
+  const auto index = ReadStoreIndex(EnergiesStore(), Options());
+  const auto row = std::find_if(index.rows.begin(), index.rows.end(), [](const auto &r)
+                                { return r.family == "SECTION" && r.state == "BUILT"; });
+  REQUIRE(row != index.rows.end());
+  HeldEntries held;
+  HoldEntries(held, EnergiesStore(), index, {row->name}, Options());
+  const StoredBuild &b = held.builds.at(row->name);
+  REQUIRE((b.has_arrays && !b.refusal && b.prepared.accepted));
+  StoredBuild r = b;
+  const auto before = HeldBytesOf(b);
+  ReleaseHeavyMembers(r);
+  const auto after = HeldBytesOf(r);
+  double q =
+      0.0;  // the heavy part by hand: rows, the responses' Q, prepared, segments, sheet
+  for (const auto &x : b.stored.responses)
+  {
+    q += 8.0 * static_cast<double>(x.Q.size());
+  }
+  for (const auto &x : b.segments)
+  {
+    q += 8.0 * static_cast<double>(x.size());
+  }
+  q += 8.0 * static_cast<double>(b.stored.rows.size() + b.prepared.mass_reference.size() +
+                                 b.prepared.mass_lift.size()) +
+       4.0 * static_cast<double>(b.prepared.mode_row.size() + b.prepared.lift_row.size()) +
+       static_cast<double>(b.sheet.size());
+  CHECK((before.heavy == q && before.heavy > 0.0 && before.residue > 0.0));
+  CHECK((after.heavy == 0.0 && after.residue == before.residue));
+  CHECK((r.stored.rows.empty() && r.segments.empty() && r.sheet.empty() &&
+         r.prepared.mass_reference.empty() && r.prepared.mode_row.empty()));
+  REQUIRE(r.stored.responses.size() == b.stored.responses.size());
+  for (std::size_t i = 0; i < r.stored.responses.size(); i++)
+  {
+    const auto &x = r.stored.responses[i], &y = b.stored.responses[i];
+    CHECK((x.Q.empty() && x.slot == y.slot && x.type == y.type &&
+           x.check_energy == y.check_energy));
+  }
+  // What a run's records and checks read after its last group stays (bits and words).
+  CHECK((r.row.name == b.row.name && r.row.family == b.row.family && !r.refusal &&
+         r.entry == b.entry && r.has_arrays && r.prepared.accepted &&
+         r.prepared.refusal == b.prepared.refusal && r.prepared.check == b.prepared.check));
+  CHECK((r.stored.X == b.stored.X && r.stored.group == b.stored.group &&
+         r.stored.groups == b.stored.groups &&
+         r.stored.wall_dimension == b.stored.wall_dimension));
+  CHECK((r.cell.state == b.cell.state && r.cell.cause == b.cell.cause &&
+         r.cell.DM0 == b.cell.DM0 && r.cell.DM1 == b.cell.DM1 &&
+         r.cell.rows == b.cell.rows));
+  CHECK((r.components.size() == b.components.size() &&
+         r.check_energies == b.check_energies && r.junction_gap == b.junction_gap));
 }
 
 }  // namespace palace::identv2

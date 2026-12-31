@@ -3524,6 +3524,22 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
 
 #### Performance Improvements
 
+  - THE SECTION PASS'S RUNS IN GROUPS UNDER THE STORED MODELS' CHUNK LAW (identification
+    v2): a process applies its section runs in consecutive groups of its list order, one
+    collective application a group; a group closes before the run whose builds read for
+    it and whose stations' knots (`kSectionKnotBytes`: a knot edge, and a station's load a
+    field part, counted) would take it beyond a process's chunk of the stored models
+    (`ChunkRankBytes`, read again at the pass); a run above it is a group of its own. A
+    build is read once, at the first run that names it, and gives back its stored rows,
+    responses, prepared rows and masses, segments and sheet flags after the group of its
+    last run (the rest stays to the records). An electrostatic run's walls census is taken
+    a group; a Maxwell run's census, its sections' finish (one scale over the pass) and the
+    pieces of places run once, after the last group. A new log line gives the pass's bytes
+    by holder at their give-back, the application's rise of a process's high-water mark,
+    the groups and the runs above the bound; the deal's stage line gives the root's packing
+    and the scatters' seconds. Every output is unchanged, at every process count and
+    whatever the groups.
+
   - THE SECTION PASS OPENS NO entry.json (identification v2): the store read before the
     solve, which already reads every served build's entry.json over the processes and
     checks it on the root against its sha256, keeps on the root each build's sha256 and box

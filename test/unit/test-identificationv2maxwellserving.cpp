@@ -6,12 +6,14 @@
 #include <cmath>
 #include <fstream>
 #include <iterator>
+#include <limits>
 #include <string>
 #include <vector>
 #include <mfem.hpp>
 #include <catch2/catch_test_macros.hpp>
 #include "fixtures.hpp"
 #include "identificationv2checkedentriestesting.hpp"
+#include "identificationv2servedbitstesting.hpp"
 #include "models/identificationv2application.hpp"
 #include "models/identificationv2cellread.hpp"
 #include "models/identificationv2electrostaticserving.hpp"
@@ -1069,6 +1071,88 @@ TEST_CASE("IdentificationV2 Maxwell serving A_MAX OVER A FIELD'S BOOKED READS (t
       root ? std::vector<std::uint8_t>(7, 1) : std::vector<std::uint8_t>{};
   auto again = reads;
   CHECK_THROWS(FinishMaxwellReads(again, 2, comm, short_table));
+}
+
+TEST_CASE(
+    "IdentificationV2 Maxwell serving THE SECTION PASS IN GROUPS: every run its own "
+    "group gives the one call's records, runs, scales, run checks and walls census to "
+    "the bit",
+    "[identificationv2][Serial][Parallel]")
+{
+  // MX4b's run with the section home's stretch cut in three runs (one build), served with
+  // the groups' bound of the real law and with a bound of 1 B (each run its own group):
+  // the integrand's state is keyed by the application's place in the rank's whole list, and
+  // the census, the finish (one scale over the pass) and the pieces of places run once
+  // after the last group. Would fail: a group's indices not shifted, the finish a group.
+  MPI_Comm comm = MPI_COMM_WORLD;
+  const bool root = Mpi::Root(comm);
+  HeldEntries all;
+  ServingPlan plan;
+  plan.placements = {
+      MaxwellServed(0, kOneGroupBuild, all, {1.0, 0.0, 0.0, 1.0}, {0.0, 0.0}),
+      MaxwellServed(1, kThreeGroupBuild, all, {0.0, 1.0, -1.0, 0.0}, {5.0, -3.0})};
+  const auto index = ReadStoreIndex(MaxwellStore(), MaxwellOptions());
+  const auto row = std::find_if(index.rows.begin(), index.rows.end(), [](const auto &r)
+                                { return r.family == "SECTION" && r.state == "BUILT"; });
+  REQUIRE(row != index.rows.end());
+  const std::string section = row->name;
+  HoldEntries(all, MaxwellStore(), index, {section}, MaxwellOptions());
+  const int side = all.builds.at(section).entry.at("substrate_side").get<int>();
+  for (const auto &[x0, x1] :
+       {std::array<double, 2>{-10.0, -3.0}, {-3.0, 4.0}, {4.0, 10.0}})
+  {
+    ServedStretch home;  // a third of MX4b's home run, at y = 12 um on z = 0
+    home.owner = -1, home.run = static_cast<std::int64_t>(plan.stretches.size());
+    home.by = ServedBy::kSectionOwner, home.builds = {section};
+    // The stretch's owner field: the run's index (PlanServing's unit of a section, the
+    // walls census's key of the run's pieces: one a run).
+    home.stretch.owner = home.run, home.stretch.polyline = {x0, 12.0, 0.0, x1, 12.0, 0.0};
+    home.stretch.xi0 = 0.0, home.stretch.xi1 = x1 - x0, home.stretch.substrate_side = side;
+    plan.stretches.push_back(home);
+  }
+  ServingRoute route;
+  route.store = MaxwellStore();
+  route.checked = StoreReadCheckedEntries(MaxwellStore(), MaxwellOptions());
+  route.owner_row = {100, 101};
+  auto serial = MaxwellBox(6);
+  mfem::ParMesh mesh(comm, serial);
+  mfem::ND_FECollection nd(4, 3);
+  mfem::ParFiniteElementSpace vector(&mesh, &nd);
+  mfem::ParGridFunction E(&vector), E2(&vector);
+  mfem::VectorFunctionCoefficient field(3, BoxField);
+  E.ProjectCoefficient(field);
+  E2 = E;
+  E2 *= 2.0;
+  const MaxwellFieldParts parts[2] = {{&E, nullptr}, {&E, &E2}};
+  WalkMesh walk(mesh);
+  const MaxwellFeet feet;
+  const ServingPlan mine = root ? plan : ServingPlan();
+  const auto serve = [&](double group_bytes)
+  {
+    ServingRunSettings settings = {MaxwellSettings(), 4, 1.9};
+    settings.section_group_bytes = group_bytes;
+    MaxwellServingState state = {walk, parts, MaxwellSettings().walk.tau, &feet, {},
+                                 {},   {}};
+    const auto mx =
+        ServeMaxwellEnergies(mesh, route, mine, MaxwellOptions(), settings, state);
+    ServedBits bits;
+    bits.Put(mx.served).Put(mx.scales).Put(state.amax).Put(mx.run_checks.size());
+    for (const auto &c : mx.run_checks)
+    {
+      bits.Put(c.field).Put(c.run).Put(c.build).Put(c.cause).Put(c.defect).Put(c.reading);
+      bits.Put(c.contact).Put(c.wall_scale).Put(c.misclosure).Put(c.misclosure_rel);
+      bits.Put(c.reading_own).Put(c.misclosure_own).Put(c.uncovered).Put(c.polyline);
+      bits.Put(c.foot).Put(c.foot_group).Put(c.foot_point).Put(c.foot_paths).Put(c.list);
+      bits.Put(c.key).Put(c.pieces.size()).Put(c.claim).Put(c.stretch).Put(c.s_lo);
+      bits.Put(c.s_hi);
+    }
+    bits.Put(mx.walls->Keys()).Put(mx.walls->Readings(mx.served.records));
+    bits.Put(mx.walls->PlacesPieces(mx.served.records));
+    return bits.out;
+  };
+  const auto one = serve(std::numeric_limits<double>::infinity()), many = serve(1.0);
+  CHECK(one.size() > 0);
+  CHECK((one == many));
 }
 
 }  // namespace palace::identv2

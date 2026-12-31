@@ -11,6 +11,7 @@
 #include <cstddef>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include <fstream>
 #include <functional>
 #include <limits>
@@ -27,6 +28,7 @@
 #include "models/identificationv2servingenergies.hpp"
 #include "models/identificationv2stations.hpp"
 #include "models/identificationv2walk.hpp"
+#include "models/surfaceresponselocator.hpp"
 #include "utils/communication.hpp"
 #include "utils/npyarray.hpp"
 
@@ -2268,4 +2270,44 @@ TEST_CASE(
                        "the section pass's run 7 (rank " + std::to_string(P - 1) +
                        ") is needed by the vertices of " + std::to_string(P - 1) +
                        " other ranks and was dealt to " + std::to_string(P - 2)));
+}
+
+TEST_CASE("IdentificationV2 stations THE PASS'S MESH TABLES LENT: one locator over several "
+          "point sets gives every owner, element and reference a fresh one a set gives",
+          "[identificationv2][Serial][Parallel]")
+{
+  // StationWalkTables made once (as a section pass makes them before its groups) and asked
+  // for three groups' seeds in turn, each rank its own points (one outside the box); a
+  // fresh one made for each set: the same owners, elements and reference coordinates, bit
+  // for bit, and the same knot unit, on every partition. Would fail: a locator whose answer
+  // read an earlier call's points.
+  ForEachPartition([](bool renumbered) { return Box(BoxSpec{}, renumbered); },
+                   [](mfem::ParMesh &mesh)
+                   {
+                     StationWalkTables lent(mesh);
+                     const int rank = Mpi::Rank(mesh.GetComm());
+                     for (int set = 0; set < 3; set++)
+                     {
+                       const int n = 7 + 5 * set + rank;
+                       mfem::Vector xyz(3 * n);
+                       for (int i = 0; i < n; i++)
+                       {
+                         const double t = (i + 0.37 * set + 0.11 * rank) / n;
+                         xyz(i) = 20.0 * t;
+                         xyz(n + i) = -8.0 + 16.0 * std::fmod(3.7 * t, 1.0);
+                         xyz(2 * n + i) = (i == 0 && set == 1)
+                                              ? 50.0
+                                              : -8.0 + 16.0 * std::fmod(7.3 * t, 1.0);
+                       }
+                       StationWalkTables fresh(mesh);
+                       const auto a = lent.Locator().Locate(xyz, nullptr, false);
+                       const auto b = fresh.Locator().Locate(xyz, nullptr, false);
+                       CHECK((a.owners == b.owners && a.elements == b.elements));
+                       REQUIRE(a.references.size() == b.references.size());
+                       CHECK(std::memcmp(a.references.data(), b.references.data(),
+                                         sizeof(double) * a.references.size()) == 0);
+                       CHECK(lent.KnotUnit() == fresh.KnotUnit());
+                       CHECK(a.owners.size() == static_cast<std::size_t>(n));
+                     }
+                   });
 }

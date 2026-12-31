@@ -397,6 +397,8 @@ struct DealtStretches
   double near = 0.0;                 // this rank's near runs
   double bytes = 0.0;                // this rank's piece's bytes
   int rounds = 0;                    // the root's rounds of the deal
+  // Log only: the root's seconds packing the pieces, this rank's in the rounds' scatters.
+  double pack_seconds = 0.0, scatter_seconds = 0.0;
 };
 DealtStretches DealServedStretches(const std::vector<ServedStretch> &all,
                                    const std::vector<int> &rank_of,
@@ -415,15 +417,38 @@ std::string DealtRunsNotDealt(const DealtStretches &dealt,
                               std::span<const std::int64_t> went,
                               std::span<const double> boxes, double tau, int rank);
 
+// THE SECTION PASS'S GROUPS (a memory law, not physics; no value depends on a group): a
+// rank's runs in consecutive groups of its list order, one collective application a group;
+// a build is read once, when the first run naming it is reached, and gives back its heavy
+// members after the group of the last (ReleaseHeavyMembers). A station knot costs
+// kSectionKnotBytes in its group's application (ChunkBytes' form), COUNTED: its knot edge
+// (8 B, from the walk to the census) and its load (8 B a part, made and freed at its
+// station: counted for every station of the group, a bound); the walked pieces (one a cell
+// crossing of an item, not a knot) are not counted.
+inline constexpr ChunkBytes kSectionKnotBytes = {8.0, 8.0};
+// A run's application bytes: stations x its section's knots x kSectionKnotBytes at parts.
+double SectionRunBytes(std::size_t stations, std::size_t knots, std::size_t parts);
+// A group's bound: the stored models' chunk (ChunkRankBytes), never above `most`; >= 1 B.
+double SectionGroupBound(double chunk_bytes, double most);
+// A GROUP CLOSES BEFORE A RUN when it holds a run and the heavy members its runs read with
+// that run's (`heavy`; a build read for an earlier group is held whatever the groups, and
+// not counted) and its application bytes with the run's (`application`) exceed `bound`; a
+// run alone above the bound is a group of its own.
+bool SectionGroupClosesBefore(bool holds_a_run, double heavy, double application,
+                              double bound);
+
 // THE SERVING RUN'S SETTINGS (W3d): the stored models' (t, um to the mesh's unit, the
 // walk, the chunk), the device field's order (the stations' Gauss order) and R (um): the
 // stretches' work (StretchWork), the stations' tau kInFaceToleranceOverR R and clip bar
-// kDeltaOutOverR R.
+// kDeltaOutOverR R. section_group_bytes: the most bytes a group of the section pass's runs
+// holds (SectionGroupBound: never above the stored models' chunk; +infinity: the chunk;
+// the unit cases' entry: no key sets it, and no value, count or word reads it).
 struct ServingRunSettings
 {
   ServingSettings models;
   int order = 1;
   double R_um = 0.0;
+  double section_group_bytes = std::numeric_limits<double>::infinity();
 };
 
 // ONE RUN OF THE SECTION PASS: the run, its owner (-1: a section home's), its cause (a 3D
@@ -512,10 +537,12 @@ void SubIntervalEndsOf(const StretchApplication &app, const StretchStations &at,
 // parts only) and the runs in run order; empty elsewhere. `plan` is read on the root only.
 // A defect on any rank stops every rank, named. Collective.
 // parts: the field parts (0: fields.size(); a Maxwell run: 2 a field, its scalar fields and
-// excitations empty, WR-R7). section_consumer: THE SECTION HOOK (WR-R7), on every rank once
-// after the section pass's applications, before their records are formed: the rank's runs
-// (their stretches and stations), the held sections and the applications (writable: the
-// per-part sums and the word). section_fields, integrand (WR-R10): the section pass's
+// excitations empty). section_consumer: THE SECTION HOOK, on every rank
+// after each group of the pass's runs is applied (SectionGroupClosesBefore), before their
+// records are formed: the rank's runs (their stretches and stations), the held sections
+// and that group's applications (writable: the per-part sums and the word); section_finish
+// (a second hook): once, after the last group, on every application in the rank's list
+// order. section_fields, integrand: the section pass's
 // fields where section_fields is not empty (its excitations then empty; a Maxwell run's),
 // else `fields` and `excitation`; the integrand ApplySectionsAtStations' (empty: today's).
 struct SectionPass
@@ -563,7 +590,8 @@ ServeEnergies(mfem::ParMesh &mesh, const ServingRoute &route, const ServingPlan 
               const ChunkConsumer &consumer = {}, std::size_t parts = 0,
               const SectionConsumer &section_consumer = {},
               std::span<const mfem::ParGridFunction *const> section_fields = {},
-              const SectionIntegrand &integrand = {}, PlacingBooked *placing = nullptr);
+              const SectionIntegrand &integrand = {}, PlacingBooked *placing = nullptr,
+              const SectionConsumer &section_finish = {});
 
 // THE PLAN'S MEAN PLACEMENT (the Maxwell batch law's read, once a run): the stored
 // triangles of the plan's placements with a BUILT candidate (PlacementWork) over their
