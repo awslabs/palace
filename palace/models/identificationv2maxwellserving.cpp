@@ -1206,9 +1206,6 @@ ChunkConsumer MaxwellChunkConsumer(MaxwellServingState &state)
     state.reads.resize(serving.size());
     if (chunk.last)
     {
-      // THE STAGE'S END: no later round, nor the section pass, the ledgers or the rules,
-      // reads a prepared wall (they read the reads): released before the stage's give-back.
-      state.walls.clear();
       const std::size_t F = state.fields.size();
       // this rank's booked flags (empty: every read at every part)
       const std::span<const std::uint8_t> booked =
@@ -1272,6 +1269,9 @@ ChunkConsumer MaxwellChunkConsumer(MaxwellServingState &state)
         state.conductors_at.emplace_back(all[k], all[k + 1]);
       }
       std::sort(state.conductors_at.begin(), state.conductors_at.end());
+      // THE STAGE'S END: no later round, nor the section pass, the ledgers or the rules,
+      // reads a prepared wall (they read the reads): released before the stage's give-back.
+      state.walls.clear();
       return;
     }
     if (!state.feet)
