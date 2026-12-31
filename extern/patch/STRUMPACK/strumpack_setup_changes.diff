@@ -1,0 +1,962 @@
+diff --git a/src/dense/BLACSGrid.hpp b/src/dense/BLACSGrid.hpp
+index fa735363..82bb2023 100644
+--- a/src/dense/BLACSGrid.hpp
++++ b/src/dense/BLACSGrid.hpp
+@@ -105,6 +105,16 @@ namespace strumpack {
+      */
+     BLACSGrid(const MPIComm& comm, int P) : comm_(comm), P_(P) { setup(); }
+ 
++    /**
++     * As BLACSGrid(const MPIComm& comm, int P). If lazy is true, the
++     * BLACS contexts with all processes (ctxt_all) and for the
++     * transposed layout are only created when they are first used
++     * (ctxt_all(), transpose_inplace()), which must then happen on
++     * all processes of the grid. Each context costs 4 communicators.
++     */
++    BLACSGrid(const MPIComm& comm, int P, bool lazy)
++      : comm_(comm), P_(P), lazy_(lazy) { setup(); }
++
+     /**
+      * Construct a BLACSGrid from an MPIComm object. The MPIComm will
+      * be moved. The BLACS grid will be created. This operation is
+@@ -162,6 +172,7 @@ namespace strumpack {
+       //std::cout << "WARNING copying a BLACS grid is expensive!!" << std::endl;
+       comm_ = grid.Comm();
+       P_ = grid.P();
++      lazy_ = grid.lazy_;
+       setup();
+       return *this;
+     }
+@@ -174,7 +185,9 @@ namespace strumpack {
+      */
+     BLACSGrid& operator=(BLACSGrid&& grid) {
+       comm_ = std::move(grid.comm_);
++      active_comm_ = std::move(grid.active_comm_);
+       P_ = grid.P_;
++      lazy_ = grid.lazy_;
+       ctxt_ = grid.ctxt_;
+       ctxt_all_ = grid.ctxt_all_;
+       ctxt_T_ = grid.ctxt_T_;
+@@ -217,7 +230,24 @@ namespace strumpack {
+      *
+      * This can be used as the last argument for a call to P*DGEMR2d.
+      */
+-    int ctxt_all() const { return ctxt_all_; }
++    int ctxt_all() const {
++      if (ctxt_all_ == -1 && lazy_ && !comm_.is_null()) {
++        ctxt_all_ = scalapack::Csys2blacs_handle(comm_.comm());
++        scalapack::Cblacs_gridinit(&ctxt_all_, "R", 1, P_);
++        contexts_on_demand()++;
++      }
++      return ctxt_all_;
++    }
++
++    /**
++     * LAB (not for a pull request): number of BLACS contexts which
++     * grids constructed with lazy created on this process at their
++     * first use.
++     */
++    static long long& contexts_on_demand() {
++      static long long c = 0;
++      return c;
++    }
+ 
+     /**
+      * Number of processor rows in the grid, -1 if this rank is idle
+@@ -303,8 +333,9 @@ namespace strumpack {
+   private:
+     MPIComm comm_;
+     int P_ = -1;
++    bool lazy_ = false;
+     int ctxt_ = -1;
+-    int ctxt_all_ = -1;
++    mutable int ctxt_all_ = -1;
+     int ctxt_T_ = -1;
+     int nprows_ = -1;
+     int npcols_ = -1;
+@@ -324,23 +355,32 @@ namespace strumpack {
+           if (comm_.rank() < active_procs) {
+             ctxt_ = scalapack::Csys2blacs_handle(active_comm_->comm());
+             scalapack::Cblacs_gridinit(&ctxt_, "C", nprows_, npcols_);
+-            ctxt_T_ = scalapack::Csys2blacs_handle(active_comm_->comm());
+-            scalapack::Cblacs_gridinit(&ctxt_T_, "R", npcols_, nprows_);
+-          } else ctxt_ = ctxt_T_ = -1;
++          } else ctxt_ = -1;
+         } else {
+           ctxt_ = scalapack::Csys2blacs_handle(comm_.comm());
+           scalapack::Cblacs_gridinit(&ctxt_, "C", nprows_, npcols_);
+-          ctxt_T_ = scalapack::Csys2blacs_handle(comm_.comm());
+-          scalapack::Cblacs_gridinit(&ctxt_T_, "R", npcols_, nprows_);
+         }
+-        ctxt_all_ = scalapack::Csys2blacs_handle(comm_.comm());
+-        scalapack::Cblacs_gridinit(&ctxt_all_, "R", 1, P_);
++        ctxt_T_ = ctxt_all_ = -1;
++        if (!lazy_) {
++          setup_T();
++          ctxt_all_ = scalapack::Csys2blacs_handle(comm_.comm());
++          scalapack::Cblacs_gridinit(&ctxt_all_, "R", 1, P_);
++        }
+         int dummy1, dummy2;
+         scalapack::Cblacs_gridinfo(ctxt_, &dummy1, &dummy2, &prow_, &pcol_);
+       }
+     }
+ 
++    // context of the transposed layout, on the active processes
++    void setup_T() {
++      if (ctxt_ == -1 || ctxt_T_ != -1) return;
++      ctxt_T_ = scalapack::Csys2blacs_handle(Comm_active().comm());
++      scalapack::Cblacs_gridinit(&ctxt_T_, "R", npcols_, nprows_);
++      if (lazy_) contexts_on_demand()++;
++    }
++
+     void transpose_inplace() {
++      if (lazy_) setup_T();
+       std::swap(ctxt_, ctxt_T_);
+       std::swap(nprows_, npcols_);
+       std::swap(prow_, pcol_);
+diff --git a/src/sparse/EliminationTreeMPIDist.cpp b/src/sparse/EliminationTreeMPIDist.cpp
+index 28b378f9..d6aad375 100644
+--- a/src/sparse/EliminationTreeMPIDist.cpp
++++ b/src/sparse/EliminationTreeMPIDist.cpp
+@@ -28,6 +28,7 @@
+  */
+ #include <stack>
+ #include <cassert>
++#include <cmath>
+ #include <tuple>
+ #include <cstdlib>
+ #include <functional>
+@@ -36,6 +37,7 @@
+ 
+ #include "EliminationTreeMPIDist.hpp"
+ #include "sparse/ordering/Pts1Lab.hpp"
++#include "sparse/SetupLab.hpp"
+ #include "Redistribute.hpp"
+ #include "CSRMatrixMPI.hpp"
+ #include "PropMapSparseMatrix.hpp"
+@@ -46,6 +48,17 @@
+ 
+ namespace strumpack {
+ 
++  namespace {
++    // Number of processes for the left child of a front of a local
++    // tree on P > 1 processes: the share of the work of its subtree.
++    // Used by prop_map_sub_graphs, and by the owner of the tree to
++    // find the fronts which each process stores (RedistSubTree with
++    // split): the two must split in the same way.
++    inline int sub_tree_split(float wl, float wr, int P) {
++      return std::max(1, std::min(int(std::round(P * wl / (wl + wr))), P-1));
++    }
++  }
++
+   template<typename scalar_t,typename integer_t> MPI_Datatype
+   EliminationTreeMPIDist<scalar_t,integer_t>::ParallelFront::pf_mpi_type = MPI_DATATYPE_NULL;
+ 
+@@ -62,6 +75,7 @@ namespace strumpack {
+       dtree_work(nd_.tree().separators());
+ 
+     float dsep_work, dleaf_work;
++    double lab_t[5] = {MPI_Wtime(), 0., 0., 0., 0.}; // LAB: "#SETUP MAP"
+     MPIComm::control_start("symbolic_factorization");
+     prop_map_ = opts.proportional_mapping();
+     symb_fact(lupd, ltree_work, dist_upd, dsep_work, dleaf_upd, dleaf_work);
+@@ -84,10 +98,14 @@ namespace strumpack {
+     }
+ 
+     local_range_ = {A.size(), 0};
++    lab_t[1] = MPI_Wtime();
+     MPIComm::control_start("proportional_mapping");
+     this->root_ = prop_map
+       (opts, lupd, ltree_work, dist_upd, dleaf_upd, dtree_work,
+        nd_.tree().root(), 0, P_, 0, 0, comm_, 0);
++    lab_t[2] = MPI_Wtime();
++    map_sends_.wait();
++    lab_t[3] = MPI_Wtime();
+     MPIComm::control_stop("proportional_mapping");
+ 
+     MPIComm::control_start("block_row_A_to_prop_A");
+@@ -102,6 +120,47 @@ namespace strumpack {
+     find_row_owner(A);
+     Aprop_.setup(A, nd_, *this, opts.compression() != CompressionType::NONE);
+     MPIComm::control_stop("block_row_A_to_prop_A");
++    lab_t[4] = MPI_Wtime();
++    if (setup_lab::stats()) {
++      // LAB (not for a pull request): one line per symbolic
++      // factorization with the wall time of its steps (largest value
++      // over the processes / value of process 0) and the counts of the
++      // process mapping, see SetupLab.hpp
++      auto& c = setup_lab::counters();
++      std::vector<double> t =
++        {lab_t[1] - lab_t[0], lab_t[2] - lab_t[1], lab_t[3] - lab_t[2],
++         lab_t[4] - lab_t[3]}, t0 = t;
++      std::vector<long long> s =
++        {c.sep_msgs, c.sep_ints, c.leaf_msgs, c.leaf_ints, c.flushes,
++         c.dist_fronts, c.lazy_fronts, BLACSGrid::contexts_on_demand()},
++        m = {c.leaf_ints, c.pending_max};
++      c = setup_lab::Counters();
++      comm_.all_reduce(t, MPI_MAX);
++      // a message of the setup which was sent and not received would
++      // still be there (processes with such a message are counted)
++      int unreceived = 0;
++      MPI_Iprobe(MPI_ANY_SOURCE, MPI_ANY_TAG, comm_.comm(), &unreceived,
++                 MPI_STATUS_IGNORE);
++      s.push_back(unreceived);
++      comm_.all_reduce(s, MPI_SUM);
++      comm_.all_reduce(m, MPI_MAX);
++      if (comm_.is_root())
++        std::cout << "#SETUP MAP rows=" << A.size() << " P=" << P_
++                  << " switches=" << setup_lab::switches()
++                  << " symb_fact=" << t[0] << "/" << t0[0]
++                  << " prop_map=" << t[1] << "/" << t0[1]
++                  << " map_wait=" << t[2] << "/" << t0[2]
++                  << " matrix=" << t[3] << "/" << t0[3]
++                  << " sep_msgs=" << s[0] << " sep_ints=" << s[1]
++                  << " leaf_msgs=" << s[2] << " leaf_ints=" << s[3]
++                  << " leaf_ints_max=" << m[0]
++                  << " pending_ints_max=" << m[1]
++                  << " early_waits=" << s[4]
++                  << " dist_fronts=" << s[5]
++                  << " lazy_fronts=" << s[6]
++                  << " contexts_on_demand=" << s[7]
++                  << " unreceived=" << s[8] << std::endl;
++    }
+     if (std::getenv("STRUMPACK_LAB_STATS")) {
+       // LAB (not for a pull request): with the variable
+       // STRUMPACK_LAB_STATS set, one line per symbolic factorization
+@@ -791,19 +850,28 @@ namespace strumpack {
+                 integer_t& dsep_begin, integer_t& dsep_end,
+                 std::vector<integer_t>& dupd_recv,
+                 int P0, int P, int P0_sib, int P_sib, int owner) {
+-    std::vector<integer_t> sbuf;
+-    std::vector<MPIRequest> sreq;
++    // LAB (not for a pull request), STRUMPACK_SETUP_NOWAIT: the owner
++    // does not wait for its sends here, see PendingSends
++    const bool nowait = setup_lab::nowait();
++    std::vector<integer_t> lsbuf;
++    std::vector<MPIRequest> lsreq;
+     int dest0 = std::min(P0, P0_sib),
+       dest1 = std::max(P0+P, P0_sib+P_sib);
+     if (rank_ == owner) {
++      if (nowait) map_sends_.ibufs.emplace_back();
++      auto& sbuf = nowait ? map_sends_.ibufs.back() : lsbuf;
++      auto& sreq = nowait ? map_sends_.reqs : lsreq;
+       sbuf.reserve(2+dupd_send.size());
+       sbuf.push_back(dsep_begin);
+       sbuf.push_back(dsep_end);
+       sbuf.insert(sbuf.end(), dupd_send.begin(), dupd_send.end());
+-      sreq.reserve(dest1-dest0);
++      if (!nowait) sreq.reserve(dest1-dest0);
+       for (int dest=dest0; dest<dest1; dest++)
+-        if (dest != rank_)
++        if (dest != rank_) {
+           sreq.emplace_back(comm_.isend(sbuf, dest, dsep));
++          setup_lab::counters().sep_msgs++;
++          setup_lab::counters().sep_ints += sbuf.size();
++        }
+     }
+     if (rank_ >= dest0 && rank_ < dest1) {
+       if (rank_ == owner)
+@@ -815,7 +883,7 @@ namespace strumpack {
+         dupd_recv.assign(rbuf.begin()+2, rbuf.end());
+       }
+     }
+-    if (rank_ == owner) wait_all(sreq);
++    if (rank_ == owner && !nowait) wait_all(lsreq);
+   }
+ 
+ 
+@@ -829,10 +897,22 @@ namespace strumpack {
+    int P0, int P, int P0_sib, int P_sib, const MPIComm& fcomm, int level) {
+     auto owner = nd_.proc_dist_sep[dsep];
+     if (nd_.tree().is_leaf(dsep)) {
++      // LAB (not for a pull request), STRUMPACK_SETUP_SUBTREE: the
++      // owner of the tree splits the processes over its fronts as
++      // prop_map_sub_graphs does, and sends each process its fronts
++      // only, instead of the whole tree
++      std::function<int(integer_t,integer_t,int)> split;
++      if (setup_lab::subtree())
++        split = [&local_subtree_work](integer_t chl, integer_t chr, int Pm) {
++          return sub_tree_split
++            (local_subtree_work[chl], local_subtree_work[chr], Pm); };
++      // LAB (not for a pull request), STRUMPACK_SETUP_NOWAIT: the owner
++      // does not wait for its sends there, see PendingSends
+       RedistSubTree<integer_t> sub_tree
+         (nd_.ltree(), dsep, nd_.sub_graph_range.first,
+          local_upd, local_subtree_work,
+-         P0, P, P0_sib, P_sib, owner, comm_);
++         P0, P, P0_sib, P_sib, owner, comm_, split,
++         setup_lab::nowait() ? &map_sends_ : nullptr);
+       if (!sub_tree.nr_sep) return nullptr;
+       return prop_map_sub_graphs
+         (opts, sub_tree, P0, P, P0_sib, P_sib, fcomm, level);
+@@ -958,10 +1038,9 @@ namespace strumpack {
+               (MapData{chr, m.P0, 1, m.P0, 1, pcomm, MPI_COMM_NULL,
+                        m.level+1, front.get(), false});
+           } else {
+-            auto wl = tree.work[chl];
+-            auto wr = tree.work[chr];
+-            int Pl = std::max
+-              (1, std::min(int(std::round(m.P * wl / (wl + wr))), m.P-1));
++            // (the owner of the tree splits in the same way to find
++            // the fronts of each process, see RedistSubTree)
++            int Pl = sub_tree_split(tree.work[chl], tree.work[chr], m.P);
+             int Pr = std::max(1, m.P - Pl);
+             fstack.emplace
+               (MapData{chl, m.P0, Pl, m.P0+m.P-Pr, Pr,
+diff --git a/src/sparse/EliminationTreeMPIDist.hpp b/src/sparse/EliminationTreeMPIDist.hpp
+index 2c46a33f..963a39a8 100644
+--- a/src/sparse/EliminationTreeMPIDist.hpp
++++ b/src/sparse/EliminationTreeMPIDist.hpp
+@@ -209,6 +209,30 @@ namespace strumpack {
+                         int P0, int P, int P0_sib, int P_sib,
+                         const MPIComm& fcomm, int level);
+ 
++    /**
++     * LAB (not for a pull request), STRUMPACK_SETUP_NOWAIT: sends of
++     * the process mapping which their sender does not wait for. A
++     * process which holds the graph of a separator or of a leaf is
++     * in general not one of the processes working on it, and waiting
++     * for its messages to be received would stall the processes
++     * waiting for its next ones. The buffers are kept until wait(),
++     * at the end of the mapping.
++     */
++    struct PendingSends {
++      std::vector<std::vector<integer_t>> ibufs;
++      std::vector<std::vector<float>> fbufs;
++      std::vector<MPIRequest> reqs;
++      std::size_t size = 0;
++      void wait() {
++        wait_all(reqs);
++        reqs.clear();
++        ibufs.clear();
++        fbufs.clear();
++        size = 0;
++      }
++    };
++    PendingSends map_sends_;
++
+     void comm_dist_sep(integer_t dsep,
+                        const std::vector<integer_t>& dupd_send,
+                        integer_t& dsep_begin, integer_t& dsep_end,
+diff --git a/src/sparse/Redistribute.hpp b/src/sparse/Redistribute.hpp
+index 0f94b768..20f04aff 100644
+--- a/src/sparse/Redistribute.hpp
++++ b/src/sparse/Redistribute.hpp
+@@ -31,11 +31,15 @@
+ 
+ #include <limits>
+ #include <algorithm>
++#include <functional>
++#include <tuple>
++#include <iostream>
+ 
+ #include "dense/DenseMatrix.hpp"
+ #include "SeparatorTree.hpp"
+ #include "misc/MPIWrapper.hpp"
+ #include "misc/Triplet.hpp"
++#include "SetupLab.hpp"
+ 
+ namespace strumpack {
+ 
+@@ -148,23 +152,145 @@ namespace strumpack {
+     std::vector<integer_t*> upd;
+     float* work = nullptr;
+ 
+-    // send the symbolic info of the entire tree belonging to dist_sep
+-    // owned by owner to [P0,P0+P) send only the root of the sub tree
+-    // to [P0_sib,P0_sib+P_sib)
++    // Send the symbolic info of the tree belonging to dist_sep owned
++    // by owner to [P0,P0+P) and [P0_sib,P0_sib+P_sib).
++    //
++    // Without split: the entire tree to every process.
++    //
++    // With split (LAB, not for a pull request: STRUMPACK_SETUP_SUBTREE,
++    // see EliminationTreeMPIDist::prop_map): a process only gets the
++    // update indices of the fronts it stores (see
++    // EliminationTreeMPIDist::prop_map_sub_graphs): the root, and the
++    // children of the fronts it works on. The fronts of the tree are
++    // on processes [P0,P0+P), split over the children of a front on
++    // Pm > 1 processes as split(lchild, rchild, Pm) for the left one.
++    //
++    // With pending (LAB, not for a pull request: STRUMPACK_SETUP_NOWAIT,
++    // see EliminationTreeMPIDist::PendingSends): the owner does not
++    // wait for its sends here; the buffers and the requests are kept
++    // in pending, and waited for when more than 2^26 integers
++    // (STRUMPACK_SETUP_NOWAIT_MAX) are pending.
++    template<typename PendingSends_t>
+     RedistSubTree(const SeparatorTree<integer_t>& tree,
+                   integer_t dsep, integer_t sub_begin,
+                   const std::vector<std::vector<integer_t>>& _upd,
+                   const std::vector<float>& _work,
+                   integer_t P0, integer_t P,
+                   integer_t P0_sib, integer_t P_sib,
+-                  integer_t owner, const MPIComm& comm) {
++                  integer_t owner, const MPIComm& comm,
++                  const std::function<int(integer_t,integer_t,int)>& split,
++                  PendingSends_t* pending) {
+       auto rank = comm.rank();
+       int dest0 = std::min(P0, P0_sib);
+       int dest1 = std::max(P0+P, P0_sib+P_sib);
+       std::vector<integer_t> sbufi;
+       std::vector<float> sbuff;
+       std::vector<MPIRequest> sreq;
+-      if (rank == owner) {
++      // the messages of the processes, with split
++      std::vector<std::vector<integer_t>> sbufs;
++      // integers which may be pending before the owner waits
++      const std::size_t max_pending = setup_lab::nowait_max();
++      auto& lab = setup_lab::counters(); // LAB: counts of the "#SETUP MAP" line
++      if (rank == owner && split) {
++        auto nbsep = tree.separators();
++        // structure of the tree, for every process
++        std::vector<integer_t> head;
++        head.reserve(3 + 3*nbsep);
++        head.push_back(nbsep);
++        head.insert(head.end(), tree.lch, tree.lch+nbsep);
++        head.insert(head.end(), tree.rch, tree.rch+nbsep);
++        head.push_back(tree.root());
++        for (integer_t s=0; s<nbsep+1; s++)
++          head.push_back(tree.sizes[s] + sub_begin);
++        sbuff.assign(_work.begin(), _work.end());
++        // processes [nlo,nhi) store front i: those of its parent
++        std::vector<int> nlo(nbsep, 0), nhi(nbsep, 0);
++        if (nbsep) {
++          std::vector<std::tuple<integer_t,int,int>> st;
++          nlo[tree.root()] = dest0;
++          nhi[tree.root()] = dest1;
++          st.emplace_back(tree.root(), int(P0), int(P));
++          while (!st.empty()) {
++            integer_t n; int p0, p;
++            std::tie(n, p0, p) = st.back();
++            st.pop_back();
++            auto l = tree.lch[n], r = tree.rch[n];
++            if (l == -1 || r == -1) continue;
++            nlo[l] = nlo[r] = p0;
++            nhi[l] = nhi[r] = p0 + p;
++            if (p == 1) {
++              st.emplace_back(l, p0, 1);
++              st.emplace_back(r, p0, 1);
++            } else {
++              int pl = split(l, r, p), pr = std::max(1, p - pl);
++              st.emplace_back(l, p0, pl);
++              st.emplace_back(r, p0+p-pr, pr);
++            }
++          }
++        }
++        // the message of process dest: structure, number of update
++        // indices of each front (-1: not stored there), update indices
++        auto message = [&](int dest, std::vector<integer_t>& buf) {
++          std::size_t size = head.size() + nbsep;
++          for (integer_t i=0; i<nbsep; i++)
++            if (dest == owner || (nlo[i] <= dest && dest < nhi[i]))
++              size += _upd[i].size();
++          buf.clear();
++          buf.reserve(size);
++          buf.insert(buf.end(), head.begin(), head.end());
++          for (integer_t i=0; i<nbsep; i++)
++            buf.push_back
++              ((dest == owner || (nlo[i] <= dest && dest < nhi[i])) ?
++               integer_t(_upd[i].size()) : integer_t(-1));
++          for (integer_t i=0; i<nbsep; i++)
++            if (dest == owner || (nlo[i] <= dest && dest < nhi[i]))
++              buf.insert(buf.end(), _upd[i].begin(), _upd[i].end());
++          if (buf.size() >=
++              static_cast<std::size_t>(std::numeric_limits<int>::max()))
++            std::cerr << "ERROR: In " << __FILE__ << ", line "
++                      << __LINE__ << ",\n"
++                      << "\tmessage is more than "
++                      << std::numeric_limits<int>::max() << " bytes."
++                      << std::endl
++                      << "\tPlease send this message to"
++                      << " the STRUMPACK developers." << std::endl;
++        };
++        if (pending) {
++          pending->fbufs.push_back(sbuff);
++          for (int dest=dest0; dest<dest1; dest++) {
++            if (dest == owner) continue;
++            pending->ibufs.emplace_back();
++            message(dest, pending->ibufs.back());
++            pending->size += pending->ibufs.back().size();
++            lab.leaf_msgs++;
++            lab.leaf_ints += pending->ibufs.back().size();
++            lab.pending_max = std::max
++              (lab.pending_max, (long long)(pending->size));
++            pending->reqs.emplace_back
++              (comm.isend(pending->ibufs.back(), dest, dsep));
++            pending->reqs.emplace_back
++              (comm.isend(pending->fbufs.back(), dest, 2*dsep));
++            if (pending->size > max_pending) {
++              pending->wait();
++              lab.flushes++;
++              pending->fbufs.push_back(sbuff); // for the next sends
++            }
++          }
++        } else {
++          sbufs.reserve(dest1-dest0);
++          sreq.reserve(2*(dest1-dest0));
++          for (int dest=dest0; dest<dest1; dest++) {
++            if (dest == owner) continue;
++            sbufs.emplace_back();
++            message(dest, sbufs.back());
++            lab.leaf_msgs++;
++            lab.leaf_ints += sbufs.back().size();
++            sreq.emplace_back(comm.isend(sbufs.back(), dest, dsep));
++            sreq.emplace_back(comm.isend(sbuff, dest, 2*dsep));
++          }
++        }
++        if (owner >= dest0 && owner < dest1) message(owner, sbufi);
++      } else if (rank == owner) {
+         auto nbsep = tree.separators();
+         std::size_t sbufi_size = 3 + 4*nbsep;
+         for (integer_t i=0; i<nbsep; i++)
+@@ -191,12 +317,42 @@ namespace strumpack {
+                     << std::endl
+                     << "\tPlease send this message to"
+                     << " the STRUMPACK developers." << std::endl;
+-        sreq.reserve(2*(dest1-dest0));
+         // TODO the sibling only needs the root of the tree!!
+-        for (int dest=dest0; dest<dest1; dest++) {
+-          if (dest != owner) {
+-            sreq.emplace_back(comm.isend(sbufi, dest, dsep));
+-            sreq.emplace_back(comm.isend(sbuff, dest, 2*dsep));
++        if (pending) {
++          // the owner keeps a copy if it is one of the receivers
++          if (owner >= dest0 && owner < dest1) {
++            pending->ibufs.push_back(sbufi);
++            pending->fbufs.push_back(sbuff);
++          } else {
++            pending->ibufs.push_back(std::move(sbufi));
++            pending->fbufs.push_back(std::move(sbuff));
++          }
++          pending->size += pending->ibufs.back().size();
++          lab.pending_max = std::max
++            (lab.pending_max, (long long)(pending->size));
++          for (int dest=dest0; dest<dest1; dest++) {
++            if (dest != owner) {
++              lab.leaf_msgs++;
++              lab.leaf_ints += pending->ibufs.back().size();
++              pending->reqs.emplace_back
++                (comm.isend(pending->ibufs.back(), dest, dsep));
++              pending->reqs.emplace_back
++                (comm.isend(pending->fbufs.back(), dest, 2*dsep));
++            }
++          }
++          if (pending->size > max_pending) {
++            pending->wait();
++            lab.flushes++;
++          }
++        } else {
++          sreq.reserve(2*(dest1-dest0));
++          for (int dest=dest0; dest<dest1; dest++) {
++            if (dest != owner) {
++              lab.leaf_msgs++;
++              lab.leaf_ints += sbufi.size();
++              sreq.emplace_back(comm.isend(sbufi, dest, dsep));
++              sreq.emplace_back(comm.isend(sbuff, dest, 2*dsep));
++            }
+           }
+         }
+       }
+@@ -207,6 +363,7 @@ namespace strumpack {
+       }
+       if (rank == owner) {
+         wait_all(sreq);
++        sbufs.clear();
+         if (receiver) {
+           rbufi = std::move(sbufi);
+           rbuff = std::move(sbuff);
+@@ -225,10 +382,10 @@ namespace strumpack {
+           sep_ptr = pi;  pi += nr_sep + 1;
+           dim_upd = pi;  pi += nr_sep;
+           upd = std::vector<integer_t*>(nr_sep);
+-          upd[0] = &*pi;   pi += dim_upd[0];
+-          for (integer_t sep=0; sep<nr_sep-1; sep++) {
+-            upd[sep+1] = upd[sep] + dim_upd[sep];
+-            pi += dim_upd[sep+1];
++          // dim_upd is -1 for a front which is not stored here
++          for (integer_t sep=0; sep<nr_sep; sep++) {
++            upd[sep] = pi;
++            if (dim_upd[sep] > 0) pi += dim_upd[sep];
+           }
+         }
+         work = rbuff.data();
+diff --git a/src/sparse/SetupLab.hpp b/src/sparse/SetupLab.hpp
+new file mode 100644
+index 00000000..0da7f394
+--- /dev/null
++++ b/src/sparse/SetupLab.hpp
+@@ -0,0 +1,104 @@
++// LAB (study only, not for a pull request): switches of the setup changes (the steps
++// between the ordering and the numerical factorization of the distributed solver). Each
++// is an environment variable, read once per process at its first use and off unless set
++// to a value other than 0; it must be the same on all processes. Nothing changes when
++// none is set.
++//   STRUMPACK_SETUP_STATS=1         statistics lines without a switch: process 0 prints
++//       one "#SETUP MAP" line per symbolic factorization (wall time of its steps as
++//       largest value over the processes / value of process 0; messages and integers
++//       sent in the process mapping; distributed fronts and BLACS contexts; processes
++//       with a message that was sent and not received), and with
++//       the permutation stored once per node one "#SETUP LEAF" line per update of the
++//       permutation with the orderings of the subgraphs. The lines are also printed
++//       when a switch below is set.
++//   STRUMPACK_SETUP_LEAF_GATHER=1   with the permutation stored once per node, the
++//       orderings of the subgraphs of the processes are gathered on process 0 in chunks
++//       and broadcast to the first process of every node in a communicator of these
++//       processes which is kept with the window, instead of one gather into an array of
++//       the size of the matrix and a new communicator for every broadcast (the result is
++//       the same permutation)
++//   STRUMPACK_SETUP_SUBTREE=1       the process which holds the symbolic factorization
++//       of a leaf of the distributed tree sends every process the structure of the
++//       tree and the update indices of the fronts which that process stores, instead
++//       of the whole tree to every process of the leaf and of its sibling
++//   STRUMPACK_SETUP_NOWAIT=1        in the process mapping, the process which holds a
++//       distributed separator or the tree of a leaf does not wait until its messages
++//       are received before it goes on; the requests are completed at the end of the
++//       mapping, or when more than STRUMPACK_SETUP_NOWAIT_MAX (default 67108864 = 2^26)
++//       integers of leaf trees are pending on the process
++//   STRUMPACK_SETUP_LAZY_BLACS=1    without compression, a distributed dense front
++//       creates only the BLACS context of its own layout; the context of the
++//       transposed layout and the one with all its processes in a row are created when
++//       they are first used (never, without compression)
++#ifndef STRUMPACK_SETUP_LAB_HPP
++#define STRUMPACK_SETUP_LAB_HPP
++
++#include <cstddef>
++#include <cstdlib>
++#include <string>
++
++namespace strumpack {
++  namespace setup_lab {
++
++    inline bool env_on(const char* name) {
++      auto s = std::getenv(name);
++      return s && *s && std::atoi(s) != 0;
++    }
++    inline bool leaf_gather() {
++      static const bool on = env_on("STRUMPACK_SETUP_LEAF_GATHER");
++      return on;
++    }
++    inline bool subtree() {
++      static const bool on = env_on("STRUMPACK_SETUP_SUBTREE");
++      return on;
++    }
++    inline bool nowait() {
++      static const bool on = env_on("STRUMPACK_SETUP_NOWAIT");
++      return on;
++    }
++    inline std::size_t nowait_max() {
++      static const std::size_t m = [] {
++        auto s = std::getenv("STRUMPACK_SETUP_NOWAIT_MAX");
++        return (s && *s) ? std::size_t(std::atoll(s)) : std::size_t(1) << 26;
++      }();
++      return m;
++    }
++    inline bool lazy_blacs() {
++      static const bool on = env_on("STRUMPACK_SETUP_LAZY_BLACS");
++      return on;
++    }
++    inline bool stats() {
++      static const bool on = env_on("STRUMPACK_SETUP_STATS") ||
++        leaf_gather() || subtree() || nowait() || lazy_blacs();
++      return on;
++    }
++    inline std::string switches() {
++      std::string s;
++      auto add = [&s](bool on, const char* name) {
++        if (on) s += (s.empty() ? "" : ",") + std::string(name);
++      };
++      add(leaf_gather(), "leaf_gather");
++      add(subtree(), "subtree");
++      add(nowait(), "nowait");
++      add(lazy_blacs(), "lazy_blacs");
++      return s.empty() ? "none" : s;
++    }
++
++    // Counts of this process for the "#SETUP MAP" line, reset when it is printed.
++    struct Counters {
++      // messages and integers sent by this process with the update indices of a
++      // distributed separator, and with the tree of a leaf
++      long long sep_msgs = 0, sep_ints = 0, leaf_msgs = 0, leaf_ints = 0;
++      // largest number of integers in buffers of sends which were not waited for,
++      // and waits before the end of the mapping
++      long long pending_max = 0, flushes = 0;
++      // distributed dense fronts created on this process, and those of them with
++      // BLACS contexts on demand
++      long long dist_fronts = 0, lazy_fronts = 0;
++    };
++    inline Counters& counters() { static Counters c; return c; }
++
++  } // end namespace setup_lab
++} // end namespace strumpack
++
++#endif
+diff --git a/src/sparse/fronts/FrontDenseMPI.cpp b/src/sparse/fronts/FrontDenseMPI.cpp
+index a0d04151..0777a6f2 100644
+--- a/src/sparse/fronts/FrontDenseMPI.cpp
++++ b/src/sparse/fronts/FrontDenseMPI.cpp
+@@ -44,9 +44,9 @@ namespace strumpack {
+   template<typename scalar_t,typename integer_t>
+   FrontDenseMPI<scalar_t,integer_t>::FrontDenseMPI
+   (integer_t sep, integer_t sep_begin, integer_t sep_end,
+-   std::vector<integer_t>& upd, const MPIComm& comm, int P)
++   std::vector<integer_t>& upd, const MPIComm& comm, int P, bool lazy_grid)
+     : FrontMPI<scalar_t,integer_t>
+-    (sep, sep_begin, sep_end, upd, comm, P) {
++    (sep, sep_begin, sep_end, upd, comm, P, lazy_grid) {
+   }
+ 
+   template<typename scalar_t,typename integer_t> void
+diff --git a/src/sparse/fronts/FrontDenseMPI.hpp b/src/sparse/fronts/FrontDenseMPI.hpp
+index a493c5fa..fb1e7501 100644
+--- a/src/sparse/fronts/FrontDenseMPI.hpp
++++ b/src/sparse/fronts/FrontDenseMPI.hpp
+@@ -63,7 +63,7 @@ namespace strumpack {
+     FrontDenseMPI(integer_t sep,
+                   integer_t sep_begin, integer_t sep_end,
+                   std::vector<integer_t>& upd,
+-                  const MPIComm& comm, int P);
++                  const MPIComm& comm, int P, bool lazy_grid=false);
+     FrontDenseMPI(const FDMPI_t&) = delete;
+     FrontDenseMPI& operator=(FDMPI_t const&) = delete;
+ 
+diff --git a/src/sparse/fronts/FrontFactory.cpp b/src/sparse/fronts/FrontFactory.cpp
+index 269e9ec2..8bdce409 100644
+--- a/src/sparse/fronts/FrontFactory.cpp
++++ b/src/sparse/fronts/FrontFactory.cpp
+@@ -30,6 +30,7 @@
+ #include <algorithm>
+ 
+ #include "FrontFactory.hpp"
++#include "sparse/SetupLab.hpp"
+ 
+ #include "sparse/CSRGraph.hpp"
+ #include "FrontDense.hpp"
+@@ -286,8 +287,16 @@ namespace strumpack {
+     };
+     // (NONE, LOSSLESS, LOSSY or not compiled with HODLR)
+     if (!front) {
++      // LAB (not for a pull request), STRUMPACK_SETUP_LAZY_BLACS: without
++      // compression only the context of the front's own layout is
++      // used: the other two (4 communicators each) are created on
++      // demand
++      const bool lazy = setup_lab::lazy_blacs() &&
++        opts.compression() == CompressionType::NONE;
+       front = std::make_unique<FrontDenseMPI<scalar_t,integer_t>>
+-        (s, sbegin, send, upd, comm, P);
++        (s, sbegin, send, upd, comm, P, lazy);
++      setup_lab::counters().dist_fronts++;
++      if (lazy) setup_lab::counters().lazy_fronts++;
+       if (root) fc.dense++;
+     }
+     return front;
+diff --git a/src/sparse/fronts/FrontMPI.cpp b/src/sparse/fronts/FrontMPI.cpp
+index 600779e5..bc332d71 100644
+--- a/src/sparse/fronts/FrontMPI.cpp
++++ b/src/sparse/fronts/FrontMPI.cpp
+@@ -36,9 +36,9 @@ namespace strumpack {
+   template<typename scalar_t,typename integer_t>
+   FrontMPI<scalar_t,integer_t>::FrontMPI
+   (integer_t sep, integer_t sep_begin, integer_t sep_end,
+-   std::vector<integer_t>& upd, const MPIComm& comm, int P)
++   std::vector<integer_t>& upd, const MPIComm& comm, int P, bool lazy_grid)
+     : F_t(nullptr, nullptr, sep, sep_begin, sep_end, upd),
+-      blacs_grid_(comm, P) {
++      blacs_grid_(comm, P, lazy_grid) {
+   }
+ 
+   template<typename scalar_t,typename integer_t> integer_t
+diff --git a/src/sparse/fronts/FrontMPI.hpp b/src/sparse/fronts/FrontMPI.hpp
+index 8f548d44..192274af 100644
+--- a/src/sparse/fronts/FrontMPI.hpp
++++ b/src/sparse/fronts/FrontMPI.hpp
+@@ -59,7 +59,7 @@ namespace strumpack {
+   public:
+     FrontMPI(integer_t sep, integer_t sep_begin,
+              integer_t sep_end, std::vector<integer_t>& upd,
+-             const MPIComm& comm, int P);
++             const MPIComm& comm, int P, bool lazy_grid=false);
+ 
+     FrontMPI(const FrontMPI&) = delete;
+     FrontMPI& operator=(FrontMPI const&) = delete;
+diff --git a/src/sparse/ordering/MatrixReorderingMPI.cpp b/src/sparse/ordering/MatrixReorderingMPI.cpp
+index 5b1d8baf..281d80ed 100644
+--- a/src/sparse/ordering/MatrixReorderingMPI.cpp
++++ b/src/sparse/ordering/MatrixReorderingMPI.cpp
+@@ -37,6 +37,7 @@
+ 
+ #include "MatrixReorderingMPI.hpp"
+ #include "Pts1Lab.hpp"
++#include "sparse/SetupLab.hpp"
+ #include "StrumpackConfig.hpp"
+ #include "sparse/CSRGraph.hpp"
+ #include "sparse/SeparatorTree.hpp"
+@@ -94,9 +95,11 @@ namespace strumpack {
+       MPI_Win_unlock_all(shm_win_);
+       MPI_Win_free(&shm_win_);
+       MPI_Comm_free(&shm_comm_);
++      if (shm_leaders_ != MPI_COMM_NULL) MPI_Comm_free(&shm_leaders_);
+     }
+     shm_win_ = MPI_WIN_NULL;
+     shm_comm_ = MPI_COMM_NULL;
++    shm_leaders_ = MPI_COMM_NULL;
+     shm_perm_ = shm_iperm_ = nullptr;
+   }
+ 
+@@ -177,6 +180,11 @@ namespace strumpack {
+     MPI_Win_lock_all(MPI_MODE_NOCHECK, shm_win_);
+     shm_perm_ = base;
+     shm_iperm_ = base + n_;
++    // LAB (not for a pull request), STRUMPACK_SETUP_LEAF_GATHER: the
++    // communicator of the node leaders is kept with the window
++    if (setup_lab::leaf_gather())
++      MPI_Comm_split(comm, lrank == 0 ? 0 : MPI_UNDEFINED, rank,
++                     &shm_leaders_);
+     if (rank == 0) std::copy(perm_.begin(), perm_.end(), shm_perm_);
+     broadcast_to_leaders(shm_perm_);
+     if (lrank == 0)
+@@ -199,16 +207,18 @@ namespace strumpack {
+   (integer_t* buf) {
+     int lrank;
+     MPI_Comm_rank(shm_comm_, &lrank);
+-    MPI_Comm leaders;
+-    MPI_Comm_split(comm_->comm(), lrank == 0 ? 0 : MPI_UNDEFINED,
+-                   comm_->rank(), &leaders);
++    const bool kept = setup_lab::leaf_gather(); // LAB
++    MPI_Comm leaders = shm_leaders_;
++    if (!kept)
++      MPI_Comm_split(comm_->comm(), lrank == 0 ? 0 : MPI_UNDEFINED,
++                     comm_->rank(), &leaders);
+     if (lrank == 0) {
+       // the root is the leader of its node, and rank 0 of leaders
+       const std::size_t n = n_, chunk = std::size_t(1) << 28;
+       for (std::size_t i=0; i<n; i+=chunk)
+         MPI_Bcast(buf+i, int(std::min(chunk, n-i)),
+                   mpi_type<integer_t>(), 0, leaders);
+-      MPI_Comm_free(&leaders);
++      if (!kept) MPI_Comm_free(&leaders);
+     }
+   }
+ 
+@@ -646,7 +656,89 @@ namespace strumpack {
+     }
+     my_sub_graph.permute_local(post, iwork, lo, hi);
+     pts1::add("lt_order", lab_steps.lap());
++    // LAB (not for a pull request): with the statistics of the setup
++    // changes, the update of a node-shared permutation is timed from
++    // the moment all processes have ordered their subgraph
++    double lab_wait = 0.;
++    if (shm_win_ != MPI_WIN_NULL && setup_lab::stats()) {
++      comm_->barrier();
++      lab_wait = lab_steps.lap();
++    }
+     std::vector<int> rcnts(P), displs(P);
++    if (shm_win_ != MPI_WIN_NULL && setup_lab::leaf_gather()) {
++      // LAB (not for a pull request), STRUMPACK_SETUP_LEAF_GATHER: the
++      // permutation is stored once per node and only the node leaders
++      // need the local orderings: they are gathered on the root and
++      // broadcast to the leaders, in chunks, which bounds the buffers
++      // instead of holding another array of size n. The vertex at
++      // position k of the subgraph of process p moves to post_p[k-lo_p].
++      int lrank;
++      MPI_Comm_rank(shm_comm_, &lrank);
++      const bool writer = lrank == 0;
++      // the other processes of the node may still read the window
++      // (get_local_graphs)
++      MPI_Win_sync(shm_win_);
++      MPI_Barrier(shm_comm_);
++      MPI_Win_sync(shm_win_);
++      std::size_t maxcnt = 0;
++      for (int p=0; p<P; p++)
++        maxcnt = std::max(maxcnt, std::size_t(sub_graph_ranges[p].second -
++                                              sub_graph_ranges[p].first));
++      const std::size_t chunk = std::max(maxcnt, std::size_t(1) << 21);
++      std::vector<integer_t> buf;
++      std::size_t lab_chunks = 0, lab_ints = 0, lab_buf = 0; // "#SETUP LEAF"
++      for (int p0=0; p0<P; ) {
++        int p1 = p0;
++        std::size_t tot = 0;
++        while (p1 < P) {
++          std::size_t c =
++            sub_graph_ranges[p1].second - sub_graph_ranges[p1].first;
++          if (tot + c > chunk) break;
++          tot += c;
++          p1++;
++        }
++        for (int p=0; p<P; p++) {
++          rcnts[p] = (p >= p0 && p < p1) ?
++            int(sub_graph_ranges[p].second - sub_graph_ranges[p].first) : 0;
++          displs[p] = (p == 0) ? 0 : displs[p-1] + rcnts[p-1];
++        }
++        if (writer) buf.resize(tot);
++        lab_chunks++;
++        lab_ints += tot;
++        lab_buf = std::max(lab_buf, tot);
++        MPI_Gatherv
++          (post.data(), rcnts[rank], mpi_type<integer_t>(), buf.data(),
++           rcnts.data(), displs.data(), mpi_type<integer_t>(), 0,
++           comm_->comm());
++        if (writer) {
++          MPI_Bcast(buf.data(), int(tot), mpi_type<integer_t>(), 0,
++                    shm_leaders_);
++          for (int p=p0; p<p1; p++) {
++            auto plo = sub_graph_ranges[p].first;
++            for (int t=0; t<rcnts[p]; t++)
++              shm_perm_[shm_iperm_[plo+t]] = buf[displs[p]+t];
++          }
++        }
++        p0 = p1;
++      }
++      if (writer)
++        for (integer_t i=0; i<n; i++) shm_iperm_[shm_perm_[i]] = i;
++      MPI_Win_sync(shm_win_);
++      MPI_Barrier(shm_comm_);
++      MPI_Win_sync(shm_win_);
++      const double lab_t = lab_steps.lap();
++      pts1::add("lt_perm", lab_t);
++      const int lab_leaders = comm_->all_reduce(int(writer), MPI_SUM);
++      if (!rank)
++        std::cout << "#SETUP LEAF form=chunks rows=" << n
++                  << " leaders=" << lab_leaders
++                  << " gathers=" << lab_chunks
++                  << " ints=" << lab_ints
++                  << " largest_buffer=" << lab_buf
++                  << " wait=" << lab_wait
++                  << " time=" << lab_t << std::endl;
++      return;
++    }
+     if (shm_win_ != MPI_WIN_NULL) {
+       // The permutation is stored once per node: the root gathers the
+       // local postorders and the node leaders apply them to it.
+@@ -669,7 +761,18 @@ namespace strumpack {
+       MPI_Win_sync(shm_win_);
+       MPI_Barrier(shm_comm_);
+       MPI_Win_sync(shm_win_);
+-      pts1::add("lt_perm", lab_steps.lap());
++      const double lab_t = lab_steps.lap();
++      pts1::add("lt_perm", lab_t);
++      if (setup_lab::stats()) { // LAB
++        const int lab_leaders = comm_->all_reduce(int(!lrank), MPI_SUM);
++        if (!rank)
++          std::cout << "#SETUP LEAF form=whole rows=" << n
++                    << " leaders=" << lab_leaders
++                    << " gathers=1 ints=" << n
++                    << " largest_buffer=" << n
++                    << " wait=" << lab_wait
++                    << " time=" << lab_t << std::endl;
++      }
+       return;
+     }
+     // Update the global permutation with the local orderings: the vertex at
+diff --git a/src/sparse/ordering/MatrixReorderingMPI.hpp b/src/sparse/ordering/MatrixReorderingMPI.hpp
+index 48e450a4..8eb5615b 100644
+--- a/src/sparse/ordering/MatrixReorderingMPI.hpp
++++ b/src/sparse/ordering/MatrixReorderingMPI.hpp
+@@ -157,6 +157,8 @@ namespace strumpack {
+      * holding perm (n integers) followed by iperm (n integers).
+      */
+     MPI_Comm shm_comm_ = MPI_COMM_NULL;
++    // LAB (STRUMPACK_SETUP_LEAF_GATHER): the node leaders, kept with the window
++    MPI_Comm shm_leaders_ = MPI_COMM_NULL;
+     MPI_Win shm_win_ = MPI_WIN_NULL;
+     integer_t *shm_perm_ = nullptr, *shm_iperm_ = nullptr;
+     MPI_Aint shared_perm_bytes() const
