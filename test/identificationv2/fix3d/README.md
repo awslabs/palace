@@ -8,7 +8,7 @@ SPDX-License-Identifier: Apache-2.0
 THE FORM (ruling FX-R4): the store holds the island's corner K1 (4 places) and the finger roots' window W2
 (4 places) BUILT, the finger ends' window W1 (2 places) stored NOT-BUILT (its basis kept, its leg not run),
 and the straight section BUILT; the pocket's corner K2 (4 places) and the hole's curved section are not
-built (their keys absent: RAW, NO-MODEL). One index. `test/data/identificationv2/fix3d/`: 11.76 MB with
+built (their keys absent: RAW, NO-MODEL). One index. `test/data/identificationv2/fix3d/`: 11,741,903 B (11.74 MB) with
 MANIFEST.tsv (the bar of FX-R4: 12 MB). The cases: `test/unit/test-identificationv2fix3d.cpp`.
 
 THE DEVICE (`spec.txt`, synthetic, no chip data, um): a box 120 x 100, substrate 30 deep (11.45), vacuum 30
