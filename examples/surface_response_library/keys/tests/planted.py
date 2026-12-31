@@ -5,7 +5,8 @@
 
     python -B -m keys.tests.planted MODULE NEEDLE SIGNAL ARGS...
 
-MODULE's main(ARGS) is run as the command runs it (its return the exit code); SIGNAL (TERM, INT, HUP) is sent to this
+MODULE's main(ARGS, restore=False) is run as the command runs it (its stops held to the exit; its return the exit
+code); SIGNAL (TERM, INT, HUP) is sent to this
 process when its main thread first reaches the one line of MODULE's file (of its function PLANTED_FUNCTION, from the
 environment, where one is named) whose text holds NEEDLE (sys.settrace: the handler then runs where Python next checks
 for signals, as a launcher's stop that lands there would). The command starts
@@ -47,4 +48,4 @@ if __name__ == "__main__":
         src, first = inspect.getsourcelines(getattr(mod, fn))
         span = range(first, first + len(src))
     plant(os.path.abspath(mod.__file__), needle, getattr(signal, "SIG" + sig), span)
-    raise SystemExit(mod.main(args))
+    raise SystemExit(mod.main(args, restore=False))

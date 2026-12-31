@@ -130,7 +130,9 @@ def write(out, doc):
     return hashlib.sha256(data).hexdigest()
 
 
-def main(argv=None):
+def main(argv=None, restore=True):
+    """the step's command line; RESTORE: the caller's stop handlers set back after it (an in-process caller's); the
+    command's own (False) are held from its END line to its exit, so that its exit code is its END line's rc."""
     ap = argparse.ArgumentParser(prog="python -m sections2d.planfile", description=__doc__.split("\n\n")[0])
     BL.add_set_arguments(ap)
     ap.add_argument("--out", required=True, help="PLAN.json (a new file)")
@@ -155,7 +157,7 @@ def main(argv=None):
             raise
         finally:
             stepend.print_end("planfile", rc, state["done"], state["total"], t0)
-            stepend.restore_signals(before)
+            restore and stepend.restore_signals(before)
     return rc
 
 
@@ -213,4 +215,4 @@ def run_step(a, state):
 
 
 if __name__ == "__main__":
-    raise SystemExit(main())
+    raise SystemExit(main(restore=False))

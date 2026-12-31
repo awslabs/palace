@@ -530,10 +530,12 @@ def check_extract(path, s, m, first, meshes):
                                           "meshes": meshes, "cause": None if m["check"] else entry.NOT_SAMPLED}]})
 
 
-def main(argv):
+def main(argv, restore=True):
     """the samples step's command line (python -m devcut.build_library samples ...); one line (SAMPLES OK, REFUSED (rc 2),
     FAILED DISK-FULL (rc 2), FAILED WORKER-DIED / WORKER-ERROR / a unit's own error (rc 1), STOPPED <SIGTERM, SIGINT or
-    SIGHUP> (rc 143, 130, 129): the models cut kept), then its END line."""
+    SIGHUP> (rc 143, 130, 129): the models cut kept), then its END line. RESTORE: the caller's stop handlers set back
+    after it (an in-process caller's); the command's own (False) are held from its END line to its exit, so that its
+    exit code is its END line's rc."""
     import argparse
     ap = argparse.ArgumentParser(prog="python -m devcut.build_library samples", description=__doc__.split("\n")[0])
     ap.add_argument("--plan-dir", required=True, type=os.path.abspath)
@@ -565,7 +567,7 @@ def main(argv):
             raise
         finally:
             stepend.print_end("samples", rc, state["done"], state["total"], t0)
-            stepend.restore_signals(before)
+            restore and stepend.restore_signals(before)
     return rc
 
 

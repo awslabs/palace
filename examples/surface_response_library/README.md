@@ -352,7 +352,9 @@ that hangs hangs its step (no limit a unit, as before): the launcher's own time 
 the step's own process: a stop ends the mesher it was running before the step ends; a SIGKILL of that process alone
 leaves the mesher to end by itself (its input closed); a launcher that kills the step's whole process group, or every
 process it started, leaves nothing. A stop that comes once the step's file is renamed is ignored (the step ends as it
-would have, rc 0); a step killed between that rename and its record's removal is ended by the same command again (rc 0,
+would have, rc 0), and so is any stop from the END line to the command's exit: its exit code is its END line's rc (the
+step's main called from Python sets the caller's handlers back after END); a step killed between that rename and its
+record's removal is ended by the same command again (rc 0,
 the record removed, when the record's binding is that command's). What a launcher sees:
 
 | sent to the step | its last lines | exit code |

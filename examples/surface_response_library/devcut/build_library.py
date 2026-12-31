@@ -559,12 +559,15 @@ STEPS = {"device": step_device, "mesh": step_mesh, "configure": step_configure, 
          "recheck": step_recheck, "table": step_table}   # the samples: devcut.samples (P10BC-R155 (2): from the plan alone)
 
 
-def main(argv):
+def main(argv, restore=True):
+    """the command's steps; RESTORE False (the command itself): the samples step's stops held to the exit (its main)."""
     if argv[:1] == ["entry"]:
         return entry.main(argv[1:])
     if argv[:1] in (["samples"], ["prepare"], ["index-template"]):   # P10BC-R155: the rebuild's commands (their modules)
         from . import index_template, prepare, samples
-        return {"samples": samples.main, "prepare": prepare.main, "index-template": index_template.main}[argv[0]](argv[1:])
+        if argv[0] == "samples":
+            return samples.main(argv[1:], restore=restore)
+        return {"prepare": prepare.main, "index-template": index_template.main}[argv[0]](argv[1:])
     a, t0, rc = parser().parse_args(argv), time.time(), 1
     try:
         rc = run_step(a)
@@ -586,4 +589,4 @@ def run_step(a):
 
 
 if __name__ == "__main__":
-    sys.exit(main(sys.argv[1:]))
+    sys.exit(main(sys.argv[1:], restore=False))
