@@ -28,7 +28,7 @@ CeedBasis FiniteElementSpace::GetCeedBasis(Ceed ceed, mfem::Geometry::Type geom)
   {
     return basis_it->second;
   }
-  return basis_map.emplace(geom, BuildCeedBasis(*this, ceed, geom)).first->second;
+  return basis_map.emplace(geom, BuildCeedBasis(*this, ceed, geom))->second;
 }
 
 CeedElemRestriction
@@ -907,7 +907,8 @@ FiniteElementSpace::BuildBrokenInterpolator(const mfem::HypreParMatrix &G,
 }
 
 CeedBasis FiniteElementSpace::BuildCeedBasis(const mfem::FiniteElementSpace &fespace,
-                                             Ceed ceed, mfem::Geometry::Type geom)
+                                             Ceed ceed, mfem::Geometry::Type geom,
+                                             const mfem::IntegrationRule *rule)
 {
   // Find the appropriate integration rule for the element.
   mfem::IsoparametricTransformation T;
@@ -930,7 +931,14 @@ CeedBasis FiniteElementSpace::BuildCeedBasis(const mfem::FiniteElementSpace &fes
     fe = fespace.FEColl()->TraceFiniteElementForGeometry(geom);
   }
   const int vdim = fespace.GetVDim();
-  ceed::InitBasis(*fe, ir, vdim, ceed, &val);
+  if (rule)
+  {
+    ceed::InitBasisFromRule(*fe, *rule, vdim, ceed, &val);
+  }
+  else
+  {
+    ceed::InitBasis(*fe, ir, vdim, ceed, &val);
+  }
   return val;
 }
 

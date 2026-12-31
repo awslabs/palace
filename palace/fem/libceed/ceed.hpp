@@ -38,9 +38,10 @@ namespace palace::ceed
 {
 
 // Useful alias templates for libCEED objects specific to a specific Ceed context and
-// element geometry type.
+// element geometry type. A geometry type can have several objects (see
+// Mesh::GetCeedGeomFactorData).
 template <typename T>
-using GeometryObjectMap = std::unordered_map<mfem::Geometry::Type, T>;
+using GeometryObjectMap = std::unordered_multimap<mfem::Geometry::Type, T>;
 template <typename T>
 using CeedObjectMap = std::unordered_map<Ceed, GeometryObjectMap<T>>;
 

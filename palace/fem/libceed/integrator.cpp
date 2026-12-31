@@ -155,9 +155,63 @@ void AddOperatorActiveOutputFields(unsigned int ops, Ceed ceed, CeedElemRestrict
   AddOperatorActiveFields(ops, ceed, restr, basis, op, name, v);
 }
 
+// Geometry factors have two nodes and assembled quadrature data has one node when they are
+// stored once per element instead of at the quadrature points (see CeedGeomFactorData).
+bool IsStoredPerElement(Ceed ceed, CeedElemRestriction data_restr, CeedBasis basis)
+{
+  CeedInt num_nodes, num_qpts;
+  PalaceCeedCall(ceed, CeedElemRestrictionGetElementSize(data_restr, &num_nodes));
+  PalaceCeedCall(ceed, CeedBasisGetNumQuadraturePoints(basis, &num_qpts));
+  return num_nodes <= 2 && num_nodes != num_qpts;
+}
+
+void AddQFunctionDataInput(Ceed ceed, CeedElemRestriction data_restr, CeedBasis basis,
+                           CeedQFunction qf, const char *name)
+{
+  CeedInt num_comp;
+  PalaceCeedCall(ceed, CeedElemRestrictionGetNumComponents(data_restr, &num_comp));
+  PalaceCeedCall(ceed, CeedQFunctionAddInput(qf, name, num_comp,
+                                             IsStoredPerElement(ceed, data_restr, basis)
+                                                 ? CEED_EVAL_INTERP
+                                                 : CEED_EVAL_NONE));
+}
+
+void AddOperatorDataField(Ceed ceed, CeedVector data, CeedElemRestriction data_restr,
+                          CeedBasis basis, CeedOperator op, const char *name)
+{
+  CeedBasis data_basis = CEED_BASIS_NONE;
+  if (IsStoredPerElement(ceed, data_restr, basis))
+  {
+    // Expand the values for the weights 0 and 1 to those for the weights of the points.
+    CeedInt num_comp, num_nodes, num_qpts;
+    PalaceCeedCall(ceed, CeedElemRestrictionGetNumComponents(data_restr, &num_comp));
+    PalaceCeedCall(ceed, CeedElemRestrictionGetElementSize(data_restr, &num_nodes));
+    PalaceCeedCall(ceed, CeedBasisGetNumQuadraturePoints(basis, &num_qpts));
+    CeedVector w_vec;
+    const CeedScalar *w;
+    PalaceCeedCall(ceed, CeedVectorCreate(ceed, num_qpts, &w_vec));
+    PalaceCeedCall(ceed, CeedBasisApply(basis, 1, CEED_NOTRANSPOSE, CEED_EVAL_WEIGHT,
+                                        CEED_VECTOR_NONE, w_vec));
+    PalaceCeedCall(ceed, CeedVectorGetArrayRead(w_vec, CEED_MEM_HOST, &w));
+    mfem::DenseMatrix interp(num_nodes, num_qpts);
+    for (CeedInt q = 0; q < num_qpts; q++)
+    {
+      interp(0, q) = 1.0 - w[q];
+      interp(num_nodes - 1, q) = w[q];
+    }
+    PalaceCeedCall(ceed, CeedVectorRestoreArrayRead(w_vec, &w));
+    PalaceCeedCall(ceed, CeedVectorDestroy(&w_vec));
+    PalaceCeedCall(ceed, CeedBasisCreateH1(ceed, CEED_TOPOLOGY_LINE, num_comp, num_nodes,
+                                           num_qpts, interp.GetData(), nullptr, nullptr,
+                                           nullptr, &data_basis));
+  }
+  PalaceCeedCall(ceed, CeedOperatorSetField(op, name, data_restr, data_basis, data));
+  PalaceCeedCall(ceed, CeedBasisDestroy(&data_basis));
+}
+
 std::vector<CeedInt> QuadratureDataSetup(unsigned int ops, Ceed ceed,
                                          CeedElemRestriction restr, CeedBasis basis,
-                                         CeedVector *q_data,
+                                         CeedBasis geom_basis, CeedVector *q_data,
                                          CeedElemRestriction *q_data_restr)
 {
   // Operator application at each quadrature point should be square, so just use the inputs
@@ -201,7 +255,7 @@ std::vector<CeedInt> QuadratureDataSetup(unsigned int ops, Ceed ceed,
 
   CeedInt num_elem, num_qpts, q_data_size = 0;
   PalaceCeedCall(ceed, CeedElemRestrictionGetNumElements(restr, &num_elem));
-  PalaceCeedCall(ceed, CeedBasisGetNumQuadraturePoints(basis, &num_qpts));
+  PalaceCeedCall(ceed, CeedBasisGetNumQuadraturePoints(geom_basis, &num_qpts));
   for (auto size : active_input_sizes)
   {
     q_data_size += size * size;
@@ -305,12 +359,7 @@ void QuadratureDataAssembly(const std::vector<CeedInt> &qf_active_sizes,
   }
 
   // Inputs/outputs.
-  {
-    CeedInt q_data_size;
-    PalaceCeedCall(ceed, CeedElemRestrictionGetNumComponents(q_data_restr, &q_data_size));
-    PalaceCeedCall(ceed,
-                   CeedQFunctionAddInput(apply_qf, "q_data", q_data_size, CEED_EVAL_NONE));
-  }
+  AddQFunctionDataInput(ceed, q_data_restr, trial_basis, apply_qf, "q_data");
   AddQFunctionActiveInputs(info.trial_ops, ceed, trial_basis, apply_qf);
   AddQFunctionActiveOutputs(info.test_ops, ceed, test_basis, apply_qf);
 
@@ -318,8 +367,7 @@ void QuadratureDataAssembly(const std::vector<CeedInt> &qf_active_sizes,
   PalaceCeedCall(ceed, CeedOperatorCreate(ceed, apply_qf, nullptr, nullptr, op));
   PalaceCeedCall(ceed, CeedQFunctionDestroy(&apply_qf));
 
-  PalaceCeedCall(
-      ceed, CeedOperatorSetField(*op, "q_data", q_data_restr, CEED_BASIS_NONE, q_data));
+  AddOperatorDataField(ceed, q_data, q_data_restr, trial_basis, *op, "q_data");
   AddOperatorActiveInputFields(info.trial_ops, ceed, trial_restr, trial_basis, *op);
   AddOperatorActiveOutputFields(info.test_ops, ceed, test_restr, test_basis, *op);
 
@@ -467,10 +515,23 @@ void AssembleCeedOperator(const CeedQFunctionInfo &info, void *ctx, std::size_t 
   CeedVector q_data = nullptr;
   CeedElemRestriction q_data_restr = nullptr;
   std::vector<CeedInt> qf_active_sizes;
+  CeedBasis geom_basis = nullptr;
+  if (info.assemble_q_data && IsStoredPerElement(ceed, geom_data_restr, trial_basis))
+  {
+    // The quadrature data is proportional to the quadrature weight, so compute it once per
+    // element, at a single point of weight one.
+    const CeedScalar one = 1.0;
+    PalaceCeedCall(ceed, CeedBasisCreateH1(ceed, CEED_TOPOLOGY_LINE, 1, 1, 1, &one, nullptr,
+                                           nullptr, &one, &geom_basis));
+  }
+  else
+  {
+    PalaceCeedCall(ceed, CeedBasisReferenceCopy(trial_basis, &geom_basis));
+  }
   if (info.assemble_q_data)
   {
     qf_active_sizes = QuadratureDataSetup(info.trial_ops, ceed, trial_restr, trial_basis,
-                                          &q_data, &q_data_restr);
+                                          geom_basis, &q_data, &q_data_restr);
   }
 
   // Create the QFunction that defines the action of the operator (or its setup).
@@ -486,13 +547,7 @@ void AssembleCeedOperator(const CeedQFunctionInfo &info, void *ctx, std::size_t 
   PalaceCeedCall(ceed, CeedQFunctionContextDestroy(&apply_ctx));
 
   // Inputs/outputs.
-  {
-    CeedInt geom_data_size;
-    PalaceCeedCall(ceed,
-                   CeedElemRestrictionGetNumComponents(geom_data_restr, &geom_data_size));
-    PalaceCeedCall(
-        ceed, CeedQFunctionAddInput(apply_qf, "geom_data", geom_data_size, CEED_EVAL_NONE));
-  }
+  AddQFunctionDataInput(ceed, geom_data_restr, geom_basis, apply_qf, "geom_data");
   if (info.trial_ops & EvalMode::Weight)
   {
     PalaceCeedCall(ceed, CeedQFunctionAddInput(apply_qf, "q_w", 1, CEED_EVAL_WEIGHT));
@@ -516,12 +571,11 @@ void AssembleCeedOperator(const CeedQFunctionInfo &info, void *ctx, std::size_t 
   PalaceCeedCall(ceed, CeedOperatorCreate(ceed, apply_qf, nullptr, nullptr, op));
   PalaceCeedCall(ceed, CeedQFunctionDestroy(&apply_qf));
 
-  PalaceCeedCall(ceed, CeedOperatorSetField(*op, "geom_data", geom_data_restr,
-                                            CEED_BASIS_NONE, geom_data));
+  AddOperatorDataField(ceed, geom_data, geom_data_restr, geom_basis, *op, "geom_data");
   if (info.trial_ops & EvalMode::Weight)
   {
     PalaceCeedCall(ceed, CeedOperatorSetField(*op, "q_w", CEED_ELEMRESTRICTION_NONE,
-                                              trial_basis, CEED_VECTOR_NONE));
+                                              geom_basis, CEED_VECTOR_NONE));
   }
   if (!info.assemble_q_data)
   {
@@ -535,6 +589,7 @@ void AssembleCeedOperator(const CeedQFunctionInfo &info, void *ctx, std::size_t 
   }
 
   PalaceCeedCall(ceed, CeedOperatorCheckReady(*op));
+  PalaceCeedCall(ceed, CeedBasisDestroy(&geom_basis));
 
   // Assemble the quadrature data and create the actual operator.
   if (info.assemble_q_data)
@@ -606,13 +661,7 @@ void AssembleCeedShapeIntegrator(const CeedQFunctionInfo &info, void *ctx,
   PalaceCeedCall(ceed, CeedQFunctionContextDestroy(&apply_ctx));
 
   // Inputs/outputs. "Trial" and "test" operations are those for u and w.
-  {
-    CeedInt geom_data_size;
-    PalaceCeedCall(ceed,
-                   CeedElemRestrictionGetNumComponents(geom_data_restr, &geom_data_size));
-    PalaceCeedCall(
-        ceed, CeedQFunctionAddInput(apply_qf, "geom_data", geom_data_size, CEED_EVAL_NONE));
-  }
+  AddQFunctionDataInput(ceed, geom_data_restr, basis, apply_qf, "geom_data");
   if (info.trial_ops & EvalMode::Weight)
   {
     PalaceCeedCall(ceed, CeedQFunctionAddInput(apply_qf, "q_w", 1, CEED_EVAL_WEIGHT));
@@ -632,8 +681,7 @@ void AssembleCeedShapeIntegrator(const CeedQFunctionInfo &info, void *ctx,
   PalaceCeedCall(ceed, CeedOperatorCreate(ceed, apply_qf, nullptr, nullptr, op));
   PalaceCeedCall(ceed, CeedQFunctionDestroy(&apply_qf));
 
-  PalaceCeedCall(ceed, CeedOperatorSetField(*op, "geom_data", geom_data_restr,
-                                            CEED_BASIS_NONE, geom_data));
+  AddOperatorDataField(ceed, geom_data, geom_data_restr, basis, *op, "geom_data");
   if (info.trial_ops & EvalMode::Weight)
   {
     PalaceCeedCall(ceed, CeedOperatorSetField(*op, "q_w", CEED_ELEMRESTRICTION_NONE, basis,
@@ -676,13 +724,7 @@ void AssembleCeedElementErrorIntegrator(
   PalaceCeedCall(ceed, CeedQFunctionContextDestroy(&apply_ctx));
 
   // Inputs/outputs. "Test" operations are the operations for the second input vector.
-  {
-    CeedInt geom_data_size;
-    PalaceCeedCall(ceed,
-                   CeedElemRestrictionGetNumComponents(geom_data_restr, &geom_data_size));
-    PalaceCeedCall(
-        ceed, CeedQFunctionAddInput(apply_qf, "geom_data", geom_data_size, CEED_EVAL_NONE));
-  }
+  AddQFunctionDataInput(ceed, geom_data_restr, input1_basis, apply_qf, "geom_data");
   if (info.trial_ops & EvalMode::Weight)
   {
     PalaceCeedCall(ceed, CeedQFunctionAddInput(apply_qf, "q_w", 1, CEED_EVAL_WEIGHT));
@@ -695,8 +737,7 @@ void AssembleCeedElementErrorIntegrator(
   PalaceCeedCall(ceed, CeedOperatorCreate(ceed, apply_qf, nullptr, nullptr, op));
   PalaceCeedCall(ceed, CeedQFunctionDestroy(&apply_qf));
 
-  PalaceCeedCall(ceed, CeedOperatorSetField(*op, "geom_data", geom_data_restr,
-                                            CEED_BASIS_NONE, geom_data));
+  AddOperatorDataField(ceed, geom_data, geom_data_restr, input1_basis, *op, "geom_data");
   if (info.trial_ops & EvalMode::Weight)
   {
     PalaceCeedCall(ceed, CeedOperatorSetField(*op, "q_w", CEED_ELEMRESTRICTION_NONE,
@@ -750,13 +791,7 @@ void AssembleCeedElementErrorIntegrator(const CeedQFunctionInfo &info, void *ctx
     PalaceCeedCall(ceed, CeedQFunctionContextDestroy(&apply_ctx));
   }
 
-  {
-    CeedInt geom_data_size;
-    PalaceCeedCall(ceed,
-                   CeedElemRestrictionGetNumComponents(geom_data_restr, &geom_data_size));
-    PalaceCeedCall(
-        ceed, CeedQFunctionAddInput(apply_qf, "geom_data", geom_data_size, CEED_EVAL_NONE));
-  }
+  AddQFunctionDataInput(ceed, geom_data_restr, inputs[0].basis, apply_qf, "geom_data");
   MFEM_VERIFY(!(info.trial_ops & EvalMode::Weight),
               "Element error integrator does not support quadrature weight inputs!");
   for (std::size_t k = 0; k < inputs.size(); k++)
@@ -769,8 +804,7 @@ void AssembleCeedElementErrorIntegrator(const CeedQFunctionInfo &info, void *ctx
   PalaceCeedCall(ceed, CeedOperatorCreate(ceed, apply_qf, nullptr, nullptr, op));
   PalaceCeedCall(ceed, CeedQFunctionDestroy(&apply_qf));
 
-  PalaceCeedCall(ceed, CeedOperatorSetField(*op, "geom_data", geom_data_restr,
-                                            CEED_BASIS_NONE, geom_data));
+  AddOperatorDataField(ceed, geom_data, geom_data_restr, inputs[0].basis, *op, "geom_data");
   for (std::size_t k = 0; k < inputs.size(); k++)
   {
     AddOperatorActiveInputFields(info.trial_ops, ceed, inputs[k].restr, inputs[k].basis,

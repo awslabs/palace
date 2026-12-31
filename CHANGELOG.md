@@ -211,6 +211,10 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     GPU memory instead of 29.4 GiB. Results change at the level of the linear solver
     tolerance. SchemaVer 7-1-1
     [PR 1333](https://github.com/awslabs/palace/pull/1333).
+  - On CPUs, partially assembled operators store the geometry factors and quadrature data of
+    affine elements, such as straight tetrahedra, once per element instead of at every
+    quadrature point. This lowers the peak memory at order 2 and above, typically by 30–50%
+    on meshes with mostly straight elements.
 
 #### Bug Fixes
 

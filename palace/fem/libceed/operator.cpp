@@ -286,7 +286,7 @@ struct PackedLeaf
 {
   PackedField active, qdata;
   CeedInt elements = 0, nodes = 0, qpts = 0;
-  CeedEvalMode mode = CEED_EVAL_INTERP;
+  CeedEvalMode mode = CEED_EVAL_INTERP, qdata_mode = CEED_EVAL_NONE;
   bool curl = false;
 };
 
@@ -335,8 +335,7 @@ std::unique_ptr<PackedLeaf> InspectPackedLeaf(Ceed ceed, CeedOperator op, int si
   CeedQFunctionField *qinputs, *qoutputs;
   PalaceCeedCall(ceed, CeedOperatorGetFields(op, &ni, &inputs, &no, &outputs));
   PalaceCeedCall(ceed, CeedQFunctionGetFields(qf.value, &qni, &qinputs, &qno, &qoutputs));
-  if (ni != (curl ? 3 : 2) || no != (curl ? 2 : 1) || qni != ni || qno != no ||
-      !FieldMatches(ceed, qinputs[0], curl ? 18 : 9, CEED_EVAL_NONE))
+  if (ni != (curl ? 3 : 2) || no != (curl ? 2 : 1) || qni != ni || qno != no)
   {
     return {};
   }
@@ -422,10 +421,13 @@ std::unique_ptr<PackedLeaf> InspectPackedLeaf(Ceed ceed, CeedOperator op, int si
     }
   }
   leaf->qdata.Read(ceed, inputs[0]);
+  leaf->qdata_mode =
+      (leaf->qdata.basis.value == CEED_BASIS_NONE) ? CEED_EVAL_NONE : CEED_EVAL_INTERP;
   auto qr = leaf->qdata.restriction.value;
   auto qv = leaf->qdata.vector.value;
   if (!qr || qr == CEED_ELEMRESTRICTION_NONE || !qv || qv == CEED_VECTOR_ACTIVE ||
-      qv == CEED_VECTOR_NONE || leaf->qdata.basis.value != CEED_BASIS_NONE ||
+      qv == CEED_VECTOR_NONE ||
+      !FieldMatches(ceed, qinputs[0], curl ? 18 : 9, leaf->qdata_mode) ||
       !SameContext(ceed, CeedElemRestrictionReturnCeed(qr)) ||
       !SameContext(ceed, CeedVectorReturnCeed(qv)))
   {
@@ -604,9 +606,9 @@ void AddPackedPair(Ceed ceed, const PackedLeaf &real, const PackedLeaf &imag, in
                            real.curl ? PalaceQFunctionRelativePath(f_apply_complex_33_loc)
                                      : PalaceQFunctionRelativePath(f_apply_complex_3_loc),
                            &qf.value));
-  PalaceCeedCall(ceed,
-                 CeedQFunctionAddInput(qf.value, "qr", real.curl ? 18 : 9, CEED_EVAL_NONE));
-  PalaceCeedCall(ceed, CeedQFunctionAddInput(qf.value, "qi", 9, CEED_EVAL_NONE));
+  PalaceCeedCall(
+      ceed, CeedQFunctionAddInput(qf.value, "qr", real.curl ? 18 : 9, real.qdata_mode));
+  PalaceCeedCall(ceed, CeedQFunctionAddInput(qf.value, "qi", 9, imag.qdata_mode));
   PalaceCeedCall(ceed, CeedQFunctionAddInput(qf.value, "u", 6, real.mode));
   PalaceCeedCall(ceed, CeedQFunctionAddOutput(qf.value, "v", 6, real.mode));
   if (real.curl)
@@ -619,9 +621,10 @@ void AddPackedPair(Ceed ceed, const PackedLeaf &real, const PackedLeaf &imag, in
   PalaceCeedCall(
       ceed, CeedOperatorSetField(op.value, "qr",
                                  qdata.value ? qdata.value : real.qdata.restriction.value,
-                                 CEED_BASIS_NONE, real.qdata.vector.value));
-  PalaceCeedCall(ceed, CeedOperatorSetField(op.value, "qi", imag.qdata.restriction.value,
-                                            CEED_BASIS_NONE, imag.qdata.vector.value));
+                                 real.qdata.basis.value, real.qdata.vector.value));
+  PalaceCeedCall(ceed,
+                 CeedOperatorSetField(op.value, "qi", imag.qdata.restriction.value,
+                                      imag.qdata.basis.value, imag.qdata.vector.value));
   for (const auto *field : {"u", "v", "curl_u", "curl_v"})
   {
     if (real.curl || field[0] != 'c')
@@ -656,7 +659,7 @@ void AddPackedReal(Ceed ceed, const PackedLeaf &leaf, int size,
                                      : PalaceQFunctionRelativePath(f_apply_real_3_loc),
                            &qf.value));
   PalaceCeedCall(ceed,
-                 CeedQFunctionAddInput(qf.value, "q", leaf.curl ? 18 : 9, CEED_EVAL_NONE));
+                 CeedQFunctionAddInput(qf.value, "q", leaf.curl ? 18 : 9, leaf.qdata_mode));
   PalaceCeedCall(ceed, CeedQFunctionAddInput(qf.value, "u", 6, leaf.mode));
   PalaceCeedCall(ceed, CeedQFunctionAddOutput(qf.value, "v", 6, leaf.mode));
   if (leaf.curl)
@@ -669,7 +672,7 @@ void AddPackedReal(Ceed ceed, const PackedLeaf &leaf, int size,
   PalaceCeedCall(
       ceed, CeedOperatorSetField(op.value, "q",
                                  subset_qdata ? subset_qdata : leaf.qdata.restriction.value,
-                                 CEED_BASIS_NONE, leaf.qdata.vector.value));
+                                 leaf.qdata.basis.value, leaf.qdata.vector.value));
   for (const auto *field : {"u", "v", "curl_u", "curl_v"})
   {
     if (leaf.curl || field[0] != 'c')

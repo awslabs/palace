@@ -293,7 +293,8 @@ public:
   }
 
   static CeedBasis BuildCeedBasis(const mfem::FiniteElementSpace &fespace, Ceed ceed,
-                                  mfem::Geometry::Type geom);
+                                  mfem::Geometry::Type geom,
+                                  const mfem::IntegrationRule *rule = nullptr);
   static CeedElemRestriction
   BuildCeedElemRestriction(const mfem::FiniteElementSpace &fespace, Ceed ceed,
                            mfem::Geometry::Type geom, const std::vector<int> &indices,

@@ -145,14 +145,33 @@ BilinearForm::PartialAssemble(const FiniteElementSpace &trial_fespace,
   {
     Ceed ceed = ceed::internal::GetCeedObjects()[utils::GetThreadNum()];
 
+    // Composite libCEED operators have at most 16 sub-operators. If this is not enough, use
+    // the geometry factor data without separate affine elements.
+    std::size_t num_sub_ops = 0;
     for (const auto &[geom, data] : mesh.GetCeedGeomFactorData(ceed))
+    {
+      const bool use_bdr = (mfem::Geometry::Dimension[geom] != mesh.Dimension());
+      num_sub_ops += std::ranges::count_if(use_bdr ? boundary_subsets : domain_subsets,
+                                           [](const auto &s) { return s.has_value(); });
+    }
+    for (const auto &attr_list : restrictions)
+    {
+      num_sub_ops += mesh.GetCeedGeomFactorData(ceed, attr_list).size() *
+                     std::ranges::count(domain_integ_attr, attr_list);
+    }
+    const auto &geom_data = (num_sub_ops > 16) ? mesh.GetCeedGeomFactorData(ceed, {})
+                                               : mesh.GetCeedGeomFactorData(ceed);
+
+    for (const auto &[geom, data] : geom_data)
     {
       const auto trial_map_type =
           trial_fespace.GetFEColl().GetMapType(mfem::Geometry::Dimension[geom]);
       const auto test_map_type =
           test_fespace.GetFEColl().GetMapType(mfem::Geometry::Dimension[geom]);
       const bool use_bdr = (mfem::Geometry::Dimension[geom] != mesh.Dimension());
-      const auto &integs = use_bdr ? boundary_integs : domain_integs;
+      const auto &integs = use_bdr       ? boundary_integs
+                           : data.affine ? affine_domain_integs
+                                         : domain_integs;
       const auto &integs_t = use_bdr ? boundary_integs_t : domain_integs_t;
       const auto &subsets = use_bdr ? boundary_subsets : domain_subsets;
 
