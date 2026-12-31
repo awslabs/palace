@@ -6,20 +6,22 @@
     python -B -m keys.tests.planted MODULE NEEDLE SIGNAL ARGS...
 
 MODULE's main(ARGS) is run as the command runs it (its return the exit code); SIGNAL (TERM, INT, HUP) is sent to this
-process when its main thread first reaches the one line of MODULE's file whose text holds NEEDLE (sys.settrace: the
+process when its main thread first reaches the one line of MODULE's file (of its function PLANTED_FUNCTION, from the
+environment, where one is named) whose text holds NEEDLE (sys.settrace: the
 handler then runs where Python next checks for signals, as a launcher's stop that lands there would). The command starts
 with a foreground job's dispositions (SIGINT Python's own handler, SIGHUP the default) whatever the test's own process
 inherited (a job of a slot tool ignores SIGINT), but for the environment's PLANTED_IGNORED (TERM, INT, HUP): ignored, as
 a launcher's job may inherit it (nohup)."""
 import importlib
+import inspect
 import os
 import signal
 import sys
 
 
-def plant(path, needle, signum):
+def plant(path, needle, signum, span=None):
     with open(path) as f:
-        at = [k for k, text in enumerate(f, 1) if needle in text]
+        at = [k for k, text in enumerate(f, 1) if needle in text and (span is None or k in span)]
     if len(at) != 1:
         raise SystemExit("PLANT: %r is on %d lines of %s, not one" % (needle, len(at), path))
     me, sent = os.getpid(), []
@@ -40,5 +42,9 @@ if __name__ == "__main__":
     if os.environ.get("PLANTED_IGNORED"):
         signal.signal(getattr(signal, "SIG" + os.environ["PLANTED_IGNORED"]), signal.SIG_IGN)
     mod = importlib.import_module(module)
-    plant(os.path.abspath(mod.__file__), needle, getattr(signal, "SIG" + sig))
+    fn, span = os.environ.get("PLANTED_FUNCTION"), None
+    if fn:
+        src, first = inspect.getsourcelines(getattr(mod, fn))
+        span = range(first, first + len(src))
+    plant(os.path.abspath(mod.__file__), needle, getattr(signal, "SIG" + sig), span)
     raise SystemExit(mod.main(args))

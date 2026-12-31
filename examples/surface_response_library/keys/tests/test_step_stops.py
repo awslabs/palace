@@ -15,10 +15,11 @@ LIB = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))
 FINALLY_FIRST, END_LINE = "stepend.hold_stops()", 'stepend.print_end("'
 
 
-def planted(module, needle, sig, args, ignored=None):
-    """(exit code, stdout lines) of MODULE's command run with SIG planted at NEEDLE's line (IGNORED: a signal the
-    launcher's job ignores)."""
-    env = dict(os.environ, **({"PLANTED_IGNORED": ignored} if ignored else {}))
+def planted(module, needle, sig, args, ignored=None, function=None):
+    """(exit code, stdout lines) of MODULE's command run with SIG planted at NEEDLE's line (of FUNCTION's lines where
+    one is named; IGNORED: a signal the launcher's job ignores)."""
+    env = dict(os.environ, **({"PLANTED_IGNORED": ignored} if ignored else {}),
+               **({"PLANTED_FUNCTION": function} if function else {}))
     p = subprocess.run([sys.executable, "-B", "-m", "keys.tests.planted", module, needle, sig] + args, cwd=LIB,
                        capture_output=True, text=True, timeout=300, env=env)
     return p.returncode, p.stdout.splitlines()
@@ -46,7 +47,7 @@ class StopAtTheEnd(unittest.TestCase):
     def test_a_stop_as_the_finally_begins_ends_with_one_end_line_rc_143(self):
         for module, name, word, args in self.STEPS:
             with self.subTest(step=name), tempfile.TemporaryDirectory() as t:
-                rc, out = planted(module, FINALLY_FIRST, "TERM", args(t))
+                rc, out = planted(module, FINALLY_FIRST, "TERM", args(t), function="main")
                 ends = [x for x in out if x.startswith("STEP %s END " % name)]
                 self.assertEqual((rc, len(ends)), (143, 1), out)
                 self.assertTrue(ends[0].startswith("STEP %s END rc=143 " % name) and out[-1] == ends[0], out)
