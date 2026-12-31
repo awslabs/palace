@@ -414,7 +414,7 @@ TEST_CASE(
   CHECK(std::ldexp(static_cast<double>(PlacingHash(Key(0.0))), -64) < placing.p[0]);
 }
 
-// THE CHIP'S SHAPE (on two chips a small feature's rows moved outside their intervals: the
+// THE CHIP'S SHAPE (on a chip a small feature's two rows moved outside their intervals: the
 // Types' line kept none of its holders). 5,000 owners, the default constants: SA 1 on
 // owners 0 to 19 and 1e-8 on each other; one target entry held by owners 100 to 199, four
 // of 6e-6, 92 of 6e-8 and four of 1e-10 (in their SA too), its near-edge energy theirs and
