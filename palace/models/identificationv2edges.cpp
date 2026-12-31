@@ -258,20 +258,15 @@ std::vector<std::int64_t> MortonOrder(const std::vector<Point3> &node,
 // THE SPLITS' SEARCH, the edges taken by their lower nodes in `order` (MortonOrder; every
 // lower node of `inc` once): for each edge of `inc` (sorted: an edge's incidences
 // consecutive, the edges of one lower node together) that holds a node inside, the index of
-// its first incidence and its nodes inside in SplitSequence's order, by that index. An
+// its first incidence and its nodes inside in SplitSequence's order, by that index (first:
+// where each lower node's incidences begin in `inc`, one more entry than the nodes). An
 // edge's nodes inside are SplitSequence's of that edge alone (the tree and the test do not
 // depend on the edges searched before it): the order changes no edge's answer.
 std::vector<std::pair<std::size_t, std::vector<std::int64_t>>>
 SearchedSplits(const std::vector<Point3> &node, const KdTree &tree,
-               const std::vector<Incidence> &inc, const std::vector<std::int64_t> &order,
-               double tol)
+               const std::vector<Incidence> &inc, const std::vector<std::size_t> &first,
+               const std::vector<std::int64_t> &order, double tol)
 {
-  std::vector<std::size_t> first(node.size() + 1, 0);  // where a lower node's edges begin
-  for (const Incidence &e : inc)
-  {
-    first[static_cast<std::size_t>(e.lo) + 1]++;
-  }
-  std::partial_sum(first.begin(), first.end(), first.begin());
   std::vector<std::pair<std::size_t, std::vector<std::int64_t>>> found;
   std::vector<std::pair<double, std::int64_t>> hit;
   std::vector<std::int64_t> seq;
@@ -314,22 +309,45 @@ std::vector<Incidence> SubdividedIncidences(const std::vector<Point3> &node,
                                             SplitMemo *keep = nullptr,
                                             const SplitMemo *kept = nullptr)
 {
-  std::vector<Incidence> inc;
-  std::vector<std::int64_t> candidate;
-  inc.reserve(3 * tri.size());
+  // The incidences by their lower nodes (counted, placed, then each node's few sorted: the
+  // order one sort of all gives) and the corner nodes, increasing.
+  std::vector<std::size_t> first(node.size() + 1, 0);  // where a lower node's ones begin
+  std::vector<std::uint8_t> corner(node.size(), 0);
+  for (const Triangle &f : tri)
+  {
+    for (int c = 0; c < 3; c++)
+    {
+      first[static_cast<std::size_t>(std::min(f[c], f[(c + 1) % 3])) + 1]++;
+      corner[static_cast<std::size_t>(f[c])] = 1;
+    }
+  }
+  std::partial_sum(first.begin(), first.end(), first.begin());
+  std::vector<Incidence> inc(first.back());
+  std::vector<std::size_t> at(first.begin(), first.end() - 1);
   for (std::size_t t = 0; t < tri.size(); t++)
   {
     for (int c = 0; c < 3; c++)
     {
       const std::int64_t a = tri[t][c], b = tri[t][(c + 1) % 3];
-      inc.push_back({std::min(a, b), std::max(a, b), tri[t][(c + 2) % 3],
-                     static_cast<std::int64_t>(t)});
-      candidate.push_back(a);
+      inc[at[static_cast<std::size_t>(std::min(a, b))]++] = {std::min(a, b), std::max(a, b),
+                                                             tri[t][(c + 2) % 3],
+                                                             static_cast<std::int64_t>(t)};
     }
   }
-  std::sort(inc.begin(), inc.end());
-  std::sort(candidate.begin(), candidate.end());
-  candidate.erase(std::unique(candidate.begin(), candidate.end()), candidate.end());
+  std::vector<std::size_t>().swap(at);
+  for (std::size_t v = 0; v < node.size(); v++)
+  {
+    std::sort(inc.begin() + first[v], inc.begin() + first[v + 1]);
+  }
+  std::vector<std::int64_t> candidate;
+  for (std::size_t v = 0; v < node.size(); v++)
+  {
+    if (corner[v])
+    {
+      candidate.push_back(static_cast<std::int64_t>(v));
+    }
+  }
+  std::vector<std::uint8_t>().swap(corner);
   std::vector<std::uint8_t> own;  // with kept: the subset's corner nodes
   if (kept)
   {
@@ -344,7 +362,7 @@ std::vector<Incidence> SubdividedIncidences(const std::vector<Point3> &node,
       kept ? std::vector<std::int64_t>{} : MortonOrder(node, candidate);
   const KdTree tree(node, std::move(candidate));
   const auto found = kept ? std::vector<std::pair<std::size_t, std::vector<std::int64_t>>>{}
-                          : SearchedSplits(node, tree, inc, order, tol);
+                          : SearchedSplits(node, tree, inc, first, order, tol);
   std::size_t next = 0;  // the next edge of `found`
   // out: the incidences of the edges not split, inc's own (so in inc's order); split: the
   // sub-edges of the others; the two merged at the end in the order of a sort of both.
