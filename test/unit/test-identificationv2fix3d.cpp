@@ -125,6 +125,16 @@ TEST_CASE_METHOD(palace::test::PerRankTempDir,
   const auto out = temp_dir / "plan";
   IoData iodata = FixtureIoData(out);
   mfem::Mesh serial(iodata.model.mesh);
+  // THE MESH'S OWN CENSUS (a short of the island to the ground moves a triangle's attribute
+  // and joins the two conductors): its boundary triangles by attribute (3 the outer faces,
+  // 5 the ground, 8 the substrate's top, 9 the island, 20 the port face).
+  std::map<int, int> triangles;
+  for (int be = 0; be < serial.GetNBE(); be++)
+  {
+    triangles[serial.GetBdrAttribute(be)]++;
+  }
+  CHECK(triangles ==
+        std::map<int, int>{{3, 1334}, {5, 1226}, {8, 1065}, {9, 282}, {20, 30}});
   mfem::ParMesh mesh(MPI_COMM_WORLD, serial);
   const Version4Run v4{StoreDir(), StoreRunKind::kElectrostatic};
   const auto route = RouteIdentification(request, iodata, mesh,
@@ -135,6 +145,11 @@ TEST_CASE_METHOD(palace::test::PerRankTempDir,
   {
     return;
   }
+  // The device's conductors as the product reads them: the ground and the island, apart.
+  REQUIRE(route->root != nullptr);
+  auto conductors = route->root->conductor_attributes;
+  std::sort(conductors.begin(), conductors.end());
+  CHECK(conductors == std::vector<std::vector<int>>{{5}, {9}});
   // The owner list's tiers (the preflight's owners.npz): 11 section homes (tier 1), 8
   // corners (tier 2) and 6 windows (tier 3).
   const auto owners = npy::ReadNpz(out / "identification-v2-preflight" / "owners.npz");
