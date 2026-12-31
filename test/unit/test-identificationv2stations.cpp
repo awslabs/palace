@@ -2277,7 +2277,8 @@ TEST_CASE(
     "[identificationv2][Serial][Parallel]")
 {
   // The holders' count of one application (log only) on a walk of at least 10^6 pieces:
-  // identical stretches of distinct owners through a box of 1-um cells, as many as one
+  // identical stretches of distinct owners through a box of 1-um cells (off its lattice's
+  // planes: a wall's knots inside their leaves), as many as one
   // stretch's pieces make 10^6. Over the ranks the records sent are the records got, one
   // a piece (its id, t0, t1, the p + 1 values of the one field, the walls census's
   // report); the pieces by item are an index into the records got, one pointer a piece,
@@ -2285,7 +2286,7 @@ TEST_CASE(
   // their last read: none is held when the values' exchange starts; every knot the walls
   // census reads from the pieces' reports holds its leaf's longest edge.
   HeldEntries held;
-  held.builds.emplace("sec", SectionBuild("sec", 3.0, 6, 6));
+  held.builds.emplace("sec", SectionBuild("sec", 2.9, 6, 6));
   BoxSpec box;
   box.n = {20, 16, 16};
   box.h = 1.0;
@@ -2297,8 +2298,8 @@ TEST_CASE(
     std::vector<SectionStretch> stretches;
     for (std::int64_t k = 0; k < count; k++)
     {
-      stretches.push_back(Stretch(k, "sec", {0, 0, 0, 20, 0, 0}, 1.0, 19.0, 1, 1,
-                                  {{10, -5, 0}, {10, 5, 0}}));
+      stretches.push_back(Stretch(k, "sec", {0, 0.3, 0.2, 20, 0.3, 0.2}, 1.0, 19.0, 1, 1,
+                                  {{10, -4.7, 0.2}, {10, 5.3, 0.2}}));
     }
     SectionApplicationBytes bytes;
     const auto run = RunStations(mesh, stretches, held, Quadratic, 2, 1.0, 0.0, {}, &bytes);
@@ -2323,7 +2324,7 @@ TEST_CASE(
   const auto count = static_cast<std::int64_t>(std::ceil(1e6 / one));
   const auto sum = walk(count);
   const double pieces = sum[3] / (8.0 * record);
-  CAPTURE(one, count, pieces, sum[0], sum[1], sum[4], sum[5], sum[6]);
+  CAPTURE(one, count, pieces, sum[0], sum[1], sum[4], sum[5], sum[6], sum[7], sum[8]);
   CHECK(pieces == one * static_cast<double>(count));
   CHECK(pieces >= 1e6);
   CHECK(sum[2] == sum[3]);
