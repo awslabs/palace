@@ -101,8 +101,15 @@ class Workers:
         self.tasks, self.results = ctx.Queue(), ctx.Queue()
         self.procs = [ctx.Process(target=_serve, args=(fn, self.tasks, self.results, init, initargs, os.getpid()),
                                   daemon=True) for _ in range(n)]
-        for p in self.procs:
-            p.start()
+        try:
+            for p in self.procs:
+                p.start()
+        except BaseException:   # a stop or an error as one starts (a spawned one may be half started): no Workers
+            for p in self.procs:   # those started killed while held (by id: no group yet), waited for; then raised
+                if _held(p):
+                    p.kill()
+                p._popen is None or p.join()
+            raise
 
     def run(self, jobs):
         """FN(job) of every job of JOBS, yielded as each is made."""

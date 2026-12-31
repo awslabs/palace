@@ -17,6 +17,7 @@ import unittest
 from multiprocessing import get_context
 from unittest import mock
 
+from keys import stepend
 from keys import workers as W
 
 _SEEN = {}
@@ -269,3 +270,21 @@ class MadeInTheMainThread(unittest.TestCase):
         t.join()
         self.assertTrue(out.get("x", "").startswith("WORKERS-THREAD:"), out)
         self.assertIn("helper", out["x"])
+
+
+@unittest.skipUnless(os.path.isdir("/proc/self"), "the process table is read from /proc (Linux)")
+class AStopAsTheyStart(unittest.TestCase):
+    def test_the_workers_started_are_killed_and_waited_for_then_the_stop_is_raised(self):
+        cls = get_context("spawn").Process
+        real, begun = cls.start, []
+
+        def start_then_stop(p):   # a stop that lands as the second spawned worker has started, before the third
+            real(p)
+            begun.append(p)
+            if len(begun) == 2:
+                raise stepend.Stopped(stepend.SIGTERM_RC)
+        with mock.patch.object(cls, "start", start_then_stop), self.assertRaises(stepend.Stopped):
+            W.Workers(3, word_of, "spawn", start, ("started",))
+        ended = [(p.exitcode is not None, alive(p.pid)) for p in begun]
+        [(p.kill(), p.join()) for p in begun if p.exitcode is None]   # a failing case leaves none
+        self.assertEqual(ended, [(True, False)] * 2)
