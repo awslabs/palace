@@ -1097,14 +1097,6 @@ CellIndicator CellFromArrays(const std::vector<int> &slots,
   return {std::move(segments), radius, tie_tolerance, slot, dimension};
 }
 
-namespace
-{
-
-// The points every table of gradients of this process has evaluated past its cap.
-std::size_t gradients_past_cap_of_process = 0;
-
-}  // namespace
-
 std::size_t ReferenceValueTable::KeyHash::operator()(const Key &key) const noexcept
 {
   // The element's address and the three coordinates' bits, mixed word by word.
@@ -1202,15 +1194,9 @@ const mfem::DenseMatrix &ReferenceValueTable::Gradient(const mfem::FiniteElement
   Values &values = keep ? table[key] : scratch;
   kept_bytes += keep ? bytes : 0;
   past_cap += keep ? 0 : 1;
-  gradients_past_cap_of_process += keep ? 0 : 1;
   values.dshape.SetSize(fe.GetDof(), fe.GetDim());
   fe.CalcDShape(ip, values.dshape);
   return values.dshape;
-}
-
-std::size_t ReferenceValueTable::GradientsPastCapOfProcess()
-{
-  return gradients_past_cap_of_process;
 }
 
 void ReferenceValueTable::Transform(const mfem::FiniteElement &fe,
@@ -2599,20 +2585,23 @@ namespace
 {
 
 // StreamPartitionCellEnergies' body, its blocks closed at block_bytes of rules or at
-// block_elements elements, whichever comes first.
+// block_elements elements, whichever comes first; a named table of gradients' count read
+// around each integrand's sums of each block.
 StreamedCellEnergies StreamInBlocks(const mfem::ParFiniteElementSpace &fespace,
                                     std::span<const CellIntegrand> q,
                                     const Permittivity &epsilon,
                                     const std::vector<Segment> &segments, double radius,
                                     double tie_tolerance, const std::vector<int> &slots,
                                     bool axisymmetric, std::array<double, 3> whole_scale,
-                                    std::size_t block_bytes, std::size_t block_elements)
+                                    std::size_t block_bytes, std::size_t block_elements,
+                                    const ReferenceValueTable *gradients)
 {
   auto &mesh = *fespace.GetParMesh();
   const int dim = mesh.SpaceDimension();
   StreamedCellEnergies out;
   out.slots = slots.size();
   out.energy_seconds.assign(q.size(), 0.0);
+  out.past_cap.assign(gradients ? q.size() : 0, 0);
   // The sums of the slots this process's elements meet, in the order first met (a slot
   // never met keeps the apply's empty sum: 0).
   std::vector<std::int64_t> met_at(slots.size(), -1);
@@ -2629,10 +2618,15 @@ StreamedCellEnergies StreamInBlocks(const mfem::ParFiniteElementSpace &fespace,
     for (std::size_t i = 0; i < q.size(); i++)
     {
       const auto started = std::chrono::steady_clock::now();
+      const std::size_t past = gradients ? gradients->PastCap() : 0;
       for (const auto &element : block)
       {
         AddElementEnergies(element, mesh, axisymmetric, q[i], epsilon, T, eps, x,
                            totals[i].data(), met_at.data());
+      }
+      if (gradients)
+      {
+        out.past_cap[i] += gradients->PastCap() - past;
       }
       out.energy_seconds[i] +=
           std::chrono::duration<double>(std::chrono::steady_clock::now() - started).count();
@@ -2688,16 +2682,15 @@ StreamedCellEnergies StreamInBlocks(const mfem::ParFiniteElementSpace &fespace,
 
 }  // namespace
 
-StreamedCellEnergies
-StreamPartitionCellEnergies(const mfem::ParFiniteElementSpace &fespace,
-                            std::span<const CellIntegrand> q, const Permittivity &epsilon,
-                            const std::vector<Segment> &segments, double radius,
-                            double tie_tolerance, const std::vector<int> &slots,
-                            bool axisymmetric, std::array<double, 3> whole_scale)
+StreamedCellEnergies StreamPartitionCellEnergies(
+    const mfem::ParFiniteElementSpace &fespace, std::span<const CellIntegrand> q,
+    const Permittivity &epsilon, const std::vector<Segment> &segments, double radius,
+    double tie_tolerance, const std::vector<int> &slots, bool axisymmetric,
+    std::array<double, 3> whole_scale, const ReferenceValueTable *gradients)
 {
   return StreamInBlocks(fespace, q, epsilon, segments, radius, tie_tolerance, slots,
                         axisymmetric, whole_scale, kCellRulesBlockBytes,
-                        std::numeric_limits<std::size_t>::max());
+                        std::numeric_limits<std::size_t>::max(), gradients);
 }
 
 std::vector<std::array<double, 2>> StreamedCellEnergies::Energies(std::size_t i,
@@ -2719,10 +2712,11 @@ StreamedCellEnergies StreamPartitionCellEnergiesInBlocks(
     const mfem::ParFiniteElementSpace &fespace, std::span<const CellIntegrand> q,
     const Permittivity &epsilon, const std::vector<Segment> &segments, double radius,
     double tie_tolerance, const std::vector<int> &slots, bool axisymmetric,
-    std::array<double, 3> whole_scale, std::size_t block_bytes, std::size_t block_elements)
+    std::array<double, 3> whole_scale, std::size_t block_bytes, std::size_t block_elements,
+    const ReferenceValueTable *gradients)
 {
   return StreamInBlocks(fespace, q, epsilon, segments, radius, tie_tolerance, slots,
-                        axisymmetric, whole_scale, block_bytes, block_elements);
+                        axisymmetric, whole_scale, block_bytes, block_elements, gradients);
 }
 
 void ElementBallsTwoWays(const mfem::ParMesh &mesh,

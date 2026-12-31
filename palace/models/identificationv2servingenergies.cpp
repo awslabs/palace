@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <cmath>
 #include <fstream>
 #include <limits>
@@ -224,6 +225,37 @@ double OwnedCellEnergy(const StoredCell &cell, std::span<const double> a,
 namespace
 {
 
+// The stored triangles a rank's cells receive in a round (log only): its visits (one a
+// triangle), else its held points' triangles (ordered by (owner, triangle, q)).
+double ReceivedTriangles(const WalkedWalls &walked, bool visits)
+{
+  if (visits)
+  {
+    return static_cast<double>(walked.visits.size());
+  }
+  const auto &h = walked.held_points;
+  double n = 0.0;
+  for (std::size_t i = 0; i < h.size(); i++)
+  {
+    n += (i == 0 || h[i].owner != h[i - 1].owner || h[i].triangle != h[i - 1].triangle)
+             ? 1.0
+             : 0.0;
+  }
+  return n;
+}
+
+// This rank's node (collective): the ranks that share its memory (MPI_COMM_TYPE_SHARED),
+// named by the lowest rank among them.
+int NodeOfRank(MPI_Comm comm)
+{
+  int node = Mpi::Rank(comm);
+  MPI_Comm shared;
+  MPI_Comm_split_type(comm, MPI_COMM_TYPE_SHARED, node, MPI_INFO_NULL, &shared);
+  Mpi::GlobalMin(1, &node, shared);
+  MPI_Comm_free(&shared);
+  return node;
+}
+
 // One chunk of a rank's applied placements (`members`, indices into `block`; empty on a
 // rank with fewer chunks): located, walked and projected at every field part; per
 // placement DRIVE, else per part its groups, amplitudes and energies. Collective.
@@ -231,22 +263,38 @@ void ServeChunk(mfem::ParMesh &mesh, const std::vector<ServedPlacement> &block,
                 const std::vector<std::size_t> &members, const HeldEntries &held,
                 std::span<const mfem::ParGridFunction *const> fields,
                 std::span<const double> excitation, const ServingSettings &settings,
-                const ChunkConsumer &consumer, std::vector<PlacementServing> &out)
+                const ChunkConsumer &consumer, std::vector<PlacementServing> &out,
+                ChunkRounds &made)
 {
   MPI_Comm comm = mesh.GetComm();
+  auto lap = std::chrono::steady_clock::now();  // the parts (log only)
+  const auto part = [&](std::size_t k)
+  {
+    const auto now = std::chrono::steady_clock::now();
+    made.seconds.at(k) += std::chrono::duration<double>(now - lap).count(), lap = now;
+  };
   std::vector<Placement> chunk;
+  double owned = 0.0;  // the stored triangles this rank owns in the round
   for (const std::size_t i : members)
   {
     Placement p =
         block[i].candidates.at(static_cast<std::size_t>(block[i].taken)).placement;
     p.owned_slots = block[i].sub_slots;
+    const auto b = held.builds.find(p.build);
+    owned += (b != held.builds.end())
+                 ? static_cast<double>(b->second.stored.cells.size() / 3)
+                 : 0.0;
     chunk.push_back(std::move(p));
   }
   const auto located =
       LocatePlacedWalls(mesh, chunk, held, settings.length_scale, settings.walk.delta_out);
+  part(0);
   const auto walked = WalkPlacedWalls(mesh, chunk, held, located, settings.walk);
+  part(1);
   const auto loads = ProjectPlacedWalls(walked, chunk, held, fields, comm);
+  part(2);
   const auto values = EvaluatePlacedVertices(located, fields, comm);
+  part(3);
   const double um2_per_unit2 = 1.0 / (settings.length_scale * settings.length_scale);
   std::string error;
   std::map<std::string, std::vector<ContactRun>> pieces_of;  // per build (WR-R32)
@@ -340,11 +388,16 @@ void ServeChunk(mfem::ParMesh &mesh, const std::vector<ServedPlacement> &block,
   {
     error = std::string(e.what()) + "\n";
   }
+  part(4);
   StopOnAnyRank(comm, error);
+  made.owned_most = std::max(made.owned_most, owned);
+  made.received_most =
+      std::max(made.received_most, ReceivedTriangles(walked, settings.walk.record_visits));
   if (consumer)  // after the chunk's own records (WR-R7): nothing of the consumer's is
                  // overwritten
   {
-    consumer(WalkedChunk{members, chunk, located, walked, held, out, false});
+    consumer(WalkedChunk{members, chunk, located, walked, held, out, false,
+                         settings.triangle_budget, &made});
   }
 }
 
@@ -456,7 +509,8 @@ void TakeStoredModel(ServedPlacement &sp, HeldEntries &held, const fs::path &sto
 std::vector<std::int64_t> ScheduleRounds(std::span<const int> owner,
                                          std::span<const std::int64_t> w,
                                          std::span<const int> cell, int ranks,
-                                         std::int64_t budget, std::array<double, 2> *load)
+                                         std::int64_t budget, std::array<double, 2> *load,
+                                         std::span<const int> node, double *above_node)
 {
   const std::size_t n = w.size();
   const auto bad = [&](int r) { return r < 0 || r >= ranks; };
@@ -467,6 +521,23 @@ std::vector<std::int64_t> ScheduleRounds(std::span<const int> owner,
     throw std::logic_error("the rounds' schedule: not one rank and one cell's rank a "
                            "placement");
   }
+  // THE NODES (where set): a rank's node as an index; a node's bound its ranks x budget.
+  const bool by_node = !node.empty();
+  if (by_node && node.size() != static_cast<std::size_t>(ranks))
+  {
+    throw std::logic_error("the rounds' schedule: not one node a rank");
+  }
+  std::map<int, std::size_t> named;
+  std::vector<std::size_t> node_at(by_node ? node.size() : 0);
+  std::vector<std::int64_t> bound;
+  for (std::size_t r = 0; r < node_at.size(); r++)
+  {
+    const auto it = named.try_emplace(node[r], bound.size()).first;
+    bound.resize(std::max(bound.size(), it->second + 1), 0);
+    node_at[r] = it->second, bound[it->second] += budget;
+  }
+  std::vector<std::vector<std::int64_t>> node_room;  // per round and node: its cells' part
+  double above = 0.0;  // the placements above their node's bound
   std::vector<std::size_t> order(n);
   std::iota(order.begin(), order.end(), std::size_t{0});
   std::sort(order.begin(), order.end(), [&](std::size_t a, std::size_t b)
@@ -487,6 +558,11 @@ std::vector<std::int64_t> ScheduleRounds(std::span<const int> owner,
       {
         continue;  // its rank's round is full (or holds a placement above the budget)
       }
+      if (by_node && node_room[r][node_at[c]] > 0 &&
+          node_room[r][node_at[c]] + w[k] > bound[node_at[c]])
+      {
+        continue;  // its cells' node's round is full (or holds one above its bound)
+      }
       const double p = got[r][c] + static_cast<double>(w[k]);
       const double up = std::max(0.0, p - most[r]);
       if (best == room.size() || up < rise || (up == rise && p < peak))
@@ -497,8 +573,15 @@ std::vector<std::int64_t> ScheduleRounds(std::span<const int> owner,
     if (best == room.size())
     {
       room.emplace_back(ranks, 0), got.emplace_back(ranks, 0.0), most.push_back(0.0);
+      node_room.emplace_back(bound.size(), 0);
     }
     room[best][a] += (w[k] > budget) ? budget + 1 : w[k];
+    if (by_node)
+    {
+      const std::size_t m = node_at[c];
+      node_room[best][m] += (w[k] > bound[m]) ? bound[m] + 1 : w[k];
+      above += (w[k] > bound[m]) ? 1.0 : 0.0;
+    }
     got[best][c] += static_cast<double>(w[k]),
         most[best] = std::max(most[best], got[best][c]);
     round[k] = static_cast<std::int64_t>(best);
@@ -513,6 +596,10 @@ std::vector<std::int64_t> ScheduleRounds(std::span<const int> owner,
     }
     *load = {std::accumulate(most.begin(), most.end(), 0.0),
              *std::max_element(all.begin(), all.end())};
+  }
+  if (above_node != nullptr)
+  {
+    *above_node = above;
   }
   return round;
 }
@@ -564,7 +651,11 @@ RoundsOfBlocks(mfem::ParMesh &mesh, const std::vector<ServedPlacement> &block,
     {
       centre.push_back(u[d] * settings.length_scale);
     }
-    made.above += (t > settings.triangle_budget) ? 1.0 : 0.0;
+    if (t > settings.triangle_budget)  // held whole: a round of its own on its owner
+    {
+      made.above += 1.0, made.above_triangles += static_cast<double>(t);
+      made.above_largest = std::max(made.above_largest, static_cast<double>(t));
+    }
   }
   const std::size_t n = applied.size();
   mfem::Vector xyz(static_cast<int>(3 * n));
@@ -585,6 +676,9 @@ RoundsOfBlocks(mfem::ParMesh &mesh, const std::vector<ServedPlacement> &block,
   int count = static_cast<int>(mine.size());
   std::vector<int> counts(root ? P : 0), at(root ? P + 1 : 0, 0);
   MPI_Gather(&count, 1, MPI_INT, counts.data(), 1, MPI_INT, 0, comm);
+  const int node = NodeOfRank(comm);  // each rank's node on the root (the receipts)
+  std::vector<int> nodes(root ? P : 0);
+  MPI_Gather(&node, 1, MPI_INT, nodes.data(), 1, MPI_INT, 0, comm);
   for (int r = 0; r < P && root; r++)
   {
     at[r + 1] = at[r] + counts[r];
@@ -592,8 +686,8 @@ RoundsOfBlocks(mfem::ParMesh &mesh, const std::vector<ServedPlacement> &block,
   std::vector<std::int64_t> all(root ? static_cast<std::size_t>(at[P]) : 0);
   MPI_Gatherv(mine.data(), count, MPI_INT64_T, all.data(), counts.data(), at.data(),
               MPI_INT64_T, 0, comm);
-  std::vector<std::int64_t> sent;  // the root's: each placement's round, gathered
-  std::array<double, 3> head = {0.0, 0.0, 0.0};  // the rounds; the schedule's load
+  std::vector<std::int64_t> sent;   // the root's: each placement's round, gathered
+  std::array<double, 9> head = {};  // the rounds; the schedule's load and receipts
   try
   {
     if (root)
@@ -608,18 +702,29 @@ RoundsOfBlocks(mfem::ParMesh &mesh, const std::vector<ServedPlacement> &block,
               cell.push_back(static_cast<int>(all[k + 1]));
         }
       }
-      std::array<double, 2> load = {0.0, 0.0};
-      sent = ScheduleRounds(owner, w, cell, P, settings.triangle_budget, &load);
-      const auto last = std::max_element(sent.begin(), sent.end());
-      head = {(last != sent.end()) ? static_cast<double>(*last + 1) : 0.0, load[0],
-              load[1]};
+      std::array<double, 2> load = {0.0, 0.0}, plain = {0.0, 0.0};
+      double above_node = 0.0;
+      sent = ScheduleRounds(owner, w, cell, P, settings.triangle_budget, &load, nodes,
+                            &above_node);
+      // THE SCHEDULE WITHOUT THE NODE BOUND (log only: what the bound bought and cost).
+      const auto unbounded =
+          ScheduleRounds(owner, w, cell, P, settings.triangle_budget, &plain);
+      const auto rounds_of = [](const std::vector<std::int64_t> &s)
+      {
+        const auto last = std::max_element(s.begin(), s.end());
+        return (last != s.end()) ? static_cast<double>(*last + 1) : 0.0;
+      };
+      const auto receipts = RoundReceipts(sent, w, cell, nodes);
+      const auto receipts0 = RoundReceipts(unbounded, w, cell, nodes);
+      head = {rounds_of(sent),      load[0],      load[1],      receipts[0], receipts[1],
+              rounds_of(unbounded), receipts0[0], receipts0[1], above_node};
     }
   }
   catch (const std::exception &e)
   {
     error += std::string(e.what()) + "\n", sent.assign(all.size() / 2, 0), head[0] = 1.0;
   }
-  Mpi::Broadcast(3, head.data(), 0, comm);
+  Mpi::Broadcast(9, head.data(), 0, comm);
   std::vector<int> half(root ? P : 0), half_at(root ? P : 0);
   for (int r = 0; r < P && root; r++)
   {
@@ -642,6 +747,8 @@ RoundsOfBlocks(mfem::ParMesh &mesh, const std::vector<ServedPlacement> &block,
   }
   StopOnAnyRank(comm, error);
   made.rounds = static_cast<double>(R), made.load = {head[1], head[2]};
+  made.receipts = {head[3], head[4]};
+  made.unbounded = {head[5], head[6], head[7]}, made.above_node = head[8];
   return rounds;
 }
 
@@ -654,6 +761,7 @@ ServeStoredModels(mfem::ParMesh &mesh, std::vector<ServedPlacement> &block,
                   const ChunkConsumer &consumer, ChunkRounds *rounds)
 {
   MPI_Comm comm = mesh.GetComm();
+  const auto high_water = static_cast<double>(memory_reporting::GetPeakMemory());
   std::vector<PlacementServing> out(block.size());
   std::string error;
   try
@@ -674,27 +782,191 @@ ServeStoredModels(mfem::ParMesh &mesh, std::vector<ServedPlacement> &block,
   StopOnAnyRank(comm, error);
   // THE RUN'S ROUNDS (ScheduleRounds: by where the applied placements' cells are).
   ChunkRounds made;
+  made.high_water_before = high_water, made.lines = settings.walk.record_visits;
+  made.budget = static_cast<double>(settings.triangle_budget);
   const auto chunks = RoundsOfBlocks(mesh, block, out, held, settings, made);
   const int calls = static_cast<int>(chunks.size());  // the same on every rank
+  made.above_own = made.above;
   if (rounds != nullptr)
   {
     Mpi::GlobalSum(1, &made.above, comm);
-    *rounds = made;
   }
   const std::vector<std::size_t> none;
   for (int k = 0; k < calls; k++)
   {
     const auto &members = (static_cast<std::size_t>(k) < chunks.size()) ? chunks[k] : none;
-    ServeChunk(mesh, block, members, held, fields, excitation, settings, consumer, out);
+    ServeChunk(mesh, block, members, held, fields, excitation, settings, consumer, out,
+               made);
   }
   if (consumer)  // THE LAST CALL (WR-R7): every rank, the whole block's records
   {
     const std::vector<Placement> no_placements;
     const LocatedWalls no_located;
     const WalkedWalls no_walked;
-    consumer(WalkedChunk{none, no_placements, no_located, no_walked, held, out, true});
+    consumer(WalkedChunk{none, no_placements, no_located, no_walked, held, out, true,
+                         settings.triangle_budget, &made});
+  }
+  made.high_water_after = static_cast<double>(memory_reporting::GetPeakMemory());
+  if (rounds != nullptr)
+  {
+    *rounds = made;
   }
   return out;
+}
+
+std::array<double, 2> RoundReceipts(std::span<const std::int64_t> round,
+                                    std::span<const std::int64_t> w,
+                                    std::span<const int> cell, std::span<const int> node)
+{
+  std::map<std::pair<std::int64_t, int>, double> by_rank, by_node;
+  std::array<double, 2> most = {0.0, 0.0};
+  for (std::size_t k = 0; k < round.size() && k < w.size() && k < cell.size(); k++)
+  {
+    const int c = cell[k];
+    const int n = (c >= 0 && static_cast<std::size_t>(c) < node.size()) ? node[c] : c;
+    const auto t = static_cast<double>(w[k]);
+    most[0] = std::max(most[0], by_rank[{round[k], c}] += t);
+    most[1] = std::max(most[1], by_node[{round[k], n}] += t);
+  }
+  return most;
+}
+
+std::array<double, kStoredModelsRow> StoredModelsRow(const ChunkRounds &rounds, int node)
+{
+  const auto &r = rounds;
+  std::array<double, kStoredModelsRow> row = {static_cast<double>(node)};
+  std::copy(r.seconds.begin(), r.seconds.end(), row.begin() + 1);
+  const double rest[10] = {
+      r.owned_most, r.received_most, r.above_own, r.above_triangles,   r.above_largest,
+      r.pieces,     r.given,         r.helped,    r.high_water_before, r.high_water_after};
+  std::copy(std::begin(rest), std::end(rest), row.begin() + 1 + r.seconds.size());
+  return row;
+}
+
+std::string StoredModelsPartsWords(std::span<const double> rows, const ChunkRounds &rounds,
+                                   std::size_t parts)
+{
+  constexpr std::size_t W = kStoredModelsRow, S = kStoredModelsPartNames.size();
+  static_assert(W == 1 + S + 10, "a parts row: its node, the seconds, ten numbers");
+  const std::size_t P = rows.size() / W;
+  const auto at = [&](std::size_t r, std::size_t k) { return rows[W * r + k]; };
+  const auto spread = [&](std::size_t k)  // the most (the lowest rank at a tie), the least
+  {
+    std::size_t most = 0;
+    double least = (P > 0) ? at(0, k) : 0.0;
+    for (std::size_t r = 0; r < P; r++)
+    {
+      most = (at(r, k) > at(most, k)) ? r : most, least = std::min(least, at(r, k));
+    }
+    return std::tuple((P > 0) ? at(most, k) : 0.0, most, least);
+  };
+  std::string words;
+  for (std::size_t k = 0; k < S; k++)
+  {
+    const auto [m, r, l] = spread(1 + k);
+    words += fmt::format("{}{} {:.2f} s at most (rank {}), {:.2f} s at least",
+                         (k > 0) ? "; " : "", kStoredModelsPartNames[k], m, r, l);
+  }
+  words += "; the parts whose seconds include a wait for the slowest rank (collectives "
+           "within them):";
+  for (std::size_t k = 0, said = 0; k < S; k++)
+  {
+    if (kStoredModelsPartWaits[k])
+    {
+      words += fmt::format("{} {}", (said++ > 0) ? "," : "", kStoredModelsPartNames[k]);
+    }
+  }
+  words += fmt::format(" ({}: the levelled call's own work, its waits out)",
+                       kStoredModelsPartNames[6]);
+  double given = 0.0, helped = 0.0, done = 0.0;  // the line pieces
+  std::size_t done_at = 0;
+  for (std::size_t r = 0; r < P; r++)
+  {
+    given += at(r, 17), helped += at(r, 18);
+    const double d = at(r, 16) - at(r, 17) + at(r, 18);  // integrated on rank r
+    done_at = (d > done) ? r : done_at, done = std::max(done, d);
+  }
+  const auto [pm, pr, pl] = spread(16);
+  words += fmt::format("; the line pieces a rank's cells hold {:.0f} at most (rank {}), "
+                       "{:.0f} at least, {:.0f} given to helping ranks, {:.0f} helped, "
+                       "{:.0f} integrated on a rank at most (rank {})",
+                       pm, pr, pl, given, helped, done, done_at);
+  words +=
+      fmt::format("; the schedule's receipts (a placement's stored triangles on its "
+                  "centre's cell's rank; a node's bound its ranks x the budget): {:.0f} "
+                  "on a rank's cells and {:.0f} on a node's ranks in a round at most "
+                  "over {:.0f} rounds, {:.0f} placements above their node's bound (a "
+                  "round of their own there); as the schedule without the node bound "
+                  "would give: {:.0f} and {:.0f} over {:.0f} rounds",
+                  rounds.receipts[0], rounds.receipts[1], rounds.rounds, rounds.above_node,
+                  rounds.unbounded[1], rounds.unbounded[2], rounds.unbounded[0]);
+  struct Node
+  {
+    double rise = 0.0, moved = 0.0, ranks = 0.0, owned = 0.0, received = 0.0, above = 0.0,
+           above_triangles = 0.0, largest = 0.0;
+  };
+  std::map<std::int64_t, Node> nodes;  // by name: the node's lowest rank
+  double moved = 0.0;
+  for (std::size_t r = 0; r < P; r++)
+  {
+    Node &n = nodes[static_cast<std::int64_t>(at(r, 0))];
+    const double up = at(r, 20) - at(r, 19);
+    n.rise += up, n.moved += (up > 0.0) ? 1.0 : 0.0, moved += (up > 0.0) ? 1.0 : 0.0;
+    n.ranks += 1.0, n.owned += at(r, 11), n.received += at(r, 12), n.above += at(r, 13);
+    n.above_triangles += at(r, 14), n.largest = std::max(n.largest, at(r, 15));
+  }
+  const ChunkBytes &law = rounds.lines ? kChunkBytesLines : kChunkBytesProjected;
+  const double tb = law.once + law.a_part * static_cast<double>(parts), GB = 1.0e9;
+  Node top, most;  // the node with the largest rise (the first named at a tie); the most
+  std::int64_t top_name = 0, by[3] = {0, 0, 0};
+  double sum = 0.0;
+  for (const auto &[name, n] : nodes)
+  {
+    top_name = (name == nodes.begin()->first || n.rise > top.rise) ? name : top_name;
+    top = (name == top_name) ? n : top, sum += n.rise;
+    const double side[3] = {n.owned, n.received, n.above_triangles};
+    double *kept[3] = {&most.owned, &most.received, &most.above_triangles};
+    for (int i = 0; i < 3; i++)
+    {
+      by[i] = (name == nodes.begin()->first || side[i] > *kept[i]) ? name : by[i];
+      *kept[i] = (by[i] == name) ? side[i] : *kept[i];
+    }
+  }
+  const double K = static_cast<double>(nodes.size());
+  words += fmt::format(
+      "; BY NODE ({:.0f} nodes, each named by its lowest rank): the high water rose {:.3f} "
+      "GB at most, on node {} ({:.0f} of its {:.0f} ranks' marks moved), {:.3f} GB on the "
+      "mean node, the marks of {:.0f} of {} ranks moved in all",
+      K, top.rise / GB, top_name, top.moved, top.ranks, (K > 0.0) ? sum / K / GB : 0.0,
+      moved, P);
+  words += fmt::format(
+      "; on that node the owners' side {:.3f} GB and the cells' side {:.3f} GB a round at "
+      "most (its ranks' most rounds summed, {:.0f} B a stored triangle), {:.0f} placements "
+      "above the budget held whole ({:.3f} GB, the largest {:.3f} GB), its ranks' chunks "
+      "{:.3f} GB; the most over the nodes: the owners' side {:.3f} GB (node {}), the "
+      "cells' "
+      "side {:.3f} GB (node {}), the placements held whole {:.3f} GB (node {})",
+      top.owned * tb / GB, top.received * tb / GB, tb, top.above,
+      top.above_triangles * tb / GB, top.largest * tb / GB,
+      top.ranks * rounds.budget * tb / GB, most.owned * tb / GB, by[0],
+      most.received * tb / GB, by[1], most.above_triangles * tb / GB, by[2]);
+  return words;
+}
+
+void PrintStoredModelsParts(MPI_Comm comm, const ChunkRounds &rounds, std::size_t parts)
+{
+  const auto row = StoredModelsRow(rounds, NodeOfRank(comm));
+  const bool root = Mpi::Root(comm);
+  constexpr int W = static_cast<int>(kStoredModelsRow);
+  std::vector<double> rows(
+      root ? kStoredModelsRow * static_cast<std::size_t>(Mpi::Size(comm)) : 0);
+  MPI_Gather(row.data(), W, MPI_DOUBLE, rows.data(), W, MPI_DOUBLE, 0, comm);
+  const std::string words = root ? StoredModelsPartsWords(rows, rounds, parts) : "";
+  Mpi::Print(comm,
+             "Identification v2 serving, the stored models' parts (log only; a rank's own "
+             "seconds over the {:.0f} rounds, each read before the collective that ends "
+             "it where one does): {}\n",
+             rounds.rounds, words);
 }
 
 }  // namespace palace::identv2

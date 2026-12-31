@@ -859,9 +859,8 @@ TEST_CASE("CutCellRule work a table's byte law holds at its bound", "[CutCell][S
     CHECK(smaller.Kept() == k - 1);
     CHECK(smaller.PastCap() == 2);
   }
-  // The process's count of the points tables of gradients evaluated past their cap (the
-  // electrostatic energies' stage line): every such point, and none of a table of shapes.
-  const std::size_t before = Table::GradientsPastCapOfProcess();
+  // A table's own count of the points it evaluated past its cap (what the electrostatic
+  // energies' stage line reads from the table its caller made): every such point.
   auto none = Table::Gradients(0);
   auto shapes = Table::VectorShapes(0);
   for (int i = 0; i < 3; i++)
@@ -872,7 +871,6 @@ TEST_CASE("CutCellRule work a table's byte law holds at its bound", "[CutCell][S
   none.Gradient(h2, ir.IntPoint(0));
   CHECK(none.PastCap() == 4);
   CHECK(shapes.PastCap() == 3);
-  CHECK(Table::GradientsPastCapOfProcess() - before == 4);
 }
 
 // The potential's kept integrand (PotentialDensity) against GetGradient's (the old body)
@@ -1123,6 +1121,114 @@ TEST_CASE("CutCellRule work four potentials on a cut of many cells by the kept i
   INFO("elements with rules " << rules.elements.size() << "; seconds of four sources: "
                               << "GetGradient's " << seconds[0] << ", kept " << seconds[1]);
   CHECK(different == 0);
+}
+
+TEST_CASE("CutCellRule work four potentials streamed on one table count each its own "
+          "table's points past the bound, the rules held a block at a time",
+          "[CutCell][Serial]")
+{
+  // The cut of the case above and four sources streamed together on ONE table of gradients
+  // (StreamPartitionCellEnergies with that table named): every source's energies BIT FOR
+  // BIT the held rules applied with a table of its own, and its count of points past the
+  // bound (past_cap) its own table's: at the product's bound (none past) and at 256 KiB
+  // (some past); in blocks of 1 and 7 elements and by the product's law. The law in bytes:
+  // by the product's law a block holds less than kCellRulesBlockBytes beyond the element
+  // that closes it, where the held rules (what the sources' serving held across them) are
+  // more than twice that bound.
+  MPI_Comm comm = Mpi::World();
+  auto serial =
+      mfem::Mesh::MakeCartesian3D(8, 8, 4, mfem::Element::TETRAHEDRON, 1.0, 1.0, 0.5);
+  mfem::ParMesh mesh(comm, serial);
+  mfem::H1_FECollection fec(2, 3);
+  mfem::ParFiniteElementSpace fespace(&mesh, &fec);
+  std::vector<Segment> segments;
+  for (int line = 0; line < 6; line++)
+  {
+    for (int k = 0; k < 20; k++)
+    {
+      segments.push_back({line,
+                          {0.05 + 0.045 * k, 0.08 + 0.15 * line, 0.26},
+                          {0.045, 0.01 * (line % 3), 0.0}});
+    }
+  }
+  const std::vector<int> slots = {0, 1, 2, 3, 4, 5};
+  const auto rules =
+      cutcell::BuildPartitionCellRules(fespace, segments, 0.05, 1e-12, slots);
+  std::size_t held_bytes = 0;  // the blocks' law's bytes of every element's rules
+  for (const auto &element : rules.elements)
+  {
+    held_bytes +=
+        sizeof(element) + element.near.capacity() * sizeof(std::uint32_t) +
+        element.slots.capacity() * sizeof(std::pair<std::size_t, cutcell::ElementRules>);
+    for (const auto &slot : element.slots)
+    {
+      held_bytes += (slot.second.level[0].Capacity() + slot.second.level[1].Capacity()) *
+                    sizeof(mfem::IntegrationPoint);
+    }
+  }
+  CHECK(held_bytes > 2 * cutcell::kCellRulesBlockBytes);
+  std::vector<std::unique_ptr<mfem::ParGridFunction>> phi;
+  for (int source = 0; source < 4; source++)
+  {
+    phi.push_back(std::make_unique<mfem::ParGridFunction>(&fespace));
+    ProjectWorkPotential(*phi.back(), source);
+  }
+  const auto none = std::numeric_limits<std::size_t>::max();
+  for (const std::size_t bound :
+       {cutcell::kCellIntegrandTableBytes, std::size_t{256} << 10})
+  {
+    std::vector<std::vector<std::array<double, 2>>> held;
+    std::vector<std::size_t> own_past;
+    for (const auto &p : phi)
+    {
+      const auto own = std::make_shared<cutcell::ReferenceValueTable>(
+          cutcell::ReferenceValueTable::Gradients(bound));
+      held.push_back(cutcell::ApplyPartitionCellRules(
+          rules, fespace, cutcell::PotentialDensity(*p, own), WorkPermittivity));
+      own_past.push_back(own->PastCap());
+    }
+    CHECK(((own_past[0] == 0) == (bound == cutcell::kCellIntegrandTableBytes)));
+    for (const std::size_t count : {std::size_t{1}, std::size_t{7}, none})
+    {
+      INFO("bound " << bound << " block elements " << count);
+      const auto shared = std::make_shared<cutcell::ReferenceValueTable>(
+          cutcell::ReferenceValueTable::Gradients(bound));
+      std::vector<cutcell::CellIntegrand> q;
+      for (const auto &p : phi)
+      {
+        q.push_back(cutcell::PotentialDensity(*p, shared));
+      }
+      const auto streamed = (count == none)
+                                ? cutcell::StreamPartitionCellEnergies(
+                                      fespace, q, WorkPermittivity, segments, 0.05, 1e-12,
+                                      slots, false, {}, shared.get())
+                                : cutcell::internal::StreamPartitionCellEnergiesInBlocks(
+                                      fespace, q, WorkPermittivity, segments, 0.05, 1e-12,
+                                      slots, false, {}, none, count, shared.get());
+      REQUIRE(streamed.past_cap.size() == q.size());
+      std::size_t different = 0;
+      for (std::size_t i = 0; i < q.size(); i++)
+      {
+        INFO("source " << i);
+        CHECK(streamed.past_cap[i] == own_past[i]);
+        const auto mine = streamed.Energies(i, comm);
+        REQUIRE(mine.size() == slots.size());
+        for (std::size_t k = 0; k < slots.size(); k++)
+        {
+          different += (SameDouble(mine[k][0], held[i][k][0]) &&
+                        SameDouble(mine[k][1], held[i][k][1]) && mine[k][1] > 0.0)
+                           ? 0
+                           : 1;
+        }
+      }
+      CHECK(different == 0);
+      CHECK(shared->PastCap() ==
+            std::accumulate(own_past.begin(), own_past.end(), std::size_t{0}));
+      CHECK((count != none ||
+             (streamed.blocks > 2 && streamed.block_bytes < cutcell::kCellRulesBlockBytes +
+                                                                streamed.element_bytes)));
+    }
+  }
 }
 
 }  // namespace palace

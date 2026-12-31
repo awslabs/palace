@@ -67,7 +67,9 @@ class BuildListTest(unittest.TestCase):
             rows = BL.read(out)
             with open(plan, "rb") as f:
                 plan_sha = hashlib.sha256(f.read()).hexdigest()
-            self.assertEqual(said, "BUILDLIST OK %s rows=%d list_sha256=%s plan_sha256=%s\n" % (out, len(rows), sha, plan_sha))
+            self.assertEqual(said.splitlines()[0], "BUILDLIST OK %s rows=%d list_sha256=%s plan_sha256=%s" % (out, len(rows), sha,
+                                                                                                    plan_sha))
+            self.assertRegex(said, r"\nSTEP buildlist END rc=0 done=%d total=%d wall=\d+\n$" % (len(rows), len(rows)))
             self.assertEqual(data.decode().split("\n")[0], "\t".join(BL.COLUMNS))
             self.assertEqual(len(BL.COLUMNS), 17)
             self.assertEqual(BL.COLUMNS[-1], "sample")

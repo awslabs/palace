@@ -3292,3 +3292,329 @@ TEST_CASE("IdentificationV2 serving THE BATCH'S CANDIDATE GRID: a port point alo
   CHECK((root ? stopped == 0 : true));
   CHECK((Mpi::Size(world) == 1 || any > 0.0));  // the case sees a missed port point
 }
+
+TEST_CASE("IdentificationV2 serving THE POTENTIALS' DEVICE CELLS A GROUP AT A TIME: every "
+          "record, count and build those of the rules once a geometry and the energies a "
+          "part, on one and on two geometries",
+          "[identificationv2][Serial][Parallel]")
+{
+  // Tetrahedra of [-1, 6] x [-0.75, 0.75]^2 (order 2) in slabs of x over the ranks (at 8
+  // ranks the last hold no rules). Five parts on two geometries, A (slots 0 and 1) and B
+  // (slot 0 on another line), and two spaces: the cells A, A, B, A on space S and A on S2
+  // form the groups {0, 1}, {2}, {3}, {4}: four builds, each group's parts on ONE table;
+  // all on A and S: one group, one build. Against DeviceCellRules a part and
+  // DeviceCellEnergies with a table of its own: every record's numbers BIT FOR BIT, each
+  // part's count of points past the bound (summed over the ranks) its own table's, at a
+  // bound of 16 KiB (some past) and the product's (none past); the boundary wedges handed
+  // through.
+  const MPI_Comm world = Mpi::World();
+  const bool root = Mpi::Root(world);
+  const int size = Mpi::Size(world);
+  const auto bits = [](double x) { return std::bit_cast<std::uint64_t>(x); };
+  auto serial =
+      mfem::Mesh::MakeCartesian3D(28, 6, 6, mfem::Element::TETRAHEDRON, 7.0, 1.5, 1.5);
+  serial.Transform([](const mfem::Vector &p, mfem::Vector &q)
+                   { q = p, q(0) -= 1.0, q(1) -= 0.75, q(2) -= 0.75; });
+  std::vector<int> part(serial.GetNE());
+  for (int e = 0; e < serial.GetNE(); e++)
+  {
+    mfem::Vector c(3);
+    serial.GetElementCenter(e, c);
+    part[e] =
+        std::clamp(static_cast<int>(std::floor((c(0) + 1.0) / 7.0 * size)), 0, size - 1);
+  }
+  mfem::ParMesh mesh(world, serial, part.data());
+  mfem::H1_FECollection fec(2, 3);
+  mfem::ParFiniteElementSpace S(&mesh, &fec), S2(&mesh, &fec);
+  std::vector<std::unique_ptr<mfem::ParGridFunction>> phi;
+  for (int f = 0; f < 6; f++)  // 0 to 3 and 5 on S, 4 on S2
+  {
+    phi.push_back(std::make_unique<mfem::ParGridFunction>((f != 4) ? &S : &S2));
+    mfem::FunctionCoefficient g(
+        [f](const mfem::Vector &x)
+        { return std::sin(x(0) + 0.3 * f) * x(1) + f * x(2) * x(0); });
+    phi.back()->ProjectCoefficient(g);
+  }
+  const cutcell::Permittivity eps = [](int, mfem::DenseMatrix &e)
+  {
+    e.SetSize(3);
+    e = 0.0;
+    e(0, 0) = 2.0, e(1, 1) = 3.0, e(2, 2) = 5.0;
+  };
+  std::vector<ServedRecord> mine;
+  for (int k = 0; root && k < 10; k++)
+  {
+    ServedRecord &r = mine.emplace_back();
+    r.record.field.field = k / 2;
+    r.cell_word = (k % 2 == 1) ? "D-ABSENT" : kCellReadWord;
+  }
+  for (const bool two : {true, false})
+  {
+    const auto cells_of = [two](std::size_t f)
+    {
+      DeviceCells c;
+      c.segments = {{0, {0.25, 0.25, 0.0}, {1.5, 0.0, 0.0}},
+                    {1, {3.0, -0.25, 0.125}, {0.0, 0.0, 0.5}}};
+      // B: slot 0 on another line (other cut points from its first element on).
+      if (two && f == 2)
+      {
+        c.segments[0] = {0, {0.4, -0.3, 0.2}, {1.2, 0.05, -0.1}};
+      }
+      c.slots = {0, 1}, c.record = {std::int64_t(2 * f), std::int64_t(2 * f + 1)};
+      c.radius = 0.3, c.tie_tolerance = 1e-12, c.boundary_wedges = std::int64_t(f + 1);
+      return c;
+    };
+    std::vector<const mfem::ParGridFunction *> potentials;
+    for (std::size_t f = 0; f < 5; f++)
+    {
+      potentials.push_back(phi[(two || f < 4) ? f : 5].get());
+    }
+    for (const std::size_t bound :
+         {std::size_t{16} << 10, cutcell::kCellIntegrandTableBytes})
+    {
+      INFO("two geometries " << two << " bound " << bound);
+      std::vector<ServedRecord> apart = mine, grouped = mine;
+      std::vector<long long> own_past(5);
+      for (std::size_t f = 0; f < 5; f++)
+      {
+        DeviceCells c = cells_of(f);
+        ShareDeviceCellSlots(world, c);
+        const auto own = std::make_shared<cutcell::ReferenceValueTable>(
+            cutcell::ReferenceValueTable::Gradients(bound));
+        DeviceCellEnergies(DeviceCellRules(*potentials[f]->ParFESpace(), c, f),
+                           *potentials[f]->ParFESpace(),
+                           cutcell::PotentialDensity(*potentials[f], own), eps, c.record,
+                           3.0, f, apart);
+        own_past[f] = static_cast<long long>(own->PastCap());
+      }
+      Mpi::GlobalSum(5, own_past.data(), world);
+      const PotentialDeviceCellCounts n =
+          identv2::internal::PotentialDeviceCellEnergiesOnTables(
+              world, potentials, cells_of, eps, 3.0, grouped, bound);
+      CHECK(n.rule_builds == (two ? 4 : 1));
+      for (std::size_t f = 0; f < 5; f++)
+      {
+        INFO("part " << f);
+        CHECK(n.boundary_wedges[f] == std::int64_t(f + 1));
+        CHECK(n.points_past_bound[f] == own_past[f]);
+        CHECK(((own_past[f] > 0) == (bound < cutcell::kCellIntegrandTableBytes)));
+      }
+      for (std::size_t k = 0; k < mine.size(); k++)
+      {
+        INFO("record " << k);
+        const auto &a = apart[k].record, &b = grouped[k].record;
+        CHECK((apart[k].cell_device_evaluated && grouped[k].cell_device_evaluated));
+        CHECK(a.cell_device > 0.0);
+        CHECK((bits(b.cell_device) == bits(a.cell_device) &&
+               bits(b.cell_bar) == bits(a.cell_bar) &&
+               bits(b.cell_device_d) == bits(a.cell_device_d)));
+      }
+    }
+  }
+}
+
+TEST_CASE("IdentificationV2 serving THE POTENTIALS' DEVICE CELLS HOLD ONE BLOCK OF RULES: "
+          "where the held rules exceed two blocks, the stream's largest block is under the "
+          "block law plus one element, every record bit for bit the held form's",
+          "[identificationv2][Serial][Parallel]")
+{
+  // Tetrahedra of [0, 1]^2 x [0, 0.5] (order 2) cut by 120 short segments on six lines
+  // (radius 0.05): on one process the rules DeviceCellRules holds are more than twice
+  // cutcell::kCellRulesBlockBytes. Four parts of one geometry on one space form one group,
+  // served by PotentialDeviceCellEnergies (the product's table and block law): every
+  // record bit for bit that of DeviceCellRules once and DeviceCellEnergies a part (a table
+  // of its own each); this process's stream held less than kCellRulesBlockBytes beyond
+  // the element that closed its block, in more than two blocks where the held rules exceed
+  // two (the serving's memory: one block, not the whole rules).
+  const MPI_Comm world = Mpi::World();
+  const bool root = Mpi::Root(world);
+  const auto bits = [](double x) { return std::bit_cast<std::uint64_t>(x); };
+  auto serial =
+      mfem::Mesh::MakeCartesian3D(8, 8, 4, mfem::Element::TETRAHEDRON, 1.0, 1.0, 0.5);
+  mfem::ParMesh mesh(world, serial);
+  mfem::H1_FECollection fec(2, 3);
+  mfem::ParFiniteElementSpace S(&mesh, &fec);
+  std::vector<std::unique_ptr<mfem::ParGridFunction>> phi;
+  std::vector<const mfem::ParGridFunction *> potentials;
+  for (int f = 0; f < 4; f++)
+  {
+    phi.push_back(std::make_unique<mfem::ParGridFunction>(&S));
+    mfem::FunctionCoefficient g(
+        [f](const mfem::Vector &x)
+        { return std::sin(x(0) + 0.3 * f) * x(1) + f * x(2) * x(0); });
+    phi.back()->ProjectCoefficient(g);
+    potentials.push_back(phi.back().get());
+  }
+  const cutcell::Permittivity eps = [](int, mfem::DenseMatrix &e)
+  {
+    e.SetSize(3);
+    e = 0.0;
+    e(0, 0) = 2.0, e(1, 1) = 3.0, e(2, 2) = 5.0;
+  };
+  const auto cells_of = [](std::size_t f)
+  {
+    DeviceCells c;
+    for (int line = 0; line < 6; line++)
+    {
+      for (int k = 0; k < 20; k++)
+      {
+        c.segments.push_back({line,
+                              {0.05 + 0.045 * k, 0.08 + 0.15 * line, 0.26},
+                              {0.045, 0.01 * (line % 3), 0.0}});
+      }
+    }
+    c.slots = {0, 1, 2, 3, 4, 5};
+    for (std::int64_t s = 0; s < 6; s++)
+    {
+      c.record.push_back(6 * static_cast<std::int64_t>(f) + s);
+    }
+    c.radius = 0.05, c.tie_tolerance = 1e-12, c.boundary_wedges = std::int64_t(f + 1);
+    return c;
+  };
+  std::vector<ServedRecord> mine;
+  for (int k = 0; root && k < 24; k++)
+  {
+    ServedRecord &r = mine.emplace_back();
+    r.record.field.field = k / 6;
+    r.cell_word = kCellReadWord;
+  }
+  std::vector<ServedRecord> apart = mine, grouped = mine;
+  DeviceCells c = cells_of(0);
+  ShareDeviceCellSlots(world, c);
+  const auto held = DeviceCellRules(S, c, 0);
+  std::size_t held_bytes = 0;  // the block law's bytes of every element's rules
+  for (const auto &element : held.elements)
+  {
+    held_bytes +=
+        sizeof(element) + element.near.capacity() * sizeof(std::uint32_t) +
+        element.slots.capacity() * sizeof(std::pair<std::size_t, cutcell::ElementRules>);
+    for (const auto &slot : element.slots)
+    {
+      held_bytes += (slot.second.level[0].Capacity() + slot.second.level[1].Capacity()) *
+                    sizeof(mfem::IntegrationPoint);
+    }
+  }
+  CHECK((Mpi::Size(world) > 1 || held_bytes > 2 * cutcell::kCellRulesBlockBytes));
+  for (std::size_t f = 0; f < 4; f++)
+  {
+    DeviceCells cf = cells_of(f);
+    ShareDeviceCellSlots(world, cf);
+    const auto own = std::make_shared<cutcell::ReferenceValueTable>(
+        cutcell::ReferenceValueTable::Gradients(cutcell::kCellIntegrandTableBytes));
+    DeviceCellEnergies(held, S, cutcell::PotentialDensity(*potentials[f], own), eps,
+                       cf.record, 3.0, f, apart);
+  }
+  const PotentialDeviceCellCounts n =
+      PotentialDeviceCellEnergies(world, potentials, cells_of, eps, 3.0, grouped);
+  CHECK(n.rule_builds == 1);
+  CHECK(n.boundary_wedges == std::vector<std::int64_t>{1, 2, 3, 4});
+  INFO("held " << held_bytes << " B; blocks " << n.blocks << ", the largest "
+               << n.block_bytes << " B, an element at most " << n.element_bytes << " B");
+  CHECK(n.block_bytes < cutcell::kCellRulesBlockBytes + n.element_bytes);
+  CHECK((held_bytes <= 2 * cutcell::kCellRulesBlockBytes || n.blocks > 2));
+  REQUIRE(grouped.size() == apart.size());
+  for (std::size_t k = 0; k < mine.size(); k++)
+  {
+    INFO("record " << k);
+    const auto &a = apart[k].record, &b = grouped[k].record;
+    CHECK((apart[k].cell_device_evaluated && grouped[k].cell_device_evaluated));
+    CHECK(a.cell_device > 0.0);
+    CHECK((bits(b.cell_device) == bits(a.cell_device) &&
+           bits(b.cell_bar) == bits(a.cell_bar) &&
+           bits(b.cell_device_d) == bits(a.cell_device_d)));
+  }
+}
+
+TEST_CASE("IdentificationV2 serving THE ROOT'S PER-PART WEDGES AND CONTACT COUNTS of the "
+          "serving's run: each of three parts its own",
+          "[identificationv2][Serial]")
+{
+  // Three parts of distinct boundary wedges, 3D contact shares (the third part has none),
+  // section runs' departures and served records: SetPartsWedgesAndContacts gives every
+  // part f the wedges at f and the counts AddSectionContactCounts and
+  // UnreadRunsServedShare give at f over its own 3D share, bit for bit; another rank's
+  // results are left as they are.
+  const auto bits = [](double x) { return std::bit_cast<std::uint64_t>(x); };
+  const auto same = [&bits](const ContactCounts &a, const ContactCounts &b)
+  {
+    bool equal = true;
+    const std::array<std::pair<double, double>, 13> values = {
+        {{a.sections, b.sections},
+         {a.sections_sliver, b.sections_sliver},
+         {a.placements, b.placements},
+         {a.placements_sliver, b.placements_sliver},
+         {a.unread_rows, b.unread_rows},
+         {a.unread_placements, b.unread_placements},
+         {a.unread_section_runs, b.unread_section_runs},
+         {a.unread_section_places, b.unread_section_places},
+         {a.blind_section_groups, b.blind_section_groups},
+         {a.largest_passing, b.largest_passing},
+         {a.smallest_refused, b.smallest_refused},
+         {a.spread_largest_passing, b.spread_largest_passing},
+         {a.spread_smallest_refused, b.spread_smallest_refused}}};
+    for (const auto &[x, y] : values)
+    {
+      equal = equal && bits(x) == bits(y);
+    }
+    for (std::size_t T = 0; T < kServedTypes; T++)
+    {
+      equal = equal && bits(a.unread_served_share[T]) == bits(b.unread_served_share[T]);
+    }
+    return equal;
+  };
+  const double B = kRoundOffBar, nan = std::numeric_limits<double>::quiet_NaN();
+  ServedEnergies served;
+  served.contacts.resize(2);
+  served.contacts[0].placements = 2.0, served.contacts[0].largest_passing = 0.125 * B;
+  served.contacts[1].placements = 5.0, served.contacts[1].unread_rows = 3.0;
+  served.runs.resize(3);  // the last a run of no section part
+  served.runs[0].contact = {0.5 * B, 2.0 * B, 0.25 * B},
+  served.runs[0].spread = {0.0, B, nan};
+  served.runs[1].contact = {nan, 0.1 * B, 3.0 * B}, served.runs[1].sliver = true;
+  served.runs[1].spread = {nan, 0.5 * B, 4.0 * B};
+  served.runs[1].unread_runs = 1.0, served.runs[1].unread_places = 2.0;
+  served.runs[1].blind_groups = 1.0;
+  const std::array<std::tuple<std::int64_t, int, std::array<double, 3>>, 6> rec = {
+      {{1, 0, {2.0, 0.0, 1.0}},
+       {0, 0, {6.0, 0.0, 3.0}},
+       {1, 1, {5.0, 1.0, 0.0}},
+       {0, 1, {5.0, 3.0, 0.0}},
+       {1, 2, {1.0, 0.0, 0.0}},
+       {0, 2, {7.0, 0.0, 2.0}}}};
+  served.records.resize(rec.size());
+  for (std::size_t k = 0; k < rec.size(); k++)
+  {
+    std::tie(served.records[k].run, served.records[k].record.field.field,
+             served.records[k].record.served) = rec[k];
+    served.records[k].record.by = ServedBy::kSectionOwner;
+  }
+  for (std::size_t r = 0; r < served.runs.size(); r++)
+  {
+    served.runs[r].run = static_cast<std::int64_t>(r);
+  }
+  PotentialDeviceCellCounts device;
+  device.boundary_wedges = {5, 7, 11};
+  const std::vector<SolvedPart> parts(3);
+  std::vector<ContactCounts> expected(3);
+  for (std::size_t f = 0; f < 3; f++)
+  {
+    expected[f] = (f < served.contacts.size()) ? served.contacts[f] : ContactCounts{};
+    AddSectionContactCounts(served.runs, f, expected[f]);
+    expected[f].unread_served_share = UnreadRunsServedShare(served.runs, served.records, f);
+  }
+  // The parts' counts are distinct (a part given another's, or none, is seen).
+  CHECK((!same(expected[0], expected[1]) && !same(expected[1], expected[2]) &&
+         !same(expected[0], expected[2]) && !same(expected[2], ContactCounts{})));
+  ServedSolve out;
+  out.parts.resize(3);
+  identv2::internal::SetPartsWedgesAndContacts(true, parts, device, served, out);
+  for (std::size_t f = 0; f < 3; f++)
+  {
+    INFO("part " << f);
+    CHECK(out.parts[f].boundary_wedges == device.boundary_wedges[f]);
+    CHECK(same(out.parts[f].contacts, expected[f]));
+  }
+  ServedSolve elsewhere;  // another rank's: no part results
+  identv2::internal::SetPartsWedgesAndContacts(false, parts, device, served, elsewhere);
+  CHECK(elsewhere.parts.empty());
+}

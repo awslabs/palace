@@ -2593,6 +2593,32 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     `joined_after_signal` names the seed way, `first-seed`, never the front's 2); the set's table
     counts the models built by the seed way beside its depth line; the recheck re-joins such a model
     at its seed. No Palace code or output changes.
+  - THE PLAN STEPS OF A LIBRARY BUILD RESUMABLE, PARALLEL AND TELLING (every output file is
+    byte-equal to before for the same inputs): `devcut.build_library samples` takes `--workers W`:
+    each model's cut and each forced sample's builds are units of its row and device alone, made by
+    W forked workers (each loading a set's device when it first needs one) and kept by rank, so
+    `samples.json` is the same for any W and any order of completion; the units made are kept in
+    `samples.json.resume` until the file is written, so a stopped step started again makes only the
+    rest (a resume record of another plan, device, solver, recipe or code is refused,
+    `SAMPLES-RESUME`). `sections2d.planfile` keeps its weight pass's jobs and its greedy's state in
+    `<out>.resume` (refused for other inputs, `PLAN-RESUME`, and so is a folder there that holds
+    work without its binding; the binding is removed last); its `--nproc` workers are spawned and
+    read a store of the sections instead of a forked copy of the parent. A worker that dies (a
+    signal, the memory killer) ends the step by name, `WORKER-DIED`, within seconds, the work made
+    before it kept for the restart; each worker leads a process group of its own with the mesher
+    and join processes it starts, killed with it, and ends when the step's process ends, so no
+    process of a step outlives it (a `SIGCHLD` that the step inherits ignored is set to its default,
+    so a dead worker's id stays the step's until it is waited for); `SIGTERM`, `SIGINT` and `SIGHUP`
+    end a step the same way
+    (`STOPPED <signal>`, then its END line, rc 143, 130 and 129; a signal the launcher's job ignores
+    stays ignored, and a stop once the file is renamed, or after the END line, is ignored: the exit
+    code is the END line's rc); a step killed between that rename
+    and its record's removal is ended by the same command (rc 0); a full
+    disk is `DISK-FULL`, and a failed write leaves no temporary file. Both print a progress line
+    every minute on stderr. Every step of
+    the plan phase (`device`, `keys.poolpreflight`, `keys.plan3d`, `samples`, `sections2d.planfile`,
+    `sections2d.buildlist`) ends with one line `STEP <name> END rc=<n> done=<k> total=<n> wall=<s>`
+    after its own line. No Palace code or output changes.
 
   - THE FAR RECIPE `p10b-recipe-13` (version-2 name `-14`) beside today's `p10b-recipe-11` / `-12`,
     which stays the default and whose meshes do not change: a plan builds it only when its
@@ -3535,6 +3561,29 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
 
 #### Performance Improvements
 
+  - THE STORED MODELS' STAGE BY ITS PARTS (identification v2): after the stored models'
+    stage line, one log line gives what its rounds' seconds are made of (each part's own
+    seconds: the most, with its process, and the least; the parts whose seconds include a
+    wait for the slowest process are named, and the line integrals' seconds are each
+    process's own work), the line pieces held, given and
+    helped, the most stored triangles one process's cells and one node's processes receive
+    in a round, and by node (the processes that share a memory) the largest rise of the high
+    water, the processes whose mark moved, the owners' and the cells' side a round and the
+    placements held whole above the chunk. The stage's line integrals are levelled over the
+    processes: a process whose cells hold more line pieces than the mean (rounded up) gives
+    the rest to processes below it, a round's packets' payload within the chunk's bytes
+    (beyond it: a header a packet, the exchange's second copy on each side, so up to about
+    twice the chunk's bytes while a round travels, and the helped values, held until the
+    last exchange); a piece's
+    integrals are formed by one compiled body on the same numbers wherever they run (a piece
+    of a cell whose inverse Jacobian is not one to the bit at its points stays on its cell's
+    process). No value changes. The stored models' rounds are bounded on the receiving side
+    by node too: a round holds, for every node, at most its processes' chunks of the stored
+    triangles whose walls' cells are on that node (a placement above it a round of its own
+    there, counted); the parts line gives the most one process's cells and one node's
+    processes receive in a round with the bound and as the schedule without it would give.
+    A stated limit: one process's cells' receipts stay balanced, not bounded (they may still
+    receive many chunks in a round); the node's sum is what is bounded.
   - THE SECTION PASS OPENS NO entry.json (identification v2): the store read before the
     solve, which already reads every served build's entry.json over the processes and
     checks it on the root against its sha256, keeps on the root each build's sha256 and box
@@ -4008,6 +4057,22 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     take 0.22 s instead of 0.95 s (the device cells' stage of three sources 2.9 s
     instead of 5.1 s). The energies' stage line of each source now also prints the rule
     points evaluated past the 16-MiB bound, summed over the processes.
+  - THE ELECTROSTATIC CELLS' RULES NO LONGER HELD ACROSS THE SOURCES, WITH EVERY OUTPUT
+    UNCHANGED: the device cells' cut-cell rules of an electrostatic run were built once and
+    held whole on every process while each source's energies were formed. The sources whose
+    cells are one geometry on one space now form a group served as the Maxwell fields are:
+    the rules are built a block of elements at a time, every source's sums take the block
+    and the block is dropped, the sources' integrands sharing one table of gradients a
+    group; every value is unchanged to the bit. A process holds one block's rules (under
+    4 MiB beyond its last element) where it held all of its rules. Where the sources' cells
+    change on one space, a later group's rules are built afresh: its rules line keeps no
+    element's rules from the source before. The count of rule points past the table's bound
+    is read from the table the group's sources share. A cut-cell integrand that throws on
+    one process now stops every process with the same message, where the held rules' apply
+    left the other processes waiting. Six forms keep no caller in a run and stay as the unit
+    cases' references: DeviceCellRules (fresh, and from another source's held rules),
+    DeviceCellEnergies on held rules, RebuildPartitionCellRules, BuildPartitionCellRules,
+    ApplyPartitionCellRules and PotentialDensity of a potential alone.
 
 #### Bug Fixes
 

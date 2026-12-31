@@ -23,16 +23,24 @@ covers at t - t / 8 (the stations lie within t / 8 of every point they stand for
 13's known answer at t - 2e-6 R.
 """
 
+import functools
+import hashlib
 import heapq
 import json
 import os
+import pickle
 import resource
+import shutil
+import sys
+import threading
 import time
 
 import numpy as np
 from scipy.spatial import cKDTree
 
 from keys import pairs as PR
+from keys import stepend
+from keys.workers import Workers
 
 from . import cover_ref as CR
 
@@ -40,6 +48,9 @@ ATTEMPTS = 3  # a representative that did not build: its ball re-covered at most
 PAIRS_ROLE = {"k4": PR.REFERENCE}  # cover_ref's role -> the pair predicate's (no other)
 # P10BC-R82 (1): REFERENCE kept (called by tests only in keys/pairs.py); stricter than the product's MERGED (a REFERENCE pair
 # is a MERGED pair)
+WEIGHT_JOB = 2048  # the weight pass's job: this many problems whatever the worker count (a resume record's unit)
+EVERY_S = 60.0  # the greedy's state saved and the progress line printed at most this often
+SECTION_CACHE = 1 << 15  # a weight-pass worker's sections kept read back from the store
 
 
 def peak_gb():
@@ -47,6 +58,91 @@ def peak_gb():
     s = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
     c = resource.getrusage(resource.RUSAGE_CHILDREN).ru_maxrss
     return round(s / 2**20, 3), round(c / 2**20, 3)
+
+
+def _replace(path, write):
+    """PATH written by WRITE(file) as PATH.new, then renamed (stepend.replace_whole: a stopped or failed writer leaves no
+    half-written PATH and no PATH.new)."""
+    stepend.replace_whole(path, write)
+
+
+class ResumeRecord:
+    """THE PLAN'S RESUME RECORD, a directory that lives only while the plan is unfinished: binding.json (what the plan is of: a
+    restart of another binding is refused by name, PLAN-RESUME), each weight-pass job's keys (weights-<lo>-<hi>.npy, once
+    made), the greedy's state (greedy.npz, at most every EVERY_S seconds) and the workers' store (store/)."""
+
+    def __init__(self, path, binding):
+        self.path, b = path, os.path.join(path, "binding.json")
+        os.makedirs(os.path.join(path, "store"), exist_ok=True)
+        for f in [f for f in os.listdir(path) if f.endswith(".new")]:
+            os.remove(os.path.join(path, f))
+        if os.path.isfile(b):
+            with open(b) as f:
+                if json.load(f) != binding:
+                    raise ValueError("PLAN-RESUME: %s was made for other inputs: a person removes it" % path)
+        elif set(os.listdir(path)) != {"store"} or os.listdir(os.path.join(path, "store")):   # work, no binding
+            raise ValueError("PLAN-RESUME: %s holds work but no binding.json (a removal cut short, or not a record of "
+                             "this step): a person removes it" % path)
+        else:
+            _replace(b, lambda f: f.write(json.dumps(binding, sort_keys=True).encode()))
+
+    def job(self, lo, hi):
+        """the keys of the job of problems lo..hi-1 once made (None: not made; a file of another length is not it)."""
+        p = os.path.join(self.path, "weights-%d-%d.npy" % (lo, hi))
+        k = np.load(p) if os.path.isfile(p) else None
+        return k if k is not None and len(k) == hi - lo else None
+
+    def put_job(self, lo, hi, keys):
+        _replace(os.path.join(self.path, "weights-%d-%d.npy" % (lo, hi)), lambda f: np.save(f, keys))
+
+    def greedy(self):
+        p = os.path.join(self.path, "greedy.npz")
+        if not os.path.isfile(p):
+            return None
+        with np.load(p) as z:
+            return {k: z[k] for k in z.files}
+
+    def put_greedy(self, **state):
+        _replace(os.path.join(self.path, "greedy.npz"), lambda f: np.savez(f, **state))
+
+    def remove(self):
+        remove_record(self.path)
+
+
+def remove_record(path):
+    """the resume record at PATH removed with its binding.json last: a removal cut short (a SIGKILL) leaves a record that
+    still names its inputs (the same command takes it up or ends its removal), never work without a binding."""
+    if os.path.isdir(path):
+        for f in sorted(os.listdir(path), key=lambda f: f == "binding.json"):
+            p = os.path.join(path, f)
+            try:   # as before, an error ignored (a record left with work and no binding is refused by name)
+                shutil.rmtree(p) if os.path.isdir(p) and not os.path.islink(p) else os.remove(p)
+            except OSError:
+                pass
+    shutil.rmtree(path, ignore_errors=True)
+
+
+class Progress:
+    """THE PROGRESS LINE (stderr, every EVERY_S seconds from a thread of its own, and at each phase's end):
+    PLANFILE PROGRESS <phase> done=<k> of <n> rate=<a minute> eta=<UTC> (weights: the jobs of WEIGHT_JOB problems; greedy:
+    the members served of the members to serve)."""
+
+    def __init__(self, out=None):
+        self.out, self.stop, self.t0, self.made = out or sys.stderr, None, time.time(), 0
+        self.phase, self.done, self.total = "fold", 0, 0
+
+    def begin(self, phase, done, total):
+        self.phase, self.done, self.total, self.made, self.t0 = phase, done, total, 0, time.time()
+        if self.stop is None:
+            self.stop = threading.Event()
+            threading.Thread(target=lambda: [self.line() for _ in iter(lambda: self.stop.wait(EVERY_S), True)],
+                             daemon=True).start()
+
+    def line(self):
+        rate = 60.0 * self.made / max(time.time() - self.t0, 1e-9)
+        eta = time.time() + 60.0 * (self.total - self.done) / rate if rate > 0 else None
+        print("PLANFILE PROGRESS %s done=%d of %d rate=%.2f/min eta=%s" % (self.phase, self.done, self.total, rate, "-" if eta
+              is None else time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(eta))), file=self.out, flush=True)
 
 
 def kappa_feature(m):
@@ -144,28 +240,104 @@ def _keys(job):
     return out
 
 
-def weight_pass(finder, w, served, r_R, nproc=1):
-    """every problem's closed-ball unserved weight (an integer): one query each, in nproc
-    forked workers sharing the arrays."""
+def write_store(d, finder, w, served, r_R):
+    """THE WORKERS' STORE in directory D: all a weight-pass worker reads (store_open), nothing of the parent's process:
+    the problems' section arrays (one pickle each: their exact types, in one file with its offsets), the finder's numbers,
+    each problem's R and bucket, the weights, the served flags, the radius and the role. Each file .new, then renamed."""
+    off = [0]
+    os.makedirs(d, exist_ok=True)
+
+    def sections(f):
+        for s in finder.S:
+            b = pickle.dumps(s, protocol=4)
+            f.write(b)
+            off.append(off[-1] + len(b))
+    _replace(os.path.join(d, "sections.bin"), sections)
+    arrays = dict(F=finder.F, bucket=finder.bucket, R=np.array([p["R"] for p in finder.P], float), w=w, served=served,
+                  off=np.asarray(off, np.int64))
+    for k, x in arrays.items():
+        _replace(os.path.join(d, k + ".npy"), lambda f, x=x: np.save(f, np.asarray(x)))
+    _replace(os.path.join(d, "meta.json"), lambda f: f.write(json.dumps({"r_R": r_R, "role": finder.role}).encode()))
+    return d
+
+
+_STORE = {}  # a weight-pass worker's store (store_open): read-only arrays, its trees made a bucket at a time
+
+
+def store_open(d):
+    """a spawned weight-pass worker's start: the store's arrays opened read-only (mapped, not copied)."""
+    _STORE.update({k: np.load(os.path.join(d, k + ".npy"), mmap_mode="r") for k in ("F", "bucket", "R", "w", "served",
+                                                                                   "off")}, trees={}, idx={})
+    with open(os.path.join(d, "meta.json")) as f:
+        _STORE.update(json.load(f))
+    _STORE["bin"] = np.memmap(os.path.join(d, "sections.bin"), np.uint8, "r") if _STORE["off"][-1] else None
+    _store_section.cache_clear()
+
+
+@functools.lru_cache(maxsize=SECTION_CACHE)
+def _store_section(j):
+    o = _STORE["off"]
+    return pickle.loads(_STORE["bin"][o[j]: o[j + 1]].tobytes())
+
+
+def _store_ball(i):
+    """Finder.ball(i, r_R) from the store: the same bucket's tree made from the same numbers, the same candidates, the
+    plan's distance on the same section arrays (so the same ball)."""
+    st, b = _STORE, int(_STORE["bucket"][i])
+    if b not in st["trees"]:
+        st["idx"][b] = np.flatnonzero(np.asarray(st["bucket"]) == b)
+        st["trees"][b] = cKDTree(np.asarray(st["F"][st["idx"][b]]))
+    t = st["r_R"] * float(st["R"][i])
+    hit = st["trees"][b].query_ball_point(np.asarray(st["F"][i]), t * (1 + 1e-9), p=np.inf)
+    cand, Si = st["idx"][b][np.asarray(hit, np.int64)], _store_section(i)
+    return np.array(sorted(int(j) for j in cand if j != i and within(Si, _store_section(int(j)), st["r_R"], st["role"])),
+                    np.int64)
+
+
+def _store_keys(job):
+    """_keys of JOB (lo, hi) in a spawned worker: (lo, the keys as an int64 array)."""
+    lo, hi = job
+    w, served = np.asarray(_STORE["w"]), np.asarray(_STORE["served"])
+    return lo, np.array([int(w[i]) * (not served[i]) + int(w[b][~served[b]].sum()) for i in range(lo, hi)
+                         for b in (_store_ball(i),)], np.int64)
+
+
+def weight_pass(finder, w, served, r_R, nproc=1, resume=None, progress=None):
+    """every problem's closed-ball unserved weight (an integer): one query each, in jobs of WEIGHT_JOB problems, each
+    job's keys kept in RESUME once made (a restart makes only the jobs it lacks); in this process (nproc 1) or in nproc
+    SPAWNED workers reading the workers' store (write_store: no forked copy of this process)."""
     _SHARED.update(finder=finder, w=w, served=served, r_R=r_R)
     n = len(w)
-    step = max(1, n // (max(nproc, 1) * 16) + 1)
-    jobs = [(lo, min(n, lo + step)) for lo in range(0, n, step)]
-    if nproc <= 1:
-        return np.array([k for j in jobs for k in _keys(j)], np.int64)
-    from multiprocessing import get_context
+    jobs = [(lo, min(n, lo + WEIGHT_JOB)) for lo in range(0, n, WEIGHT_JOB)]
+    keys = {lo: resume.job(lo, hi) for lo, hi in jobs} if resume is not None else {}
+    todo, pool, tmp, hi_of = [j for j in jobs if keys.get(j[0]) is None], None, None, dict(jobs)
+    progress and progress.begin("weights", len(jobs) - len(todo), len(jobs))
+    try:
+        if todo and nproc > 1:   # the store's folder named first and made by write_store inside this try
+            d = os.path.join(resume.path, "store") if resume is not None else stepend.scratch_name("plan-store-")
+            tmp = None if resume is not None else d
+            pool = Workers(nproc, _store_keys, "spawn", store_open, (write_store(d, finder, w, served, r_R),))
+        for lo, k in pool.run(todo) if pool else ((j[0], np.array(_keys(j), np.int64)) for j in todo):
+            keys[lo] = k
+            resume is None or resume.put_job(lo, hi_of[lo], k)
+            if progress:
+                progress.done, progress.made = progress.done + 1, progress.made + 1
+    finally:
+        try:
+            pool is None or pool.close()
+        finally:   # the scratch store removed even if a stop lands above
+            tmp is None or shutil.rmtree(tmp, ignore_errors=True)
+    return np.concatenate([keys[lo] for lo, _ in jobs]).astype(np.int64) if jobs else np.zeros(0, np.int64)
 
-    with get_context("fork").Pool(nproc) as pool:
-        return np.array(
-            [k for r in pool.map(_keys, jobs, chunksize=1) for k in r], np.int64
-        )
 
-
-def lazy_greedy(w, sha, ball, keys, served, rep_of, candidate, cache=2048):
+def lazy_greedy(w, sha, ball, keys, served, rep_of, candidate, cache=2048, resume=None, progress=None):
     """cover_ref.greedy_cover's rule over the unserved candidates with ub = keys (the closed
     balls' unserved weights), each ball made when needed (a bounded cache): pop (-key,
     sha); an entry exact for the current state is the choice; else its unserved weight is
     recomputed and pushed back (dropped at 0). served and rep_of are updated in place.
+    RESUME: the state (heap, served, rep_of, choices, counters, the cache's keys in order) saved
+    at most every EVERY_S seconds and at the end, and taken up by a restart (the cache made again
+    uncounted: the stats are an unstopped run's).
     Returns (the representatives in the order of choice, stats)."""
     memo, st = {}, dict(pops=0, recomputed=0, balls=0)
 
@@ -186,7 +358,27 @@ def lazy_greedy(w, sha, ball, keys, served, rep_of, candidate, cache=2048):
     ]
     heapq.heapify(heap)
     reps, ver, left = [], 0, int((~served & (w > 0)).sum())
+    z, total = (resume.greedy() if resume is not None else None), left
+    if z is not None:  # a restart: the saved state; the ball cache made again, uncounted
+        heap = [(k, sha[i], i, v) for k, i, v in zip(*(z[x].tolist() for x in ("heap_k", "heap_i", "heap_v")))]
+        served[:], rep_of[:], reps = z["served"], z["rep_of"], z["reps"].tolist()
+        ver, left, st["pops"], st["recomputed"], st["balls"] = z["counts"].tolist()
+        for i in z["memo"].tolist():
+            memo[i] = ball(i)
+
+    def save():
+        resume.put_greedy(heap_k=np.array([h[0] for h in heap], np.int64), heap_i=np.array([h[2] for h in heap], np.int64),
+                          heap_v=np.array([h[3] for h in heap], np.int64), served=served, rep_of=rep_of,
+                          reps=np.asarray(reps, np.int64), memo=np.asarray(list(memo), np.int64),
+                          counts=np.array([ver, left, st["pops"], st["recomputed"], st["balls"]], np.int64))
+    progress and progress.begin("greedy", total - left, total)
+    last, left0 = time.time(), left
     while heap and left:
+        if resume is not None and time.time() - last >= EVERY_S:
+            save()
+            last = time.time()
+        if progress:
+            progress.done, progress.made = total - left, left0 - left
         k, s, i, v = heapq.heappop(heap)
         st["pops"] += 1
         if served[i]:
@@ -203,10 +395,23 @@ def lazy_greedy(w, sha, ball, keys, served, rep_of, candidate, cache=2048):
         st["recomputed"] += 1
         if sc > 0:
             heapq.heappush(heap, (-sc, s, i, ver))
+    resume is None or save()
     return reps, st
 
 
-def plan(smps, shas, weight, radius_R, seeds=(), exclude=(), nproc=1, role=CR.ROLE):
+def plan_binding(shas, w, radius_R, seeds, exclude, role):
+    """what a plan's resume record is of: the members in their order (shas, weights), the radius, the seeds' shas, the excluded,
+    the role, and the code of the cover (this file, cover_ref, smp, keys/pairs): a restart that differs is refused."""
+    h = hashlib.sha256(json.dumps([list(shas), np.asarray(w).tolist(), radius_R, [s for s, _ in seeds], sorted(exclude),
+                                   role]).encode())
+    here = os.path.dirname(os.path.abspath(__file__))
+    for p in [os.path.join(here, f) for f in ("plan.py", "cover_ref.py", "smp.py")] + [PR.__file__]:
+        with open(p, "rb") as f:
+            h.update(f.read())
+    return {"sha256": h.hexdigest(), "members": len(shas), "radius_R": radius_R, "role": role}
+
+
+def plan(smps, shas, weight, radius_R, seeds=(), exclude=(), nproc=1, role=CR.ROLE, resume_dir=None, progress=None):
     """The cover of the members (smps, shas, weight int64 > 0: stations.fold's problems) at
     radius_R (in R). seeds: the library's built representatives [(sha, smp)] in their rank
     order: each first serves the unserved members of its ball, and keeps its rank. exclude:
@@ -239,6 +444,7 @@ def plan(smps, shas, weight, radius_R, seeds=(), exclude=(), nproc=1, role=CR.RO
     lm = pos[lead]
     ex = set(exclude)
     seeds = [(h, m) for h, m in seeds]
+    resume = None if resume_dir is None else ResumeRecord(resume_dir, plan_binding(shas, w, radius_R, seeds, ex, role))
     pop = [smps[i] for i in L] + [m for _, m in seeds]
     sha = [shas[i] for i in L] + [h for h, _ in seeds]
     wl = np.zeros(len(pop), np.int64)
@@ -256,12 +462,13 @@ def plan(smps, shas, weight, radius_R, seeds=(), exclude=(), nproc=1, role=CR.RO
     candidate[: len(L)] = True
     candidate[[k for k in range(len(L)) if sha[k] in ex]] = False
     T.append(time.time())
-    keys = weight_pass(finder, wl, served, radius_R, nproc)
+    keys = weight_pass(finder, wl, served, radius_R, nproc, resume, progress)
     T.append(time.time())
     chosen, st = lazy_greedy(
-        wl, sha, lambda i: finder.ball(i, radius_R), keys, served, rep_of, candidate
+        wl, sha, lambda i: finder.ball(i, radius_R), keys, served, rep_of, candidate, resume=resume, progress=progress
     )
     reps += chosen
+    progress and progress.line()  # the greedy's last line
     T.append(time.time())
     out_rep = [None if rep_of[lm[i]] < 0 else sha[rep_of[lm[i]]] for i in range(len(smps))]
     rank = {sha[r]: n for n, r in enumerate(reps)}

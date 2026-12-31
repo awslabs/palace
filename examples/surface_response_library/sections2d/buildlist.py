@@ -31,6 +31,7 @@ import argparse
 import hashlib
 import json
 import os
+import time
 
 import numpy as np
 
@@ -38,6 +39,7 @@ from devcut import recipe as DR
 from devcut.entry import RULE_VERSION
 from keys import pairs as KP
 from keys import poolpreflight as KPP
+from keys import stepend
 from keys.plan3d import MATCHING_TOLERANCE_R
 
 from . import axisym as AX
@@ -248,12 +250,23 @@ def main(argv=None):
     ap.add_argument("--entry-version", type=int, choices=(1, 2), default=DR.ENTRY_VERSION,
                     help="the entry version the rows name (their entry column; default the recipe's, P10BC-R142)")
     a = ap.parse_args(argv)
+    t0, out = time.time(), {"rc": 1, "done": 0}
+    try:
+        out["rc"] = _main(a, out)
+        return out["rc"]
+    finally:  # the step's last line, for a harness: rc 0 only with SECTIONS.tsv written whole
+        stepend.print_end("buildlist", out["rc"], out["done"], out["done"], t0)
+
+
+def _main(a, out):
+    """the command's work on the arguments A; OUT['done']: the rows listed once written."""
     try:
         listed = rows_of_sets(sets_of(a), a.plan, library(a.entry_version))
     except (ValueError, STN.StationRefused) as err:
         print("BUILDLIST REFUSED-INPUT (%s)" % err)
         return 2
     sha = write(a.out, listed)
+    out["done"] = len(listed)
     with open(a.plan, "rb") as f:  # the plan file read, by its sha256 (P10S-R3: sections2d.planfile prints it)
         plan_sha = hashlib.sha256(f.read()).hexdigest()
     print("BUILDLIST OK %s rows=%d list_sha256=%s plan_sha256=%s" % (a.out, len(listed), sha, plan_sha))
