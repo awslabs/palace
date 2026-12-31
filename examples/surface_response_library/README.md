@@ -64,7 +64,11 @@ configuration. This directory holds the Python package `devcut/`:
     (1.0006 times it, beside a 90-degree end point), where the band's first-row quad is nearly a
     triangle, or an end a fraction of a nanometre beside a vertex ladder's rung, leaves an element
     that G1 refuses; such a model stays NOT-BUILT by name (in a two-chip plan of 2,125 models: 3
-    of the first 1,850, two of the first form, one of the second; 0.015 % of its weight). The join's
+    of the first 1,850, two of the first form, one of the second; 0.015 % of its weight). A FURTHER
+    STATED LIMIT: the cure takes no bound at a curve's end on the window wall; where the wall meets
+    the curve at theta < 90 degrees on the band's side, an end at s <= r / tan(theta) from that end
+    folds the band's first row too and the band mesher refuses the model by its own words (NO-MESH);
+    that plan holds no such end. The join's
     cavity is meshed by Delaunay with Gmsh's and Netgen's optimizers; on a few geometries (both
     planes' metal outlines identical in plan, a bump clipped by the cut's box) Gmsh 4.15.2's
     Netgen optimizer dies by SIGSEGV on zero-volume slivers of exactly coplanar nodes. The join's

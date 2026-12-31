@@ -41,6 +41,11 @@ const CURE_RECORD = Ref{Any}(CURE_ZERO)
 # (a side ending at a non-metal curve, a wall end, takes no bound); r is the first row of the attempt the mesh's level is
 # made from (the model's base or its retry: CURE_FOLD_R_UM, the job's 19th token, where it is not the ladder's r, as at a
 # finer level of a class whose ladder is not held): ONE ANSWER AN END AT EVERY LEVEL OF A MODEL, by the base's bound.
+# A FURTHER STATED LIMIT (no form of its own): at a curve's end on the window wall the column runs along the wall scaled
+# 1 / sin(theta) (structured_band.jl, an open chain's end; theta the wall's angle to the curve on the band's side), its
+# first-row top r / tan(theta) along the curve: an end at s <= r / tan(theta) from an oblique wall end (theta < 90
+# degrees) folds the band's first row too. The cure takes no bound there: the end makes a station and the band mesher
+# refuses the model by its own words (NO-MESH). A two-chip plan of 2,125 models holds no such end.
 const CURE_SIDE_WEDGES = Ref(Dict{Tuple{Int32, Int32}, Float64}())   # (curve tag, end point tag) => w (rad), w < pi
 const CURE_FOLD_R_UM = Ref(NaN)   # the attempt's r for the fold (devcut/mesher.jl sets it each job); NaN: the ladder's r
 cure_fold_um(curve, k::Int, radial_um::Float64) =
