@@ -235,6 +235,26 @@ class OnlyHeldIdsKilled(unittest.TestCase):
         self.assertNotIn(("killpg", dead[0].pid), rec.calls)
 
 
+@unittest.skipUnless(os.path.isdir("/proc/self"), "the process table is read from /proc (Linux)")
+class InheritedIgnoredSigchld(unittest.TestCase):
+    """the step started with SIGCHLD ignored, as a launcher's SIG_IGN survives exec (the kernel then waits for a child at
+    its end, so its id is free at once): the Workers set it to its default."""
+
+    def test_a_dead_worker_keeps_its_id_until_close_and_its_child_is_killed(self):
+        before = signal.signal(signal.SIGCHLD, signal.SIG_IGN)
+        self.addCleanup(signal.signal, signal.SIGCHLD, before)
+        with tempfile.TemporaryDirectory() as d, mock.patch.object(W, "WATCH_S", 0.2):
+            w = W.Workers(2, with_child)
+            default = signal.getsignal(signal.SIGCHLD) is signal.SIG_DFL
+            with self.assertRaises(W.WorkerDied):
+                list(w.run([(d, "busy", 2), (d, "die", 2)]))
+            dead = [p for p in w.procs if W._exit_code(p) is not None]
+            held = [W._held(p) for p in dead]   # ended, not waited for: its id still the step's
+            w.close()
+            NoProcessLeft.gone(self, started(d, 2))   # the dead worker's child, left in its group, killed with it
+            self.assertEqual((default, held), (True, [True]))
+
+
 class MadeInTheMainThread(unittest.TestCase):
     def test_workers_made_in_another_thread_are_refused_by_name(self):
         out = {}

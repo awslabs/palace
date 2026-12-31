@@ -345,7 +345,9 @@ the forced pass eta_known, the end of the FITs known so far). A worker that dies
 step by name within seconds: FAILED WORKER-DIED with the work its record keeps, rc 1 (`keys/workers.py`); a full disk:
 FAILED DISK-FULL, rc 2. Each worker leads a process group of its own with the mesher and join processes it starts: the
 step's end kills those groups, and a worker ends its group when the step's process ends (a parent-death signal), so no
-process of the step outlives it; a stop signal ends a step the same way, with its word and its END line (below). A unit
+process of the step outlives it; a stop signal ends a step the same way, with its word and its END line (below). A
+SIGCHLD that the step inherits ignored (a launcher's) is set to its default when its workers are made, so that an ended
+worker keeps its process id until the step waits for it and the step's end signals only its own. A unit
 that hangs hangs its step (no limit a unit, as before): the launcher's own time limit stops it. At W 1 the units run in
 the step's own process: a stop ends the mesher it was running before the step ends; a SIGKILL of that process alone
 leaves the mesher to end by itself (its input closed); a launcher that kills the step's whole process group, or every

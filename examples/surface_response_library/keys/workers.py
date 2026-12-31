@@ -95,6 +95,8 @@ class Workers:
         if threading.current_thread() is not threading.main_thread():   # a thread that ends would end its workers
             raise RuntimeError("WORKERS-THREAD: the workers of a step are made in its main thread (their parent-death "
                                "signal follows the thread that starts them), not in %s" % threading.current_thread().name)
+        if signal.getsignal(signal.SIGCHLD) is signal.SIG_IGN:   # inherited from a launcher: the kernel would wait
+            signal.signal(signal.SIGCHLD, signal.SIG_DFL)          # for an ended worker at once and free its id
         ctx = multiprocessing.get_context(context)
         self.tasks, self.results = ctx.Queue(), ctx.Queue()
         self.procs = [ctx.Process(target=_serve, args=(fn, self.tasks, self.results, init, initargs, os.getpid()),
@@ -125,7 +127,8 @@ class Workers:
         """every worker's process group killed (the worker, busy or not, with the mesher and join processes it started; a
         worker that died alone leaves its group to this kill), then the workers waited for; jobs not taken are dropped.
         A group is signalled only while its worker is not yet waited for (the watch reads an end without waiting): its
-        id is then still held by that worker, so no id that is not ours can be signalled."""
+        id is then still held by that worker, so no id that is not ours can be signalled (SIGCHLD found ignored was set
+        to its default when the Workers were made: an ended worker keeps its id until it is waited for)."""
         self.tasks.cancel_join_thread()
         for p in [p for p in self.procs if _held(p)]:
             try:
