@@ -375,22 +375,24 @@ TEST_CASE("STRUMPACK lab switches", "[strumpack][Serial][Parallel]")
 
 TEST_CASE("STRUMPACK lab switches of the second key", "[strumpack][Serial][Parallel]")
 {
-  // LAB (pts-lab4): the thousands of "STRUMPACKLossyPrecision" set the environment
-  // variables documented at ConfigureStrumpackLabSwitchesSecondKey, the rest is the
-  // precision, the value 16 flips the selective inversion of a coarse solver, and the
+  // LAB (pts-lab4, pts-lab5): the thousands of "STRUMPACKLossyPrecision" set the
+  // environment variables documented at ConfigureStrumpackLabSwitchesSecondKey, the rest is
+  // the precision, the value 16 flips the selective inversion of a coarse solver, and the
   // complex arithmetic solver and the real-valued solver solve accurately with each of the
   // three orderings of the lab build under the switches of both keys. STRUMPACK reads most
   // of these variables once per process: the first pair of sums has them all, so that a
   // process which runs only this test case solves with the switches on.
   MPI_Comm comm = Mpi::World();
-  const auto sums =
-      GENERATE(std::pair{1 + 2 + 4 + 64 + 2048 + 4096 + 8192 + 16384 + 32768,
-                         1 + 2 + 8 + 16 + 32 + 256 + 512},
-               std::pair{0, 0}, std::pair{0, 1}, std::pair{0, 2}, std::pair{0, 4},
-               std::pair{0, 8}, std::pair{0, 16}, std::pair{0, 32}, std::pair{0, 64},
-               std::pair{0, 256}, std::pair{0, 512}, std::pair{2, 1 + 4 + 8 + 64 + 512},
-               std::pair{1 + 2 + 4 + 64, 2 + 16 + 32 + 256}, std::pair{0, 128},
-               std::pair{0, 1023 - 4 - 64});
+  const auto sums = GENERATE(
+      std::pair{1 + 2 + 4 + 64 + 2048 + 4096 + 8192 + 16384 + 32768,
+                1 + 2 + 8 + 16 + 32 + 256 + 512 + 1024 + 2048 + 8192 + 16384 + 32768},
+      std::pair{0, 0}, std::pair{0, 1}, std::pair{0, 2}, std::pair{0, 4}, std::pair{0, 8},
+      std::pair{0, 16}, std::pair{0, 32}, std::pair{0, 64}, std::pair{0, 256},
+      std::pair{0, 512}, std::pair{2, 1 + 4 + 8 + 64 + 512},
+      std::pair{1 + 2 + 4 + 64, 2 + 16 + 32 + 256}, std::pair{0, 128},
+      std::pair{0, 1023 - 4 - 64}, std::pair{0, 1024}, std::pair{0, 2048},
+      std::pair{0, 4096}, std::pair{0, 8192}, std::pair{0, 16384}, std::pair{0, 32768},
+      std::pair{2, 128 + 1024 + 4096}, std::pair{2, 65535 - 4 - 64 - 2048});
   const auto reorder =
       GENERATE(SymbolicFactorization::METIS, SymbolicFactorization::DEFAULT,
                SymbolicFactorization::PTSCOTCH);
@@ -404,7 +406,12 @@ TEST_CASE("STRUMPACK lab switches of the second key", "[strumpack][Serial][Paral
       {"STRUMPACK_SOLVE_PROF", Expect(8, "1")},
       {"STRUMPACK_MAPPING_SEQ_LIMIT", (lab2 & 32) ? "1" : Expect(64, "1.15")},
       {"STRUMPACK_SOLVE_GEMV", Expect(256, "1")},
-      {"STRUMPACK_SOLVE_KEEP", Expect(512, "1")}};
+      {"STRUMPACK_SOLVE_KEEP", Expect(512, "1")},
+      {"STRUMPACK_FOREST", Expect(1024, "1")},
+      {"STRUMPACK_PM_FRONT_COST", (lab2 & 2048) ? "1000" : Expect(4096, "4000")},
+      {"STRUMPACK_PM_MINMAX", Expect(8192, "1")},
+      {"STRUMPACK_PM_DP", Expect(16384, "16")},
+      {"STRUMPACK_SOLVE_KERNELS", Expect(32768, "1")}};
   // Variables of the first key, which the solvers below set: restored after the test.
   const std::vector<std::string> first_key = {
       "STRUMPACK_PTS1_STATS",     "STRUMPACK_LAB_STATS",         "STRUMPACK_PTS1_SHARED",

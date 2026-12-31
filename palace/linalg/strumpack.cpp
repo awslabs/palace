@@ -153,14 +153,15 @@ int ConfigureStrumpackLabSwitchesSecondKey(int lossy_prec)
   {
     return lossy_prec;
   }
-  constexpr int assigned = 1 + 2 + 4 + 8 + 16 + 32 + 64 + 128 + 256 + 512;
-  MFEM_VERIFY(!(lab & ~assigned), "The thousands of \"STRUMPACKLossyPrecision\" ("
-                                      << lab
-                                      << ") have a lab value which is not assigned!");
+  MFEM_VERIFY(lab < 65536, "The thousands of \"STRUMPACKLossyPrecision\" ("
+                               << lab << ") have a lab value which is not assigned!");
   MFEM_VERIFY((lab & 6) != 6, "The lab values 2 and 4 of \"STRUMPACKLossyPrecision\" "
                               "exclude each other!");
   MFEM_VERIFY((lab & 96) != 96, "The lab values 32 and 64 of \"STRUMPACKLossyPrecision\" "
                                 "exclude each other!");
+  MFEM_VERIFY((lab & 6144) != 6144,
+              "The lab values 2048 and 4096 of \"STRUMPACKLossyPrecision\" exclude each "
+              "other!");
   std::string acting;
   auto Set = [&acting](const char *name, const char *value, const char *what)
   {
@@ -213,6 +214,34 @@ int ConfigureStrumpackLabSwitchesSecondKey(int lossy_prec)
   if (lab & 512)
   {
     Set("STRUMPACK_SOLVE_KEEP", "1", "work arrays of the sequential solve kept");
+  }
+  // The remedies for small connected components (strumpack_forest_lab.diff,
+  // strumpack_solve_balance_lab.diff) and the solve kernels
+  // (strumpack_solve_kernels_lab.diff).
+  if (lab & 1024)
+  {
+    Set("STRUMPACK_FOREST", "1", "small connected components below the leaves");
+  }
+  if (lab & 2048)
+  {
+    Set("STRUMPACK_PM_FRONT_COST", "1000", "mapping cost per front 1000");
+  }
+  if (lab & 4096)
+  {
+    Set("STRUMPACK_PM_FRONT_COST", "4000", "mapping cost per front 4000");
+  }
+  if (lab & 8192)
+  {
+    Set("STRUMPACK_PM_MINMAX", "1", "mapping split by the larger work per process");
+  }
+  if (lab & 16384)
+  {
+    Set("STRUMPACK_PM_DP", "16",
+        "mapping split by the largest work of a process (16 processes)");
+  }
+  if (lab & 32768)
+  {
+    Set("STRUMPACK_SOLVE_KERNELS", "1", "solve kernels for 2 to 4 columns");
   }
   Mpi::Print(" LAB pts-lab4: STRUMPACK lab switches of the second key {:d} for this solver "
              "object: {}\n",

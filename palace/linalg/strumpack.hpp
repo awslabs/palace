@@ -73,8 +73,9 @@ int ConfigureStrumpackLabSwitches(int butterfly_l);
 // The thousands are a sum of the values below; a value which is not in the list is an
 // error. The environment variables are set on every process of the solver before its first
 // ordering and stay set for the run, so they reach every STRUMPACK solver object of the
-// run; STRUMPACK reads them once per process (the mapping limit: at every symbolic
-// factorization). One log line per solver object names the switches which act.
+// run; STRUMPACK reads them once per process (the mapping limit and the three switches of
+// the proportional mapping: at every symbolic factorization). One log line per solver
+// object names the switches which act.
 //      1  STRUMPACK_MTB_ISOLATED=1: the tree-parallel METIS ordering ("Default") takes the
 //         rows without off-diagonal entries out of the graph and deals them evenly to the
 //         leaves of the distributed tree (strumpack_metis_tree_isolated_lab.diff)
@@ -104,10 +105,34 @@ int ConfigureStrumpackLabSwitches(int butterfly_l);
 //         act) (strumpack_solve_fixes.diff)
 //    512  STRUMPACK_SOLVE_KEEP=1: the work arrays of the part of a solve which one process
 //         does alone are kept from one solve to the next (strumpack_solve_fixes.diff)
+// (pts-lab5) The remedies for a matrix with many small connected components, and the
+// solve kernels:
+//   1024  STRUMPACK_FOREST=1: the small connected components of the matrix (at most 1/1024
+//         of the rows of the largest one) get separator trees of their own, hung below the
+//         leaves of the separator tree of the other rows and spread evenly, for "METIS" and
+//         for the leaves of "PTScotch"; no entry is added to the factors
+//         (strumpack_forest_lab.diff)
+//   2048  STRUMPACK_PM_FRONT_COST=1000: with the mapping by factor size every front counts
+//         1000 factor entries more in the work of its subtree, so that a subtree of very
+//         many small fronts gets more processes (strumpack_solve_balance_lab.diff)
+//   4096  STRUMPACK_PM_FRONT_COST=4000: the same with 4000 entries (2048 and 4096 exclude
+//         each other)
+//   8192  STRUMPACK_PM_MINMAX=1: the processes of a front are split between its two
+//         subtrees so that the larger work per process is smallest, instead of rounding
+//         the proportional share (strumpack_solve_balance_lab.diff)
+//  16384  STRUMPACK_PM_DP=16: a front with at most 16 processes takes the split which
+//         minimizes the largest work of a process below it
+//         (strumpack_solve_balance_lab.diff)
+//  32768  STRUMPACK_SOLVE_KERNELS=1: the solve step of a sequential dense front with 2 to 4
+//         right-hand side columns (the real-valued coarse solver of a complex system solves
+//         with two) uses plain loops over the factor instead of the level 3 BLAS routines
+//         (strumpack_solve_kernels_lab.diff)
 // The profile (8) covers the solves of an elimination tree which have
 // as many right-hand side columns as its first solve
-// (strumpack_solve_profile_columns.diff). The statistics lines "#LAB4I", "#LAB6", "#LAB4Z"
-// and "#LAB4C" of the new patches come with the value 2 of "STRUMPACKButterflyLevels".
+// (strumpack_solve_profile_columns.diff). The statistics lines "#LAB4I", "#LAB6", "#LAB4Z",
+// "#LAB4C" and "#LAB4F" of the new patches come with the value 2 of
+// "STRUMPACKButterflyLevels". Example: 1160016 is 8 + 128 + 1024 with the default
+// precision.
 int ConfigureStrumpackLabSwitchesSecondKey(int lossy_prec);
 
 // LAB (pts-lab4), not for a pull request: the selective inversion setting of a coarse
