@@ -7,10 +7,10 @@
 
 MODULE's main(ARGS) is run as the command runs it (its return the exit code); SIGNAL (TERM, INT, HUP) is sent to this
 process when its main thread first reaches the one line of MODULE's file (of its function PLANTED_FUNCTION, from the
-environment, where one is named) whose text holds NEEDLE (sys.settrace: the
-handler then runs where Python next checks for signals, as a launcher's stop that lands there would). The command starts
+environment, where one is named) whose text holds NEEDLE (sys.settrace: the handler then runs where Python next checks
+for signals, as a launcher's stop that lands there would). The command starts
 with a foreground job's dispositions (SIGINT Python's own handler, SIGHUP the default) whatever the test's own process
-inherited (a job of a slot tool ignores SIGINT), but for the environment's PLANTED_IGNORED (TERM, INT, HUP): ignored, as
+inherited (a background job ignores SIGINT), but for the environment's PLANTED_IGNORED (TERM, INT, HUP): ignored, as
 a launcher's job may inherit it (nohup)."""
 import importlib
 import inspect
