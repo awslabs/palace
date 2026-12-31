@@ -335,15 +335,17 @@ def depth_refusal(rec):
 
 
 def build_at_depth(*args, **kwargs):
-    """_build_at_depth(STARTED, *ARGS, **KWARGS)'s build record, with every mesh worker that build started stopped in a
-    finally however it ends (a return, an error, a stop: a SystemExit), before its caller removes the model's folder: no
-    mesher outlives its build (a front or seed build again is a build of its own, its worker stopped alike)."""
+    """_build_at_depth(STARTED, *ARGS, **KWARGS)'s build record; every mesh worker that build started is stopped when an
+    exception of any kind ends it (an error, a stop: a SystemExit), before its caller removes the model's folder (each
+    of its returns stops its worker itself): no mesher outlives its build (a front or seed build again is a build of its
+    own, its worker stopped alike)."""
     started = []
     try:
         return _build_at_depth(started, *args, **kwargs)
-    finally:
+    except BaseException:
         for w in started:
             w.stop()
+        raise
 
 
 def _build_at_depth(started, mdir, R, kind, profile, levels, keep_meshes, zkeep_r, refused, cap_um=None, check_level=None,
@@ -433,7 +435,7 @@ def _build_at_depth(started, mdir, R, kind, profile, levels, keep_meshes, zkeep_
                     **({"join_seed": seed} if seed is not None else {}),   # every join by the seed way
                     **({"join_next_seeds": nxt} if nxt else {}),   # the seeds left (none in the first try or a closed way)
                     **({"far": dict(far)} if far else {}))   # the far recipe (no "form": the class switch decides)
-    started.append(w)   # stopped by build_at_depth's finally whatever ends this build
+    started.append(w)   # stopped by build_at_depth when an exception of any kind ends this build
 
     def by_the_front(e):   # P10BC-R185 (1): the model built again in a cleared window, every join by the front
         if front_decided is not None:   # the front's build never raises it: a second decision is the code's own fault
