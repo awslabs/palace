@@ -328,6 +328,9 @@ TEST_CASE("Wave ports have the Floquet phase", "[floquetphase][Serial][Parallel]
   auto Measure = [&](const std::array<double, 3> &k0)
   {
     auto iodata = MakeConfig(k0, 0.0);
+    // The two lowest modes of a square port are degenerate in an isotropic material, and
+    // mode 1 is then an arbitrary combination of these. Here it is the one along y.
+    iodata.domains.materials[0].epsilon_r.s = {1.0, 2.0, 1.0};
     iodata.boundaries.waveport.emplace(
         1, config::WavePortData(
                json{{"Index", 1}, {"Attributes", attributes}, {"Excitation", 1}}));
