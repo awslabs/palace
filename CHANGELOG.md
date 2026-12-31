@@ -494,6 +494,9 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     ([catchorg/Catch2#3239](https://github.com/catchorg/Catch2/issues/3239)), so that the
     unit tests on MFEM's debug device and on GPUs failed.
     [PR 1383](https://github.com/awslabs/palace/pull/1383).
+  - Fixed the CUDA build of the superbuild without `CMAKE_CUDA_HOST_COMPILER`, with
+    [LLNL/blt#792](https://github.com/LLNL/blt/pull/792) for the BLT copies in Umpire.
+    [PR 1329](https://github.com/awslabs/palace/pull/1329).
 
 ## [0.20.0] - 2026-11-23
 

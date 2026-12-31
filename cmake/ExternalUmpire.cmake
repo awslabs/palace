@@ -37,6 +37,14 @@ endif()
 string(REPLACE ";" "; " UMPIRE_OPTIONS_PRINT "${UMPIRE_OPTIONS}")
 message(STATUS "UMPIRE_OPTIONS: ${UMPIRE_OPTIONS_PRINT}")
 
+# https://github.com/LLNL/blt/pull/792
+# Umpire and camp install BLT's CUDA setup with their CMake configs, and it fails when a
+# project without BLT enables CUDA before finding them. Both have their own copy of BLT, as
+# submodules, older than the fix.
+set(UMPIRE_PATCH_FILES
+  "${CMAKE_SOURCE_DIR}/extern/patch/umpire/blt_pr792.diff"
+)
+
 include(ExternalProject)
 ExternalProject_Add(umpire
   DEPENDS           ${UMPIRE_DEPENDENCIES}
@@ -47,6 +55,9 @@ ExternalProject_Add(umpire
   INSTALL_DIR       ${CMAKE_INSTALL_PREFIX}
   PREFIX            ${CMAKE_BINARY_DIR}/extern/umpire-cmake
   UPDATE_COMMAND    ""
+  PATCH_COMMAND
+    git submodule update --recursive --force &&
+    git apply "${UMPIRE_PATCH_FILES}"
   CONFIGURE_COMMAND ${CMAKE_COMMAND} <SOURCE_DIR> "${UMPIRE_OPTIONS}"
   TEST_COMMAND      ""
 )
