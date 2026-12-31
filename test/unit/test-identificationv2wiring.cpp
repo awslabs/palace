@@ -499,14 +499,28 @@ TEST_CASE(
       }
       names.push_back("3d/no-such-build");
     }
-    int blocks = 0;
-    const auto files = SpreadEntryFiles(comm, store, names, blocks);
+    EntryFilesReadings readings;
+    const auto files = SpreadEntryFiles(comm, store, names, readings);
     if (!Mpi::Root(comm))
     {
       CHECK(files.empty());
+      CHECK(readings.blocks == 0);
       continue;
     }
-    CHECK(blocks == Mpi::Size(comm));
+    CHECK(readings.blocks == Mpi::Size(comm));
+    // The readings: two file operations a name of the largest block; the slowest rank's
+    // seconds a rank's, no fewer than the median's.
+    const auto P = static_cast<std::int64_t>(Mpi::Size(comm));
+    const auto N = static_cast<std::int64_t>(names.size());
+    std::int64_t most = 0;
+    for (std::int64_t r = 0; r < P; r++)
+    {
+      most = std::max(most, 2 * (N * (r + 1) / P - N * r / P));
+    }
+    CHECK(readings.most_operations == most);
+    CHECK((readings.slowest_rank >= 0 && readings.slowest_rank < P));
+    CHECK(readings.slowest_seconds >= readings.median_seconds);
+    CHECK(readings.median_seconds >= 0.0);
     REQUIRE(files.size() == std::set<std::string>(names.begin(), names.end()).size());
     for (const auto &name : names)
     {
