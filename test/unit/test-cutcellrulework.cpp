@@ -803,7 +803,8 @@ TEST_CASE("CutCellRule work the kept gradients are MFEM's evaluations to the bit
 // at least its doubles and within 512 B more (the key, the two values' headers, the map's
 // link and hash and a bucket: about 140 B on a 64-bit build); a table of exactly k entries
 // keeps k distinct points and evaluates the next past the cap (on every reading), a table
-// a byte smaller keeps k - 1.
+// a byte smaller keeps k - 1; the process's count of the points past the cap of its tables
+// of gradients.
 TEST_CASE("CutCellRule work a table's byte law holds at its bound", "[CutCell][Serial]")
 {
   using Table = cutcell::ReferenceValueTable;
@@ -858,6 +859,20 @@ TEST_CASE("CutCellRule work a table's byte law holds at its bound", "[CutCell][S
     CHECK(smaller.Kept() == k - 1);
     CHECK(smaller.PastCap() == 2);
   }
+  // The process's count of the points tables of gradients evaluated past their cap (the
+  // electrostatic energies' stage line): every such point, and none of a table of shapes.
+  const std::size_t before = Table::GradientsPastCapOfProcess();
+  auto none = Table::Gradients(0);
+  auto shapes = Table::VectorShapes(0);
+  for (int i = 0; i < 3; i++)
+  {
+    none.Gradient(h2, ir.IntPoint(i));
+    shapes.VectorShape(nd2, ir.IntPoint(i));
+  }
+  none.Gradient(h2, ir.IntPoint(0));
+  CHECK(none.PastCap() == 4);
+  CHECK(shapes.PastCap() == 3);
+  CHECK(Table::GradientsPastCapOfProcess() - before == 4);
 }
 
 // The potential's kept integrand (PotentialDensity) against GetGradient's (the old body)

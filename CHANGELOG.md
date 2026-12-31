@@ -3954,7 +3954,8 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     does; the products are the same calls in the same order, so that every value is
     unchanged to the bit. On a desktop window at 8 processes a source's cells' energies
     take 0.22 s instead of 0.95 s (the device cells' stage of three sources 2.9 s
-    instead of 5.1 s).
+    instead of 5.1 s). The energies' stage line of each source now also prints the rule
+    points evaluated past the 16-MiB bound, summed over the processes.
 
 #### Bug Fixes
 

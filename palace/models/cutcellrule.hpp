@@ -267,6 +267,10 @@ public:
   std::size_t Kept() const { return table.size(); }
   std::size_t PastCap() const { return past_cap; }
 
+  // The points this process's tables of gradients have evaluated past their cap so far: a
+  // stage line's count (its difference across the stage), read by nothing else.
+  static std::size_t GradientsPastCapOfProcess();
+
 private:
   struct Key
   {

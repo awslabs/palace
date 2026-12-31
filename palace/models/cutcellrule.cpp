@@ -1097,6 +1097,14 @@ CellIndicator CellFromArrays(const std::vector<int> &slots,
   return {std::move(segments), radius, tie_tolerance, slot, dimension};
 }
 
+namespace
+{
+
+// The points every table of gradients of this process has evaluated past its cap.
+std::size_t gradients_past_cap_of_process = 0;
+
+}  // namespace
+
 std::size_t ReferenceValueTable::KeyHash::operator()(const Key &key) const noexcept
 {
   // The element's address and the three coordinates' bits, mixed word by word.
@@ -1194,9 +1202,15 @@ const mfem::DenseMatrix &ReferenceValueTable::Gradient(const mfem::FiniteElement
   Values &values = keep ? table[key] : scratch;
   kept_bytes += keep ? bytes : 0;
   past_cap += keep ? 0 : 1;
+  gradients_past_cap_of_process += keep ? 0 : 1;
   values.dshape.SetSize(fe.GetDof(), fe.GetDim());
   fe.CalcDShape(ip, values.dshape);
   return values.dshape;
+}
+
+std::size_t ReferenceValueTable::GradientsPastCapOfProcess()
+{
+  return gradients_past_cap_of_process;
 }
 
 void ReferenceValueTable::Transform(const mfem::FiniteElement &fe,
