@@ -431,7 +431,7 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     `"Center"`, where rounding chose the sign of the flux at each integration point, so that
     parts of the flux canceled. The flux through a flat exterior boundary now points out of
     the domain, and a flat boundary with the domain on both sides requires `"Center"`.
-    SchemaVer 8-0-1 [PR NNNN](https://github.com/awslabs/palace/pull/NNNN).
+    SchemaVer 8-0-1 [PR 1451](https://github.com/awslabs/palace/pull/1451).
 
 #### Documentation
 
