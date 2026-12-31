@@ -1,0 +1,84 @@
+diff --git a/src/sparse/SolveProf.hpp b/src/sparse/SolveProf.hpp
+index b4b498c8..259f063b 100644
+--- a/src/sparse/SolveProf.hpp
++++ b/src/sparse/SolveProf.hpp
+@@ -1,6 +1,7 @@
+ /*
+  * LAB ONLY (not for a pull request): profile of the distributed
+- * multifrontal solve with one right-hand side column, switched on
++ * multifrontal solve (the solves of a tree which have as many
++ * right-hand side columns as its first solve), switched on
+  * with the environment variable STRUMPACK_SOLVE_PROF (1 or 2, read
+  * once per process; unset or 0: no clock is read and nothing is
+  * stored or printed).
+@@ -16,8 +17,9 @@
+  * STRUMPACK_SOLVE_PROF_EVERY solves (default 1024, means over all
+  * the solves so far) and when the tree is destroyed. A solve which
+  * sets up the pattern of the right-hand side exchange (the first
+- * one) is timed but not counted. Solves with several columns and
+- * fronts which are not dense are not profiled.
++ * one) is timed but not counted. Solves with another number of
++ * columns than the first solve of the tree (cols= of "#SOLVE TREE")
++ * and fronts which are not dense are not profiled.
+  *
+  * All lines start with "#SOLVE" and are printed by process 0.
+  * "t=" is the number of the tree (order of first solve), "b=" the
+@@ -183,6 +185,7 @@ namespace strumpack {
+       int rank = 0, P = 1;
+       long id = 0;
+       bool registered = false, static_done = false, header_done = false;
++      int ncols = 0; // columns of the profiled solves of this tree
+       long long rows = 0;
+       // all distributed fronts, in the same order on every process:
+       // first process, processes, rows
+@@ -442,7 +445,8 @@ namespace strumpack {
+         << " seq_rows=" << num(srows) << " seq_fronts=" << num(sfr)
+         << " seq_nnz=" << num(snnz) << " seq_fronts0=" << num(sf0)
+         << " seq_upd=" << num(supd) << " batch=" << s.batch
+-        << " every=" << s.every << " mode=" << s.mode;
++        << " every=" << s.every << " mode=" << s.mode
++        << " cols=" << r.ncols;
+       // (only when a switch of SolveLab.hpp is set)
+       if (!solve_lab::switches().empty())
+         o << " switches=" << solve_lab::switches();
+@@ -892,7 +896,12 @@ namespace strumpack {
+     struct Scope {
+       Tree* r = nullptr;
+       Scope(const void* owner, int ncols) {
+-        if (on() && ncols == 1) r = &trees()[owner];
++        // The solves of a tree are profiled if they have as many
++        // columns as its first solve (cols= of "#SOLVE TREE").
++        if (!on()) return;
++        auto& t = trees()[owner];
++        if (!t.ncols) t.ncols = ncols;
++        if (t.ncols == ncols) r = &t;
+       }
+       Scope(const Scope&) = delete;
+       Scope& operator=(const Scope&) = delete;
+diff --git a/src/sparse/fronts/FrontDenseMPI.cpp b/src/sparse/fronts/FrontDenseMPI.cpp
+index 40fa18db..be175796 100644
+--- a/src/sparse/fronts/FrontDenseMPI.cpp
++++ b/src/sparse/fronts/FrontDenseMPI.cpp
+@@ -586,8 +586,10 @@ namespace strumpack {
+         if (!trsm_narrow(UpLo::L, Diag::U, F11, b,
+                          &F11 == &F11_ ? &trsm_cache_[0] : nullptr))
+           trsm(Side::L, UpLo::L, Trans::N, Diag::U, scalar_t(1.), F11, b);
++        solveprof::mark(solveprof::F_PIV_F); // LAB ONLY
+         if (this->dim_upd())
+           gemm(Trans::N, Trans::N, scalar_t(-1.), F21, b, scalar_t(1.), bupd);
++        solveprof::mark(solveprof::F_UPD_F); // LAB ONLY
+       }
+     }
+ #endif
+@@ -674,9 +676,11 @@ namespace strumpack {
+       } else {
+         if (this->dim_upd())
+           gemm(Trans::N, Trans::N, scalar_t(-1.), F12, yupd, scalar_t(1.), y);
++        solveprof::mark(solveprof::F_UPD_B); // LAB ONLY
+         if (!trsm_narrow(UpLo::U, Diag::N, F11, y,
+                          &F11 == &F11_ ? &trsm_cache_[1] : nullptr))
+           trsm(Side::L, UpLo::U, Trans::N, Diag::N, scalar_t(1.), F11, y);
++        solveprof::mark(solveprof::F_PIV_B); // LAB ONLY
+       }
+     }
+ #endif
