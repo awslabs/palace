@@ -1293,6 +1293,19 @@ TEST_CASE("IdentificationV2 Maxwell run REFUSED AT LOAD END TO END: the library 
     CHECK(refused.second.find("\"TraceCoupling\", \"SolveTol\" are keys") !=
           std::string::npos);
   }
+  // The driven points' key where the run holds no new route (the switch off): the root
+  // forms the refusal and every rank's stop names the key in one text.
+  iodata.solver.surface_response_correction->identification_v2 = false;
+  iodata.solver.surface_response_correction->corrected_frequencies = {3.0};
+  const auto points = at_load({});
+  CAPTURE(points.first);
+  int named = points.first.find("stops the run (the rows above; nothing was meshed): "
+                                "IDENTIFICATION v2: response-correction "
+                                "\"CorrectedFrequencies\" is read by the new "
+                                "identification alone") != std::string::npos;
+  CHECK(named == 1);
+  Mpi::GlobalSum(1, &named, Mpi::World());
+  CHECK(named == Mpi::Size(Mpi::World()));
 }
 
 TEST_CASE(
@@ -1475,6 +1488,13 @@ TEST_CASE("IdentificationV2 Maxwell run THE DRIVEN SWEEPS' CHOICE: a Linear swee
   };
   const auto &samples = iodata.solver.driven.sample_f;
   REQUIRE(samples.size() == 5);
+  const Units units(1.0,
+                    1.0e-3);  // the samples as a run holds them: angular, nondimensional
+  std::vector<double> omegas;
+  for (double f : samples)
+  {
+    omegas.push_back(units.Nondimensionalize<Units::ValueType::FREQUENCY>(2 * M_PI * f));
+  }
   Recorder batch;
   int parts_made = 0;
   std::vector<int> corrected_sources;
@@ -1482,7 +1502,7 @@ TEST_CASE("IdentificationV2 Maxwell run THE DRIVEN SWEEPS' CHOICE: a Linear swee
   {
     const Cached cached{4.0, {{1, {1.0 + omega_i, 0.01}}}};
     const bool corrected = AddDrivenSweepPoint(
-        batch, request, omega_i, cached, 2.0 + omega_i, 1,
+        batch, request, omegas, units, omega_i, cached, 2.0 + omega_i, 1,
         [&]
         {
           parts_made++;
@@ -1499,4 +1519,87 @@ TEST_CASE("IdentificationV2 Maxwell run THE DRIVEN SWEEPS' CHOICE: a Linear swee
       {1, true}, {2, false}, {3, false}, {4, true}, {5, true}};
   CHECK(batch.points == expected);
   CHECK(batch.frequencies == std::vector<double>{2.0, 3.0, 4.0, 5.0, 6.0});
+}
+
+// A point handed another sample's index stops by name on every rank and adds nothing: the
+// choice reads the index alone, so a call site's index off by one would choose for the
+// point by its neighbour's name.
+TEST_CASE("IdentificationV2 Maxwell run THE DRIVEN SWEEPS' CHOICE: a point handed another "
+          "sample's index stops by name on every rank",
+          "[identificationv2][Serial][Parallel]")
+{
+  const nlohmann::json config = {
+      {"Problem", {{"Type", "Driven"}, {"Output", "test_output"}}},
+      {"Model", {{"Mesh", "test.msh"}}},
+      {"Domains", {{"Materials", {{{"Attributes", {1}}}}}}},
+      {"Boundaries", nlohmann::json::object()},
+      {"Solver",
+       {{"Driven",
+         {{"Samples",
+           {{{"Type", "Linear"}, {"MinFreq", 2.0}, {"MaxFreq", 6.0}, {"FreqStep", 1.0}}}}}},
+        {"SurfaceResponseCorrection",
+         {{"Library", "fabrication-process.json"},
+          {"TargetInterfaces", {1}},
+          {"Developer", true},
+          {"IdentificationV2", true},
+          {"CorrectedFrequencies", {5.0}}}}}}};
+  const IoData iodata(config, false);
+  const auto &request = *iodata.solver.surface_response_correction;
+  const Units units(1.0, 1.0e-3);
+  std::vector<double> omegas;
+  for (double f : iodata.solver.driven.sample_f)
+  {
+    omegas.push_back(units.Nondimensionalize<Units::ValueType::FREQUENCY>(2 * M_PI * f));
+  }
+  REQUIRE(omegas.size() == 5);
+  struct Energy
+  {
+    double energy, loss_tangent;
+  };
+  struct Cached
+  {
+    double domain;
+    std::map<int, Energy> interfaces;
+  };
+  struct Counter
+  {
+    int added = 0;
+    void Add(std::array<std::unique_ptr<mfem::ParGridFunction>, 2>, const MaxwellFieldRaw &)
+    {
+      added++;
+    }
+    void AddNotCorrected(const MaxwellFieldRaw &) { added++; }
+  };
+  Counter batch;
+  const Cached cached{4.0, {{1, {1.0, 0.01}}}};
+  const auto hand = [&](std::size_t sample, double frequency)
+  {
+    try
+    {
+      AddDrivenSweepPoint(
+          batch, request, omegas, units, sample, cached, frequency, 1,
+          [] { return std::array<std::unique_ptr<mfem::ParGridFunction>, 2>{}; });
+    }
+    catch (const std::exception &e)
+    {
+      return std::string(e.what());
+    }
+    return std::string();
+  };
+  CHECK(hand(3, 5.0).empty());  // 5 GHz is sample 3: corrected
+  CHECK(hand(2, 4.0).empty());  // 4 GHz is sample 2: not named
+  const std::string after = hand(4, 5.0), before = hand(2, 5.0), past = hand(5, 6.0);
+  CAPTURE(after, before, past);
+  const auto names = [](const std::string &stop, const std::string &index)
+  {
+    return stop.find("GHz is not the sweep's sample of the index it was handed (" + index +
+                     " of 5)") != std::string::npos;
+  };
+  CHECK(names(after, "4"));
+  CHECK(names(before, "2"));
+  CHECK(names(past, "5"));
+  CHECK(batch.added == 2);          // a stopped point adds nothing
+  int stopped = names(after, "4");  // every rank's own stop, summed over the ranks
+  Mpi::GlobalSum(1, &stopped, Mpi::World());
+  CHECK(stopped == Mpi::Size(Mpi::World()));
 }

@@ -501,7 +501,8 @@ ErrorIndicator DrivenSolver::SweepUniform(SpaceOperator &space_op) const
         }
         // A point "CorrectedFrequencies" does not name hands its raw energies alone.
         identv2::AddDrivenSweepPoint(
-            *v2_batch, *iodata.solver.surface_response_correction, omega_i,
+            *v2_batch, *iodata.solver.surface_response_correction,
+            iodata.solver.driven.sample_f, iodata.units, omega_i,
             post_op.GetCachedMaxwellEnergies(),
             iodata.units.Dimensionalize<Units::ValueType::FREQUENCY>(omega) / (2 * M_PI),
             int(excitation_idx),
@@ -1151,7 +1152,8 @@ ErrorIndicator DrivenSolver::SweepAdaptive(SpaceOperator &space_op) const
       }
       // A point "CorrectedFrequencies" does not name hands its raw energies alone.
       identv2::AddDrivenSweepPoint(
-          *v2_batch, *iodata.solver.surface_response_correction, omega_i,
+          *v2_batch, *iodata.solver.surface_response_correction,
+          iodata.solver.driven.sample_f, iodata.units, omega_i,
           post_op.GetCachedMaxwellEnergies(),
           iodata.units.Dimensionalize<Units::ValueType::FREQUENCY>(omega) / (2 * M_PI),
           excitation_idx,

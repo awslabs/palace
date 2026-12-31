@@ -95,10 +95,11 @@ std::string PlacingEstimateLine(const FieldPlacingSummary &summary, std::size_t 
 // placed, an exact number of the run and no bound of the loss (that energy's correction).
 bool PlacingEstimated(const PlacingEstimate &estimate, bool holds_not_placed);
 // A row's information sentence (surface-participation.csv) where the rule acted: the
-// estimate of what the owners not placed would have added to the row's corrected value
+// estimate of what the owners not placed would have added to the row's corrected energy
 // `value` (J), D +- kPlacingIntervalMultiple s as shares of it (in J where it is 0); where
 // the row is not estimated by the sample, that and its thin energy not placed `thin` as a
-// share of the value.
+// share of the row's energy. The row's participation over the energy-consistent total
+// also moves by that total's own share, which no sentence estimates.
 std::string PlacingRowInformation(const PlacingEstimate &estimate, double thin,
                                   bool holds_not_placed, double value);
 // THE FIELD'S BLOCK in palace.json (V2Serving's field or source "Placing"; J): Owners3D,

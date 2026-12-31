@@ -65,6 +65,17 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     block is refused already, and an empty list by the configuration schema. SchemaVer
     9-2-0
 
+  - THE WORDS OF A ROW WHERE `"StoredModelPlacing": "ByEnergy"` ACTED (texts; no number
+    changes): a row's information in `surface-participation.csv` reads
+    `3D models not placed: estimate D/U +- 5s/U of the row's energy` (U the row's
+    corrected energy), and a row not estimated by the sample gives its thin energy not
+    placed as a share of the row's energy; the docs say that the row's participation over
+    E_cons also moves by E_cons's own share, which no line estimates, and which records of
+    `surface-response-owners.csv` are served and how they sum to a corrected Type total.
+    A driven sweep's post-processed point whose frequency is not the sample of the index
+    it hands the choice of `"CorrectedFrequencies"` stops by name on every rank; the key's
+    refusal at load where the run holds no new route is named in every rank's stop.
+
   - THE CHOLESKY FRONTS OF STRUMPACK, CHOSEN BY THE PROBLEM TYPE (rulings CF-R1, CF-R2,
     CF-R11): for the symmetric positive definite matrix of an electrostatic or transient
     problem, STRUMPACK factors its dense fronts by Cholesky (`F11 = L L^H`, one triangular
