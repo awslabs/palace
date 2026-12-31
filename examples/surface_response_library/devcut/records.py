@@ -125,10 +125,11 @@ def write_manifest(path, rows):
         f.write("\n".join("\t".join(r) for r in [MANIFEST_HEAD] + rows) + "\n")
 
 
-def job_keywords(step):
+def job_keywords(step, cure_r_um=None):
     """the worker's keywords of one step of the build record, as mesh.attempt and build.level called the worker and record
     them: P10b-3's vertex zones and capped cell width (when on), NL-R7's row law with its vertex ladder (when not today's),
-    NL-R12's gap field and the gap check leg's divisor (when given). The recheck re-makes a mesh at ALL its recorded numbers (the row law changes every
+    NL-R12's gap field and the gap check leg's divisor (when given); in the far recipe CURE_R_UM, the r of the attempt the
+    step was made from (mesh.attempt: the cure's fold). The recheck re-makes a mesh at ALL its recorded numbers (the row law changes every
     mesh of the rebuild: a recheck at today's law differs on every nested mesh)."""
     kw = {k: True for k in ("vertex_zones", "capped_cell_width") if step.get(k)}
     if step.get("row_law", "today") != "today":
@@ -142,7 +143,8 @@ def job_keywords(step):
     if step.get("wall_end_extent_um") is not None:   # BF-R11, R14: the retry's wall-end bound the step was meshed with
         kw.update(wall_end_extent_um=step["wall_end_extent_um"])
     if step.get("far_form") is not None:   # the far recipe: the form and the cure's ends the step was meshed with
-        kw.update(far_form=step["far_form"], cure_ends=step.get("cure_ends"))
+        kw.update(far_form=step["far_form"], cure_ends=step.get("cure_ends"),
+                  **({"cure_r_um": cure_r_um} if cure_r_um is not None else {}))
     return kw
 
 
@@ -156,7 +158,9 @@ def recheck(mdir, keep=False):
     d = os.path.join(mdir, "mesh", "w0000")
     steps = (b.get("base") or {}).get("attempts", []) + b.get("levels", []) + [g for g in [b.get("gap_check")] if g] + [
         g for g in [b.get("far_check")] if g and g.get("gates")]   # the far check's mesh (none where it made no leg)
-    sel = [(s["tag"], s["recipe"], s.get("gap_stations", False), job_keywords(s)) for s in steps
+    attempt_r = {a["tag"]: a["recipe"][0] for a in (b.get("base") or {}).get("attempts", [])}   # a level's fold r: its attempt's
+    sel = [(s["tag"], s["recipe"], s.get("gap_stations", False),
+            job_keywords(s, attempt_r.get(s.get("from_tag"), s["recipe"][0]))) for s in steps
            if s.get("mesh_status") == "DONE"]
     levels = {L["tag"] for L in steps[len((b.get("base") or {}).get("attempts", [])):]}   # NL-R13: the steps after the
     # attempts (the levels, the gap check leg, the far check's mesh): no thin kept
