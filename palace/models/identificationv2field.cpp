@@ -47,13 +47,24 @@ struct RefusedError
 // The page's interface types in their stored order (F2: Q_s<i>_<T>).
 constexpr std::array<const char *, 3> kTypes = {"SA", "MS", "MA"};
 
-// The bytes of a file; std::nullopt when it cannot be opened.
-std::optional<std::string> FileBytes(const fs::path &path)
+// The bytes of a file; std::nullopt when it cannot be opened. path_calls (when given) gains
+// one for each call by the file's path made here: its open, and where it opened its size
+// (asked by npy::StreamBytes).
+std::optional<std::string> FileBytes(const fs::path &path,
+                                     std::int64_t *path_calls = nullptr)
 {
   std::ifstream in(path, std::ios::binary);
+  if (path_calls)
+  {
+    ++*path_calls;
+  }
   if (!in)
   {
     return std::nullopt;
+  }
+  if (path_calls)
+  {
+    ++*path_calls;
   }
   return npy::StreamBytes(in, path);  // one sized read: the same bytes
 }
@@ -1816,12 +1827,17 @@ StoredBuild ReadStoredBuild(const fs::path &store, const StoreIndex &index,
   return ReadStoredBuild(store, index, row, listed_twice, options, nullptr);
 }
 
-EntryFiles ReadEntryFiles(const fs::path &store, const std::string &name)
+EntryFiles ReadEntryFiles(const fs::path &store, const std::string &name,
+                          std::int64_t *path_calls)
 {
   EntryFiles files;
-  files.json = FileBytes(store / name / "entry.json");
+  files.json = FileBytes(store / name / "entry.json", path_calls);
   std::error_code error;
   files.npz = fs::exists(store / name / "entry.npz", error);
+  if (path_calls)
+  {
+    ++*path_calls;
+  }
   files.npz_unknown = static_cast<bool>(error);
   return files;
 }

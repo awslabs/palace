@@ -204,13 +204,16 @@ StoredBuild ReadStoredBuild(const fs::path &store, const StoreIndex &index,
 // (std::nullopt when it cannot be opened) and whether its entry.npz exists (npz_unknown:
 // the file system could not say), read by any process: the store read's cost is the file
 // system's latency per file. ReadStoredBuild given them reads neither (a stat left unknown
-// it makes itself): the same checks on the same bytes.
+// it makes itself): the same checks on the same bytes. path_calls (when given) gains one
+// for each call by a file's path made, as it is made: entry.json opened; its size asked
+// where it opened; entry.npz looked for (three a name whose entry.json opens, two else).
 struct EntryFiles
 {
   std::optional<std::string> json;
   bool npz = false, npz_unknown = false;
 };
-EntryFiles ReadEntryFiles(const fs::path &store, const std::string &name);
+EntryFiles ReadEntryFiles(const fs::path &store, const std::string &name,
+                          std::int64_t *path_calls = nullptr);
 StoredBuild ReadStoredBuild(const fs::path &store, const StoreIndex &index,
                             const StoreIndexRow &row, bool listed_twice,
                             const StoreReadOptions &options, const EntryFiles *files);

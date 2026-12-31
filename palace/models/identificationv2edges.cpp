@@ -203,6 +203,93 @@ void SplitSequence(const std::vector<Point3> &node, const KdTree &tree, std::int
   seq.push_back(b);
 }
 
+// The 21 low bits of q spread to every third bit (bit i to bit 3 i).
+std::uint64_t SpreadBits(std::uint64_t q)
+{
+  std::uint64_t x = q & 0x1fffffULL;
+  x = (x | (x << 32)) & 0x1f00000000ffffULL;
+  x = (x | (x << 16)) & 0x1f0000ff0000ffULL;
+  x = (x | (x << 8)) & 0x100f00f00f00f00fULL;
+  x = (x | (x << 4)) & 0x10c30c30c30c30c3ULL;
+  x = (x | (x << 2)) & 0x1249249249249249ULL;
+  return x;
+}
+
+// The nodes `ids` in the order of their Morton codes (each coordinate's offset from the
+// box's lowest, in 21 bits of the box's widest span; ties by id): the search below visits
+// the edges by their lower node in this order, so that edges searched one after another
+// meet the same cells of the tree. The order alone: no position is changed or compared.
+std::vector<std::int64_t> MortonOrder(const std::vector<Point3> &node,
+                                      const std::vector<std::int64_t> &ids)
+{
+  Point3 lo = {0.0, 0.0, 0.0}, hi = lo;
+  for (std::size_t i = 0; i < ids.size(); i++)
+  {
+    for (int k = 0; k < 3; k++)
+    {
+      const double x = node[static_cast<std::size_t>(ids[i])][k];
+      lo[k] = (i == 0) ? x : std::min(lo[k], x);
+      hi[k] = (i == 0) ? x : std::max(hi[k], x);
+    }
+  }
+  const double span = std::max({hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2]});
+  const double scale = (span > 0.0) ? 2097151.0 / span : 0.0;
+  std::vector<std::pair<std::uint64_t, std::int64_t>> key(ids.size());
+  for (std::size_t i = 0; i < ids.size(); i++)
+  {
+    std::uint64_t code = 0;
+    for (int k = 0; k < 3; k++)
+    {
+      const double s = (node[static_cast<std::size_t>(ids[i])][k] - lo[k]) * scale;
+      const auto q = (s > 0.0) ? static_cast<std::uint64_t>(std::min(s, 2097151.0)) : 0;
+      code |= SpreadBits(q) << k;
+    }
+    key[i] = {code, ids[i]};
+  }
+  std::sort(key.begin(), key.end());
+  std::vector<std::int64_t> order(ids.size());
+  for (std::size_t i = 0; i < key.size(); i++)
+  {
+    order[i] = key[i].second;
+  }
+  return order;
+}
+
+// THE SPLITS' SEARCH, the edges taken by their lower nodes in `order` (MortonOrder; every
+// lower node of `inc` once): for each edge of `inc` (sorted: an edge's incidences
+// consecutive, the edges of one lower node together) that holds a node inside, the index of
+// its first incidence and its nodes inside in SplitSequence's order, by that index (first:
+// where each lower node's incidences begin in `inc`, one more entry than the nodes). An
+// edge's nodes inside are SplitSequence's of that edge alone (the tree and the test do not
+// depend on the edges searched before it): the order changes no edge's answer.
+std::vector<std::pair<std::size_t, std::vector<std::int64_t>>>
+SearchedSplits(const std::vector<Point3> &node, const KdTree &tree,
+               const std::vector<Incidence> &inc, const std::vector<std::size_t> &first,
+               const std::vector<std::int64_t> &order, double tol)
+{
+  std::vector<std::pair<std::size_t, std::vector<std::int64_t>>> found;
+  std::vector<std::pair<double, std::int64_t>> hit;
+  std::vector<std::int64_t> seq;
+  for (const std::int64_t v : order)
+  {
+    const std::size_t end = first[static_cast<std::size_t>(v) + 1];
+    for (std::size_t i = first[static_cast<std::size_t>(v)], j = i; i < end; i = j)
+    {
+      while (j < end && inc[j].hi == inc[i].hi)
+      {
+        j++;
+      }
+      SplitSequence(node, tree, inc[i].lo, inc[i].hi, tol, hit, seq);
+      if (seq.size() > 2)
+      {
+        found.emplace_back(i, std::vector<std::int64_t>(seq.begin() + 1, seq.end() - 1));
+      }
+    }
+  }
+  std::sort(found.begin(), found.end());
+  return found;
+}
+
 // THE COMMON SUBDIVISION (design note 1.3 (d)): the edge incidences of the triangles after
 // every edge is split at every node of the triangles strictly inside it, each sub-edge
 // keeping its triangle's far node; sorted, so an edge's incidences are consecutive in C3's
@@ -222,22 +309,45 @@ std::vector<Incidence> SubdividedIncidences(const std::vector<Point3> &node,
                                             SplitMemo *keep = nullptr,
                                             const SplitMemo *kept = nullptr)
 {
-  std::vector<Incidence> inc;
-  std::vector<std::int64_t> candidate;
-  inc.reserve(3 * tri.size());
+  // The incidences by their lower nodes (counted, placed, then each node's few sorted: the
+  // order one sort of all gives) and the corner nodes, increasing.
+  std::vector<std::size_t> first(node.size() + 1, 0);  // where a lower node's ones begin
+  std::vector<std::uint8_t> corner(node.size(), 0);
+  for (const Triangle &f : tri)
+  {
+    for (int c = 0; c < 3; c++)
+    {
+      first[static_cast<std::size_t>(std::min(f[c], f[(c + 1) % 3])) + 1]++;
+      corner[static_cast<std::size_t>(f[c])] = 1;
+    }
+  }
+  std::partial_sum(first.begin(), first.end(), first.begin());
+  std::vector<Incidence> inc(first.back());
+  std::vector<std::size_t> at(first.begin(), first.end() - 1);
   for (std::size_t t = 0; t < tri.size(); t++)
   {
     for (int c = 0; c < 3; c++)
     {
       const std::int64_t a = tri[t][c], b = tri[t][(c + 1) % 3];
-      inc.push_back({std::min(a, b), std::max(a, b), tri[t][(c + 2) % 3],
-                     static_cast<std::int64_t>(t)});
-      candidate.push_back(a);
+      inc[at[static_cast<std::size_t>(std::min(a, b))]++] = {std::min(a, b), std::max(a, b),
+                                                             tri[t][(c + 2) % 3],
+                                                             static_cast<std::int64_t>(t)};
     }
   }
-  std::sort(inc.begin(), inc.end());
-  std::sort(candidate.begin(), candidate.end());
-  candidate.erase(std::unique(candidate.begin(), candidate.end()), candidate.end());
+  std::vector<std::size_t>().swap(at);
+  for (std::size_t v = 0; v < node.size(); v++)
+  {
+    std::sort(inc.begin() + first[v], inc.begin() + first[v + 1]);
+  }
+  std::vector<std::int64_t> candidate;
+  for (std::size_t v = 0; v < node.size(); v++)
+  {
+    if (corner[v])
+    {
+      candidate.push_back(static_cast<std::int64_t>(v));
+    }
+  }
+  std::vector<std::uint8_t>().swap(corner);
   std::vector<std::uint8_t> own;  // with kept: the subset's corner nodes
   if (kept)
   {
@@ -248,10 +358,16 @@ std::vector<Incidence> SubdividedIncidences(const std::vector<Point3> &node,
     }
     candidate.clear();
   }
+  const std::vector<std::int64_t> order =
+      kept ? std::vector<std::int64_t>{} : MortonOrder(node, candidate);
   const KdTree tree(node, std::move(candidate));
-  std::vector<Incidence> out;
+  const auto found = kept ? std::vector<std::pair<std::size_t, std::vector<std::int64_t>>>{}
+                          : SearchedSplits(node, tree, inc, first, order, tol);
+  std::size_t next = 0;  // the next edge of `found`
+  // out: the incidences of the edges not split, inc's own (so in inc's order); split: the
+  // sub-edges of the others; the two merged at the end in the order of a sort of both.
+  std::vector<Incidence> out, split;
   out.reserve(inc.size());
-  std::vector<std::pair<double, std::int64_t>> hit;
   std::vector<std::int64_t> seq;
   for (std::size_t i = 0, j = 0; i < inc.size(); i = j)
   {
@@ -276,22 +392,40 @@ std::vector<Incidence> SubdividedIncidences(const std::vector<Point3> &node,
     }
     else
     {
-      SplitSequence(node, tree, inc[i].lo, inc[i].hi, tol, hit, seq);
+      seq.assign(1, inc[i].lo);
+      if (next < found.size() && found[next].first == i)
+      {
+        seq.insert(seq.end(), found[next].second.begin(), found[next].second.end());
+        next++;
+      }
+      seq.push_back(inc[i].hi);
       if (keep && seq.size() > 2)
       {
         (*keep)[{inc[i].lo, inc[i].hi}].assign(seq.begin() + 1, seq.end() - 1);
       }
     }
+    if (seq.size() == 2)
+    {
+      out.insert(out.end(), inc.begin() + i, inc.begin() + j);
+      continue;
+    }
     for (std::size_t k = i; k < j; k++)
     {
       for (std::size_t s = 0; s + 1 < seq.size(); s++)
       {
-        out.push_back({std::min(seq[s], seq[s + 1]), std::max(seq[s], seq[s + 1]),
-                       inc[k].far, inc[k].tri});
+        split.push_back({std::min(seq[s], seq[s + 1]), std::max(seq[s], seq[s + 1]),
+                         inc[k].far, inc[k].tri});
       }
     }
   }
-  std::sort(out.begin(), out.end());
+  // The merge from the back: the sorted sequence of both (equal incidences are alike).
+  std::sort(split.begin(), split.end());
+  std::size_t a = out.size(), b = split.size();
+  out.resize(a + b);
+  for (std::size_t w = a + b; b > 0;)
+  {
+    out[--w] = (a > 0 && split[b - 1] < out[a - 1]) ? out[--a] : split[--b];
+  }
   return out;
 }
 

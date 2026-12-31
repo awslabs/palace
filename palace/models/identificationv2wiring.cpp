@@ -1279,7 +1279,7 @@ bool TakeContacts(const std::string &bytes, std::size_t &at,
 std::map<std::string, EntryFiles> SpreadEntryFiles(MPI_Comm comm,
                                                    const std::filesystem::path &store,
                                                    const std::vector<std::string> &root,
-                                                   int &blocks)
+                                                   EntryFilesReadings &readings)
 {
   constexpr int kTag = 7926;  // the store read's point-to-point messages
   const std::vector<std::string> names = BroadcastNames(comm, root);
@@ -1287,11 +1287,14 @@ std::map<std::string, EntryFiles> SpreadEntryFiles(MPI_Comm comm,
   const auto lo = [&](int r)
   { return static_cast<std::size_t>(static_cast<std::int64_t>(names.size()) * r / P); };
   std::string out;  // per name: flags (json, npz, npz_unknown), the json's size, its bytes
+  const auto read_start = std::chrono::steady_clock::now();
+  double own[2] = {0.0, 0.0};   // this rank's seconds and file operations in its block
+  std::int64_t path_calls = 0;  // as ReadEntryFiles makes them
   try
   {
     for (auto k = lo(me); k < lo(me + 1); k++)
     {
-      const EntryFiles f = ReadEntryFiles(store, names[k]);
+      const EntryFiles f = ReadEntryFiles(store, names[k], &path_calls);
       const std::int64_t size = f.json ? static_cast<std::int64_t>(f.json->size()) : -1;
       out.push_back(static_cast<char>(2 * f.npz + 4 * f.npz_unknown));
       out.append(reinterpret_cast<const char *>(&size), sizeof(size));
@@ -1301,6 +1304,28 @@ std::map<std::string, EntryFiles> SpreadEntryFiles(MPI_Comm comm,
   catch (...)
   {
     out.assign(1, '\xff');  // this block left to the root
+  }
+  own[0] =
+      std::chrono::duration<double>(std::chrono::steady_clock::now() - read_start).count();
+  own[1] = static_cast<double>(path_calls);
+  readings = EntryFilesReadings{};
+  std::vector<double> all(me == 0 ? 2 * static_cast<std::size_t>(P) : 0);
+  MPI_Gather(own, 2, MPI_DOUBLE, all.data(), 2, MPI_DOUBLE, 0, comm);
+  if (me == 0)
+  {
+    std::vector<double> seconds(static_cast<std::size_t>(P));
+    for (int r = 0; r < P; r++)
+    {
+      seconds[r] = all[2 * r];
+      if (r == 0 || seconds[r] > readings.slowest_seconds)
+      {
+        readings.slowest_seconds = seconds[r], readings.slowest_rank = r;
+      }
+      readings.most_operations =
+          std::max(readings.most_operations, static_cast<std::int64_t>(all[2 * r + 1]));
+    }
+    std::nth_element(seconds.begin(), seconds.begin() + (P - 1) / 2, seconds.end());
+    readings.median_seconds = seconds[(P - 1) / 2];
   }
   std::map<std::string, EntryFiles> files;
   const auto unpack = [&](const std::string &bytes, int r)
@@ -1332,7 +1357,7 @@ std::map<std::string, EntryFiles> SpreadEntryFiles(MPI_Comm comm,
       }
       files.emplace(names[k], std::move(f));
     }
-    blocks++;
+    readings.blocks++;
   };
   if (me != 0)
   {
@@ -1587,8 +1612,8 @@ WiredLookup WireLookup(MPI_Comm comm, const ResponseCorrection &request,
       rows.clear();
     }
   }
-  int blocks = 0;
-  auto entry_files = SpreadEntryFiles(comm, v4.store, rows, blocks);
+  EntryFilesReadings files_spread;
+  auto entry_files = SpreadEntryFiles(comm, v4.store, rows, files_spread);
   const auto files_read = std::chrono::steady_clock::now();
   // The candidates' contacts (WR-R41 (3)): those read over the ranks, each taken once; the
   // others read on the root, counted with their archives' bytes and seconds.
@@ -1626,11 +1651,16 @@ WiredLookup WireLookup(MPI_Comm comm, const ResponseCorrection &request,
       throw;
     }
   };
+  double parse_seconds = 0.0;  // the root's ReadWiringLibrary: the parse and checks
   try
   {
     if (on_root)
     {
+      const auto parse_start = std::chrono::steady_clock::now();
       library.emplace(ReadWiringLibrary(request, v4, entry_files));
+      parse_seconds =
+          std::chrono::duration<double>(std::chrono::steady_clock::now() - parse_start)
+              .count();
       for (const auto &entry : library->entries)
       {
         names.push_back(entry.build.row.name);
@@ -1653,12 +1683,16 @@ WiredLookup WireLookup(MPI_Comm comm, const ResponseCorrection &request,
         comm,
         "Identification v2 wiring, stage times: the store read {:.2f} s ({:d} entries; "
         "{:d} section representatives in {:d} buckets; the entries' files read over the "
-        "ranks in {:.2f} s, {:d} of {:d} blocks received); the section lookup of {:d} "
+        "ranks in {:.2f} s, {:d} of {:d} blocks received; the slowest block {:.2f} s on "
+        "rank {:d}, the median block {:.2f} s, at most {:d} file operations a rank; the "
+        "root's parse and checks of them {:.2f} s); the section lookup of {:d} "
         "stations over {:d} ranks begins\n",
         since(started), library->entries.size(), lookup->SectionEntries().size(),
         lookup->SectionBuckets(),
-        std::chrono::duration<double>(files_read - started).count(), blocks,
-        Mpi::Size(comm), problems.size(), Mpi::Size(comm));
+        std::chrono::duration<double>(files_read - started).count(), files_spread.blocks,
+        Mpi::Size(comm), files_spread.slowest_seconds, files_spread.slowest_rank,
+        files_spread.median_seconds, files_spread.most_operations, parse_seconds,
+        problems.size(), Mpi::Size(comm));
   }
   const auto spread = std::chrono::steady_clock::now();
   StationAnswers answers;
