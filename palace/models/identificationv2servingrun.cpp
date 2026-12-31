@@ -1207,6 +1207,7 @@ ServedEnergies ServeEnergies(mfem::ParMesh &mesh, const ServingRoute &route,
       "of its own)",
       held_3d, distinct.size(), rows_3d, index.rows.size(), given_3d / 1e9, chunk_words,
       rounds.rounds, rounds.load[0], rounds.load[1], rounds.above));
+  PrintStoredModelsParts(comm, rounds, parts);
   auto placement_contacts =
       PlacementContactCounts(served, parts, comm,
                              placing ? std::span<const std::uint8_t>(placing->block)
