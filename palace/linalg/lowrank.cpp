@@ -57,11 +57,14 @@ template <bool Conj>
 LowRankComplexUpdate<Conj>::LowRankComplexUpdate(MPI_Comm comm, int n,
                                                  std::span<const ComplexVector *const> v,
                                                  std::span<const std::complex<double>> g,
-                                                 std::span<const int> block)
-  : comm(comm), n(n), K(static_cast<int>(v.size())), g(g.begin(), g.end())
+                                                 std::span<const int> block,
+                                                 std::span<const int> partner)
+  : comm(comm), n(n), K(static_cast<int>(v.size())), g(g.begin(), g.end()),
+    partner(partner.begin(), partner.end())
 {
-  MFEM_VERIFY(v.size() == g.size() && v.size() == block.size(),
-              "Mismatched numbers of low-rank vectors, weights and block ids!");
+  MFEM_VERIFY(v.size() == g.size() && v.size() == block.size() &&
+                  (partner.empty() || v.size() == partner.size()),
+              "Mismatched numbers of low-rank vectors, weights, block ids and partners!");
 
   // The terms of each block in order, and the local entries where any of them is nonzero.
   // Blocks without local entries are dropped: their terms contribute zero here.
@@ -296,8 +299,8 @@ void LowRankComplexUpdate<Conj>::AddMult(const ComplexVector &x, ComplexVector &
   {
     for (std::size_t t = 0; t < blk.terms.size(); t++)
     {
-      const int k = blk.terms[t];
-      const auto s = a * g[k] * std::complex<double>(D[2 * k], D[2 * k + 1]);
+      const int k = blk.terms[t], p = partner.empty() ? k : partner[k];
+      const auto s = a * g[k] * std::complex<double>(D[2 * p], D[2 * p + 1]);
       CH[2 * (blk.first + t) + 0] = s.real();
       CH[2 * (blk.first + t) + 1] = s.imag();
     }

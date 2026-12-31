@@ -926,7 +926,7 @@ TEST_CASE_METHOD(palace::test::PerRankTempDir,
 // Circuit synthesis must realize the absorbing boundary next to a frequency-dependent
 // material: after eliminating the aux states, the fit of each of its terms reproduces
 // f(ω)·VᵀMV over the band, with f = ω·r(ω) for the damping and (0.5/ω)/r(ω) for the
-// curl-curl matrix, r = √(ε(iω)/ε∞).
+// curl-curl matrix, r = √(iω ε(iω))/√(iω ε∞).
 TEST_CASE_METHOD(palace::test::PerRankTempDir,
                  "RomOperator synthesis realizes the dispersive absorbing boundary",
                  "[romoperator][Serial][Parallel]")
@@ -6909,6 +6909,42 @@ TEST_CASE_METHOD(palace::test::PerRankTempDir,
   CAPTURE(d_pec, d_open);
   CHECK(d_open > 0.1);
   CHECK(d_pec < 1.0e-4);
+}
+
+// The conductivity and the frequency-dependent permittivity of a material enter the anchor
+// solves at the screening frequency s = ν. Each of these models has s² χ(s) + s σ/ε₀ =
+// (c₀/λ)² at s = ν, as the equivalent LondonDepth, which is part of the stiffness matrix.
+TEST_CASE_METHOD(palace::test::PerRankTempDir,
+                 "RomOperator-Synthesis-AnchorBulkSuperconductor", "[romoperator][Serial]")
+{
+  constexpr double lambda = 0.3e-3, f_nu = 0.2;  // [m], [GHz]
+  const double nu = 2.0e9 * std::numbers::pi * f_nu, wp = electromagnetics::c0_ / lambda;
+  const double sigma = 1.0 / (nu * electromagnetics::mu0_ * lambda * lambda);
+  auto Anchor = [this](const char *key, const json &value)
+  {
+    auto setup_json = AnchorCubeConfig(temp_dir, json::object());
+    setup_json["Domains"]["Materials"][0][key] = value;
+    return ComputeAnchorColumn(setup_json);
+  };
+  auto Dispersive = [&Anchor](const json &terms)
+  { return Anchor("Permittivity", {{"HighFrequencyLimit", 1.0}, {"Terms", terms}}); };
+  const auto v_london = Anchor("LondonDepth", lambda / 1.0e-3);  // In units of L0
+  const auto v_dielectric = Anchor("Permittivity", 1.0);
+  CHECK(RelativeDifference(v_london, v_dielectric) > 1.0e-2);
+
+  // σ₁ + σ₂ = σ at ν, in a table which covers the sweep.
+  const json table = {{"Type", "TabulatedConductivity"},
+                      {"Frequency", json::array({f_nu, 200.0 * f_nu})},
+                      {"Sigma1", json::array({0.25 * sigma, 0.25 * sigma})},
+                      {"Sigma2", json::array({0.75 * sigma, 0.75 * sigma / 200.0})}};
+  // ω_p² ν / (ν + γ) with γ = ν.
+  const json drude = {
+      {"Type", "Drude"},
+      {"PlasmaFrequency", 1.0e-9 * std::numbers::sqrt2 * wp / (2.0 * std::numbers::pi)},
+      {"CollisionFrequency", f_nu}};
+  CHECK(RelativeDifference(v_london, Anchor("Conductivity", sigma)) < 1.0e-8);
+  CHECK(RelativeDifference(v_london, Dispersive(json::array({table}))) < 1.0e-8);
+  CHECK(RelativeDifference(v_london, Dispersive(json::array({drude}))) < 1.0e-8);
 }
 
 // An inductive rational surface impedance carries DC current, so it must enter the anchor

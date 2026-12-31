@@ -446,14 +446,14 @@ the multigrid preconditioner is therefore complemented by a sparse direct solve 
 unknowns of the PML elements, and the smoothers do not update the unknowns of the strongly
 stretched elements (above
 [`"PMLSmootherThreshold"`](../config/reference.md#config-solver-linear-pmlsmootherthreshold)
-of the magnitude of the stretch factors). SuperLU_DIST, STRUMPACK, and MUMPS factor the
-complex-valued PML subdomain matrix in complex arithmetic, with less memory than the
-equivalent real-valued system. The static pivoting of SuperLU_DIST can be unstable for this
-indefinite matrix, so the accuracy of its factorization is checked: an inaccurate
+of the magnitude of the stretch factors). SuperLU_DIST, STRUMPACK, MUMPS, and cuDSS
+factor the complex-valued PML subdomain matrix in complex arithmetic, with less memory than
+the equivalent real-valued system. The static pivoting of SuperLU_DIST can be unstable for
+this indefinite matrix, so the accuracy of its factorization is checked: an inaccurate
 factorization is repeated with tiny pivot replacement and iterative refinement, and a
 warning suggests STRUMPACK or MUMPS if it is still inaccurate. Simulations with PML regions
-therefore require a sparse direct solver (SuperLU_DIST, STRUMPACK, or MUMPS), and AMS is not
-supported with PML regions.
+therefore require a sparse direct solver (SuperLU_DIST, STRUMPACK, MUMPS, or cuDSS), and AMS
+is not supported with PML regions.
 
 The coarse-level solve uses the real-valued approximation of the operator, in which the PML
 terms are those of the magnitudes of the stretch factors and do not absorb. A
@@ -811,8 +811,9 @@ plane waves are written next to those of the single ports, which must then give 
 leaves no S-parameters.
 
 For frequency domain driven simulations only, it is possible to specify multiple excitations in the
-same simulation using different positive integers ("multi-excitation"). These excitations are
-simulated consecutively during the Palace run. The results are printed to shared csv files. When
+same simulation using different positive integers ("multi-excitation"). A uniform sweep solves
+all excitations at each frequency before the next one, and an adaptive sweep treats the
+excitations one after the other. The results are printed to shared csv files. When
 there are multiple excitations, the columns of the csv files are post-indexed by the excitation
 index (e.g. `Φ_elec[1][5] (C)` denoting the flux through surface 1 of excitation 5). The far-field
 file (`farfield-rE.csv`) is the exception: it has one row per (frequency, angle) pair so the
@@ -833,13 +834,16 @@ multiplied by the weight ``a = A e^{i\varphi}``, so that the incident power is s
 ``e^{i\omega t}`` time convention of the frequency domain solver. This allows ports that
 share an excitation index to be driven together with different amplitudes and phases, for
 example to drive a pair of ports differentially. By linearity, the solution is the weighted
-sum of the solutions with each port excited alone. A phase of 180 degrees gives the same
-fields as reversing `"Direction"`. With the phase, the voltage, current, incident voltage
-and incident current of the port change sign, and its S-parameters do not. Reversing
+sum of the solutions with each port excited alone. With a Floquet wave vector, the phase is
+that of the physical field, so that ports without `"ExcitationPhase"` are driven in phase
+wherever they are in the unit cell. Ports which [continue in the neighboring
+cells](../reference.md#Scattering-Parameters) are an exception. A phase of 180 degrees gives
+the same fields as reversing `"Direction"`. With the phase, the voltage, current, incident
+voltage and incident current of the port change sign, and its S-parameters do not. Reversing
 `"Direction"` also reverses the voltage reference of the port, so these keep their sign, and
 the S-parameters between this port and the others change sign. Both settings require a
-nonzero `"Excitation"` on the same port, and are an error otherwise. They are only
-available for lumped ports.
+nonzero `"Excitation"` on the same port, and are an error otherwise. They are only available
+for lumped ports.
 
   - *Scattering parameters*: When every excitation drives a single port, the S-parameters
     are normalized by the weight of the driven port, so they do not depend on

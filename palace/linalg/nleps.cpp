@@ -5,6 +5,9 @@
 
 #include <algorithm>
 #include <cmath>
+#include <optional>
+#include <tuple>
+#include <utility>
 #include <Eigen/Dense>
 #include <mfem.hpp>
 #include "linalg/divfree.hpp"
@@ -560,18 +563,15 @@ int QuasiNewtonSolver::Solve()
     c *= 1.0 / norm_c;
     c2 *= 1.0 / norm_c;
 
-    // Normalize eigenvector estimate.
-    double norm_v = std::sqrt(std::abs(linalg::Dot(GetComm(), v, v)) + v2.squaredNorm());
-    v *= 1.0 / norm_v;
-    v2 *= 1.0 / norm_v;
-
     // Set the linear solver operators.
     opA2 = (*funcA2)(eig);
     opA = BuildOperatorWithA2({1.0 + 0.0i, eig, eig * eig}, {opK, opC, opM}, opA2.get());
     opP = (*funcP)(1.0 + 0.0i, eig, eig * eig,
                    eig / std::complex<double>(0.0, 1.0));  // ω = λ/i
     opInv->SetOperators(*opA, *opP);
-    opInv->SetAbsTol(1.0e-12);
+    // The linear solver tests the preconditioned residual, which can be much smaller than
+    // the true one: an absolute tolerance near rtol would end the last solves too early.
+    opInv->SetAbsTol(std::min(1.0e-12, 1.0e-4 * rtol));
 
     // Linear solve with the extended operator of the deflated problem.
     auto deflated_solve = [&](const ComplexVector &b1, const Eigen::VectorXcd &b2,
@@ -598,13 +598,84 @@ int QuasiNewtonSolver::Solve()
       linalg::AXPY(1.0, MatVecMult(X, y), x1);
     };
 
-    // Compute w0 = T^-1 c and normalize it. The w0 vector is only used as a
-    // projection direction for the eigenvalue correction, so moderate accuracy suffices.
-    opInv->SetRelTol(std::max(ksp_rel_tol, inexact_tol));
-    deflated_solve(c, c2, w0, w2);
-    double norm_w0 = std::sqrt(std::abs(linalg::Dot(GetComm(), w0, w0)) + w2.squaredNorm());
-    w0 *= 1.0 / norm_w0;
-    w2 *= 1.0 / norm_w0;
+    // Write the eigenvector x in v as x = v + X S⁻¹ v2, with Xᴴ v = 0 and S = λ I - H.
+    auto split_deflated = [&]()
+    {
+      Eigen::VectorXcd y(k);
+      for (int j = 0; j < k; j++)
+      {
+        y(j) = linalg::Dot(GetComm(), v, X[j]);
+      }
+      y = G_lu.solve(y).eval();
+      linalg::AXPY(-1.0, MatVecMult(X, y), v);
+      v2 = (eig * Eigen::MatrixXcd::Identity(k, k) - H) * y;
+    };
+
+    // The guesses solve a linear eigenvalue problem, which can have false solutions near
+    // the target where its approximation of A2 has a root: gradient fields, with K v ≈ 0.
+    // From such a guess, the corrections lead to the gradient fields of T, at λ = 0 or a
+    // root of A2. Start instead from T⁻¹ K v, which is orthogonal to the gradient fields in
+    // T, and mostly made of the eigenvectors nearest λ.
+    opK->Mult(v, z);
+    opM->Mult(v, u);
+    opA->Mult(v, w0);
+    const double gradient_tol =
+        0.1 * std::norm(eig) * std::abs(linalg::Dot(GetComm(), u, v));
+    if (std::abs(linalg::Dot(GetComm(), z, v)) < gradient_tol &&
+        std::abs(linalg::Dot(GetComm(), w0, v)) > gradient_tol)
+    {
+      opInv->SetRelTol(ksp_rel_tol);
+      deflated_solve(z, Eigen::VectorXcd::Zero(k), v, v2);
+    }
+    else if (k > 0 && restart == 0)
+    {
+      // Start from the guess itself. A random v2 can dominate the first residual: the
+      // linear solve, to a relative tolerance, then leaves a large error in the rest, and
+      // the line search cuts every step. A restart takes the random v2, to differ from the
+      // first attempt.
+      split_deflated();
+    }
+
+    // Normalize eigenvector estimate.
+    double norm_v = std::sqrt(std::abs(linalg::Dot(GetComm(), v, v)) + v2.squaredNorm());
+    v *= 1.0 / norm_v;
+    v2 *= 1.0 / norm_v;
+
+    // Compute the left vector [w0, w2] of the eigenvalue correction and normalize it. It is
+    // L⁻ᴴ [c, c2], with L the matrix of deflated_solve, for the correction to keep the
+    // product of [c, c2] and the eigenvector estimate: w2 = G⁻¹ (Xᴴ c - Sᴴ c2) and
+    // w0 = T⁻ᴴ (c - X w2). T⁻ᴴ b is conj(T⁻¹ conj(b)) for a complex-symmetric T. Otherwise,
+    // T⁻¹ b takes its place, which is the same for a Hermitian T. This is only a projection
+    // direction, so moderate accuracy suffices.
+    auto compute_w0 = [&]()
+    {
+      z = c;
+      if (k > 0)
+      {
+        w2 = -(eig_opInv * Eigen::MatrixXcd::Identity(k, k) - H).adjoint() * c2;
+        for (int j = 0; j < k; j++)
+        {
+          w2(j) += linalg::Dot(GetComm(), c, X[j]);
+        }
+        w2 = G_lu.solve(w2).eval();
+        linalg::AXPY(-1.0, MatVecMult(X, w2), z);
+      }
+      opInv->SetRelTol(std::max(ksp_rel_tol, inexact_tol));
+      if (symmetric)
+      {
+        z.Conj();
+      }
+      opInv->Mult(z, w0);
+      if (symmetric)
+      {
+        w0.Conj();
+      }
+      const double norm_w0 =
+          std::sqrt(std::abs(linalg::Dot(GetComm(), w0, w0)) + w2.squaredNorm());
+      w0 *= 1.0 / norm_w0;
+      w2 *= 1.0 / norm_w0;
+    };
+    compute_w0();
 
     // Evaluate the deflated residual r = T(lam) vv + T(lam) X (lam I - H)^-1 vv2, with
     // rr2 = X^* vv. A2_out returns the built A2 operator so the caller can hold onto it
@@ -649,6 +720,57 @@ int QuasiNewtonSolver::Solve()
     double res = compute_residual(eig, v, v2, u, u2, A2n);
     double res_check = res;  // Residual at the previous preconditioner update check
 
+    // The part z of the eigenvector x orthogonal to those found with the eigenvalue eig, to
+    // the relative distance dist. Returns ‖z‖, or ‖x‖ if there are none.
+    auto OrthogonalPart = [&](double dist)
+    {
+      std::vector<const ComplexVector *> same;
+      for (const auto &f : found)
+      {
+        if (std::abs(f.eig - eig) <= dist * std::abs(f.eig))
+        {
+          same.push_back(&f.x);
+        }
+      }
+      z = x;
+      if (const int m = static_cast<int>(same.size()); m > 0)
+      {
+        // z = x - Xs Gs⁻¹ Xsᴴ x, with the Gram matrix Gs = Xsᴴ Xs of these eigenvectors Xs.
+        Eigen::MatrixXcd Gs(m, m);
+        Eigen::VectorXcd b(m);
+        for (int i = 0; i < m; i++)
+        {
+          b(i) = linalg::Dot(GetComm(), x, *same[i]);
+          for (int j = 0; j <= i; j++)
+          {
+            Gs(j, i) = linalg::Dot(GetComm(), *same[i], *same[j]);
+            Gs(i, j) = std::conj(Gs(j, i));
+          }
+        }
+        b = Gs.fullPivLu().solve(b).eval();
+        for (int i = 0; i < m; i++)
+        {
+          linalg::AXPY(-b(i), *same[i], z);
+        }
+      }
+      return linalg::Norml2(GetComm(), z);
+    };
+
+    // The eigenpair before the restart from its orthogonal part, to return to it if the
+    // iteration then fails.
+    bool restarted = false;
+    std::optional<std::tuple<std::complex<double>, ComplexVector, Eigen::VectorXcd>> first;
+    auto ReturnToFirst = [&]()
+    {
+      if (!first)
+      {
+        return false;
+      }
+      std::tie(eig, v, v2) = *first;
+      first.reset();
+      res = compute_residual(eig, v, v2, u, u2, A2n);
+      return true;
+    };
     int it = 0, diverged_it = 0, stalled_windows = 0;
     while (true)
     {
@@ -656,6 +778,10 @@ int QuasiNewtonSolver::Solve()
       // attempt.
       if (!std::isfinite(res))
       {
+        if (ReturnToFirst())
+        {
+          continue;
+        }
         if (print > 0)
         {
           Mpi::Print(GetComm(),
@@ -685,6 +811,10 @@ int QuasiNewtonSolver::Solve()
       // (with stall_exit), or at the iteration limit: once its last iterate is tested.
       if (!converged && (stalled_windows >= 2 || it == nleps_it))
       {
+        if (ReturnToFirst())
+        {
+          continue;
+        }
         const bool stalled = (stalled_windows >= 2);
         if (print > 0)
         {
@@ -705,6 +835,40 @@ int QuasiNewtonSolver::Solve()
       if (converged)
       {
         const bool in_range = (eig.imag() > sigma.imag());
+        // The iteration converges to any eigenvector of a degenerate eigenvalue, often one
+        // nearly parallel to those found before. It then restarts, once, from the part z of
+        // x orthogonal to them: an eigenvector too, but with an error which the small norm
+        // of z amplifies. For an eigenpair found before, z is only error, with T(λ) z
+        // large. Less parallel ones stay as they are: those of distinct eigenvalues which
+        // agree to the tolerance are not orthogonal, and z would mix them.
+        if (in_range && !std::exchange(restarted, true))
+        {
+          const double norm_z = OrthogonalPart(eig_tol);
+          auto A =
+              BuildOperatorWithA2({1.0 + 0.0i, eig, eig * eig}, {opK, opC, opM}, A2n.get());
+          A->Mult(z, w);
+          if (norm_z < 0.5 * norm_x && linalg::Norml2(GetComm(), w) < span_tol * norm_z)
+          {
+            first.emplace(eig, v, v2);
+            v = z;
+            split_deflated();
+            const double norm_v =
+                std::sqrt(std::abs(linalg::Dot(GetComm(), v, v)) + v2.squaredNorm());
+            v *= 1.0 / norm_v;
+            v2 *= 1.0 / norm_v;
+            res = res_check = compute_residual(eig, v, v2, u, u2, A2n);
+            if (print > 0)
+            {
+              Mpi::Print(
+                  GetComm(),
+                  "Eigenvalue {:d}, Quasi-Newton restarting after {:d} iterations from "
+                  "the part of its eigenvector orthogonal to those found before.\n",
+                  k, it);
+            }
+            it = diverged_it = stalled_windows = 0;
+            continue;
+          }
+        }
         // The eigenpair is deflated if its eigenvector is not in the span of the deflated
         // eigenvectors (eigenvectors of distinct eigenvalues of a nonlinear eigenvalue
         // problem can be linearly dependent). In that span, the invariant pair extended
@@ -724,36 +888,9 @@ int QuasiNewtonSolver::Solve()
         // wider than eig_tol: at an exceptional point (a defective eigenvalue), two
         // eigenvalues converged to the tolerance agree only to about √tol; the test of the
         // eigenvector tells distinct eigenpairs apart.
-        bool found_before = false;
-        if (in_range && !deflate)
-        {
-          std::vector<const ComplexVector *> same;
-          for (const auto &f : found)
-          {
-            if (std::abs(f.eig - eig) <= span_tol * std::abs(f.eig))
-            {
-              same.push_back(&f.x);
-            }
-          }
-          if (const int m = static_cast<int>(same.size()); m > 0)
-          {
-            // The projection P onto their span has ‖P x‖² = bᴴ Gs⁻¹ b, with b = Xsᴴ x and
-            // the Gram matrix Gs = Xsᴴ Xs of these eigenvectors Xs.
-            Eigen::MatrixXcd Gs(m, m);
-            Eigen::VectorXcd b(m);
-            for (int i = 0; i < m; i++)
-            {
-              b(i) = linalg::Dot(GetComm(), x, *same[i]);
-              for (int j = 0; j <= i; j++)
-              {
-                Gs(j, i) = linalg::Dot(GetComm(), *same[i], *same[j]);
-                Gs(i, j) = std::conj(Gs(j, i));
-              }
-            }
-            const double proj2 = std::real(b.dot(Gs.fullPivLu().solve(b)));
-            found_before = (proj2 >= 0.99 * 0.99 * norm_x * norm_x);
-          }
-        }
+        const bool found_before =
+            in_range && !deflate &&
+            OrthogonalPart(span_tol) <= std::sqrt(1.0 - 0.99 * 0.99) * norm_x;
         if (print > 0)
         {
           Mpi::Print(GetComm(),
@@ -795,6 +932,10 @@ int QuasiNewtonSolver::Solve()
       diverged_it = (res > 0.9) ? diverged_it + 1 : 0;
       if (diverged_it > 10)
       {
+        if (ReturnToFirst())
+        {
+          continue;
+        }
         if (print > 0)
         {
           Mpi::Print(GetComm(),
@@ -906,13 +1047,7 @@ int QuasiNewtonSolver::Solve()
         opP = (*funcP)(1.0 + 0.0i, eig_opInv, eig_opInv * eig_opInv,
                        eig_opInv / std::complex<double>(0.0, 1.0));
         opInv->SetOperators(*opA, *opP);
-        // Recompute w0 and normalize.
-        opInv->SetRelTol(std::max(ksp_rel_tol, inexact_tol));
-        deflated_solve(c, c2, w0, w2);
-        double norm_w0 =
-            std::sqrt(std::abs(linalg::Dot(GetComm(), w0, w0)) + w2.squaredNorm());
-        w0 *= 1.0 / norm_w0;
-        w2 *= 1.0 / norm_w0;
+        compute_w0();
       }
 
       it++;

@@ -1093,7 +1093,11 @@ void RomOperator::AddWavePortModalCorrection(double omega)
     V_wp_dim = V.size();
   }
   wave_port_op.PrepareFrequency(omega);
-  Eigen::MatrixXcd sV(n, 2 * wave_port_op.Size());
+  // With a Floquet phase, the modes as sources (u) differ from those as projections.
+  const bool floquet = std::ranges::any_of(wave_port_op, [](const auto &port)
+                                           { return bool(port.second.floquet_phase); });
+  const auto np = static_cast<Eigen::Index>(2 * wave_port_op.Size());
+  Eigen::MatrixXcd sV(n, floquet ? 2 * np : np);
   for (Eigen::Index p = 0; const auto &[port_idx, port_data] : wave_port_op)
   {
     const auto &vp = V_wp.at(port_idx);
@@ -1102,6 +1106,12 @@ void RomOperator::AddWavePortModalCorrection(double omega)
       const auto pairing = port_data.LocalModePairing(vp[j]);
       sV(j, 2 * p) = pairing.full;
       sV(j, 2 * p + 1) = pairing.scalar;
+      if (floquet)
+      {
+        const auto source = port_data.LocalModePairing(vp[j], /*source*/ true);
+        sV(j, np + 2 * p) = source.full;
+        sV(j, np + 2 * p + 1) = source.scalar;
+      }
     }
     p++;
   }
@@ -1110,7 +1120,10 @@ void RomOperator::AddWavePortModalCorrection(double omega)
   for (Eigen::Index p = 0; const auto &[port_idx, port_data] : wave_port_op)
   {
     const auto s_full = sV.col(2 * p), s_scalar = sV.col(2 * p + 1);
+    const auto u_full = sV.col(2 * p + (floquet ? np : 0));
+    const auto u_scalar = sV.col(2 * p + 1 + (floquet ? np : 0));
     sV_wp_full[port_idx] = s_full;
+    uV_wp_full[port_idx] = u_full;
     p++;
     if (!port_data.active)
     {
@@ -1131,9 +1144,9 @@ void RomOperator::AddWavePortModalCorrection(double omega)
       continue;
     }
     Wr.noalias() += (std::complex<double>(0.0, -omega) / port_data.modal_reaction) *
-                    s_full * s_full.transpose();
+                    u_full * s_full.transpose();
     Wr.noalias() += (std::complex<double>(0.0, omega) / port_data.modal_reaction_scalar) *
-                    s_scalar * s_scalar.transpose();
+                    u_scalar * s_scalar.transpose();
   }
   if (wp_pairing_error < 0.0 && n > 0)
   {
@@ -1152,6 +1165,12 @@ void RomOperator::CheckWavePortModePairings(double omega, const Eigen::MatrixXcd
            omega, space_op.GetNDSpace(), space_op.GetNDDbcTDofLists().back()))
   {
     const Eigen::VectorXcd sV = ProjectVectors(comm, V, {term.s.get()}).col(0);
+    if (term.w)
+    {
+      const Eigen::VectorXcd wV = ProjectVectors(comm, V, {term.w.get()}).col(0);
+      Wr_hdm.noalias() += term.g * sV * wV.transpose();
+      continue;
+    }
     Wr_hdm.noalias() += term.g * sV * sV.transpose();
   }
   double err = (Wr - Wr_hdm).cwiseAbs().maxCoeff();
@@ -1162,7 +1181,7 @@ void RomOperator::CheckWavePortModePairings(double omega, const Eigen::MatrixXcd
     {
       const auto s = space_op.GetWavePortModeVector(port_idx, omega);
       const Eigen::VectorXcd sV = ProjectVectors(comm, V, {s.get()}).col(0);
-      const auto &sV_port = sV_wp_full.at(port_idx);
+      const auto &sV_port = uV_wp_full.at(port_idx);
       err = std::max(err, (sV_port - sV).cwiseAbs().maxCoeff());
       ref = std::max({ref, sV_port.cwiseAbs().maxCoeff(), sV.cwiseAbs().maxCoeff()});
     }
@@ -1473,14 +1492,14 @@ void RomOperator::AddLumpedPortAnchorModesForSynthesis(const std::vector<double>
   // The anchor is the screened quasistatic response (K₀ + ν²M) x(ν) = b_p to the drive b_p
   // of the port node (see below), where K₀ = K + A2(0) is the static system stiffness: the
   // ω → 0 limit of the system matrix A(ω) = K + iωC − ω²M + A2(ω) without its mass term.
-  // Damping (iωC) vanishes in this limit, and so do the frequency-dependent terms A2(ω) of
-  // frequency-dependent permittivity (whose ε∞ is part of M), and of surface conductivity,
-  // which enters at s = ν instead, where a good conductor is nearly PEC; an inductive
-  // rational surface impedance (Zs ~ s·L as s → 0) keeps a finite DC Robin term,
-  // the capacitive (s²) terms of the rational surface impedances, which synthesis puts in
-  // the capacitance matrix, are evaluated at s = ν with the screening term ν²M, and the
-  // wave ports (whose DC limit this is for TEM modes only) and the second-order
-  // farfield pole at ω = 0 are omitted (see
+  // The damping of ports and boundaries (iωC) vanishes in this limit. The conductivity and
+  // the frequency-dependent permittivity of materials (whose ε∞ is part of M) and surface
+  // conductivity enter at s = ν instead, where a good conductor is nearly PEC and a
+  // superconductor of London depth λ has the term 1/λ²; an inductive rational surface
+  // impedance (Zs ~ s·L as s → 0) keeps a finite DC Robin term, the capacitive (s²) terms
+  // of the rational surface impedances, which synthesis puts in the capacitance matrix, are
+  // evaluated at s = ν with the screening term ν²M, and the wave ports (whose DC limit this
+  // is for TEM modes only) and the second-order farfield pole at ω = 0 are omitted (see
   // SpaceOperator::AddExtraSystemBdrCoefficients(QuasistaticLimit, ...)). When no port or
   // boundary inductance is negative, the positive mass coefficient makes the (real part of
   // the) system positive definite — unlike the driven system at real frequency ω, which is
@@ -1490,7 +1509,7 @@ void RomOperator::AddLumpedPortAnchorModesForSynthesis(const std::vector<double>
   // biased at a phase beyond π/2, for example) makes both indefinite, and the system
   // singular when ν² = −ω_m² for a mode of the linearized model with ω_m² < 0; the anchor
   // is otherwise still the quasistatic response of the port. The preconditioner is
-  // assembled from the same quasistatic boundary terms (no boundary is evaluated at ω = 0,
+  // assembled from the same quasistatic terms (no boundary is evaluated at ω = 0,
   // where the second-order farfield and surface conductivity terms are singular and a wave
   // port has no mode).
   //
@@ -1503,16 +1522,17 @@ void RomOperator::AddLumpedPortAnchorModesForSynthesis(const std::vector<double>
   // O((ν/ω)²) relative deviation from the bare L-column identity. With x(ν) in the basis,
   // the static response b_pᵀ K₀⁻¹ b_p of the reduced model is accurate to O(ν⁴) all the
   // same, since the Galerkin error of a quadratic form is the square of the field error.
+  // With a material conductivity, whose term is ν σ, these errors are O(ν) and O(ν²).
   //
   // Each further screening frequency ν_k adds the screened response x(ν_k) of every
-  // anchored port, the response of the lossless DC-limit model at the imaginary frequency
-  // s = ν_k, as its own basis vector.
-  // As the reduced system is a Galerkin projection of a symmetric system, the synthesized
-  // matrices then reproduce the screened port response b_pᵀ (K₀ + ν_k²M)⁻¹ b_p and its
-  // derivative in ν_k² exactly, and, when no port inductance is negative (the system is
-  // then positive definite), the response at every other imaginary frequency is a lower
-  // bound which each added vector raises toward the full one. This is useful above the
-  // sweep band, where the samples do not resolve the response.
+  // anchored port, the response of the quasistatic model at the imaginary frequency s =
+  // ν_k, as its own basis vector. As the reduced system is a Galerkin projection of a
+  // symmetric system, the synthesized matrices then reproduce the screened port response
+  // b_pᵀ (K₀ + ν_k²M)⁻¹ b_p and its derivative in ν_k² exactly, and, when no port
+  // inductance is negative (the system is then positive definite), the response at every
+  // other imaginary frequency is a lower bound which each added vector raises toward the
+  // full one. This is useful above the sweep band, where the samples do not resolve the
+  // response.
   Mpi::Print("\nComputing anchor solves for {:d} lumped port{} at {:d} screening "
              "frequenc{} (ν² screening)\n",
              NumSynthesisAnchorPorts(), (NumSynthesisAnchorPorts() > 1) ? "s" : "",
@@ -1526,8 +1546,9 @@ void RomOperator::AddLumpedPortAnchorModesForSynthesis(const std::vector<double>
 
   // One (expensive) operator and preconditioner assembly for each frequency, shared by all
   // anchored ports: the quasistatic anchors at the lowest frequency, and the screened ones
-  // at the others. The DC limit of the frequency-dependent boundary terms (null when none
-  // contributes) has the capacitive terms of the rational surface impedances at s = ν.
+  // at the others. The quasistatic limit of the frequency-dependent terms (null when none
+  // contributes) has the capacitive terms of the rational surface impedances, the surface
+  // conductivity, and the material terms at s = ν.
   for (std::size_t k = 0; k < nu.size(); k++)
   {
     const SpaceOperator::QuasistaticLimit qs{nu[k] * nu[k]};
@@ -1855,6 +1876,7 @@ void RomOperator::TruncatePROM(std::size_t n)
   Ar.resize(0, 0);
   Y.resize(0, 0);
   sV_wp_full.clear();
+  uV_wp_full.clear();
 }
 
 RomOperator::SampleUpdate RomOperator::AddSamplePROM(int excitation_idx, double omega,
@@ -1975,9 +1997,10 @@ void RomOperator::SolvePROM(double omega, std::optional<int> only_excitation)
   // the matrix Aᵣ(ω) = Kᵣ + iω Cᵣ - ω² Mᵣ + Vᴴ (A2(ω) + F(ω)) V and source vectors
   // RHSᵣ(ω) = iω RHS1ᵣ + Vᴴ RHS2(ω), all from reduced quantities (no HDM-size work), except
   // for the incident field of plane waves, which is interpolated on the layer of elements
-  // around their total-field region. It is factored once and solved for every excitation.
-  // The PROM is solved on every process so the matrix-vector product for vector expansion
-  // does not require communication.
+  // around their total-field region, and for lumped ports and current sources with a
+  // Floquet phase which depends on frequency. It is factored once and solved for every
+  // excitation. The PROM is solved on every process so the matrix-vector product for vector
+  // expansion does not require communication.
   const auto &excitations = space_op.GetPortExcitations();
   Y.resize(V.size(), excitations.Size());
   if (V.empty())
@@ -2019,7 +2042,8 @@ void RomOperator::SolvePROM(double omega, std::optional<int> only_excitation)
   }
 
   // Add the low-rank wave-port modal correction Wᵣ(ω) = Σ_k g_k(ω) (Vᵀs_k)(Vᵀs_k)ᵀ, the
-  // Galerkin projection of the complex-symmetric W = Σ_k g_k s_k s_kᵀ that the uniform
+  // Galerkin projection of the complex-symmetric W = Σ_k g_k s_k s_kᵀ (or g_k s_k w_kᵀ with
+  // a Floquet phase, see WavePortOperator::ModalCorrectionTerm) that the uniform
   // path applies via GetExtraSystemOperator (V is real, so Vᴴ = Vᵀ). Reassembled per ω
   // since the modal fields and reactions change with frequency, but independent of the
   // excitation so it is shared by every excitation at this ω. Without it Aᵣ carries only
@@ -2056,17 +2080,22 @@ void RomOperator::SolvePROM(double omega, std::optional<int> only_excitation)
     }
     const int excitation_idx = idx;
 
+    // The sources whose Floquet phase depends on frequency are not part of RHS1.
+    Eigen::VectorXcd b = (1i * omega) * RHS1r.col(k);
+    if (ComplexVector s; space_op.GetFloquetSourceVector(excitation_idx, omega, s))
+    {
+      b += ProjectVectors(space_op.GetComm(), V, {&s}).col(0);
+    }
     // Wave-port excitation RHS2(ω) = −2iω sqrt(2) Σ_p s_full,p over the ports excited by
     // this excitation index (see WavePortOperator::AddExcitationBdrCoefficients), from the
     // pairings Vᵀs_full,p at this frequency.
-    Eigen::VectorXcd b = (1i * omega) * RHS1r.col(k);
     for (const auto &[port_idx, port_data] : space_op.GetWavePortOp())
     {
       if (port_data.excitation == excitation_idx)
       {
         b += std::complex<double>(0.0, -2.0 * omega *
                                            electromagnetics::UnitPowerAmplitude(true)) *
-             sV_wp_full.at(port_idx);
+             uV_wp_full.at(port_idx);
       }
     }
     // Floquet port excitation Σ_p s_p conj(v_p) over the (0,0) modes of the ports excited

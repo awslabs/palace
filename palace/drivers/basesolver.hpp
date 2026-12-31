@@ -4,9 +4,11 @@
 #ifndef PALACE_DRIVERS_BASE_SOLVER_HPP
 #define PALACE_DRIVERS_BASE_SOLVER_HPP
 
+#include <array>
 #include <memory>
 #include <vector>
 #include <fmt/os.h>
+#include <nlohmann/json_fwd.hpp>
 #include "fem/errorindicator.hpp"
 #include "utils/filesystem.hpp"
 #include "utils/geodata.hpp"
@@ -25,6 +27,7 @@ class IoData;
 class Mesh;
 class Timer;
 class PortExcitations;
+class WavePortOperator;
 
 namespace mesh
 {
@@ -43,6 +46,24 @@ protected:
   // Parameters for writing postprocessing outputs.
   fs::path post_dir;
   bool root;
+
+  // The "ConvergenceFailures" of the metadata file: for each check and tolerance (or
+  // reason), the outputs which did not converge.
+  mutable std::vector<nlohmann::json> failures;
+
+  // Add an output to the failures of a check, given the columns which identify it in the
+  // output files, with its relative error and tolerance (nothing is added if the error is
+  // zero) or a reason.
+  void AddFailure(const char *check, const nlohmann::json &output,
+                  const std::array<double, 2> &error_tol) const;
+  void AddFailure(const char *check, const nlohmann::json &output,
+                  const char *reason) const;
+  // Add the wave ports whose last mode solve, that of the output, did not converge.
+  void AddFailure(const WavePortOperator &wave_port_op, nlohmann::json output) const;
+
+  // Write the failures so far, if any, to the metadata file. An empty list means that all
+  // outputs converged, so only SaveAdaptationIteration writes it.
+  void SaveFailures() const;
 
   // The velocities of the design parameters of the sensitivities, on the mesh nodes.
   std::unique_ptr<mesh::NodalFields> design_velocities;

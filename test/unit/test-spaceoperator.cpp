@@ -2197,7 +2197,7 @@ TEST_CASE("Lumped port and surface current match unrestricted assembly",
   auto &space = op.GetNDSpace();
   SumVectorCoefficient real(3), imag(3);
   op.GetLumpedPortOp().AddExcitationBdrCoefficients(1, real, imag, true);
-  op.GetSurfaceCurrentOp().AddExcitationBdrCoefficients(real);
+  op.GetSurfaceCurrentOp().AddExcitationBdrCoefficients(real, imag);
   auto check = [&](SumVectorCoefficient &coeff, const Vector &actual)
   {
     mfem::ParLinearForm form(&space.Get());

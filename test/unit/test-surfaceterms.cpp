@@ -336,10 +336,10 @@ TEST_CASE("SurfaceTerms absorbing boundary next to a frequency-dependent materia
   // absorbing faces at x = 0 (attribute 5, next to the medium) and x = 1 (attribute 3, next
   // to the vacuum). The first-order term next to the medium is the frequency-dependent
   // boundary mass term of the absorbing boundaries: its scale is iω r(ω), with
-  // r = √(ε(iω)/ε∞), and its unit coefficient is the inverse impedance √ε∞ of the medium,
-  // for both fields, on the attribute 5 only, which the damping terms leave out. The summed
-  // methods of the system add the real and imaginary parts of the scale, and those of the
-  // preconditioners its magnitude as a loss.
+  // r = √(iω ε(iω))/√(iω ε∞), and its unit coefficient is the inverse impedance √ε∞ of the
+  // medium, for both fields, on the attribute 5 only, which the damping terms leave out.
+  // The summed methods of the system add the real and imaginary parts of the scale, and
+  // those of the preconditioners its magnitude as a loss.
   auto serial_mesh = std::make_unique<mfem::Mesh>(
       mfem::Mesh::MakeCartesian3D(2, 2, 2, mfem::Element::TETRAHEDRON));
   REQUIRE(Mpi::Size(Mpi::World()) <= serial_mesh->GetNE());

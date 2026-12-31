@@ -78,8 +78,8 @@ public:
 
   // Per-group surface-admittance scalar i·ω/Z_g(ω), evaluated at (possibly complex) ω. Z
   // is the surface impedance of the conductor with the optional finite-thickness
-  // correction, analytic in ω except for the conductor permittivity terms, which are
-  // continued from Re ω to first order.
+  // correction. At a complex ω, the conductor permittivity terms are continued from Re ω to
+  // first order.
   std::complex<double> EvaluateScalar(std::size_t group_idx,
                                       std::complex<double> omega) const;
 

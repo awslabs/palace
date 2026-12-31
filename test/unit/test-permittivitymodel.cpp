@@ -241,6 +241,26 @@ TEST_CASE("Permittivity model conductor terms", "[permittivitymodel][Serial]")
     CHECK(std::abs(permittivity::Susceptibility(two_fluid, std::conj(s)) -
                    std::conj(permittivity::Susceptibility(two_fluid, s))) <=
           1.0e-14 * std::abs(permittivity::Susceptibility(two_fluid, s)));
+
+    // At a real s = ν > 0, σ₁(ν) + |σ₂(ν)| is exact for the two-fluid conductivity and for
+    // a constant permittivity, here χ = 3, and close to the London limit π σₙ Δ/ħν of a
+    // cold superconductor far below the gap.
+    constexpr double nu = 0.02;
+    CHECK_THAT(permittivity::Susceptibility(two_fluid, nu).real(),
+               WithinRel(0.3 / nu + 4.0 / (nu * nu), 1.0e-14));
+    CHECK(permittivity::Susceptibility(two_fluid, nu).imag() == 0.0);
+    const config::TabulatedConductivityData capacitive{
+        {0.5 * nu, nu, 2.0 * nu}, {0.0, 0.0, 0.0}, {-1.5 * nu, -3.0 * nu, -6.0 * nu}};
+    CHECK_THAT(permittivity::Susceptibility({capacitive}, nu).real(),
+               WithinRel(3.0, 1.0e-14));
+    CHECK_THAT(permittivity::Susceptibility({mb}, nu).real(),
+               WithinRel(std::numbers::pi * mb.sigma_n * mb.omega_gap / (nu * nu), 1.0e-3));
+    // At 0.15 of the gap frequency 2Δ, √σ is within 1% of its exact value for T = 0,
+    // σ/σₙ = 10.53063, from the integral of σ₁ over all real frequencies (Kramers-Kronig).
+    const double nu_gap = 0.3 * mb.omega_gap;
+    CHECK_THAT(std::sqrt(permittivity::Susceptibility({mb}, nu_gap).real()),
+               WithinRel(std::sqrt(10.53063 * mb.sigma_n / nu_gap), 1.0e-2));
+    CHECK_THROWS(permittivity::Susceptibility({mb}, 0.0));
   }
 
   // Free carriers, without a pole-residue form.

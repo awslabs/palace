@@ -28,11 +28,16 @@ struct Overloaded : Ts...
 
 // χ(s) = σ(ω)/s of a conductor term at s = iω, with σ continued to a complex ω from Re ω
 // to first order, σ(Re ω) + i Im ω σ'(Re ω) (see the header), and σ(-ω*) = σ(ω)* of a real
-// response for Re ω < 0.
+// response for Re ω < 0. At a real s = ν > 0, σ is σ₁(ν) + |σ₂(ν)|.
 template <typename T>
 std::complex<double> ConductorSusceptibility(const T &t, std::complex<double> s)
 {
   const std::complex<double> omega(s.imag(), -s.real());
+  if (s.imag() == 0.0 && s.real() > 0.0)
+  {
+    const auto sigma = conductivity::Conductivity(t, s.real());
+    return (sigma.real() + std::abs(sigma.imag())) / s;
+  }
   MFEM_VERIFY(omega.real() != 0.0, "MattisBardeen and TabulatedConductivity permittivity "
                                    "terms are not defined at zero frequency!");
   const double w = std::abs(omega.real());

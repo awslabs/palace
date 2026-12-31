@@ -126,9 +126,9 @@ small value of ``|S_{41}|``.
 
 !!! note
 
-    The examples files for uniform sampling in `examples/cpw` actually specify excitations
-    on two ports ("multi-excitation"). The two excitation are run in sequence during a
-    single palace simulation.
+    The example files for uniform sampling in `examples/cpw` actually specify excitations
+    on two ports ("multi-excitation"). A single *Palace* simulation solves both excitations
+    at each frequency.
 
 ## References
 

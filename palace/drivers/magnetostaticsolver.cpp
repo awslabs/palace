@@ -303,6 +303,7 @@ MagnetostaticSolver::Solve(const std::vector<std::unique_ptr<Mesh>> &mesh) const
       }
       if (!ksp->GetConverged())
       {
+        AddFailure("LinearSolve", {{"SurfaceCurrent", idx}}, ksp->TakeFailure());
         Mpi::Warning(curlcurl_op.GetComm(),
                      "Current source solve did not converge for port {:d}!\n", idx);
         // Halt only with superconductor sheets (unreliable stiff-penalty inductance);

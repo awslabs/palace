@@ -47,7 +47,9 @@ std::string ReadFile(const fs::path &path)
 class TestSolver : public BaseSolver
 {
 public:
+  using BaseSolver::AddFailure;
   using BaseSolver::BaseSolver;
+  using BaseSolver::SaveFailures;
   std::pair<ErrorIndicator, long long int>
   Solve(const std::vector<std::unique_ptr<Mesh>> &) const override
   {
@@ -85,8 +87,8 @@ public:
   }
 };
 
-// BaseSolver whose first solve estimates an error on every element, so that the mesh is
-// refined, and whose later solves fail, as a "BoundaryMode" solve does when a linear solve
+// BaseSolver whose first two solves estimate an error on every element, so that the mesh is
+// refined, and whose third solve fails, as a "BoundaryMode" solve does when a linear solve
 // of its eigenvalue solve does not converge.
 class FailAfterRefinementSolver : public BaseSolver
 {
@@ -96,7 +98,8 @@ public:
   std::pair<ErrorIndicator, long long int>
   Solve(const std::vector<std::unique_ptr<Mesh>> &mesh) const override
   {
-    solve_converged_ = (num_solves++ == 0);
+    solve_converged_ = (++num_solves < 3);
+    AddFailure("LinearSolve", {{"Mode", num_solves}}, {1.0, 0.1});
     Vector local(mesh.back()->GetNE());
     local = 1.0;
     return {ErrorIndicator(std::move(local)), mesh.back()->Get().GetGlobalNE()};
@@ -1458,7 +1461,7 @@ TEST_CASE_METHOD(palace::test::SharedTempDir,
 }
 
 // A solve which fails after a refinement halts the adaptation: the iteration before it is
-// the last converged one, and it is recorded as the final iteration.
+// the last converged one, and it is recorded as the final iteration, with its failures.
 TEST_CASE_METHOD(palace::test::SharedTempDir,
                  "SolveEstimateMarkRefine keeps the last converged iteration",
                  "[basesolver][Serial][Parallel]")
@@ -1478,11 +1481,65 @@ TEST_CASE_METHOD(palace::test::SharedTempDir,
 
   FailAfterRefinementSolver solver(iodata, Mpi::Root(comm));
   CHECK_NOTHROW(solver.SolveEstimateMarkRefine(mesh));
-  CHECK(solver.num_solves == 2);
+  CHECK(solver.num_solves == 3);
   CHECK(mesh.back()->Get().GetGlobalNE() > 16);
   if (Mpi::Root(comm))
   {
     const auto meta = nlohmann::json::parse(ReadFile(temp_dir / "palace.json"));
-    CHECK(meta.at("Problem").at("Iteration").get<int>() == 1);
+    CHECK(meta.at("Problem").at("Iteration").get<int>() == 2);
+    CHECK(meta.at("ConvergenceFailures").at(0).at("Output") ==
+          nlohmann::json({{"Mode", {2}}}));
   }
+}
+
+TEST_CASE_METHOD(palace::test::SharedTempDir,
+                 "ConvergenceFailures lists the outputs which did not converge",
+                 "[basesolver][Serial]")
+{
+  using json = nlohmann::json;
+  Units units(1.0, 1.0);
+  IoData iodata(units);
+  iodata.problem.type = ProblemType::DRIVEN;
+  iodata.problem.output = temp_dir.string();
+  auto CheckFailures = [&](const json &expected)
+  {
+    auto meta = json::parse(ReadFile(temp_dir / "palace.json"));
+    CHECK(meta["ConvergenceFailures"] == expected);
+  };
+
+  // The list is empty only when the solve is done.
+  TestSolver solver(iodata, true);
+  solver.AddFailure("LinearSolve", {{"FrequencyGHz", 1.0}}, {0.0, 1.0e-8});
+  solver.SaveFailures();
+  CheckFailures(json());
+  solver.SaveAdaptationIteration(1);
+  CheckFailures(json::array());
+
+  // One entry for each check and tolerance or reason, with numbers as in the CSV files.
+  solver.AddFailure("LinearSolve", {{"FrequencyGHz", 1.0 / 3.0}}, {2.0 / 3.0, 1.0e-8});
+  solver.AddFailure("AdaptiveSweep", {{"Excitation", 1}}, "Reason");
+  solver.AddFailure("LinearSolve", {{"FrequencyGHz", 2.0}}, {mfem::infinity(), 1.0e-8});
+  solver.AddFailure("LinearSolve", {{"FrequencyGHz", 3.0}},
+                    {0.5, 1.0e-6 * (1.0 + 1.0e-15)});
+  solver.SaveFailures();
+  auto expected = json::parse(R"([
+    {"Check": "LinearSolve", "Output": {"FrequencyGHz": [0.333333333, 2.0]},
+     "Error": [0.666666667, null], "Tolerance": 1e-8},
+    {"Check": "AdaptiveSweep", "Output": {"Excitation": [1]}, "Reason": "Reason"},
+    {"Check": "LinearSolve", "Output": {"FrequencyGHz": [3.0]}, "Error": [0.5],
+     "Tolerance": 1e-6}])");
+  CheckFailures(expected);
+
+  // A restarted sweep adds to the failures of the previous run, and a new one does not.
+  iodata.solver.driven.restart = 4;
+  TestSolver restarted(iodata, true);
+  CheckFailures(expected);
+  restarted.AddFailure("LinearSolve", {{"FrequencyGHz", 4.0}}, {0.25, 1.0e-6});
+  restarted.SaveFailures();
+  expected[2]["Output"]["FrequencyGHz"].push_back(4.0);
+  expected[2]["Error"].push_back(0.25);
+  CheckFailures(expected);
+  iodata.solver.driven.restart = 1;
+  TestSolver new_solver(iodata, true);
+  CheckFailures(json());
 }

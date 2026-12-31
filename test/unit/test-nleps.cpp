@@ -6,6 +6,7 @@
 #include <complex>
 #include <iterator>
 #include <memory>
+#include <numbers>
 #include <regex>
 #include <string>
 #include <utility>
@@ -663,11 +664,144 @@ TEST_CASE("Quasi-Newton updates a stale preconditioner below PreconditionerLagTo
   }
 }
 
+// Two strings of length 1, held at one end, each with a damper of admittance 0.99 at the
+// other end, which absorbs most of the incident wave: T(λ) = K + λ C + λ² M, with n lumped
+// elements per string, is complex symmetric, and its modes are strongly damped, with Re λ
+// near -½ log(199). Their left eigenvectors conj(x) are far from the right ones. The
+// strings are equal, with degenerate modes, or their stiffness differs by 0.1%. With the
+// left vector L⁻ᴴ c of the eigenvalue correction, the iteration converges to all the modes,
+// at the first attempt from each guess: an eigenvalue 5% off, and the shape of the undamped
+// string, on the first string or on both. With T⁻¹ c, attempts stall.
+TEST_CASE("Quasi-Newton finds strongly damped modes", "[nleps][Serial]")
+{
+  constexpr int num = 6;
+  constexpr double y = 0.99, tol = 1.0e-10;
+  const int n = GENERATE(20, 22);
+  const double detuning = GENERATE(0.0, 1.0e-3);
+  CAPTURE(n, detuning);
+  const DiagonalLorentzProblem p(std::vector<double>(2 * n, 1.0));
+  Eigen::MatrixXd k = Eigen::MatrixXd::Zero(2 * n, 2 * n), c = k,
+                  m = Eigen::MatrixXd::Identity(2 * n, 2 * n);
+  for (int i = 0; i < 2 * n; i++)
+  {
+    const double stiffness = n * n * ((i < n) ? 1.0 : 1.0 + detuning);
+    if (i % n > 0)
+    {
+      k(i, i - 1) = k(i - 1, i) = -stiffness;
+    }
+    if (i % n < n - 1)
+    {
+      k(i, i) = 2.0 * stiffness;
+    }
+    else
+    {
+      k(i, i) = stiffness;
+      m(i, i) = 0.5;
+      c(i, i) = y * n;
+    }
+  }
+  auto Matrix = [&](const Eigen::MatrixXd &a)
+  {
+    auto A = std::make_unique<mfem::SparseMatrix>(2 * n, 2 * n);
+    for (int i = 0; i < 2 * n; i++)
+    {
+      for (int j = std::max(i - 1, 0); j < std::min(i + 2, 2 * n); j++)
+      {
+        A->Add(i, j, a(i, j));
+      }
+    }
+    A->Finalize();
+    return A;
+  };
+  const ComplexParOperator K(Matrix(k), nullptr, *p.fespace),
+      C(Matrix(c), nullptr, *p.fespace), M(Matrix(m), nullptr, *p.fespace);
+
+  // The exact eigenvalues, from the companion matrix, by increasing Im λ > 0.
+  Eigen::MatrixXd companion = Eigen::MatrixXd::Zero(4 * n, 4 * n);
+  companion.topRightCorner(2 * n, 2 * n).setIdentity();
+  companion.bottomLeftCorner(2 * n, 2 * n) = -m.inverse() * k;
+  companion.bottomRightCorner(2 * n, 2 * n) = -m.inverse() * c;
+  const Eigen::VectorXcd lambda = companion.eigenvalues();
+  std::vector<std::complex<double>> exact;
+  std::copy_if(lambda.begin(), lambda.end(), std::back_inserter(exact),
+               [](auto l) { return l.imag() > 1.0; });
+  std::sort(exact.begin(), exact.end(), [](auto a, auto b) { return a.imag() < b.imag(); });
+  exact.resize(num);
+
+  std::vector<std::complex<double>> theta;
+  std::vector<ComplexVector> vecs;
+  for (int j = 0; j < num; j++)
+  {
+    theta.push_back(1.05 * exact[j]);
+    ComplexVector v(2 * n);
+    v = 0.0;
+    auto *vr = v.Real().HostWrite();
+    for (int i = 0; i < n; i++)
+    {
+      vr[i] = std::sin((j / 2 + 0.5) * std::numbers::pi * (i + 1) / n);
+      vr[n + i] = (j % 2) * vr[i];
+    }
+    vecs.push_back(std::move(v));
+  }
+  QuasiNewtonSolver qn(Mpi::World(),
+                       std::make_unique<SeedEigenpairs>(std::move(theta), std::move(vecs)),
+                       num, 1, true);
+  qn.SetTol(tol);
+  qn.SetMaxIter(40);
+  qn.SetOperators(K, C, M, EigenvalueSolver::ScaleType::NONE);
+  qn.SetExtraSystemMatrix(
+      [&](std::complex<double>)
+      {
+        return std::make_unique<ComplexParOperator>(
+            Matrix(Eigen::MatrixXd::Zero(2 * n, 2 * n)), nullptr, *p.fespace);
+      });
+  qn.SetPreconditionerUpdate(
+      [n](std::complex<double>, std::complex<double>, std::complex<double>,
+          std::complex<double>)
+      {
+        return std::make_unique<DiagonalComplexOperator>(
+            std::vector<std::complex<double>>(2 * n, 1.0));
+      });
+  qn.SetNumModes(num, num);
+  qn.SetPreconditionerLag(1, 1.0e-4);
+  qn.SetMaxRestart(0);
+  qn.SetSymmetric(true);
+  auto gmres = std::make_unique<GmresSolver<ComplexOperator>>(Mpi::World(), 0);
+  gmres->SetRelTol(1.0e-12);
+  gmres->SetMaxIter(6 * n);
+  ComplexKspSolver ksp(std::move(gmres), std::make_unique<ScaledDiagonalInverse>(1.0));
+  qn.SetLinearSolver(ksp);
+  qn.SetShiftInvert(std::complex<double>(0.0, 1.0));
+  int nconv = 0;
+  const auto out = test::CaptureStdout([&] { nconv = qn.Solve(); });
+  CAPTURE(out);
+  REQUIRE(nconv == num);
+  for (int j = 0; j < num; j++)
+  {
+    CAPTURE(j, qn.GetEigenvalue(j), exact[j]);
+    CHECK(std::abs(qn.GetEigenvalue(j) - exact[j]) <= 1.0e-8 * std::abs(exact[j]));
+    CHECK(qn.GetError(j, EigenvalueSolver::ErrorType::BACKWARD) <= tol);
+    if (detuning == 0.0 && j % 2 == 1)
+    {
+      // The eigenvectors of a degenerate eigenvalue are not nearly parallel.
+      ComplexVector x0(2 * n), x1(2 * n);
+      qn.GetEigenvector(j - 1, x0);
+      qn.GetEigenvector(j, x1);
+      CHECK(std::abs(linalg::Dot(Mpi::World(), x0, x1)) <=
+            0.9 * linalg::Norml2(Mpi::World(), x0) * linalg::Norml2(Mpi::World(), x1));
+    }
+  }
+  CHECK(out.find("did not converge") == std::string::npos);
+  CHECK(out.find("stalled") == std::string::npos);
+}
+
 // A problem of a single dof: on more processes, the others have no unknowns, and take part
 // in the solve all the same.
 TEST_CASE("Quasi-Newton on processes without unknowns", "[nleps][Serial][Parallel]")
 {
   constexpr double k0 = 4.0, tol = 1.0e-10;
+  const bool symmetric = GENERATE(false, true);
+  CAPTURE(symmetric);
   const DiagonalLorentzProblem p(std::vector<double>{k0});
   REQUIRE(p.LocalSize() == (Mpi::Root(Mpi::World()) ? 1 : 0));
   const auto roots = p.Roots(k0);
@@ -690,6 +824,7 @@ TEST_CASE("Quasi-Newton on processes without unknowns", "[nleps][Serial][Paralle
   qn.SetNumModes(1, 1);
   qn.SetPreconditionerLag(1, 0.0);
   qn.SetMaxRestart(0);
+  qn.SetSymmetric(symmetric);
   auto gmres = std::make_unique<GmresSolver<ComplexOperator>>(Mpi::World(), 0);
   gmres->SetRelTol(1.0e-12);
   gmres->SetMaxIter(100);
@@ -769,7 +904,7 @@ RunQuasiNewtonV(const DiagonalLorentzProblem &p,
                 const std::vector<std::pair<std::complex<double>, GuessVector>> &guesses,
                 int num, double s, double tol, int ksp_its = 100,
                 std::complex<double> pc_omega = 0.0, int max_its = 100, int lag = 10,
-                int max_restart = 2)
+                int max_restart = 2, bool symmetric = false)
 {
   std::vector<std::complex<double>> theta;
   std::vector<ComplexVector> vecs;
@@ -813,6 +948,7 @@ RunQuasiNewtonV(const DiagonalLorentzProblem &p,
   qn.SetNumModes(num, num);
   qn.SetPreconditionerLag(lag, 1.0e-4);
   qn.SetMaxRestart(max_restart);
+  qn.SetSymmetric(symmetric);
   auto gmres = std::make_unique<GmresSolver<ComplexOperator>>(Mpi::World(), 0);
   gmres->SetRelTol(1.0e-12);
   gmres->SetMaxIter(ksp_its);
@@ -882,6 +1018,13 @@ void RequireNotFirstDofs(const DiagonalLorentzProblem &p, long long n)
   int first_coupled = (p.LocalSize() > 0 && p.gid[0] >= 1 && p.gid[0] <= n) ? 1 : 0;
   Mpi::GlobalMax(1, &first_coupled, Mpi::World());
   REQUIRE(first_coupled == 0);
+}
+
+// Leave global dof j out of the preconditioner, but not of T(λ): no linear solve then
+// corrects the part of an initial guess on it.
+void LeaveOutDof(DiagonalLorentzProblem &p, std::size_t j)
+{
+  p.k.at(j) = 1.0e100;
 }
 
 QuasiNewtonResult
@@ -1098,7 +1241,8 @@ TEST_CASE("Quasi-Newton finds eigenpairs with linearly dependent eigenvectors",
 // the double upper root are in that span, so neither is deflated. Four guesses lead to the
 // upper root, with the eigenvectors of dof 1, of dof 2, and of their sum and difference:
 // the eigenpairs which the last two find are combinations of the first two, found before.
-// With 6 eigenvalues requested, the upper root of dof 3 is returned too.
+// With 6 eigenvalues requested, the upper root of dof 3 is returned too, with
+// the left vector of a complex-symmetric T(λ) or not.
 TEST_CASE("Quasi-Newton returns a degenerate eigenvalue as often as its multiplicity",
           "[nleps][Serial][Parallel]")
 {
@@ -1109,6 +1253,7 @@ TEST_CASE("Quasi-Newton returns a degenerate eigenvalue as often as its multipli
              up9 = UpperRoot(p, 9.0);
   const std::complex<double> off(1.0e-4, 1.0e-4);
   const int num = GENERATE(5, 6);
+  const bool symmetric = GENERATE(false, true);
   const auto r = RunQuasiNewtonV(p,
                                  {{lo4 + off, {{1, 1.0}}},
                                   {lo4 + off, {{2, 1.0}}},
@@ -1118,8 +1263,8 @@ TEST_CASE("Quasi-Newton returns a degenerate eigenvalue as often as its multipli
                                   {up4 + off, {{1, 1.0}, {2, 1.0}}},
                                   {up4 + off, {{1, 1.0}, {2, -1.0}}},
                                   {up9 + off, {{3, 1.0}}}},
-                                 num, 0.5, tol);
-  CAPTURE(r.out, num);
+                                 num, 0.5, tol, 100, 0.0, 100, 10, 2, symmetric);
+  CAPTURE(r.out, num, symmetric);
   const std::vector<std::complex<double>> expected = {lo4, lo4, lo9, up4, up4, up9};
   REQUIRE(r.eig.size() == static_cast<std::size_t>(num));
   for (int m = 0; m < num; m++)
@@ -1128,9 +1273,41 @@ TEST_CASE("Quasi-Newton returns a degenerate eigenvalue as often as its multipli
     CHECK(std::abs(r.eig[m] - expected[m]) <= 1.0e-8 * std::abs(expected[m]));
     CHECK(r.residual[m] <= tol);
   }
-  // The two eigenvectors of each double root are independent.
-  CHECK(std::abs(r.overlap(0, 1)) < 0.99);
-  CHECK(std::abs(r.overlap(3, 4)) < 0.99);
+  // The two eigenvectors of each double root are not nearly parallel.
+  CHECK(std::abs(r.overlap(0, 1)) < 0.9);
+  CHECK(std::abs(r.overlap(3, 4)) < 0.9);
+}
+
+// An eigenpair is returned as it was before the restart from its orthogonal part when the
+// restarted iteration fails. Dofs 1 and 2 have the same roots, with both eigenvectors of
+// the lower one deflated, and that of dof 1 found for the upper one. The last guess is near
+// it, with a part on dof 0 which no linear solve corrects (LeaveOutDof): its residual is
+// below the tolerance, but not that of the orthogonal part, relative to its smaller norm.
+TEST_CASE("Quasi-Newton keeps an eigenpair whose restart fails",
+          "[nleps][Serial][Parallel]")
+{
+  constexpr double tol = 1.0e-10;
+  DiagonalLorentzProblem p(CoupledDofs({4.0, 4.0}));
+  RequireNotFirstDofs(p, 2);
+  const double part = 0.8 * tol / p.k[0];
+  LeaveOutDof(p, 0);
+  const auto lo = LowerRoot(p, 4.0), up = UpperRoot(p, 4.0);
+  const auto r = RunQuasiNewtonV(p,
+                                 {{lo, {{1, 1.0}}},
+                                  {lo, {{2, 1.0}}},
+                                  {up, {{1, 1.0}}},
+                                  {up, {{1, 1.0}, {2, 0.3}, {0, part}}}},
+                                 4, 0.5, tol);
+  CAPTURE(r.out);
+  REQUIRE(r.eig.size() == 4);
+  CHECK(std::abs(r.eig[3] - up) <= 1.0e-8 * std::abs(up));
+  CHECK(r.residual[3] <= tol);
+  CHECK(std::abs(r.overlap(2, 3)) > 0.95);
+  if (Mpi::Root(Mpi::World()))
+  {
+    CHECK(r.out.find("Quasi-Newton restarting after") != std::string::npos);
+    CHECK(r.out.find("stalled") == std::string::npos);
+  }
 }
 
 // An initial guess whose eigenvector has zero mean is refined as given, without the phase
@@ -1204,6 +1381,72 @@ TEST_CASE("Quasi-Newton bounds the convergences below the target of a guess",
     }
     CHECK(below >= 3);
     CHECK(below <= 5);
+  }
+}
+
+// The linear eigenvalue problem of the initial guesses can have gradient fields as false
+// solutions near the target. Dofs 1 to 8 have k = 0, as gradient fields: their roots are 0
+// and that of 1 + χ, at 1.22i. The guess is a sum of them with an entry of 1e-3 on dof 9.
+// With an estimate of 2i, which is not near these roots, the first attempt converges to the
+// upper root of dof 9, above the target 1.5i. With an estimate next to the root of 1 + χ,
+// above the target 1i, the guess is a true solution, and the first attempt converges to it.
+TEST_CASE("Quasi-Newton refines a guess which is a gradient field",
+          "[nleps][Serial][Parallel]")
+{
+  constexpr double tol = 1.0e-10;
+  std::vector<double> kc(8, 0.0);
+  kc.push_back(6.0);
+  const DiagonalLorentzProblem p(CoupledDofs(kc));
+  RequireNotFirstDofs(p, 9);
+  GuessVector gradient = {{9, 1.0e-3}};
+  for (int j = 1; j <= 8; j++)
+  {
+    gradient.push_back({j, 1.0});
+  }
+  const std::complex<double> off(1.0e-4, 1.0e-4), l0 = UpperRoot(p, 0.0),
+                                                  l9 = UpperRoot(p, 6.0);
+  const bool solution = GENERATE(false, true), symmetric = GENERATE(false, true);
+  const std::complex<double> guess = solution ? l0 + off : std::complex<double>(0.0, 2.0);
+  const auto r = RunQuasiNewtonV(p, {{guess, gradient}}, 1, solution ? 1.0 : 1.5, tol, 100,
+                                 0.0, 100, 10, 2, symmetric);
+  CAPTURE(r.out, solution, symmetric);
+  REQUIRE(r.eig.size() == 1);
+  const auto expected = solution ? l0 : l9;
+  CAPTURE(r.eig[0], expected);
+  CHECK(std::abs(r.eig[0] - expected) <= 1.0e-8 * std::abs(expected));
+  CHECK(r.residual[0] <= tol);
+  if (Mpi::Root(Mpi::World()))
+  {
+    const std::string converged = "Quasi-Newton converged in";
+    CHECK(r.out.find(converged) == r.out.rfind(converged));
+  }
+}
+
+// The first attempt from an initial guess starts from the guess itself, its part in the
+// span of the deflated eigenvectors included. Dofs 1 and 2 have close roots, and the guess
+// of dof 2 has a small error on the stiff dof 3. With dof 1 deflated, a random part in that
+// span would make up most of the first right-hand side: the linear solve, to the relative
+// tolerance √tol, would then leave a larger residual than that of the guess.
+TEST_CASE("Quasi-Newton refines a guess close to a deflated eigenvalue",
+          "[nleps][Serial][Parallel]")
+{
+  constexpr double tol = 1.0e-6;
+  const DiagonalLorentzProblem p(CoupledDofs({4.0, 4.3, 1.0e5}));
+  RequireNotFirstDofs(p, 3);
+  const auto l1 = UpperRoot(p, 4.0), l2 = UpperRoot(p, 4.3);
+  const std::complex<double> off(0.0, 1.0e-5);
+  const bool symmetric = GENERATE(false, true);
+  const auto r =
+      RunQuasiNewtonV(p, {{l1 + off, {{1, 1.0}}}, {l2 + off, {{2, 1.0}, {3, 1.0e-5}}}}, 2,
+                      1.5, tol, 100, 1.8, 100, 10, 2, symmetric);
+  CAPTURE(r.out, symmetric);
+  REQUIRE(r.eig.size() == 2);
+  CHECK(std::abs(r.eig[0] - l1) <= 1.0e-5 * std::abs(l1));
+  CHECK(std::abs(r.eig[1] - l2) <= 1.0e-5 * std::abs(l2));
+  if (Mpi::Root(Mpi::World()))
+  {
+    CHECK(r.out.find("not converging") == std::string::npos);
+    CHECK(r.out.find("stalled") == std::string::npos);
   }
 }
 
@@ -1347,21 +1590,20 @@ TEST_CASE("Quasi-Newton recognizes an eigenpair found before", "[nleps][Serial][
 
 // An attempt which stalls is ended, and the guess is refined again: without the stall exit
 // when fewer eigenvalues are found than requested, and once, with it, when it is nearer the
-// target than those found. Here the linear solves of the iteration are inexact: one GMRES
-// with the diagonal preconditioner of T(λ) at the fixed λ = 1.8i. From a guess of the
-// upper root of dof 1 with a small part on the decoupled dof 0, the residual then stays
-// above the tolerance 1e-12 from the 10th iteration on: the attempt ends at the end of the
-// second window of 10 iterations in a row which reduces it by less than 10%, and not
-// before.
+// target than those found. Here the guess of the upper root of dof 1 has a small part on
+// dof 0 which no linear solve corrects (LeaveOutDof): once that of dof 1 has converged, the
+// residual stays above the tolerance. The attempt ends at the end of the second window of
+// 10 iterations in a row which reduces it by less than 10%, and not before.
 TEST_CASE("Quasi-Newton ends the attempts which stall", "[nleps][Serial][Parallel]")
 {
-  constexpr double tol = 1.0e-12;
+  constexpr double tol = 1.0e-10;
   constexpr int lag = 10;
-  const DiagonalLorentzProblem p(CoupledDofs({4.0, 6.0, 9.0}));
+  DiagonalLorentzProblem p(CoupledDofs({4.0, 6.0, 9.0}));
   RequireNotFirstDofs(p, 3);
+  LeaveOutDof(p, 0);
   const auto l0 = UpperRoot(p, 4.0), l1 = UpperRoot(p, 6.0);
   const std::pair<std::complex<double>, GuessVector> stalling = {
-      l0 + std::complex<double>(0.0, 1.0e-4), {{1, 1.0}, {0, 1.0e-8}}};
+      l0 + std::complex<double>(0.0, 1.0e-4), {{1, 1.0}, {0, 1.0e-10}}};
   // The first attempt, which stalls: its iterations, the residual norm of each of its
   // iterates, and the output after it.
   struct Stalled
@@ -1421,7 +1663,7 @@ TEST_CASE("Quasi-Newton ends the attempts which stall", "[nleps][Serial][Paralle
   {
     // With no eigenvalue found, the only guess is refined again without the stall exit, to
     // the 100 iterations of an attempt, before the random guess.
-    const auto r = RunQuasiNewtonV(p, {stalling}, 1, 1.5, tol, 1, 1.8, 100, lag);
+    const auto r = RunQuasiNewtonV(p, {stalling}, 1, 1.5, tol, 100, 0.0, 100, lag);
     CAPTURE(r.out);
     if (Mpi::Root(Mpi::World()))
     {
@@ -1444,7 +1686,7 @@ TEST_CASE("Quasi-Newton ends the attempts which stall", "[nleps][Serial][Paralle
     // ends it, here, at a residual above the tolerance), not to the iteration limit.
     const auto r =
         RunQuasiNewtonV(p, {stalling, {l1 + std::complex<double>(0.0, 1.0e-4), {{2, 1.0}}}},
-                        1, 1.5, tol, 1, 1.8, 100, lag);
+                        1, 1.5, tol, 100, 0.0, 100, lag);
     CAPTURE(r.out);
     REQUIRE(r.eig.size() == 1);
     CHECK((std::abs(r.eig[0] - l1) <= 1.0e-8 * std::abs(l1) ||

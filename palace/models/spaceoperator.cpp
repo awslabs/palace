@@ -95,6 +95,16 @@ SpaceOperator::SpaceOperator(const config::SolverData &solver,
   surface_terms.GetFarfieldOp().CheckFloquetPassivity(solver, problem_type, units,
                                                       *mesh.back());
 
+  // Ports and current sources are defined for the physical field, while the solution is its
+  // envelope. Wave ports include the phase already.
+  if (mat_op.HasWaveVector())
+  {
+    const PeriodicContinuation continuation(GetH1Space().Get());
+    lumped_port_op.SetUpFloquetPhase(continuation);
+    surf_j_op.SetUpFloquetPhase(mat_op, continuation);
+    current_dipole_op.SetUpFloquetPhase(mat_op);
+  }
+
   // The incident field of a plane wave is that of the background material around its
   // total-field region.
   plane_wave_op.SetUpBackground(mat_op, GetNDSpace());
@@ -473,6 +483,18 @@ void SpaceOperator::AddFrequencyDependentPermittivityA2Coefficients(
     const std::complex<double> g = mat_op.EvaluateFrequencyDependentPermittivityA2(i, s);
     AddFrequencyDependentPermittivityA2Coefficient(
         i, (pc_mat_shifted ? std::abs(g.real()) : g.real()) + g.imag(), f);
+  }
+}
+
+void SpaceOperator::AddFrequencyDependentPermittivityA2Coefficients(
+    QuasistaticLimit qs, MaterialPropertyCoefficient &f)
+{
+  const double nu = std::sqrt(qs.nu2);
+  AddDampingCoefficients(nu, f);
+  for (std::size_t i = 0; i < mat_op.NumFrequencyDependentPermittivityMaterials(); i++)
+  {
+    AddFrequencyDependentPermittivityA2Coefficient(
+        i, mat_op.EvaluateFrequencyDependentPermittivityA2(i, nu).real(), f);
   }
 }
 
@@ -1577,15 +1599,17 @@ SpaceOperator::GetExtraSystemMatrix(QuasistaticLimit qs,
                                     Operator::DiagonalPolicy diag_policy)
 {
   // ω → 0 limit of A2(ω) for the screened quasistatic anchor solves, assembled as for the
-  // complex-ω overload; see the quasistatic AddExtraSystemBdrCoefficients overload.
+  // complex-ω overload; see the quasistatic AddExtraSystemBdrCoefficients and
+  // AddFrequencyDependentPermittivityA2Coefficients overloads.
   PrintHeader(GetH1Space(), GetNDSpace(), GetRTSpace(), print_hdr);
-  MaterialPropertyCoefficient dfbr(mat_op.MaxCeedBdrAttribute()),
-      dfbi(mat_op.MaxCeedBdrAttribute()), fbr(mat_op.MaxCeedBdrAttribute()),
-      fbi(mat_op.MaxCeedBdrAttribute()), frbr(mat_op.MaxCeedBdrAttribute()),
-      frbi(mat_op.MaxCeedBdrAttribute()), fpbr(mat_op.MaxCeedBdrAttribute()),
-      fpbi(mat_op.MaxCeedBdrAttribute());
+  MaterialPropertyCoefficient fr(mat_op.MaxCeedAttribute()),
+      dfbr(mat_op.MaxCeedBdrAttribute()), dfbi(mat_op.MaxCeedBdrAttribute()),
+      fbr(mat_op.MaxCeedBdrAttribute()), fbi(mat_op.MaxCeedBdrAttribute()),
+      frbr(mat_op.MaxCeedBdrAttribute()), frbi(mat_op.MaxCeedBdrAttribute()),
+      fpbr(mat_op.MaxCeedBdrAttribute()), fpbi(mat_op.MaxCeedBdrAttribute());
+  AddFrequencyDependentPermittivityA2Coefficients(qs, fr);
   AddExtraSystemBdrCoefficients(qs, dfbr, dfbi, fbr, fbi, frbr, frbi, &fpbr, &fpbi);
-  int empty[2] = {AreExactlyZero(dfbr, fbr, frbr, fpbr),
+  int empty[2] = {AreExactlyZero(fr, dfbr, fbr, frbr, fpbr),
                   AreExactlyZero(dfbi, fbi, frbi, fpbi)};
   Mpi::GlobalMin(2, empty, GetComm());
   if (empty[0] && empty[1])
@@ -1596,8 +1620,8 @@ SpaceOperator::GetExtraSystemMatrix(QuasistaticLimit qs,
   std::unique_ptr<Operator> ar, ai;
   if (!empty[0])
   {
-    ar = AssembleOperator(GetNDSpace(), nullptr, nullptr, &dfbr, &fbr, nullptr, &frbr,
-                          &fpbr, skip_zeros);
+    ar = AssembleOperator(GetNDSpace(), nullptr, &fr, &dfbr, &fbr, nullptr, &frbr, &fpbr,
+                          skip_zeros);
   }
   if (!empty[1])
   {
@@ -3165,9 +3189,9 @@ void SpaceOperator::AddExtraSystemBdrCoefficients(
   // The ω → 0 limit of the frequency-dependent boundary terms, defining the static system
   // stiffness K + A2(0) of the quasistatic (inductive-limit) anchor solves. As for the
   // damping matrix (whose iω·C term also vanishes), a boundary term contributes only if it
-  // stays finite and nonzero at DC, but for the finite conductivity terms, which vanish at
-  // DC and enter at the screening frequency s = ν, where they are real and positive and a
-  // good conductor is nearly PEC:
+  // stays finite and nonzero at DC, but for the finite conductivity terms, which enter at
+  // the screening frequency s = ν, where they are real and positive and a good conductor is
+  // nearly PEC:
   //  - Surface boundary terms: only an inductive rational surface impedance (Zs ~ s·L),
   //    which carries DC current, keeps a Robin term, to which the capacitive (s²) term of
   //    the polynomial part of the Robin coefficient of a rational surface impedance is
@@ -3252,7 +3276,7 @@ bool SpaceOperator::GetExcitationVector(int excitation_idx, double omega,
   RHS.UseDevice(true);
   RHS = 0.0;
   bool nnz1 = AddExcitationVector1Internal(excitation_idx, RHS.Real(), &RHS.Imag(),
-                                           /*time_harmonic*/ true);
+                                           /*time_harmonic*/ true, omega);
   RHS *= 1i * omega;
   bool nnz2 = AddExcitationVector2Internal(excitation_idx, omega, RHS);
   linalg::SetSubVector(RHS, nd_dbc_tdof_lists.back(), 0.0);
@@ -3375,10 +3399,14 @@ bool SpaceOperator::GetExcitationVector1(int excitation_idx, ComplexVector &RHS1
 {
   // Assemble the frequency domain excitation term with linear frequency dependence
   // (coefficient iω, see GetExcitationVector above, is accounted for later). RHS1 is
-  // complex when a lumped port has a complex excitation weight.
+  // complex when a lumped port has a complex excitation weight, or with a Floquet phase.
   RHS1.SetSize(GetNDSpace().GetTrueVSize());
   RHS1.UseDevice(true);
   RHS1 = 0.0;
+  if (mat_op.HasFloquetFrequencyScaling() && mat_op.HasWaveVector())
+  {
+    return false;  // Part of RHS2
+  }
   bool nnz1 = AddExcitationVector1Internal(excitation_idx, RHS1.Real(), &RHS1.Imag(),
                                            /*time_harmonic*/ true);
   linalg::SetSubVector(RHS1, nd_dbc_tdof_lists.back(), 0.0);
@@ -3388,16 +3416,38 @@ bool SpaceOperator::GetExcitationVector1(int excitation_idx, ComplexVector &RHS1
 bool SpaceOperator::GetExcitationVector2(int excitation_idx, double omega,
                                          ComplexVector &RHS2)
 {
-  RHS2.SetSize(GetNDSpace().GetTrueVSize());
-  RHS2.UseDevice(true);
-  RHS2 = 0.0;
+  bool nnz1 = GetFloquetSourceVector(excitation_idx, omega, RHS2);
+  if (!nnz1)
+  {
+    RHS2.SetSize(GetNDSpace().GetTrueVSize());
+    RHS2.UseDevice(true);
+    RHS2 = 0.0;
+  }
   bool nnz2 = AddExcitationVector2Internal(excitation_idx, omega, RHS2);
   linalg::SetSubVector(RHS2, nd_dbc_tdof_lists.back(), 0.0);
-  return nnz2;
+  return nnz1 || nnz2;
+}
+
+bool SpaceOperator::GetFloquetSourceVector(int excitation_idx, double omega,
+                                           ComplexVector &RHS)
+{
+  if (!mat_op.HasFloquetFrequencyScaling() || !mat_op.HasWaveVector())
+  {
+    return false;  // Part of RHS1
+  }
+  RHS.SetSize(GetNDSpace().GetTrueVSize());
+  RHS.UseDevice(true);
+  RHS = 0.0;
+  bool nnz = AddExcitationVector1Internal(excitation_idx, RHS.Real(), &RHS.Imag(),
+                                          /*time_harmonic*/ true, omega);
+  RHS *= 1i * omega;
+  linalg::SetSubVector(RHS, nd_dbc_tdof_lists.back(), 0.0);
+  return nnz;
 }
 
 bool SpaceOperator::AddExcitationVector1Internal(int excitation_idx, Vector &RHS1r,
-                                                 Vector *RHS1i, bool time_harmonic)
+                                                 Vector *RHS1i, bool time_harmonic,
+                                                 double omega)
 {
   // Assemble the time domain excitation -g'(t) J or frequency domain excitation -iω J.
   // The g'(t) or iω factors are not accounted for here, they are accounted for in the time
@@ -3405,7 +3455,8 @@ bool SpaceOperator::AddExcitationVector1Internal(int excitation_idx, Vector &RHS
   // complex excitation weight of each port: the real part is added to RHS1r, and the
   // imaginary part (nonzero only for a complex excitation weight) is added to RHS1i. The
   // time domain excitation is real, so RHS1i is null in that case. Surface currents and
-  // current dipoles are real.
+  // current dipoles are real, except with a Floquet phase. The angular frequency is only
+  // used if this phase depends on it.
   MFEM_VERIFY(RHS1r.Size() == GetNDSpace().GetTrueVSize(),
               "Invalid T-vector size for AddExcitationVector1Internal!");
   MFEM_VERIFY(RHS1i == nullptr || RHS1i->Size() == GetNDSpace().GetTrueVSize(),
@@ -3413,14 +3464,17 @@ bool SpaceOperator::AddExcitationVector1Internal(int excitation_idx, Vector &RHS
 
   // Boundary sources
   SumVectorCoefficient fb(GetMesh().SpaceDimension()), fbi(GetMesh().SpaceDimension());
-  lumped_port_op.AddExcitationBdrCoefficients(excitation_idx, fb, fbi, time_harmonic);
-  surf_j_op.AddExcitationBdrCoefficients(fb);  // No excitation_idx — currently in all
+  lumped_port_op.AddExcitationBdrCoefficients(excitation_idx, fb, fbi, time_harmonic,
+                                              omega);
+  // No excitation_idx — currently in all
+  surf_j_op.AddExcitationBdrCoefficients(fb, fbi, omega);
 
   // Domain sources (current dipoles) - use integrator-based approach
   bool has_current_dipoles = !current_dipole_op.Empty();
 
   // The emptiness flags must agree on all ranks, since the assembly and the multiplication
   // by the prolongation matrix below are collective.
+  const bool complex_dipoles = current_dipole_op.HasFloquetPhase();
   int empty[3] = {(fb.empty()), (!has_current_dipoles), (fbi.empty())};
   Mpi::GlobalMin(3, empty, GetComm());
   if (empty[0] && empty[1] && empty[2])
@@ -3430,7 +3484,7 @@ bool SpaceOperator::AddExcitationVector1Internal(int excitation_idx, Vector &RHS
 
   // A complex excitation is not defined for a real (time domain) vector. This is checked
   // for the configuration, so it should not be reached.
-  MFEM_VERIFY(empty[2] || RHS1i != nullptr,
+  MFEM_VERIFY((empty[2] && !complex_dipoles) || RHS1i != nullptr,
               "A complex excitation weight (ExcitationPhase not a multiple of 180 "
               "degrees) is not supported for real (time domain) excitations!");
 
@@ -3444,6 +3498,11 @@ bool SpaceOperator::AddExcitationVector1Internal(int excitation_idx, Vector &RHS
   attr_list.Unique();
   auto marker = mesh::AttrToMarker(bdr_attr_max, attr_list);
 
+  std::optional<mfem::ParLinearForm> rhs1i;
+  if (!empty[2] || complex_dipoles)
+  {
+    rhs1i.emplace(&GetNDSpace().Get());
+  }
   if (!empty[0] || !empty[1])
   {
     mfem::ParLinearForm rhs1(&GetNDSpace().Get());
@@ -3457,7 +3516,8 @@ bool SpaceOperator::AddExcitationVector1Internal(int excitation_idx, Vector &RHS
     // Add domain integrators for current dipoles
     if (!empty[1])
     {
-      current_dipole_op.AddExcitationDomainIntegrators(rhs1);
+      current_dipole_op.AddExcitationDomainIntegrators(rhs1, rhs1i ? &*rhs1i : nullptr,
+                                                       omega);
     }
 
     rhs1.UseFastAssembly(false);
@@ -3467,16 +3527,18 @@ bool SpaceOperator::AddExcitationVector1Internal(int excitation_idx, Vector &RHS
     GetNDSpace().GetProlongationMatrix()->AddMultTranspose(rhs1, RHS1r);
   }
 
-  // Imaginary part of the lumped port boundary sources.
-  if (!empty[2])
+  // Imaginary part of the boundary sources, and of the current dipoles added above.
+  if (rhs1i)
   {
-    mfem::ParLinearForm rhs1i(&GetNDSpace().Get());
-    rhs1i.AddBoundaryIntegrator(new VectorFEBoundaryLFIntegrator(fbi), marker);
-    rhs1i.UseFastAssembly(false);
-    rhs1i.UseDevice(false);
-    rhs1i.Assemble();
-    rhs1i.UseDevice(true);
-    GetNDSpace().GetProlongationMatrix()->AddMultTranspose(rhs1i, *RHS1i);
+    if (!empty[2])
+    {
+      rhs1i->AddBoundaryIntegrator(new VectorFEBoundaryLFIntegrator(fbi), marker);
+    }
+    rhs1i->UseFastAssembly(false);
+    rhs1i->UseDevice(false);
+    rhs1i->Assemble();
+    rhs1i->UseDevice(true);
+    GetNDSpace().GetProlongationMatrix()->AddMultTranspose(*rhs1i, *RHS1i);
   }
   return true;
 }

@@ -1270,8 +1270,9 @@ void IoData::CheckConfiguration()
   // Krylov solver can report convergence to a meaningless solution.
   MFEM_VERIFY(!has_pml || solver.linear.type != LinearSolver::AMS,
               "PML regions are not supported with the AMS linear solver! Use a sparse "
-              "direct solver (\"Type\": \"SuperLU\", \"STRUMPACK\", or \"MUMPS\"), "
-              "which requires building Palace with SuperLU_DIST, STRUMPACK, or MUMPS.");
+              "direct solver (\"Type\": \"SuperLU\", \"STRUMPACK\", \"MUMPS\", or "
+              "\"cuDSS\"), which requires building Palace with SuperLU_DIST, STRUMPACK, "
+              "MUMPS, or cuDSS.");
   if (solver.linear.pml_subdomain_solver != PMLSubdomainSolver::NONE &&
       solver.linear.mg_max_levels == 1)
   {
