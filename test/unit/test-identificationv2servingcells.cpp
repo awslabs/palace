@@ -3300,7 +3300,7 @@ TEST_CASE("IdentificationV2 serving THE POTENTIALS' DEVICE CELLS A GROUP AT A TI
 {
   // Tetrahedra of [-1, 6] x [-0.75, 0.75]^2 (order 2) in slabs of x over the ranks (at 8
   // ranks the last hold no rules). Five parts on two geometries, A (slots 0 and 1) and B
-  // (slot 0's segment longer), and two spaces: the cells A, A, B, A on space S and A on S2
+  // (slot 0 on another line), and two spaces: the cells A, A, B, A on space S and A on S2
   // form the groups {0, 1}, {2}, {3}, {4}: four builds, each group's parts on ONE table;
   // all on A and S: one group, one build. Against DeviceCellRules a part and
   // DeviceCellEnergies with a table of its own: every record's numbers BIT FOR BIT, each
@@ -3355,7 +3355,11 @@ TEST_CASE("IdentificationV2 serving THE POTENTIALS' DEVICE CELLS A GROUP AT A TI
       DeviceCells c;
       c.segments = {{0, {0.25, 0.25, 0.0}, {1.5, 0.0, 0.0}},
                     {1, {3.0, -0.25, 0.125}, {0.0, 0.0, 0.5}}};
-      c.segments[0].direction[0] += (two && f == 2) ? 2.5 : 0.0;  // B
+      // B: slot 0 on another line (other cut points from its first element on).
+      if (two && f == 2)
+      {
+        c.segments[0] = {0, {0.4, -0.3, 0.2}, {1.2, 0.05, -0.1}};
+      }
       c.slots = {0, 1}, c.record = {std::int64_t(2 * f), std::int64_t(2 * f + 1)};
       c.radius = 0.3, c.tie_tolerance = 1e-12, c.boundary_wedges = std::int64_t(f + 1);
       return c;
