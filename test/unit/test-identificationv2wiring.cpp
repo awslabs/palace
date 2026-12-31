@@ -500,14 +500,40 @@ TEST_CASE(
       }
       names.push_back("3d/no-such-build");
     }
-    int blocks = 0;
-    const auto files = SpreadEntryFiles(comm, store, names, blocks);
+    EntryFilesReadings readings;
+    const auto files = SpreadEntryFiles(comm, store, names, readings);
     if (!Mpi::Root(comm))
     {
       CHECK(files.empty());
+      CHECK(readings.blocks == 0);
       continue;
     }
-    CHECK(blocks == Mpi::Size(comm));
+    CHECK(readings.blocks == Mpi::Size(comm));
+    // The readings: the largest block's calls by a file's path, as the store has them
+    // (three a name whose entry.json is a file: opened, sized, entry.npz looked for; two
+    // else, as for the name no store holds); the slowest rank's seconds a rank's, no fewer
+    // than the median's.
+    const auto P = static_cast<std::int64_t>(Mpi::Size(comm));
+    const auto N = static_cast<std::int64_t>(names.size());
+    const auto calls_of = [&](std::int64_t k)
+    { return fs::is_regular_file(store / names[k] / "entry.json") ? 3 : 2; };
+    std::int64_t most = 0;
+    for (std::int64_t r = 0; r < P; r++)
+    {
+      std::int64_t block = 0;
+      for (std::int64_t k = N * r / P; k < N * (r + 1) / P; k++)
+      {
+        std::int64_t made = 0;
+        ReadEntryFiles(store, names[k], &made);
+        CHECK(made == calls_of(k));
+        block += calls_of(k);
+      }
+      most = std::max(most, block);
+    }
+    CHECK(readings.most_operations == most);
+    CHECK((readings.slowest_rank >= 0 && readings.slowest_rank < P));
+    CHECK(readings.slowest_seconds >= readings.median_seconds);
+    CHECK(readings.median_seconds >= 0.0);
     REQUIRE(files.size() == std::set<std::string>(names.begin(), names.end()).size());
     for (const auto &name : names)
     {

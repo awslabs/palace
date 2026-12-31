@@ -1,6 +1,6 @@
 # Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
 # SPDX-License-Identifier: Apache-2.0
-"""THE FAR RECIPE'S SEAM IN THE WINDOW MESHER (devcut/mesher.jl: the 17th and 18th job tokens, far_plane_sizes and the
+"""THE FAR RECIPE'S SEAM IN THE WINDOW MESHER (devcut/mesher.jl: the 17th to 19th job tokens, far_plane_sizes and the
 per-plane thick meshes): the package's synthetic two-plane problem, its facing sheet notched by a 1.5-um gap (a quarter of
 it, 0.375 um, caps faced-sheet's columns at 1.5 t: a column factor that is no power of two), cut and meshed by its worker
 at the base recipe in the three far forms (law, faced-sheet, today's far mesh), each with the cure's ends. Per plane: the
@@ -9,7 +9,8 @@ times the record's column factor; under the law each plane's law at its own dist
 the planes' spacing on the faced one); faced-sheet's own plane = today's far mesh's, byte for byte; the thin mesh the same
 in the three forms. THE ONE-PLANE BRANCH (FarMesherSeamOnePlane: the facing sheet over the whole box, one plan mesh): in law
 and faced-sheet the cure's ends reach that mesh (two matched, a third off every curve listed), its record's shortest
-interval is the mesh's, the law reaches it under the law alone. Needs julia with the window mesher's environment
+interval is the mesh's, the law reaches it under the law alone. A job with the 19th token (the attempt's r for the cure's
+fold) writes a mesh record with the keys of a job without it. Needs julia with the window mesher's environment
 (devcut.tests.mesher_env); about 3 minutes, one core."""
 import hashlib
 import json
@@ -81,6 +82,8 @@ class FarMesherSeam(unittest.TestCase):
             for form in FORMS:
                 cls.done[form] = w.job(wd, form, cls.nums, mesh.JOB_TIMEOUT_S, z_interval_max_um=recipe.WALL_DZ_MAX_R * P["R"],
                                        far_form=form, cure_ends=cls.ends)
+            cls.fold = w.job(wd, "fold", cls.nums, mesh.JOB_TIMEOUT_S, z_interval_max_um=recipe.WALL_DZ_MAX_R * P["R"],
+                             far_form=recipe.FAR_FACED_SHEET, cure_ends=cls.ends, cure_r_um=0.5 * float(cls.nums[0]))
         finally:
             w.stop()
         cls.own = next(q["name"] for q in cls.facts["planes"] if abs(q["z"] - cls.facts["claim_z"]) < 1e-6)
@@ -146,6 +149,11 @@ class FarMesherSeam(unittest.TestCase):
         self.assertEqual(len({h[(f, "L2")] for f in FORMS}), 3)   # the faced plane: one mesh a form
         self.assertNotEqual(h[(recipe.FAR_LAW, "L1")], h[(recipe.FAR_TODAY, "L1")])   # the law on the own plane
         self.assertEqual(len({sha(os.path.join(self.wd, "thin-%s.msh2" % f)) for f in FORMS}), 1)
+
+    def test_the_attempt_s_fold_r_leaves_the_mesh_record_as_without_it(self):   # the 19th token: read, never recorded
+        rec, ref = self.job("fold"), self.job(recipe.FAR_FACED_SHEET)   # (the attempt's r is the build record's own)
+        self.assertEqual((self.fold, sorted(rec)), ("DONE", sorted(ref)))
+        self.assertNotIn("cure_fold_r_um", rec)
 
 
 @unittest.skipUnless(mesher_env.READY, mesher_env.WHY)
