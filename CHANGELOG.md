@@ -215,6 +215,9 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     use on CPUs, read only the six independent entries of the symmetric material tensors.
     This takes 1% to 3% off the run time of large models.
     [PR 1399](https://github.com/awslabs/palace/pull/1399).
+  - Straight-sided meshes get their nodes once they are distributed, which makes the mesh
+    setup faster and uses less memory on the root process.
+    [PR 1457](https://github.com/awslabs/palace/pull/1457).
 
 #### Bug Fixes
 
@@ -431,6 +434,10 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
   - Fixed `config["Solver"]["Linear"]["DropSmallEntries"]` on GPUs, where the sparse direct
     solver got a corrupted matrix. With cuDSS, the simulation crashed in the factorization.
     [PR 1333](https://github.com/awslabs/palace/pull/1333).
+  - Fixed `config["Model"]["CrackDisplacementFactor"]` for 2D meshes with
+    `config["Model"]["RemoveCurvature"]`, and the serial refinement of straight-sided
+    pyramids, which crashed.
+    [PR 1457](https://github.com/awslabs/palace/pull/1457).
 
 #### Documentation
 
