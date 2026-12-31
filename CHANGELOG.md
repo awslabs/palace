@@ -75,6 +75,15 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     A driven sweep's post-processed point whose frequency is not the sample of the index
     it hands the choice of `"CorrectedFrequencies"` stops by name on every rank; the key's
     refusal at load where the run holds no new route is named in every rank's stop.
+  - WITH `"StoredModelPlacing": "ByEnergy"` EVERY TARGET ROW IS COVERED AS A TOTAL IS
+    (values change only where the rule acts; `"All"` and the key absent unchanged): a
+    field also keeps, for each unboxed target entry, the owners holding most of the row's
+    own thin near-edge energy until those left out hold at most 1e-4 of it (no count), so
+    that a small feature whose owners hold a few millionths of their type's energy is no
+    longer left to the sample; every owner booked before is booked, the sample drawn as
+    before over the owners the types' and the boxes' lines leave. The field's log line
+    reads `the target entries' own lines keep N owners, M of them beyond the Types' and the
+    boxes' lines` (it read `would keep N owners, M of them not placed`).
 
   - THE CHOLESKY FRONTS OF STRUMPACK, CHOSEN BY THE PROBLEM TYPE (rulings CF-R1, CF-R2,
     CF-R11): for the symmetric positive definite matrix of an electrostatic or transient
