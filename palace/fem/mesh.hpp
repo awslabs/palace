@@ -36,6 +36,9 @@ struct CeedGeomFactorData
   // Dimension of this element topology and space dimension of the underlying mesh.
   int dim, space_dim;
 
+  // Whether all elements are affine, with geometry factors stored once per element.
+  bool affine;
+
   // Domain or boundary indices from the mesh used to construct Ceed objects with these
   // geometry factors, in the original mesh order. active_indices contains positions in
   // indices for the shared active-domain or active-boundary subset, in the same order
@@ -46,8 +49,9 @@ struct CeedGeomFactorData
   // space_dim x dim, stored column-major by component. For 3D domain elements, this is
   // followed by the physical coordinates x of the quadrature points for the geometry
   // factor data restricted to elements of given attributes (see
-  // Mesh::GetCeedGeomFactorData). The vector uses the libCEED backend's strided layout
-  // (CEED_STRIDES_BACKEND) and is only accessed through the restrictions below.
+  // Mesh::GetCeedGeomFactorData). For affine elements, the quadrature points are replaced
+  // by two points with weights w = 0 and 1. The vector uses the libCEED backend's strided
+  // layout (CEED_STRIDES_BACKEND) and is only accessed through the restrictions below.
   CeedVector geom_data;
 
   // Element restrictions for all geometry factors and the shared subset. Both address the
@@ -246,6 +250,8 @@ public:
     return bdr_attr_max;
   }
 
+  // Geometry factor data of the domain and boundary elements. The affine domain elements of
+  // each geometry type are separate from the others.
   const ceed::GeometryObjectMap<ceed::CeedGeomFactorData> &
   GetCeedGeomFactorData(Ceed ceed) const;
 
@@ -254,7 +260,8 @@ public:
   // BilinearForm::AddDomainIntegratorOnAttributes). For 3D elements, it also stores the
   // physical coordinates of the quadrature points, for QFunctions with spatially varying
   // coefficients (such as the PML material tensors). The shared element subsets do not
-  // apply to this data (its active subset is empty).
+  // apply to this data (its active subset is empty). With an empty list, this is the data
+  // of all elements, without separate affine elements.
   const ceed::GeometryObjectMap<ceed::CeedGeomFactorData> &
   GetCeedGeomFactorData(Ceed ceed, const std::vector<int> &attr_list) const;
 

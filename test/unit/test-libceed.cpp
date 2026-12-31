@@ -420,6 +420,18 @@ void TestCeedOperator(DiscreteLinearOperator &op_test, mfem::DiscreteLinearOpera
   TestCeedOperator(op_test, op_ref, true, true, scaling);
 }
 
+// Curve the elements of the mesh, all or those at x > 0.
+void CurveMesh(Mesh &mesh, bool all = false)
+{
+  mesh.Get().SetCurvature(2);
+  mesh.Get().Transform(
+      [all](const mfem::Vector &x, mfem::Vector &y)
+      {
+        y = x;
+        y(0) += 0.05 * std::max(x(0), all ? 1.0 : 0.0) * std::sin(2.0 * x.Sum());
+      });
+}
+
 // Quadrature data assembly splits an integrator into a build QFunction, which writes the
 // per-quadrature-point tensor into a cache, and a generic apply QFunction which consumes
 // it. The two must agree on how that cache is laid out: a wrong block offset in a build
@@ -2356,8 +2368,13 @@ TEST_CASE("libCEED Quadrature Data Assembly", "[libCEED][Serial][Parallel]")
   auto mesh_file =
       GENERATE("star-quad.mesh", "star-tri.mesh", "fichera-hex.mesh", "fichera-tet.mesh");
   auto order = GENERATE(1, 2);
+  auto curved = GENERATE(false, true);
   const auto comm = MPI_COMM_WORLD;
   auto mesh = Initialize(comm, TestMeshPath(mesh_file), 0, false);
+  if (curved)
+  {
+    CurveMesh(mesh);
+  }
   const int dim = mesh.Dimension();
 
   // Match MFEM's default integration orders.
@@ -2366,7 +2383,28 @@ TEST_CASE("libCEED Quadrature Data Assembly", "[libCEED][Serial][Parallel]")
   fem::DefaultIntegrationOrder::q_order_extra_pk = 0;
   fem::DefaultIntegrationOrder::q_order_extra_qk = 0;
 
-  INFO("Mesh: " << mesh_file << "\nOrder: " << order);
+  INFO("Mesh: " << mesh_file << "\nOrder: " << order << "\nCurved: " << curved);
+
+  // The geometry factors of affine elements are stored once per element, at two nodes. The
+  // quadrilaterals of the mesh are not exactly parallelograms.
+  if (!mfem::Device::Allows(mfem::Backend::DEVICE_MASK) &&
+      std::string(mesh_file) != "star-quad.mesh")
+  {
+    int count[2] = {0, 0};
+    for (Ceed ceed : ceed::internal::GetCeedObjects())
+    {
+      for (const auto &[geom, data] : mesh.GetCeedGeomFactorData(ceed))
+      {
+        if (mfem::Geometry::Dimension[geom] == dim)
+        {
+          count[data.affine] += data.indices.size();
+        }
+      }
+    }
+    Mpi::GlobalSum(2, count, comm);
+    CHECK((count[0] > 0) == curved);
+    CHECK(count[1] > 0);
+  }
 
   auto Q = BuildCoefficient(mesh, false, CoeffType::Scalar);
   auto MQ = BuildCoefficient(mesh, false, CoeffType::Matrix);
@@ -2731,7 +2769,8 @@ TEST_CASE("libCEED packed complex QData application",
         false, false, false, false, false, true},
        {"H(div) pair over a subset and a second imaginary mass term", "fichera-tet.mesh", 1,
         false, false, false, false, true, false, true}}));
-  CAPTURE(name);
+  const bool curved = GENERATE(false, true);
+  CAPTURE(name, curved);
   // BilinearForm labels square operators symmetric; the nonsymmetric coefficient case
   // therefore exercises forward application only.
   const bool inherited = !nested && !nonsymmetric;
@@ -2748,6 +2787,10 @@ TEST_CASE("libCEED packed complex QData application",
         mfem::Mesh::MakeCartesian3D(Mpi::Size(Mpi::World()), 1, 1, mfem::Element::PYRAMID);
     return Mesh(Mpi::World(), smesh);
   }();
+  if (curved)
+  {
+    CurveMesh(mesh);
+  }
   std::unique_ptr<mfem::FiniteElementCollection> fec;
   if (curl)
   {
@@ -2913,7 +2956,8 @@ TEST_CASE("libCEED packed complex QData application",
   {
     // Verify both restriction clone paths: ND face transformations and RT signs.
     Ceed ceed = ceed::internal::GetCeedObjects()[0];
-    const auto &geom = mesh.GetCeedGeomFactorData(ceed).at(mfem::Geometry::TETRAHEDRON);
+    const auto &geom =
+        mesh.GetCeedGeomFactorData(ceed).find(mfem::Geometry::TETRAHEDRON)->second;
     CeedRestrictionType type;
     REQUIRE(CeedElemRestrictionGetType(
                 fespace.GetCeedElemRestriction(ceed, mfem::Geometry::TETRAHEDRON, geom),
@@ -3138,6 +3182,10 @@ TEST_CASE("libCEED packed complex input fallbacks",
     ar.AssembleQuadratureData();
     ai.AssembleQuadratureData();
   }
+  else
+  {
+    CurveMesh(mesh, true);  // Affine elements always use quadrature data
+  }
   auto real = ar.PartialAssemble(), imag = ai.PartialAssemble();
   auto ref_real = ar.PartialAssemble(), ref_imag = ai.PartialAssemble();
   if (scaled)
@@ -3314,6 +3362,11 @@ TEST_CASE("libCEED Zero-Coefficient Element Skipping", "[libCEED][Serial][Parall
   BilinearForm::pa_order_threshold = 1;
 
   INFO("Mesh: " << mesh_file);
+  if (dim == 2)
+  {
+    // Checks the shared geometry data, which operators on affine elements do not use.
+    CurveMesh(mesh, true);
+  }
 
   // Coefficients which are stored for every attribute but are exactly zero outside of every
   // active_stride-th one, as for a material property (such as a loss tangent) which
@@ -3444,6 +3497,42 @@ TEST_CASE("libCEED Zero-Coefficient Element Skipping", "[libCEED][Serial][Parall
     REQUIRE_THROWS(mesh.SetCeedActiveAttributes(other_attr, active_bdr_attr));
     REQUIRE(mesh.GetCeedActiveAttributes(false) == lossy_attr);
   }
+}
+
+// libCEED composite operators have at most 16 sub-operators. A form which would need more
+// for separate affine and curved elements uses the same sub-operators for both.
+TEST_CASE("libCEED Sub-Operator Limit", "[libCEED][Serial][Parallel]")
+{
+  const auto comm = MPI_COMM_WORLD;
+  auto mesh = Initialize(comm, TestMeshPath("fichera-tet.mesh"), 0, false);
+  CurveMesh(mesh);
+  fem::DefaultIntegrationOrder::p_trial = 2;
+  fem::DefaultIntegrationOrder::q_order_jac = true;
+  fem::DefaultIntegrationOrder::q_order_extra_pk = 0;
+  fem::DefaultIntegrationOrder::q_order_extra_qk = 0;
+  BilinearForm::pa_order_threshold = 1;
+
+  mfem::H1_FECollection fec(2, mesh.Dimension());
+  FiniteElementSpace fespace(mesh, &fec);
+  auto Assemble = [&fespace](int num_integ)
+  {
+    BilinearForm a(fespace);
+    for (int i = 0; i < num_integ; i++)
+    {
+      a.AddDomainIntegrator<MassIntegrator>();
+    }
+    return a.PartialAssemble();
+  };
+  constexpr int num_integ = 9;
+  Vector x(fespace.GetVSize()), y(fespace.GetVSize()), y_ref(fespace.GetVSize());
+  x.UseDevice(true);
+  y.UseDevice(true);
+  y_ref.UseDevice(true);
+  x.Randomize(1);
+  Assemble(1)->Mult(x, y_ref);
+  Assemble(num_integ)->Mult(x, y);
+  y.Add(-num_integ, y_ref);
+  CHECK(y.Normlinf() <= 1.0e-12 * y_ref.Normlinf());
 }
 
 TEST_CASE("3D libCEED Benchmarks", "[libCEED][Benchmark][Serial][Parallel]")

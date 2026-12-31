@@ -31,6 +31,11 @@ protected:
   // List of domain and boundary integrators making up the bilinear form.
   std::vector<std::unique_ptr<BilinearFormIntegrator>> domain_integs, boundary_integs;
 
+  // The domain integrators for the affine elements. There, the quadrature data is stored
+  // once per element and is faster to apply than the geometry factors, so these integrators
+  // always assemble it.
+  std::vector<std::unique_ptr<BilinearFormIntegrator>> affine_domain_integs;
+
   // For each domain integrator, the (global, sorted) domain attributes of the elements to
   // which its assembly is restricted (all elements if empty).
   std::vector<std::vector<int>> domain_integ_attr;
@@ -62,6 +67,8 @@ public:
   template <typename T, typename... U>
   void AddDomainIntegrator(U &&...args)
   {
+    affine_domain_integs.push_back(std::make_unique<T>(args...));
+    affine_domain_integs.back()->AssembleQuadratureData();
     domain_integs.push_back(std::make_unique<T>(std::forward<U>(args)...));
     domain_integ_attr.emplace_back();
   }
@@ -76,6 +83,7 @@ public:
                 "Domain integrator restricted to an empty list of attributes!");
     std::ranges::sort(attr_list);
     attr_list.erase(std::ranges::unique(attr_list).begin(), attr_list.end());
+    affine_domain_integs.emplace_back();
     domain_integs.push_back(std::make_unique<T>(std::forward<U>(args)...));
     domain_integ_attr.push_back(std::move(attr_list));
   }

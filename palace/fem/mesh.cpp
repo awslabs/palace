@@ -6,11 +6,13 @@
 #include <algorithm>
 #include <cmath>
 #include <functional>
+#include <map>
 #include <utility>
 #include <ceed/backend.h>
 #include "fem/brokenspace.hpp"
 #include "fem/coefficient.hpp"
 #include "fem/fespace.hpp"
+#include "fem/integrator.hpp"
 #include "fem/libceed/integrator.hpp"
 #include "utils/communication.hpp"
 #include "utils/omp.hpp"
@@ -108,40 +110,66 @@ auto BuildCeedBdrAttributes(const mfem::ParMesh &mesh)
   return loc_bdr_attr;
 }
 
-auto GetElementIndices(const mfem::ParMesh &mesh, bool use_bdr, int start, int stop)
+// Return whether the geometry factors of an element are stored once for all of its
+// quadrature points (see AssembleGeometryData): adj(J)ᵀ / |J| must be constant. The
+// tolerance allows for the rounding errors in thin elements, and is far below the variation
+// in curved elements. The CPU backends copy the passive inputs of every operator into their
+// element layout, so this saves most of that memory. The GPU backends read the factors in
+// place, and keep them at the points.
+bool IsAffine(const mfem::Mesh &mesh, mfem::Geometry::Type geom, int e)
 {
-  // Count the number of elements of each type in the local mesh.
-  std::unordered_map<mfem::Geometry::Type, int> counts;
+  if (mfem::Device::Allows(mfem::Backend::DEVICE_MASK) ||
+      mfem::IntRules.Get(geom, fem::DefaultIntegrationOrder::Get(mesh, geom))
+              .GetNPoints() <= 2)
+  {
+    return false;
+  }
+  mfem::IsoparametricTransformation T;
+  if (mfem::Geometry::Dimension[geom] == mesh.Dimension())
+  {
+    mesh.GetElementTransformation(e, &T);
+  }
+  else
+  {
+    mesh.GetBdrElementTransformation(e, &T);
+  }
+  // The nodes of an affine element are the images of its reference nodes for a constant J.
+  T.SetIntPoint(&mfem::Geometries.GetCenter(geom));
+  const mfem::DenseMatrix &J = T.Jacobian(), &X = T.GetPointMat();
+  const mfem::IntegrationRule &nodes = T.GetFE()->GetNodes();
+  const double J_inv = T.InverseJacobian().MaxMaxNorm();
+  for (int i = 1; i < nodes.GetNPoints(); i++)
+  {
+    double dxi[3], dxi0[3];
+    nodes.IntPoint(i).Get(dxi, J.Width());
+    nodes.IntPoint(0).Get(dxi0, J.Width());
+    for (int d = 0; d < J.Height(); d++)
+    {
+      double diff = X(d, i) - X(d, 0);
+      for (int k = 0; k < J.Width(); k++)
+      {
+        diff -= J(d, k) * (dxi[k] - dxi0[k]);
+      }
+      if (!(std::abs(diff) * J_inv <= 1.0e-9))
+      {
+        return false;
+      }
+    }
+  }
+  return true;
+}
+
+// Return the elements of each geometry type. With separate_affine, the affine elements
+// (true) are separate from the others (false).
+auto GetElementIndices(const mfem::ParMesh &mesh, bool use_bdr, int start, int stop,
+                       bool separate_affine)
+{
+  std::map<std::pair<mfem::Geometry::Type, bool>, std::vector<int>> element_indices;
   for (int i = start; i < stop; i++)
   {
     const auto geom = use_bdr ? mesh.GetBdrElementGeometry(i) : mesh.GetElementGeometry(i);
-    auto it = counts.find(geom);
-    if (it == counts.end())
-    {
-      counts[geom] = 1;
-    }
-    else
-    {
-      it->second++;
-    }
+    element_indices[{geom, separate_affine && IsAffine(mesh, geom, i)}].push_back(i);
   }
-
-  // Populate the indices arrays for each element geometry.
-  std::unordered_map<mfem::Geometry::Type, int> offsets;
-  std::unordered_map<mfem::Geometry::Type, std::vector<int>> element_indices;
-  for (const auto &[geom, count] : counts)
-  {
-    offsets[geom] = 0;
-    element_indices[geom].resize(count);
-  }
-  for (int i = start; i < stop; i++)
-  {
-    const auto geom = use_bdr ? mesh.GetBdrElementGeometry(i) : mesh.GetElementGeometry(i);
-    auto &offset = offsets[geom];
-    auto &indices = element_indices[geom];
-    indices[offset++] = i;
-  }
-
   return element_indices;
 }
 
@@ -217,7 +245,8 @@ auto GetElementAttributes(const std::vector<int> &indices,
   for (std::size_t i = 0; i < indices.size(); i++)
   {
     const int attr = GetCeedAttribute(indices[i]);
-    elem_attr[i] = attr;
+    // The QFunctions truncate the attribute, after an interpolation with rounding errors.
+    elem_attr[i] = attr + 0.5;
     if (std::binary_search(active_attr.begin(), active_attr.end(), attr))
     {
       active_indices.push_back(static_cast<int>(i));
@@ -240,10 +269,22 @@ auto AssembleGeometryData(Ceed ceed, mfem::Geometry::Type geom, std::vector<int>
   data.indices = std::move(indices);
   data.active_indices = std::move(active_indices);
   const std::size_t num_elem = data.indices.size();
-  // Construct mesh node element restriction and basis.
-  CeedElemRestriction mesh_restr =
-      FiniteElementSpace::BuildCeedElemRestriction(mesh_fespace, ceed, geom, data.indices);
-  CeedBasis mesh_basis = FiniteElementSpace::BuildCeedBasis(mesh_fespace, ceed, geom);
+  // Construct mesh node element restriction and basis. The factors of affine elements are
+  // computed for quadrature weights of 0 and 1, which gives them for any weight. The point
+  // is inside of all reference elements, and its basis has the native ordering.
+  static const auto affine_rule = []()
+  {
+    mfem::IntegrationRule rule(2);
+    rule.IntPoint(0).Set(0.25, 0.25, 0.25, 0.0);
+    rule.IntPoint(1).Set(0.25, 0.25, 0.25, 1.0);
+    return rule;
+  }();
+  data.affine = !coords && std::ranges::all_of(data.indices, [&](int e)
+                                               { return IsAffine(mesh, geom, e); });
+  CeedElemRestriction mesh_restr = FiniteElementSpace::BuildCeedElemRestriction(
+      mesh_fespace, ceed, geom, data.indices, data.affine);
+  CeedBasis mesh_basis = FiniteElementSpace::BuildCeedBasis(
+      mesh_fespace, ceed, geom, data.affine ? &affine_rule : nullptr);
   CeedVector mesh_nodes_vec;
   ceed::InitCeedVector(mesh_nodes, ceed, &mesh_nodes_vec);
   CeedInt num_qpts;
@@ -316,7 +357,7 @@ auto BuildCeedGeomFactorData(
     const mfem::ParMesh &mesh, const std::unordered_map<int, int> &loc_attr,
     const std::unordered_map<int, std::unordered_map<int, int>> &loc_bdr_attr,
     const std::vector<int> &active_attr, const std::vector<int> &active_bdr_attr, Ceed ceed,
-    bool ceed_from_self, const std::vector<int> *attr_list = nullptr)
+    bool ceed_from_self, bool separate_affine, const std::vector<int> *attr_list = nullptr)
 {
   // With attr_list, only the domain elements of the given (sorted) attributes, with the
   // quadrature point coordinates and without the shared element subsets.
@@ -345,9 +386,10 @@ auto BuildCeedGeomFactorData(
     constexpr bool use_bdr = false;
     auto GetCeedAttribute = GetCeedDomainAttributeMap(mesh, loc_attr, loc_bdr_attr,
                                                       ceed_from_self, FET, T1, T2);
-    auto element_indices = GetElementIndices(mesh, use_bdr, start, stop);
-    for (auto &[geom, indices] : element_indices)
+    auto element_indices = GetElementIndices(mesh, use_bdr, start, stop, separate_affine);
+    for (auto &[key, indices] : element_indices)
     {
+      const auto geom = key.first;
       if (attr_list)
       {
         std::erase_if(
@@ -379,9 +421,10 @@ auto BuildCeedGeomFactorData(
     const int stop = std::min(start + stride, nbe);
     constexpr bool use_bdr = true;
     auto GetCeedAttribute = GetCeedBdrAttributeMap(mesh, loc_bdr_attr, FET, T1, T2);
-    auto element_indices = GetElementIndices(mesh, use_bdr, start, stop);
-    for (auto &[geom, indices] : element_indices)
+    auto element_indices = GetElementIndices(mesh, use_bdr, start, stop, false);
+    for (auto &[key, indices] : element_indices)
     {
+      const auto geom = key.first;
       auto [active_indices, elem_attr] =
           GetElementAttributes(indices, GetCeedAttribute, active_bdr_attr);
       geom_data_map.emplace(geom, AssembleGeometryData(ceed, geom, indices, active_indices,
@@ -403,7 +446,7 @@ Mesh::GetCeedGeomFactorData(Ceed ceed) const
   if (geom_data_map.empty() && !loc_attr.empty())
   {
     geom_data_map = BuildCeedGeomFactorData(*mesh, loc_attr, loc_bdr_attr, active_attr,
-                                            active_bdr_attr, ceed, ceed_from_self);
+                                            active_bdr_attr, ceed, ceed_from_self, true);
   }
   return geom_data_map;
 }
@@ -451,9 +494,9 @@ Mesh::GetCeedGeomFactorData(Ceed ceed, const std::vector<int> &attr_list) const
   }
   if (!geom_data_map->has_value())
   {
-    *geom_data_map =
-        BuildCeedGeomFactorData(*mesh, loc_attr, loc_bdr_attr, active_attr, active_bdr_attr,
-                                ceed, ceed_from_self, &attr_list);
+    *geom_data_map = BuildCeedGeomFactorData(*mesh, loc_attr, loc_bdr_attr, active_attr,
+                                             active_bdr_attr, ceed, ceed_from_self, false,
+                                             attr_list.empty() ? nullptr : &attr_list);
   }
   return **geom_data_map;
 }
