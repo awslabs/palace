@@ -146,6 +146,8 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
   - Eigenmode GPU solves without field output now also stage the converged eigenvectors in
     host memory and release the eigensolver and matrix device allocations before
     postprocessing.
+  - Eigenmode solves construct the error estimator after the eigenvalue solve, which lowers
+    the peak memory. [PR 1448](https://github.com/awslabs/palace/pull/1448).
   - At `Problem.Verbose: 0`, mesh reports show the global element count and omit the
     detailed quality statistics. [PR 1316](https://github.com/awslabs/palace/pull/1316).
   - Added STRUMPACK patches for

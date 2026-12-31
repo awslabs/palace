@@ -715,15 +715,6 @@ EigenSolver::Solve(const std::vector<std::unique_ptr<Mesh>> &mesh) const
                "conductive regions.\n");
   }
 
-  // If using Floquet BCs, a correction term (kp x E) needs to be added to the B field.
-  std::unique_ptr<FloquetCorrSolver<ComplexVector>> floquet_corr;
-  if (space_op.GetMaterialOp().HasWaveVector())
-  {
-    floquet_corr = std::make_unique<FloquetCorrSolver<ComplexVector>>(
-        space_op.GetMaterialOp(), space_op.GetNDSpace(), space_op.GetRTSpace(),
-        iodata.solver.linear.tol, iodata.solver.linear.max_it, 0);
-  }
-
   // With adaptive mesh refinement, the SLEPc Krylov-Schur solver can start from the
   // eigenvectors of the previous solve (warm start), if the adaptation goes on and
   // WarmStartGate allows it.
@@ -893,10 +884,6 @@ EigenSolver::Solve(const std::vector<std::unique_ptr<Mesh>> &mesh) const
                                                 &space_op.GetH1Spaces());
   ksp->SetOperators(*A, *P);
   eigen->SetLinearSolver(*ksp);
-
-  // Initialize structures for storing and reducing the results of error estimation.
-  const FluxErrorEstimator<ComplexVector> estimator(space_op, iodata);
-  ErrorIndicator indicator;
 
   // Eigenvalue problem solve.
   BlockTimer bt1(Timer::EPS);
@@ -1166,6 +1153,21 @@ EigenSolver::Solve(const std::vector<std::unique_ptr<Mesh>> &mesh) const
     C.reset();
     M.reset();
   }
+
+  // The solvers for the postprocessing are constructed after the eigenvalue solve, so that
+  // they do not add to its memory. If using Floquet BCs, a correction term (kp x E) needs
+  // to be added to the B field.
+  std::unique_ptr<FloquetCorrSolver<ComplexVector>> floquet_corr;
+  if (space_op.GetMaterialOp().HasWaveVector())
+  {
+    floquet_corr = std::make_unique<FloquetCorrSolver<ComplexVector>>(
+        space_op.GetMaterialOp(), space_op.GetNDSpace(), space_op.GetRTSpace(),
+        iodata.solver.linear.tol, iodata.solver.linear.max_it, 0);
+  }
+
+  // Initialize structures for storing and reducing the results of error estimation.
+  const FluxErrorEstimator<ComplexVector> estimator(space_op, iodata);
+  ErrorIndicator indicator;
   Mpi::Print("\n");
 
   // A mode whose magnetic energy is negligible against its electric energy is a
