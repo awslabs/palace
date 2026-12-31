@@ -56,6 +56,18 @@ bool AnyNonEmpty(MPI_Comm comm,
   return any;
 }
 
+#if defined(MFEM_USE_STRUMPACK)
+// Ordering of the STRUMPACK solvers: the default is METIS, not PT-Scotch as for the coarse
+// solvers in 3D. The matrices are small, and with lossy metal the solves are more accurate
+// with METIS.
+SymbolicFactorization GetStrumpackOrdering(const config::LinearSolverData &linear)
+{
+  return (linear.sym_factorization == SymbolicFactorization::DEFAULT)
+             ? SymbolicFactorization::METIS
+             : linear.sym_factorization;
+}
+#endif
+
 #if defined(MFEM_USE_MUMPS)
 // Block low-rank compression tolerance of MUMPS: as for the other problem types
 // (ConfigurePreconditionerSolver in ksp.cpp), MUMPS compresses its factorization only with
@@ -724,7 +736,7 @@ void ModeEigenSolver::SetUpLinearSolver(MPI_Comm comm)
           // here): a mode solve factors a 2D matrix for few solves, so its cost is the
           // factorization, which the STRUMPACK default mapping by operations balances.
           return std::make_unique<StrumpackSolver>(
-              comm, linear.sym_factorization, linear.strumpack_compression_type,
+              comm, GetStrumpackOrdering(linear), linear.strumpack_compression_type,
               linear.strumpack_lr_tol, linear.strumpack_butterfly_l,
               linear.strumpack_lossy_precision, reorder_reuse, verbose - 1, false);
 #endif
@@ -816,7 +828,7 @@ void ModeEigenSolver::SetUpMultigridLinearSolver(MPI_Comm comm)
         // SetUpLinearSolver.
         return std::make_unique<MfemWrapperSolver<ComplexOperator>>(
             std::make_unique<StrumpackSolver>(
-                comm, linear.sym_factorization, linear.strumpack_compression_type,
+                comm, GetStrumpackOrdering(linear), linear.strumpack_compression_type,
                 linear.strumpack_lr_tol, linear.strumpack_butterfly_l,
                 linear.strumpack_lossy_precision, true, print, false),
             false, linear.complex_coarse_solve, linear.drop_small_entries,

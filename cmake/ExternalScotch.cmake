@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 
 #
-# Build Scotch and PT-Scotch (for the partition of meshes)
+# Build Scotch and PT-Scotch (for the partition of meshes and the ordering of STRUMPACK)
 #
 
 # Force build order
@@ -26,6 +26,7 @@ list(APPEND SCOTCH_OPTIONS
   "-DMPI_THREAD_MULTIPLE=OFF"
   "-DIDXSIZE=64"
   "-DINTSIZE=64"  # Also without PALACE_WITH_64BIT_INT, for meshes above ~5e8 elements
+  "-DSCOTCH_DETERMINISTIC=FULL"  # STRUMPACK's ordering must not depend on message timing
 )
 
 # The internal checks of a Debug build of Scotch reject valid graphs, and then it hangs

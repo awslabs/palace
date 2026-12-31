@@ -190,6 +190,10 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     than before, above all between nodes, so the solvers communicate less. Results can
     change slightly, since refinement can mark different elements.
     [PR 1130](https://github.com/awslabs/palace/pull/1130).
+  - STRUMPACK orders the matrices of the coarse solver with PT-Scotch, in parallel, instead
+    of with METIS on one process, which takes much less time for large matrices.
+    `config["Solver"]["Linear"]["ColumnOrdering"]: "METIS"` restores the previous ordering.
+    SchemaVer 7-1-1 [PR 1449](https://github.com/awslabs/palace/pull/1449).
 
 #### Bug Fixes
 

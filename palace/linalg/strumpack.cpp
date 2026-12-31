@@ -111,9 +111,12 @@ StrumpackSolverBase<StrumpackSolverType>::StrumpackSolverBase(
       break;
     case SymbolicFactorization::RCM:
       this->SetReorderingStrategy(strumpack::ReorderingStrategy::RCM);
+      break;
     case SymbolicFactorization::PORD:
     case SymbolicFactorization::DEFAULT:
-      // Should have good default.
+#if defined(STRUMPACK_USE_PTSCOTCH)
+      this->SetReorderingStrategy(strumpack::ReorderingStrategy::PTSCOTCH);
+#endif
       break;
   }
   this->SetReorderingReuse(
@@ -132,6 +135,7 @@ StrumpackSolverBase<StrumpackSolverType>::StrumpackSolverBase(
   else
   {
     EnableStrumpackSharedPermutation(this->solver_->options());
+    SetStrumpackPTScotchStrategy(this->solver_->options());
 
     // Map the elimination tree by factor size (the mixed precision solver keeps the
     // STRUMPACK default).

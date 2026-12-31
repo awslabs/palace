@@ -1,0 +1,121 @@
+diff --git a/src/StrumpackOptions.cpp b/src/StrumpackOptions.cpp
+index f8c1f9d7..a67b2e9c 100644
+--- a/src/StrumpackOptions.cpp
++++ b/src/StrumpackOptions.cpp
+@@ -190,6 +190,7 @@ namespace strumpack {
+        {"sp_enable_selective_inversion",  no_argument, 0, 55},
+        {"sp_disable_selective_inversion", no_argument, 0, 56},
+        {"sp_selective_inversion_max_cond", required_argument, 0, 57},
++       {"sp_ptscotch_strategy",         required_argument, 0, 58},
+        {"sp_verbose",                   no_argument, 0, 'v'},
+        {"sp_quiet",                     no_argument, 0, 'q'},
+        {"help",                         no_argument, 0, 'h'},
+@@ -443,6 +444,7 @@ namespace strumpack {
+         iss >> c;
+         set_selective_inversion_max_cond(c);
+       } break;
++      case 58: { set_ptscotch_strategy(optarg); } break;
+       case 'h': { describe_options(); } break;
+       case 'v': set_verbose(true); break;
+       case 'q': set_verbose(false); break;
+@@ -499,6 +501,9 @@ namespace strumpack {
+               << " need to provide the sizes." << std::endl;
+     std::cout << "#   --sp_nd_param int (default " << nd_param() << ")"
+               << std::endl;
++    std::cout << "#   --sp_ptscotch_strategy string" << std::endl;
++    std::cout << "#          PT-Scotch parallel ordering strategy, to use"
++              << " instead of the one from STRUMPACK." << std::endl;
+     std::cout << "#   --sp_nd_planar_levels int (default "
+               << nd_planar_levels() << ")" << std::endl;
+     std::cout << "#   --sp_nx int (default " << nx() << ")"
+diff --git a/src/StrumpackOptions.hpp b/src/StrumpackOptions.hpp
+index 54030019..78febb7c 100644
+--- a/src/StrumpackOptions.hpp
++++ b/src/StrumpackOptions.hpp
+@@ -337,6 +337,17 @@ namespace strumpack {
+     void set_nd_param(int nd_param)
+     { assert(nd_param>=0); nd_param_ = nd_param; }
+ 
++    /**
++     * Set the strategy string for the PTSCOTCH reordering, see
++     * SCOTCH_stratDgraphOrder. With an empty string, the default,
++     * STRUMPACK uses its own strategy. If PT-Scotch cannot parse the
++     * string, the reordering returns ReturnCode::REORDERING_ERROR.
++     *
++     * \param s parallel ordering strategy, the same on all processes
++     */
++    void set_ptscotch_strategy(const std::string& s)
++    { ptscotch_strategy_ = s; }
++
+     /**
+      * Set the number of levels in nested-dissection for which the
+      * separators are parallel instead of perpedicular to the longest
+@@ -957,6 +968,14 @@ namespace strumpack {
+      */
+     int nd_param() const { return nd_param_; }
+ 
++    /**
++     * Return the strategy string for the PTSCOTCH reordering, empty
++     * for STRUMPACK's own strategy.
++     * \see set_ptscotch_strategy()
++     */
++    const std::string& ptscotch_strategy() const
++    { return ptscotch_strategy_; }
++
+     /**
+      * Return the number of levels in nested-dissection for which the
+      * separators are parallel instead of split perpedicular to the
+@@ -1415,6 +1434,7 @@ namespace strumpack {
+     ReorderingStrategy reordering_method_ = ReorderingStrategy::METIS;
+     int nd_planar_levels_ = 0;
+     int nd_param_ = 8;
++    std::string ptscotch_strategy_;
+     int nx_ = 1;
+     int ny_ = 1;
+     int nz_ = 1;
+diff --git a/src/sparse/ordering/MatrixReorderingMPI.cpp b/src/sparse/ordering/MatrixReorderingMPI.cpp
+index 45accd86..e7096e32 100644
+--- a/src/sparse/ordering/MatrixReorderingMPI.cpp
++++ b/src/sparse/ordering/MatrixReorderingMPI.cpp
+@@ -346,6 +346,7 @@ namespace strumpack {
+ #if defined(STRUMPACK_USE_PTSCOTCH)
+         tree_ = ptscotch_nested_dissection
+           (A, comm_->comm(), true, perm_, opts);
++        if (tree_.is_empty()) return 1;
+ #else
+         std::cerr << "ERROR: STRUMPACK was not configured with Scotch support"
+                   << std::endl;
+diff --git a/src/sparse/ordering/PTScotchReordering.hpp b/src/sparse/ordering/PTScotchReordering.hpp
+index a7d51f9c..94094fea 100644
+--- a/src/sparse/ordering/PTScotchReordering.hpp
++++ b/src/sparse/ordering/PTScotchReordering.hpp
+@@ -79,7 +79,9 @@ namespace strumpack {
+       "n{"           // nested dissection
+       "ole=s,"    // "simple" parallel ordering strategy for each distributed leaf of parallel separator tree
+       "ose=s,"    // "simple" parallel ordering strategy for each distributed separator of the separator tree
+-      "osq=n{ole=s,ose=s,sep=g},"    // nested-dissection ordering on centralized subgraphs with Gibbs-Poole-Stockmeyer to find seps
++      "osq=n{ole=s,ose=s,sep=(g|m{"  // nested-dissection ordering on centralized subgraphs with the best of Gibbs-Poole-Stockmeyer and multi-level to find seps
++      "low=h,asc=b{bnd=f{bal=2e-1}," // 2e-1 instead of 0.2: does not depend on the decimal separator of the locale
++      "org=(|h)f{bal=2e-1}}})},"
+       "sep=m{"                       // use parallel vertex multi-level method to find new separators
+       "asc=b{width=3,strat=q{strat=f}}," // use band method to refine distr vert seps after uncoarsening:
+       "low=q{strat=h},"                  // use multi-sequential method to compute sep of coarsest graph
+@@ -199,11 +201,15 @@ namespace strumpack {
+     if (ierr)
+       std::cerr << "# ERROR: PTScotch failed to initialize the strategy."
+                 << std::endl;
+-    ierr = SCOTCH_stratDgraphOrder
+-      (&strategy, get_ptscotch_strategy_string(opts.nd_param()).c_str());
+-    if (ierr)
++    const auto strategy_string = opts.ptscotch_strategy().empty() ?
++      get_ptscotch_strategy_string(opts.nd_param()) : opts.ptscotch_strategy();
++    ierr = SCOTCH_stratDgraphOrder(&strategy, strategy_string.c_str());
++    if (ierr) {
+       std::cerr << "# ERROR: PTScotch failed to create the reordering strategy."
+                 << std::endl;
++      SCOTCH_dgraphExit(&graph);
++      return SeparatorTree<integer_t>();
++    }
+     SCOTCH_Dordering ordeptr;
+     ierr = SCOTCH_dgraphOrderInit(&graph, &ordeptr);
+     if (ierr)
