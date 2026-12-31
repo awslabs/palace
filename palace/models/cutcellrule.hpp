@@ -480,7 +480,13 @@ inline constexpr std::size_t kCellRulesBlockBytes = std::size_t(4) << 20;
 // (the build's or an integrand's) is the caller's to tell before any reduction. `work`:
 // the build's counts, its seconds without the energies'; energy_seconds[i]: integrand i's;
 // blocks, block_bytes and element_bytes: the blocks formed, the most bytes of rules one
-// held and the most of one element (ElementRulesBytes' law).
+// held and the most of one element (ElementRulesBytes' law). With a table of gradients
+// named (the one its caller made for the integrands), past_cap[i]: the points that table
+// evaluated past its bound while integrand i's sums took the blocks (its PastCap()'s rise
+// across them; read by no value); without one, empty. Integrands that ask the same points
+// in the same order (potentials on one space) on one table count each what a table of its
+// own would: the first one's asks alone insert (each block's points are its, asked first),
+// and a point not kept at its first ask is never kept (the kept bytes never fall).
 struct StreamedCellEnergies
 {
   std::size_t slots = 0;
@@ -489,14 +495,14 @@ struct StreamedCellEnergies
   PartitionWork work;
   std::vector<double> energy_seconds;
   std::size_t blocks = 0, block_bytes = 0, element_bytes = 0;
+  std::vector<std::size_t> past_cap;
   std::vector<std::array<double, 2>> Energies(std::size_t i, MPI_Comm comm) const;
 };
-StreamedCellEnergies
-StreamPartitionCellEnergies(const mfem::ParFiniteElementSpace &fespace,
-                            std::span<const CellIntegrand> q, const Permittivity &epsilon,
-                            const std::vector<Segment> &segments, double radius,
-                            double tie_tolerance, const std::vector<int> &slots,
-                            bool axisymmetric, std::array<double, 3> whole_scale);
+StreamedCellEnergies StreamPartitionCellEnergies(
+    const mfem::ParFiniteElementSpace &fespace, std::span<const CellIntegrand> q,
+    const Permittivity &epsilon, const std::vector<Segment> &segments, double radius,
+    double tie_tolerance, const std::vector<int> &slots, bool axisymmetric,
+    std::array<double, 3> whole_scale, const ReferenceValueTable *gradients = nullptr);
 
 namespace internal
 {
@@ -508,7 +514,8 @@ StreamedCellEnergies StreamPartitionCellEnergiesInBlocks(
     const mfem::ParFiniteElementSpace &fespace, std::span<const CellIntegrand> q,
     const Permittivity &epsilon, const std::vector<Segment> &segments, double radius,
     double tie_tolerance, const std::vector<int> &slots, bool axisymmetric,
-    std::array<double, 3> whole_scale, std::size_t block_bytes, std::size_t block_elements);
+    std::array<double, 3> whole_scale, std::size_t block_bytes, std::size_t block_elements,
+    const ReferenceValueTable *gradients = nullptr);
 
 // For the unit cases only: each local element's ball (centre and radius) as the cut-cell
 // rules' build forms it (`built`: ElementBalls, where the compiler holds a copy of the
