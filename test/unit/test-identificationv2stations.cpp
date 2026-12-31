@@ -2281,8 +2281,8 @@ TEST_CASE(
   // stretch's pieces make 10^6. Over the ranks the records sent are the records got, one
   // a piece (its id, t0, t1, the p + 1 values of the one field, the walls census's
   // report); the pieces by item are an index into the records got, one pointer a piece,
-  // nothing beyond it; the seeds, their records and the walked lists are still held when
-  // the values' exchange starts.
+  // nothing beyond it; the seeds, their records and the walked lists are given back at
+  // their last read: none is held when the values' exchange starts.
   HeldEntries held;
   held.builds.emplace("sec", SectionBuild("sec", 3.0, 6, 6));
   BoxSpec box;
@@ -2319,5 +2319,5 @@ TEST_CASE(
   CHECK(sum[0] > 0.0);
   CHECK(sum[1] > 0.0);
   CHECK(sum[5] > 0.0);
-  CHECK(sum[6] >= sum[0] + sum[1]);
+  CHECK(sum[6] == 0.0);
 }

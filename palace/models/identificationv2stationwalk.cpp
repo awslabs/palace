@@ -736,6 +736,8 @@ std::vector<StretchApplication> ApplySectionsAtStations(
       }
     }
   }
+  std::vector<double>().swap(seeds);  // the seeds and their records: no reader after this
+  std::vector<double>().swap(records);
   SegmentWalker walker(walk, settings.delta_out);
   WalkSegments(walker, std::move(to), comm);
   for (const auto &item : walker.items)
@@ -788,6 +790,8 @@ std::vector<StretchApplication> ApplySectionsAtStations(
       r.insert(r.end(), knot.begin(), knot.end());  // the walls census's report
     }
   }
+  std::vector<SegmentItem>().swap(walker.items);  // the walked lists: no reader after this
+  walker.slot_of.clear();
   for (const auto &r : to)
   {
     counted.sent += 8.0 * static_cast<double>(r.size());
