@@ -223,6 +223,20 @@ std::vector<std::int64_t> CanonicalOwnersOf(std::span<const std::int32_t> row,
 ServedSolve ServeSolvedRun(mfem::ParMesh &mesh, const ServingRoute &route,
                            std::span<const SolvedPart> parts, const SolvedRun &run);
 
+struct PotentialDeviceCellCounts;  // identificationv2servingdevice.hpp
+
+namespace internal
+{
+// THE ROOT'S PER-PART COUNTS OF ServeSolvedRun (after the device cells' energies; declared
+// here for its unit case): on the root, for every part f of `parts`, out.parts[f]'s
+// boundary wedges (device's at f) and its contact check's counts (served.contacts[f], none:
+// ContactCounts{}; the section runs' share added, AddSectionContactCounts; the served share
+// of the runs with places not read, UnreadRunsServedShare); nothing on another rank.
+void SetPartsWedgesAndContacts(bool root, std::span<const SolvedPart> parts,
+                               const PotentialDeviceCellCounts &device,
+                               const ServedEnergies &served, ServedSolve &out);
+}  // namespace internal
+
 }  // namespace palace::identv2
 
 #endif  // PALACE_MODELS_IDENTIFICATION_V2_SERVING_SOLVE_HPP
