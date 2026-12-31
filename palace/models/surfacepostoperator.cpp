@@ -101,6 +101,50 @@ int InterfaceAmplitudesPerPoint(InterfaceDielectric type, int sdim)
   return 1;
 }
 
+// The centroid of a flat boundary lies in the boundary, so it cannot tell the two sides
+// apart. For a flat exterior boundary, move it into the domain, so the flux points out of
+// the domain. A flat boundary with the domain on both sides has no outward direction. Does
+// nothing for a boundary which is not flat.
+void MoveCenterOffFlatBoundary(const mfem::ParMesh &mesh, const mfem::Array<int> &marker,
+                               double size, mfem::Vector &center)
+{
+  constexpr double flat_tol = 1.0e-6;
+  const mfem::Vector normal = mesh::GetSurfaceNormal(mesh, marker);
+  const auto [min, max] = mesh::GetProjectedInterval(mesh, marker, normal);
+  if (max - min > flat_tol * size)
+  {
+    return;
+  }
+
+  // Find on which sides of the boundary the domain lies, along the normal.
+  bool above = false, below = false;
+  mfem::IsoparametricTransformation T;
+  mfem::Vector x(mesh.SpaceDimension());
+  for (int i = 0; i < mesh.GetNBE(); i++)
+  {
+    if (!marker[mesh.GetBdrAttribute(i) - 1])
+    {
+      continue;
+    }
+    if (!mesh.GetFaceInformation(mesh.GetBdrElementFaceIndex(i)).IsBoundary())
+    {
+      above = below = true;
+      break;
+    }
+    int elem, info;
+    mesh.GetBdrElementAdjacentElement(i, elem, info);
+    mesh.GetElementTransformation(elem, &T);
+    T.Transform(mfem::Geometries.GetCenter(T.GetGeometryType()), x);
+    ((x * normal > 0.5 * (min + max)) ? above : below) = true;
+  }
+  Mpi::GlobalOr(1, &above, mesh.GetComm());
+  Mpi::GlobalOr(1, &below, mesh.GetComm());
+  MFEM_VERIFY(above != below,
+              "A flat \"SurfaceFlux\" boundary with the domain on both sides requires "
+              "\"Center\" to choose the direction of the flux!");
+  center.Add(above ? size : -size, normal);
+}
+
 }  // namespace
 
 SurfacePostOperator::SurfaceFluxData::SurfaceFluxData(
@@ -134,12 +178,16 @@ SurfacePostOperator::SurfaceFluxData::SurfaceFluxData(
     {
       // Compute the center as the bounding box centroid for all boundary elements making up
       // this postprocessing boundary.
+      const auto marker = mesh::AttrToMarker(bdr_attr_marker.Size(), attr_list);
       mfem::Vector bbmin, bbmax;
-      mesh::GetAxisAlignedBoundingBox(
-          mesh, mesh::AttrToMarker(bdr_attr_marker.Size(), attr_list), true, bbmin, bbmax);
+      mesh::GetAxisAlignedBoundingBox(mesh, marker, true, bbmin, bbmax);
       for (int d = 0; d < mesh.SpaceDimension(); d++)
       {
         center(d) = 0.5 * (bbmin(d) + bbmax(d));
+      }
+      if (attr_list.Size() > 0)
+      {
+        MoveCenterOffFlatBoundary(mesh, marker, bbmin.DistanceTo(bbmax), center);
       }
     }
     else
