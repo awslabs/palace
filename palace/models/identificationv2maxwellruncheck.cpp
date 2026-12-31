@@ -15,6 +15,7 @@
 #include "models/identificationv2electrostaticserving.hpp"
 #include "models/identificationv2library.hpp"
 #include "utils/communication.hpp"
+#include "utils/outputfile.hpp"
 #include "utils/tablecsv.hpp"
 
 namespace palace::identv2
@@ -330,8 +331,7 @@ MaxwellRunChecksOnRoot(MPI_Comm comm, const std::vector<MaxwellRunCheck> &rows,
 void WriteMaxwellRunChecks(const std::string &path, std::span<const MaxwellRunCheck> rows,
                            std::span<const SourceRawEnergies> raw)
 {
-  TableWithCSVFile file(path);
-  auto &table = file.table;
+  Table table;
   table.insert(Column::Integer("source", "source"));
   table.insert(Column::Integer("run", "run"));
   table.insert(Column::Integer("claim", "claim kind"));
@@ -366,55 +366,102 @@ void WriteMaxwellRunChecks(const std::string &path, std::span<const MaxwellRunCh
     table.insert(fmt::format("thin_{}", kServedTypeNames[T]),
                  fmt::format("thin {} (J)", kServedTypeNames[T]));
   }
-  for (const auto &r : rows)
+  for (const auto &r : rows)  // the rows' check first: a refused table touches no file
   {
-    const auto f = static_cast<std::size_t>(r.field);
-    if (r.field < 0 || f >= raw.size())
+    if (r.field < 0 || static_cast<std::size_t>(r.field) >= raw.size())
     {
       throw std::logic_error(fmt::format(
           "identification v2 Maxwell run checks: a row of field {} of {} sources", r.field,
           raw.size()));
     }
-    std::map<std::string, std::string> text = {{"list", r.list},     {"key", CsvKey(r.key)},
-                                               {"build", r.build},   {"cause", r.cause},
-                                               {"defect", r.defect}, {"groups", r.groups},
-                                               {"tied", r.tied}};
-    for (auto &[name, cell] : text)
-    {
-      cell = cell.empty() ? std::string("-") : cell;  // an empty cell reads '-'
-      // The table's text cells hold no comma (tablecsv.hpp): one is written ';' (M1
-      // MINOR-5: no stop on the root after the solve).
-      std::replace(cell.begin(), cell.end(), ',', ';');
-      table[name] << cell;
-    }
-    table["source"] << static_cast<double>(raw[f].source);
-    table["run"] << static_cast<double>(r.run);
-    table["claim"] << static_cast<double>(r.claim);
-    table["stretch"] << static_cast<double>(r.stretch);
-    table["s_lo"] << r.s_lo;
-    table["s_hi"] << r.s_hi;
-    table["reading"] << r.reading;
-    table["contact"] << r.contact;
-    table["wall_scale_V"] << r.wall_scale;
-    table["misclosure_V"] << r.misclosure;
-    table["misclosure_rel"] << r.misclosure_rel;
-    table["reading_own"] << r.reading_own;
-    table["misclosure_own"] << r.misclosure_own;
-    table["uncovered_um"] << r.uncovered;
-    table["foot"] << r.foot;
-    table["foot_group"] << static_cast<double>(r.foot_group);
-    table["foot_x_um"] << r.foot_point[0];
-    table["foot_y_um"] << r.foot_point[1];
-    table["foot_path1_re_V"] << r.foot_paths[0];
-    table["foot_path1_im_V"] << r.foot_paths[1];
-    table["foot_path2_re_V"] << r.foot_paths[2];
-    table["foot_path2_im_V"] << r.foot_paths[3];
-    for (std::size_t T = 0; T < kServedTypes; T++)
-    {
-      table[fmt::format("thin_{}", kServedTypeNames[T])] << r.thin[T];
-    }
   }
-  file.WriteFullTableTrunc();
+  // Each column found once by its name (the rows' cells go to them directly).
+  const std::array<Column *, 7> text_col = {
+      &table["list"],   &table["key"],    &table["build"], &table["cause"],
+      &table["defect"], &table["groups"], &table["tied"]};
+  constexpr std::array<const char *, 22> kNumberColumns = {"source",
+                                                           "run",
+                                                           "claim",
+                                                           "stretch",
+                                                           "s_lo",
+                                                           "s_hi",
+                                                           "reading",
+                                                           "contact",
+                                                           "wall_scale_V",
+                                                           "misclosure_V",
+                                                           "misclosure_rel",
+                                                           "reading_own",
+                                                           "misclosure_own",
+                                                           "uncovered_um",
+                                                           "foot",
+                                                           "foot_group",
+                                                           "foot_x_um",
+                                                           "foot_y_um",
+                                                           "foot_path1_re_V",
+                                                           "foot_path1_im_V",
+                                                           "foot_path2_re_V",
+                                                           "foot_path2_im_V"};
+  std::array<Column *, kNumberColumns.size()> number_col{};
+  for (std::size_t i = 0; i < kNumberColumns.size(); i++)
+  {
+    number_col[i] = &table[kNumberColumns[i]];
+  }
+  std::array<Column *, kServedTypes> thin_col{};
+  for (std::size_t T = 0; T < kServedTypes; T++)
+  {
+    thin_col[T] = &table[fmt::format("thin_{}", kServedTypeNames[T])];
+  }
+  auto write_rows = [&](std::ostream &os)
+  {
+    TableRowStream out(table, os);
+    for (const auto &r : rows)
+    {
+      const auto f = static_cast<std::size_t>(r.field);
+      std::array<std::string, 7> text = {r.list,   CsvKey(r.key), r.build, r.cause,
+                                         r.defect, r.groups,      r.tied};
+      for (std::size_t t = 0; t < text.size(); t++)
+      {
+        std::string &cell = text[t];
+        cell = cell.empty() ? std::string("-") : cell;  // an empty cell reads '-'
+        // The table's text cells hold no comma (tablecsv.hpp): one is written ';'.
+        std::replace(cell.begin(), cell.end(), ',', ';');
+        *text_col[t] << std::move(cell);
+      }
+      const std::array<double, kNumberColumns.size()> number = {
+          static_cast<double>(raw[f].source),
+          static_cast<double>(r.run),
+          static_cast<double>(r.claim),
+          static_cast<double>(r.stretch),
+          r.s_lo,
+          r.s_hi,
+          r.reading,
+          r.contact,
+          r.wall_scale,
+          r.misclosure,
+          r.misclosure_rel,
+          r.reading_own,
+          r.misclosure_own,
+          r.uncovered,
+          r.foot,
+          static_cast<double>(r.foot_group),
+          r.foot_point[0],
+          r.foot_point[1],
+          r.foot_paths[0],
+          r.foot_paths[1],
+          r.foot_paths[2],
+          r.foot_paths[3]};
+      for (std::size_t i = 0; i < number.size(); i++)
+      {
+        *number_col[i] << number[i];
+      }
+      for (std::size_t T = 0; T < kServedTypes; T++)
+      {
+        *thin_col[T] << r.thin[T];
+      }
+      out.EndRow();
+    }
+  };
+  WriteOutputFile(path, write_rows);
 }
 
 }  // namespace palace::identv2

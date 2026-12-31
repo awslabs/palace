@@ -3960,6 +3960,16 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     Every answer and every stop of the grid (the same block named in the same words) is as
     before. The log adds one line for the owner cells' stage of the matching: the process
     high-water mark before and after it and its seconds.
+  - THE SERVING'S LARGE TABLES WRITTEN ONE ROW AT A TIME, AND EVERY TABLE'S CELLS FORMATTED
+    WITHOUT A FORMAT STRING A CELL: the per-owner file (surface-response-owners.csv) and the
+    Maxwell run checks are written row by row through one checked write (a temporary file
+    renamed over the path: no half file), each row by the tables' own formatter, so that one
+    row is held while writing where the whole table, its text and a copy of the text were
+    held (about three times the file's bytes, on the root); their columns are found once. A
+    table's cells (tablecsv.cpp) are formatted by one routine that gives fmt the column's
+    width and precision as arguments instead of building and parsing a format string for
+    every cell. No byte of any table changes; a table of 1,000,000 rows and 28 columns is
+    written in 5.6 s where it took 12.2 s (one core).
 
 #### Bug Fixes
 
