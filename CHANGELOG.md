@@ -427,6 +427,11 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
   - Fixed `config["Solver"]["Linear"]["DropSmallEntries"]` on GPUs, where the sparse direct
     solver got a corrupted matrix. With cuDSS, the simulation crashed in the factorization.
     [PR 1333](https://github.com/awslabs/palace/pull/1333).
+  - Fixed `config["Boundaries"]["Postprocessing"]["SurfaceFlux"]` on a flat boundary without
+    `"Center"`, where rounding chose the sign of the flux at each integration point, so that
+    parts of the flux canceled. The flux through a flat exterior boundary now points out of
+    the domain, and a flat boundary with the domain on both sides requires `"Center"`.
+    SchemaVer 8-0-1 [PR NNNN](https://github.com/awslabs/palace/pull/NNNN).
 
 #### Documentation
 

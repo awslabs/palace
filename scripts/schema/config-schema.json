@@ -1,6 +1,6 @@
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
-  "$id": "urn:palace:schema:8-0-0",
+  "$id": "urn:palace:schema:8-0-1",
   "title": "Configuration File Schema",
   "description": "Palace configuration file schema for 3D electromagnetic simulations.",
   "type": "object",
@@ -2591,7 +2591,7 @@
         },
         "Center": {
           "$ref": "#/$defs/Vector3",
-          "description": "Point used to determine the outward normal orientation, in mesh length units. Only used when `\"TwoSided\"` is `false`. If not specified, the point will be computed as the centroid of the axis-aligned bounding box for all elements making up the postprocessing boundary."
+          "description": "Point used to determine the outward normal orientation, in mesh length units. Only used when `\"TwoSided\"` is `false`. If not specified, the flux through a flat exterior boundary points out of the domain, a flat boundary with the domain on both sides is an error, and for any other boundary the point is the centroid of the axis-aligned bounding box of its elements."
         }
       }
     },
