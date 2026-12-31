@@ -296,23 +296,35 @@ TEST_CASE("StrumpackSolver BLR compression of an indefinite matrix",
   CHECK(res <= 1.0e-6);
 }
 
-// The solver maps the elimination tree to the processes by factor size unless its
-// factor_size_mapping constructor argument is false (the mode eigenvalue solver), which
-// keeps the STRUMPACK default, by the operations of the factorization.
+// The solver maps the elimination tree to the processes by factor size, with a cost of 1000
+// factor entries per front, unless its factor_size_mapping constructor argument is false
+// (the mode eigenvalue solver), which keeps the STRUMPACK default, by the operations of the
+// factorization and without a cost per front. The cost is checked when STRUMPACK is built
+// with the option.
 TEST_CASE("StrumpackSolver proportional mapping", "[strumpack][Serial][Parallel]")
 {
   struct Probe : public StrumpackSolver
   {
     using StrumpackSolver::StrumpackSolver;
-    auto Mapping() const { return this->solver_->options().proportional_mapping(); }
+    const auto &Options() const { return this->solver_->options(); }
   };
   MPI_Comm comm = Mpi::World();
   const Probe by_factor_size(comm, SymbolicFactorization::DEFAULT, SparseCompression::NONE,
                              0.0, 0, 0, false, 0);
   const Probe by_operations(comm, SymbolicFactorization::DEFAULT, SparseCompression::NONE,
                             0.0, 0, 0, false, 0, false);
-  CHECK(by_factor_size.Mapping() == strumpack::ProportionalMapping::FACTOR_MEMORY);
-  CHECK(by_operations.Mapping() == strumpack::ProportionalMapping::FLOPS);
+  CHECK(by_factor_size.Options().proportional_mapping() ==
+        strumpack::ProportionalMapping::FACTOR_MEMORY);
+  CHECK(by_operations.Options().proportional_mapping() ==
+        strumpack::ProportionalMapping::FLOPS);
+  [](const auto &opts, const auto &opts_operations)
+  {
+    if constexpr (requires { opts.proportional_mapping_front_cost(); })
+    {
+      CHECK(opts.proportional_mapping_front_cost() == 1000.0);
+      CHECK(opts_operations.proportional_mapping_front_cost() == 0.0);
+    }
+  }(by_factor_size.Options(), by_operations.Options());
 }
 
 // The solver enables the selective inversion of the distributed fronts when its
