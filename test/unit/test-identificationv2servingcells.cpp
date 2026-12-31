@@ -3524,3 +3524,97 @@ TEST_CASE("IdentificationV2 serving THE POTENTIALS' DEVICE CELLS HOLD ONE BLOCK 
            bits(b.cell_device_d) == bits(a.cell_device_d)));
   }
 }
+
+TEST_CASE("IdentificationV2 serving THE ROOT'S PER-PART WEDGES AND CONTACT COUNTS of the "
+          "serving's run: each of three parts its own",
+          "[identificationv2][Serial]")
+{
+  // Three parts of distinct boundary wedges, 3D contact shares (the third part has none),
+  // section runs' departures and served records: SetPartsWedgesAndContacts gives every
+  // part f the wedges at f and the counts AddSectionContactCounts and
+  // UnreadRunsServedShare give at f over its own 3D share, bit for bit; another rank's
+  // results are left as they are.
+  const auto bits = [](double x) { return std::bit_cast<std::uint64_t>(x); };
+  const auto same = [&bits](const ContactCounts &a, const ContactCounts &b)
+  {
+    bool equal = true;
+    const std::array<std::pair<double, double>, 13> values = {
+        {{a.sections, b.sections},
+         {a.sections_sliver, b.sections_sliver},
+         {a.placements, b.placements},
+         {a.placements_sliver, b.placements_sliver},
+         {a.unread_rows, b.unread_rows},
+         {a.unread_placements, b.unread_placements},
+         {a.unread_section_runs, b.unread_section_runs},
+         {a.unread_section_places, b.unread_section_places},
+         {a.blind_section_groups, b.blind_section_groups},
+         {a.largest_passing, b.largest_passing},
+         {a.smallest_refused, b.smallest_refused},
+         {a.spread_largest_passing, b.spread_largest_passing},
+         {a.spread_smallest_refused, b.spread_smallest_refused}}};
+    for (const auto &[x, y] : values)
+    {
+      equal = equal && bits(x) == bits(y);
+    }
+    for (std::size_t T = 0; T < kServedTypes; T++)
+    {
+      equal = equal && bits(a.unread_served_share[T]) == bits(b.unread_served_share[T]);
+    }
+    return equal;
+  };
+  const double B = kRoundOffBar, nan = std::numeric_limits<double>::quiet_NaN();
+  ServedEnergies served;
+  served.contacts.resize(2);
+  served.contacts[0].placements = 2.0, served.contacts[0].largest_passing = 0.125 * B;
+  served.contacts[1].placements = 5.0, served.contacts[1].unread_rows = 3.0;
+  served.runs.resize(3);  // the last a run of no section part
+  served.runs[0].contact = {0.5 * B, 2.0 * B, 0.25 * B},
+  served.runs[0].spread = {0.0, B, nan};
+  served.runs[1].contact = {nan, 0.1 * B, 3.0 * B}, served.runs[1].sliver = true;
+  served.runs[1].spread = {nan, 0.5 * B, 4.0 * B};
+  served.runs[1].unread_runs = 1.0, served.runs[1].unread_places = 2.0;
+  served.runs[1].blind_groups = 1.0;
+  const std::array<std::tuple<std::int64_t, int, std::array<double, 3>>, 6> rec = {
+      {{1, 0, {2.0, 0.0, 1.0}},
+       {0, 0, {6.0, 0.0, 3.0}},
+       {1, 1, {5.0, 1.0, 0.0}},
+       {0, 1, {5.0, 3.0, 0.0}},
+       {1, 2, {1.0, 0.0, 0.0}},
+       {0, 2, {7.0, 0.0, 2.0}}}};
+  served.records.resize(rec.size());
+  for (std::size_t k = 0; k < rec.size(); k++)
+  {
+    std::tie(served.records[k].run, served.records[k].record.field.field,
+             served.records[k].record.served) = rec[k];
+    served.records[k].record.by = ServedBy::kSectionOwner;
+  }
+  for (std::size_t r = 0; r < served.runs.size(); r++)
+  {
+    served.runs[r].run = static_cast<std::int64_t>(r);
+  }
+  PotentialDeviceCellCounts device;
+  device.boundary_wedges = {5, 7, 11};
+  const std::vector<SolvedPart> parts(3);
+  std::vector<ContactCounts> expected(3);
+  for (std::size_t f = 0; f < 3; f++)
+  {
+    expected[f] = (f < served.contacts.size()) ? served.contacts[f] : ContactCounts{};
+    AddSectionContactCounts(served.runs, f, expected[f]);
+    expected[f].unread_served_share = UnreadRunsServedShare(served.runs, served.records, f);
+  }
+  // The parts' counts are distinct (a part given another's, or none, is seen).
+  CHECK((!same(expected[0], expected[1]) && !same(expected[1], expected[2]) &&
+         !same(expected[0], expected[2]) && !same(expected[2], ContactCounts{})));
+  ServedSolve out;
+  out.parts.resize(3);
+  identv2::internal::SetPartsWedgesAndContacts(true, parts, device, served, out);
+  for (std::size_t f = 0; f < 3; f++)
+  {
+    INFO("part " << f);
+    CHECK(out.parts[f].boundary_wedges == device.boundary_wedges[f]);
+    CHECK(same(out.parts[f].contacts, expected[f]));
+  }
+  ServedSolve elsewhere;  // another rank's: no part results
+  identv2::internal::SetPartsWedgesAndContacts(false, parts, device, served, elsewhere);
+  CHECK(elsewhere.parts.empty());
+}
