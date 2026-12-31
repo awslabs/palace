@@ -248,7 +248,7 @@ std::array<double, 6> MeshVertexBox(mfem::ParMesh &mesh, double length_scale);
 // (the seeds' and the probes' offsets 2 tau), delta_out = kDeltaOutOverR R (the box reach
 // of the walk, and THE CLIP BAR: a station whose wall no piece covers over more than
 // delta_out is CLIPPED); length_scale: um to the mesh's unit; t_um the matching tolerance
-// (um; the contact runs' readable bar 2 t, ContactReadable: rulings WR-R27, WM-R12);
+// (um; the contact runs' readable bar 2 t, ContactReadable: rulings WR-R27, WM-R12).
 // consume_amplitudes: a station's amplitudes at a field are dropped once its cell form's
 // energy (OwnedCellEnergy over the owned slot 0, the one later reader of them: the run's
 // cell form energy) is formed where its build's cell form is read (D-READ).
