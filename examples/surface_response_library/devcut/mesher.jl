@@ -237,8 +237,7 @@ for line in eachline(stdin)
         (isnan(zmax) ? () : ("z_interval_max_um" => zmax,))...,
         (isnan(cap) ? () : ("region_size_max_um" => cap,))...,
         (isnan(wall_end) ? () : ("wall_end_extent_um" => wall_end,))...,
-        (far === nothing ? () : ("far_form" => far, "cure_ends" => length(ends)))...,
-        (isnan(fold_r) ? () : ("cure_fold_r_um" => fold_r,))...
+        (far === nothing ? () : ("far_form" => far, "cure_ends" => length(ends)))...
     )
     planes = [p for p in ("L1", "L2") if isfile(joinpath(d, "pset-plane-$(p).json"))]
     far_sizes = far === nothing ? Dict{String, Any}() : Dict{String, Any}(   # the far recipe's sizes of each plan mesh
