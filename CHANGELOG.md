@@ -4008,6 +4008,17 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     take 0.22 s instead of 0.95 s (the device cells' stage of three sources 2.9 s
     instead of 5.1 s). The energies' stage line of each source now also prints the rule
     points evaluated past the 16-MiB bound, summed over the processes.
+  - THE ELECTROSTATIC CELLS' RULES NO LONGER HELD ACROSS THE SOURCES, WITH EVERY OUTPUT
+    UNCHANGED: the device cells' cut-cell rules of an electrostatic run were built once and
+    held whole on every process while each source's energies were formed. The sources whose
+    cells are one geometry on one space now form a group served as the Maxwell fields are:
+    the rules are built a block of elements at a time, every source's sums take the block
+    and the block is dropped, the sources' integrands sharing one table of gradients a
+    group; every value is unchanged to the bit. A process holds one block's rules (under
+    4 MiB beyond its last element) where it held all of its rules. Where the sources' cells
+    change on one space, a later group's rules are built afresh: its rules line keeps no
+    element's rules from the source before. The count of rule points past the table's bound
+    is read from the table the group's sources share.
 
 #### Bug Fixes
 
