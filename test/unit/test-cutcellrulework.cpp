@@ -713,6 +713,35 @@ bool SameDouble(double a, double b)
   return std::bit_cast<std::uint64_t>(a) == std::bit_cast<std::uint64_t>(b);
 }
 
+// The bit case's meshes, CoarseMesh refined once: 0 no nodes; 2 curved of order 2; 1 and 3
+// the order-1 nodes Palace's meshes carry, of H1 (EnsureNodes) and of L2 (SetCurvature(1,
+// true)); 4 a nonconforming round on every other element, then H1 order-1 nodes (an
+// adaptive round's mesh).
+mfem::Mesh WorkMesh(int dim, int nodes)
+{
+  mfem::Mesh mesh = CoarseMesh(dim, (nodes == 2) ? 2 : 0);
+  mesh.UniformRefinement();
+  if (nodes == 4)
+  {
+    mesh.EnsureNCMesh(true);
+    mfem::Array<int> marked;
+    for (int e = 0; e < mesh.GetNE(); e += 2)
+    {
+      marked.Append(e);
+    }
+    mesh.GeneralRefinement(marked, 1);
+  }
+  if (nodes == 1 || nodes == 4)
+  {
+    mesh.EnsureNodes();
+  }
+  if (nodes == 3)
+  {
+    mesh.SetCurvature(1, true);
+  }
+  return mesh;
+}
+
 }  // namespace
 
 // A table of gradients (the potential's cells' integrand's kept reference gradients)
@@ -833,17 +862,18 @@ TEST_CASE("CutCellRule work a table's byte law holds at its bound", "[CutCell][S
 
 // The potential's kept integrand (PotentialDensity) against GetGradient's (the old body)
 // BIT FOR BIT: at every point of a rule of order 2p + 1 on every element visited in order
-// and again out of order (e, e', e), and on boundary elements (GetGradient's own), on
-// affine and curved simplices in 2D and 3D at orders 1 to 3 and on hexahedra (the old
-// call); a table of 2 KiB shared by three potentials of two orders on one mesh (points
-// past the cap) whose integrands meet every point in turn; the energies of
-// PartitionCellEnergies at both levels of every slot; a null table refused. At every rank
-// count.
+// and again out of order (e, e', e), on boundary elements and on face-neighbour elements
+// (GetGradient's own; each followed by an own element), on simplices in 2D and 3D with no
+// nodes, H1 and L2 order-1 nodes, curved nodes of order 2 and after a nonconforming round,
+// at orders 1 to 4, and on hexahedra (the old call); a table of 2 KiB shared by three
+// potentials of two orders on one mesh (points past the cap) whose integrands meet every
+// point in turn; the energies of PartitionCellEnergies at both levels of every slot; a
+// null table refused. At every rank count (face neighbours on more than one).
 TEST_CASE("CutCellRule work the potential's kept integrand is GetGradient's to the bit",
           "[CutCell][Serial][Parallel]")
 {
   MPI_Comm comm = Mpi::World();
-  std::size_t different = 0, evaluated = 0;
+  std::size_t different = 0, evaluated = 0, face_neighbours = 0;
   // Each pair (kept, old) at every point in turn, the pairs in their order: integrands of
   // several potentials meet each element one after the other.
   using Pairs = std::vector<std::pair<cutcell::CellIntegrand *, cutcell::CellIntegrand *>>;
@@ -884,21 +914,42 @@ TEST_CASE("CutCellRule work the potential's kept integrand is GetGradient's to t
         each_pair(B);
       }
     }
+    // Face-neighbour elements (their data exchanged; GetGradient's own), each followed by
+    // an own element's point: a transformation not kept leaves the kept state as it was.
+    const int nfn = boundary ? std::min(mesh.GetNFaceNeighborElements(), 16) : 0;
+    for (int fn = 0; fn < nfn; fn++, face_neighbours++)
+    {
+      mfem::ElementTransformation &F = *mesh.GetFaceNbrElementTransformation(fn);
+      const auto &ir = mfem::IntRules.Get(F.GetGeometryType(), 2 * order + 1);
+      WorkPermittivity(2, eps);
+      for (int i = 0; i < ir.GetNPoints(); i++)
+      {
+        F.SetIntPoint(&ir.IntPoint(i));
+        each_pair(F);
+      }
+      if (ne > 0)
+      {
+        mesh.GetElementTransformation(fn % ne, &T);
+        T.SetIntPoint(&ir.IntPoint(0));
+        each_pair(T);
+      }
+    }
   };
   for (const int dim : {2, 3})
   {
-    for (const int nodes : {0, 2})
+    for (const int nodes : {0, 1, 2, 3, 4})
     {
-      auto serial = CoarseMesh(dim, nodes);
-      serial.UniformRefinement();
+      auto serial = WorkMesh(dim, nodes);
       mfem::ParMesh mesh(comm, serial);
-      for (const int p : {1, 2, 3})
+      mesh.ExchangeFaceNbrData();
+      for (const int p : {1, 2, 3, 4})
       {
         INFO("dim " << dim << " nodes " << nodes << " order " << p);
         mfem::H1_FECollection fec(p, dim);
         mfem::ParFiniteElementSpace fespace(&mesh, &fec);
         mfem::ParGridFunction phi(&fespace);
         ProjectWorkPotential(phi, p);
+        phi.ExchangeFaceNbrData();
         auto kept = cutcell::PotentialDensity(phi), old = GetGradientDensity(phi);
         compare(mesh, {{&kept, &old}}, p, true);
         CHECK(different == 0);
@@ -943,14 +994,19 @@ TEST_CASE("CutCellRule work the potential's kept integrand is GetGradient's to t
   auto hexes =
       mfem::Mesh::MakeCartesian3D(3, 3, 2, mfem::Element::HEXAHEDRON, 1.0, 1.0, 0.5);
   mfem::ParMesh hex_mesh(comm, hexes);
+  hex_mesh.ExchangeFaceNbrData();
   mfem::H1_FECollection hex_fec(2, 3);
   mfem::ParFiniteElementSpace hex_space(&hex_mesh, &hex_fec);
   mfem::ParGridFunction hex_phi(&hex_space);
   ProjectWorkPotential(hex_phi, 3);
+  hex_phi.ExchangeFaceNbrData();
   auto hex_kept = cutcell::PotentialDensity(hex_phi), hex_old = GetGradientDensity(hex_phi);
   compare(hex_mesh, {{&hex_kept, &hex_old}}, 2, true);
   CHECK(different == 0);
   CHECK(evaluated > 0);
+  auto neighbours = static_cast<std::int64_t>(face_neighbours);
+  Mpi::GlobalSum(1, &neighbours, comm);
+  CHECK((Mpi::Size(comm) == 1 || neighbours > 0));
 }
 
 // THE ELECTROSTATIC CELLS STAGE OF A CHIP IN SMALL: four potentials (four sources) on the
