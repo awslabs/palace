@@ -89,7 +89,9 @@ std::set<Segment> BruteForceSubEdges(const BoundaryTriangles &t)
 // squares of side h / 2 (their mid-side nodes hang on the neighbours' edges); beside it one
 // coarse far-field face of the truncation at y <= 0 and one below the grid's edge in the
 // plane y = 0, both on the long edge y = z = 0, where the grid's bottom row's corners hang.
-BoundaryTriangles Fixture(int n, double h)
+// far_low false: one coarse face above the grid's edge instead (in the plane y = 0 at
+// z >= 0), so that the origin is the box's lowest corner and the long edge's lower end.
+BoundaryTriangles Fixture(int n, double h, bool far_low = true)
 {
   BoundaryTriangles t;
   const auto P = [](double x, double y) { return Point3{x, y, 0.0}; };
@@ -118,6 +120,11 @@ BoundaryTriangles Fixture(int n, double h)
     }
   }
   const double W = n * h;
+  if (!far_low)
+  {
+    Add(t, P(0, 0), P(W, 0), {W / 2, 0.0, 30.0}, identv2::kKindTruncation, -1, -1);
+    return t;
+  }
   Add(t, P(0, 0), P(W, 0), {W / 2, -40.0, 0.0}, identv2::kKindTruncation, -1, -1);
   Add(t, P(0, 0), {W / 2, 0.0, -30.0}, P(W, 0), identv2::kKindTruncation, -1, -1);
   return t;
@@ -159,5 +166,33 @@ TEST_CASE(
                 s.second[2] == 0.0);
     }
     CHECK(along > static_cast<std::size_t>(n));
+  }
+}
+
+TEST_CASE("IdentificationV2 edges: the split search's first node in Morton order is the "
+          "lower end of a split edge, and that edge's splits are found",
+          "[identificationv2][Serial]")
+{
+  // The origin is a corner node with every coordinate the least of all nodes: its Morton
+  // code is 0, so the search takes its edges first, and its id is the least, so it is the
+  // lower end of each of its edges, the coarse face's long edge among them, on which the
+  // grid's bottom row's corners hang.
+  for (const auto &[n, h] : {std::pair{8, 1.0}, std::pair{40, 0.25}})
+  {
+    CAPTURE(n);
+    const BoundaryTriangles t = Fixture(n, h, false);
+    const EdgeClassification e = identv2::ClassifyBoundaryTriangles(t, 60.0, 1.9);
+    const Point3 origin = {0.0, 0.0, 0.0}, far_end = {n * h, 0.0, 0.0};
+    REQUIRE(!e.node.empty());
+    CHECK(e.node.front() == origin);
+    for (const Point3 &v : e.node)
+    {
+      CHECK((v[0] >= 0.0 && v[1] >= 0.0 && v[2] >= 0.0));
+    }
+    const std::set<Segment> expected = BruteForceSubEdges(t);
+    CHECK(SubEdges(e) == expected);
+    CHECK(expected.count(Ends(origin, far_end)) == 0);
+    CHECK(SubEdges(e).count(Ends(origin, far_end)) == 0);
+    CHECK(expected.count(Ends(origin, {h / 2, 0.0, 0.0})) == 1);
   }
 }
