@@ -362,7 +362,7 @@ the record removed, when the record's binding is that command's). What a launche
 | SIGTERM (a launcher's stop) | `STOPPED SIGTERM`, `END rc=143` | 143 |
 | SIGINT (Ctrl-C; a job that ignores SIGINT, as a background job does, keeps ignoring it) | `STOPPED SIGINT`, `END rc=130` | 130 |
 | SIGHUP (its terminal closed; under nohup ignored) | `STOPPED SIGHUP`, `END rc=129` | 129 |
-| SIGKILL of the step's process | no END line (a step with no END line was killed); its workers end their groups; the record kept: the same command continues | 137 |
+| SIGKILL of the step's process | no END line (a step with no END line was killed); its workers end their groups; the record kept: the same command continues; the samples step's scratch folder (samples-<id> under --scratch, default the system's temporary directory) is left: a person removes it (no later start does) | 137 |
 | SIGKILL of a worker | `FAILED WORKER-DIED` with the work its record keeps, `END rc=1` | 1 |
 
 THE ENTRY STEP'S TWO JSON FILES (the job driver writes them; until it is installed, write them by
