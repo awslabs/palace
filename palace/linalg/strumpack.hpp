@@ -66,10 +66,25 @@ inline void SetStrumpackPTScotchStrategy(strumpack::SPOptions<ScalarType> &opts)
 // can leave one process a subtree with many times the average factor size, and every solve
 // then waits for that process. Palace sets this in its coarse solvers (StrumpackSolver and
 // StrumpackComplexSolver), where a factorization serves many solves.
+// In that mapping each front also counts as 1000 factor entries. The time of a front in a
+// solve does not go to zero with its size, so a subtree of very many small fronts takes
+// more time than its factor size accounts for and is otherwise left to one process.
+// Thousands of small connected components of the matrix graph make such a subtree, for
+// example the interiors of small closed surfaces with an essential boundary condition when
+// the eliminated unknowns are not in the matrix. On a matrix with 1,810 components of about
+// 38 rows, a front of this subtree took the solve time of about 330 factor entries; with a
+// cost of 1000 the subtree is spread over several processes, none of which is the last to
+// finish. The cost is a STRUMPACK option from a patch in the STRUMPACK builds of Palace: as
+// for the shared permutation, this part does nothing with a STRUMPACK which lacks it.
 template <typename ScalarType>
 inline void SetStrumpackFactorSizeMapping(strumpack::SPOptions<ScalarType> &opts)
 {
   opts.set_proportional_mapping(strumpack::ProportionalMapping::FACTOR_MEMORY);
+  constexpr double front_cost = 1000.0;
+  if constexpr (requires { opts.set_proportional_mapping_front_cost(front_cost); })
+  {
+    opts.set_proportional_mapping_front_cost(front_cost);
+  }
 }
 
 // Enable the STRUMPACK option which replaces the triangular factors of the fronts

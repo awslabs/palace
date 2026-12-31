@@ -221,11 +221,13 @@ class Palace(CMakePackage, CudaPackage, ROCmPackage):
     # https://github.com/pghysels/STRUMPACK/pull/178 for the selective inversion, which keep
     # the triangular factors of the fronts stored compressed, decide the inversion of the
     # two triangular factors of a front separately, and do not invert a factor U that a
-    # lower bound of its condition number rejects, and for the PT-Scotch ordering with
+    # lower bound of its condition number rejects, for the PT-Scotch ordering with
     # https://github.com/pghysels/STRUMPACK/pull/185 and the copy of the source changes of
     # https://github.com/pghysels/STRUMPACK/pull/187, which add the option to set its
-    # strategy. Kept off the `with` blocks so the Palace variants are not folded into the
-    # patch condition.
+    # strategy, and with the copy of the source changes of a change proposed to STRUMPACK
+    # which adds an option for a cost per front in the proportional mapping by factor size.
+    # Kept off the `with` blocks so the Palace variants are not folded into the patch
+    # condition.
     depends_on(
         "strumpack@8.1.0",
         when="@0.20:+strumpack",
@@ -322,6 +324,13 @@ class Palace(CMakePackage, CudaPackage, ROCmPackage):
                 "de628d38bc48596cc7246acb974b6701a30de848/extern/patch/STRUMPACK/"
                 "strumpack_pr187.diff",
                 sha256="d910e918a8ca70bfedb82b83c8f35ca8438491e21e500f2f7960c5dda9002535",
+                when="@8.1.0",
+            ),
+            patch(
+                "https://raw.githubusercontent.com/awslabs/palace/"
+                "e2329f200476fbdb8ba74aed7332b7aef13e8a28/extern/patch/STRUMPACK/"
+                "strumpack_front_cost.diff",
+                sha256="fecc64b57f8b4f6d63e295ae5091476c2d0c22c088e01891a5c383e33735f72d",
                 when="@8.1.0",
             ),
         ],

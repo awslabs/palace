@@ -163,6 +163,12 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     factorization. The STRUMPACK coarse solvers use it for all problem types except driven
     simulations, where a factorization serves too few solves.
     [PR 1300](https://github.com/awslabs/palace/pull/1300).
+  - Added a STRUMPACK patch with an option for a cost per front in the mapping of the
+    elimination tree to the processes by factor size, which the STRUMPACK coarse solvers
+    set to 1000 factor entries: a subtree of very many small fronts, like the one of
+    thousands of small connected components of the matrix graph, is spread over several
+    processes instead of being left to one, which every coarse solve then waits for.
+    [PR XXXX](https://github.com/awslabs/palace/pull/XXXX).
   - The STRUMPACK coarse solvers map the elimination tree to the processes by factor size,
     the cost of a triangular solve, instead of by the operations of the factorization. On a
     model with 115M unknowns on 3072 processes a coarse solve takes 43 ms instead of 72 ms.

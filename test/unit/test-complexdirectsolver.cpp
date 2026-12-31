@@ -180,10 +180,15 @@ TEST_CASE("STRUMPACK complex arithmetic solver", "[strumpack][Serial][Parallel]"
   CHECK(solver.GetSolver().options().proportional_mapping() ==
         strumpack::ProportionalMapping::FACTOR_MEMORY);
 
-  // The last STRUMPACK solver object has the option as requested, when STRUMPACK is built
-  // with it (the solver creates a new object when the reordering is not reused).
+  // The last STRUMPACK solver object has the cost per front of that mapping and the
+  // selective inversion as requested, when STRUMPACK is built with these options (the
+  // solver creates a new object when the reordering is not reused).
   [&](const auto &opts)
   {
+    if constexpr (requires { opts.proportional_mapping_front_cost(); })
+    {
+      CHECK(opts.proportional_mapping_front_cost() == 1000.0);
+    }
     if constexpr (requires { opts.selective_inversion(); })
     {
       CHECK(opts.selective_inversion() == selective_inversion);
