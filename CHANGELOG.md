@@ -3944,6 +3944,17 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     Every answer and every stop of the grid (the same block named in the same words) is as
     before. The log adds one line for the owner cells' stage of the matching: the process
     high-water mark before and after it and its seconds.
+  - THE ELECTROSTATIC CELLS' ENERGIES BY A KEPT FORM OF THE POTENTIAL'S INTEGRAND, WITH
+    EVERY OUTPUT UNCHANGED: the device cells' energy of a solved potential evaluated its
+    gradient afresh at every point of the cut-cell rules (the element's values, the
+    nodal basis's reference gradients and the inverse Jacobian each time). It now takes
+    an element's values once, keeps the reference gradients of each rule point (at most
+    16 MiB a process; a point past it is evaluated as before) and, on an affine simplex,
+    the inverse Jacobian of the element's first point, as the Maxwell cells' integrand
+    does; the products are the same calls in the same order, so that every value is
+    unchanged to the bit. On a desktop window at 8 processes a source's cells' energies
+    take 0.22 s instead of 0.95 s (the device cells' stage of three sources 2.9 s
+    instead of 5.1 s).
 
 #### Bug Fixes
 
