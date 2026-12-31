@@ -211,6 +211,10 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     GPU memory instead of 29.4 GiB. Results change at the level of the linear solver
     tolerance. SchemaVer 7-1-1
     [PR 1333](https://github.com/awslabs/palace/pull/1333).
+  - The default of `config["Solver"]["Linear"]["EstimatorTol"]` is now 0.01 times
+    `config["Model"]["Refinement"]["Tol"]`, between 1e-10 and 1e-4, instead of 1e-6, which
+    makes the error estimate cheaper. SchemaVer 9-0-0
+    [PR 1450](https://github.com/awslabs/palace/pull/1450).
 
 #### Bug Fixes
 

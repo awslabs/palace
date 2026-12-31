@@ -1,6 +1,6 @@
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
-  "$id": "urn:palace:schema:8-0-0",
+  "$id": "urn:palace:schema:9-0-0",
   "title": "Configuration File Schema",
   "description": "Palace configuration file schema for 3D electromagnetic simulations.",
   "type": "object",
@@ -3989,9 +3989,8 @@
         },
         "EstimatorTol": {
           "type": "number",
-          "description": "Relative tolerance for the flux projection solve used in the error estimate calculation.",
-          "minimum": 0.0,
-          "default": 1e-06
+          "description": "Relative tolerance for the flux projection solve used in the error estimate calculation. If omitted, *Palace* uses 0.01 times [`/Model/Refinement/Tol`](@ref config-model-refinement-tol), at least 1e-10 and at most 1e-4.",
+          "minimum": 0.0
         },
         "EstimatorMaxIts": {
           "type": "integer",

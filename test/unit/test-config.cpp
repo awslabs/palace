@@ -2951,6 +2951,31 @@ TEST_CASE("ConcretizeDefaults", "[config][Serial]")
     CHECK(config["Solver"]["Linear"]["AMSMaxIts"].get<int>() == 5);
   }
 
+  SECTION("EstimatorTol follows Refinement.Tol")
+  {
+    using Catch::Matchers::WithinRel;
+    auto EstimatorTol = [](json refinement, json linear)
+    {
+      json config = {{"Problem", {{"Type", "Electrostatic"}, {"Output", "test_output"}}},
+                     {"Model", {{"Mesh", "test.msh"}, {"Refinement", refinement}}},
+                     {"Domains", {{"Materials", {{{"Attributes", {1}}}}}}},
+                     {"Boundaries", json::object()},
+                     {"Solver", {{"Linear", linear}}}};
+      IoData iodata(config, false);
+      config = IoData::ConcretizeDefaults(iodata, config);
+      CHECK(config["Solver"]["Linear"]["EstimatorTol"] ==
+            iodata.solver.linear.estimator_tol);
+      return iodata.solver.linear.estimator_tol;
+    };
+    const json none = json::object();
+    CHECK_THAT(EstimatorTol(none, none), WithinRel(1.0e-4));
+    CHECK_THAT(EstimatorTol({{"Tol", 0.5}}, none), WithinRel(1.0e-4));
+    CHECK_THAT(EstimatorTol({{"Tol", 1.0e-5}}, none), WithinRel(1.0e-7));
+    CHECK_THAT(EstimatorTol({{"Tol", 1.0e-12}}, none), WithinRel(1.0e-10));
+    CHECK_THAT(EstimatorTol({{"Tol", 1.0e-5}}, {{"EstimatorTol", 1.0e-3}}),
+               WithinRel(1.0e-3));
+  }
+
   SECTION("max_size defaults to max_it")
   {
     json config = {{"Problem", {{"Type", "Electrostatic"}, {"Output", "test_output"}}},

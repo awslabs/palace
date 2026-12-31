@@ -455,6 +455,13 @@ IoData LoadCaseIoData(nlohmann::json config, const RegressionOptions &opts)
     solver["Linear"]["Type"] = linear_solver;
   }
 
+  // With the default, the error indicators depend on the number of processes by more than
+  // the comparison tolerances.
+  if (!solver.contains("Linear") || !solver["Linear"].contains("EstimatorTol"))
+  {
+    solver["Linear"]["EstimatorTol"] = 1.0e-6;
+  }
+
   if (const std::string eigen_solver =
           ResolveSolverOverride(opts.eigen_solver_policy, g_eigensolver_override);
       !eigen_solver.empty() && solver.contains("Eigenmode"))
