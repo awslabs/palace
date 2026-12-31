@@ -12,11 +12,13 @@ steps, one step a call, every step's record in the model directory (the guide: t
     python -m devcut.build_library entry     --problem P.json --plan-row ROW --legs LEGS --basis B --target T
     python -m devcut.build_library recheck   --model DIR
     python -m devcut.build_library table     DIR [DIR ...] [--out MODELS.tsv]
-    python -m devcut.build_library samples   --plan-dir D --device [LABEL=]DEVICE.npz [...] [--solver X]   (devcut.samples)
+    python -m devcut.build_library samples   --plan-dir D --device [LABEL=]DEVICE.npz [...] [--solver X] [--workers W]
+                                             (devcut.samples)
     python -m devcut.build_library prepare   --plan-dir D --rank K --model-dir M --run-dir S [--solver X]  (devcut.prepare)
     python -m devcut.build_library index-template --out F [--test]                     (devcut.index_template)
 
-Each step prints one line '<STEP> <word> <model> <detail>': word OK, NUMBER (the model ends there, its cause recorded: a
+Each step prints one line '<STEP> <word> <model> <detail>' (the device step, of the plan phase, then keys.stepend's
+STEP device END line): word OK, NUMBER (the model ends there, its cause recorded: a
 result, exit 0) or REFUSED (an input the step refuses, exit 2; a step never overwrites its own output: a re-make is a new
 model directory). 'entry' is the entry writer's own interface (devcut.entry). Submit, store, proof and release are the
 job driver's: nothing here calls the cluster."""
@@ -25,8 +27,11 @@ import glob
 import json
 import os
 import sys
+import time
 
 import numpy as np
+
+from keys import stepend
 
 from . import build, buildlist, configure, cut, device, drive, entry, localdev, records, recipe, traces
 
@@ -554,13 +559,26 @@ STEPS = {"device": step_device, "mesh": step_mesh, "configure": step_configure, 
          "recheck": step_recheck, "table": step_table}   # the samples: devcut.samples (P10BC-R155 (2): from the plan alone)
 
 
-def main(argv):
+def main(argv, restore=True):
+    """the command's steps; RESTORE False (the command itself): the samples step's stops held to the exit (its main)."""
     if argv[:1] == ["entry"]:
         return entry.main(argv[1:])
     if argv[:1] in (["samples"], ["prepare"], ["index-template"]):   # P10BC-R155: the rebuild's commands (their modules)
         from . import index_template, prepare, samples
-        return {"samples": samples.main, "prepare": prepare.main, "index-template": index_template.main}[argv[0]](argv[1:])
-    a = parser().parse_args(argv)
+        if argv[0] == "samples":
+            return samples.main(argv[1:], restore=restore)
+        return {"prepare": prepare.main, "index-template": index_template.main}[argv[0]](argv[1:])
+    a, t0, rc = parser().parse_args(argv), time.time(), 1
+    try:
+        rc = run_step(a)
+        return rc
+    finally:
+        if a.step == "device":   # the plan phase's step: its last line, for a harness (keys.stepend)
+            stepend.print_end("device", rc, int(rc == 0), 1, t0)
+
+
+def run_step(a):
+    """one step of the parsed arguments A: its line printed; 0, or 2 for an input it refuses."""
     try:
         step, word, model, detail = STEPS[a.step](a)
     except (StepRefused, entry.InputRefused, traces.RefusedInput, OSError, KeyError, ValueError) as x:
@@ -571,4 +589,4 @@ def main(argv):
 
 
 if __name__ == "__main__":
-    sys.exit(main(sys.argv[1:]))
+    sys.exit(main(sys.argv[1:], restore=False))
