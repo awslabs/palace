@@ -809,7 +809,7 @@ void DeviceCellEnergies(const cutcell::PartitionCellRules &rules,
       started);
 }
 
-std::vector<std::int64_t> DeviceCellEnergiesStreamed(
+StreamedDeviceCellCounts DeviceCellEnergiesStreamed(
     const mfem::ParFiniteElementSpace &fespace, std::span<const cutcell::CellIntegrand> q,
     const cutcell::Permittivity &epsilon, const DeviceCells &cells,
     std::span<const std::vector<std::int64_t>> record, double to_joule, std::size_t f0,
@@ -851,7 +851,11 @@ std::vector<std::int64_t> DeviceCellEnergiesStreamed(
                     started + seconds(energy));
   // The rule points the shared table evaluated past its bound a field, summed over the
   // ranks (each such point is evaluated as before: slower, not different).
-  std::vector<std::int64_t> past(streamed.past_cap.begin(), streamed.past_cap.end());
+  StreamedDeviceCellCounts out;
+  out.points_past_bound.assign(streamed.past_cap.begin(), streamed.past_cap.end());
+  out.blocks = streamed.blocks, out.block_bytes = streamed.block_bytes,
+  out.element_bytes = streamed.element_bytes;
+  std::vector<std::int64_t> &past = out.points_past_bound;
   if (gradients != nullptr)
   {
     Mpi::GlobalSum(static_cast<int>(past.size()), past.data(), comm);
@@ -872,7 +876,7 @@ std::vector<std::int64_t> DeviceCellEnergiesStreamed(
                           : fmt::format("the device cells' energies, part {}", f0 + i),
                       at - seconds(streamed.energy_seconds[i]));
   }
-  return past;
+  return out;
 }
 
 namespace
@@ -911,11 +915,14 @@ PotentialCellEnergiesOnTables(MPI_Comm comm,
     {
       q.push_back(cutcell::PotentialDensity(*potentials[f], gradients));
     }
-    const auto past = DeviceCellEnergiesStreamed(*potentials[f0]->ParFESpace(), q, epsilon,
-                                                 *first, group_record, to_joule, f0,
-                                                 records, false, gradients.get());
-    std::copy(past.begin(), past.end(),
+    const auto streamed = DeviceCellEnergiesStreamed(
+        *potentials[f0]->ParFESpace(), q, epsilon, *first, group_record, to_joule, f0,
+        records, false, gradients.get());
+    std::copy(streamed.points_past_bound.begin(), streamed.points_past_bound.end(),
               out.points_past_bound.begin() + static_cast<std::ptrdiff_t>(f0));
+    out.blocks += streamed.blocks;
+    out.block_bytes = std::max(out.block_bytes, streamed.block_bytes);
+    out.element_bytes = std::max(out.element_bytes, streamed.element_bytes);
   };
   for (std::size_t f = 0; f < potentials.size(); f++)
   {

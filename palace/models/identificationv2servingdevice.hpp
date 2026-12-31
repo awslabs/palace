@@ -199,8 +199,14 @@ void DeviceCellEnergies(const cutcell::PartitionCellRules &rules,
 // group), each field's energies' line prints the rule points that table evaluated past
 // its bound while that field's sums took the blocks, summed over the ranks (each counts
 // what a table of its own would), and the counts are returned (per field; empty without
-// a table). Collective.
-std::vector<std::int64_t> DeviceCellEnergiesStreamed(
+// a table) with this process's stream's blocks, the most bytes of rules one block held and
+// the most of one element (cutcell::StreamedCellEnergies'; read by no value). Collective.
+struct StreamedDeviceCellCounts
+{
+  std::vector<std::int64_t> points_past_bound;
+  std::size_t blocks = 0, block_bytes = 0, element_bytes = 0;
+};
+StreamedDeviceCellCounts DeviceCellEnergiesStreamed(
     const mfem::ParFiniteElementSpace &fespace, std::span<const cutcell::CellIntegrand> q,
     const cutcell::Permittivity &epsilon, const DeviceCells &cells,
     std::span<const std::vector<std::int64_t>> record, double to_joule, std::size_t f0,
@@ -221,11 +227,14 @@ std::vector<std::int64_t> DeviceCellEnergiesStreamed(
 // (its rules line keeps no element's rules from the part before). The next part's cells
 // are formed before a group's energies (cells_of is called in the parts' order). Returns
 // per part its cells' boundary wedges and its count of points past the bound (summed over
-// the ranks), and the number of rule builds. Collective.
+// the ranks), and the number of rule builds; and this process's streams' blocks (summed
+// over the groups), the most bytes of rules one block held and the most of one element
+// (what the serving held beyond its sums: read by the unit cases alone). Collective.
 struct PotentialDeviceCellCounts
 {
   std::vector<std::int64_t> boundary_wedges, points_past_bound;
   std::size_t rule_builds = 0;
+  std::size_t blocks = 0, block_bytes = 0, element_bytes = 0;
 };
 PotentialDeviceCellCounts
 PotentialDeviceCellEnergies(MPI_Comm comm,
