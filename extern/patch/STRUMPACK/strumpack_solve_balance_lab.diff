@@ -1,0 +1,519 @@
+diff --git a/src/sparse/EliminationTreeMPIDist.cpp b/src/sparse/EliminationTreeMPIDist.cpp
+index 8ee4d565..f79d3c87 100644
+--- a/src/sparse/EliminationTreeMPIDist.cpp
++++ b/src/sparse/EliminationTreeMPIDist.cpp
+@@ -27,6 +27,8 @@
+  *
+  */
+ #include <stack>
++#include <limits>
++#include <sstream>
+ #include <cassert>
+ #include <cmath>
+ #include <tuple>
+@@ -50,14 +52,24 @@
+ namespace strumpack {
+ 
+   namespace {
+-    // Number of processes for the left child of a front of a local
+-    // tree on P > 1 processes: the share of the work of its subtree.
+-    // Used by prop_map_sub_graphs, and by the owner of the tree to
+-    // find the fronts which each process stores (RedistSubTree with
+-    // split): the two must split in the same way.
+-    inline int sub_tree_split(float wl, float wr, int P) {
++    // Number of processes for the left child of a front on P > 1
++    // processes: the share of the work of its subtree, rounded.
++    inline int proportional_split(float wl, float wr, int P) {
+       return std::max(1, std::min(int(std::round(P * wl / (wl + wr))), P-1));
+     }
++
++    // LAB ONLY (not for a pull request), STRUMPACK_PM_MINMAX: the
++    // number of processes for the left child, floor or ceiling of the
++    // proportional share, for which max(wl/Pl, wr/(P-Pl)) is smallest;
++    // Pl (the rounded share) if neither is smaller.
++    inline int minmax_split(float wl, float wr, int P, int Pl) {
++      if (P <= 2 || !(wl + wr > 0)) return Pl;
++      auto cost = [&](int q) { return std::max(wl / q, wr / (P - q)); };
++      int q0 = std::max(1, std::min(int(std::floor(P * wl / (wl + wr))), P-1));
++      int q1 = std::max(1, std::min(q0 + 1, P-1));
++      for (int q : {q0, q1}) if (cost(q) < cost(Pl)) Pl = q;
++      return Pl;
++    }
+   }
+ 
+   template<typename scalar_t,typename integer_t> MPI_Datatype
+@@ -77,6 +89,24 @@ namespace strumpack {
+ 
+     float dsep_work, dleaf_work;
+     double lab_t[5] = {MPI_Wtime(), 0., 0., 0., 0.}; // LAB: "#SETUP MAP"
++    {
++      // LAB ONLY (not for a pull request): the switches of the
++      // proportional mapping, see EliminationTreeMPIDist.hpp. Off
++      // unless set; the values of the first process count.
++      float pm[3] = {0, 0, 0};
++      if (comm_.is_root()) {
++        auto value = [](const char* name) {
++          auto s = std::getenv(name);
++          return (s && *s) ? float(std::atof(s)) : 0.f; };
++        pm[0] = value("STRUMPACK_PM_FRONT_COST");
++        pm[1] = value("STRUMPACK_PM_MINMAX");
++        pm[2] = value("STRUMPACK_PM_DP");
++      }
++      comm_.broadcast(pm, 3);
++      pm_front_cost_ = std::max(0.f, pm[0]);
++      pm_minmax_ = pm[1] != 0;
++      pm_dp_max_ = std::max(0, int(pm[2]));
++    }
+     MPIComm::control_start("symbolic_factorization");
+     prop_map_ = opts.proportional_mapping();
+     symb_fact(lupd, ltree_work, dist_upd, dsep_work, dleaf_upd, dleaf_work);
+@@ -112,6 +142,8 @@ namespace strumpack {
+         limit_sequential_work
+           (std::max(factor, 1.f), ltree_work, dtree_work);
+     }
++    // LAB ONLY (not for a pull request), STRUMPACK_PM_DP
++    dist_split_table(ltree_work, dleaf_work, dtree_work);
+ 
+     local_range_ = {A.size(), 0};
+     lab_t[1] = MPI_Wtime();
+@@ -120,6 +152,7 @@ namespace strumpack {
+       (opts, lupd, ltree_work, dist_upd, dleaf_upd, dtree_work,
+        nd_.tree().root(), 0, P_, 0, 0, comm_, 0);
+     lab_t[2] = MPI_Wtime();
++    dist_split_table_ = SplitTable();
+     map_sends_.wait();
+     lab_t[3] = MPI_Wtime();
+     MPIComm::control_stop("proportional_mapping");
+@@ -206,6 +239,18 @@ namespace strumpack {
+       // every process, in the unit of the proportional mapping, and
+       // the limit of STRUMPACK_MAPPING_SEQ_LIMIT (0: none)
+       auto seq_work = sequential_work();
++      // LAB (not for a pull request): with a switch of the mapping
++      // (STRUMPACK_PM_*, see EliminationTreeMPIDist.hpp) the lines
++      // "#LAB6" and "#LAB4" name the switches ("pm="), and "#LAB6" has
++      // the fronts of the subtree of every process, its work without
++      // the cost per front (the unit of the line without the switch),
++      // and the distributed fronts without rows
++      const auto pm = mapping_switches();
++      std::vector<long long> seq_fronts(P_);
++      if (!pm.empty()) {
++        seq_fronts[rank_] = local_seq_fronts_;
++        comm_.all_gather(seq_fronts.data(), 1);
++      }
+       if (comm_.is_root()) {
+         std::vector<std::pair<float,int>> w(P_);
+         double wsum = 0;
+@@ -223,7 +268,39 @@ namespace strumpack {
+                   << " second=" << (P_ > 1 ? w[P_-2].first : 0)
+                   << " third=" << (P_ > 2 ? w[P_-3].first : 0)
+                   << " above_1.5_mean=" << above
+-                  << " dist_fronts=" << all_pfronts_.size() << std::endl;
++                  << " dist_fronts=" << all_pfronts_.size();
++        if (!pm.empty()) {
++          const double cost =
++            prop_map_ == ProportionalMapping::FACTOR_MEMORY ?
++            pm_front_cost_ : 0.;
++          int fmax = 0, emax = 0;
++          double fsum = 0, esum = 0;
++          auto entries = [&](int p) {
++            return std::max(0., seq_work[p] - cost * seq_fronts[p]); };
++          for (int p=0; p<P_; p++) {
++            fsum += seq_fronts[p];
++            esum += entries(p);
++            if (seq_fronts[p] > seq_fronts[fmax]) fmax = p;
++            if (entries(p) > entries(emax)) emax = p;
++          }
++          long long empty = 0, empty_procs = 0, empty_max = 0;
++          for (auto& f : all_pfronts_)
++            if (f.sep_end == f.sep_begin) {
++              empty++;
++              empty_procs += f.P;
++              empty_max = std::max(empty_max, (long long)(f.P));
++            }
++          std::cout << " pm=" << pm
++                    << " seq_fronts_mean=" << fsum / P_
++                    << " seq_fronts_max=" << seq_fronts[fmax] << "@" << fmax
++                    << " seq_entries_mean=" << esum / P_
++                    << " seq_entries_max=" << entries(emax) << "@" << emax
++                    << " entries_ratio=" << entries(emax) / (esum / P_)
++                    << " dist_fronts_empty=" << empty
++                    << " dist_fronts_empty_procs=" << empty_procs
++                    << " dist_fronts_empty_max_procs=" << empty_max;
++        }
++        std::cout << std::endl;
+         std::vector<std::pair<long long,int>> seq(P_);
+         long long total = 0;
+         for (int p=0; p<P_; p++) {
+@@ -262,7 +339,9 @@ namespace strumpack {
+                   << " messages=" << v[2]
+                   << " messages_node=" << v[3]
+                   << " seq_procs=" << seq_procs
+-                  << " dist_leaves=" << dist_leaves << std::endl;
++                  << " dist_leaves=" << dist_leaves;
++        if (!pm.empty()) std::cout << " pm=" << pm;
++        std::cout << std::endl;
+       }
+       // LAB: the rows without off-diagonal elements (isolated rows):
+       // how many, the fronts made of them (add_independent_fronts, with
+@@ -878,6 +957,9 @@ namespace strumpack {
+     upd[sep].shrink_to_fit();
+     float d1 = sep_end - sep_begin, d2 = upd[sep].size();
+     fs += d1*(d1 + 2.*d2); // factor size up to and including this node
++    // LAB ONLY (not for a pull request), STRUMPACK_PM_FRONT_COST
++    if (prop_map_ == ProportionalMapping::FACTOR_MEMORY)
++      fs += pm_front_cost_;
+     switch (prop_map_) {
+     case ProportionalMapping::FLOPS: {
+       //          getrf            + 2 * trsm     + gemm
+@@ -1007,6 +1089,9 @@ namespace strumpack {
+         }
+         float d1 = sep_end - sep_begin, d2 = dist_upd.size();
+         fs += d1*(d1 + 2.*d2);   // factor size up to and including this node
++        // LAB ONLY (not for a pull request), STRUMPACK_PM_FRONT_COST
++        if (prop_map_ == ProportionalMapping::FACTOR_MEMORY)
++          fs += pm_front_cost_;
+         switch (prop_map_) {
+         case ProportionalMapping::FLOPS: {
+           //          getrf            + 2 * trsm     + gemm
+@@ -1203,6 +1288,172 @@ namespace strumpack {
+     needed(seq_work_limit_);
+   }
+ 
++  /**
++   * LAB ONLY (not for a pull request), STRUMPACK_PM_DP. For every
++   * front n of the binary tree given by lchild and rchild, and
++   * p = 1..pmax processes (pmax: P or the value of the switch),
++   *
++   *   f(n, 1) = work(n)
++   *   f(n, p) = own(n) / p + min over q of max(f(l, q), f(r, p-q))
++   *
++   * where own(n) is the work of the front without its two subtrees
++   * l and r: the smallest value of the largest work of a process
++   * when the subtree of n is on p processes and the work of a front
++   * is shared by its processes. A front without two children has
++   * f(n, p) = work(n) / p, or (the distributed tree) the values of
++   * the root of the local tree it stands for, leaf(n). The table is
++   * empty when the switch does not act.
++   */
++  template<typename scalar_t,typename integer_t>
++  typename EliminationTreeMPIDist<scalar_t,integer_t>::SplitTable
++  EliminationTreeMPIDist<scalar_t,integer_t>::split_table
++  (integer_t nr_sep, integer_t root, const integer_t* lchild,
++   const integer_t* rchild, const float* work, int P,
++   const std::function<const float*(integer_t)>& leaf) const {
++    SplitTable t;
++    const int pmax = std::min(P, pm_dp_max_);
++    if (pmax < 2 || prop_map_ == ProportionalMapping::PEAK_MEMORY ||
++        nr_sep <= 0 || root < 0) return t;
++    t.ld = pmax + 1;
++    t.f.assign(std::size_t(nr_sep) * t.ld, 0.f);
++    // children before their parent
++    std::vector<std::pair<integer_t,bool>> todo(1, {root, false});
++    while (!todo.empty()) {
++      auto n = todo.back().first;
++      bool children_done = todo.back().second;
++      todo.pop_back();
++      auto l = lchild[n], r = rchild[n];
++      float* fn = t.f.data() + std::size_t(n) * t.ld;
++      if (l == -1 || r == -1) {
++        auto fleaf = leaf ? leaf(n) : nullptr;
++        if (fleaf) std::copy(fleaf, fleaf + t.ld, fn);
++        else for (std::size_t p=1; p<t.ld; p++) fn[p] = work[n] / p;
++        continue;
++      }
++      if (!children_done) {
++        todo.emplace_back(n, true);
++        todo.emplace_back(r, false);
++        todo.emplace_back(l, false);
++        continue;
++      }
++      const float *fl = t(l), *fr = t(r);
++      const float own = std::max(0.f, work[n] - work[l] - work[r]);
++      fn[1] = work[n];
++      for (std::size_t p=2; p<t.ld; p++) {
++        float best = std::numeric_limits<float>::max();
++        for (std::size_t q=1; q<p; q++)
++          best = std::min(best, std::max(fl[q], fr[p-q]));
++        fn[p] = own / p + best;
++      }
++    }
++    return t;
++  }
++
++  /**
++   * LAB ONLY (not for a pull request), STRUMPACK_PM_DP: the table of
++   * the distributed tree, dist_split_table_. Every process computes
++   * the values of the root of its local tree, which are gathered:
++   * they are the values of the leaves of the distributed tree.
++   * Collective.
++   */
++  template<typename scalar_t,typename integer_t> void
++  EliminationTreeMPIDist<scalar_t,integer_t>::dist_split_table
++  (const std::vector<float>& local_subtree_work, float dleaf_work,
++   const std::vector<float>& dist_subtree_work) {
++    const int pmax = std::min(P_, pm_dp_max_);
++    if (pmax < 2 || prop_map_ == ProportionalMapping::PEAK_MEMORY) return;
++    const std::size_t ld = pmax + 1;
++    std::vector<float> leaves(ld * P_, 0.f);
++    const auto& lt = nd_.ltree();
++    if (!lt.is_empty()) {
++      auto t = split_table(lt.separators(), lt.root(), lt.lch, lt.rch,
++                           local_subtree_work.data(), P_);
++      std::copy(t(lt.root()), t(lt.root()) + ld, leaves.begin() + ld*rank_);
++    } else
++      for (std::size_t p=1; p<ld; p++) leaves[ld*rank_+p] = dleaf_work / p;
++    comm_.all_gather(leaves.data(), ld);
++    const auto& dt = nd_.tree();
++    dist_split_table_ = split_table
++      (dt.separators(), dt.root(), dt.lch, dt.rch,
++       dist_subtree_work.data(), P_, [&](integer_t n) {
++        return leaves.data() + ld * nd_.proc_dist_sep[n]; });
++  }
++
++  /**
++   * LAB ONLY (not for a pull request): the switches of the mapping
++   * that change the split of the P > 1 processes of a front over
++   * its children chl and chr (see EliminationTreeMPIDist.hpp),
++   * applied to the rounded proportional share Pl of chl, in the
++   * order STRUMPACK_PM_MINMAX, STRUMPACK_PM_DP (which keeps Pl when
++   * no split is better). One routine for the distributed tree
++   * (prop_map) and the local trees (sub_tree_split). The limit of
++   * STRUMPACK_MAPPING_SEQ_LIMIT comes after it: it moves the result
++   * into the range of splits that respect the limit.
++   */
++  template<typename scalar_t,typename integer_t> int
++  EliminationTreeMPIDist<scalar_t,integer_t>::split_processes
++  (integer_t chl, integer_t chr, int P, const float* work,
++   const SplitTable& table, int Pl) const {
++    if (pm_minmax_) Pl = minmax_split(work[chl], work[chr], P, Pl);
++    if (table.has(P)) {
++      const float *fl = table(chl), *fr = table(chr);
++      float best = std::max(fl[Pl], fr[P-Pl]);
++      for (int q=1; q<P; q++) {
++        float c = std::max(fl[q], fr[P-q]);
++        if (c < best) { best = c; Pl = q; }
++      }
++    }
++    return Pl;
++  }
++
++  /**
++   * Number of processes for the left child chl of a front of a
++   * local tree on P > 1 processes: the share of the work of its
++   * subtree, then the switches of the mapping and the limit for the
++   * work of a subtree of one process. Used by prop_map_sub_graphs,
++   * and by the owner of the tree to find the fronts which each
++   * process stores (RedistSubTree with split): the two must split in
++   * the same way, so every rule for the split of a local tree
++   * belongs here. table: split_table of the tree, for P or more
++   * processes.
++   */
++  template<typename scalar_t,typename integer_t> int
++  EliminationTreeMPIDist<scalar_t,integer_t>::sub_tree_split
++  (integer_t chl, integer_t chr, int P, const integer_t* lchild,
++   const integer_t* rchild, const float* work,
++   const SplitTable& table) const {
++    int Pl = proportional_split(work[chl], work[chr], P);
++    Pl = split_processes(chl, chr, P, work, table, Pl);
++    if (seq_work_limit_ > 0)
++      Pl = limit_split
++        (Pl, P,
++         procs_needed(chl, lchild, rchild, work, seq_work_limit_, P),
++         procs_needed(chr, lchild, rchild, work, seq_work_limit_, P));
++    return Pl;
++  }
++
++  /**
++   * LAB ONLY (not for a pull request): the switches of the mapping
++   * that act (see EliminationTreeMPIDist.hpp), for the statistics
++   * lines; empty when none does.
++   */
++  template<typename scalar_t,typename integer_t> std::string
++  EliminationTreeMPIDist<scalar_t,integer_t>::mapping_switches() const {
++    std::string s;
++    auto add = [&s](const std::string& name) {
++      s += (s.empty() ? "" : ",") + name; };
++    if (pm_front_cost_ > 0 &&
++        prop_map_ == ProportionalMapping::FACTOR_MEMORY) {
++      std::ostringstream cost;
++      cost << pm_front_cost_;
++      add("front_cost:" + cost.str());
++    }
++    if (pm_minmax_) add("minmax");
++    if (pm_dp_max_ >= 2 && prop_map_ != ProportionalMapping::PEAK_MEMORY)
++      add("dp:" + std::to_string(pm_dp_max_));
++    return s;
++  }
++
+   template<typename scalar_t,typename integer_t>
+   std::vector<std::array<integer_t,4>>
+   EliminationTreeMPIDist<scalar_t,integer_t>::distributed_fronts() const {
+@@ -1237,19 +1488,19 @@ namespace strumpack {
+       // prop_map_sub_graphs does, and sends each process its fronts
+       // only, instead of the whole tree
+       std::function<int(integer_t,integer_t,int)> split;
+-      if (setup_lab::subtree())
++      SplitTable table;
++      if (setup_lab::subtree()) {
++        if (rank_ == owner) {
++          auto& t = nd_.ltree();
++          table = split_table(t.separators(), t.root(), t.lch, t.rch,
++                              local_subtree_work.data(), P);
++        }
+         split = [&](integer_t chl, integer_t chr, int Pm) {
+-          int Pl = sub_tree_split
+-            (local_subtree_work[chl], local_subtree_work[chr], Pm);
+-          if (seq_work_limit_ > 0) {
+-            auto& t = nd_.ltree();
+-            auto w = local_subtree_work.data();
+-            Pl = limit_split
+-              (Pl, Pm,
+-               procs_needed(chl, t.lch, t.rch, w, seq_work_limit_, Pm),
+-               procs_needed(chr, t.lch, t.rch, w, seq_work_limit_, Pm));
+-          }
+-          return Pl; };
++          auto& t = nd_.ltree();
++          return sub_tree_split
++            (chl, chr, Pm, t.lch, t.rch, local_subtree_work.data(), table);
++        };
++      }
+       // LAB (not for a pull request), STRUMPACK_SETUP_NOWAIT: the owner
+       // does not wait for its sends there, see PendingSends
+       RedistSubTree<integer_t> sub_tree
+@@ -1279,6 +1530,7 @@ namespace strumpack {
+           this->update_local_ranges(dsep_begin, dsep_end);
+           local_seq_work_ =
+             std::max(local_seq_work_, dist_subtree_work[dsep]);
++          local_seq_fronts_++;
+         }
+       } else {
+         auto fmpi = create_frontal_matrix<scalar_t,integer_t>
+@@ -1297,6 +1549,10 @@ namespace strumpack {
+     auto wl = dist_subtree_work[chl];
+     auto wr = dist_subtree_work[chr];
+     int Pl = std::max(1, std::min(int(std::round(P * wl / (wl + wr))), P-1));
++    // LAB ONLY (not for a pull request): STRUMPACK_PM_MINMAX,
++    // STRUMPACK_PM_DP
++    Pl = split_processes
++      (chl, chr, P, dist_subtree_work.data(), dist_split_table_, Pl);
+     if (seq_work_limit_ > 0)
+       Pl = limit_split
+         (Pl, P, dist_procs_needed_[chl], dist_procs_needed_[chr]);
+@@ -1346,6 +1602,12 @@ namespace strumpack {
+       F_t* parent;
+       bool left;
+     };
++    // LAB ONLY (not for a pull request), STRUMPACK_PM_DP: for the
++    // processes which split
++    SplitTable table;
++    if (P0 <= rank_ && rank_ < P0+P)
++      table = split_table(tree.nr_sep, tree.root, tree.lchild, tree.rchild,
++                          tree.work, P);
+     std::stack<MapData> fstack;
+     fstack.emplace
+       (MapData{tree.root, P0, P, P0_sib, P_sib,
+@@ -1369,6 +1631,7 @@ namespace strumpack {
+           if (m.P0 == rank_) {
+             this->update_local_ranges(sep_beg, sep_end);
+             local_seq_work_ = std::max(local_seq_work_, tree.work[m.sep]);
++            local_seq_fronts_++;
+           }
+         } else {
+           auto fmpi = create_frontal_matrix<scalar_t,integer_t>
+@@ -1394,14 +1657,8 @@ namespace strumpack {
+           } else {
+             // (the owner of the tree splits in the same way to find
+             // the fronts of each process, see RedistSubTree)
+-            int Pl = sub_tree_split(tree.work[chl], tree.work[chr], m.P);
+-            if (seq_work_limit_ > 0)
+-              Pl = limit_split
+-                (Pl, m.P,
+-                 procs_needed(chl, tree.lchild, tree.rchild, tree.work,
+-                              seq_work_limit_, m.P),
+-                 procs_needed(chr, tree.lchild, tree.rchild, tree.work,
+-                              seq_work_limit_, m.P));
++            int Pl = sub_tree_split
++              (chl, chr, m.P, tree.lchild, tree.rchild, tree.work, table);
+             int Pr = std::max(1, m.P - Pl);
+             fstack.emplace
+               (MapData{chl, m.P0, Pl, m.P0+m.P-Pr, Pr,
+diff --git a/src/sparse/EliminationTreeMPIDist.hpp b/src/sparse/EliminationTreeMPIDist.hpp
+index 1ae8c812..b923169b 100644
+--- a/src/sparse/EliminationTreeMPIDist.hpp
++++ b/src/sparse/EliminationTreeMPIDist.hpp
+@@ -32,7 +32,10 @@
+ #include <algorithm>
+ #include <array>
+ #include <cstddef>
++#include <functional>
+ #include <map>
++#include <string>
++#include <vector>
+ 
+ #include "EliminationTreeMPI.hpp"
+ #include "PropMapSparseMatrix.hpp"
+@@ -129,6 +132,64 @@ namespace strumpack {
+                             float limit, int enough);
+     int limit_split(int Pl, int P, int needed_l, int needed_r) const;
+ 
++    /**
++     * LAB ONLY (not for a pull request): three switches of the
++     * proportional mapping, each off unless its environment variable
++     * is set (the values of the first process count):
++     *
++     *   STRUMPACK_PM_FRONT_COST=<entries>  with the mapping by factor
++     *     size, every front counts <entries> factor entries more. A
++     *     solve also pays per front (index maps, kernel calls), so a
++     *     subtree of very many small fronts, which has few factor
++     *     entries, gets too few processes without it.
++     *   STRUMPACK_PM_MINMAX=1  the processes of a front are split
++     *     over its two subtrees with works wl and wr so that
++     *     max(wl/Pl, wr/Pr) is smallest, instead of rounding the
++     *     proportional share.
++     *   STRUMPACK_PM_DP=<processes>  a front with at most <processes>
++     *     processes splits them so that the largest work of a process
++     *     below it, its share of the fronts with several processes
++     *     included, is smallest (dynamic programme over the tree; not
++     *     with the mapping by peak memory).
++     *
++     * They are applied in this order, then the limit of
++     * STRUMPACK_MAPPING_SEQ_LIMIT (which then limits the work with
++     * the cost per front), see split_processes.
++     */
++    float pm_front_cost_ = 0;
++    bool pm_minmax_ = false;
++    int pm_dp_max_ = 0;
++    /**
++     * For STRUMPACK_PM_DP: f(n, p), the smallest largest work of a
++     * process when subtree n is on p processes, p = 1..ld-1, for
++     * every front n of a tree.
++     */
++    struct SplitTable {
++      std::vector<float> f;
++      std::size_t ld = 0;
++      bool has(int P) const { return P >= 2 && std::size_t(P) < ld; }
++      const float* operator()(integer_t n) const {
++        return f.data() + std::size_t(n) * ld;
++      }
++    };
++    SplitTable dist_split_table_;
++    SplitTable split_table
++    (integer_t nr_sep, integer_t root, const integer_t* lchild,
++     const integer_t* rchild, const float* work, int P,
++     const std::function<const float*(integer_t)>& leaf=nullptr) const;
++    void dist_split_table(const std::vector<float>& local_subtree_work,
++                          float dleaf_work,
++                          const std::vector<float>& dist_subtree_work);
++    int split_processes(integer_t chl, integer_t chr, int P,
++                        const float* work, const SplitTable& table,
++                        int Pl) const;
++    int sub_tree_split(integer_t chl, integer_t chr, int P,
++                       const integer_t* lchild, const integer_t* rchild,
++                       const float* work, const SplitTable& table) const;
++    /** Fronts of the subtree of this process (for the statistics). */
++    long long local_seq_fronts_ = 0;
++    std::string mapping_switches() const;
++
+     /**
+      * vector with A.local_rows() elements, storing for each row
+      * which process has the corresponding separator entry
