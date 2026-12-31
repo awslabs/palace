@@ -165,7 +165,9 @@ def cure_record(d, ends_file, steps):
     (band.cure) of its thick meshes (the own plane's: the one mesh of a step given the ends): the ends given, matched and
     unmatched summed over the meshes, the unmatched ends with their mesh and distance, the shortest interval of a cut
     curve; a meshed step with no cure record while the ends file holds ends is named in without_record; the ends of the
-    fold form (their station would fold the band at a joint: far_law.jl) once each in at_vertex (absent: none)."""
+    fold form (their station would fold the band at a joint: far_law.jl) once each in at_vertex (absent: none), as the
+    first mesh that lists it gives it: the per-mesh unmatched_ends (each with its mesh and fold_bound_um) are the record
+    of one answer an end at every level; at_vertex does not compare them."""
     with open(ends_file) as f:
         n = len(json.load(f)["ends"])
     out = {"ends_per_mesh": n, "meshes": [], "ends": 0, "matched": 0, "unmatched": 0, "unmatched_ends": [],
