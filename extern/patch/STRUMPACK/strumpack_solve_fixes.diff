@@ -1,0 +1,303 @@
+diff --git a/src/sparse/SolveLab.hpp b/src/sparse/SolveLab.hpp
+new file mode 100644
+index 00000000..04f17578
+--- /dev/null
++++ b/src/sparse/SolveLab.hpp
+@@ -0,0 +1,59 @@
++/*
++ * LAB ONLY (not for a pull request): switches of changes of the solve
++ * phase. Each is an environment variable, read once per process at
++ * its first use and off unless set to a value other than 0; it must
++ * have the same value on all processes. Nothing changes when none is
++ * set.
++ *
++ *   STRUMPACK_SOLVE_GEMV=1  In the solve with a distributed dense
++ *       front whose triangular factors are applied as inverses, the
++ *       update products with the off-diagonal blocks are done with
++ *       gemv (PxGEMV) when the right-hand side has one column, as in
++ *       the solve with a front whose factors are not inverted, instead
++ *       of gemm (PxGEMM). Same result up to rounding.
++ *
++ *   STRUMPACK_SOLVE_KEEP=1  The work arrays of the solve of a
++ *       sequential subtree (the whole tree of the sequential solver,
++ *       the part of the tree of one process in the distributed
++ *       solver) are kept in the root front of the subtree from one
++ *       solve to the next, with their number (the levels of the
++ *       subtree) and their size (its largest update part), instead
++ *       of two walks over all fronts of the subtree and an
++ *       allocation in every forward and every backward solve. They
++ *       belong to the fronts, so a new tree has none, and they are
++ *       dropped with the other data which the solve keeps in a
++ *       front. Same result, bit for bit.
++ */
++#ifndef STRUMPACK_SOLVE_LAB_HPP
++#define STRUMPACK_SOLVE_LAB_HPP
++
++#include <cstdlib>
++#include <string>
++
++namespace strumpack {
++  namespace solve_lab {
++
++    inline bool env_on(const char* name) {
++      auto s = std::getenv(name);
++      return s && *s && std::atoi(s) != 0;
++    }
++    inline bool gemv() {
++      static const bool on = env_on("STRUMPACK_SOLVE_GEMV");
++      return on;
++    }
++    inline bool keep() {
++      static const bool on = env_on("STRUMPACK_SOLVE_KEEP");
++      return on;
++    }
++    /** The switches that are set, for the lines of the solve profile. */
++    inline std::string switches() {
++      std::string s;
++      if (gemv()) s += "gemv";
++      if (keep()) s += (s.empty() ? "" : ",") + std::string("keep");
++      return s;
++    }
++
++  } // end namespace solve_lab
++} // end namespace strumpack
++
++#endif // STRUMPACK_SOLVE_LAB_HPP
+diff --git a/src/sparse/SolveProf.hpp b/src/sparse/SolveProf.hpp
+index f4b59f45..b4b498c8 100644
+--- a/src/sparse/SolveProf.hpp
++++ b/src/sparse/SolveProf.hpp
+@@ -25,7 +25,8 @@
+  * block, in milliseconds, except in the packed lines (microseconds).
+  *
+  * Once per tree:
+- *   #SOLVE TREE    sizes of the tree and the settings
++ *   #SOLVE TREE    sizes of the tree and the settings (switches=: the
++ *                  switches of SolveLab.hpp that are set, if any)
+  *   #SOLVE SLEVEL  distributed fronts of one level (0 = root)
+  *   #SOLVE SCLASS  distributed fronts by number of processes
+  *                  P=min/mean/max rows=min/mean/max upd=min/mean/max
+@@ -117,6 +118,7 @@
+ #include <vector>
+ #include <time.h>
+ #include <mpi.h>
++#include "sparse/SolveLab.hpp"
+ 
+ namespace strumpack {
+   namespace solveprof {
+@@ -440,7 +442,11 @@ namespace strumpack {
+         << " seq_rows=" << num(srows) << " seq_fronts=" << num(sfr)
+         << " seq_nnz=" << num(snnz) << " seq_fronts0=" << num(sf0)
+         << " seq_upd=" << num(supd) << " batch=" << s.batch
+-        << " every=" << s.every << " mode=" << s.mode << "\n";
++        << " every=" << s.every << " mode=" << s.mode;
++      // (only when a switch of SolveLab.hpp is set)
++      if (!solve_lab::switches().empty())
++        o << " switches=" << solve_lab::switches();
++      o << "\n";
+       auto group = [&](const char* tag, const char* key, int ng,
+                        const std::vector<int>& g,
+                        const char* (*name)(int)) {
+diff --git a/src/sparse/fronts/Front.cpp b/src/sparse/fronts/Front.cpp
+index 8f0a0bd6..d622609b 100644
+--- a/src/sparse/fronts/Front.cpp
++++ b/src/sparse/fronts/Front.cpp
+@@ -33,6 +33,7 @@
+ #include <cmath>
+ 
+ #include "Front.hpp"
++#include "sparse/SolveLab.hpp"
+ #if defined(STRUMPACK_USE_MPI)
+ #include "sparse/SolveProf.hpp"
+ #include "ExtendAdd.hpp"
+@@ -219,15 +220,36 @@ namespace strumpack {
+     return std::max(r, std::max(rl, rr));
+   }
+ 
++  template<typename scalar_t,typename integer_t>
++  std::vector<DenseMatrix<scalar_t>>&
++  Front<scalar_t,integer_t>::solve_work
++  (std::size_t cols, std::vector<DenseM_t>& fresh) const {
++    if (!solve_lab::keep()) { // LAB ONLY: as before
++      auto max_dupd = max_dim_upd();
++      auto lvls = levels();
++      fresh.resize(lvls);
++      for (std::size_t i=0; i<fresh.size(); i++)
++        fresh[i] = DenseM_t(max_dupd, cols);
++      return fresh;
++    }
++    if (!solve_work_) {
++      solve_work_.reset(new SolveWork());
++      solve_work_->rows = max_dim_upd();
++      solve_work_->CB.resize(levels());
++    }
++    auto& w = *solve_work_;
++    if (w.cols != cols) {
++      for (std::size_t i=0; i<w.CB.size(); i++)
++        w.CB[i] = DenseM_t(w.rows, cols);
++      w.cols = cols;
++    }
++    return w.CB;
++  }
++
+   template<typename scalar_t,typename integer_t> void
+   Front<scalar_t,integer_t>::multifrontal_solve(DenseM_t& b) const {
+-    auto max_dupd = max_dim_upd();
+-    auto lvls = levels();
+-    std::vector<DenseM_t> CB(lvls);
+-    // for (auto& cb : CB)
+-    //   cb = DenseM_t(max_dupd, b.cols());
+-    for (std::size_t i=0; i<CB.size(); i++)
+-      CB[i] = DenseM_t(max_dupd, b.cols());
++    std::vector<DenseM_t> fresh;
++    auto& CB = solve_work(b.cols(), fresh);
+     TIMER_TIME(TaskType::FORWARD_SOLVE, 0, t_fwd);
+     forward_multifrontal_solve(b, CB.data());
+     TIMER_STOP(t_fwd);
+@@ -450,13 +472,8 @@ namespace strumpack {
+     // LAB ONLY (not for a pull request): time of the sequential part
+     // of this process and, once, its size, see SolveProf.hpp
+     const double prof_t = solveprof::seq_begin(-1);
+-    auto max_dupd = max_dim_upd();
+-    auto lvls = levels();
+-    std::vector<DenseM_t> CB(lvls);
+-    // for (auto& cb : CB)
+-    //   cb = DenseM_t(max_dupd, bloc.cols());
+-    for (std::size_t i=0; i<CB.size(); i++)
+-      CB[i] = DenseM_t(max_dupd, bloc.cols());
++    std::vector<DenseM_t> fresh;
++    auto& CB = solve_work(bloc.cols(), fresh);
+     solveprof::seq_mark(solveprof::P_SEQF_PRE, prof_t); // LAB ONLY
+     forward_multifrontal_solve(bloc, CB.data(), etree_level, 0);
+     seqbupd = CB[0];
+@@ -475,7 +492,7 @@ namespace strumpack {
+           if (f->rchild_) todo.push_back(f->rchild_.get());
+         }
+         solveprof::seq_static
+-          (factor_nonzeros(), fronts, fronts0, upd, lvls);
++          (factor_nonzeros(), fronts, fronts0, upd, int(CB.size()));
+       }
+     }
+   }
+@@ -486,14 +503,14 @@ namespace strumpack {
+    int etree_level) const {
+     const double prof_t =
+       solveprof::seq_begin(solveprof::P_SEQB_BEG); // LAB ONLY
+-    auto max_dupd = max_dim_upd();
+-    auto lvls = levels();
+-    std::vector<DenseM_t> CB(lvls);
+-    // for (auto& cb : CB)
+-    //   cb = DenseM_t(max_dupd, yloc.cols());
+-    for (std::size_t i=0; i<CB.size(); i++)
+-      CB[i] = DenseM_t(max_dupd, yloc.cols());
+-    CB[0] = seqyupd;
++    std::vector<DenseM_t> fresh;
++    auto& CB = solve_work(yloc.cols(), fresh);
++    // the values of the parent, in the first rows of the work array
++    // of this front (LAB ONLY: without the switch as before, which
++    // replaces the array)
++    if (solve_lab::keep())
++      DenseMW_t(seqyupd.rows(), seqyupd.cols(), CB[0], 0, 0).copy(seqyupd);
++    else CB[0] = seqyupd;
+     solveprof::seq_mark(solveprof::P_SEQB_PRE, prof_t); // LAB ONLY
+     backward_multifrontal_solve(yloc, CB.data(), etree_level, 0);
+     if (prof_t > 0.) // LAB ONLY
+diff --git a/src/sparse/fronts/Front.hpp b/src/sparse/fronts/Front.hpp
+index eae188a1..e1285c4c 100644
+--- a/src/sparse/fronts/Front.hpp
++++ b/src/sparse/fronts/Front.hpp
+@@ -31,6 +31,7 @@
+ 
+ #include <iostream>
+ #include <vector>
++#include <memory>
+ #include <cmath>
+ #include <typeinfo>
+ 
+@@ -445,12 +446,36 @@ namespace strumpack {
+     mutable std::size_t upd2pa_sep_ = 0;
+     mutable const F_t* upd2pa_parent_ = nullptr;
+ 
+-    // forget the index maps and communication patterns cached by the
+-    // solve phase, which depend on the update indices
++    // Work arrays of the solve of the subtree of this front, kept
++    // from one solve to the next in the root of a subtree that is
++    // solved sequentially: one array per level of the subtree, each
++    // with rows rows, the largest update part in the subtree, and
++    // cols columns (no array yet: cols = -1), see solve_work.
++    struct SolveWork {
++      integer_t rows = 0;
++      std::size_t cols = std::size_t(-1);
++      std::vector<DenseM_t> CB;
++    };
++    mutable std::unique_ptr<SolveWork> solve_work_;
++
++    /**
++     * The work arrays for a solve with cols right-hand side columns
++     * of the subtree of this front. They are kept in this front, so
++     * that only the first solve walks the subtree for their number
++     * and size, and are allocated again when cols changes.
++     * LAB ONLY: without STRUMPACK_SOLVE_KEEP (see SolveLab.hpp) they
++     * are made in fresh for this solve, as before.
++     */
++    std::vector<DenseM_t>&
++    solve_work(std::size_t cols, std::vector<DenseM_t>& fresh) const;
++
++    // forget the index maps, communication patterns and work arrays
++    // kept by the solve phase
+     virtual void reset_solve_caches() {
+       upd2pa_.clear();
+       upd2pa_sep_ = 0;
+       upd2pa_parent_ = nullptr;
++      solve_work_.reset();
+     }
+ 
+     virtual long long node_factor_nonzeros() const {
+diff --git a/src/sparse/fronts/FrontDenseMPI.cpp b/src/sparse/fronts/FrontDenseMPI.cpp
+index 94179ad5..40fa18db 100644
+--- a/src/sparse/fronts/FrontDenseMPI.cpp
++++ b/src/sparse/fronts/FrontDenseMPI.cpp
+@@ -35,6 +35,7 @@
+ #include "FrontDenseMPI.hpp"
+ #include "sparse/ordering/Pts1Lab.hpp"
+ #include "sparse/SolveProf.hpp"
++#include "sparse/SolveLab.hpp"
+ #include "FrontBLRMPI.hpp"
+ #include "ExtendAdd.hpp"
+ #include "dense/DistTrsmNarrow.hpp"
+@@ -564,8 +565,16 @@ namespace strumpack {
+       if (inverted_L_) {
+         trmm(Side::L, UpLo::L, Trans::N, Diag::U, scalar_t(1.), F11, b);
+         solveprof::mark(solveprof::F_PIV_F); // LAB ONLY
+-        if (this->dim_upd())
+-          gemm(Trans::N, Trans::N, scalar_t(-1.), F21, b, scalar_t(1.), bupd);
++        if (this->dim_upd()) {
++          // one column: the matrix-vector product, which costs less
++          // than the matrix-matrix product with a matrix of one
++          // column (LAB ONLY: behind a switch, see SolveLab.hpp)
++          if (b.cols() == 1 && solve_lab::gemv())
++            gemv(Trans::N, scalar_t(-1.), F21, b, scalar_t(1.), bupd);
++          else
++            gemm(Trans::N, Trans::N, scalar_t(-1.), F21, b,
++                 scalar_t(1.), bupd);
++        }
+         solveprof::mark(solveprof::F_UPD_F); // LAB ONLY
+       } else if (b.cols() == 1) {
+         trsv(UpLo::L, Trans::N, Diag::U, F11, b);
+@@ -645,8 +654,14 @@ namespace strumpack {
+     if (this->dim_sep()) {
+       TIMER_TIME(TaskType::SOLVE_UPPER, 0, t_s);
+       if (inverted_U_) {
+-        if (this->dim_upd())
+-          gemm(Trans::N, Trans::N, scalar_t(-1.), F12, yupd, scalar_t(1.), y);
++        if (this->dim_upd()) {
++          // (LAB ONLY: behind a switch, see SolveLab.hpp)
++          if (y.cols() == 1 && solve_lab::gemv())
++            gemv(Trans::N, scalar_t(-1.), F12, yupd, scalar_t(1.), y);
++          else
++            gemm(Trans::N, Trans::N, scalar_t(-1.), F12, yupd,
++                 scalar_t(1.), y);
++        }
+         solveprof::mark(solveprof::F_UPD_B); // LAB ONLY
+         trmm(Side::L, UpLo::U, Trans::N, Diag::N, scalar_t(1.), F11, y);
+         solveprof::mark(solveprof::F_PIV_B); // LAB ONLY
