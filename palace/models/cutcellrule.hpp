@@ -9,6 +9,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <functional>
+#include <memory>
 #include <span>
 #include <unordered_map>
 #include <utility>
@@ -193,6 +194,14 @@ CellIndicator CellFromArrays(const std::vector<int> &slots,
 // The permittivity of an element by its attribute (a dim x dim matrix).
 using Permittivity = std::function<void(int attribute, mfem::DenseMatrix &epsilon)>;
 
+// The bytes of reference values a cells' integrand keeps at most a process (one table: the
+// integrands of a group of fields on one space may share it): every distinct rule point of
+// an Order-2 run fits (about 24,600 points of 480 B of Nedelec shapes each on a
+// tetrahedron; an H1 element's gradients at order p, (p + 1)(p + 2)(p + 3) / 2 doubles,
+// never exceed the Nedelec element's shapes, 3 p (p + 2)(p + 3) / 2); a higher order keeps
+// what fits and evaluates the rest as before.
+inline constexpr std::size_t kCellIntegrandTableBytes = std::size_t{16} << 20;
+
 // The basis values of an element at a reference point, kept by the element object and the
 // bits of the point's coordinates: the cut rules' points repeat from element to element (a
 // whole element's rule and its dyadic images on the sub-elements) and each evaluation of a
@@ -201,7 +210,9 @@ using Permittivity = std::function<void(int attribute, mfem::DenseMatrix &epsilo
 // that reach the cell matrix are simplices' (ElementMap verifies it first), owned by their
 // collection for the whole pass, and their values depend on the point alone. A table of
 // vector shapes keeps CalcVShape of a vector-valued element the same way (the Maxwell
-// cells' integrand: Nedelec elements of simplices, owned by their space's collection).
+// cells' integrand: Nedelec elements of simplices, owned by their space's collection), and
+// a table of gradients CalcDShape of a scalar one (the potential's cells' integrand: H1
+// elements of simplices, owned by their space's collection).
 class ReferenceValueTable
 {
 public:
@@ -224,14 +235,27 @@ public:
   // call (the same bits), counted.
   static ReferenceValueTable VectorShapes(std::size_t max_bytes);
 
+  // A TABLE OF A SCALAR ELEMENT'S REFERENCE GRADIENTS (CalcDShape at the point: Gradient)
+  // under the byte law of a table of vector shapes (each entry the gradients' doubles and
+  // about the entry's own bytes); a point past it is evaluated at each call (the same
+  // bits), counted.
+  static ReferenceValueTable Gradients(std::size_t max_bytes);
+
   // The values of fe at ip (valid until the next call evaluated past the cap); a table of
-  // vector shapes refuses it (MFEM_VERIFY), as a table of basis values refuses VectorShape.
+  // vector shapes or of gradients refuses it (MFEM_VERIFY), as a table of basis values
+  // refuses VectorShape and Gradient.
   const Values &Get(const mfem::FiniteElement &fe, const mfem::IntegrationPoint &ip);
 
   // The reference vector shapes of fe at ip in a table of vector shapes (valid until the
   // next call evaluated past the cap).
   const mfem::DenseMatrix &VectorShape(const mfem::FiniteElement &fe,
                                        const mfem::IntegrationPoint &ip);
+
+  // The reference gradients of fe at ip in a table of gradients (valid until the next call
+  // evaluated past the cap): the bits of fe.CalcDShape(ip, dshape) on a dshape of
+  // fe.GetDof() x fe.GetDim(), as GridFunction::GetGradient evaluates them.
+  const mfem::DenseMatrix &Gradient(const mfem::FiniteElement &fe,
+                                    const mfem::IntegrationPoint &ip);
 
   // The element transformation's values at ip from the kept values of its element fe (a
   // table made with shapes) and its point matrix P: IsoparametricTransformation's own steps
@@ -242,6 +266,10 @@ public:
 
   std::size_t Kept() const { return table.size(); }
   std::size_t PastCap() const { return past_cap; }
+
+  // The points this process's tables of gradients have evaluated past their cap so far: a
+  // stage line's count (its difference across the stage), read by nothing else.
+  static std::size_t GradientsPastCapOfProcess();
 
 private:
   struct Key
@@ -257,7 +285,7 @@ private:
   std::unordered_map<Key, Values, KeyHash> table;
   Values scratch;
   bool with_shape;
-  bool vector_shapes = false;
+  bool vector_shapes = false, gradients = false;
   std::size_t max_bytes = 0, kept_bytes = 0;
   std::size_t past_cap = 0;
   static Key KeyOf(const mfem::FiniteElement &fe, const mfem::IntegrationPoint &ip);
@@ -331,6 +359,16 @@ std::vector<std::array<double, 2>> CellEnergies(const mfem::ParGridFunction &phi
 using CellIntegrand =
     std::function<double(mfem::ElementTransformation &T, const mfem::DenseMatrix &eps)>;
 CellIntegrand PotentialDensity(const mfem::ParGridFunction &phi);
+// The same integrand on a given table of reference gradients (ReferenceValueTable::
+// Gradients; the one-argument form makes its own of kCellIntegrandTableBytes): the
+// integrands of potentials on one space may share ONE table, the gradients depending on the
+// point alone. At an own element of an H1 simplex on a scalar space the element's values
+// are taken once, its reference gradients kept and an element of one Jacobian
+// (HasPointIndependentJacobian) inverted once: GridFunction::GetGradient's calls in its
+// order on the same bits, so the value is today's to the bit; any other transformation is
+// evaluated by GetGradient itself. A null table: std::invalid_argument. phi is referenced.
+CellIntegrand PotentialDensity(const mfem::ParGridFunction &phi,
+                               std::shared_ptr<ReferenceValueTable> gradients);
 std::vector<std::array<double, 2>>
 PartitionCellEnergies(const mfem::ParFiniteElementSpace &fespace, const CellIntegrand &q,
                       const Permittivity &epsilon, const std::vector<Segment> &segments,

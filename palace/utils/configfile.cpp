@@ -3254,7 +3254,8 @@ SolverData::SolverData(const json &solver)
       !surface_response_correction->corrected_frequencies.empty() &&
       !driven.sample_f.empty())
   {
-    constexpr double delta_eps = 1.0e-9;  // as the sweep's own frequency comparisons
+    constexpr double delta_eps =
+        ElectrostaticSolverData::ResponseCorrectionData::kCorrectedFrequencyTolerance;
     auto &data = *surface_response_correction;
     for (double f : data.corrected_frequencies)
     {

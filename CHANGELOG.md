@@ -65,6 +65,17 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     block is refused already, and an empty list by the configuration schema. SchemaVer
     9-2-0
 
+  - THE WORDS OF A ROW WHERE `"StoredModelPlacing": "ByEnergy"` ACTED (texts; no number
+    changes): a row's information in `surface-participation.csv` reads
+    `3D models not placed: estimate D/U +- 5s/U of the row's energy` (U the row's
+    corrected energy), and a row not estimated by the sample gives its thin energy not
+    placed as a share of the row's energy; the docs say that the row's participation over
+    E_cons also moves by E_cons's own share, which no line estimates, and which records of
+    `surface-response-owners.csv` are served and how they sum to a corrected Type total.
+    A driven sweep's post-processed point whose frequency is not the sample of the index
+    it hands the choice of `"CorrectedFrequencies"` stops by name on every rank; the key's
+    refusal at load where the run holds no new route is named in every rank's stop.
+
   - THE CHOLESKY FRONTS OF STRUMPACK, CHOSEN BY THE PROBLEM TYPE (rulings CF-R1, CF-R2,
     CF-R11): for the symmetric positive definite matrix of an electrostatic or transient
     problem, STRUMPACK factors its dense fronts by Cholesky (`F11 = L L^H`, one triangular
@@ -4008,6 +4019,18 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     width and precision as arguments instead of building and parsing a format string for
     every cell. No byte of any table changes; a table of 1,000,000 rows and 28 columns is
     written in 5.6 s where it took 12.2 s (one core).
+  - THE ELECTROSTATIC CELLS' ENERGIES BY A KEPT FORM OF THE POTENTIAL'S INTEGRAND, WITH
+    EVERY OUTPUT UNCHANGED: the device cells' energy of a solved potential evaluated its
+    gradient afresh at every point of the cut-cell rules (the element's values, the
+    nodal basis's reference gradients and the inverse Jacobian each time). It now takes
+    an element's values once, keeps the reference gradients of each rule point (at most
+    16 MiB a process; a point past it is evaluated as before) and, on an affine simplex,
+    the inverse Jacobian of the element's first point, as the Maxwell cells' integrand
+    does; the products are the same calls in the same order, so that every value is
+    unchanged to the bit. On a desktop window at 8 processes a source's cells' energies
+    take 0.22 s instead of 0.95 s (the device cells' stage of three sources 2.9 s
+    instead of 5.1 s). The energies' stage line of each source now also prints the rule
+    points evaluated past the 16-MiB bound, summed over the processes.
 
 #### Bug Fixes
 
