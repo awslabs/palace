@@ -410,6 +410,15 @@ protected:
     Augmented
   };
 
+  // The pole terms of an aux block, with the projected mass M_proj: fitted in ω, or of a
+  // material in s = iω (see BuildAugmentedPencil).
+  enum class AuxPoleForm
+  {
+    Omega,    // i r_k/(ω - p_k) M_proj
+    S,        // r_k/(s - p_k) M_proj
+    SSquared  // r_k s²/(s - p_k) M_proj
+  };
+
   // Per-pole singular-vector aux block for a single wave port in regime 2. One aux
   // state per (pole, kept singular direction); the augmented pencil stores them as
   // appended rows/columns to Kr/Cr/Mr.
@@ -431,10 +440,7 @@ protected:
     std::vector<Eigen::VectorXcd> u_dirs_c;
     std::vector<std::complex<double>> poles;
     std::vector<std::complex<double>> residues;
-    // If true, poles and residues are p_k, r_k in s = iω of r_k s²/(s - p_k) M_proj,
-    // realized with frequency-linear couplings (see BuildAugmentedPencil); otherwise they
-    // are in ω, as for the fitted boundary terms.
-    bool frequency_coupled = false;
+    AuxPoleForm form = AuxPoleForm::Omega;
   };
 
   // Result of fitting k_n,p(omega) (or the scalar dispersion f(ω) of another frequency-
@@ -591,8 +597,11 @@ protected:
                const std::vector<std::complex<double>> &poles,
                const std::vector<std::complex<double>> &residues, double rank_tol);
   static Eigen::MatrixXcd KeptDirectionsMass(const WavePortAuxBlock &blk, long n);
+  // Add the directions of Mp_r above the rank cutoff to an aux block. The cutoff is
+  // relative to the largest weight, and divided by the size of the term relative to the
+  // other terms of the system (term_size).
   static bool AddAuxBlockDirections(WavePortAuxBlock &blk, const Eigen::MatrixXcd &Mp_r,
-                                    double rank_tol);
+                                    double rank_tol, double term_size = 1.0);
 
   // Frequency-dependent PML terms of the PROM, A2ᵣ(ω) = Vᵀ A2_pml(ω) V. They are sampled on
   // the sweep band for the current basis and approximated by

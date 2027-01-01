@@ -188,6 +188,7 @@ void MaterialOperator::SetUpMaterialProperties(
         // r s² / s = r s exactly, so a zero pole is ordinary conductivity in the
         // nondimensional Maxwell system and needs no nonlinear operator state.
         permittivity_pole_conductivity[i] += term.residue.real();
+        fd.has_zero_pole = true;
       }
       else
       {

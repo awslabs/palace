@@ -249,6 +249,12 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     `rom-port-reference.csv`, and the circuit reduced to its ports did not reproduce the
     S-parameters of the simulation. `port-S.csv` and `rom-coupled-S.csv` were not affected.
     [PR 1416](https://github.com/awslabs/palace/pull/1416).
+  - Fixed the circuit synthesis (`"AdaptiveCircuitSynthesis"`) with superconductors and
+    metals given as `Drude`, `MattisBardeen` or `TabulatedConductivity` terms of a material.
+    The circuit could differ from the simulation by much more than `"AdaptiveTol"`, for
+    example by 0.13 in an S-parameter of a line between plates with a London depth of 0.3 µm
+    and a collision rate of 1 MHz. `port-S.csv` was not affected.
+    [PR 1435](https://github.com/awslabs/palace/pull/1435).
   - Fixed coordinate-path line integrals (wave port `"VoltagePath"`, and the `"VoltagePath"`
     and `"CurrentPath"` of `config["Boundaries"]["Postprocessing"]["Impedance"]` and
     `["Voltage"]`) which aborted with "LineIntegrator failed to locate a quadrature point in

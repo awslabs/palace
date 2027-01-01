@@ -1655,6 +1655,70 @@ TEST_CASE_METHOD(palace::test::PerRankTempDir,
   }
 }
 
+// The permittivity of a conductor exceeds ε∞ by many orders of magnitude, 1e9 for a London
+// depth of 0.3 µm: its term on a direction of the projected mass below the aux rank cutoff
+// still exceeds the mass matrix, so the circuit must have it on every direction to the same
+// relative accuracy. A Drude term also has a zero pole, in the damping matrix, which its
+// other pole cancels down to γ/ω for a superconductor.
+TEST_CASE_METHOD(
+    palace::test::PerRankTempDir,
+    "RomOperator synthesis of conductor permittivity terms on a weak direction",
+    "[romoperator][Serial][Parallel]")
+{
+  // The collision rate of the Drude terms is far below the band, and in it.
+  const json terms = {
+      {{"Type", "Drude"}, {"PlasmaFrequency", 1.6e5}, {"CollisionFrequency", 1.0e-3}},
+      {{"Type", "Drude"}, {"PlasmaFrequency", 1.6e5}, {"CollisionFrequency", 20.0}},
+      {{"Type", "MattisBardeen"},
+       {"NormalConductivity", 1.0e7},
+       {"CriticalTemperature", 9.2},
+       {"Temperature", 7.0}}};
+  const auto &term = terms[GENERATE(0, 1, 2)];
+  CAPTURE(term.dump());
+  IoData iodata(ConductorCubeConfig(temp_dir, term, 1.0e-7), false);
+  auto mesh_io = LoadScaleParMesh2(iodata, Mpi::World());
+  SpaceOperator space_op(iodata, mesh_io);
+  const auto &mat_op = space_op.GetMaterialOp();
+  RomOperatorTest prom_op(iodata, space_op, 10);
+
+  // A projected mass T Tᵀ with directions of weights 1 and 1e-8, and the zero pole in Cr.
+  Eigen::Matrix2d T;
+  T << std::cos(0.3), -1.0e-4 * std::sin(0.3), std::sin(0.3), 1.0e-4 * std::cos(0.3);
+  const Eigen::MatrixXcd B = (T * T.transpose()).cast<std::complex<double>>();
+  const double sigma = mat_op.HasConductivity() ? mat_op.GetConductivity()(0, 0, 0) : 0.0;
+  Eigen::MatrixXcd Kr = Eigen::MatrixXcd::Zero(2, 2), Cr = sigma * B, Mr = Kr;
+  std::vector<RomOperatorTest::WavePortAuxBlock> blocks;
+  prom_op.AddFrequencyDependentPermittivitySynthesis("permittivity_0", 1i * B, 0, Kr, Cr,
+                                                     Mr, blocks);
+  std::vector<std::string> aux_labels;
+  const auto aug = RomOperatorTest::BuildAugmentedPencil(Kr, Cr, Mr, blocks, aux_labels);
+  const long n_aux = aug.Kr.rows() - 2;
+  REQUIRE(n_aux > 0);
+
+  const Eigen::MatrixXcd T_inv = T.inverse().cast<std::complex<double>>();
+  const auto [w_min, w_max] = prom_op.GetSweepBand();
+  for (double w : {w_min, std::sqrt(w_min * w_max), w_max})
+  {
+    CAPTURE(w / w_min);
+    const Eigen::MatrixXcd A = aug.Kr + 1i * w * aug.Cr - w * w * aug.Mr;
+    const Eigen::MatrixXcd schur =
+        A.topLeftCorner(2, 2) -
+        A.topRightCorner(2, n_aux) * A.bottomRightCorner(n_aux, n_aux)
+                                         .fullPivLu()
+                                         .solve(A.bottomLeftCorner(n_aux, 2));
+    const auto g =
+        -w * w * (mat_op.EvaluateFrequencyDependentPermittivity(0, 1i * w) - 1.0);
+    const Eigen::MatrixXcd diff = T_inv * (schur - g * B) * T_inv.transpose();
+    CHECK(diff.cwiseAbs().maxCoeff() <= 1.0e-6 * std::abs(g));
+  }
+  if (sigma > 0.0)
+  {
+    // A Drude term is an inductance and a resistance in series.
+    CHECK(aug.Kr.imag().cwiseAbs().maxCoeff() == 0.0);
+    CHECK(aug.Cr.imag().cwiseAbs().maxCoeff() == 0.0);
+  }
+}
+
 TEST_CASE_METHOD(palace::test::PerRankTempDir,
                  "RomOperator warns of a Mattis-Bardeen gap inside the synthesis band",
                  "[romoperator][Serial][Parallel]")

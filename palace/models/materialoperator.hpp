@@ -78,6 +78,7 @@ private:
     // cached spatial mass operator for each material. The poles are distinct: terms with a
     // common pole are one term with the sum of their residues.
     std::vector<PermittivityPoleTerm> pole_terms;
+    bool has_zero_pole = false;
     std::vector<config::PermittivityTermData> nonrational_terms;
     // The terms as configured, for the complete susceptibility and the stored energy (the
     // same on every process).
@@ -270,6 +271,12 @@ public:
   GetPermittivityPoleTerms(std::size_t material_idx) const
   {
     return frequency_dependent_materials.at(material_idx).pole_terms;
+  }
+  // Whether the material has an exact zero pole (a Drude term has one), which is in its
+  // conductivity and not in the pole terms.
+  bool HasPermittivityZeroPole(std::size_t material_idx) const
+  {
+    return frequency_dependent_materials.at(material_idx).has_zero_pole;
   }
   std::complex<double> EvaluateNonRationalPermittivityA2(std::size_t material_idx,
                                                          std::complex<double> s) const;
