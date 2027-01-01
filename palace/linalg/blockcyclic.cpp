@@ -290,6 +290,49 @@ std::vector<T> BlockCyclicGrid::GatherColumnsToRoot(const std::vector<T> &local,
   return cols;
 }
 
+template <typename T>
+std::vector<T> ReleaseTrailing(MPI_Comm comm, const BlockCyclicGrid *from,
+                               const std::vector<T> &F, int offset,
+                               const BlockCyclicGrid &to)
+{
+  std::vector<std::vector<GridEntry<T>>> out(Mpi::Size(comm));
+  if (from && from->InGrid())
+  {
+    const int ld = from->LeadingDim();
+    for (int c = 0; c < from->LocalCols(); c++)
+    {
+      const int b = from->GlobalCol(c) - offset;
+      for (int r = 0; b >= 0 && r < from->LocalRows(); r++)
+      {
+        const int a = from->GlobalRow(r) - offset;
+        if (a >= b)
+        {
+          const T &v = F[static_cast<std::size_t>(r) + static_cast<std::size_t>(c) * ld];
+          out[to.Owner(a, b)].push_back({a, b, v});
+          if (a != b)
+          {
+            out[to.Owner(b, a)].push_back({b, a, v});
+          }
+        }
+      }
+    }
+  }
+  const auto in = mpi::Exchange(comm, std::move(out));
+  std::vector<T> local(to.LocalSize(), T(0.0));
+  for (const auto &e : in)
+  {
+    local[to.LocalIndex(e.a, e.b)] = e.v;
+  }
+  return local;
+}
+
+template std::vector<double> ReleaseTrailing(MPI_Comm, const BlockCyclicGrid *,
+                                             const std::vector<double> &, int,
+                                             const BlockCyclicGrid &);
+template std::vector<std::complex<double>>
+ReleaseTrailing(MPI_Comm, const BlockCyclicGrid *,
+                const std::vector<std::complex<double>> &, int, const BlockCyclicGrid &);
+
 BlacsContext::BlacsContext(const BlockCyclicGrid &grid) : grid(grid)
 {
 #if defined(PALACE_WITH_SCALAPACK)

@@ -339,7 +339,7 @@ TEMPLATE_TEST_CASE("Fronts solve with the factors that their elimination keeps",
   }
   auto F = grid.ScatterFromRoot(full);
   LdltFactors<T> kept;
-  EliminateFront(grid, F, nv, nb, nullptr, &kept);
+  EliminateFront(grid, F, nv, nb, &kept);
 
   // The right-hand sides on the grid's first process column, and back on every process.
   Matrix b(n, nrhs);

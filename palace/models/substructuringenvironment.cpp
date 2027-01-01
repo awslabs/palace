@@ -9,7 +9,6 @@
 #include <limits>
 #include <numeric>
 #include <span>
-#include "linalg/hierarchicalschur.hpp"
 #include "linalg/lowertriangle.hpp"
 #include "utils/timer.hpp"
 
@@ -336,7 +335,7 @@ std::vector<T> SubstructuringSolver::Impl::Bordered<T>::Release(std::vector<T> &
   }
   const std::vector<T> S = schur->ReleaseSchurBlocks(*grid);
   cols = grid->GatherColumnsToRoot(S, 0, nb);
-  return ReleaseTrailing(impl.parent_fes.GetComm(), *grid, S, nb, *impl.gamma_grid);
+  return ReleaseTrailing(impl.parent_fes.GetComm(), grid.get(), S, nb, *impl.gamma_grid);
 }
 
 template <typename T>

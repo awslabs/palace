@@ -8,7 +8,6 @@
 #include <map>
 #include <memory>
 #include <numeric>
-#include <type_traits>
 #include <utility>
 #include <metis.h>
 #include "utils/communication.hpp"
@@ -157,13 +156,7 @@ NestedDissection(MPI_Comm comm, int n_loc, const std::vector<int> &irn,
         mine.push_back(r0 + i);
       }
     }
-    int m = static_cast<int>(mine.size());
-    std::vector<int> mcnt(nranks), mdsp(nranks, 0);
-    MPI_Allgather(&m, 1, MPI_INT, mcnt.data(), 1, MPI_INT, comm);
-    std::partial_sum(mcnt.begin(), mcnt.end() - 1, mdsp.begin() + 1);
-    aside.resize(static_cast<std::size_t>(mdsp.back()) + mcnt.back());
-    MPI_Allgatherv(mine.data(), m, MPI_LONG_LONG, aside.data(), mcnt.data(), mdsp.data(),
-                   MPI_LONG_LONG, comm);
+    aside = mpi::Concatenate(comm, mine);
     aside.insert(aside.end(), last_sorted.begin(), last_sorted.end());
     std::sort(aside.begin(), aside.end());
   }
@@ -209,12 +202,12 @@ NestedDissection(MPI_Comm comm, int n_loc, const std::vector<int> &irn,
     mine.push_back(w);
   }
   const int nmine = static_cast<int>(mine.size());
-  std::vector<int> cnt(nranks), dsp(nranks, 0);
+  std::vector<int> cnt(nranks), dsp;
   MPI_Gather(&nmine, 1, MPI_INT, cnt.data(), 1, MPI_INT, 0, comm);
   std::vector<long long> all;
   if (rank == 0)
   {
-    std::partial_sum(cnt.begin(), cnt.end() - 1, dsp.begin() + 1);
+    dsp = mpi::Displacements(cnt);
     all.resize(static_cast<std::size_t>(dsp.back()) + cnt.back());
   }
   MPI_Gatherv(mine.data(), nmine, MPI_LONG_LONG, all.data(), cnt.data(), dsp.data(),
@@ -319,14 +312,13 @@ NestedDissection(MPI_Comm comm, int n_loc, const std::vector<int> &irn,
   MFEM_VERIFY(!grouped || static_cast<int>(groups.size()) == n_loc,
               "NestedDissection: a group for each local row, or none!");
   auto group_of = [&](int i) { return grouped ? groups[i] : r0 + i; };
-  std::vector<int> leaf_index(n_loc, -1), my_rows;
+  std::vector<int> leaf_index(n_loc, -1);
   std::vector<long long> my_groups;
   for (int i = 0; i < n_loc; i++)
   {
     if (order.node[i] == leaf)
     {
-      leaf_index[i] = static_cast<int>(my_rows.size());
-      my_rows.push_back(static_cast<int>(r0 + i));
+      leaf_index[i] = static_cast<int>(my_groups.size());
       my_groups.push_back(group_of(i));
     }
   }
@@ -349,26 +341,22 @@ NestedDissection(MPI_Comm comm, int n_loc, const std::vector<int> &irn,
     }
     std::ranges::sort(far);
     far.erase(std::unique(far.begin(), far.end()), far.end());
-    std::vector<int> ask_cnt(nranks, 0), ask_dsp(nranks, 0), tell_cnt(nranks),
-        tell_dsp(nranks, 0);
+    // (The columns ascend, so they and their answers are in the order of their processes.)
+    std::vector<std::vector<long long>> ask(nranks), tell(nranks);
     for (long long j : far)
     {
-      ask_cnt[owner(j)]++;
+      ask[owner(j)].push_back(j);
     }
-    MPI_Alltoall(ask_cnt.data(), 1, MPI_INT, tell_cnt.data(), 1, MPI_INT, comm);
-    std::partial_sum(ask_cnt.begin(), ask_cnt.end() - 1, ask_dsp.begin() + 1);
-    std::partial_sum(tell_cnt.begin(), tell_cnt.end() - 1, tell_dsp.begin() + 1);
-    std::vector<long long> asked(static_cast<std::size_t>(tell_dsp.back()) +
-                                 tell_cnt.back());
-    MPI_Alltoallv(far.data(), ask_cnt.data(), ask_dsp.data(), MPI_LONG_LONG, asked.data(),
-                  tell_cnt.data(), tell_dsp.data(), MPI_LONG_LONG, comm);
-    for (auto &j : asked)
+    std::vector<int> nasked;
+    const auto asked = mpi::Exchange(comm, std::move(ask), &nasked);
+    for (std::size_t q = 0, k = 0; k < asked.size(); q++)
     {
-      j = group_of(static_cast<int>(j - r0));
+      for (int m = 0; m < nasked[q]; m++, k++)
+      {
+        tell[q].push_back(group_of(static_cast<int>(asked[k] - r0)));
+      }
     }
-    far_group.resize(far.size());
-    MPI_Alltoallv(asked.data(), tell_cnt.data(), tell_dsp.data(), MPI_LONG_LONG,
-                  far_group.data(), ask_cnt.data(), ask_dsp.data(), MPI_LONG_LONG, comm);
+    far_group = mpi::Exchange(comm, std::move(tell));
   }
   auto col_group = [&](long long j)
   {
@@ -415,17 +403,16 @@ NestedDissection(MPI_Comm comm, int n_loc, const std::vector<int> &irn,
   // The processes' vectors on the group's first process, in rank order, each received at
   // its offset: a leaf's entries can pass 2^31 (from about 25 M rows at third order),
   // beyond MPI_Gatherv's int displacements.
-  auto gather = [&]<typename T>(const std::vector<T> &x, std::vector<long long> &xcnt,
-                                std::vector<long long> &xdsp)
+  auto gather = [&](const std::vector<long long> &x, std::vector<long long> &xcnt,
+                    std::vector<long long> &xdsp)
   {
-    const auto type = std::is_same_v<T, int> ? MPI_INT : MPI_LONG_LONG;
     const long long m = static_cast<long long>(x.size());
     MFEM_VERIFY(m <= std::numeric_limits<int>::max(),
                 "NestedDissection: fewer than 2^31 entries of a leaf on a process!");
     xcnt.assign(gsize, 0);
     xdsp.assign(gsize, 0);
     MPI_Gather(&m, 1, MPI_LONG_LONG, xcnt.data(), 1, MPI_LONG_LONG, 0, group);
-    std::vector<T> y;
+    std::vector<long long> y;
     if (groot)
     {
       std::partial_sum(xcnt.begin(), xcnt.end() - 1, xdsp.begin() + 1);
@@ -434,23 +421,22 @@ NestedDissection(MPI_Comm comm, int n_loc, const std::vector<int> &irn,
       std::vector<MPI_Request> req(gsize - 1);
       for (int p = 1; p < gsize; p++)
       {
-        MPI_Irecv(y.data() + xdsp[p], static_cast<int>(xcnt[p]), type, p, 0, group,
+        MPI_Irecv(y.data() + xdsp[p], static_cast<int>(xcnt[p]), MPI_LONG_LONG, p, 0, group,
                   &req[p - 1]);
       }
       MPI_Waitall(gsize - 1, req.data(), MPI_STATUSES_IGNORE);
     }
     else
     {
-      MPI_Send(x.data(), static_cast<int>(m), type, 0, 0, group);
+      MPI_Send(x.data(), static_cast<int>(m), MPI_LONG_LONG, 0, 0, group);
     }
     return y;
   };
   std::vector<long long> row_cnt, row_dsp, pair_cnt, pair_dsp;
-  gather(my_rows, row_cnt, row_dsp);  // (the counts and offsets of the rows)
   const auto groups_all = gather(my_groups, row_cnt, row_dsp);
   auto pairs_all = gather(pairs, pair_cnt, pair_dsp);
   pairs = {};
-  std::vector<int> leaf_pos(std::max<std::size_t>(my_rows.size(), 1), 0), pos_all;
+  std::vector<int> leaf_pos(std::max<std::size_t>(my_groups.size(), 1), 0), pos_all;
   if (groot)
   {
     const long long nl_all = row_dsp.back() + row_cnt.back();
@@ -531,7 +517,7 @@ NestedDissection(MPI_Comm comm, int n_loc, const std::vector<int> &irn,
   const std::vector<int> row_cnt32(row_cnt.begin(), row_cnt.end()),
       row_dsp32(row_dsp.begin(), row_dsp.end());
   MPI_Scatterv(pos_all.data(), row_cnt32.data(), row_dsp32.data(), MPI_INT, leaf_pos.data(),
-               static_cast<int>(my_rows.size()), MPI_INT, 0, group);
+               static_cast<int>(my_groups.size()), MPI_INT, 0, group);
   MPI_Comm_free(&group);
   order.leaf_pos.assign(n_loc, -1);
   for (int i = 0; i < n_loc; i++)

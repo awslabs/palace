@@ -57,21 +57,22 @@ public:
   void Expand(const std::vector<T> &u, const std::vector<VecType *> &X) override;
 
   // The processes of the subset.
-  int Processes() const { return np_sub; }
+  int Processes() const;
 
 private:
+  // The subset: every stride-th process, with its rows n_sub.
   MPI_Comm comm, sub = MPI_COMM_NULL;
-  int np_sub = 1, n_loc = 0, n_sub = 0;
-  // The rows of this process in the vectors of the solves (or empty, in their order),
+  int stride = 1, n_loc = 0, n_sub = 0;
+  // The rows of this process in the vectors of the solves (or empty, in their order), and
   // whether any process gives them (the vectors are then the parent ones, also on a process
-  // of no rows), and its rows sent to each process and received from each, with their
-  // displacements.
-  std::vector<int> rows, row_scnt, row_sdsp, row_rcnt, row_rdsp;
+  // of no rows).
+  std::vector<int> rows;
   bool parent = false;
-  // The entries' values in input order, their order as sent (by process in the subset), and
-  // the counts sent to and received from each process, with their displacements.
+  // The first row of each process, and of each block of the subset's.
+  std::vector<long long> first, block;
+  // The entries' values in input order, and the process each goes to.
   std::vector<T> val;
-  std::vector<int> order, val_scnt, val_sdsp, val_rcnt, val_rdsp;
+  std::vector<int> dest;
   // The subset's grid of the Schur complement, and the factorization there.
   std::unique_ptr<BlockCyclicGrid> sub_grid;
   std::unique_ptr<SchurFactorization<T>> inner;

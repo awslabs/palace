@@ -6,7 +6,6 @@
 #include <algorithm>
 #include <complex>
 #include <numeric>
-#include <type_traits>
 #include <utility>
 #include "linalg/schurfactory.hpp"
 #include "utils/communication.hpp"
@@ -17,89 +16,24 @@ namespace palace
 namespace
 {
 
-// The displacements of counts.
-std::vector<int> Displacements(const std::vector<int> &counts)
+// The interval of ascending starts (from 0) that holds g.
+int Interval(const std::vector<long long> &start, long long g)
 {
-  std::vector<int> d(counts.size(), 0);
-  for (std::size_t k = 1; k < counts.size(); k++)
-  {
-    d[k] = d[k - 1] + counts[k - 1];
-  }
-  return d;
+  return static_cast<int>(std::upper_bound(start.begin(), start.end(), g) - start.begin()) -
+         1;
 }
 
-// The counts and displacements of a batch of nb entries for each one.
-std::vector<int> Times(const std::vector<int> &counts, int nb)
+// Pointers to the vectors of a batch.
+template <typename V, typename P = V>
+std::vector<P *> Pointers(std::vector<V> &x)
 {
-  std::vector<int> c(counts);
-  for (int &x : c)
+  std::vector<P *> p;
+  for (auto &v : x)
   {
-    x *= nb;
+    p.push_back(&v);
   }
-  return c;
+  return p;
 }
-
-// A vector's entries on the host, read or written in the arithmetic of T.
-template <typename T, typename V>
-struct HostEntries
-{
-  const double *re, *im;
-  explicit HostEntries(const V &x)
-  {
-    if constexpr (std::is_same_v<T, double>)
-    {
-      re = x.HostRead();
-      im = nullptr;
-    }
-    else
-    {
-      re = x.Real().HostRead();
-      im = x.Imag().HostRead();
-    }
-  }
-  T operator[](int i) const
-  {
-    if constexpr (std::is_same_v<T, double>)
-    {
-      return re[i];
-    }
-    else
-    {
-      return T(re[i], im[i]);
-    }
-  }
-};
-
-template <typename T, typename V>
-struct HostEntriesWrite
-{
-  double *re, *im;
-  explicit HostEntriesWrite(V &x)
-  {
-    if constexpr (std::is_same_v<T, double>)
-    {
-      re = x.HostReadWrite();
-      im = nullptr;
-    }
-    else
-    {
-      re = x.Real().HostReadWrite();
-      im = x.Imag().HostReadWrite();
-    }
-  }
-  void Set(int i, const T &v)
-  {
-    if constexpr (std::is_same_v<T, double>)
-    {
-      re[i] = v;
-    }
-    else
-    {
-      re[i] = v.real();
-      im[i] = v.imag();
-    }
-  }
-};
 
 }  // namespace
 
@@ -115,117 +49,70 @@ SubsetSchurFactorization<T>::SubsetSchurFactorization(
               "SubsetSchurFactorization: not a subset of the processes!");
   MFEM_VERIFY(!options.nested_dissection && !options.hierarchical,
               "SubsetSchurFactorization: no nested dissection on a subset!");
-  const BlockCyclicGrid *grid = options.grid;
-  const int s = (np + processes - 1) / processes;
-  np_sub = (np + s - 1) / s;
-  MPI_Comm_split(comm, (rank % s == 0) ? 0 : MPI_UNDEFINED, rank, &sub);
-  int mine = !this->rows.empty(), any = 0;
-  MPI_Allreduce(&mine, &any, 1, MPI_INT, MPI_MAX, comm);
-  parent = (any != 0);
+  stride = (np + processes - 1) / processes;
+  const int np_sub = Processes();
+  MPI_Comm_split(comm, (rank % stride == 0) ? 0 : MPI_UNDEFINED, rank, &sub);
+  parent = !this->rows.empty();
+  Mpi::GlobalOr(1, &parent, comm);
   MFEM_VERIFY(!parent || static_cast<int>(this->rows.size()) == n_loc,
               "SubsetSchurFactorization: wrong number of parent rows!");
 
-  // The rows of each process, in rank order, and the subset's blocks of them: each
-  // process sends the subset's processes the parts of its rows in their blocks.
-  std::vector<int> n_rows(np);
-  MPI_Allgather(&n_loc, 1, MPI_INT, n_rows.data(), 1, MPI_INT, comm);
-  std::vector<long long> first(np + 1, 0), block(np_sub + 1);
-  for (int r = 0; r < np; r++)
-  {
-    first[r + 1] = first[r] + n_rows[r];
-  }
+  // The rows of each process, in rank order, and the subset's blocks of them.
+  std::vector<long long> n_rows(np);
+  const long long n = n_loc;
+  Mpi::Allgather(1, &n, n_rows.data(), comm);
+  first.assign(np + 1, 0);
+  std::partial_sum(n_rows.begin(), n_rows.end(), first.begin() + 1);
   MFEM_VERIFY(first[np] == static_cast<long long>(n_glob),
               "SubsetSchurFactorization: the rows are not those of the system!");
   for (int q = 0; q <= np_sub; q++)
   {
-    block[q] = static_cast<long long>(n_glob) * q / np_sub;
+    block.push_back(static_cast<long long>(n_glob) * q / np_sub);
   }
-  auto overlap = [&](int r, int q)
-  {
-    return static_cast<int>(
-        std::max(0LL, std::min(first[r + 1], block[q + 1]) - std::max(first[r], block[q])));
-  };
-  row_scnt.assign(np, 0);
-  row_rcnt.assign(np, 0);
-  for (int q = 0; q < np_sub; q++)
-  {
-    row_scnt[q * s] = overlap(rank, q);
-  }
-  if (sub != MPI_COMM_NULL)
-  {
-    const int q = rank / s;
-    for (int r = 0; r < np; r++)
-    {
-      row_rcnt[r] = overlap(r, q);
-    }
-    n_sub = static_cast<int>(block[q + 1] - block[q]);
-  }
-  row_sdsp = Displacements(row_scnt);
-  row_rdsp = Displacements(row_rcnt);
 
   // The entries to the processes of the subset of their rows, in the order of the input
   // within each.
-  const std::size_t ne = coo.irn.size();
-  std::vector<int> dest(ne);
-  val_scnt.assign(np, 0);
-  for (std::size_t e = 0; e < ne; e++)
+  struct Entry
   {
-    const long long g = coo.irn[e] - 1;
-    dest[e] =
-        (static_cast<int>(std::upper_bound(block.begin(), block.end(), g) - block.begin()) -
-         1) *
-        s;
-    val_scnt[dest[e]]++;
+    int i, j;
+    T v;
+  };
+  std::vector<std::vector<Entry>> out(np);
+  dest.resize(val.size());
+  for (std::size_t e = 0; e < val.size(); e++)
+  {
+    dest[e] = stride * Interval(block, coo.irn[e] - 1);
+    out[dest[e]].push_back({coo.irn[e], coo.jcn[e], val[e]});
   }
-  val_sdsp = Displacements(val_scnt);
-  order.resize(ne);
+  coo = {};
+  const auto in = mpi::Exchange(comm, std::move(out));
+  if (sub == MPI_COMM_NULL)
   {
-    auto pos = val_sdsp;
-    for (std::size_t e = 0; e < ne; e++)
-    {
-      order[pos[dest[e]]++] = static_cast<int>(e);
-    }
+    return;
   }
-  val_rcnt.assign(np, 0);
-  MPI_Alltoall(val_scnt.data(), 1, MPI_INT, val_rcnt.data(), 1, MPI_INT, comm);
-  val_rdsp = Displacements(val_rcnt);
-  const int nr = val_rdsp.back() + val_rcnt.back();
-  std::vector<int> si(ne), sj(ne);
-  std::vector<T> sv(ne);
-  for (std::size_t k = 0; k < ne; k++)
+  const int q = rank / stride;
+  n_sub = static_cast<int>(block[q + 1] - block[q]);
+  Coo mine;
+  for (const auto &[i, j, v] : in)
   {
-    si[k] = coo.irn[order[k]];
-    sj[k] = coo.jcn[order[k]];
-    sv[k] = val[order[k]];
+    mine.irn.push_back(i);
+    mine.jcn.push_back(j);
+    mine.val.push_back(v);
   }
-  std::vector<int>().swap(coo.irn);
-  std::vector<int>().swap(coo.jcn);
-  Coo in;
-  in.irn.resize(nr);
-  in.jcn.resize(nr);
-  in.val.resize(nr);
-  MPI_Alltoallv(si.data(), val_scnt.data(), val_sdsp.data(), MPI_INT, in.irn.data(),
-                val_rcnt.data(), val_rdsp.data(), MPI_INT, comm);
-  MPI_Alltoallv(sj.data(), val_scnt.data(), val_sdsp.data(), MPI_INT, in.jcn.data(),
-                val_rcnt.data(), val_rdsp.data(), MPI_INT, comm);
-  MPI_Alltoallv(sv.data(), val_scnt.data(), val_sdsp.data(), mpi::DataType<T>(),
-                in.val.data(), val_rcnt.data(), val_rdsp.data(), mpi::DataType<T>(), comm);
-  if (sub != MPI_COMM_NULL)
+  // Its rows in their order in its vectors (which some solvers need given).
+  std::vector<int> own(n_sub);
+  std::iota(own.begin(), own.end(), 0);
+  SchurOptions sub_options = options;
+  sub_options.refactor = true;
+  sub_options.keep = true;
+  if (options.grid)
   {
-    if (grid)
-    {
-      sub_grid = std::make_unique<BlockCyclicGrid>(sub, grid->Size(), 0, grid->BlockSize());
-    }
-    // Its rows in their order in its vectors (which some solvers need given).
-    std::vector<int> own(n_sub);
-    std::iota(own.begin(), own.end(), 0);
-    SchurOptions sub_options = options;
-    sub_options.refactor = true;
-    sub_options.keep = true;
+    sub_grid = std::make_unique<BlockCyclicGrid>(sub, options.grid->Size(), 0,
+                                                 options.grid->BlockSize());
     sub_options.grid = sub_grid.get();
-    inner = MakeSchurFactorization<T>(sub, n_glob, n_sub, std::move(in), schur_vars,
-                                      std::move(own), sub_options);
   }
+  inner = MakeSchurFactorization<T>(sub, n_glob, n_sub, std::move(mine), schur_vars,
+                                    std::move(own), sub_options);
 }
 
 template <typename T>
@@ -240,19 +127,23 @@ SubsetSchurFactorization<T>::~SubsetSchurFactorization()
 }
 
 template <typename T>
+int SubsetSchurFactorization<T>::Processes() const
+{
+  return (Mpi::Size(comm) + stride - 1) / stride;
+}
+
+template <typename T>
 void SubsetSchurFactorization<T>::Refactor()
 {
-  std::vector<T> sv(order.size());
-  for (std::size_t k = 0; k < order.size(); k++)
+  std::vector<std::vector<T>> out(Mpi::Size(comm));
+  for (std::size_t e = 0; e < val.size(); e++)
   {
-    sv[k] = val[order[k]];
+    out[dest[e]].push_back(val[e]);
   }
-  std::vector<T> none;
-  T *rv = inner ? inner->Values().data() : none.data();
-  MPI_Alltoallv(sv.data(), val_scnt.data(), val_sdsp.data(), mpi::DataType<T>(), rv,
-                val_rcnt.data(), val_rdsp.data(), mpi::DataType<T>(), comm);
+  const auto in = mpi::Exchange(comm, std::move(out));
   if (inner)
   {
+    std::copy(in.begin(), in.end(), inner->Values().begin());
     inner->Refactor();
   }
 }
@@ -267,89 +158,51 @@ template <typename T>
 std::vector<T>
 SubsetSchurFactorization<T>::ReleaseSchurBlocks(const BlockCyclicGrid &target)
 {
-  // The subset's grid's entries to the processes of the target grid that hold them.
-  const int np = Mpi::Size(comm);
-  std::vector<int> scnt(np, 0), rcnt(np, 0);
-  std::vector<GridEntry<T>> send;
-  if (inner)
+  // From the subset's grid, the first processes of the subset, as ranks of comm.
+  std::unique_ptr<BlockCyclicGrid> fallback;
+  if (inner && !sub_grid)
   {
-    const BlockCyclicGrid fallback(sub, target.Size(), 0, target.BlockSize());
-    const BlockCyclicGrid &from = sub_grid ? *sub_grid : fallback;
-    MFEM_VERIFY(
-        from.Size() == target.Size(),
-        "SubsetSchurFactorization: the grid is not of the Schur complement's size!");
-    const auto local = inner->ReleaseSchurBlocks(from);
-    std::vector<std::vector<GridEntry<T>>> out(np);
-    if (from.InGrid())
-    {
-      const int ld = from.LeadingDim();
-      for (int c = 0; c < from.LocalCols(); c++)
-      {
-        const int b = from.GlobalCol(c);
-        for (int r = 0; r < from.LocalRows(); r++)
-        {
-          const int a = from.GlobalRow(r);
-          out[target.Owner(a, b)].push_back(
-              {a, b,
-               local[static_cast<std::size_t>(r) + static_cast<std::size_t>(ld) * c]});
-        }
-      }
-    }
-    for (int q = 0; q < np; q++)
-    {
-      scnt[q] = static_cast<int>(out[q].size());
-      send.insert(send.end(), out[q].begin(), out[q].end());
-      std::vector<GridEntry<T>>().swap(out[q]);
-    }
+    fallback = std::make_unique<BlockCyclicGrid>(sub, target.Size(), 0, target.BlockSize());
   }
-  MPI_Alltoall(scnt.data(), 1, MPI_INT, rcnt.data(), 1, MPI_INT, comm);
-  const auto sdsp = Displacements(scnt), rdsp = Displacements(rcnt);
-  std::vector<GridEntry<T>> recv(rdsp.back() + rcnt.back());
-  MPI_Datatype type;
-  MPI_Type_contiguous(static_cast<int>(sizeof(GridEntry<T>)), MPI_BYTE, &type);
-  MPI_Type_commit(&type);
-  MPI_Alltoallv(send.data(), scnt.data(), sdsp.data(), type, recv.data(), rcnt.data(),
-                rdsp.data(), type, comm);
-  MPI_Type_free(&type);
-  std::vector<GridEntry<T>>().swap(send);
-  std::vector<T> part(target.LocalSize(), T(0.0));
-  for (const auto &e : recv)
-  {
-    part[target.LocalIndex(e.a, e.b)] = e.v;
-  }
-  return part;
+  const auto *from = sub_grid ? sub_grid.get() : fallback.get();
+  MFEM_VERIFY(!from || from->Size() == target.Size(),
+              "SubsetSchurFactorization: the grid is not of the Schur complement's size!");
+  return ReleaseTrailing(
+      comm, from, inner ? inner->ReleaseSchurBlocks(*from) : std::vector<T>{}, 0, target);
 }
 
 template <typename T>
 std::vector<typename SubsetSchurFactorization<T>::VecType>
 SubsetSchurFactorization<T>::ToSubset(const std::vector<const VecType *> &X) const
 {
-  // This process's rows in order, each with the batch's entries.
-  const int nb = static_cast<int>(X.size());
-  std::vector<T> send(static_cast<std::size_t>(n_loc) * nb),
-      recv(static_cast<std::size_t>(n_sub) * nb);
-  for (int k = 0; k < nb; k++)
+  // The subset's rows come in rank order, so in theirs, each with the batch's entries.
+  const std::size_t nb = X.size();
+  std::vector<std::vector<T>> x(nb), out(Mpi::Size(comm));
+  for (std::size_t k = 0; k < nb; k++)
   {
-    const HostEntries<T, VecType> x(*X[k]);
-    for (int i = 0; i < n_loc; i++)
+    HostGet(*X[k], x[k]);
+  }
+  const long long row0 = first[Mpi::Rank(comm)];
+  for (int i = 0; i < n_loc; i++)
+  {
+    const int r = parent ? rows[i] : i;
+    auto &o = out[stride * Interval(block, row0 + i)];
+    for (std::size_t k = 0; k < nb; k++)
     {
-      const int r = parent ? rows[i] : i;
-      send[static_cast<std::size_t>(i) * nb + k] = (r >= 0) ? x[r] : T(0.0);
+      o.push_back((r >= 0) ? x[k][r] : T(0.0));
     }
   }
-  MPI_Alltoallv(send.data(), Times(row_scnt, nb).data(), Times(row_sdsp, nb).data(),
-                mpi::DataType<T>(), recv.data(), Times(row_rcnt, nb).data(),
-                Times(row_rdsp, nb).data(), mpi::DataType<T>(), comm);
+  const auto in = mpi::Exchange(comm, std::move(out));
   std::vector<VecType> Xs(nb);
-  for (int k = 0; k < nb; k++)
+  std::vector<T> xs(n_sub);
+  for (std::size_t k = 0; k < nb; k++)
   {
-    Xs[k].SetSize(n_sub);
-    Xs[k] = 0.0;
-    HostEntriesWrite<T, VecType> x(Xs[k]);
     for (int j = 0; j < n_sub; j++)
     {
-      x.Set(j, recv[static_cast<std::size_t>(j) * nb + k]);
+      xs[j] = in[j * nb + k];
     }
+    Xs[k].SetSize(n_sub);
+    HostSet(Xs[k], xs);
   }
   return Xs;
 }
@@ -358,37 +211,37 @@ template <typename T>
 void SubsetSchurFactorization<T>::FromSubset(const std::vector<VecType> &Xs,
                                              const std::vector<VecType *> &X) const
 {
-  const int nb = static_cast<int>(X.size());
-  std::vector<T> send(static_cast<std::size_t>(n_sub) * nb),
-      recv(static_cast<std::size_t>(n_loc) * nb);
-  for (int k = 0; inner && k < nb; k++)
+  const std::size_t nb = X.size();
+  std::vector<std::vector<T>> xs(nb), out(Mpi::Size(comm));
+  for (std::size_t k = 0; inner && k < nb; k++)
   {
-    const HostEntries<T, VecType> x(Xs[k]);
-    for (int j = 0; j < n_sub; j++)
+    HostGet(Xs[k], xs[k]);
+  }
+  for (int j = 0; inner && j < n_sub; j++)
+  {
+    auto &o = out[Interval(first, block[Mpi::Rank(sub)] + j)];
+    for (std::size_t k = 0; k < nb; k++)
     {
-      send[static_cast<std::size_t>(j) * nb + k] = x[j];
+      o.push_back(xs[k][j]);
     }
   }
-  MPI_Alltoallv(send.data(), Times(row_rcnt, nb).data(), Times(row_rdsp, nb).data(),
-                mpi::DataType<T>(), recv.data(), Times(row_scnt, nb).data(),
-                Times(row_sdsp, nb).data(), mpi::DataType<T>(), comm);
-  for (int k = 0; k < nb; k++)
+  const auto in = mpi::Exchange(comm, std::move(out));
+  for (std::size_t k = 0; k < nb; k++)
   {
-    VecType &x = *X[k];
     if (!parent)
     {
-      x.SetSize(n_loc);
+      X[k]->SetSize(n_loc);
     }
-    x = 0.0;
-    HostEntriesWrite<T, VecType> w(x);
+    std::vector<T> x(X[k]->Size(), T(0.0));
     for (int i = 0; i < n_loc; i++)
     {
       const int r = parent ? rows[i] : i;
       if (r >= 0)
       {
-        w.Set(r, recv[static_cast<std::size_t>(i) * nb + k]);
+        x[r] = in[i * nb + k];
       }
     }
+    HostSet(*X[k], x);
   }
 }
 
@@ -400,14 +253,7 @@ void SubsetSchurFactorization<T>::SolveInternal(const std::vector<const VecType 
   std::vector<VecType> Ys(X.size(), VecType(n_sub));
   if (inner)
   {
-    std::vector<const VecType *> xs;
-    std::vector<VecType *> ys;
-    for (std::size_t k = 0; k < X.size(); k++)
-    {
-      xs.push_back(&Xs[k]);
-      ys.push_back(&Ys[k]);
-    }
-    inner->SolveInternal(xs, ys);
+    inner->SolveInternal(Pointers<VecType, const VecType>(Xs), Pointers(Ys));
   }
   FromSubset(Ys, Y);
 }
@@ -419,12 +265,7 @@ void SubsetSchurFactorization<T>::Condense(const std::vector<const VecType *> &X
   auto Xs = ToSubset(X);
   if (inner)
   {
-    std::vector<const VecType *> xs;
-    for (auto &x : Xs)
-    {
-      xs.push_back(&x);
-    }
-    inner->Condense(xs, g);
+    inner->Condense(Pointers<VecType, const VecType>(Xs), g);
   }
 }
 
@@ -435,12 +276,7 @@ void SubsetSchurFactorization<T>::Reduce(const std::vector<const VecType *> &B,
   auto Bs = ToSubset(B);
   if (inner)
   {
-    std::vector<const VecType *> bs;
-    for (auto &b : Bs)
-    {
-      bs.push_back(&b);
-    }
-    inner->Reduce(bs, red);
+    inner->Reduce(Pointers<VecType, const VecType>(Bs), red);
   }
 }
 
@@ -451,12 +287,7 @@ void SubsetSchurFactorization<T>::Expand(const std::vector<T> &u,
   std::vector<VecType> Xs(X.size(), VecType(n_sub));
   if (inner)
   {
-    std::vector<VecType *> xs;
-    for (auto &x : Xs)
-    {
-      xs.push_back(&x);
-    }
-    inner->Expand(u, xs);
+    inner->Expand(u, Pointers(Xs));
   }
   FromSubset(Xs, X);
 }
