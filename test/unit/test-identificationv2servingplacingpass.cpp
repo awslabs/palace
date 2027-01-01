@@ -501,9 +501,8 @@ TEST_CASE(
     "the floor, equal terms, the boundary, mixed signs, no owner not placed",
     "[identificationv2][Serial]")
 {
-  // ONE TERM at p = 1/128 (a full chip's eight rows): n = 1 - p exactly in shape, D +- 5 s
-  // =
-  // [-4.02 D, 6.02 D] whatever the row lost: not estimated.
+  // ONE TERM drawn at the floor p = 1/128: n = 1 - p exactly in shape, and the interval
+  // D +- 5 s runs from about -4.02 D to 6.02 D whatever the row lost: not estimated.
   const double p = 1.0 / 128.0;
   const auto drawn = [&](const std::vector<double> &d)
   {
