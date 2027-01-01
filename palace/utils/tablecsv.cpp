@@ -317,6 +317,8 @@ TableWithCSVFile::TableWithCSVFile(std::string csv_file_fullpath, bool load_exis
   // complete row, but appending to it would join two rows on one line. Rewrite it whole
   // on the next write instead.
   rows_on_disk_ = contents.ends_with(table.print_row_separator) ? table.n_rows() : 0;
+  // Rows with NULL cells are on disk too, but only a whole-file write can fill them.
+  wrote_partial_rows_ = (table.n_complete_rows() < table.n_rows());
 }
 
 void TableWithCSVFile::WriteFullTableTrunc()
