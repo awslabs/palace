@@ -234,13 +234,16 @@ inline std::map<std::string, std::string> KeptTables(const std::filesystem::path
 }
 
 // HOW A KEPT TABLE IS READ: per table its relative bound (a number against its kept number,
-// over the larger modulus); the cells, by their CSV column or JSON key, that are FREE (not
-// compared: round-off readings, the eigenvector's free phase) or compared by their MODULUS
-// (the eigenvector's free sign); a FREE table only for its shape.
+// over the larger modulus), and per table the columns (CSV) or keys (JSON) that carry their
+// own bound in place of the table's (a column class read apart); the cells, by their CSV
+// column or JSON key, that are FREE (not compared: round-off readings, the eigenvector's
+// free phase) or compared by their MODULUS (the eigenvector's free sign); a FREE table only
+// for its shape.
 struct KeptRules
 {
   std::map<std::string, double> bound;  // per table
   std::set<std::string> free, modulus, free_tables;
+  std::map<std::string, std::map<std::string, double>> column_bound;  // per table
 };
 
 // THE ROUND-OFF CELLS (FREE in every problem: a value that is round-off itself carries no
@@ -349,6 +352,7 @@ inline std::vector<std::string> TableDisagrees(const std::string &name,
   }
   const bool table_free = rules.free_tables.count(name) > 0;
   const auto bound = rules.bound.find(name);
+  const auto columns = rules.column_bound.find(name);
   std::vector<std::string> told;
   for (std::size_t i = 0; i < L.size(); i++)
   {
@@ -356,10 +360,14 @@ inline std::vector<std::string> TableDisagrees(const std::string &name,
     const auto &k = K[i].second;
     const bool shape = l.back() == k.back();
     const bool skip = table_free || rules.free.count(n) > 0;
-    if (!shape ||
-        (!skip && (bound == rules.bound.end() ||
-                   !CellsAgree(l.substr(0, l.size() - 1), k.substr(0, k.size() - 1),
-                               bound->second, rules.modulus.count(n) > 0, worst))))
+    double b = (bound != rules.bound.end()) ? bound->second : -1.0;
+    if (columns != rules.column_bound.end() && columns->second.count(n) > 0)
+    {
+      b = columns->second.at(n);
+    }
+    if (!shape || (!skip && (b < 0.0 || !CellsAgree(l.substr(0, l.size() - 1),
+                                                    k.substr(0, k.size() - 1), b,
+                                                    rules.modulus.count(n) > 0, worst))))
     {
       if (told.size() < 8)
       {
