@@ -549,7 +549,7 @@ TEST_CASE_METHOD(palace::test::PerRankTempDir,
              nlohmann::json(words).dump());
   CHECK(words[0].count("CONDUCTORS") == 0);
   CHECK(words[1]["CONDUCTORS"] == 8);
-  CHECK(conductor_placements[1] == 8);  // K1's and W2's eight placements, every one
+  CHECK(conductor_placements[1] == 4);  // of the eight: four placements, four section runs
   CHECK(words[0] != words[1]);
 }
 
