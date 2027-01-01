@@ -3798,7 +3798,7 @@ TEST_CASE("IdentificationV2 serving THE SEGMENTS OF A PROCESS'S REACH: the kept 
   auto entries = CellsEntries();
   entries[0].attributes = entries[1].attributes = {bottom};
   const auto in = CellsRoot();
-  const std::vector<Point3> ports = {{6.0, 0.25, 0.0}, {0.75, 0.25, 0.0}};
+  const std::vector<Point3> ports = {{6.0, 0.25, 0.0}};  // one: each end's would reach all
   const SurfaceCells cut = CutSurfaceCells(world, *mesh, entries, 2, 1.0,
                                            root ? &in : nullptr, mesh.get(), ports);
   const SurfaceCells whole =
@@ -3824,11 +3824,17 @@ TEST_CASE("IdentificationV2 serving THE SEGMENTS OF A PROCESS'S REACH: the kept 
   }
   CHECK(bits(cut.geometry.segment_scale,
              DeviceSegmentsScale(whole.geometry.g, mesh->SpaceDimension())));
-  double fewest = static_cast<double>(kept.size());
-  Mpi::GlobalMin(1, &fewest, world);
-  if (Mpi::Size(world) >= 2)
+  double fewest = static_cast<double>(kept.size()), shifted = 0.0;
+  for (std::size_t s = 0; s < kept.size(); s++)
   {
-    CHECK(fewest < static_cast<double>(all_segments.size()));  // the cut acts somewhere
+    shifted = (static_cast<std::size_t>(kept[s]) != s) ? 1.0 : shifted;
+  }
+  Mpi::GlobalMin(1, &fewest, world);
+  Mpi::GlobalMax(1, &shifted, world);
+  if (Mpi::Size(world) >= 2)  // the cut acts somewhere, and renumbers a segment somewhere
+  {
+    CHECK(fewest < static_cast<double>(all_segments.size()));
+    CHECK(shifted == 1.0);
   }
   const HandOver h = CellsHandOver();
   const RouteHandOver held(h);
