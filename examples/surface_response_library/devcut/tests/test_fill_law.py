@@ -1,9 +1,10 @@
 # Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
 # SPDX-License-Identifier: Apache-2.0
-"""THE FILL ESTIMATE (devcut.buildlist.FILL_LAW, fill_minutes; devcut.leglaw.fit): the list's est_min is the legs' median,
-the minutes by which the run harness fills a job; the limit (limit_min) stays the upper law's. Ten legs of the ended library
-build (numbers copied from its own list rows: unknowns, sources, nodes, est_min and limit_min as planned then): the nodes and
-the limit are today's, est_min is the fill. The fit re-makes a known law from legs made by it."""
+"""THE FILL ESTIMATE (devcut.buildlist.FILL_LAW, fill_minutes, fill_rows; devcut.leglaw.fit): the list's est_min is the upper
+minutes as before, or under the plan's --fill the legs' median, the minutes by which the run harness fills a job, where the
+legs' solver, recipe and node class are those it was measured on; the limit (limit_min) stays the upper law's. Ten legs of
+the ended library build (numbers copied from its own list rows: unknowns, sources, nodes, est_min and limit_min as planned
+then): the default rows are those numbers. The fit re-makes a known law from legs made by it."""
 import math
 import os
 import sys
@@ -32,31 +33,24 @@ def planned(kind, n, s):
 
 class FillLaw(unittest.TestCase):
     def test_the_fill_is_the_tables_power_alone(self):
-        """two fitted numbers (a scale and a power): the leg's sources, nodes and Order do not enter the fill."""
-        self.assertEqual(buildlist.FILL_LAW, {"STRUMPACK": {"k_s": 11.76, "p": 1.1353}})
-        one = 11.76 * 12.0 ** 1.1353 / 60.0
-        self.assertAlmostEqual(buildlist.fill_minutes("STRUMPACK", 12e6), one, places=12)
-        T = buildlist.NODE_TABLES["STRUMPACK"]
-        est = {buildlist.estimate("STRUMPACK", s, 12e6, T)[3] for s in (162, 323)}
-        est |= {buildlist.order_leg_estimate("STRUMPACK", 162, 12e6, o, T)[3] for o in (3, 4, 5)}
-        est |= {buildlist.count_check_estimate("STRUMPACK", 323, 12e6, T)[3]}
-        self.assertEqual(est, {round(one, 2)})
-        self.assertEqual(buildlist.estimate("STRUMPACK", 162, 40e6, T)[::3], (2, round(buildlist.fill_minutes(
-            "STRUMPACK", 40e6), 2)))                                          # two nodes: the same power
+        """two fitted numbers (a scale and a power) and what they were measured on: sources, nodes and Order do not enter."""
+        self.assertEqual(buildlist.FILL_LAW, {"STRUMPACK": {"k_s": 11.76, "p": 1.1353, "recipe": "p10b-recipe-14",
+                                                            "node_class": "r8g.48xlarge:192"}})
+        self.assertAlmostEqual(buildlist.fill_minutes("STRUMPACK", 12e6), 11.76 * 12.0 ** 1.1353 / 60.0, places=12)
 
-    def test_est_min_is_the_fill_the_nodes_and_the_limit_are_todays(self):
+    def test_the_default_rows_are_the_builds_own_and_the_fill_is_below_them(self):
         for kind, n, s, nodes, old_est, old_limit in BUILT:
             with self.subTest(kind=kind, n=n):
                 got_nodes, _, _, est, limit = planned(kind, n, s)
-                self.assertEqual((got_nodes, limit), (nodes, old_limit))          # the node table and the limit: today's
-                self.assertEqual(est, round(buildlist.fill_minutes("STRUMPACK", n), 2))
-                self.assertTrue(1.5 <= old_est / est <= 10.5, old_est / est)       # today's estimate: 1.5 to 10 times it
+                self.assertEqual((got_nodes, est, limit), (nodes, old_est, old_limit))   # as planned then, to the byte
+                fill = round(buildlist.fill_minutes("STRUMPACK", n), 2)
+                self.assertTrue(1.5 <= old_est / fill <= 10.5, old_est / fill)         # the upper minutes 1.5 to 10 times it
 
     def test_a_solver_without_a_fill_row_keeps_the_upper_minutes(self):
         self.assertNotIn("MUMPS", buildlist.FILL_LAW)
-        self.assertEqual(buildlist.estimate("MUMPS", 163, 8e6)[3], round(buildlist.leg_minutes("MUMPS", 163, 8e6, 1), 2))
+        self.assertEqual(buildlist.estimate("MUMPS", 163, 8e6)[3], round(buildlist.leg_minutes("MUMPS", 163, 8e6, 1), 1))
         self.assertEqual(buildlist.order_leg_estimate("MUMPS", 163, 5e6, 4, buildlist.NODE_TABLE)[3],
-                         round(buildlist.leg_minutes("MUMPS", 163, 5e6, 1) * buildlist.ORDER_TIME_FACTOR[4], 2))
+                         round(buildlist.leg_minutes("MUMPS", 163, 5e6, 1) * buildlist.ORDER_TIME_FACTOR[4], 1))
 
     def test_the_fill_belongs_to_the_image_it_was_measured_on(self):
         """the upper law's own legs (older images, test_leg_law): their STRUMPACK walls are 2.1 to 4.2 times the fill."""
@@ -64,6 +58,34 @@ class FillLaw(unittest.TestCase):
             if solver == "STRUMPACK":
                 fill = buildlist.fill_minutes(solver, n) * CLASS_FACTOR.get((solver, ranks), 1.0) * 60.0
                 self.assertTrue(2.1 <= wall / fill <= 4.2, (leg, wall / fill))
+
+
+def rows(solver="STRUMPACK", recipe="p10b-recipe-14", layouts=("r8g.48xlarge:1:192", "r8g.48xlarge:2:192")):
+    return [{"name": "x-leg%d" % i, "solver": solver, "layout": lay, "unknowns": 9000000 * (i + 1), "est_min": 30.5,
+             "limit_min": 92, "entry": "3d/k/%s/s/THEORY" % recipe} for i, lay in enumerate(layouts)]
+
+
+class FillRows(unittest.TestCase):
+    """the three states of the list's est_min, each with its one line."""
+
+    def test_not_asked_the_rows_are_as_planned(self):
+        r = rows()
+        self.assertEqual(buildlist.fill_rows(r, False), (r, "UPPER: the fill not asked (--fill)"))
+
+    def test_asked_and_as_measured_est_min_is_the_fill_and_nothing_else_moves(self):
+        got, said = buildlist.fill_rows(rows(), True)
+        self.assertEqual(said, "FILL: STRUMPACK, recipe p10b-recipe-14, node class r8g.48xlarge:192: those it was measured on")
+        self.assertEqual([x["est_min"] for x in got], [round(buildlist.fill_minutes("STRUMPACK", n), 2) for n in (9e6, 18e6)])
+        self.assertEqual([dict(x, est_min=30.5) for x in got], rows())
+
+    def test_asked_and_not_as_measured_the_rows_are_as_planned_with_the_reason(self):
+        other = "UPPER: the recipe p10b-recipe-12 of x-leg0, the fill's p10b-recipe-14"
+        for r, said in ((rows(recipe="p10b-recipe-12"), other), (rows(solver="MUMPS"), "UPPER: no fill law for MUMPS"),
+                        (rows(layouts=("r8g.48xlarge:1:192", "r8g.24xlarge:2:96")),
+                         "UPPER: the node class r8g.24xlarge:96 of x-leg1, the fill's r8g.48xlarge:192"),
+                        (rows(layouts=("",)), "UPPER: the node class : of x-leg0, the fill's r8g.48xlarge:192")):
+            with self.subTest(said=said):
+                self.assertEqual(buildlist.fill_rows(r, True), (r, said))
 
 
 def made(k=10.0, p=1.2, ratio=None, reader=None, off=1.0):

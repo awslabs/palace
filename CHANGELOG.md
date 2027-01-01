@@ -4164,13 +4164,19 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     finders were read on other processes.
   - A LIBRARY BUILD'S JOBS SIZED BY THE MEASURED LEG (the surface-response library's builders,
     `examples/surface_response_library/devcut/`; examples only): the build list's `est_min`
-    (column 10), by which the run harness fills a job, is now the legs' median, `FILL_LAW` (k_s N^p,
+    (column 10), by which the run harness fills a job, can be the legs' median, `FILL_LAW` (k_s N^p,
     a scale and a power of the leg's unknowns, fitted on the 4,371 legs of the ended library
-    build by the new `devcut.leglaw`), given to 0.01 min; it was the upper law, 4.3 times the
-    measured leg. `limit_min` (column 4) keeps the upper law's value. Re-planned by the harness's
-    own rule on that build's measured walls: 466 jobs where 1,127 ran, none past its limit. A
-    build's records hold the new value in `plan_row.legs[].list_est_min` and `est_min` (a planning
-    number; in no key or recorded hash); MUMPS legs (no measured leg) keep the upper minutes.
+    build by the new `devcut.leglaw`), given to 0.01 min, instead of the upper law (4.3 times the
+    measured leg), under the plan step's new option `--fill` (and `prepare --fill`), OFF BY
+    DEFAULT: the default list is the upper minutes, byte for byte as before. Asked, the fill is
+    written only where the legs' solver, recipe and node class are those `FILL_LAW` names (it was
+    measured on STRUMPACK, p10b-recipe-14, r8g.48xlarge at 192 ranks), else the upper minutes; the
+    plan step's line and `prepare.json` (`est_min`) say which and why in one line (`FILL: ...` or
+    `UPPER: <why>`). It is for a run harness whose re-make of a cut leg is limited by the leg's
+    own limit. `limit_min` (column 4) keeps the upper law's value. Re-planned by the harness's
+    own rule on that build's measured walls the fill makes 466 jobs where 1,127 ran, none past
+    its limit. A build's records hold the value in `plan_row.legs[].list_est_min` and `est_min` (a
+    planning number; in no key or recorded hash); MUMPS has no fill.
   - THE BUILDERS' MESH WORKER COMPILED ONCE (examples only): the window mesher's pinned project
     `examples/cpw3d_surface/window_validation` is the package `DevcutMeshWorker` (the builders'
     `devcut/mesher.jl` and the meshers it includes, precompiled with a workload on a synthetic

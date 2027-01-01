@@ -47,8 +47,8 @@ NODE_TABLES = {"MUMPS": NODE_TABLE, "STRUMPACK": NODE_TABLE_STRUMPACK}
 # the run harness's to apply by its class plan (its second class table); this builder plans r8g.48xlarge nodes only
 # (the harness replaces the layout from column 18): recorded here as the setting's values, read by no step of this builder.
 SMALL_CLASSES_STRUMPACK = {"r8g.12xlarge:1:48": (32500, 9.19e6), "r8g.24xlarge:1:96": (37500, 15.94e6)}
-# THE PLAN'S UPPER LAW OF A LEG'S WALL, THE BASIS OF ITS LIMIT (column 4; the list's est_min, column 10, is FILL_LAW's below);
-# THE ADMISSION OF THE RUN HARNESS COUNTS THE LIMIT. THE LEG LAW (rebuild-price PRICE-TABLE
+# THE PLAN'S UPPER LAW OF A LEG'S WALL, THE BASIS OF ITS LIMIT (column 4) AND THE LIST'S est_min (column 10; FILL_LAW's below
+# only under the plan's --fill); THE ADMISSION OF THE RUN HARNESS COUNTS THE LIMIT. THE LEG LAW (rebuild-price PRICE-TABLE
 # version 3.1, METHOD VERSION 3 V3.1; the legs of today's images IR and IM2): on one r8g.48xlarge at 192 ranks t = F + S q (s),
 # F = F0 + F1 N, q = q0 + q1 N (N the leg's unknowns in millions, S its sources), least squares a solver (MUMPS 11 legs, worst
 # residual 6.4 %; STRUMPACK 8, 17.7 %)
@@ -66,16 +66,19 @@ LEG_LAW_UPPER = {"MUMPS": 1.10, "STRUMPACK": 1.45}
 # there (none is: PRICE-TABLE V3.1 prices three nodes at 1.5 x the two-node node-h): PROVISIONAL
 TWO_NODE_FACTOR = {"MUMPS": 1.35, "STRUMPACK": 0.40}
 MORE_NODE_FACTOR = {"MUMPS": 1.35, "STRUMPACK": 1.35}
-# THE FILL ESTIMATE (the list's est_min, column 10: the minutes by which the run harness FILLS a job): the legs' own median, not
-# an upper bound; the limit (column 4) stays the upper law's above. t = k_s N^p seconds at 192 ranks a node, N the leg's
-# unknowns in millions (devcut.leglaw.fit on the 4,371 legs of the ended library build: STRUMPACK, r8g.48xlarge at 192 ranks
-# with the harness's classes and their ratios): p by least squares over its one-node Order-4 legs of about 162 sources, each
-# wall over its class's ratio; k_s the power's k x the median of measured / (law x the harness's class ratio) over all 4,371
-# legs. A term for the sources, a second node and Order 3 / 5 was fitted and bought nothing in or out of sample, so the law
-# has none: measured / fill p10 / p50 / p90 0.854 / 1.000 / 1.263 in sample; log rms 0.171 and 0.224 with one chip's legs
-# fitted and the other's predicted (both ways), 0.173 half the models to the other half. Re-planned by the harness's own
-# rule on those legs' measured walls: 466 jobs, none past its limit. MUMPS: no leg measured: no row.
-FILL_LAW = {"STRUMPACK": {"k_s": 11.76, "p": 1.1353}}
+# THE FILL ESTIMATE (the list's est_min, column 10, under the plan's --fill: the minutes by which the run harness FILLS a job):
+# the legs' own median, not an upper bound; the limit (column 4) stays the upper law's above. t = k_s N^p seconds at 192 ranks
+# a node, N the leg's unknowns in millions (devcut.leglaw.fit on the 4,371 legs of the ended library build: STRUMPACK, recipe
+# p10b-recipe-14, r8g.48xlarge at 192 ranks with the harness's classes and their ratios, one image): p by least squares over
+# its one-node Order-4 legs of about 162 sources, each wall over its class's ratio; k_s the power's k x the median of
+# measured / (law x the harness's class ratio) over all 4,371 legs. A term for the sources, a second node and Order 3 / 5 was
+# fitted and bought nothing in or out of sample, so the law has none: measured / fill p10 / p50 / p90 0.854 / 1.000 / 1.263
+# in sample; log rms 0.171 and 0.224 with one chip's legs fitted and the other's predicted (both ways), 0.173 half the
+# models to the other half. Re-planned by the harness's own rule on those legs' measured walls: 466 jobs, none past its
+# limit. MUMPS: no leg measured: no row. A row names what the list knows of its legs when it is written and the fill
+# needs (fill_rows): the solver (the key), the recipe and the node class (the layout's instance and ranks a node); the
+# image is not known to the list (the harness names it at submit): a slower image makes every leg longer than its fill.
+FILL_LAW = {"STRUMPACK": {"k_s": 11.76, "p": 1.1353, "recipe": "p10b-recipe-14", "node_class": "r8g.48xlarge:192"}}
 LIMIT_FACTOR, LIMIT_FLOOR_MIN = 3.0, 30
 EXPECTED_GB, LARGEST_GB, FETCH = 0.3, 0.15, "tables"
 KIND = "3d"                  # the tool set of BUILD.json's tools this builder's models use (trace tool, entry writer)
@@ -119,18 +122,36 @@ def fill_minutes(solver, n_unknowns):
     return f["k_s"] * (n_unknowns / 1e6) ** f["p"] / 60.0
 
 
+def fill_rows(rows, asked):
+    """THE LIST'S est_min, ONE WORD A MODEL: (ROWS as planned, est_min the upper minutes, 'UPPER: <why>'), or, ASKED (the
+    plan's --fill) and every row's solver, recipe (its entry's: 3d/<key>/<recipe>/...) and node class (its layout's
+    instance and ranks a node) those of FILL_LAW's row, (the rows with est_min the fill to 0.01 min, 'FILL: <why>')."""
+    if not asked:
+        return rows, "UPPER: the fill not asked (--fill)"
+    said = "UPPER: no rows"
+    for r in rows:
+        f, lay = FILL_LAW.get(r["solver"]), r["layout"].split(":")
+        if f is None:
+            return rows, "UPPER: no fill law for %s" % r["solver"]
+        have = {"recipe": (r["entry"].split("/")[2:3] or [""])[0], "node_class": "%s:%s" % (lay[0], lay[-1])}
+        miss = [k for k in ("recipe", "node_class") if have[k] != f[k]]
+        if miss:
+            return rows, "UPPER: the %s %s of %s, the fill's %s" % (miss[0].replace("_", " "), have[miss[0]], r["name"],
+                                                                  f[miss[0]])
+        said = "FILL: %s, recipe %s, node class %s: those it was measured on" % (r["solver"], f["recipe"], f["node_class"])
+    return [dict(r, est_min=round(fill_minutes(r["solver"], int(r["unknowns"])), 2)) for r in rows], said
+
+
 def estimate(solver, sources, n_unknowns, table=None, measured_before=0):
     """(nodes, the word of leg_nodes, peak GB a node (N m(n) / n; a measurement leg at the table's last m), minutes
-    (fill_minutes of SOLVER: the list's est_min), limit minutes (from leg_minutes, the upper law)) of one thick leg; a leg the
-    table refuses: ValueError REFUSED-TABLE."""
+    (leg_minutes of SOLVER), limit minutes) of one thick leg; a leg the table refuses: ValueError REFUSED-TABLE."""
     t = table or NODE_TABLE
     nodes, word = leg_nodes(n_unknowns, t, measured_before)
     if nodes is None:
         raise ValueError("REFUSED-TABLE: a second leg above the node table (%d unknowns): a ruling extends it" % n_unknowns)
     m = t["bytes_per_unknown"][min(nodes, len(t["bytes_per_unknown"])) - 1]
     minutes = leg_minutes(solver, sources, n_unknowns, nodes)
-    return (nodes, word, round(n_unknowns * m / nodes / 1e9, 1),
-            round(fill_minutes(solver, n_unknowns) if solver in FILL_LAW else minutes, 2),
+    return (nodes, word, round(n_unknowns * m / nodes / 1e9, 1), round(minutes, 1),
             max(LIMIT_FLOOR_MIN, math.ceil(LIMIT_FACTOR * minutes)))
 
 
@@ -270,14 +291,13 @@ def count_check_fits(n_unknowns, table=None):
 
 
 def count_check_estimate(solver, sources, n_unknowns, table=None):
-    """A count check leg's (1, COUNT-CHECK-ROW, peak GB a node by COUNT_CHECK_ROW, minutes (fill_minutes of SOLVER on one
-    node), limit minutes (from leg_minutes on one node)); ValueError SIZE where it does not fit one node (the
-    sample step drops such a model before its leg is configured)."""
+    """P10BC-R87 (c): (1, COUNT-CHECK-ROW, peak GB a node by COUNT_CHECK_ROW, minutes (leg_minutes of SOLVER on one node),
+    limit minutes) of a count check leg; ValueError SIZE where it does not fit one node (the sample step drops such a model
+    before its leg is configured)."""
     if not count_check_fits(n_unknowns, table):
         raise ValueError("SIZE: a count check leg of %d unknowns does not fit one node by its row" % n_unknowns)
     minutes = leg_minutes(solver, sources, n_unknowns, 1)
-    return (1, "COUNT-CHECK-ROW", round(n_unknowns * COUNT_CHECK_ROW["bytes_per_unknown"] / 1e9, 1),
-            round(fill_minutes(solver, n_unknowns) if solver in FILL_LAW else minutes, 2),
+    return (1, "COUNT-CHECK-ROW", round(n_unknowns * COUNT_CHECK_ROW["bytes_per_unknown"] / 1e9, 1), round(minutes, 1),
             max(LIMIT_FLOOR_MIN, math.ceil(LIMIT_FACTOR * minutes)))
 
 
@@ -319,9 +339,7 @@ def order_leg_estimate(solver, sources, n_unknowns, order, table):
     if n is None:
         return None, "SIZE", None, None, None
     minutes = leg_minutes(solver, sources, n_unknowns, n) * ORDER_TIME_FACTOR[order]
-    # the list's est_min: fill_minutes (a solver without a FILL_LAW row: the upper minutes); the limit from the upper law above
-    fill = round(fill_minutes(solver, n_unknowns) if solver in FILL_LAW else minutes, 2)
-    return (n, "TABLE", round(n_unknowns * t["bytes_per_unknown"][n - 1] / n / 1e9, 1), fill,
+    return (n, "TABLE", round(n_unknowns * t["bytes_per_unknown"][n - 1] / n / 1e9, 1), round(minutes, 1),
             max(LIMIT_FLOOR_MIN, math.ceil(LIMIT_FACTOR * minutes)))
 
 

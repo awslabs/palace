@@ -245,19 +245,25 @@ configuration. This directory holds the Python package `devcut/`:
     iterations); elsewhere one more application. The recipe version does not move (a stored number
     moves only where one application leaves more: within 1e-9 of the table's largest entry);
     `constants()` records `linear_tol_3d`. Sections keep their own 1e-12.
-    THE TWO NUMBERS OF A LEG: `est_min` (column 10) is THE FILL, the minutes by which the run harness
-    fills a job (`fill_minutes`, `FILL_LAW`: the median of the ended library build's 4,371 legs as the
-    harness reads them, k_s N^p with N the leg's unknowns: a scale and a power; a term for the sources, a
-    second node and Order 3 / 5 bought nothing in or out of sample; fitted by
-    `devcut.leglaw`); `limit_min` (column 4) stays the upper law's (`leg_minutes`, x 3, at least 30
-    min), unchanged. Re-planned by the harness's own rule on that build's measured walls the fill makes
-    466 jobs where 1,127 ran, none past its limit. The fill is its recipe's and image's (FGMRES, the
-    block solve: older legs ran 2.1 to 4.2 times it); a build's records keep it in
-    `plan_row.legs[].list_est_min` (and the harness's class-scaled `est_min`): a planning number, in no
-    key or recorded hash. A later build re-makes the table from its own legs by
-    `python3 -m devcut.leglaw LEGS.tsv` (columns `ranks_per_node nodes unknowns sources order wall_s
-    reader_factor`); a change of `FILL_LAW` in the code adopts it. MUMPS has no row: its fill is the
-    upper minutes.
+    THE TWO NUMBERS OF A LEG: `limit_min` (column 4) is the upper law's (`leg_minutes`, x 3, at least
+    30 min); `est_min` (column 10), the minutes by which the run harness fills a job, is the upper
+    minutes too (`leg_minutes`, to 0.1 min), as before. THE FILL, OFF BY DEFAULT (`plan --fill`,
+    `prepare --fill`): `est_min` the legs' median instead (`fill_minutes`, `FILL_LAW`: k_s N^p, N the
+    leg's unknowns, to 0.01 min; a term for the sources, a second node and Order 3 / 5 bought nothing
+    in or out of sample), measured by `devcut.leglaw` on the 4,371 legs of the ended library build:
+    STRUMPACK, recipe p10b-recipe-14, r8g.48xlarge at 192 ranks a node with the harness's classes, one
+    image. Asked, it is written only where the plan's own rows name that solver, recipe and node class
+    (`fill_rows`), else the upper minutes; the plan step's line ends `EST-MIN FILL: ...` or `EST-MIN
+    UPPER: <why>` and `prepare.json` keeps it (`est_min`). The list cannot see the image: on a slower
+    one every leg runs longer than its fill. TURN IT ON ONLY WITH A HARNESS WHOSE RE-MAKE OF A CUT LEG
+    IS LIMITED BY THE LEG'S OWN LIMIT: where that re-make is limited from `est_min`, that build's legs
+    run 2.5 times slower leave 16 of its 2,078 models not stored under the fill, none under the upper
+    minutes (up to 4 times). On the measured walls the fill makes 466 jobs where 1,127 ran, none cut.
+    RE-FIT from a build's own legs: `python3 -m devcut.leglaw LEGS.tsv` (columns `ranks_per_node nodes
+    unknowns sources order wall_s reader_factor`); a change of `FILL_LAW` in the code (its two numbers
+    and what it names) adopts it. A build's records keep `est_min` in `plan_row.legs[].list_est_min`
+    (and the harness's class-scaled `est_min`): a planning number, in no key or recorded hash. MUMPS
+    has no row.
   - `build_library.py` (P10b-2): THE COMMAND, one step a call (below).
 
 THE JULIA ENVIRONMENT (once, in a fresh clone or extract, before any build or test that meshes):
@@ -358,7 +364,7 @@ reads only what its row names; `python -m` from `examples/surface_response_libra
 | 3 | `devcut.build_library device --mesh CHIP.msh2 --config CHIP.json --out DEV.npz` | a chip's thin mesh and configuration | DEV.npz, once a chip |
 | 4 | `devcut.build_library samples --plan-dir D --device [LABEL=]DEV [...] [--solver X] [--workers W]` | D; each set's device, bound by its mesh digest | D/samples.json, once: each model's set, class and gap (its cut, no mesh); the count, gap and check samples |
 | 5 | `devcut.build_library index-template --out F [--test]` | the code's stamps: the recipe, the profile, limit/, the rule version | F: the store's empty index (the driver's index_template) |
-| 6 | `devcut.build_library prepare --plan-dir D --rank K --model-dir M --run-dir S [--solver X]` | D: rank K's row, samples.json, the device | M (new): the builds, configurations, traces; M/build-list.tsv (21 columns) or M/not-built.tsv (one row) |
+| 6 | `devcut.build_library prepare --plan-dir D --rank K --model-dir M --run-dir S [--solver X] [--fill]` | D: rank K's row, samples.json, the device | M (new): the builds, configurations, traces; M/build-list.tsv (21 columns) or M/not-built.tsv (one row); M/prepare.json (its est_min: FILL or UPPER and why) |
 | 7 | the job driver | every M's rows; BUILD.json (plan_dir D, index_template F) | the legs' runs; `devcut.build_library entry` a model, into the store |
 | 8 | `sections2d.planfile --set LABEL STATIONS RECORD [--set ...] --out PLAN.json [--nproc N]` | each chip's section stations and records | the pooled section plan |
 | 9 | `sections2d.buildlist --set ... --plan PLAN.json --out SECTIONS.tsv` | the same sets; the plan | the section list (its entry column names the version) |
