@@ -165,6 +165,10 @@ add_executable(unit-tests
   ${CMAKE_CURRENT_SOURCE_DIR}/test-identificationv2servingsolve.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/test-identificationv2handoverindex.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/test-identificationv2spreadcall.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/test-identificationv2fix3d.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/test-identificationv2fix3dstage.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/test-identificationv2fix3drun.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/test-identificationv2fix3dmaxwell.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/test-initialguess.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/test-interfaceownership.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/test-interfaceregion.cpp
@@ -260,6 +264,7 @@ add_executable(unit-tests
   ${CMAKE_CURRENT_SOURCE_DIR}/test-edgedistancestopeveryrank.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/test-identificationv2tablerows.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/test-tablecsv-cells.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/test-identificationv2edgesorder.cpp
 )
 
 if(PALACE_WITH_ENZYME)

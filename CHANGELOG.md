@@ -75,6 +75,15 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     A driven sweep's post-processed point whose frequency is not the sample of the index
     it hands the choice of `"CorrectedFrequencies"` stops by name on every rank; the key's
     refusal at load where the run holds no new route is named in every rank's stop.
+  - WITH `"StoredModelPlacing": "ByEnergy"` EVERY TARGET ROW IS COVERED AS A TOTAL IS
+    (values change only where the rule acts; `"All"` and the key absent unchanged): a
+    field also keeps, for each unboxed target entry, the owners holding most of the row's
+    own thin near-edge energy until those left out hold at most 1e-4 of it (no count), so
+    that a small feature whose owners hold a few millionths of their type's energy is no
+    longer left to the sample; every owner booked before is booked, the sample drawn as
+    before over the owners the types' and the boxes' lines leave. The field's log line
+    reads `the target entries' own lines keep N owners, M of them beyond the Types' and the
+    boxes' lines` (it read `would keep N owners, M of them not placed`).
 
   - THE CHOLESKY FRONTS OF STRUMPACK, CHOSEN BY THE PROBLEM TYPE (rulings CF-R1, CF-R2,
     CF-R11): for the symmetric positive definite matrix of an electrostatic or transient
@@ -2104,6 +2113,38 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
 
 #### New Features
 
+  - THE FIXTURE FIX3D-A, A SYNTHETIC DEVICE SERVED BY THE BUILDERS' OWN ENTRIES: a pad in a
+    pocket of the ground plane, two ground fingers, a round hole and a port face (no chip
+    data), its thin mesh, configuration and a store of the builders' own entries at a TEST RECIPE defined in its generator
+    (`test/identificationv2/fix3d/`; not in the builders' recipe table: one corner level, Order
+    2, a coarser first row and wall bound, the product's one mode count, SYNTHETIC interface
+    layers): the pocket's corner and the finger roots' window BUILT, the finger ends' window
+    NOT-BUILT, the straight section (`test/data/identificationv2/fix3d/`, 11,741,894 B with its
+    MANIFEST.tsv). New unit cases (`test-identificationv2fix3d.cpp`): the product's plan of the
+    device against the store, the store read with every check and a planted byte of each pinned
+    file refused by name, the bytes against MANIFEST.tsv, and the load check refusing the store
+    for the public single-transmon library's layers. No Palace code or output changes.
+
+  - THE STORED MODELS' STAGE AND THE DRIVER ON THE FIXTURE FIX3D-A (tests only): new unit
+    cases (`test-identificationv2fix3dstage.cpp`, `test-identificationv2fix3drun.cpp`,
+    `test-identificationv2fix3dmaxwell.cpp`) on the device's route against its store: the
+    rounds with a real placement (the pocket's corner and the finger roots' window, eight
+    places) at triangle budgets the stage's own argument sets, every served record equal to
+    the bit across budgets and to one rank's serving; the key's pass by energy (every owner
+    kept under the product's constants on this small device; under constants that let the
+    line act and a density that empties one placement's region, that placement read raw and
+    counted, the other seven equal to the bit; with a second region emptied further, one
+    owner sampled and the estimate equal to its hand sum with its sign); the section runs at every rank
+    count equal to the bit; the per-part block on two parts of distinct contact readings and
+    records; the window stored NOT-BUILT read raw and counted, never a stop; a build re-made
+    while the stage holds it stopping the run at the served builds' second read, by name;
+    and the driver end to end, electrostatic, eigenmode (a 20 nH lumped port) and driven (a
+    50-ohm port at 5 GHz), every table against a kept reference
+    (`test/data/identificationv2/fix3d/expected-*/`, 126,562 B; the fixture with them
+    11,868,456 B) at a bound per table (in the Maxwell runs' and owners' tables, per column
+    class) read from eight runs of one binary. The plan case pins the mesh's triangles by attribute and
+    its two conductors. No Palace code or output changes.
+
   - THE DEVICE-CUT BUILDERS' FOLLOW-UP (ruling P10BC-R70; lane idv2-p10f): THE PROBE OF A
     PIECE IS TAKEN WHERE THE MODEL IS (P10BC-R69): the metal of a problem's edge piece is
     probed at the midpoint of its part inside the cut's local device (and, for a served piece,
@@ -4073,8 +4114,58 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     take 0.22 s instead of 0.95 s (the device cells' stage of three sources 2.9 s
     instead of 5.1 s). The energies' stage line of each source now also prints the rule
     points evaluated past the 16-MiB bound, summed over the processes.
+  - THE ELECTROSTATIC CELLS' RULES NO LONGER HELD ACROSS THE SOURCES, WITH EVERY OUTPUT
+    UNCHANGED: the device cells' cut-cell rules of an electrostatic run were built once and
+    held whole on every process while each source's energies were formed. The sources whose
+    cells are one geometry on one space now form a group served as the Maxwell fields are:
+    the rules are built a block of elements at a time, every source's sums take the block
+    and the block is dropped, the sources' integrands sharing one table of gradients a
+    group; every value is unchanged to the bit. A process holds one block's rules (under
+    4 MiB beyond its last element) where it held all of its rules. Where the sources' cells
+    change on one space, a later group's rules are built afresh: its rules line keeps no
+    element's rules from the source before. The count of rule points past the table's bound
+    is read from the table the group's sources share. A cut-cell integrand that throws on
+    one process now stops every process with the same message, where the held rules' apply
+    left the other processes waiting. Six forms keep no caller in a run and stay as the unit
+    cases' references: DeviceCellRules (fresh, and from another source's held rules),
+    DeviceCellEnergies on held rules, RebuildPartitionCellRules, BuildPartitionCellRules,
+    ApplyPartitionCellRules and PotentialDensity of a potential alone.
+  - THE EDGE STAGE'S COMMON SUBDIVISION CHEAPER ON THE ROOT, AND THE STORE READ'S LINE
+    READS ITS BLOCKS APART: a subdivision's incidences are placed by their lower nodes and
+    sorted node by node, its split edges' sub-edges are merged into the others instead of
+    sorting all of them again, and the first subdivision searches the edges by their lower
+    nodes in the Morton order of the nodes, so that searches one after another meet the same
+    cells of the k-d tree. Each edge's split nodes and the sorted incidences are those of
+    before: no output changes. On a full chip's boundary at 4 processes the edge stage
+    takes 20.9 s where it took 24.3 to 24.9 s. The store read's line also
+    prints the slowest process's seconds in its own block of entry files with that process,
+    the median block's seconds, the most file operations of one process and the root's own
+    parse and checks of the entries.
 
 #### Bug Fixes
+
+  - THE CUT'S CURE AT A JOINT (the far recipe `p10b-recipe-13` / `-14`, its definition amended:
+    every owned end inside a metal curve is a station, but an end whose station would fold the
+    band's first row at its curve's end point is recorded unmatched): an owned stretch's end at
+    s <= r / tan(w / 2) from an end point of its metal curve (w the narrower of the curve's two
+    side wedges there whose neighbouring curve is metal; r the first row of the attempt the
+    level is made from, so that an end has one answer at every level of a model: a finer level
+    of the junction-gap class, whose vertex ladder is not held, reads it from the mesh job's
+    19th token, written only there) makes no
+    station (`far_law.jl` `cure_cuts`): the band's quad there would not be strictly convex and
+    the band mesher refused the model (NO-MESH), at 90-degree vertices and at joints of a few
+    degrees that are no ladder vertex alike. The end is listed in the thick mesh's
+    `band.cure.unmatched_ends`, so in `build.json` `far.cure`, with its `vertex`, its
+    `distance_um` from it and `fold_bound_um`; `unmatched` counts it; `far.cure.at_vertex`
+    lists each such end once. The vertex ladder keeps
+    its first rung at 2 r / tan(phi / 2) or more (phi <= w), so no station of a mesh the recipe
+    made before lies inside the bound: every model the recipe built builds to the same bytes and
+    the recipe names do not move. A STATED LIMIT, in two forms: an end just outside the bound
+    (1.0006 times it, beside a 90-degree end point), where the band's first-row quad is nearly a
+    triangle, or an end a fraction of a nanometre beside a ladder rung, leaves an element the
+    quality gate G1 refuses (in a two-chip plan of 2,125 models: 3 of the first 1,850, two of the
+    first form and one of the second, 0.015 % of the plan's weight); such a model stays NOT-BUILT
+    by name.
 
   - THE POINT LOCATOR'S STOPS ON EVERY RANK: a search that throws on one rank while
     answering, and a contour point of the old route that no rank located, now stop every

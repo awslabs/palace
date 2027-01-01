@@ -145,7 +145,7 @@ class Worker:
 
     def job(self, d, tag, numbers, timeout, gap_stations=False, vertex_zones=False, capped_cell_width=False,
             row_law="today", vertex_ladder_um=None, gap_field=None, z_interval_max_um=None, region_size_max_um=None,
-            wall_end_extent_um=None, far_form=None, cure_ends=None):
+            wall_end_extent_um=None, far_form=None, cure_ends=None, cure_r_um=None):
         if self.p is None or self.p.poll() is not None:
             self.start()
         self.want, self.seen = "DONE %s %s" % (d, tag), False
@@ -177,6 +177,9 @@ class Worker:
             vz += "" if region_size_max_um is not None else " NaN"
             vz += "" if wall_end_extent_um is not None else " NaN"
             vz += " %s %s" % (far_form, cure_ends or "-")
+            ladder = float(numbers[0]) if vertex_ladder_um is None else float(vertex_ladder_um)   # the mesher's ladder r
+            if cure_r_um is not None and float(cure_r_um) != ladder:   # the 19th: the attempt's r for the cure's fold,
+                vz += " %r" % float(cure_r_um)                         # only where it is not the ladder's (one answer)
         self.p.stdin.write("%s %s %r %r %r %r %r %d%s\n" % ((d, tag) + tuple(numbers) + (recipe.VERTEX_COLUMN_Z_RATIO,
                                                                                  int(bool(gap_stations)), vz)))
         self.p.stdin.flush()
@@ -312,11 +315,13 @@ def join(d, tag, gmsh, z_interval_max_um=None, front=False, seed=None, next_seed
 
 
 def far_job_keywords(w):
-    """the far recipe's keywords of every job of worker W (Worker.job's 17th and 18th tokens): the cut's far form and the
-    cure's ends. A form not decided (base_and_retry decides it before the base attempt) is refused: never today's mesh."""
+    """the far recipe's keywords of every job of worker W (Worker.job's 17th to 19th tokens): the cut's far form, the
+    cure's ends and the r of the attempt the job's level is made from (attempt sets it: the cure's fold is read with it at
+    every level). A form not decided (base_and_retry decides it before the base attempt) is refused: never today's mesh."""
     if w.far.get("form") not in recipe.FAR_FORMS:
         raise ValueError("the far recipe's form %r is none of %s" % (w.far.get("form"), ", ".join(recipe.FAR_FORMS)))
-    return {"far_form": w.far["form"], "cure_ends": w.far["ends"]}
+    return dict({"far_form": w.far["form"], "cure_ends": w.far["ends"]},
+                **({"cure_r_um": w.far["cure_r_um"]} if "cure_r_um" in w.far else {}))
 
 
 def attempt(w, dev, d, tag, numbers, R, timeout=JOB_TIMEOUT_S, row_law="today", gap_field=None):
@@ -339,6 +344,7 @@ def attempt(w, dev, d, tag, numbers, R, timeout=JOB_TIMEOUT_S, row_law="today", 
     if w.wall_end_extent_um is not None:  # BF-R11, R14: the retry's wall-end bound (um)
         kw.update(wall_end_extent_um=w.wall_end_extent_um)
     if w.far is not None:   # the far recipe: its form and the cure's ends in every job (Worker.job's 17th, 18th tokens)
+        w.far["cure_r_um"] = float(numbers[0])   # the cure's fold at every level made from this attempt: by its r
         kw.update(far_job_keywords(w))
     st, m, rep = mesher_record(w, lambda: w.job(d, tag, numbers, timeout, gap_stations=b11, **kw), d, tag)
     rec = {"tag": tag, "recipe": list(numbers), "gap_stations": b11, "mesh_status": st,
