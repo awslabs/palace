@@ -458,7 +458,7 @@ Finders3D ReadFinders3D(const LibraryLookup &lookup, std::span<const LookupOwner
   try
   {
     for (; f.hi < owners.size() && f.item_bytes < kSpreadCallBytes &&
-           f.readings < kFinderReadings;
+           f.readings * kFinderReplyBytes < kSpreadCallBytes;
          f.hi++)
     {
       f.stop.emplace_back();

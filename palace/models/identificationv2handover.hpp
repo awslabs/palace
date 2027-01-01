@@ -342,12 +342,18 @@ std::string Within3DPairsKernel(std::string_view block);
 // THE OWNERS' FINDERS READ OVER THE RANKS (LookupRun with a spread of more than one rank;
 // the root, inside its open spread). A batch from owner lo: owners listed, each by
 // LibraryLookup::Searches3D (its exception kept for the owner), until the searched owners'
-// packed problems reach kSpreadCallBytes or their readings kFinderReadings; one call of
-// the spread (kind kFinders3D: ranks 1 .. P - 1, the root keeps none) returns each
-// searched owner's finders, FinderNumbers3D of each reading, by their bits. read: false
-// where the call or a reply failed (a kernel on any rank, a reply of another shape, a
-// pack): the batch's owners are then searched by Pairs3D on the root.
-inline constexpr std::size_t kFinderReadings = 4096;
+// packed problems or their finders (kFinderReplyBytes a reading) reach kSpreadCallBytes;
+// one call of the spread (kind kFinders3D: ranks 1 .. P - 1, the root keeps none) returns
+// each searched owner's finders, FinderNumbers3D of each reading, by their bits. read:
+// false where the call or a reply failed (a kernel on any rank, a reply of another shape,
+// a pack): the batch's owners are then searched by Pairs3D on the root.
+//
+// A reading's finder in a reply, its fixed size: V (kProbeCount + 1 doubles), Psi (8
+// kProbeCount + 9 x 17 x 7 doubles: the probes' labels, the wider grid's stretch and
+// labels) and Oc (2 kProbeCount bytes), each after its count: 10,450 bytes.
+inline constexpr std::size_t kFinderReplyBytes =
+    3 * sizeof(std::uint64_t) + (9 * kProbeCount + 1 + 9 * 17 * 7) * sizeof(double) +
+    2 * kProbeCount;
 struct Finders3D
 {
   std::size_t lo = 0, hi = 0;  // owners [lo, hi)
