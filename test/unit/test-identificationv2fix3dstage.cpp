@@ -7,19 +7,26 @@
 // potentials constant on each conductor. The cases: the rounds with a real placement at
 // triangle budgets the stage's own argument sets; the key's pass by energy; the dealt
 // section runs; the per-part block on parts of distinct contact readings and records; the
-// NOT-BUILT window read raw and counted; a build whose entry changes under the run (main's
-// stop after the solve pinned, its cure owed).
+// NOT-BUILT window read raw and counted; a build whose entry changes while the stage holds
+// it (no stop; served and described from the bytes the store read checked) and before the
+// stage (refused by JSON-SHA), and one byte of its archive that keeps the archive's
+// structure (refused at the full read by NPZ-SHA): each counted by the check's name.
 
 #include <algorithm>
+#include <array>
+#include <bit>
 #include <cmath>
 #include <cstdint>
+#include <cstring>
 #include <filesystem>
+#include <fstream>
 #include <functional>
 #include <map>
 #include <set>
 #include <string>
 #include <utility>
 #include <vector>
+#include <fmt/format.h>
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/matchers/catch_matchers_string.hpp>
@@ -29,6 +36,7 @@
 #include "models/identificationv2servingplacingpass.hpp"
 #include "models/surfaceresponseidentification.hpp"
 #include "utils/communication.hpp"
+#include "utils/npyarray.hpp"
 
 using namespace palace;
 using namespace palace::identv2;
@@ -105,6 +113,166 @@ int OneRankRounds(const std::vector<std::int64_t> &w, std::int64_t budget)
   const std::vector<int> zero(w.size(), 0);
   const auto round = ScheduleRounds(zero, w, zero, 1, budget, nullptr, std::vector<int>{0});
   return static_cast<int>(*std::max_element(round.begin(), round.end()) + 1);
+}
+
+// K1's row of the fixture's index (its build's name: its directory in the store).
+StoreIndexRow K1Row()
+{
+  StoreReadOptions options;
+  options.developer = true;
+  const auto index = ReadStoreIndex(StoreDir(), options);
+  const auto k1 = std::find_if(index.rows.begin(), index.rows.end(),
+                               [](const StoreIndexRow &r) { return r.key == kK1; });
+  REQUIRE(k1 != index.rows.end());
+  return *k1;
+}
+
+// `old` replaced by `now` once in the file at `path` (a pin: a sha256 in hex).
+void Repin(const fs::path &path, const std::string &old, const std::string &now)
+{
+  std::string bytes = BytesIn(path);
+  const auto at = bytes.find(old);
+  REQUIRE(at != std::string::npos);
+  bytes.replace(at, old.size(), now);
+  std::ofstream(path, std::ios::binary) << bytes;
+}
+
+// K1'S ENTRY RE-MADE (one digit of entry.json for another: it still reads), its index pin
+// with it (the library changed as a re-make of the build would change it).
+void RemakeEntry(const fs::path &store)
+{
+  const auto path = store / K1Row().name / "entry.json";
+  std::string bytes = BytesIn(path);
+  const std::string old_sha = Sha256Hex(bytes);
+  const auto at = bytes.find_first_of("123456789", bytes.size() / 2);
+  bytes[at] = (bytes[at] == '1') ? '2' : '1';
+  std::ofstream(path, std::ios::binary) << bytes;
+  Repin(store / "process-library.json", old_sha, Sha256Hex(bytes));
+}
+
+// ONE BYTE OF K1'S ARCHIVE THAT KEEPS ITS STRUCTURE: the lowest byte of one basis value of
+// V away from 0 (an ulp: far under the modes' orthonormality bar 1e-10), the archive packed
+// again with the member's CRC-32 (FormatNpzFiles); every structural check passes it. With
+// `repin`, entry.json's npz_sha256 and the index's pin of entry.json follow (a build of
+// record whose archive holds that byte).
+void ChangeBasisByte(const fs::path &store, bool repin)
+{
+  const fs::path dir = store / K1Row().name;
+  const std::string old_npz = BytesIn(dir / "entry.npz");
+  auto files = npy::ReadNpzFiles(dir / "entry.npz");
+  std::string &v = files.at("V");
+  const std::size_t data =
+      10 + (static_cast<std::uint8_t>(v[8]) | (static_cast<std::uint8_t>(v[9]) << 8));
+  std::size_t at = data + 8 * ((v.size() - data) / 16);  // the middle value, then on
+  double value = 0.0;
+  for (; at + 8 <= v.size(); at += 8)
+  {
+    std::memcpy(&value, v.data() + at, 8);
+    if (std::abs(value) > 1.0e-3)
+    {
+      break;
+    }
+  }
+  REQUIRE(at + 8 <= v.size());
+  v[at] = static_cast<char>(static_cast<std::uint8_t>(v[at]) ^ 1u);
+  const std::string npz = npy::FormatNpzFiles(files);
+  std::ofstream(dir / "entry.npz", std::ios::binary) << npz;
+  if (repin)
+  {
+    const std::string old_json = BytesIn(dir / "entry.json");
+    Repin(dir / "entry.json", Sha256Hex(old_npz), Sha256Hex(npz));
+    Repin(store / "process-library.json", Sha256Hex(old_json),
+          Sha256Hex(BytesIn(dir / "entry.json")));
+  }
+}
+
+// THE STAGE AND THE SERVED BUILDS' RECORDS ON A SCRATCH COPY OF THE STORE (`dir`/store),
+// the library changed by `change` (none: an unchanged run) at `when`: kBeforeLoad, before
+// the seam's store read; kBeforeStage, after it and before the stage; kWhileHeld, at the
+// stage's last chunk call (every build it serves from held). What they told: the root's
+// records in bits, the last call's count of builds refused by each hash check, this rank's
+// holds of K1 and its refusal's check, its placements' words where a hash check refused a
+// candidate, the records' stop ("": none) and the records held.
+enum class ChangeAt
+{
+  kBeforeLoad,
+  kBeforeStage,
+  kWhileHeld
+};
+struct ChangedRun
+{
+  std::string records;
+  std::size_t stamp_records = 0;  // the root's records raw by STAMP
+  std::array<double, 2> refused = {-1.0, -1.0};
+  double k1_held = 0.0;  // this rank's stage held K1 (1) or not (0)
+  std::string k1_check;  // its refusal's check ("": read)
+  std::vector<std::string> hash_words;
+  std::string stop;
+  ServedBuildRecords held;
+};
+ChangedRun ServeChanged(const fs::path &dir,
+                        const std::function<void(const fs::path &)> &change, ChangeAt when)
+{
+  MPI_Comm comm = MPI_COMM_WORLD;
+  const auto store = dir / "store";
+  fs::copy(StoreDir(), store, fs::copy_options::recursive);
+  const auto at = [&](ChangeAt w)
+  {
+    if (change && w == when)
+    {
+      change(store);
+    }
+  };
+  at(ChangeAt::kBeforeLoad);
+  Seam seam = SeamOf(comm, dir / "world", store);
+  at(ChangeAt::kBeforeStage);
+  SolvedRun run = RunOf(seam);
+  Potentials potentials(*seam.mesh, {0.0});
+  const bool root = Mpi::Root(comm);
+  const ServingPlan plan = root ? PlanServing(*seam.route) : ServingPlan();
+  const std::string k1 = K1Row().name;
+  ChangedRun out;
+  const auto served = ServeEnergies(
+      *seam.mesh, *seam.route, plan, run.options, potentials.pointers,
+      std::vector<double>{1.0}, run.settings,
+      [&](const WalkedChunk &chunk)
+      {
+        if (!chunk.last)
+        {
+          return;
+        }
+        at(ChangeAt::kWhileHeld);
+        out.refused = chunk.rounds ? chunk.rounds->refused_by_hash : out.refused;
+        const auto b = chunk.held.builds.find(k1);
+        out.k1_held = (b != chunk.held.builds.end()) ? 1.0 : 0.0;
+        out.k1_check =
+            (out.k1_held > 0.0 && b->second.refusal) ? b->second.refusal->check : "";
+        for (const PlacementServing &s : chunk.serving)
+        {
+          const auto &w = s.passed_over;
+          if (std::any_of(w.begin(), w.end(), [](const std::string &x)
+                          { return x == kHashChecks[0] || x == kHashChecks[1]; }))
+          {
+            out.hash_words.push_back(std::string(s.by == ServedBy::kRaw ? "raw " : "") +
+                                     s.word);
+          }
+        }
+      });
+  try
+  {
+    ReadServedBuildRecords(comm, *seam.route, run.options, served, out.held);
+  }
+  catch (const std::runtime_error &e)
+  {
+    out.stop = e.what();
+  }
+  out.records = root ? RecordBits(served.records) : "";
+  for (const ServedRecord &r : served.records)
+  {
+    out.stamp_records +=
+        (r.record.by == ServedBy::kRaw && r.record.word == "STAMP") ? 1 : 0;
+  }
+  return out;
 }
 
 }  // namespace
@@ -598,68 +766,132 @@ TEST_CASE_METHOD(
   }
 }
 
-TEST_CASE_METHOD(palace::test::PerRankTempDir,
-                 "IdentificationV2 fix3d stage A BUILD WHOSE ENTRY CHANGES UNDER THE RUN: "
-                 "K1's entry.json re-made (one digit, its index pin with it) while the "
-                 "stored models' stage holds the build; the served builds' records' second "
-                 "read after the solve stops the run by the build's name",
-                 "[identificationv2][Serial][Parallel]")
+namespace
+{
+
+// The served builds' records held on the root in bits (per build: its MA record's numbers
+// by their binary64 bits, or none; its stored list, key and build).
+std::string HeldBits(const ServedBuildRecords &held)
+{
+  std::string bits;
+  for (const auto &[name, m] : held.ma)
+  {
+    bits += name + (m ? fmt::format(" {:016x} {:016x} {:016x}",
+                                    std::bit_cast<std::uint64_t>(m->b_conv),
+                                    std::bit_cast<std::uint64_t>(m->r),
+                                    std::bit_cast<std::uint64_t>(m->r_bar))
+                      : std::string(" none"));
+    const auto e = held.entry.find(name);
+    bits += (e != held.entry.end())
+                ? " " + e->second.list + " " + e->second.key + " " + e->second.build + "\n"
+                : " no entry\n";
+  }
+  return bits;
+}
+
+// THE REFUSAL TOLD ALIKE ON EVERY RANK: K1 held on at least one rank, the count of the
+// check `k` (kHashChecks) the ranks' holds of K1 and the other check's 0, the same on every
+// rank; K1 refused by that check wherever held; K1's four placements, and only they, raw by
+// the tables' word STAMP; the root's STAMP records four (one field part); no stop.
+void CheckRefusedBy(const ChangedRun &c, std::size_t k)
 {
   MPI_Comm comm = MPI_COMM_WORLD;
-  StoreReadOptions options;
-  options.developer = true;
-  const auto index = ReadStoreIndex(StoreDir(), options);
-  const auto k1 = std::find_if(index.rows.begin(), index.rows.end(),
-                               [](const StoreIndexRow &r) { return r.key == kK1; });
-  REQUIRE(k1 != index.rows.end());
-  // THE RE-MAKE: one digit of the entry for another (it still reads), its pin in the index.
-  const auto remake = [&k1](const fs::path &store)
+  double held = c.k1_held, words = static_cast<double>(c.hash_words.size());
+  Mpi::GlobalSum(1, &held, comm);
+  Mpi::GlobalSum(1, &words, comm);
+  std::array<double, 2> lo = c.refused, hi = c.refused;
+  Mpi::GlobalMin(2, lo.data(), comm);
+  Mpi::GlobalMax(2, hi.data(), comm);
+  CHECK(c.stop.empty());
+  CHECK(held >= 1.0);
+  CHECK(c.refused[k] == held);
+  CHECK(c.refused[1 - k] == 0.0);
+  CHECK((lo == c.refused && hi == c.refused));
+  CHECK(c.k1_check == ((c.k1_held > 0.0) ? std::string(kHashChecks[k]) : std::string()));
+  CHECK(words == 4.0);
+  for (const auto &w : c.hash_words)
   {
-    const auto path = store / k1->name / "entry.json";
-    std::string bytes = BytesIn(path);
-    const std::string old_sha = Sha256Hex(bytes);
-    const auto at = bytes.find_first_of("123456789", bytes.size() / 2);
-    bytes[at] = (bytes[at] == '1') ? '2' : '1';
-    std::ofstream(path, std::ios::binary) << bytes;
-    std::string rows = BytesIn(store / "process-library.json");
-    rows.replace(rows.find(old_sha), old_sha.size(), Sha256Hex(bytes));
-    std::ofstream(store / "process-library.json", std::ios::binary) << rows;
-  };
-  const auto store = temp_dir / "store";
-  fs::copy(StoreDir(), store, fs::copy_options::recursive);
-  Seam seam = SeamOf(comm, temp_dir / "world", store);
-  SolvedRun run = RunOf(seam);
-  Potentials potentials(*seam.mesh, {0.0});
-  const bool root = Mpi::Root(comm);
-  const ServingPlan plan = root ? PlanServing(*seam.route) : ServingPlan();
-  int planted = 0;  // the re-make made at the stage's last call: its builds held
-  const auto served =
-      ServeEnergies(*seam.mesh, *seam.route, plan, run.options, potentials.pointers,
-                    std::vector<double>{1.0}, run.settings,
-                    [&](const WalkedChunk &chunk)
-                    {
-                      if (chunk.last)
-                      {
-                        remake(store), planted++;
-                      }
-                    });
-  CHECK(planted == 1);
-  std::string stop;
-  try
-  {
-    ServedBuildRecords held;
-    ReadServedBuildRecords(comm, *seam.route, run.options, served, held);
+    CHECK(w == "raw STAMP");
   }
-  catch (const std::runtime_error &e)
-  {
-    stop = e.what();
-  }
-  Mpi::Print(comm, "fix3d stage the build re-made under the run: {}\n",
-             stop.empty() ? std::string("no stop") : stop);
-  // THE ONE EXPECTATION THE CURE OF THIS STOP CHANGES (owed to the serving's records read):
-  // today the run stops here, after the solve, by the build's name; cured, no stop: the
-  // build refused at that read, its MA reading absent, the count on the stage line.
-  CHECK_THAT(stop,
-             Catch::Matchers::ContainsSubstring("the consistent total and MA's numbers") &&
-                 Catch::Matchers::ContainsSubstring(k1->name));
+  CHECK(c.stamp_records == (Mpi::Root(comm) ? 4u : 0u));
+  const std::string said = LibraryChangedWords(c.refused);
+  CHECK_THAT(
+      said,
+      Catch::Matchers::ContainsSubstring("THE LIBRARY CHANGED UNDER THE RUN") &&
+          Catch::Matchers::ContainsSubstring(
+              fmt::format("{} {:.0f} (", kHashChecks[k], held)) &&
+          Catch::Matchers::ContainsSubstring(fmt::format("{} 0 (", kHashChecks[1 - k])));
+}
+
+}  // namespace
+
+TEST_CASE_METHOD(
+    palace::test::PerRankTempDir,
+    "IdentificationV2 fix3d stage A BUILD WHOSE ENTRY CHANGES UNDER THE RUN: "
+    "K1's entry.json re-made (one digit, its index pin with it) while the "
+    "stored models' stage holds the build: no stop after the solve, the served "
+    "records and the served builds' records the unchanged run's (served from the "
+    "bytes the store read checked, described from them)",
+    "[identificationv2][Serial][Parallel]")
+{
+  MPI_Comm comm = MPI_COMM_WORLD;
+  const auto pristine = ServeChanged(temp_dir / "pristine", {}, ChangeAt::kWhileHeld);
+  REQUIRE(pristine.stop.empty());
+  CHECK((pristine.refused == std::array<double, 2>{0.0, 0.0}));
+  CHECK(pristine.stamp_records == 0);
+  const auto held = ServeChanged(temp_dir / "held", RemakeEntry, ChangeAt::kWhileHeld);
+  Mpi::Print(comm, "fix3d stage the build re-made while held: {}\n",
+             held.stop.empty() ? std::string("no stop") : held.stop);
+  CHECK(held.stop.empty());
+  CHECK((held.refused == std::array<double, 2>{0.0, 0.0}));
+  CHECK(held.k1_check.empty());
+  CHECK(held.hash_words.empty());
+  CHECK(held.records == pristine.records);
+  CHECK(HeldBits(held.held) == HeldBits(pristine.held));
+  CHECK(held.held.entry.count(K1Row().name) == (Mpi::Root(comm) ? 1u : 0u));  // K1 answered
+}
+
+TEST_CASE_METHOD(
+    palace::test::PerRankTempDir,
+    "IdentificationV2 fix3d stage A BUILD WHOSE ENTRY CHANGES BEFORE THE STAGE: "
+    "K1's entry.json re-made (its index pin with it) after the store read and "
+    "before the stored models' stage: the build refused at the serving by "
+    "JSON-SHA wherever held, counted by that name alike on every rank, its four "
+    "placements raw by the tables' word, no stop",
+    "[identificationv2][Serial][Parallel]")
+{
+  const auto before =
+      ServeChanged(temp_dir / "before", RemakeEntry, ChangeAt::kBeforeStage);
+  CheckRefusedBy(before, 0);
+  const auto pristine = ServeChanged(temp_dir / "pristine", {}, ChangeAt::kBeforeStage);
+  CHECK(pristine.stamp_records == 0);
+  CHECK((Mpi::Root(MPI_COMM_WORLD) ? before.records != pristine.records : true));
+}
+
+TEST_CASE_METHOD(
+    palace::test::PerRankTempDir,
+    "IdentificationV2 fix3d stage ONE BYTE OF A STORED ARCHIVE THAT KEEPS ITS "
+    "STRUCTURE: the lowest byte of one basis value of K1's V, the archive packed "
+    "again: every structural check reads it (pinned as the build of record, K1 "
+    "is served); changed under the run, the build is refused at the serving's "
+    "full read by NPZ-SHA wherever held, counted by that name alike on every "
+    "rank, its four placements raw by the tables' word, no stop",
+    "[identificationv2][Serial][Parallel]")
+{
+  MPI_Comm comm = MPI_COMM_WORLD;
+  const auto kept = ServeChanged(
+      temp_dir / "kept", [](const fs::path &s) { ChangeBasisByte(s, true); },
+      ChangeAt::kBeforeLoad);
+  double held = kept.k1_held;
+  Mpi::GlobalSum(1, &held, comm);
+  CHECK(kept.stop.empty());
+  CHECK(held >= 1.0);
+  CHECK((kept.refused == std::array<double, 2>{0.0, 0.0}));
+  CHECK(kept.k1_check.empty());  // read whole: every structural check passes the byte
+  CHECK(kept.hash_words.empty());
+  CHECK(kept.stamp_records == 0);
+  const auto changed = ServeChanged(
+      temp_dir / "changed", [](const fs::path &s) { ChangeBasisByte(s, false); },
+      ChangeAt::kBeforeStage);
+  CheckRefusedBy(changed, 1);
 }
