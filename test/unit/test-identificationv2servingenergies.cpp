@@ -2282,6 +2282,8 @@ TEST_CASE(
   CHECK(walk <= r.seconds[1]);
   CHECK(own <= call);
   CHECK(r.cells >= r.floods);
+  CHECK((r.floods == 0.0 || r.walk[2] > 0.0));       // the floods' own seconds, apart
+  CHECK((r.walk_rounds == 0.0 || r.walk[3] > 0.0));  // from the exchange rounds'
   CHECK(r.walk_rounds_most <= r.walk_rounds);
   std::array<double, 2> counts = {r.walk_rounds, r.floods};
   Mpi::GlobalSum(2, counts.data(), mesh.GetComm());
@@ -2326,6 +2328,76 @@ TEST_CASE(
        "where parts end) 0.50 s at most (rank 0), 0.50 s at least;"})
   {
     CHECK(words.find(says) != std::string::npos);
+  }
+}
+
+TEST_CASE("IdentificationV2 serving THE DEAL UNDER A FORGED NODE MAP: block b on the b-th "
+          "process of the map's order, every output as under one node",
+          "[identificationv2][Serial][Parallel]")
+{
+  // Three applied placements served twice: under one forged node (the processes' own
+  // order) and under a forged map whose order moves blocks (two nodes by halves; at two
+  // processes one node with its places reversed). The process that serves a placement (its
+  // chunk's consumer) is the map's order at the placement's block; the records are equal.
+  HeldEntries all;
+  ServingPlan plan;
+  plan.placements = {Served(0, kOneGroup, all, kI, {0.0, 0.0}),
+                     Served(1, kThreeGroups, all, kTurn, {5.0, -3.0}),
+                     Served(2, kOneGroup, all, kMirror, {-4.0, 6.0}, 1.5)};
+  ServingRoute route;
+  route.store = EnergiesStore();
+  route.checked = StoreReadCheckedEntries(EnergiesStore(), Options());
+  for (std::int64_t o = 0; o < 3; o++)
+  {
+    route.owner_row.push_back(100 + o);
+  }
+  auto serial = DeviceBox(6);
+  mfem::ParMesh mesh(MPI_COMM_WORLD, serial);
+  MPI_Comm comm = mesh.GetComm();
+  const int P = Mpi::Size(comm), rank = Mpi::Rank(comm);
+  DeviceFields fields(mesh);
+  const std::vector<double> excitation = {1.0, 1.0};
+  NodeMap one, moved;
+  const int h = (P + 1) / 2;
+  for (int r = 0; r < P; r++)
+  {
+    one.node.push_back(0), one.index.push_back(r);
+    moved.node.push_back((P == 2) ? 0 : ((r < h) ? 0 : h));
+    moved.index.push_back((P == 2) ? 1 - r : r - moved.node.back());
+  }
+  const auto serve = [&](const NodeMap &map, std::array<int, 3> &on)
+  {
+    ServingRunSettings settings = {Settings(), 4, 1.9, &map};
+    on = {0, 0, 0};  // per placement: its serving process + 1
+    const auto consumer = [&](const WalkedChunk &chunk)
+    {
+      for (const auto &p : chunk.placements)
+      {
+        on.at(static_cast<std::size_t>(p.owner)) = rank + 1;
+      }
+    };
+    auto served =
+        ServeEnergies(mesh, route, Mpi::Root(comm) ? plan : ServingPlan(), Options(),
+                      fields.pointers, excitation, settings, consumer, excitation.size());
+    Mpi::GlobalMax(3, on.data(), comm);
+    return served;
+  };
+  std::array<int, 3> on_one = {}, on_moved = {};
+  const auto a = serve(one, on_one), b = serve(moved, on_moved);
+  const auto order = RanksByNodeOrder(moved.node, moved.index);
+  int shifted = 0;
+  for (std::size_t o = 0; o < 3; o++)
+  {
+    CAPTURE(o, on_one[o], on_moved[o]);
+    REQUIRE(on_one[o] > 0);
+    CHECK(on_moved[o] == order.at(static_cast<std::size_t>(on_one[o] - 1)) + 1);
+    shifted += (on_moved[o] != on_one[o]) ? 1 : 0;
+  }
+  CHECK((P == 1 || shifted > 0));
+  REQUIRE(a.records.size() == b.records.size());
+  for (std::size_t k = 0; k < a.records.size(); k++)
+  {
+    CHECK(a.records[k].units == b.records[k].units);
   }
 }
 
