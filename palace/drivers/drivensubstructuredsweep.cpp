@@ -173,7 +173,7 @@ private:
   // records then exclude (see DrivenSubstructureModel::ModalPart), found by shifts from
   // below the band, each condensing the environment with its factors kept (twice the memory
   // of a condensation) and released before the sampling; and the condensations at the
-  // shifts, samples of the remainder.
+  // shifts in the band, samples of the remainder.
   void FindModes(std::vector<std::pair<double, Record>> &shifts);
   // The window of the modes: the band and a margin on either side (nondimensional ω).
   std::pair<double, double> ModesWindow() const;
@@ -592,7 +592,8 @@ void DrivenSubstructuredSweep::FindModes(std::vector<std::pair<double, Record>> 
   const double tol = EnvironmentModes::kClusterTol, step = (hi - lo) / kModeShifts;
   double shift = lo, done = lo * (1.0 - tol), bottom = 0.0;
   bool covered = false;
-  for (int k = 0; k < kModeShifts && !covered && shift <= hi; k++)
+  int k = 0;
+  for (; k < kModeShifts && !covered && shift <= hi; k++)
   {
     DrivenSubstructure at(space_op, sub.region_attributes, sub.environment_attributes,
                           sub.direct_solver, iodata.solver.linear.sym_factorization, true,
@@ -642,7 +643,10 @@ void DrivenSubstructuredSweep::FindModes(std::vector<std::pair<double, Record>> 
                "{:d} FGMRES iterations)\n",
                shift * unit_GHz, found.size(), kept, stats.seconds, stats.solves,
                stats.iterations);
-    shifts.emplace_back(shift, std::move(rec));
+    if (shift >= omega_sample.front() && shift <= omega_sample.back())
+    {
+      shifts.emplace_back(shift, std::move(rec));
+    }
     done = std::max(done, upto);
     const double next = (second > shift) ? 0.5 * (second + top) : top + step;
     bottom = ((second > shift) ? second : top) * (1.0 - kModeBottomGap);
@@ -658,7 +662,7 @@ void DrivenSubstructuredSweep::FindModes(std::vector<std::pair<double, Record>> 
         "The environment's modes held apart from its rational model stop at {:.6e} "
         "GHz, below {:.6e} GHz, after {:d} shifts: the rational model holds those "
         "above!\n",
-        done * unit_GHz, hi * unit_GHz, shifts.size());
+        done * unit_GHz, hi * unit_GHz, k);
   }
   Mpi::Print(" {:d} modes held apart from the rational model\n", model.modal.Size());
   std::vector<double> f;
@@ -761,14 +765,10 @@ void DrivenSubstructuredSweep::SampleEnvironment()
   }
   // The errors of the end points, and of the shifts' samples, are not estimates.
   errors[0] = errors[1] = std::numeric_limits<double>::infinity();
-  // Only the shifts in the band: a sample below it makes the number of samples erratic.
   for (auto &[omega, rec] : shifts)
   {
-    if (omega >= w_lo && omega <= w_hi)
-    {
-      add(omega, std::move(rec));
-      errors.push_back(std::numeric_limits<double>::infinity());
-    }
+    add(omega, std::move(rec));
+    errors.push_back(std::numeric_limits<double>::infinity());
   }
   std::size_t memory = 0;
   for (auto it = errors.rbegin(); it != errors.rend() && *it < tol; ++it)
