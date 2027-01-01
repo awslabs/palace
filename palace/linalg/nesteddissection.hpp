@@ -10,9 +10,9 @@
 namespace palace
 {
 
-// The most rows of a leaf of several processes in the nested dissection of a driven
-// substructuring's environment (see NestedDissection): METIS orders such a leaf jointly,
-// and its separators make smaller fronts than those between processes.
+// The most rows of a leaf of several processes in the nested dissection of a
+// substructuring's environment for MUMPS's ordering (see NestedDissection): METIS orders
+// such a leaf jointly, and its separators make smaller fronts than those between processes.
 inline constexpr long long kNestedDissectionLeafRows = 5000000;
 
 //

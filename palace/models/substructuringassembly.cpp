@@ -4,6 +4,7 @@
 #include "substructuringsolverimpl.hpp"
 
 #include <cmath>
+#include <limits>
 #include <optional>
 #include <set>
 #include <utility>
@@ -116,6 +117,90 @@ SubstructuringSolver::Impl::GetTerm(const std::vector<int> *attrs, Term term,
                                                       term == Term::SHEETS, assemble);
 }
 
+namespace
+{
+
+// A coefficient constant on each element, of the weights by element.
+class ElementCoefficient : public mfem::Coefficient
+{
+  const mfem::Vector &w;
+
+public:
+  ElementCoefficient(const mfem::Vector &w) : w(w) {}
+  double Eval(mfem::ElementTransformation &T, const mfem::IntegrationPoint &) override
+  {
+    return w(T.ElementNo);
+  }
+};
+
+}  // namespace
+
+std::unique_ptr<mfem::HypreParMatrix>
+SubstructuringSolver::Impl::AssembleFloor(const std::vector<int> &attrs) const
+{
+  auto &pmesh = *parent_fes.GetParMesh();
+  const auto &mat_op = curlcurl_op->GetMaterialOp();
+  const auto &ceed_attr = mat_op.GetMesh().GetCeedAttributes();
+  const auto &attr_mat = mat_op.GetAttributeToMaterial();
+  const double p1 = parent_fes.GetMaxElementOrder() + 1.0;
+  const double c =
+      kRegularizationFloor * std::numeric_limits<double>::epsilon() * p1 * p1 * p1 * p1;
+  mfem::Vector w(pmesh.GetNE());
+  w = 0.0;
+  double wmax = 0.0;
+  for (int e = 0; e < pmesh.GetNE(); e++)
+  {
+    const int attr = pmesh.GetAttribute(e);
+    if (std::ranges::find(attrs, attr) == attrs.end())
+    {
+      continue;
+    }
+    const int m = attr_mat[ceed_attr.at(attr) - 1];
+    if (m < 0 || mat_op.GetInvLondonDepth()(m).MaxMaxNorm() > 0.0)
+    {
+      continue;  // no regularization on the London domains (see GetTerm)
+    }
+    const double h = pmesh.GetElementSize(e, 1);
+    const mfem::DenseMatrix &muinv = mat_op.GetInvPermeability()(m);
+    double mu = 0.0;
+    for (int d = 0; d < muinv.Height(); d++)
+    {
+      mu = std::max(mu, muinv(d, d));
+    }
+    w(e) = mu * std::max(0.0, c / (h * h) - mag_eps);
+    wmax = std::max(wmax, w(e));
+  }
+  Mpi::GlobalMax(1, &wmax, parent_fes.GetComm());
+  if (!(wmax > 0.0))
+  {
+    return nullptr;
+  }
+  // The weighted mass of the elements on the L-DOFs of SolutionSpace(), where on a broken
+  // space each element reads the versions of its side, then on its true DOFs.
+  const auto &space = SolutionSpace();
+  ElementCoefficient coef(w);
+  mfem::VectorFEMassIntegrator integ(coef);
+  mfem::SparseMatrix F(space.GetVSize());
+  mfem::Array<int> dofs;
+  mfem::DofTransformation dof_trans;
+  mfem::DenseMatrix elmat;
+  for (int e = 0; e < pmesh.GetNE(); e++)
+  {
+    if (w(e) > 0.0)
+    {
+      space.GetElementDofs(e, dofs, dof_trans);
+      integ.AssembleElementMatrix(*parent_fes.GetFE(e), *pmesh.GetElementTransformation(e),
+                                  elmat);
+      mfem::TransformDual(dof_trans, dof_trans, elmat);
+      F.AddSubMatrix(dofs, dofs, elmat);
+    }
+  }
+  F.Finalize();
+  mfem::HypreParMatrix FL(parent_fes.GetComm(), space.GlobalVSize(),
+                          const_cast<HYPRE_BigInt *>(space.GetDofOffsets()), &F);
+  return std::unique_ptr<mfem::HypreParMatrix>(mfem::RAP(&FL, space.Dof_TrueDof_Matrix()));
+}
+
 std::unique_ptr<mfem::HypreParMatrix>
 SubstructuringSolver::Impl::AssembleTerm(const std::vector<int> *attrs, Term term) const
 {
@@ -132,6 +217,10 @@ SubstructuringSolver::Impl::AssembleTerm(const std::vector<int> *attrs, Term ter
     // orders the graph of the pattern as it is): symmetrize.
     std::unique_ptr<mfem::HypreParMatrix> At(A->Transpose());
     A.reset(mfem::Add(0.5, *A, 0.5, *At));
+  }
+  if (auto F = (term == Term::MASS) ? AssembleFloor(*attrs) : nullptr)
+  {
+    A.reset(mfem::Add(1.0, *A, 1.0, *F));
   }
   return A;
 }
@@ -275,6 +364,10 @@ SubstructuringSolver::Impl::EnvApply(const std::vector<const mfem::Vector *> &X,
       if (auto t = GetTerm(env, term, false))
       {
         sum->AddOperator(std::move(t));
+        if (auto F = (term == Term::MASS) ? AssembleFloor(env_attributes) : nullptr)
+        {
+          sum->AddOperator(std::move(F));
+        }
       }
     }
     op = std::move(sum);
@@ -629,53 +722,6 @@ mfem::Vector SubstructuringSolver::Impl::TerminalMode(int idx) const
     x(d) = 1.0;
   }
   return x;
-}
-
-std::unique_ptr<mfem::HypreParMatrix>
-SubstructuringSolver::Impl::AssembleSelection(const std::vector<char> &mark) const
-{
-  MPI_Comm comm = parent_fes.GetComm();
-  int nloc = 0;
-  for (int i = 0; i < nt; i++)
-  {
-    nloc += mark[i];
-  }
-  int off = 0, nglob = 0;
-  MPI_Exscan(&nloc, &off, 1, MPI_INT, MPI_SUM, comm);
-  off = Mpi::Root(comm) ? 0 : off;
-  MPI_Allreduce(&nloc, &nglob, 1, MPI_INT, MPI_SUM, comm);
-  std::vector<int> I(nt + 1, 0);
-  std::vector<HYPRE_BigInt> J;
-  std::vector<double> V;
-  for (int i = 0; i < nt; i++)
-  {
-    if (mark[i])
-    {
-      J.push_back(off + static_cast<int>(J.size()));
-      V.push_back(1.0);
-    }
-    I[i + 1] = static_cast<int>(J.size());
-  }
-  // Column partitioning in the layout HYPRE expects for this build.
-  std::vector<HYPRE_BigInt> cols;
-  if (HYPRE_AssumedPartitionCheck())
-  {
-    cols = {off, off + nloc, nglob};
-  }
-  else
-  {
-    const int nranks = Mpi::Size(comm);
-    std::vector<int> cnt(nranks);
-    MPI_Allgather(&nloc, 1, MPI_INT, cnt.data(), 1, MPI_INT, comm);
-    cols.assign(nranks + 1, 0);
-    for (int r = 0; r < nranks; r++)
-    {
-      cols[r + 1] = cols[r] + cnt[r];
-    }
-  }
-  return std::make_unique<mfem::HypreParMatrix>(
-      comm, nt, SolutionSpace().GlobalTrueVSize(), static_cast<HYPRE_BigInt>(nglob),
-      I.data(), J.data(), V.data(), SolutionSpace().GetTrueDofOffsets(), cols.data());
 }
 
 }  // namespace palace

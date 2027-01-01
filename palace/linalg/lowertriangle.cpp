@@ -295,6 +295,11 @@ SideSystem::SideSystem(const std::vector<const mfem::HypreParMatrix *> &parts_in
   LowerTrianglePattern(parts_in, t_irn, t_jcn, vals, t_ptr);
   const auto col_index = OwnerValues(comm, tstart, index, t_jcn);
   parts.assign(parts_in.size(), {});
+  present.resize(parts_in.size());
+  for (std::size_t p = 0; p < parts_in.size(); p++)
+  {
+    present[p] = (parts_in[p] != nullptr);
+  }
   for (int i = 0; i < nt; i++)
   {
     for (int q = t_ptr[i]; index[i] >= 0 && q < t_ptr[i + 1]; q++)
@@ -316,6 +321,60 @@ SideSystem::SideSystem(const std::vector<const mfem::HypreParMatrix *> &parts_in
   }
   row_ptr = std::move(t_ptr);
   tdof_jcn = std::move(t_jcn);
+}
+
+std::vector<double> SideSystem::Border(const std::vector<const mfem::Vector *> &Y)
+{
+  const int ny = static_cast<int>(Y.size());
+  std::size_t p0 = 0;
+  while (p0 < parts.size() && !present[p0])
+  {
+    p0++;
+  }
+  // The largest entry of each vector on the kept DOFs, and the largest diagonal entry.
+  const int nt = static_cast<int>(index.size());
+  std::vector<double> big(ny + 1, 0.0);
+  for (int k = 0; k < ny; k++)
+  {
+    const double *y = Y[k]->HostRead();
+    for (int i = 0; i < nt; i++)
+    {
+      big[k] = (index[i] >= 0) ? std::max(big[k], std::abs(y[i])) : big[k];
+    }
+  }
+  for (std::size_t q = 0; q < irn.size(); q++)
+  {
+    big[ny] = (irn[q] == jcn[q]) ? std::max(big[ny], std::abs(parts[p0][q])) : big[ny];
+  }
+  Mpi::GlobalMax(ny + 1, big.data(), comm);
+  const bool last = (Mpi::Rank(comm) == Mpi::Size(comm) - 1);
+  std::vector<double> scale(ny);
+  for (int k = 0; k < ny; k++)
+  {
+    scale[k] = (big[k] > 0.0) ? big[ny] / big[k] : 1.0;
+    const double *y = Y[k]->HostRead();
+    const int row = static_cast<int>(n_glob + k + 1);
+    for (int i = 0; i < nt; i++)
+    {
+      if (index[i] >= 0 && y[i] != 0.0)
+      {
+        irn.push_back(row);
+        jcn.push_back(static_cast<int>(index[i] + 1));
+        for (std::size_t p = 0; p < parts.size(); p++)
+        {
+          if (present[p])
+          {
+            parts[p].push_back((p == p0) ? scale[k] * y[i] : 0.0);
+          }
+        }
+      }
+    }
+    if (last)
+    {
+      rows.push_back(-1);
+    }
+  }
+  return scale;
 }
 
 std::vector<HYPRE_BigInt> SideSystem::Indices(const std::vector<HYPRE_BigInt> &tdofs) const

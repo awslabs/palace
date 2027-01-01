@@ -43,15 +43,21 @@ bool Built(LinearSolver type)
 
 #if defined(MFEM_USE_MUMPS)
 
+// The default leaves of the hierarchical condensation (see SchurOptions): the unknowns of
+// at most kLeafElements elements of the system's attributes, on at most about
+// kLeafProcesses processes, beyond which MUMPS's partial factorization of a leaf gains
+// little.
+constexpr long long kLeafElements = 3000000;
+constexpr long long kLeafProcesses = 128;
+
 // The tiles of the hierarchical condensation's fronts in block low-rank form, the block
 // size of their grids (see EliminateFrontBlr): tiles of 256 leave the panels' updates about
 // as few dense flops as tiles of 512, with half the solve of each panel's tile column.
 constexpr int kBlrTile = 256;
 
-// The nested dissection of the rows of a system of the true DOFs of the options' space,
-// into leaves of at most their leaf_rows rows (see SchurOptions), with its time and the
-// growth of the peak memory of the processes, and the orderings of the leaves of several
-// processes on their first processes. Collective.
+// The nested dissection of a system's rows (the true DOFs of options.space, or
+// options.space_rows) into leaves of at most options.leaf_rows rows (see SchurOptions),
+// printed with its time and memory. Collective.
 NestedDissectionOrder Dissect(MPI_Comm comm, int n_loc, const std::vector<int> &irn,
                               const std::vector<int> &jcn, const std::vector<int> &rows,
                               const std::vector<HYPRE_BigInt> &schur_vars,
@@ -60,6 +66,9 @@ NestedDissectionOrder Dissect(MPI_Comm comm, int n_loc, const std::vector<int> &
   MFEM_VERIFY(options.space,
               "A nested dissection of a system needs the space of its true DOFs!");
   const auto &space = *options.space;
+  const std::vector<int> &dofs = options.space_rows.empty() ? rows : options.space_rows;
+  MFEM_VERIFY(static_cast<int>(dofs.size()) == n_loc,
+              "A nested dissection of a system needs the true DOF of each local row!");
   const long peak0 = memory_reporting::GetPeakMemory();
   MPI_Barrier(comm);
   const double t0 = MPI_Wtime();
@@ -71,7 +80,7 @@ NestedDissectionOrder Dissect(MPI_Comm comm, int n_loc, const std::vector<int> &
   {
     // The system's rows of true DOFs, and the elements of its attributes.
     double count[2] = {0.0, 0.0};
-    for (int r : rows)
+    for (int r : dofs)
     {
       count[0] += (r >= 0);
     }
@@ -98,9 +107,9 @@ NestedDissectionOrder Dissect(MPI_Comm comm, int n_loc, const std::vector<int> &
   std::vector<long long> groups(n_loc);
   for (int r = 0; r < n_loc; r++)
   {
-    groups[r] = (rows[r] >= 0) ? entity[rows[r]] : -1 - static_cast<long long>(r);
+    groups[r] = (dofs[r] >= 0) ? entity[dofs[r]] : -1 - static_cast<long long>(r);
   }
-  auto tree = NestedDissection(comm, n_loc, irn, jcn, rows, *space.Dof_TrueDof_Matrix(),
+  auto tree = NestedDissection(comm, n_loc, irn, jcn, dofs, *space.Dof_TrueDof_Matrix(),
                                schur_vars, leaf_rows, groups);
   MPI_Barrier(comm);
   const double seconds = MPI_Wtime() - t0;
@@ -186,6 +195,12 @@ std::string SchurFactorizationName(LinearSolver type)
          (partial ? " partial factorization" : " factorization");
 }
 
+std::string SchurFactorizationName(const SchurOptions &options)
+{
+  return options.hierarchical ? std::string("MUMPS hierarchical condensation")
+                              : SchurFactorizationName(options.type);
+}
+
 template <typename T>
 std::unique_ptr<SchurFactorization<T>>
 MakeSchurFactorization(MPI_Comm comm, HYPRE_BigInt n_glob, int n_loc,
@@ -193,6 +208,14 @@ MakeSchurFactorization(MPI_Comm comm, HYPRE_BigInt n_glob, int n_loc,
                        const std::vector<HYPRE_BigInt> &schur_vars, std::vector<int> rows,
                        const SchurOptions &options)
 {
+  MFEM_VERIFY(!options.hierarchical || options.type == LinearSolver::MUMPS,
+              "The hierarchical condensation of the environment needs MUMPS!");
+  // The compression keeps the tiles of the last rows dense (see HierarchicalSchurSolverT).
+  MFEM_VERIFY(options.compression_tol == 0.0 ||
+                  std::all_of(schur_vars.end() - options.border, schur_vars.end(),
+                              [&](HYPRE_BigInt g) { return g >= n_glob - options.border; }),
+              "A compressed condensation needs the bordering rows last among the Schur "
+              "variables!");
 #if defined(MFEM_USE_MUMPS)
   if (options.type == LinearSolver::MUMPS)
   {
@@ -210,7 +233,7 @@ MakeSchurFactorization(MPI_Comm comm, HYPRE_BigInt n_glob, int n_loc,
             comm, n_glob, n_loc, std::move(coo), schur_vars, tree,
             (options.compression_tol > 0.0) ? kBlrTile : 64, options.compression_tol,
             options.border, options.keep,
-            options.keep ? std::move(rows) : std::vector<int>{});
+            options.keep ? std::move(rows) : std::vector<int>{}, options.spd);
       }
       perm = std::move(tree.perm);
     }

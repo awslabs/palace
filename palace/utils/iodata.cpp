@@ -914,9 +914,6 @@ void IoData::CheckConfiguration()
     if (solver.substructuring->condensation == EnvironmentCondensation::HIERARCHICAL &&
         !solver.substructuring->Online())
     {
-      MFEM_VERIFY(problem.type == ProblemType::DRIVEN,
-                  "\"Solver.Substructuring.Condensation\": \"Hierarchical\" condenses the "
-                  "environment of driven simulations only!");
 #if defined(MFEM_USE_MUMPS)
       MFEM_VERIFY(solver.linear.type != LinearSolver::STRUMPACK &&
                       solver.linear.type != LinearSolver::SUPERLU,
@@ -934,6 +931,13 @@ void IoData::CheckConfiguration()
         "\"Solver.Substructuring.CompressionTol\" compresses the hierarchical "
         "condensation of the environment: set \"Solver.Substructuring.Condensation\": "
         "\"Hierarchical\"!");
+    // The compression of a static environment's condensation is not validated: the
+    // regularization of magnetostatics amplifies its errors.
+    MFEM_VERIFY(solver.substructuring->compression_tol == 0.0 ||
+                    problem.type == ProblemType::DRIVEN,
+                "\"Solver.Substructuring.CompressionTol\" compresses the hierarchical "
+                "condensation of the environment of a driven simulation: a static one is "
+                "condensed exactly!");
 
     // A driven sweep solves the region as a driven problem with the dense S_E of the
     // environment on Γ (see the SpaceOperator of an environment), by FGMRES preconditioned

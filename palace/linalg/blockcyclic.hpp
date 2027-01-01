@@ -94,6 +94,10 @@ public:
   std::vector<T> GatherColumnsToRoot(const std::vector<T> &local, int col0,
                                      int ncols) const;
 
+  // The diagonal of the n x n matrix from the local parts of the processes of the grid, on
+  // every process of comm. Collective.
+  std::vector<double> Diagonal(const std::vector<double> &local) const;
+
   // Right-hand sides on rank 0 (n x nb, column-major) to the grid's first process column,
   // its local rows by the leading dimension (a buffer of one entry elsewhere), and back to
   // rank 0. Collective.
@@ -101,12 +105,6 @@ public:
   std::vector<T> ScatterToFirstColumn(const std::vector<T> &b, int nb) const;
   template <typename T>
   void GatherFromFirstColumn(const std::vector<T> &B, int nb, std::vector<T> &b) const;
-
-  // Adds the columns [col0, col0 + ncols) of an n x n matrix, given by rows, each process's
-  // nrows of them from row row0 (nrows x ncols, row-major), to the local part of this
-  // process (local), exchanging at most chunk entries per process at a time. Collective.
-  void AddFromRows(const std::vector<double> &rows, int row0, int nrows, int col0,
-                   int ncols, std::vector<double> &local, int chunk = 1 << 24) const;
 
 private:
   MPI_Comm comm;

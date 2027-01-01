@@ -99,54 +99,33 @@ TEST_CASE("Block cyclic grids hold each entry once", "[blockcyclic][Serial][Para
   CHECK(same);
 }
 
-TEST_CASE("Block cyclic grids add a matrix given by rows",
+TEST_CASE("Block cyclic grids give the diagonal of a matrix",
           "[blockcyclic][Serial][Parallel]")
 {
-  // The rows of each process (the last holds none) of all columns, or of a panel of them,
-  // added to the local parts of grids of one process to all, in chunks of a few entries or
-  // of all.
+  // On grids of one process to all, of small blocks or of the default.
   MPI_Comm comm = Mpi::World();
-  const int nranks = Mpi::Size(comm), rank = Mpi::Rank(comm);
+  const int nranks = Mpi::Size(comm);
   const int n = GENERATE(1, 17, 100);
   const int nproc = GENERATE_COPY(Catch::Generators::range(1, nranks + 1));
-  const int chunk = GENERATE(7, 1 << 24);
-  const bool panel = GENERATE(false, true);
-  const int col0 = panel ? n / 3 : 0, ncols = panel ? n - n / 3 - (n > 2) : n;
-  BlockCyclicGrid grid(comm, n, nproc, 4);
-  std::vector<int> start(nranks + 1, 0);
-  for (int r = 0; r < nranks; r++)
+  const int mb = GENERATE(4, 64);
+  BlockCyclicGrid grid(comm, n, nproc, mb);
+  auto f = [](int i, int j) { return 1000.0 * i + j + 0.5; };
+  std::vector<double> local(grid.LocalSize(), 0.0);
+  for (int c = 0; c < grid.LocalCols(); c++)
   {
-    const int weight = (r + 1 < nranks || nranks == 1) ? r + 1 : 0;
-    start[r + 1] = start[r] + weight;
-  }
-  for (int r = 0; r <= nranks; r++)
-  {
-    start[r] = static_cast<int>(static_cast<long long>(start[r]) * n / start[nranks]);
-  }
-  const int row0 = start[rank], nrows = start[rank + 1] - start[rank];
-  auto f = [](int i, int j) { return 1000.0 * i + j; };
-  std::vector<double> rows(static_cast<std::size_t>(nrows) * ncols);
-  for (int r = 0; r < nrows; r++)
-  {
-    for (int j = 0; j < ncols; j++)
+    for (int r = 0; r < grid.LocalRows(); r++)
     {
-      rows[static_cast<std::size_t>(r) * ncols + j] = f(row0 + r, col0 + j);
+      local[r + static_cast<std::size_t>(grid.LeadingDim()) * c] =
+          f(grid.GlobalRow(r), grid.GlobalCol(c));
     }
   }
-  std::vector<double> local(grid.LocalSize(), 1.0);
-  grid.AddFromRows(rows, row0, nrows, col0, ncols, local, chunk);
-  long long wrong = 0;
-  for (int jl = 0; jl < grid.LocalCols(); jl++)
+  const std::vector<double> d = grid.Diagonal(local);
+  REQUIRE(static_cast<int>(d.size()) == n);
+  int wrong = 0;
+  for (int i = 0; i < n; i++)
   {
-    for (int il = 0; il < grid.LocalRows(); il++)
-    {
-      const int g = grid.GlobalRow(il), h = grid.GlobalCol(jl);
-      const bool in = (h >= col0 && h < col0 + ncols);
-      wrong += (local[il + static_cast<std::size_t>(grid.LeadingDim()) * jl] !=
-                1.0 + (in ? f(g, h) : 0.0));
-    }
+    wrong += (d[i] != f(i, i));
   }
-  Mpi::GlobalSum(1, &wrong, comm);
   CHECK(wrong == 0);
 }
 
