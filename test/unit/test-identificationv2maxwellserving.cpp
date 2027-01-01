@@ -10,6 +10,7 @@
 #include <limits>
 #include <map>
 #include <memory>
+#include <set>
 #include <string>
 #include <vector>
 #include <fmt/format.h>
@@ -497,6 +498,7 @@ TEST_CASE("IdentificationV2 Maxwell serving A MAXWELL RUN THROUGH THE SERVING'S 
     CHECK(std::abs(b - std::sqrt(5.0) * a) <= 1e-12 * b);
   }
   CHECK((mx.scales[0].scale > 0.0 && state.amax[0] > 0.0));  // the 3D reads read the field
+  CHECK(state.walls.empty());  // released after the stored models' give-back (its hook)
   if (!root)
   {
     CHECK(mx.served.records.empty());
@@ -1379,6 +1381,163 @@ TEST_CASE("IdentificationV2 Maxwell serving ServeStoredModels AT TRIANGLE BUDGET
       }
     }
   }
+}
+
+TEST_CASE("IdentificationV2 Maxwell serving THE PREPARED WALLS: held from round to round "
+          "of the stored models' stage, alive at its last call, released by its hook",
+          "[identificationv2][Serial][Parallel]")
+{
+  // MaxwellChunkConsumer prepares a build's wall where a placement of it is first read and
+  // keeps it for the stage's later rounds (the two builds of the six central placements,
+  // read a placement a round at the budget 1, all at once unbounded), through its last
+  // call to the stage's give-back; MaxwellWallsRelease then releases them (no trim
+  // returns their pages before the section pass; nothing after reads one).
+  MPI_Comm comm = MPI_COMM_WORLD;
+  const auto index = ReadStoreIndex(MaxwellStore(), MaxwellOptions());
+  const auto settings = MaxwellSettings();
+  HeldEntries held;
+  auto block =
+      Mpi::Root(comm) ? CentralPlacements(held, 6) : std::vector<ServedPlacement>();
+  const auto mesh = LevelBox(comm, false);
+  mfem::ND_FECollection nd(2, 3);
+  mfem::ParFiniteElementSpace space(mesh.get(), &nd);
+  mfem::ParGridFunction E(&space);
+  mfem::VectorFunctionCoefficient field(3, BoxField);
+  E.ProjectCoefficient(field);
+  const MaxwellFieldParts parts[1] = {{&E, nullptr}};
+  WalkMesh walk(*mesh);
+  const MaxwellFeet feet;  // these walls hold no R2.3 segment
+  for (const std::int64_t budget : {std::int64_t{1}, kServingTriangleBudget})
+  {
+    CAPTURE(budget);
+    auto block_copy = block;
+    auto held_copy = held;
+    MaxwellServingState state = {walk, parts, settings.walk.tau, &feet, {}, {}, {}};
+    state.t_um = settings.t_um;
+    ServingSettings s = settings;
+    s.triangle_budget = budget;
+    const ChunkConsumer serve = MaxwellChunkConsumer(state);
+    std::set<std::string> builds_read;  // this rank's: the walls the stage must hold
+    std::size_t most_held = 0, reading_calls = 0, last_calls = 0, held_at_last = 1;
+    const ChunkConsumer probe = [&](const WalkedChunk &chunk)
+    {
+      bool reads = false;
+      for (std::size_t p = 0; !chunk.last && p < chunk.placements.size(); p++)
+      {
+        if (chunk.walked.offsets.at(p) != chunk.walked.offsets.at(p + 1))
+        {
+          builds_read.insert(chunk.placements[p].build);
+          reads = true;
+        }
+      }
+      reading_calls += reads ? 1 : 0;
+      serve(chunk);
+      if (chunk.last)
+      {
+        last_calls++, held_at_last = state.walls.size();
+      }
+      most_held = std::max(most_held, state.walls.size());
+    };
+    const std::vector<const mfem::ParGridFunction *> none;
+    ChunkRounds rounds;
+    ServeStoredModels(*mesh, block_copy, held_copy, MaxwellStore(), index, MaxwellOptions(),
+                      none, {}, s, probe, &rounds);
+    CHECK(last_calls == 1);
+    CHECK(held_at_last == builds_read.size());        // alive at the stage's last call
+    CHECK(state.walls.size() == builds_read.size());  // and at its give-back
+    MaxwellWallsRelease(state)();
+    CHECK(state.walls.empty());              // released by the hook
+    CHECK(most_held == builds_read.size());  // every wall read was held to the last round
+    double counts[2] = {static_cast<double>(builds_read.size()),
+                        static_cast<double>(reading_calls)};
+    Mpi::GlobalSum(2, counts, comm);
+    CHECK(counts[0] >= 2.0);                           // both builds read somewhere
+    CHECK(((budget == 1) ? counts[1] >= 2.0 : true));  // several reading rounds
+  }
+}
+
+TEST_CASE(
+    "IdentificationV2 Maxwell serving THE WALLS' RELEASE IN THE SERVING: once on every "
+    "rank, after the stored models' last call and give-back, before the section pass",
+    "[identificationv2][Serial][Parallel]")
+{
+  // ServeEnergies on MX4b's run (two placements, a section home's run) as
+  // ServeMaxwellEnergies calls it, each hook probed: on every rank the consumer's last
+  // call (L), then the hook MaxwellWallsRelease (G: after the stage's give-back), then the
+  // section pass's finish (S), each once; the stage's walls alive at G, none left at S.
+  MPI_Comm comm = MPI_COMM_WORLD;
+  const bool root = Mpi::Root(comm);
+  HeldEntries all;
+  ServingPlan plan;
+  plan.placements = {
+      MaxwellServed(0, kOneGroupBuild, all, {1.0, 0.0, 0.0, 1.0}, {0.0, 0.0}),
+      MaxwellServed(1, kThreeGroupBuild, all, {0.0, 1.0, -1.0, 0.0}, {5.0, -3.0})};
+  const auto index = ReadStoreIndex(MaxwellStore(), MaxwellOptions());
+  const auto row = std::find_if(index.rows.begin(), index.rows.end(), [](const auto &r)
+                                { return r.family == "SECTION" && r.state == "BUILT"; });
+  REQUIRE(row != index.rows.end());
+  const std::string section = row->name;
+  HoldEntries(all, MaxwellStore(), index, {section}, MaxwellOptions());
+  ServedStretch home;  // MX4b's section home's run
+  home.owner = -1, home.run = 0, home.by = ServedBy::kSectionOwner, home.builds = {section};
+  home.stretch.owner = -1, home.stretch.polyline = {-10.0, 12.0, 0.0, 10.0, 12.0, 0.0};
+  home.stretch.xi0 = 0.0, home.stretch.xi1 = 20.0;
+  home.stretch.substrate_side =
+      all.builds.at(section).entry.at("substrate_side").get<int>();
+  plan.stretches = {home};
+  ServingRoute route;
+  route.store = MaxwellStore();
+  route.checked = StoreReadCheckedEntries(MaxwellStore(), MaxwellOptions());
+  route.owner_row = {100, 101};
+  ServingRunSettings settings = {MaxwellSettings(), 4, 1.9};
+  settings.models.walk.record_visits = true, settings.models.walk.mirror_band = 0.0;
+  auto serial = MaxwellBox(6);
+  mfem::ParMesh mesh(comm, serial);
+  mfem::ND_FECollection nd(4, 3);
+  mfem::ParFiniteElementSpace vector(&mesh, &nd);
+  mfem::ParGridFunction E(&vector);
+  mfem::VectorFunctionCoefficient field(3, BoxField);
+  E.ProjectCoefficient(field);
+  const MaxwellFieldParts parts[1] = {{&E, nullptr}};
+  const std::vector<const mfem::ParGridFunction *> fields = {&E, nullptr};
+  WalkMesh walk(mesh);
+  const MaxwellFeet feet;  // these walls hold no R2.3 segment
+  MaxwellServingState state = {walk, parts, MaxwellSettings().walk.tau, &feet, {}, {}, {}};
+  state.t_um = settings.models.t_um;
+  MaxwellSectionState sections;
+  sections.t_um = settings.models.t_um;
+  const ServingPlan mine = root ? plan : ServingPlan();
+  const auto row_of_run = MaxwellRowsOfRuns(mine, route, comm);
+  std::string order;  // this rank's probed calls, in order
+  std::size_t walls_at_hook = 0, walls_at_pass = 1;
+  const ChunkConsumer serve = MaxwellChunkConsumer(state);
+  const ChunkConsumer probe = [&](const WalkedChunk &chunk)
+  {
+    serve(chunk);
+    order += chunk.last ? "L" : "";
+  };
+  const auto release = MaxwellWallsRelease(state);
+  settings.models_given_back = [&]()
+  {
+    order += "G", walls_at_hook = state.walls.size();
+    release();
+  };
+  std::vector<MaxwellRunCheck> checks;
+  const SectionConsumer finish = [&](const SectionPass &pass)
+  {
+    order += "S", walls_at_pass = state.walls.size();
+    FinishMaxwellSections(sections, pass.applications, pass.stretches, pass.stations,
+                          &state, 1, comm, &checks,
+                          PassOfFields(row_of_run, pass, state, 1));
+  };
+  ServeEnergies(mesh, route, mine, MaxwellOptions(), {}, {}, settings, probe, fields.size(),
+                finish, fields, MaxwellSectionIntegrand(sections), state.placing);
+  CHECK(order == "LGS");
+  CHECK(walls_at_pass == 0);
+  CHECK(state.walls.empty());
+  double prepared = static_cast<double>(walls_at_hook);
+  Mpi::GlobalSum(1, &prepared, comm);
+  CHECK(prepared >= 1.0);  // the stage prepared walls, alive at its give-back
 }
 
 TEST_CASE("IdentificationV2 Maxwell serving THE LEVELLING'S PLAN AND ITS STOPS: known "

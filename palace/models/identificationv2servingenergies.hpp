@@ -493,6 +493,9 @@ struct ServingRunSettings
   ServingSettings models;
   int order = 1;
   double R_um = 0.0;
+  // Called on every rank right after the stored models' give-back, before the section
+  // pass (empty: nothing); no collective; a throw stops every rank with its words.
+  std::function<void()> models_given_back;
 };
 
 // ONE RUN OF THE SECTION PASS: the run, its owner (-1: a section home's), its cause (a 3D
