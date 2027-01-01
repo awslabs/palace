@@ -257,43 +257,48 @@ KeptIndex BuildKeptIndex(const EdgeClassification &classification, const ChainSe
                        3.0;
     }
   }
-  // The metal by layer (each layer's metal triangles in increasing id), its ids held after
-  // the whole tree's; the cells of both reserved at once (a tree of n holds at most
-  // 2 (n / 4 + 1) cells: its leaves hold 4 to 8).
-  std::vector<std::int64_t> metal_id;
+  index.id.resize(nt);
+  std::iota(index.id.begin(), index.id.end(), std::int64_t{0});
+  if (nt > 0)
+  {
+    index.cell.reserve(2 * (nt / 4 + 1));
+    BuildCell(index, centroid, 0, nt);
+  }
+  // The metal by layer: each layer's metal triangles (increasing id within a layer) and
+  // their tree by the same rule, built in an index of their own whose cells and ids become
+  // metal_cell and metal_id (a tree of n holds at most 2 (n / 4 + 1) cells: its leaves hold
+  // 4 to 8).
+  KeptIndex by_layer;
+  by_layer.classification = &classification;
   for (std::size_t t = 0; t < nt; t++)
   {
     if (metal.metal_kind[t])
     {
-      metal_id.push_back(static_cast<std::int64_t>(t));
+      by_layer.id.push_back(static_cast<std::int64_t>(t));
     }
   }
-  std::stable_sort(metal_id.begin(), metal_id.end(),
+  std::vector<std::int64_t> &ids = by_layer.id;
+  std::stable_sort(ids.begin(), ids.end(),
                    [&](std::int64_t a, std::int64_t b) { return layer[a] < layer[b]; });
   std::size_t layers = 0;
-  for (std::size_t i = 0; i < metal_id.size(); i++)
+  for (std::size_t i = 0; i < ids.size(); i++)
   {
-    layers += (i == 0 || layer[metal_id[i]] != layer[metal_id[i - 1]]) ? 1 : 0;
+    layers += (i == 0 || layer[ids[i]] != layer[ids[i - 1]]) ? 1 : 0;
   }
-  index.id.reserve(nt + metal_id.size());
-  index.id.resize(nt);
-  std::iota(index.id.begin(), index.id.end(), std::int64_t{0});
-  index.cell.reserve(2 * (nt / 4 + 1) + 2 * (metal_id.size() / 4 + layers));
-  if (nt > 0)
+  by_layer.cell.reserve(2 * (ids.size() / 4 + layers));
+  for (std::size_t i = 0; i < ids.size();)
   {
-    BuildCell(index, centroid, 0, nt);
-  }
-  for (std::size_t i = 0; i < metal_id.size();)
-  {
-    const std::int32_t l = layer[metal_id[i]];
-    const std::size_t begin = index.id.size();
-    for (; i < metal_id.size() && layer[metal_id[i]] == l; i++)
+    const std::int32_t l = layer[ids[i]];
+    const std::size_t begin = i;
+    while (i < ids.size() && layer[ids[i]] == l)
     {
-      index.id.push_back(metal_id[i]);
+      i++;
     }
     index.metal_layer.push_back(l);
-    index.metal_root.push_back(BuildCell(index, centroid, begin, index.id.size()));
+    index.metal_root.push_back(BuildCell(by_layer, centroid, begin, i));
   }
+  index.metal_cell = std::move(by_layer.cell);
+  index.metal_id = std::move(by_layer.id);
   return index;
 }
 
@@ -321,18 +326,18 @@ MetalInBox QueryMetalInBox(const KeptIndex &index, const MetalInBoxQuery &query)
     {
       continue;  // no metal on the layer
     }
-    index.Visit(
-        {query.x0, query.y0, -inf}, {query.x1, query.y1, inf},
-        [&](std::int64_t t)
-        {
-          const auto &v = cl.triangle[t];
-          const std::array<Plan, 3> p = {Plan2(v[0]), Plan2(v[1]), Plan2(v[2])};
-          if (PlanMeetsBox(p.data(), 3, query))
-          {
-            out.triangle.push_back(t);
-          }
-        },
-        index.metal_root[static_cast<std::size_t>(at - index.metal_layer.begin())]);
+    index.VisitMetal(static_cast<std::size_t>(at - index.metal_layer.begin()),
+                     {query.x0, query.y0, -inf}, {query.x1, query.y1, inf},
+                     [&](std::int64_t t)
+                     {
+                       const auto &v = cl.triangle[t];
+                       const std::array<Plan, 3> p = {Plan2(v[0]), Plan2(v[1]),
+                                                      Plan2(v[2])};
+                       if (PlanMeetsBox(p.data(), 3, query))
+                       {
+                         out.triangle.push_back(t);
+                       }
+                     });
   }
   std::sort(out.triangle.begin(), out.triangle.end());
   for (const std::int64_t t : out.triangle)
