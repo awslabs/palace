@@ -87,10 +87,9 @@ struct KeptIndex
   std::vector<std::int64_t> metal_id;
   std::vector<std::int32_t> metal_layer;
   std::vector<std::size_t> metal_root;
-  // Calls f(triangle) for every triangle of every leaf whose box meets the closed box, in
-  // the tree whose root cell is root (0: the tree over every kept triangle).
+  // Calls f(triangle) for every triangle of every leaf whose box meets the closed box.
   template <typename F>
-  void Visit(const Point3 &lo, const Point3 &hi, F &&f, std::size_t root = 0) const;
+  void Visit(const Point3 &lo, const Point3 &hi, F &&f) const;
   // The same in layer metal_layer[i]'s metal tree.
   template <typename F>
   void VisitMetal(std::size_t i, const Point3 &lo, const Point3 &hi, F &&f) const;
@@ -154,9 +153,9 @@ void VisitCells(const std::vector<KeptIndex::Cell> &cell,
 }
 
 template <typename F>
-void KeptIndex::Visit(const Point3 &lo, const Point3 &hi, F &&f, std::size_t root) const
+void KeptIndex::Visit(const Point3 &lo, const Point3 &hi, F &&f) const
 {
-  VisitCells(cell, id, root, lo, hi, f);
+  VisitCells(cell, id, 0, lo, hi, f);
 }
 
 template <typename F>
