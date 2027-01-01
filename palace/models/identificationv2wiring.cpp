@@ -1621,13 +1621,24 @@ WiredLookup WireLookup(MPI_Comm comm, const ResponseCorrection &request,
   std::int64_t root_reads = 0;
   std::uintmax_t root_read_bytes = 0;
   double root_read_seconds = 0.0;
+  HashRefusals contacts_refused;  // the root's: contacts refused by NPZ-SHA (the line's)
+  const auto noted = [&](SheetContacts c, const std::string &name)
+  {
+    if (c.refusal && c.refusal->check == kHashChecks[1])
+    {
+      contacts_refused.holds[1] += 1.0;
+      contacts_refused.unreadable[1] += UnreadableRefusal(*c.refusal) ? 1.0 : 0.0;
+      contacts_refused.builds[1].insert(name);
+    }
+    return c;
+  };
   const ContactsFunction contacts = [&](const LibraryEntry &e) -> SheetContacts
   {
     if (const auto c = spread_contacts.find(e.build.row.name); c != spread_contacts.end())
     {
       SheetContacts taken = std::move(c->second);
       spread_contacts.erase(c);
-      return taken;
+      return noted(std::move(taken), e.build.row.name);
     }
     const auto t0 = std::chrono::steady_clock::now();
     std::error_code ec;
@@ -1641,7 +1652,7 @@ WiredLookup WireLookup(MPI_Comm comm, const ResponseCorrection &request,
     };
     try
     {
-      auto c = ReadCandidateContacts(v4.store, e);
+      auto c = noted(ReadCandidateContacts(v4.store, e), e.build.row.name);
       lap();
       return c;
     }
@@ -1766,11 +1777,12 @@ WiredLookup WireLookup(MPI_Comm comm, const ResponseCorrection &request,
              "runs {:.2f} s (on the root; the contacts of {:d} of {:d} offered 3D entries "
              "read over the ranks in {:.2f} s, {:d} of {:d} blocks received; the owners' "
              "Find3D {:.2f} s, the contacts read on the root among them {:.2f} s: {:d} "
-             "reads, {:d} bytes of archives; {:d} WEDGE nodes); {}\n",
+             "reads, {:d} bytes of archives; {:d} WEDGE nodes{}); {}\n",
              handed.owners.size(), seconds_3d, contacts_spread, contacts_offered,
              contacts_seconds, contact_blocks, Mpi::Size(comm), find3d_seconds,
              root_read_seconds, root_reads, root_read_bytes,
-             Mpi::Root(comm) ? out.handover.Whole().wedge.size() : std::size_t{0}, memory);
+             Mpi::Root(comm) ? out.handover.Whole().wedge.size() : std::size_t{0},
+             ContactsChangedWords(contacts_refused), memory);
   out.owner_row = BroadcastOwnerRows(comm, handed.owner_row);
   if (out.owner_row.size() != out.handover.OwnerCount())
   {
