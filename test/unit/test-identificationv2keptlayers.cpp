@@ -244,25 +244,37 @@ TEST_CASE("IdentificationV2 kept layers: each layer's tree holds that layer's me
   }
   REQUIRE(index.metal_layer == layers);  // increasing; layer 2 holds no metal: no tree
   REQUIRE(index.metal_root.size() == layers.size());
-  std::vector<std::int64_t> whole(index.id.begin(), index.id.begin() + nt);
+  REQUIRE(index.id.size() == nt);  // the index's own vectors: the one tree
+  std::vector<std::int64_t> whole(index.id.begin(), index.id.end());
   std::sort(whole.begin(), whole.end());
   for (std::size_t t = 0; t < nt; t++)
   {
     CHECK(whole[t] == static_cast<std::int64_t>(t));  // the whole tree: every triangle once
   }
+  std::vector<int> leaf_of(nt, 0);  // each metal triangle in one leaf of the layer trees
+  for (const auto &cell : index.metal_cell)
+  {
+    for (std::size_t i = cell.begin; i < cell.end && cell.left == 0; i++)
+    {
+      leaf_of[index.metal_id[i]]++;
+    }
+  }
   const double inf = std::numeric_limits<double>::infinity();
-  std::size_t held = nt;
+  std::size_t held = 0;
   for (std::size_t i = 0; i < layers.size(); i++)
   {
     std::vector<std::int64_t> got;
-    index.Visit(
-        {-inf, -inf, -inf}, {inf, inf, inf}, [&](std::int64_t t) { got.push_back(t); },
-        index.metal_root[i]);
+    index.VisitMetal(i, {-inf, -inf, -inf}, {inf, inf, inf},
+                     [&](std::int64_t t) { got.push_back(t); });
     std::sort(got.begin(), got.end());
     CHECK(got == metal.at(layers[i]));
     held += got.size();
+    for (const std::int64_t t : got)
+    {
+      CHECK(leaf_of[t] == 1);
+    }
   }
-  CHECK(index.id.size() == held);
+  CHECK(index.metal_id.size() == held);
 }
 
 TEST_CASE("IdentificationV2 kept layers: MetalInBox against the brute force and the whole "
@@ -301,6 +313,8 @@ TEST_CASE("IdentificationV2 kept layers: no triangle, and triangles without meta
     const KeptIndex index = BuildKeptIndex(s->ec, s->chains, s->metal, s->layer);
     CHECK(index.metal_layer.empty());
     CHECK(index.metal_root.empty());
+    CHECK(index.metal_cell.empty());
+    CHECK(index.metal_id.empty());
     MetalInBoxQuery q{-10.0, 10.0, -10.0, 10.0, {-1, 0, 1, 2, 3}};
     const MetalInBox a = QueryMetalInBox(index, q);
     CHECK(a.triangle.empty());
