@@ -15,6 +15,7 @@
 #include "models/identificationv2handover.hpp"
 #include "models/identificationv2resolution.hpp"
 #include "models/identificationv2servingplacingpass.hpp"
+#include "test-helpers.hpp"
 #include "utils/communication.hpp"
 #include "utils/labels.hpp"
 
@@ -475,4 +476,74 @@ TEST_CASE("IdentificationV2 placing pass: an owner not placed is in ByCause raw 
   REQUIRE(v.raw_by_word.count(kNotPlacedWord) == 1);
   CHECK(v.raw_by_word.at(kNotPlacedWord)[0] == 0.25);
   CHECK(records[1].record.thin[0] == 0.25);
+}
+
+// A FIELD'S LOG LINE, its words and its two counts by known answer, on a planted route of
+// six 3D owners and two SA entries (eps 1/8, m 1024, the count 0): entry 0 holds 40, 20,
+// 10, 5, 2 and 1 on owners 0 to 5 (and 50 of a section owner), entry 1 (a small row) 0.5
+// and 0.25 on owners 3 and 4 and 0.0625 on owner 5. The Types' line keeps owners 0 to 2
+// (those left hold 8.8125 <= 16.1); entry 0's line the same three; entry 1's owners 3 and 4
+// (owner 5 left: 0.0625 <= 0.1015625). N = 5 owners on the entries' lines, M = 2 of them
+// beyond the Types' and the boxes' lines (kept by the entry's line alone), kept 5.
+TEST_CASE("IdentificationV2 placing pass: a field's log line, its words and the entries' "
+          "lines' two counts by known answer",
+          "[identificationv2][Serial]")
+{
+  MPI_Comm comm = MPI_COMM_WORLD;
+  const std::size_t n = 6;
+  ServingRoute route;
+  route.root = std::make_unique<WiringRoot>();
+  HandOver planted;
+  planted.owners.resize(n), planted.owner_runs_off.assign(n + 1, 0);
+  route.handover =
+      BroadcastHandOver(comm, [&planted]() { return planted; }, HandOverPolicy{});
+  ServingPlan plan;
+  plan.owner_by.assign(n, ServedBy::kStoredModel), plan.owner_word.assign(n, "");
+  SurfaceCells cells;
+  for (std::size_t i = 0; i < n; i++)
+  {
+    route.owner_row.push_back(100 + static_cast<std::int64_t>(i));
+    plan.placements.emplace_back().owner = static_cast<std::int64_t>(i);
+    cells.geometry.row.push_back(static_cast<std::int32_t>(100 + i));
+    owners::OwnerKey k;
+    k.p_min = {10.0 * static_cast<double>(i) + 1.0, 0.0, 0.0}, k.length = 1.0;
+    cells.geometry.tier.push_back(0), cells.geometry.g.keys.push_back(k);
+  }
+  for (int e = 0; e < 2; e++)
+  {
+    owners::TargetEntry &entry = cells.entries.emplace_back();
+    entry.index = e + 1, entry.type = static_cast<int>(InterfaceDielectric::SA);
+  }
+  const std::array<double, 6> big = {40.0, 20.0, 10.0, 5.0, 2.0, 1.0},
+                              small = {0.0, 0.0, 0.0, 0.5, 0.25, 0.0625};
+  const int s = owners::ScaleExponent(1.0e4);
+  const auto ledger_of = [&](std::size_t, const CellClassifier &)
+  {
+    owners::CellLedger L(s, s);
+    for (std::size_t i = 0; i < n; i++)
+    {
+      L.AddTerm(0, static_cast<std::int32_t>(i), 0, big[i]);
+      if (small[i] != 0.0)
+      {
+        L.AddTerm(1, static_cast<std::int32_t>(i), 0, small[i]);
+      }
+    }
+    L.AddTerm(0, -7, 0, 50.0), L.AddTerm(0, owners::kPartOutside, 0, 1000.0);
+    return L;
+  };
+  const PlacingSettings settings = {StoredModelPlacing::kByEnergy, {0.125, 1024, 0}};
+  BatchPlacing b;
+  const std::string log = test::CaptureStdout(
+      [&]()
+      {
+        b = PlaceBatchByEnergy(comm, route, plan, cells, settings, 1, 1, 1.0, ledger_of);
+      });
+  REQUIRE(b.fields.size() == 1);
+  CHECK(b.fields[0].kept == 5);
+  CHECK(b.fields[0].target_beyond_types == 2);
+  CAPTURE(log);
+  CHECK(log.find("Identification v2 stored models by the solved field: field 0: 6 3D "
+                 "owners: kept 5, sampled ") != std::string::npos);
+  CHECK(log.find("; the target entries' own lines keep 5 owners, 2 of them beyond the "
+                 "Types' and the boxes' lines\n") != std::string::npos);
 }
