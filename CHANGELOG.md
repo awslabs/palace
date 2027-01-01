@@ -161,6 +161,13 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     current dipoles. The voltages in `port-V.csv` are those of the physical field instead of
     its periodic envelope.
     [PR 1415](https://github.com/awslabs/palace/pull/1415).
+  - The flux of `config["Boundaries"]["Postprocessing"]["SurfaceFlux"]` through a flat
+    exterior boundary without `"Center"` now points out of the domain. Before, rounding
+    chose its sign at each integration point: parts of the flux could cancel, or all of it
+    could point into the domain, in which case its sign is now reversed. A flat boundary
+    with the domain on both sides now requires `"Center"` or `"TwoSided": true`, and a
+    `"Center"` in the plane of a flat boundary is now an error. SchemaVer 9-0-0
+    [PR 1451](https://github.com/awslabs/palace/pull/1451).
 
 #### Performance Improvements
 
@@ -438,11 +445,6 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
   - Fixed `config["Solver"]["Linear"]["DropSmallEntries"]` on GPUs, where the sparse direct
     solver got a corrupted matrix. With cuDSS, the simulation crashed in the factorization.
     [PR 1333](https://github.com/awslabs/palace/pull/1333).
-  - Fixed `config["Boundaries"]["Postprocessing"]["SurfaceFlux"]` on a flat boundary without
-    `"Center"`, where rounding chose the sign of the flux at each integration point, so that
-    parts of the flux canceled. The flux through a flat exterior boundary now points out of
-    the domain, and a flat boundary with the domain on both sides requires `"Center"`.
-    SchemaVer 8-0-1 [PR 1451](https://github.com/awslabs/palace/pull/1451).
 
 #### Documentation
 

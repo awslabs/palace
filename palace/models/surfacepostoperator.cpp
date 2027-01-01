@@ -10,6 +10,8 @@
 #include <optional>
 #include <set>
 #include <string>
+#include <fmt/format.h>
+#include <fmt/ranges.h>
 #include "fem/gridfunction.hpp"
 #include "fem/integrator.hpp"
 #include "linalg/vector.hpp"
@@ -101,18 +103,34 @@ int InterfaceAmplitudesPerPoint(InterfaceDielectric type, int sdim)
   return 1;
 }
 
-// The centroid of a flat boundary lies in the boundary, so it cannot tell the two sides
-// apart. For a flat exterior boundary, move it into the domain, so the flux points out of
-// the domain. A flat boundary with the domain on both sides has no outward direction. Does
+// A center in the plane of a flat boundary cannot tell its two sides apart, so rounding
+// would choose the sign of the flux. A given center in the plane is an error. Without one,
+// the center is the centroid of the boundary, which is always in the plane. For a flat
+// exterior boundary, move it into the domain, so the flux points out of the domain. A flat
+// boundary with the domain on both sides has no outward direction, which is an error. Does
 // nothing for a boundary which is not flat.
-void MoveCenterOffFlatBoundary(const mfem::ParMesh &mesh, const mfem::Array<int> &marker,
-                               double size, mfem::Vector &center)
+void OrientFlatBoundary(const mfem::ParMesh &mesh, const mfem::Array<int> &attr_list,
+                        const mfem::Array<int> &marker, double size, bool no_center,
+                        mfem::Vector &center)
 {
   constexpr double flat_tol = 1.0e-6;
   const mfem::Vector normal = mesh::GetSurfaceNormal(mesh, marker);
   const auto [min, max] = mesh::GetProjectedInterval(mesh, marker, normal);
   if (max - min > flat_tol * size)
   {
+    return;
+  }
+  const double offset = 0.5 * (min + max);
+  if (!no_center)
+  {
+    MFEM_VERIFY(
+        std::abs(center * normal - offset) > flat_tol * size,
+        fmt::format("The \"Center\" of a flat \"SurfaceFlux\" boundary (attributes "
+                    "{}) lies in the plane of the boundary, so it does not choose "
+                    "the direction of the flux! Move it off the plane, to the side "
+                    "the flux should point away from, or use \"TwoSided\": true for "
+                    "the charge on a conductor.",
+                    fmt::join(attr_list, ", ")));
     return;
   }
 
@@ -135,13 +153,16 @@ void MoveCenterOffFlatBoundary(const mfem::ParMesh &mesh, const mfem::Array<int>
     mesh.GetBdrElementAdjacentElement(i, elem, info);
     mesh.GetElementTransformation(elem, &T);
     T.Transform(mfem::Geometries.GetCenter(T.GetGeometryType()), x);
-    ((x * normal > 0.5 * (min + max)) ? above : below) = true;
+    ((x * normal > offset) ? above : below) = true;
   }
   Mpi::GlobalOr(1, &above, mesh.GetComm());
   Mpi::GlobalOr(1, &below, mesh.GetComm());
   MFEM_VERIFY(above != below,
-              "A flat \"SurfaceFlux\" boundary with the domain on both sides requires "
-              "\"Center\" to choose the direction of the flux!");
+              fmt::format("A flat \"SurfaceFlux\" boundary (attributes {}) with the domain "
+                          "on both sides requires \"Center\" to choose the direction of "
+                          "the flux, or \"TwoSided\": true for the total flux of both "
+                          "sides, such as the charge on a metal sheet!",
+                          fmt::join(attr_list, ", ")));
   center.Add(above ? size : -size, normal);
 }
 
@@ -174,25 +195,26 @@ SurfacePostOperator::SurfaceFluxData::SurfaceFluxData(
   if (!two_sided)
   {
     center.SetSize(mesh.SpaceDimension());
+    const auto marker = mesh::AttrToMarker(bdr_attr_marker.Size(), attr_list);
+    mfem::Vector bbmin, bbmax;
+    mesh::GetAxisAlignedBoundingBox(mesh, marker, true, bbmin, bbmax);
     if (data.no_center)
     {
       // Compute the center as the bounding box centroid for all boundary elements making up
       // this postprocessing boundary.
-      const auto marker = mesh::AttrToMarker(bdr_attr_marker.Size(), attr_list);
-      mfem::Vector bbmin, bbmax;
-      mesh::GetAxisAlignedBoundingBox(mesh, marker, true, bbmin, bbmax);
       for (int d = 0; d < mesh.SpaceDimension(); d++)
       {
         center(d) = 0.5 * (bbmin(d) + bbmax(d));
-      }
-      if (attr_list.Size() > 0)
-      {
-        MoveCenterOffFlatBoundary(mesh, marker, bbmin.DistanceTo(bbmax), center);
       }
     }
     else
     {
       std::copy_n(data.center.begin(), mesh.SpaceDimension(), center.begin());
+    }
+    if (attr_list.Size() > 0)
+    {
+      OrientFlatBoundary(mesh, attr_list, marker, bbmin.DistanceTo(bbmax), data.no_center,
+                         center);
     }
   }
 }

@@ -2,12 +2,13 @@
 // SPDX-License-Identifier: Apache-2.0
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <memory>
+#include <string>
 #include <vector>
 #include <mfem.hpp>
 #include <catch2/catch_test_macros.hpp>
-#include <catch2/matchers/catch_matchers_exception.hpp>
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
 #include <catch2/matchers/catch_matchers_string.hpp>
 #include "fem/fespace.hpp"
@@ -26,10 +27,10 @@ namespace palace
 namespace
 {
 
-// The electric flux of a uniform field in vacuum through the boundary attribute, without a
-// center.
+// The electric flux of a uniform field in vacuum through the boundary attribute, with the
+// center and two-sided settings of flux (by default, one-sided without a center).
 double UniformFieldFlux(mfem::Mesh &serial_mesh, int attribute,
-                        const std::vector<double> &field)
+                        const std::vector<double> &field, config::SurfaceFluxData flux = {})
 {
   test::IntegrationSettingsGuard guard;
   fem::DefaultIntegrationOrder::p_trial = 1;
@@ -49,7 +50,6 @@ double UniformFieldFlux(mfem::Mesh &serial_mesh, int attribute,
   mfem::VectorConstantCoefficient coeff(value);
   E.Real().ProjectCoefficient(coeff);
 
-  config::SurfaceFluxData flux;
   flux.type = SurfaceFlux::ELECTRIC;
   flux.attributes = {attribute};
   config::BoundaryPostData postpro;
@@ -62,6 +62,35 @@ double UniformFieldFlux(mfem::Mesh &serial_mesh, int attribute,
 mfem::Mesh Box()
 {
   return mfem::Mesh::MakeCartesian3D(4, 4, 4, mfem::Element::HEXAHEDRON, 1.0, 1.0, 0.7);
+}
+
+// The box with the plane z = 0.35 in its middle as a boundary with attribute 7.
+mfem::Mesh BoxWithInteriorPlane()
+{
+  auto mesh = Box();
+  for (int f = 0; f < mesh.GetNumFaces(); f++)
+  {
+    mfem::Vector x(3);
+    auto &T = *mesh.GetFaceTransformation(f);
+    T.Transform(mfem::Geometries.GetCenter(T.GetGeometryType()), x);
+    if (std::abs(x(2) - 0.35) < 1.0e-6)
+    {
+      auto *face = mesh.GetFace(f)->Duplicate(&mesh);
+      face->SetAttribute(7);
+      mesh.AddBdrElement(face);
+    }
+  }
+  mesh.FinalizeTopology();
+  mesh.Finalize();
+  return mesh;
+}
+
+config::SurfaceFluxData WithCenter(const std::array<double, 3> &center)
+{
+  config::SurfaceFluxData flux;
+  flux.center = center;
+  flux.no_center = false;
+  return flux;
 }
 
 }  // namespace
@@ -122,24 +151,62 @@ TEST_CASE("Surface flux without a center points out of a flat exterior boundary"
 TEST_CASE("Surface flux through a flat interior boundary requires a center",
           "[surfaceflux][Serial][Parallel]")
 {
-  // Add the plane z = 0.35 in the middle of the box as a boundary with attribute 7.
-  auto mesh = Box();
-  for (int f = 0; f < mesh.GetNumFaces(); f++)
-  {
-    mfem::Vector x(3);
-    auto &T = *mesh.GetFaceTransformation(f);
-    T.Transform(mfem::Geometries.GetCenter(T.GetGeometryType()), x);
-    if (std::abs(x(2) - 0.35) < 1.0e-6)
-    {
-      auto *face = mesh.GetFace(f)->Duplicate(&mesh);
-      face->SetAttribute(7);
-      mesh.AddBdrElement(face);
-    }
-  }
-  mesh.FinalizeTopology();
-  mesh.Finalize();
+  using Catch::Matchers::ContainsSubstring;
+  using Catch::Matchers::WithinRel;
+  auto mesh = BoxWithInteriorPlane();
   CHECK_THROWS_WITH(UniformFieldFlux(mesh, 7, {0.0, 0.0, 1.0}),
-                    Catch::Matchers::ContainsSubstring("requires \"Center\""));
+                    ContainsSubstring("requires \"Center\"") &&
+                        ContainsSubstring("\"TwoSided\": true") &&
+                        ContainsSubstring("attributes 7"));
+
+  // The flux points away from a center on either side of the plane.
+  CHECK_THAT(UniformFieldFlux(mesh, 7, {0.0, 0.0, 1.0}, WithCenter({0.5, 0.5, 0.0})),
+             WithinRel(1.0, 1.0e-10));
+  CHECK_THAT(UniformFieldFlux(mesh, 7, {0.0, 0.0, 1.0}, WithCenter({0.5, 0.5, 0.7})),
+             WithinRel(-1.0, 1.0e-10));
+}
+
+TEST_CASE("Surface flux center in the plane of a flat boundary is an error",
+          "[surfaceflux][Serial][Parallel]")
+{
+  using Catch::Matchers::ContainsSubstring;
+  using Catch::Matchers::WithinRel;
+  auto mesh = BoxWithInteriorPlane();
+  const std::vector<double> field = {0.0, 0.0, 1.0};
+  const auto CheckInPlane = [&](int attribute, const std::array<double, 3> &center)
+  {
+    CHECK_THROWS_WITH(UniformFieldFlux(mesh, attribute, field, WithCenter(center)),
+                      ContainsSubstring("lies in the plane") &&
+                          ContainsSubstring("attributes " + std::to_string(attribute)));
+  };
+
+  // In the middle of the top, bottom, and interior planes, and in the plane of the top but
+  // outside of the boundary.
+  CheckInPlane(6, {0.5, 0.5, 0.7});
+  CheckInPlane(1, {0.5, 0.5, 0.0});
+  CheckInPlane(7, {0.5, 0.5, 0.35});
+  CheckInPlane(6, {5.0, 0.5, 0.7});
+
+  // A center off the plane still chooses the direction, also against the outward one.
+  CHECK_THAT(UniformFieldFlux(mesh, 6, field, WithCenter({0.5, 0.5, 0.0})),
+             WithinRel(1.0, 1.0e-10));
+  CHECK_THAT(UniformFieldFlux(mesh, 6, field, WithCenter({0.5, 0.5, 2.0})),
+             WithinRel(-1.0, 1.0e-10));
+}
+
+TEST_CASE("Two-sided surface flux points into the domain on an exterior boundary",
+          "[surfaceflux][Serial][Parallel]")
+{
+  using Catch::Matchers::WithinAbs;
+  using Catch::Matchers::WithinRel;
+  auto mesh = BoxWithInteriorPlane();
+  config::SurfaceFluxData flux;
+  flux.two_sided = true;
+  CHECK_THAT(UniformFieldFlux(mesh, 1, {0.0, 0.0, 1.0}, flux), WithinRel(1.0, 1.0e-10));
+  CHECK_THAT(UniformFieldFlux(mesh, 6, {0.0, 0.0, 1.0}, flux), WithinRel(-1.0, 1.0e-10));
+
+  // A continuous field has no charge on the interior plane, and needs no center there.
+  CHECK_THAT(UniformFieldFlux(mesh, 7, {0.0, 0.0, 1.0}, flux), WithinAbs(0.0, 1.0e-10));
 }
 
 }  // namespace palace
