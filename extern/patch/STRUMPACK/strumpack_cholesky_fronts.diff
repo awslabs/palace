@@ -94,7 +94,7 @@ index 44e3b3a..3f4b3be 100644
  
      /**
 diff --git a/src/StrumpackOptions.hpp b/src/StrumpackOptions.hpp
-index 21f8f41..92b5d1e 100644
+index 5403001..b1a9738 100644
 --- a/src/StrumpackOptions.hpp
 +++ b/src/StrumpackOptions.hpp
 @@ -760,12 +760,25 @@ namespace strumpack {
@@ -124,16 +124,18 @@ index 21f8f41..92b5d1e 100644
        */
        void enable_positive_definite() { use_positive_definite_ = true; }
  
-@@ -834,7 +847,8 @@ namespace strumpack {
-      * see set_selective_inversion_max_cond(). For inverted fronts,
-      * the subnormal and zero counts of the factors (subnormals())
-      * count the entries of the inverses. Sequential fronts are not
--     * changed. The option is ignored with SLATE.
-+     * changed, nor are the fronts factored by Cholesky (see
-+     * enable_symmetric()). The option is ignored with SLATE.
-      *
-      * \see disable_selective_inversion()
-      */
+@@ -833,8 +846,9 @@ namespace strumpack {
+      * inverted if it is well enough conditioned, see
+      * set_selective_inversion_max_cond(). For an inverted factor,
+      * the subnormal and zero counts (subnormals()) count the entries
+-     * of its inverse. Sequential fronts are not
+-     * changed. A distributed front whose factors are stored compressed
++     * of its inverse. Sequential fronts are not changed, nor are the
++     * fronts factored by Cholesky (see enable_symmetric()). A
++     * distributed front whose factors are stored compressed
+      * (CompressionType::LOSSY, LOSSLESS and the dense fronts of
+      * ZFP_BLR_HODLR) is not inverted and keeps its triangular solves.
+      * The option is ignored with SLATE.
 diff --git a/src/dense/BLASLAPACKOpenMPTask.cpp b/src/dense/BLASLAPACKOpenMPTask.cpp
 index 40eba6e..3c5c58d 100644
 --- a/src/dense/BLASLAPACKOpenMPTask.cpp
@@ -1043,7 +1045,7 @@ index 65ffb69..ad889b7 100644
      using F_t::lchild_;
      using F_t::rchild_;
 diff --git a/src/sparse/fronts/FrontDenseMPI.cpp b/src/sparse/fronts/FrontDenseMPI.cpp
-index 63f0dd1..cdff487 100644
+index 81d3cff..601af2e 100644
 --- a/src/sparse/fronts/FrontDenseMPI.cpp
 +++ b/src/sparse/fronts/FrontDenseMPI.cpp
 @@ -43,9 +43,11 @@ namespace strumpack {
@@ -1097,9 +1099,9 @@ index 63f0dd1..cdff487 100644
    template<typename scalar_t,typename integer_t> void
    FrontDenseMPI<scalar_t,integer_t>::extend_add() {
      if (!lchild_ && !rchild_) return;
-@@ -217,20 +242,55 @@ namespace strumpack {
-     return (is_complex<scalar_t>() ? 4 : 1) * 2 * (long long)n * n * n / 3 /
-       F11_.npactives();
+@@ -273,20 +298,55 @@ namespace strumpack {
+        << (inverted_L_ ? (inverted_U_ ? "both" : "L11") :
+            (inverted_U_ ? "U11" : "none")) << " inverted)";
    }
 +
 +  template<typename scalar_t,typename integer_t> bool
@@ -1153,7 +1155,7 @@ index 63f0dd1..cdff487 100644
 -    laswp_plan_ = LaswpPlan(); // pivots change with every factorization
 -    trsm_cache_[0].reset();
 -    trsm_cache_[1].reset();
--    inverted_ = false;
+-    inverted_L_ = inverted_U_ = false;
 -    if (!this->dim_sep() || !grid()->active())
 -      return err_code;
 -    TaskTimer pf("FrontDenseMPI_factor");
@@ -1161,17 +1163,18 @@ index 63f0dd1..cdff487 100644
 +  template<typename scalar_t,typename integer_t> long long
 +  FrontDenseMPI<scalar_t,integer_t>::factor_LU
 +  (const SPOptions<scalar_t>& opts, ReturnCode& err_code,
-+   double& si_cond) {
++   double& condL, double& condU) {
  #if defined(STRUMPACK_USE_SLATE_SCALAPACK)
      if (opts.use_gpu()) {
        slate_opts_.insert({slate::Option::Target, slate::Target::Devices});
-@@ -278,10 +338,33 @@ namespace strumpack {
+@@ -334,11 +394,34 @@ namespace strumpack {
          trsm_flops(Side::R, scalar_t(1.), F11_, F21_);
      }
  #if !defined(STRUMPACK_USE_SLATE_SCALAPACK)
--    double si_cond = 0.;
-     if (opts.selective_inversion() && err_code == ReturnCode::SUCCESS)
-       flops += invert_factors(opts, si_cond);
+-    double condL = 0., condU = 0.;
+     if (opts.selective_inversion() && !compressed_storage(opts) &&
+         err_code == ReturnCode::SUCCESS)
+       flops += invert_factors(opts, condL, condU);
  #endif
 +    return flops;
 +  }
@@ -1183,35 +1186,35 @@ index 63f0dd1..cdff487 100644
 +    laswp_plan_ = LaswpPlan(); // pivots change with every factorization
 +    trsm_cache_[0].reset();
 +    trsm_cache_[1].reset();
-+    inverted_ = false;
++    inverted_L_ = inverted_U_ = false;
 +    cholesky_ = false;
 +    if (!this->dim_sep() || !grid()->active())
 +      return err_code;
 +    TaskTimer pf("FrontDenseMPI_factor");
 +    pf.start();
 +    long long flops = 0;
-+    double si_cond = 0.;
++    double condL = 0., condU = 0.;
 +#if !defined(STRUMPACK_USE_SLATE_SCALAPACK)
 +    // F11 by Cholesky if positive definite, else by LU
 +    cholesky_ = positive_definite_ && factor_Cholesky(flops);
 +#endif
 +    if (!cholesky_)
-+      flops = factor_LU(opts, err_code, si_cond);
++      flops = factor_LU(opts, err_code, condL, condU);
      if (Comm().is_root() && opts.verbose()) {
        auto time = pf.elapsed();
        std::cout << "# DenseMPI factorization complete, "
-@@ -300,7 +383,9 @@ namespace strumpack {
+@@ -357,7 +440,9 @@ namespace strumpack {
        if (opts.selective_inversion())
          std::cout << ", no selective inversion with SLATE";
  #else
--      if (opts.selective_inversion())
+-      if (opts.selective_inversion()) {
 +      if (cholesky_)
 +        std::cout << ", Cholesky";
-+      else if (opts.selective_inversion())
-         std::cout << ", inversion cond=" << si_cond
-                   << (inverted_ ? " (inverted)" : " (not inverted)");
- #endif
-@@ -454,20 +539,26 @@ namespace strumpack {
++      else if (opts.selective_inversion()) {
+         if (compressed_storage(opts))
+           std::cout << ", no selective inversion of a compressed front";
+         else
+@@ -512,20 +597,26 @@ namespace strumpack {
      }
  #else
      if (this->dim_sep()) {
@@ -1223,7 +1226,7 @@ index 63f0dd1..cdff487 100644
 +      }
 +      // L of the LU factorization has a unit diagonal
 +      const auto diag = cholesky_ ? Diag::N : Diag::U;
-       if (inverted_) {
+       if (inverted_L_) {
          trmm(Side::L, UpLo::L, Trans::N, Diag::U, scalar_t(1.), F11, b);
          if (this->dim_upd())
            gemm(Trans::N, Trans::N, scalar_t(-1.), F21, b, scalar_t(1.), bupd);
@@ -1243,7 +1246,7 @@ index 63f0dd1..cdff487 100644
          if (this->dim_upd())
            gemm(Trans::N, Trans::N, scalar_t(-1.), F21, b, scalar_t(1.), bupd);
        }
-@@ -529,20 +620,27 @@ namespace strumpack {
+@@ -587,20 +678,27 @@ namespace strumpack {
  #else
      if (this->dim_sep()) {
        TIMER_TIME(TaskType::SOLVE_UPPER, 0, t_s);
@@ -1252,7 +1255,7 @@ index 63f0dd1..cdff487 100644
 +      const DistM_t& U12 = cholesky_ ? F21 : F12;
 +      const auto ul = cholesky_ ? UpLo::L : UpLo::U;
 +      const auto t = cholesky_ ? Trans::C : Trans::N;
-       if (inverted_) {
+       if (inverted_U_) {
          if (this->dim_upd())
            gemm(Trans::N, Trans::N, scalar_t(-1.), F12, yupd, scalar_t(1.), y);
          trmm(Side::L, UpLo::U, Trans::N, Diag::N, scalar_t(1.), F11, y);
@@ -1276,7 +1279,7 @@ index 63f0dd1..cdff487 100644
        }
      }
  #endif
-@@ -679,6 +777,11 @@ namespace strumpack {
+@@ -737,6 +835,11 @@ namespace strumpack {
    (integer_t& neg, integer_t& zero, integer_t& pos) const {
      if (!this->dim_sep() || !grid()->active())
        return ReturnCode::SUCCESS;
@@ -1288,7 +1291,7 @@ index 63f0dd1..cdff487 100644
  #if defined(STRUMPACK_USE_ZFP) || defined(STRUMPACK_USE_SZ3)
      if (compressed_) {
        DistM_t F11(grid(), this->dim_sep(), this->dim_sep());
-@@ -720,6 +823,16 @@ namespace strumpack {
+@@ -778,6 +881,16 @@ namespace strumpack {
  #endif
      ns += F11_.subnormals() + F12_.subnormals() + F21_.subnormals();
      nz += F11_.zeros() + F12_.zeros() + F21_.zeros();
@@ -1306,7 +1309,7 @@ index 63f0dd1..cdff487 100644
    }
  
 diff --git a/src/sparse/fronts/FrontDenseMPI.hpp b/src/sparse/fronts/FrontDenseMPI.hpp
-index 68cc9a3..8e37511 100644
+index a493c5f..a2b356a 100644
 --- a/src/sparse/fronts/FrontDenseMPI.hpp
 +++ b/src/sparse/fronts/FrontDenseMPI.hpp
 @@ -63,7 +63,8 @@ namespace strumpack {
@@ -1319,7 +1322,7 @@ index 68cc9a3..8e37511 100644
      FrontDenseMPI(const FDMPI_t&) = delete;
      FrontDenseMPI& operator=(FDMPI_t const&) = delete;
  
-@@ -121,18 +122,35 @@ namespace strumpack {
+@@ -121,12 +122,23 @@ namespace strumpack {
      std::string type() const override { return "FrontDenseMPI"; }
  
      long long node_factor_nonzeros() const override;
@@ -1340,18 +1343,20 @@ index 68cc9a3..8e37511 100644
 +    // F21_ holds F21 L^-H, F12_ is empty and piv is not used; the
 +    // same on all processes of the grid (PxPOTRF's info is global)
 +    bool cholesky_ = false;
-     // F11_ holds the inverses of L11 (strictly lower part) and U11
-     // instead of the factors (see SPOptions::enable_selective_inversion)
-     bool inverted_ = false;
- #if !defined(STRUMPACK_USE_SLATE_SCALAPACK)
-     long long invert_factors(const SPOptions<scalar_t>& opts, double& cond);
+     // F11_ holds the inverse of L11 (strictly lower part), of U11,
+     // instead of the factor (see SPOptions::enable_selective_inversion)
+     bool inverted_L_ = false, inverted_U_ = false;
+@@ -134,7 +146,13 @@ namespace strumpack {
+     long long invert_factors(const SPOptions<scalar_t>& opts,
+                              double& condL, double& condU);
+     void print_inversion(std::ostream& os, double condL, double condU) const;
 +    // false (and F11 as assembled) if F11 is not positive definite
 +    bool factor_Cholesky(long long& flops);
  #endif
-+    // F11 by LU (and its factors inverted with selective inversion),
-+    // returns its flops
++    // F11 by LU (and its factors inverted with selective inversion,
++    // each by its own condition number condL, condU), returns its flops
 +    long long factor_LU(const SPOptions<scalar_t>& opts,
-+                        ReturnCode& err_code, double& si_cond);
++                        ReturnCode& err_code, double& condL, double& condU);
  
      // row interchanges (piv) as one permutation, applied to the
      // right-hand side in the forward solve, built at the first solve
