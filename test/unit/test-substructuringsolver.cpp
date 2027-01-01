@@ -7448,6 +7448,31 @@ TEST_CASE_METHOD(palace::test::SharedTempDir,
     CAPTURE(omega);
     compare(online, omega);
   }
+
+  // Online with the records held in block low-rank form (see "ModelCompressionTol"): S_E on
+  // the grid, from their blocks with the modal part, is the sum of the records' products,
+  // the modes' among them.
+  online_config["Solver"]["Substructuring"]["ModelCompressionTol"] = 1.0e-8;
+  IoData blr_io(online_config, false);
+  auto blr_mesh = mesh_of();
+  SpaceOperator blr_op(blr_io, blr_mesh);
+  EnvironmentOperator blr(blr_io, blr_op);
+  REQUIRE(blr.NumRecords() == model->NumRecords());
+  for (const double omega : blr_io.solver.driven.sample_f)
+  {
+    CAPTURE(omega);
+    const auto [y, b] = compare(blr, omega);
+    const auto a = blr.Coefficients(omega);
+    ComplexVector z(nt), t(nt);
+    z = 0.0;
+    for (std::size_t k = 0; k < a.size(); k++)
+    {
+      t = 0.0;
+      blr.RecordAddMult(k, x, t);
+      z.AXPY(a[k], t);
+    }
+    CHECK(rel(z, y) < 1.0e-10);
+  }
 }
 #endif
 
