@@ -506,7 +506,9 @@ int SectionStationSz(int member_substrate_side);
 // built for a box (I4: never offered; ruling P7-R45), a 3D wall, whose reading pair
 // composes a frame; a candidate passed over adds its word to `passed_over`: LISTING (not
 // listed), its row's state (NOT-BUILT, WALL), FAMILY, SERVED, its refusal's check, BOX,
-// READING. Every candidate read is held (read once, kept). None serves: `build` empty,
+// READING. Every candidate read is held (read once, kept); where `index` is refused (the
+// serving's read of it), every candidate is held refused (JSON-SHA, UNREADABLE: HoldOne).
+// None serves: `build` empty,
 // `fallback` NOT-BUILT where no candidate's row is BUILT and one is NOT-BUILT, else STAMP
 // (the page's 'none passes'). Not collective.
 void ServeCandidates(std::vector<Placement> &block, HeldEntries &held,

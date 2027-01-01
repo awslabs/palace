@@ -3121,8 +3121,8 @@ void ServeCandidates(std::vector<Placement> &block, HeldEntries &held,
       built = built || (row != index.rows.end() && row->state == "BUILT");
       not_built = not_built || (row != index.rows.end() && row->state == "NOT-BUILT");
       std::string word;  // why this candidate is passed over (none: it serves)
-      if (row == index.rows.end() || row->state != "BUILT" || row->family != "3D" ||
-          (!index.test && !row->served))
+      if (!index.refusal && (row == index.rows.end() || row->state != "BUILT" ||
+                             row->family != "3D" || (!index.test && !row->served)))
       {  // never read for it: only a key's served (SCH-R22) BUILT (R10) 3D build serves
         word = (row == index.rows.end()) ? "LISTING"
                : (row->state != "BUILT") ? row->state
