@@ -264,4 +264,52 @@ TEST_CASE("EdgeDistanceTreeWithinSquaredKeepsASegmentBelowItsBox", "[edgedistanc
   CHECK(differences == 0);
 }
 
+TEST_CASE("EdgeDistanceTreeWithinSquaredAtSpecialInputs", "[edgedistance][Serial]")
+{
+  // The bound's two conditions pinned: t^2 at most D^2, and D^2 in [2^-900, 2^900] (trees
+  // whose extents are 2^-450 and 2^450, one ulp inside and beyond; an infinite end; a NaN
+  // end), with NaN and infinite points and tolerances: every answer is
+  // DistanceSquared(point) <= t^2.
+  const double nan = std::numeric_limits<double>::quiet_NaN(), inf = mfem::infinity();
+  const double lo = 0x1p-450, hi = 0x1p+450;
+  using Segments = std::vector<mesh::BoundaryEdgeSegment>;
+  const std::vector<Segments> trees = {
+      {{{0, 0, 0}, {1, 0, 0}}, {{0.5, 0.5, 0}, {0.5, 0.5, 0}}, {{2, 2, 0}, {2, 3, 0}}},
+      {{{0, 0, 0}, {lo, 0, 0}}},
+      {{{0, 0, 0}, {std::nextafter(lo, 0.0), 0, 0}}},
+      {{{0, 0, 0}, {hi, 0, 0}}},
+      {{{0, 0, 0}, {std::nextafter(hi, inf), 0, 0}}},
+      {{{nan, 0, 0}, {1, 0, 0}}, {{0, 1, 0}, {1, 1, 0}}},
+      {{{0, 0, 0}, {inf, 0, 0}}, {{0, 1, 0}, {1, 1, 0}}}};
+  const std::vector<mfem::Vector> points = {
+      At(0, 0, 0),     At(nan, 0, 0),        At(inf, 0, 0),      At(-inf, 0, 0),
+      At(0.5, 0.5, 0), At(0.5, 0.5, 1e-300), At(1e308, 0, 0),    At(-1e308, 1e308, 0),
+      At(lo, lo, 0),   At(0.25, 1e-160, 0),  At(0.5 * lo, 0, 0), At(2 * hi, hi, 0)};
+  const double tolerances[] = {
+      nan,      inf,   -inf, 0.0,     -0.0,           1e-320,  0x1p-900,
+      0x1p+900, 1e308, -1.0, lo * lo, 0.25 * lo * lo, hi * hi, 1e-160 * 1e-160};
+  std::size_t queries = 0, differences = 0;
+  for (const auto &segments : trees)
+  {
+    const EdgeDistanceTree tree(segments);
+    for (const auto &point : points)
+    {
+      const double distance_squared = tree.DistanceSquared(point);
+      for (const double t2 : tolerances)
+      {
+        differences += (tree.WithinSquared(point, t2) != (distance_squared <= t2));
+        queries++;
+      }
+    }
+  }
+  CHECK(queries == 7 * 12 * 14);
+  CHECK(differences == 0);
+  // The queries where the pass-over alone would answer false and DistanceSquared is
+  // inf <= inf: a NaN point with t^2 infinite, on a finite tree (t^2 above D^2) and on a
+  // tree with an infinite end (D^2 infinite, out of the range).
+  CHECK(EdgeDistanceTree(trees.front()).DistanceSquared(At(nan, 0, 0)) == inf);
+  CHECK(EdgeDistanceTree(trees.front()).WithinSquared(At(nan, 0, 0), inf));
+  CHECK(EdgeDistanceTree(trees.back()).WithinSquared(At(nan, 0, 0), inf));
+}
+
 }  // namespace palace
