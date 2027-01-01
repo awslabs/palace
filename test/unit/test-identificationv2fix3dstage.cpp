@@ -178,6 +178,21 @@ void Repin(const fs::path &path, const std::string &old, const std::string &now)
   std::ofstream(path, std::ios::binary) << bytes;
 }
 
+// THE INDEX RE-WRITTEN WITHOUT K1'S ROW (parseable; re-check 9's plant nok1): the library
+// changed under the run as a re-made index without that build would change it.
+void DropK1Row(const fs::path &store)
+{
+  const auto path = store / "process-library.json";
+  auto index = nlohmann::json::parse(BytesIn(path));
+  auto &rows = index.at("Entries3D");
+  const std::size_t n = rows.size();
+  rows.erase(std::remove_if(rows.begin(), rows.end(), [](const nlohmann::json &r)
+                            { return r.at("name") == K1Row().name; }),
+             rows.end());
+  REQUIRE(rows.size() + 1 == n);
+  std::ofstream(path, std::ios::binary | std::ios::trunc) << index.dump(1);
+}
+
 // K1'S ENTRY RE-MADE (one digit of entry.json for another: it still reads), its index pin
 // with it (the library changed as a re-make of the build would change it).
 void RemakeEntry(const fs::path &store)
@@ -286,6 +301,7 @@ struct ChangedRun
   std::size_t checked_rows = 0;  // this rank's checked entries of the store read
   double k1_held = 0.0;          // this rank's stage held K1 (1) or not (0)
   std::string k1_check;          // its refusal's check ("": read)
+  std::string k1_what;           // its refusal's words
   std::vector<std::string> hash_words;
   std::string stop;
   ServedBuildRecords held;
@@ -328,6 +344,8 @@ ChangedRun ServeChanged(const fs::path &dir,
         out.k1_held = (b != chunk.held.builds.end()) ? 1.0 : 0.0;
         out.k1_check =
             (out.k1_held > 0.0 && b->second.refusal) ? b->second.refusal->check : "";
+        out.k1_what =
+            (out.k1_held > 0.0 && b->second.refusal) ? b->second.refusal->what : "";
         for (const PlacementServing &s : chunk.serving)
         {
           const auto &w = s.passed_over;
@@ -1450,4 +1468,19 @@ TEST_CASE_METHOD(palace::test::PerRankTempDir,
   CHECK(bits(kept.settings.models.t_um) == bits(at_load.settings.models.t_um));
   CHECK(bits(kept.settings.models.walk.tau) == bits(at_load.settings.models.walk.tau));
   CHECK(at_load.settings.R_um == 1.9);
+}
+
+TEST_CASE_METHOD(
+    palace::test::PerRankTempDir,
+    "IdentificationV2 fix3d stage THE INDEX RE-WRITTEN WITHOUT A SERVED BUILD'S "
+    "ROW: K1, which the store read checked and the serving's index no longer "
+    "lists, is held refused by JSON-SHA with its words, counted and said; its "
+    "owners raw STAMP; no stop",
+    "[identificationv2][Serial][Parallel]")
+{
+  const auto c = ServeChanged(temp_dir / "unlisted", DropK1Row, ChangeAt::kBeforeStage);
+  CheckRefusedBy(c, 0);
+  CHECK(c.k1_what == ((c.k1_held > 0.0)
+                          ? K1Row().name + ": not listed in the index at the serving's read"
+                          : std::string()));
 }

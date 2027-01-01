@@ -82,6 +82,10 @@ struct StoreIndex
   double matching_radius = 0.0;  // R, um
   std::vector<StoreIndexRow> rows;
   std::map<std::string, StoreRefusal> key_refusals;  // by key
+  // A rank's index (IndexRowsOfNames'): the names it asked that the store read checked and
+  // this index no longer lists (the index re-written under the run without their rows):
+  // held refused by JSON-SHA, not LISTING (HoldOne, ServeCandidates).
+  std::set<std::string> checked_unlisted;
 };
 
 // The kind of run that reads the store: NO-SHARED-GROUP refuses an entry for a Maxwell run
@@ -400,7 +404,9 @@ enum class CheckedFilesSent : std::uint8_t
 // build of those names from it exactly as from the whole index. A listed name whose rows
 // pin other bytes than `checked` (the root's) holds (the library changed during the run) is
 // sent without files and parent, its rows with an empty sha256 that no bytes hash to: it
-// is held refused (JSON-SHA), as a changed entry.json is. Collective; a failed read or
+// is held refused (JSON-SHA), as a changed entry.json is. A name `checked` holds that the
+// index no longer lists (the index re-written under the run) is sent by its name alone
+// (StoreIndex::checked_unlisted): held refused (JSON-SHA) too. Collective; a failed read or
 // parse is thrown after the collectives (on the rank that met it: the caller tells it on
 // every rank; the other ranks get no rows from a failed root), as is (on the root) a listed
 // name `checked` does not hold, or without files where `files` asks them with kHeld (a
@@ -424,11 +430,12 @@ std::vector<std::int64_t> PlacementWork(const fs::path &store, const StoreIndex 
 // THE ENTRIES A RANK HOLDS (design note 19.3, way (a)): every build its block's placements
 // use, read once by ReadStoredBuild and kept for the run. HoldEntries makes the held set
 // exactly `names` (reads the missing, drops the others): a new block assignment
-// re-distributes by it. A name the index does not list is held refused (LISTING). `reads`
-// counts the builds read. With `files` (IndexRowsOfNames'), a listed name is read from its
-// files there and opens no entry.json (none there: a defect, std::logic_error). A name
-// whose rows pin an empty sha256 (IndexRowsOfNames' changed build) is held refused
-// (JSON-SHA), never read.
+// re-distributes by it. A name the index does not list is held refused (LISTING; JSON-SHA,
+// words 'not listed in the index at the serving's read', where the store read checked it:
+// StoreIndex::checked_unlisted). `reads` counts the builds read. With `files`
+// (IndexRowsOfNames'), a listed name is read from its files there and opens no entry.json
+// (none there: a defect, std::logic_error). A name whose rows pin an empty sha256
+// (IndexRowsOfNames' changed build) is held refused (JSON-SHA), never read.
 struct HeldEntries
 {
   std::map<std::string, StoredBuild> builds;

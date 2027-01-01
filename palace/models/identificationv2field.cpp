@@ -2591,6 +2591,7 @@ void PutRowsAsked(const StoreIndex &index, const CheckedEntries &checked,
                   bool with_files, CheckedFilesSent sent, std::vector<char> &out)
 {
   std::set<std::size_t> rows;
+  std::set<std::string> unlisted;  // asked, checked by the store read, no longer listed
   std::map<std::size_t, const std::string *> pin;  // a row's sha256 sent, if not its own
   const std::string changed;                       // no bytes hash to it
   std::map<std::string, const EntryFiles *> files;
@@ -2601,6 +2602,10 @@ void PutRowsAsked(const StoreIndex &index, const CheckedEntries &checked,
     const auto c = checked.find(name);
     if (it == rows_of.end())
     {
+      if (c != checked.end())
+      {
+        unlisted.insert(name);  // held refused (JSON-SHA) by its rank
+      }
       continue;  // not listed: held refused (LISTING) by its rank
     }
     if (c == checked.end())
@@ -2668,6 +2673,11 @@ void PutRowsAsked(const StoreIndex &index, const CheckedEntries &checked,
       PutText(out, *text);
     }
   }
+  PutInt(out, static_cast<std::int64_t>(unlisted.size()));
+  for (const auto &name : unlisted)
+  {
+    PutText(out, name);
+  }
   if (with_files)
   {
     PutInt(out, static_cast<std::int64_t>(files.size()));
@@ -2715,6 +2725,10 @@ StoreIndex IndexOfBytes(const std::vector<char> &header, const std::vector<char>
     StoreRefusal refusal{GetText(rows, at)};
     refusal.what = GetText(rows, at);
     index.key_refusals.emplace(key, std::move(refusal));
+  }
+  for (auto n = GetInt(rows, at); n > 0; n--)
+  {
+    index.checked_unlisted.insert(GetText(rows, at));
   }
   for (auto n = files ? GetInt(rows, at) : 0; n > 0; n--)
   {
@@ -2879,11 +2893,16 @@ void HoldOne(HeldEntries &held, const fs::path &store, const StoreIndex &index,
   }
   const auto listed = std::count_if(index.rows.begin(), index.rows.end(),
                                     [&](const StoreIndexRow &r) { return r.name == name; });
+  // Not listed: LISTING; JSON-SHA where the store read checked it (a re-written index).
   if (listed == 0)
   {
     StoredBuild build;
     build.row.name = name;
-    build.refusal = StoreRefusal{"LISTING", name + ": not listed in the index"};
+    build.refusal =
+        index.checked_unlisted.contains(name)
+            ? StoreRefusal{kHashChecks[0],
+                           name + ": not listed in the index at the serving's read"}
+            : StoreRefusal{"LISTING", name + ": not listed in the index"};
     held.builds.emplace(name, std::move(build));
     return;
   }
@@ -3131,9 +3150,14 @@ void ServeCandidates(std::vector<Placement> &block, HeldEntries &held,
                        [&](const StoreIndexRow &r) { return r.name == c.build; });
       built = built || (row != index.rows.end() && row->state == "BUILT");
       not_built = not_built || (row != index.rows.end() && row->state == "NOT-BUILT");
+      // A candidate the store read checked that the index no longer lists goes to HoldOne:
+      // held refused by JSON-SHA (the library changed under the run), counted.
+      const bool unlisted =
+          row == index.rows.end() && index.checked_unlisted.contains(c.build);
       std::string word;  // why this candidate is passed over (none: it serves)
-      if (!index.refusal && (row == index.rows.end() || row->state != "BUILT" ||
-                             row->family != "3D" || (!index.test && !row->served)))
+      if (!index.refusal && !unlisted &&
+          (row == index.rows.end() || row->state != "BUILT" || row->family != "3D" ||
+           (!index.test && !row->served)))
       {  // never read for it: only a key's served (SCH-R22) BUILT (R10) 3D build serves
         word = (row == index.rows.end()) ? "LISTING"
                : (row->state != "BUILT") ? row->state
