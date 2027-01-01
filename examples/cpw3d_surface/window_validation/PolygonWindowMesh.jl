@@ -1836,6 +1836,7 @@ function mesh_plan(
         heights = band_heights(radial_um, radial_growth, radial_layers; row_law=row_law)
         row_law == :nested && (band_record["row_law"] = "nested: rows end at r 2^(k-1)")
         curves = plan_curves(surfaces, metal_edge_curves)
+        CURE_SIDE_WEDGES[] = isempty(CURE_ENDS[]) ? Dict{Tuple{Int32, Int32}, Float64}() : cure_side_wedges(curves)
         0.0 <= vertex_grading_min_turn_deg < 180.0 ||
             error("vertex_grading_min_turn_deg must lie in [0, 180)")
         vertex_angles =
@@ -1892,13 +1893,7 @@ function mesh_plan(
                     get(vertex_angles, c.points[1], NaN), get(vertex_angles, c.points[2], NaN); row_law=row_law)[1])
                 for c in curves if c.metal; init=0)))
         if !isempty(CURE_ENDS[])   # far_law.jl: the cure's stations and ends of this mesh (the far recipe only)
-            cure_matched, cure_unmatched = cure_ends_matched(curves)
-            band_record["cure"] = Dict(
-                "ends" => length(CURE_ENDS[]), "matched" => cure_matched, "unmatched" => length(cure_unmatched),
-                "unmatched_ends" => [Dict("x" => u[1], "y" => u[2], "distance_um" => u[3]) for u in cure_unmatched],
-                "cut_stations" => CURE_RECORD[].cuts, "in_ladder" => CURE_RECORD[].in_ladder,
-                "shortest_interval_um" => isfinite(CURE_RECORD[].shortest_um) ? CURE_RECORD[].shortest_um : nothing,
-                "stations" => sum(length(v) for v in values(nodes_by_curve); init=0))
+            band_record["cure"] = cure_band_record(curves, sum(length(v) for v in values(nodes_by_curve); init=0))
         end
         statistics = BandStatistics()
         band_triangles = 0
