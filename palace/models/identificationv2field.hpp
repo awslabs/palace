@@ -222,22 +222,27 @@ StoredBuild ReadStoredBuild(const fs::path &store, const StoreIndex &index,
 // the entry_json_sha256 its row pins (its entry.json checked against it at the read, R2),
 // the box parent that entry.json names in box_of ("" where box_of is null) and, for the
 // builds the section pass may hold, the entry's files as the read had them: what
-// IndexRowsOfNames answers from, so that no rank opens an entry.json for it; for a 3D
-// build, its row's key and its entry.json's `convergence` (what the served builds' records
-// read: ReadServedBuildRecords answers a 3D build from them on the root, reading no file
-// after the solve); nullopt for a section (its records read its
-// files).
+// IndexRowsOfNames answers from, so that no rank opens an entry.json for it; and what the
+// served builds' records read, for every build (3D and section): its row's family and key
+// and the part of its entry.json's `convergence` MaRecordOf reads (RecordsConvergence: JSON
+// text; ReadServedBuildRecords answers every served build from them on the root, reading
+// no index and no file after the solve).
 struct CheckedEntry
 {
   std::string sha256, parent;
   std::optional<EntryFiles> files;
-  std::string key;
-  std::optional<nlohmann::json> convergence;
+  std::string family, key;
+  std::optional<std::string> convergence;
 };
 using CheckedEntries = std::map<std::string, CheckedEntry>;
 
 // An unrefused build of the store read as its checked entry (no files).
 CheckedEntry CheckedEntryOf(const StoredBuild &build);
+// The part of a convergence record (null, or the store read's checked form) the served
+// builds' records read (MaRecordOf: r_bar, types.MA's b_conv and r), as JSON text: parsed
+// again, the same numbers to the bit and, where one is missing or of another type, the
+// same refusal; the rest dropped (a section's record is ~2 KB as JSON, ~0.1 KB so).
+std::string RecordsConvergence(const nlohmann::json &convergence);
 
 // Keep in `checked` the files of each build of `names` it holds: taken out of `read` (the
 // store read's, SpreadEntryFiles) where it has them, else read now (ReadEntryFiles, by the

@@ -249,9 +249,10 @@ struct ChangedRun
   std::size_t stamp_records = 0;   // the root's records raw by STAMP
   std::size_t section_served = 0;  // the root's records served by a section's runs
   HashRefusals refused{{-1.0, -1.0}, {-1.0, -1.0}};
-  HashRefusals sections;  // the section pass's count (every rank)
-  double k1_held = 0.0;   // this rank's stage held K1 (1) or not (0)
-  std::string k1_check;   // its refusal's check ("": read)
+  HashRefusals sections;         // the section pass's count (every rank)
+  std::size_t checked_rows = 0;  // this rank's checked entries of the store read
+  double k1_held = 0.0;          // this rank's stage held K1 (1) or not (0)
+  std::string k1_check;          // its refusal's check ("": read)
   std::vector<std::string> hash_words;
   std::string stop;
   ServedBuildRecords held;
@@ -315,6 +316,7 @@ ChangedRun ServeChanged(const fs::path &dir,
   }
   out.records = root ? RecordBits(served.records) : "";
   out.sections = served.sections_refused_by_hash;
+  out.checked_rows = seam.route->checked.size();
   for (const ServedRecord &r : served.records)
   {
     out.stamp_records +=
@@ -1026,4 +1028,32 @@ TEST_CASE_METHOD(
   CHECK(gone.refused.builds[0].contains(K1Row().name));
   CHECK(gone.sections.builds[0] == std::set<std::string>{SectionRow().name});
   CHECK(gone.section_served == 0);
+}
+
+TEST_CASE_METHOD(
+    palace::test::PerRankTempDir,
+    "IdentificationV2 fix3d stage THE INDEX REMOVED UNDER THE RUN after the serving's "
+    "read (while the stored models' stage holds its builds): no stop after the solve, the "
+    "served records and the served builds' records (3D and section) the unchanged run's, "
+    "no index read for them",
+    "[identificationv2][Serial][Parallel]")
+{
+  const auto pristine = ServeChanged(temp_dir / "pristine", {}, ChangeAt::kWhileHeld);
+  REQUIRE(pristine.stop.empty());
+  const auto gone = ServeChanged(
+      temp_dir / "gone", [](const fs::path &s)
+      { REQUIRE(fs::remove(s / "process-library.json")); }, ChangeAt::kWhileHeld);
+  CHECK(gone.stop.empty());
+  CHECK((gone.refused.holds == std::array<double, 2>{0.0, 0.0}));
+  CHECK((gone.sections.holds == std::array<double, 2>{0.0, 0.0}));
+  CHECK(gone.records == pristine.records);
+  CHECK(HeldBits(gone.held) == HeldBits(pristine.held));
+  // The rows they are answered from live on the root alone.
+  CHECK((Mpi::Root(MPI_COMM_WORLD) ? gone.checked_rows > 0 : gone.checked_rows == 0));
+  const StoreIndexRow section = SectionRow();  // its list and key of record
+  const auto e = gone.held.entry.find(section.name);
+  CHECK((Mpi::Root(MPI_COMM_WORLD)
+             ? (e != gone.held.entry.end() && e->second.list == "Sections" &&
+                e->second.key == section.key && e->second.build == section.name)
+             : gone.held.entry.empty()));
 }

@@ -116,9 +116,9 @@ std::vector<StoredEntryName> StoredEntriesOf(std::span<const ServedRecord> recor
                                              const StoreIndex &index);
 // THE SERVED BUILDS' RECORDS HELD BY A RUN (the stored entries read once a run, not once a
 // batch): on the root, per build name its MA record (MaRecordOf) and its StoredEntryName
-// (its index row's list and key); `store` the store they were read from (empty before the
-// first read). An object of the run holds it (a Maxwell run's batches; an electrostatic
-// serving's one call), never the process: a new run reads again.
+// (the list and key of its row at the store read); `store` the store they were read from
+// (empty before the first read). An object of the run holds it (a Maxwell run's batches; an
+// electrostatic serving's one call), never the process: a new run reads again.
 struct ServedBuildRecords
 {
   fs::path store;
@@ -126,17 +126,13 @@ struct ServedBuildRecords
   std::map<std::string, StoredEntryName> entry;
 };
 // THE SERVED BUILDS NOT YET HELD (collective): the builds of the served records of `served`
-// absent from `held` (the root's list in the order met). A 3D build the route's checked
-// entries hold is answered on the root from them (its MA record by MaRecordOf of the
-// convergence and the key the store read checked before the solve: no file is read for it,
-// so a library changed under the run changes nothing of it). The others,
-// the i-th read JSON-only by rank i mod the ranks (ReadStoredBuild, MaRecordOf; the index
-// on the root alone, a rank's rows by IndexRowsOfNames); a build the route keeps the
-// checked files of (the section pass served it from them) read from them, opening no
-// entry.json, whatever its row says now; the answers kept on the root with each build's
-// index list and key. A held store other than route.store, a build not in the index or
-// refused at its read, an answer naming no listed build or a listed build left unanswered:
-// std::logic_error on every rank. Its stage line.
+// absent from `held`, each answered on the root from the route's checked entries (its MA
+// record by MaRecordOf of the convergence, its list by its family and its key, all as the
+// store read checked them before the solve, 3D and section alike): no index and no
+// entry.json is read after the solve, so a library changed under the run (an entry, an
+// archive, the index) changes nothing of them. A held store other than route.store, or a
+// served build the checked entries lack (a defect): std::logic_error on every rank. Its
+// stage line.
 void ReadServedBuildRecords(MPI_Comm comm, const ServingRoute &route,
                             const StoreReadOptions &options, const ServedEnergies &served,
                             ServedBuildRecords &held);

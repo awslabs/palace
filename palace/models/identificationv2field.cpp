@@ -1970,18 +1970,41 @@ CheckedEntry CheckedEntryOf(const StoredBuild &build)
   const json &e = build.entry;
   const json &b = (e.is_object() && e.contains("box_of")) ? e.at("box_of") : json();
   const bool named = b.is_object() && b.contains("parent") && b.at("parent").is_string();
-  CheckedEntry checked{build.row.entry_json_sha256,
-                       named ? b.at("parent").get<std::string>() : "",
-                       {},
-                       {},
-                       {}};
-  if (build.row.family == "3D")  // what its records read, from the bytes checked
-  {
-    checked.key = build.row.key;
-    checked.convergence =
-        (e.is_object() && e.contains("convergence")) ? e.at("convergence") : json();
-  }
+  CheckedEntry checked;
+  checked.sha256 = build.row.entry_json_sha256;
+  checked.parent = named ? b.at("parent").get<std::string>() : "";
+  // What its records read, from the bytes checked (3D and section alike).
+  checked.family = build.row.family, checked.key = build.row.key;
+  checked.convergence = RecordsConvergence(
+      (e.is_object() && e.contains("convergence")) ? e.at("convergence") : json());
   return checked;
+}
+
+std::string RecordsConvergence(const json &c)
+{
+  if (!c.is_object() || !c.contains("types") || !c.at("types").is_object())
+  {
+    return c.dump();  // null, or a form MaRecordOf refuses as it is
+  }
+  json kept = json::object();
+  if (c.contains("r_bar"))
+  {
+    kept["r_bar"] = c.at("r_bar");
+  }
+  json &types = kept["types"] = json::object();
+  if (c.at("types").contains("MA"))
+  {
+    const json &ma = c.at("types").at("MA");
+    json &to = types["MA"] = ma.is_object() ? json::object() : ma;
+    for (const char *k : {"b_conv", "r"})
+    {
+      if (ma.is_object() && ma.contains(k))
+      {
+        to[k] = ma.at(k);
+      }
+    }
+  }
+  return kept.dump();
 }
 
 void KeepEntryFiles(CheckedEntries &checked, const fs::path &store,

@@ -365,7 +365,8 @@ MaxwellServedSolve ServeMaxwellSolvedRun(mfem::ParMesh &mesh, const ServingRoute
   Mpi::GlobalSum(1, &port_count, comm);
   out.port_points = port_count;
   // E_cons (E_raw = the field's time-averaged electric energy) and MA's numbers (the served
-  // builds' entries read over the ranks, once a run: ReadServedBuildRecords).
+  // builds' records from the store read's checked entries, once a run:
+  // ReadServedBuildRecords).
   ServedBuildRecords batch_records;
   ServedBuildRecords &records = (held != nullptr) ? *held : batch_records;
   ReadServedBuildRecords(comm, route, run.options, whole, records);
