@@ -4,7 +4,6 @@
 #ifndef PALACE_MODELS_ENVIRONMENT_OPERATOR_HPP
 #define PALACE_MODELS_ENVIRONMENT_OPERATOR_HPP
 
-#include <array>
 #include <complex>
 #include <functional>
 #include <limits>
@@ -197,8 +196,8 @@ private:
   std::vector<std::complex<double>> ModalProduct(std::size_t k,
                                                  const std::vector<T> &x) const;
 
-  // The records of a rational model, and the terms at ω: S_E and g at omega_cur, c and h at
-  // omega_fun.
+  // The records of a rational model (its samples, then one for each mode, of g, h and c),
+  // and the terms at ω: S_E and g at omega_cur, c and h at omega_fun.
   std::vector<Rows> records;
   double omega_cur = std::numeric_limits<double>::quiet_NaN();
   double omega_fun = std::numeric_limits<double>::quiet_NaN();

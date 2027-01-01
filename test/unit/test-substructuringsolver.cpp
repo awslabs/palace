@@ -6767,9 +6767,9 @@ TEST_CASE("EnvironmentModes are the poles of the condensed environment",
   // condensation there (MUMPS's, and the hierarchical condensation's kept over its tree),
   // against the dense quadratic eigenvalue problem of its interior: the eigenvalues, and
   // the terms of each mode, u uᵀ of S_E and (φᵀ v)² of a pairing, which the normalization
-  // makes independent of the eigenvector's scale. Damped by a
-  // lumped port in the environment (a quadratic problem), and undamped, excited by a
-  // surface current (linear in ω²).
+  // makes independent of the eigenvector's scale. Damped by a lumped port in the
+  // environment (a quadratic problem), and undamped, excited by a surface current (linear
+  // in ω²).
   const bool damped = GENERATE(true, false);
   CAPTURE(damped);
   json config = {{"Problem", {{"Type", "Driven"}, {"Output", "test_output"}}},
