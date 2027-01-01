@@ -3,6 +3,7 @@
 
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <cmath>
 #include <cstring>
 #include <fstream>
@@ -1357,9 +1358,24 @@ TEST_CASE("IdentificationV2 Maxwell serving ServeStoredModels AT TRIANGLE BUDGET
       s.triangle_budget = budget;
       const std::vector<const mfem::ParGridFunction *> none;
       ChunkRounds rounds;
+      const auto begun = std::chrono::steady_clock::now();
       out.push_back(ServeStoredModels(*mesh, block_copy, held_copy, MaxwellStore(), index,
                                       MaxwellOptions(), none, {}, s,
                                       MaxwellChunkConsumer(state), &rounds));
+      const double call =
+          std::chrono::duration<double>(std::chrono::steady_clock::now() - begun).count();
+      double timed = 0.0;  // the parts and the named waits (log only) lie inside the call
+      for (const double t : rounds.seconds)
+      {
+        timed += t;
+      }
+      for (const double t : rounds.waits)
+      {
+        CHECK(t >= 0.0);
+        timed += t;
+      }
+      CHECK(rounds.waits[0] > 0.0);  // the levelled line integrals' waits: its collectives
+      CHECK(timed <= call);
       double moved[3] = {rounds.given, rounds.helped, rounds.pieces};
       Mpi::GlobalSum(3, moved, comm);
       CHECK(moved[0] == moved[1]);
