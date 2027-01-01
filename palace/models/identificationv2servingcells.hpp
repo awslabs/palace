@@ -50,6 +50,7 @@ struct SurfaceCells
   std::vector<int> boundary_elements;
   owners::OwnerCellsResult result;
   owners::SegmentGrid grid;
+  bool samples_released = false;  // ReleaseCutSamples
 };
 SurfaceCells CutSurfaceCells(MPI_Comm comm, const mfem::ParMesh &mesh,
                              std::vector<owners::TargetEntry> entries, int D,
@@ -64,6 +65,11 @@ SurfaceCells CutSurfaceCells(MPI_Comm comm, const mfem::ParMesh &mesh,
 // grid. A vector's bytes are its capacity times its element's size (a nested vector's own
 // added).
 std::string CutHoldersLine(MPI_Comm comm, const SurfaceCells &cells);
+// THE CUT'S SAMPLES RELEASED once the last ledger that reads them is formed (their only
+// reader): the samples, their frames, roots and offsets freed; the entries, the boundary
+// elements, the root's ledger, the geometry and the grid kept. A ledger of released cells
+// is a std::logic_error told on every rank (never a ledger of no sample).
+void ReleaseCutSamples(SurfaceCells &cells);
 
 // THE CLASS TABLE (W4b): made on the root from the hand-over, the handed stations, the plan
 // and the served records (ServeEnergies' root result), the same on every rank after

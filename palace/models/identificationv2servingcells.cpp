@@ -294,6 +294,15 @@ std::string CutHoldersLine(MPI_Comm comm, const SurfaceCells &cells)
        {"the candidate grid", static_cast<double>(cells.grid.HeldBytes())}});
 }
 
+void ReleaseCutSamples(SurfaceCells &cells)
+{
+  owners::OwnerCellsResult &res = cells.result;
+  decltype(res.samples)().swap(res.samples), decltype(res.frames)().swap(res.frames);
+  decltype(res.roots)().swap(res.roots), decltype(res.sample_off)().swap(res.sample_off);
+  decltype(res.frame_off)().swap(res.frame_off);
+  cells.samples_released = true;
+}
+
 namespace
 {
 
@@ -1213,6 +1222,10 @@ ServingCellLedgers(MPI_Comm comm, const SurfaceCells &cells, const CellClassifie
   try  // each sample's key once, whatever the part (none: kept from the call that formed
        // them)
   {
+    if (cells.samples_released)
+    {
+      throw std::logic_error("the cut's samples were released after the last ledger");
+    }
     if (keyed_before && (kept.table != &classify.Table() || kept.cells != &cells))
     {
       throw std::logic_error("the kept keys were formed on another class table or cut");

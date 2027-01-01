@@ -3890,3 +3890,44 @@ TEST_CASE("IdentificationV2 serving THE SEGMENTS OF A PROCESS'S REACH: the kept 
     CHECK_THROWS_AS(grid.Renumber(std::vector<std::int32_t>{}), std::logic_error);
   }
 }
+
+TEST_CASE(
+    "IdentificationV2 serving THE CUT'S SAMPLES RELEASED after the last ledger: their "
+    "lists freed, the rest kept, and a ledger of released cells stopped on every rank",
+    "[identificationv2][Serial][Parallel]")
+{
+  const MPI_Comm world = MPI_COMM_WORLD;
+  const bool root = Mpi::Root(world);
+  int bottom = -1;
+  const auto mesh = CellsTetBox(world, bottom);
+  REQUIRE(bottom > 0);
+  auto entries = CellsEntries();
+  entries[0].attributes = entries[1].attributes = {bottom};
+  const auto in = CellsRoot();
+  SurfaceCells cells = CutSurfaceCells(world, *mesh, entries, 2, 1.0, root ? &in : nullptr,
+                                       root ? nullptr : mesh.get());
+  const HandOver h = CellsHandOver();
+  const RouteHandOver held(h);
+  CellClassTable t =
+      root ? CellClassTableOf(h, CellsStations(h), CellsPlan(), CellsServed(), 2)
+           : CellClassTable{};
+  BroadcastCellClassTable(world, t);
+  const std::vector<std::int64_t> owner_row = {1, 2, 3};
+  const CellClassifier classify(cells.geometry, cells.grid, t, held, owner_row, 1.0);
+  const SurfaceDensity density = [](std::int32_t, std::size_t, int, const Point3 &)
+  { return 1.0; };
+  const auto before = ServingCellLedgers(world, cells, classify, 1, density);
+  const std::size_t elements = cells.boundary_elements.size();
+  const std::size_t segments = cells.geometry.g.segments.size();
+  ReleaseCutSamples(cells);
+  const OwnerCellsResult &res = cells.result;
+  CHECK(cells.samples_released);
+  CHECK((res.samples.capacity() == 0 && res.frames.capacity() == 0 &&
+         res.roots.capacity() == 0 && res.sample_off.capacity() == 0 &&
+         res.frame_off.capacity() == 0));
+  CHECK(cells.boundary_elements.size() == elements);
+  CHECK(cells.geometry.g.segments.size() == segments);
+  CHECK(cells.entries.size() == entries.size());
+  CHECK_THROWS(ServingCellLedgers(world, cells, classify, 1, density));
+  CHECK(before.size() == 1);
+}
