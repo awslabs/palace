@@ -315,23 +315,37 @@ std::vector<GammaPiece> GammaPieces(const EdgeClassification &classification,
   return out;
 }
 
+std::array<Point3, 2> NearBox(const std::array<Point3, 3> &t, double r)
+{
+  Point3 lo = t[0], hi = t[0];
+  for (int a = 0; a < 3; a++)
+  {
+    lo[a] = std::min({t[0][a], t[1][a], t[2][a]}) - r;
+    hi[a] = std::max({t[0][a], t[1][a], t[2][a]}) + r;
+  }
+  return {lo, hi};
+}
+
+bool NonCoplanarSheet(const std::array<Point3, 3> &t, const GammaPiece &g, double tau)
+{
+  return std::max({std::abs(Dot(Minus(t[0], g.p), g.nz)),
+                   std::abs(Dot(Minus(t[1], g.p), g.nz)),
+                   std::abs(Dot(Minus(t[2], g.p), g.nz))}) > tau;
+}
+
+bool ParallelSheet(const std::array<Point3, 3> &t, const GammaPiece &g, double tau)
+{
+  std::array<double, 3> h;
+  for (int v = 0; v < 3; v++)
+  {
+    h[v] = Dot(Minus(t[v], g.p), g.nz);
+  }
+  return std::max({h[0], h[1], h[2]}) - std::min({h[0], h[1], h[2]}) <= tau &&
+         std::min({std::abs(h[0]), std::abs(h[1]), std::abs(h[2])}) > tau;
+}
+
 namespace
 {
-
-// A static box tree over the pieces (S1's rule, as KdTree's and KeptIndex's: a cell of more
-// than 8 pieces splits at the median of their midpoints on the widest axis of the
-// midpoints' box, ties by the lower axis and then by piece index), each cell the union box
-// of its pieces; cell 0 the root, children 0 for a leaf.
-struct PieceTree
-{
-  struct Cell
-  {
-    Point3 lo, hi;
-    std::size_t begin = 0, end = 0, left = 0, right = 0;
-  };
-  std::vector<Cell> cell;
-  std::vector<std::size_t> id;
-};
 
 std::size_t BuildPieceCell(PieceTree &tree, const std::vector<GammaPiece> &pieces,
                            std::size_t begin, std::size_t end)
@@ -381,12 +395,7 @@ template <typename F>
 bool AnyPieceNear(const std::array<Point3, 3> &t, const std::vector<GammaPiece> &pieces,
                   const PieceTree &tree, double r, F &&near)
 {
-  Point3 lo = t[0], hi = t[0];
-  for (int a = 0; a < 3; a++)
-  {
-    lo[a] = std::min({t[0][a], t[1][a], t[2][a]}) - r;
-    hi[a] = std::max({t[0][a], t[1][a], t[2][a]}) + r;
-  }
+  const auto [lo, hi] = NearBox(t, r);
   std::vector<std::size_t> stack;
   if (!tree.cell.empty())
   {
@@ -426,12 +435,7 @@ bool NearNonCoplanar(const std::array<Point3, 3> &t, const std::vector<GammaPiec
                      const PieceTree &tree, double tau, double r_o)
 {
   return AnyPieceNear(t, pieces, tree, r_o,
-                      [&](const GammaPiece &g)
-                      {
-                        return std::max({std::abs(Dot(Minus(t[0], g.p), g.nz)),
-                                         std::abs(Dot(Minus(t[1], g.p), g.nz)),
-                                         std::abs(Dot(Minus(t[2], g.p), g.nz))}) > tau;
-                      });
+                      [&](const GammaPiece &g) { return NonCoplanarSheet(t, g, tau); });
 }
 
 // The planar patches of the member triangles (key >= 0; base 13's _planar_patches
@@ -668,6 +672,60 @@ std::array<std::vector<int>, 2> FaceMembers(const EdgeClassification &c,
 }
 }  // namespace
 
+std::vector<std::size_t> LeavesMeeting(const PieceTree &tree, const Point3 &lo,
+                                       const Point3 &hi)
+{
+  std::vector<std::size_t> out, stack;
+  if (!tree.cell.empty())
+  {
+    stack.push_back(0);
+  }
+  while (!stack.empty())
+  {
+    const PieceTree::Cell &c = tree.cell[stack.back()];
+    const std::size_t at = stack.back();
+    stack.pop_back();
+    if (c.lo[0] > hi[0] || c.hi[0] < lo[0] || c.lo[1] > hi[1] || c.hi[1] < lo[1] ||
+        c.lo[2] > hi[2] || c.hi[2] < lo[2])
+    {
+      continue;
+    }
+    if (c.left != 0)
+    {
+      stack.push_back(c.right);
+      stack.push_back(c.left);
+      continue;
+    }
+    out.push_back(at);
+  }
+  return out;
+}
+
+bool NearAmongLeaves(const std::array<Point3, 3> &t, NearKind kind, double tau, double r,
+                     std::span<const NearLeaf> leaves, std::span<const GammaPiece> pieces)
+{
+  const auto [lo, hi] = NearBox(t, r);
+  for (const NearLeaf &c : leaves)
+  {
+    if (c.lo[0] > hi[0] || c.hi[0] < lo[0] || c.lo[1] > hi[1] || c.hi[1] < lo[1] ||
+        c.lo[2] > hi[2] || c.hi[2] < lo[2])
+    {
+      continue;
+    }
+    for (std::size_t k = c.begin; k < c.end; k++)
+    {
+      const GammaPiece &g = pieces[k];
+      const bool holds = (kind == NearKind::kParallel) ? ParallelSheet(t, g, tau)
+                                                       : NonCoplanarSheet(t, g, tau);
+      if (holds && SegmentTriangle2(g.p, g.q, t) <= r * r)
+      {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
 KeptPolyline KeptPolylineOf(const EdgeClassification &classification,
                             const EdgeChain &chain)
 {
@@ -896,7 +954,7 @@ ItemBuild BuildEdgeItems(const EdgeClassification &classification, const ChainSe
 void AddFaceItems(ItemBuild &build, const EdgeClassification &classification,
                   const ChainSet &chains, const DeviceMetal &metal,
                   const KeptDevice &device, const std::array<double, 6> &box, double tau,
-                  double r_o)
+                  double r_o, const NearTester *tester)
 {
   const EdgeClassification &c = classification;
   const std::size_t n = c.triangle.size();
@@ -925,6 +983,20 @@ void AddFaceItems(ItemBuild &build, const EdgeClassification &classification,
   const auto near_of = [&](const std::vector<std::array<std::int64_t, 3>> &tri,
                            const std::vector<int> &member)
   {
+    if (tester != nullptr && *tester)
+    {
+      std::optional<std::vector<std::uint8_t>> given = (*tester)(
+          {&c.node, &tri, &member, &pieces, &tree, NearKind::kNonCoplanar, tau, r_o});
+      if (given)
+      {
+        if (given->size() != tri.size())
+        {
+          throw std::logic_error("identification v2: the near triangles' flags are not one "
+                                 "a triangle");
+        }
+        return std::move(*given);
+      }
+    }
     std::vector<std::uint8_t> near(tri.size(), 0);
     for (std::size_t t = 0; t < tri.size(); t++)
     {
@@ -1242,7 +1314,7 @@ ContextIntervals BuildContextIntervals(const std::vector<GammaPiece> &pieces,
 
 FacingTriangles FacingFaces(const EdgeClassification &classification,
                             const DeviceMetal &metal, const std::vector<GammaPiece> &pieces,
-                            double tau, double a_drive)
+                            double tau, double a_drive, const NearTester *tester)
 {
   const EdgeClassification &c = classification;
   const std::array<std::vector<int>, 2> members = FaceMembers(c, metal);
@@ -1251,21 +1323,24 @@ FacingTriangles FacingFaces(const EdgeClassification &classification,
   for (int m = 0; m < 2; m++)
   {
     const auto &tri = (m == 0) ? c.triangle : c.surface_triangle;
+    std::optional<std::vector<std::uint8_t>> given;
+    if (tester != nullptr && *tester)
+    {
+      given = (*tester)(
+          {&c.node, &tri, &members[m], &pieces, &tree, NearKind::kParallel, tau, a_drive});
+    }
+    if (given && given->size() != tri.size())
+    {
+      throw std::logic_error("identification v2: the facing triangles' flags are not one a "
+                             "triangle");
+    }
     for (std::size_t s = 0; s < tri.size(); s++)
     {
       const std::array<Point3, 3> t = {c.node[tri[s][0]], c.node[tri[s][1]],
                                        c.node[tri[s][2]]};
-      const auto parallel = [&](const GammaPiece &g)
-      {
-        std::array<double, 3> h;
-        for (int v = 0; v < 3; v++)
-        {
-          h[v] = Dot(Minus(t[v], g.p), g.nz);
-        }
-        return std::max({h[0], h[1], h[2]}) - std::min({h[0], h[1], h[2]}) <= tau &&
-               std::min({std::abs(h[0]), std::abs(h[1]), std::abs(h[2])}) > tau;
-      };
-      if (members[m][s] >= 0 && AnyPieceNear(t, pieces, tree, a_drive, parallel))
+      const auto parallel = [&](const GammaPiece &g) { return ParallelSheet(t, g, tau); };
+      if (given ? ((*given)[s] != 0)
+                : (members[m][s] >= 0 && AnyPieceNear(t, pieces, tree, a_drive, parallel)))
       {
         out.tri.push_back(t);
         out.kind.push_back(m == 0 ? kItemMFace : kItemDFace);
