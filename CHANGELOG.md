@@ -4086,6 +4086,15 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     prints the slowest process's seconds in its own block of entry files with that process,
     the median block's seconds, the most file operations of one process and the root's own
     parse and checks of the entries.
+  - THE SURFACE CELLS CUT HELD SMALLER ON EVERY PROCESS BUT THE ROOT, WITH EVERY OUTPUT
+    UNCHANGED (identification v2): a process other than the root keeps of the owner
+    geometry's segments only those its later queries read (the segments its candidate grid
+    names and its device cut's, with every other segment of their owners), in their order,
+    where every process held the whole list; each device piece records its segment's
+    number in the whole list as before. The cut's samples, frames, roots and offsets are
+    held at their own size and released once the last ledger that reads them is formed.
+    Two log lines print a process's bytes of each holder of the cut and of the cells'
+    ledgers: the least, the most and the sum over the processes.
 
 #### Bug Fixes
 
