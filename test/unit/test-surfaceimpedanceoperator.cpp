@@ -23,6 +23,7 @@
 namespace palace
 {
 using namespace Catch::Matchers;
+using namespace std::complex_literals;
 
 namespace
 {
@@ -210,6 +211,130 @@ TEST_CASE("SurfaceConductivityOperator interior sheets",
   {
     // The thickness correction makes a difference.
     CHECK(std::abs(ref_2h[0] - ref_h[0]) > 1.0e-6 * ref_h[0]);
+  }
+}
+
+TEST_CASE("SurfaceConductivityOperator conductor permittivity",
+          "[surfaceimpedanceoperator][Serial][Parallel]")
+{
+  // The surface admittance iω/Z = (k/μ) tanh(kh/2), k² = iωμ(σ + iωε(ω)), of the exterior
+  // attribute 1, against closed forms: the finite-thickness formula of a constant
+  // conductivity, the half-space limit of a thick conductor, a dielectric, and an inductive
+  // conductor.
+  auto serial_mesh = MakeInteriorBoundaryMesh();
+  if (Mpi::Size(Mpi::World()) > serial_mesh.GetNE())
+  {
+    SKIP("Mesh has fewer elements than processes");
+  }
+  Mesh palace_mesh(std::make_unique<mfem::ParMesh>(Mpi::World(), serial_mesh));
+  config::MaterialData material;
+  material.attributes = {1};
+  config::PeriodicBoundaryData periodic;
+  MaterialOperator mat_op({material}, periodic, ProblemType::DRIVEN, palace_mesh);
+  const Units units(1.0, 1.0);
+  constexpr double mu = 1.5, sigma = 5.0;
+  auto Admittance = [&](const config::ConductivityData &data, std::complex<double> omega)
+  {
+    const SurfaceConductivityOperator op({data}, ProblemType::DRIVEN, units, mat_op,
+                                         palace_mesh.Get());
+    return op.EvaluateScalar(0, omega);
+  };
+  config::ConductivityData data;
+  data.attributes = {1};
+  data.mu_r = mu;
+
+  SECTION("HFSS finite-thickness formula")
+  {
+    // With skin depth δ and ν = h/δ, at a real and a complex frequency, and the conjugate
+    // at −ω̄.
+    const double h = GENERATE(0.0, 0.3);
+    CAPTURE(h);
+    data.sigma = sigma;
+    data.h = h;
+    for (std::complex<double> omega : {std::complex<double>(1.5, 0.0), {1.5, 0.2}})
+    {
+      CAPTURE(omega);
+      const auto delta = std::sqrt(2.0 / (mu * sigma * omega)), nu = h / delta;
+      const auto Z =
+          (h > 0.0)
+              ? ((std::sinh(nu) + std::sin(nu)) + 1i * (std::sinh(nu) - std::sin(nu))) /
+                    ((std::cosh(nu) - std::cos(nu)) * sigma * delta)
+              : (1.0 + 1i) / (sigma * delta);
+      const auto ref = 1i * omega / Z;
+      CHECK(std::abs(Admittance(data, omega) - ref) < 1.0e-12 * std::abs(ref));
+      CHECK(std::abs(Admittance(data, -std::conj(omega)) - std::conj(ref)) <
+            1.0e-12 * std::abs(ref));
+    }
+  }
+
+  SECTION("Thick conductor")
+  {
+    // At h/δ = 10³, beyond the overflow of the cosh and sinh of the HFSS form (h/δ ≈ 710),
+    // the admittance is that of the half-space, (1 + i)/(σδ).
+    constexpr double omega = 1.5;
+    const double delta = std::sqrt(2.0 / (mu * sigma * omega));
+    data.sigma = sigma;
+    data.h = 1.0e3 * delta;
+    const auto ref = 1i * omega * sigma * delta / (1.0 + 1i);
+    CHECK(std::abs(Admittance(data, omega) - ref) < 1.0e-12 * std::abs(ref));
+  }
+
+  SECTION("Dielectric")
+  {
+    // A dielectric layer, ε = 4, lossless and with a conductivity: k = iω√(με) √(1 + x),
+    // x = σ/(iωε), and iω/Z = k/μ for the half-space, times tanh(kh/2) for a thickness h.
+    // 1 + x is negative real only at an imaginary ω, so this holds at every other ω, also
+    // for |Im ω| > |Re ω|.
+    const double h = GENERATE(0.0, 0.3);
+    data.sigma = GENERATE_COPY(0.0, sigma);
+    CAPTURE(h, data.sigma);
+    constexpr double eps = 4.0;
+    data.permittivity = config::PermittivityModelData{eps};
+    data.h = h;
+    for (std::complex<double> omega :
+         {std::complex<double>(1.5, 0.0), {-1.5, 0.0}, {1.5, 0.2}, {0.2, 3.0}, {-1.0, 1.1}})
+    {
+      CAPTURE(omega);
+      const auto s = 1i * omega;
+      const auto k = s * std::sqrt(mu * eps) * std::sqrt(1.0 + data.sigma / (s * eps));
+      const auto ref = (h > 0.0) ? k / mu * std::tanh(0.5 * k * h) : k / mu;
+      CHECK(std::abs(Admittance(data, omega) - ref) < 1.0e-12 * std::abs(ref));
+    }
+  }
+
+  SECTION("Inductive conductor")
+  {
+    // Half-spaces with ε∞ = 1 and iω/Z = k/μ. A lossless London conductor, σ = -iσ₂ with
+    // σ₂ = c/ω, has k² = μ(c - ω²), at a real ω and at the ω = -iν of the static anchor
+    // solves of circuit synthesis (the table interpolates ωσ₂ = c exactly). A Drude
+    // conductor with ωₚ² = c has k² = μ(c iω/(iω + γ) - ω²), with Re k > 0 at |ω| below
+    // the plasma frequency, and Im k > 0 above it.
+    constexpr double c = 30.0, gamma = 0.05;
+    auto Check = [&](std::complex<double> omega, std::complex<double> k2)
+    {
+      CAPTURE(omega);
+      const auto ref =
+          ((std::abs(omega) < std::sqrt(c)) ? std::sqrt(k2) : 1i * std::sqrt(-k2)) / mu;
+      CHECK(std::abs(Admittance(data, omega) - ref) < 1.0e-12 * std::abs(ref));
+    };
+    data.permittivity = config::PermittivityModelData{
+        1.0, {config::TabulatedConductivityData{{1.0, 2.0}, {0.0, 0.0}, {c, 0.5 * c}}}};
+    for (std::complex<double> omega : {std::complex<double>(1.5, 0.0), {0.0, -1.5}})
+    {
+      Check(omega, mu * (c - omega * omega));
+    }
+    data.permittivity =
+        config::PermittivityModelData{1.0, {config::DrudeData{std::sqrt(c), gamma}}};
+    for (std::complex<double> omega : {std::complex<double>(1.5, 0.2),
+                                       {1.0, 1.1},
+                                       {5.0, 1.5},
+                                       {5.0, 4.0},
+                                       {8.0, 0.2},
+                                       {8.0, 8.0}})
+    {
+      const auto s = 1i * omega;
+      Check(omega, mu * (c * s / (s + gamma) + s * s));
+    }
   }
 }
 

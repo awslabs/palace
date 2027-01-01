@@ -38,12 +38,14 @@ jobs:
           filters: |
             test:
               - 'palace/**'
+              - 'CMakeLists.txt'
               - 'cmake/**'
               - 'extern/**'
               - 'examples/**'
               - 'test/unit/**'
               - 'test/data/**'
               - 'spack_repo/**'
+              - 'scripts/check-spack-versions'
               - '.github/actions/**'
               - '.github/workflows/spack.yml'
 

@@ -242,6 +242,10 @@ protected:
   bool enable_gridfunction_output = false;
   bool field_coefficients_initialized = false;
 
+  // Whether the ParaView boundary output has one copy of each interior boundary element for
+  // each of its sides (InteriorBoundaryOutput::TWO_SIDED).
+  bool two_sided_bdr_output = false;
+
   // How many / which fields to output.
   int output_delta_post = 0;                          // printing rate (TRANSIENT)
   int output_n_post = 0;                              // max printing (OTHER SOLVERS)
@@ -288,14 +292,28 @@ protected:
     return enable_gridfunction_output && ShouldWriteFields(step);
   }
 
-  // ParaView data collection: writing fields to disk for visualization.
-  // This is an optional, since ParaViewDataCollection has no default (empty) ctor,
-  // and we only want initialize it if ShouldWriteParaviewFields() returns true.
-  std::optional<CeedParaViewDataCollection> paraview;
-  std::optional<CeedParaViewDataCollection> paraview_bdr;
+  // ParaView data collections: writing fields to disk for visualization. There is one pair
+  // for each output subfolder (one for each excitation of a driven simulation), created on
+  // first use if ShouldWriteParaviewFields() returns true, and fields are written to the
+  // current pair. A collection holds the list of its data sets and the mesh in VTU format,
+  // but no fields.
+  struct ParaviewCollections
+  {
+    CeedParaViewDataCollection domain, boundary;
 
-  // Largest cycle written, so the final save never overwrites a step written out of order.
-  int paraview_max_cycle = -1;
+    // Largest cycle written, so the final save never overwrites a step written out of
+    // order.
+    int max_cycle = -1;
+
+    ParaviewCollections(const fs::path &domain_dir, const fs::path &boundary_dir,
+                        mfem::ParMesh &mesh)
+      : domain(domain_dir, &mesh), boundary(boundary_dir, &mesh)
+    {
+    }
+  };
+  std::map<std::string, ParaviewCollections> paraview_collections;
+  CeedParaViewDataCollection *paraview = nullptr, *paraview_bdr = nullptr;
+  int *paraview_max_cycle = nullptr;
 
   // MFEM grid function output details.
   std::string gridfunction_output_dir;
@@ -332,6 +350,8 @@ protected:
   // One immutable boundary lattice/trace plan is shared by every compatible ParaView
   // evaluator built for this PostOperator setup.
   std::shared_ptr<const FaceSamplingPlan> bdr_sampling_plan;
+  // Unit normals of the two-sided boundary output, into the side of each cell.
+  Vector bdr_output_normals;
   // Save-generation-scoped physical ND/RT/scalar traces shared by every compatible
   // boundary point evaluator. The cache keeps canonical side traces device-resident;
   // individual fields retain their legacy output routing.
@@ -364,7 +384,8 @@ protected:
 
 public:
   // Public overload for the driven solver only, that takes in an excitation index and
-  // sets the correct sub_folder_name path for the primary function above.
+  // sets the correct sub_folder_name path for the primary function above. The collections
+  // of the previous excitations are kept, so a sweep can switch between excitations.
   void InitializeParaviewDataCollection(int ex_idx)
     requires(solver_t == ProblemType::DRIVEN);
 
@@ -745,6 +766,9 @@ protected:
   void PrintSurfaceResponseCoverage(double output_index, int excitation) const;
   mutable bool surface_response_coverage_started = false;
 
+  // Flux linkage of each inductive lumped port at the current time step (transient only).
+  std::map<int, double> lumped_port_flux_linkage;
+
   // Reduced-coordinate outputs for adaptive online postprocessing: the electric energy
   // form, the factor R of the curls of the basis vectors (the time-averaged magnetic energy
   // is 1/4 |R y|² / ω²), the domain energy forms (electric in the basis, magnetic in the
@@ -798,6 +822,7 @@ protected:
   void MeasureLumpedPorts(const std::map<int, std::complex<double>> &port_voltages) const;
   void MeasureWavePorts() const;
   void MeasureFloquetPorts() const;
+  void MeasureFloquetPortsPlaneWave() const;
   void MeasureLumpedPortsEig() const;  // Depends: DomainFieldEnergy, LumpedPorts
   void MeasureSParameter() const;      // Depends: LumpedPorts, WavePorts, FloquetPorts
   void MeasureSurfaceFlux() const;
@@ -1175,8 +1200,11 @@ public:
   double MeasureAndPrintAll(int step, const Vector &a, const Vector &b, int idx)
     requires(solver_t == ProblemType::MAGNETOSTATIC);
 
+  // The flux linkage Φ = ∫ V dt of each inductive lumped port, from the time integrator,
+  // gives the inductor energy Φ² / (2 L).
   double MeasureAndPrintAll(int step, const Vector &e, const Vector &b, double time,
-                            double J_coef)
+                            double J_coef,
+                            const std::map<int, double> &lumped_port_flux_linkage)
     requires(solver_t == ProblemType::TRANSIENT);
 
   // Mode analysis: complex E-field tangential (ND) and normal (H1) eigenvectors,

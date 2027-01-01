@@ -161,6 +161,12 @@ ODE system which is solved along with the equation for the magnetic flux density
     \left(\begin{matrix}\dot{\bm{E}}\\ \bm{E} \\ \bm{B} \end{matrix}\right) \,.
 ```
 
+For each lumped port ``j`` with an inductance ``L_j``, the state also holds the flux linkage
+``\Phi_j(t) = \int_0^t V_j\,dt'``, with ``V_j`` the port voltage of ``\bm{E}``. Its rows,
+``\dot{\Phi}_j = V_j(\bm{E})``, are lower triangular like those of ``\bm{B}``, so the block
+elimination below is unchanged. ``\Phi_j`` gives the instantaneous inductor energy
+``\Phi_j^2 / (2L_j)``.
+
 The first-order ODE system formulation is chosen to take advantage of implicit adaptive
 time-stepping integration schemes. The ``3 \times 3`` system can be block-eliminated to
 avoid an expensive coupled block system solve. It offers the additional benefit
@@ -615,6 +621,35 @@ specifying an offset distance ``d`` for each wave port:
 Lumped and Floquet ports have ``d = 0``, so the S-parameters between a wave port and a port of
 another type carry the factor of the wave port once, whichever of the two is excited.
 
+With a [Floquet wave vector](#Floquet-periodic-boundary-conditions) ``\bm{k}_p``, the
+solution and the field output are the periodic envelope ``\bm{E}_p`` of the physical field
+``\bm{E}``, while lumped ports, wave ports, surface currents, and current dipoles are
+defined for ``\bm{E}``. Their sources, S-parameters, and voltages include the Floquet phase
+``e^{-i \bm{k}_p \cdot \bm{x}}`` between the two. The phase of the S-parameters between a
+lumped or wave port and a Floquet port therefore depends on the origin of the mesh
+coordinates. At periodic boundaries:
+
+  - A lumped port, wave port, or surface current which goes through the cell from one side
+    to the opposite one continues in the neighboring cells with their phases. It takes the
+    phase of the part of ``\bm{k}_p`` perpendicular to this direction. Along it, lumped
+    ports and surface currents are uniform in ``\bm{E}_p``. The phase of such a port to
+    others depends on the origin of the mesh coordinates along this direction, as for a
+    Floquet port. With `"FloquetReferenceFrequency"`, a wave vector longer by a reciprocal
+    lattice vector along the port describes another port.
+  - The mode of such a wave port depends on the component of ``\bm{k}_p`` along this
+    direction, but is calculated without it. A warning is printed if it is not zero.
+  - The parts of a port or surface current which is cut by the sides of the cell are joined
+    across them. Its phase is that of the copy which contains the part with the lowest
+    corner (the lowest ``x``, then ``y``, then ``z`` coordinate). A uniform lumped port can
+    only be cut along its `"Direction"`, and a coaxial one not at all.
+  - Elements or areas of the same port which do not touch each other are joined each by
+    itself, so the sides of the cell must not separate them. The same holds for the two
+    `"PolarityAttributes"` of a wave port.
+
+Wave ports which touch second-order absorbing boundaries do not include the phase, and a
+warning is printed. They lose power, as they only partly couple to their own mode, and their
+phase to other ports is wrong.
+
 ## Adaptive driven solver and reduced-order modeling
 
 The driven solver assembles a frequency-dependent linear system of the form
@@ -823,6 +858,10 @@ they inherit the error of the linear solver. If
 to `"AdaptiveTol"`, the interpolation can become ill-conditioned and *Palace* may warn
 about rank-deficient minimal rational interpolation matrices. In that case, tighten the
 linear solver tolerance, loosen the adaptive tolerance, or validate with a uniform solve.
+Near high-Q resonances, where the samples are dominated by the same few modes, the
+linearized state of a new sample can even be in the span of those of the previous samples,
+to round-off: the sample is then a support point of the interpolation, which does not
+suggest it again, but adds no direction to it.
 
 ## Other boundary conditions
 
@@ -919,7 +958,11 @@ Z_s = \frac{1}{\delta\sigma}\left(\frac{\sinh{\nu}+\sin{\nu}}{\cosh{\nu}-\cos{\n
 ```
 
 where ``\nu = h/\delta`` and ``h`` is the layer thickness. This model correctly produces the
-DC limit when ``h\ll\delta``.
+DC limit when ``h\ll\delta``. Both are ``Z_s = i\omega\mu/k`` and ``Z_s\coth(kh/2)`` with
+``k^2 = i\omega\mu\sigma``, ``k = (1+i)/\delta``, which hold for a complex conductivity as
+well: *Palace* evaluates them with
+``k^2 = i\omega\mu(\sigma + i\omega\epsilon_0\epsilon(\omega))`` when the conductor has a
+permittivity. For a London superconductor, ``Z_s = i\omega\mu\lambda_L\coth(h/2\lambda_L)``.
 
 ## Energy-participation ratios
 
@@ -4653,7 +4696,9 @@ V_i &= 0 \,,\; \bm{x}\in\Gamma_j \,,\; j\neq i \,.
 \end{aligned}
 ```
 
-The energy of the electric field associated with any solution is
+The unit voltage on ``\Gamma_i`` is that of the nondimensionalization,
+``\sqrt{Z_0} \approx 19.41`` V, reported in `terminal-V.csv`. The energy of the electric
+field associated with any solution is
 
 ```math
 \mathcal{E}(V_i) = \frac{1}{2}\int_\Omega\varepsilon_r\bm{E}_i\cdot\bm{E}_i\,dV
@@ -4680,8 +4725,9 @@ potential formulation:
 \end{aligned}
 ```
 
-For each port with boundary ``\Gamma_i``, a unit source surface current ``\bm{J}_s^{inc}``
-is applied, yielding an associated vector potential solution ``\bm{A}_i(\bm{x})``.
+For each port with boundary ``\Gamma_i``, a unit source surface current ``\bm{J}_s^{inc}``,
+with a total current of ``1/\sqrt{Z_0} \approx 51.5`` mA reported in `terminal-I.csv`, is
+applied, yielding an associated vector potential solution ``\bm{A}_i(\bm{x})``.
 Homogeneous Dirichlet boundary conditions ``\bm{n}\times\bm{A}_i=0`` are also imposed on
 specified surfaces of the model. The magnetic field energy associated with any solution is
 

@@ -174,7 +174,7 @@ set(EXTERN_PETSC_GIT_BRANCH
   "Git branch for external PETSc build"
 )
 set(EXTERN_PETSC_GIT_TAG
-  "v3.26.1" CACHE STRING
+  "v3.26.2" CACHE STRING
   "Git tag for external PETSc build"
 )
 
@@ -190,6 +190,20 @@ set(EXTERN_SCALAPACK_GIT_BRANCH
 set(EXTERN_SCALAPACK_GIT_TAG
   "v2.2.3" CACHE STRING
   "Git tag for external ScaLAPACK build"
+)
+
+# Scotch (PT-Scotch)
+set(EXTERN_SCOTCH_URL
+  "https://gitlab.inria.fr/scotch/scotch.git" CACHE STRING
+  "URL for external Scotch build"
+)
+set(EXTERN_SCOTCH_GIT_BRANCH
+  "master" CACHE STRING
+  "Git branch for external Scotch build"
+)
+set(EXTERN_SCOTCH_GIT_TAG
+  "v7.0.19" CACHE STRING
+  "Git tag for external Scotch build"
 )
 
 # SLEPc

@@ -8,6 +8,7 @@
 #include <memory>
 #include <vector>
 #include <mfem.hpp>
+#include "models/floquetphase.hpp"
 
 namespace palace
 {
@@ -32,8 +33,13 @@ public:
   double moment;           // Dipole moment magnitude
   mfem::Vector center;     // Dipole center position
 
-  // Coefficient stored with data given unique status of delta coefficient.
-  mfem::VectorDeltaCoefficient coef;  // Vector coefficient for dipole source
+  // Coefficients stored with data given unique status of delta coefficient: the source, and
+  // its imaginary part with a Floquet phase.
+  mfem::VectorDeltaCoefficient coef, coef_imag;
+
+  // The Floquet phase of the source, if it has one.
+  FloquetPhase floquet_phase;
+
 public:
   CurrentDipoleData(const config::CurrentDipoleData &data, const mfem::ParMesh &mesh,
                     const class Units &units);
@@ -65,9 +71,18 @@ public:
   auto Size() const { return dipoles.size(); }
   bool Empty() const { return dipoles.empty(); }
 
+  // Give the dipoles the phase of the Floquet wave vector.
+  void SetUpFloquetPhase(const MaterialOperator &mat_op);
+  bool HasFloquetPhase() const;
+
   // Add integrators directly to a LinearForm
   void AddExcitationDomainIntegrator(int idx, mfem::LinearForm &rhs);
-  void AddExcitationDomainIntegrators(mfem::LinearForm &rhs);
+
+  // Add the integrators of all dipoles, those of the imaginary part to rhs_imag,
+  // which is only used with a Floquet phase. The angular frequency is only used if it
+  // depends on it.
+  void AddExcitationDomainIntegrators(mfem::LinearForm &rhs, mfem::LinearForm *rhs_imag,
+                                      double omega);
 };
 
 }  // namespace palace

@@ -22,6 +22,7 @@
 #include "communication.hpp"
 #include "permittivitymodel.hpp"
 #include "units.hpp"
+#include "utils/conductivitymodel.hpp"
 #include "utils/constants.hpp"
 #include "utils/enum_string.hpp"
 
@@ -58,6 +59,7 @@ PALACE_JSON_SERIALIZE_ENUM(TimeSteppingScheme)
 PALACE_JSON_SERIALIZE_ENUM(Excitation)
 PALACE_JSON_SERIALIZE_ENUM(LinearSolver)
 PALACE_JSON_SERIALIZE_ENUM(KrylovSolver)
+PALACE_JSON_SERIALIZE_ENUM(MultigridCycle)
 PALACE_JSON_SERIALIZE_ENUM(MultigridCoarsening)
 PALACE_JSON_SERIALIZE_ENUM(PreconditionerSide)
 PALACE_JSON_SERIALIZE_ENUM(PMLSubdomainSolver)
@@ -67,6 +69,7 @@ PALACE_JSON_SERIALIZE_ENUM(Orthogonalization)
 PALACE_JSON_SERIALIZE_ENUM(DomainOrthogonalizationWeight)
 PALACE_JSON_SERIALIZE_ENUM(Device)
 PALACE_JSON_SERIALIZE_ENUM(InactivePortMode)
+PALACE_JSON_SERIALIZE_ENUM(InteriorBoundaryOutput)
 }  // namespace palace
 
 namespace palace::config
@@ -253,6 +256,15 @@ ProblemData::ProblemData(const json &problem)
     output_formats.paraview = output_formats_it->value("Paraview", output_formats.paraview);
     output_formats.gridfunction =
         output_formats_it->value("GridFunction", output_formats.gridfunction);
+    output_formats.interior_boundaries =
+        output_formats_it->value("InteriorBoundaries", output_formats.interior_boundaries);
+    if (output_formats.interior_boundaries == InteriorBoundaryOutput::TWO_SIDED &&
+        !output_formats.paraview)
+    {
+      Mpi::Warning("config[\"Problem\"][\"OutputFormats\"][\"InteriorBoundaries\"] has no "
+                   "effect without ParaView output, as it only applies to the ParaView "
+                   "boundary data collection!\n");
+    }
   }
 }
 
@@ -328,6 +340,106 @@ ModelData::ModelData(const json &model)
   refinement = ParseOptional<RefinementData>(model, "Refinement");
 }
 
+namespace
+{
+
+// Parse the object form {"HighFrequencyLimit", "Terms"} of a frequency-dependent relative
+// permittivity, with angular rates in rad/s.
+PermittivityModelData ParsePermittivityModel(const json &permittivity)
+{
+  PermittivityModelData model;
+  model.eps_inf = ParseFiniteNumber(permittivity, "HighFrequencyLimit");
+  const auto &terms = permittivity.at("Terms");
+  MFEM_VERIFY(terms.is_array() && !terms.empty(),
+              "Permittivity \"Terms\" must be a nonempty array!");
+  constexpr double ghz_to_angular_si = 2.0 * std::numbers::pi * 1.0e9;
+  for (const auto &term : terms)
+  {
+    const std::string type = term.at("Type").get<std::string>();
+    if (type == "Drude")
+    {
+      model.terms.push_back(
+          DrudeData{ghz_to_angular_si * ParseFiniteNumber(term, "PlasmaFrequency"),
+                    ghz_to_angular_si * ParseFiniteNumber(term, "CollisionFrequency")});
+    }
+    else if (type == "Debye")
+    {
+      model.terms.push_back(DebyeData{ParseFiniteNumber(term, "DeltaPermittivity"),
+                                      ParseFiniteNumber(term, "RelaxationTime") * 1.0e-9});
+    }
+    else if (type == "Lorentz")
+    {
+      model.terms.push_back(
+          LorentzData{ParseFiniteNumber(term, "DeltaPermittivity"),
+                      ghz_to_angular_si * ParseFiniteNumber(term, "ResonanceFrequency"),
+                      ghz_to_angular_si * ParseFiniteNumber(term, "DampingFrequency")});
+    }
+    else if (type == "PoleResidue")
+    {
+      model.terms.push_back(
+          PermittivityPoleData{ParseComplexNumber(term.at("Pole"), "Pole"),
+                               ParseComplexNumber(term.at("Residue"), "Residue")});
+    }
+    else if (type == "DjordjevicSarkar")
+    {
+      model.terms.push_back(DjordjevicSarkarData{
+          ParseFiniteNumber(term, "Strength"),
+          ghz_to_angular_si * ParseFiniteNumber(term, "LowerFrequency"),
+          ghz_to_angular_si * ParseFiniteNumber(term, "UpperFrequency")});
+    }
+    else if (type == "MattisBardeen")
+    {
+      // The gap Δ(T) [eV], or that of the weak-coupling BCS theory at the critical
+      // temperature [K].
+      constexpr double ev_to_angular = electromagnetics::e_ / electromagnetics::hbar_;
+      constexpr double kelvin_to_angular = electromagnetics::kB_ / electromagnetics::hbar_;
+      const double T = ParseFiniteNumber(term, "Temperature");
+      MFEM_VERIFY(term.contains("Gap") != term.contains("CriticalTemperature"),
+                  "MattisBardeen permittivity term requires one of \"Gap\" and "
+                  "\"CriticalTemperature\"!");
+      double omega_gap;
+      if (term.contains("Gap"))
+      {
+        omega_gap = ev_to_angular * ParseFiniteNumber(term, "Gap");
+      }
+      else
+      {
+        const double Tc = ParseFiniteNumber(term, "CriticalTemperature");
+        MFEM_VERIFY(Tc > 0.0 && T >= 0.0 && T < Tc,
+                    "MattisBardeen Temperature must be below the CriticalTemperature!");
+        omega_gap = kelvin_to_angular * conductivity::BCS_GAP_RATIO * Tc *
+                    conductivity::BCSGapRatio(T / Tc);
+      }
+      model.terms.push_back(MattisBardeenData{
+          ParseFiniteNumber(term, "NormalConductivity") / electromagnetics::epsilon0_,
+          omega_gap, kelvin_to_angular * T});
+    }
+    else if (type == "TabulatedConductivity")
+    {
+      TabulatedConductivityData data;
+      data.omega = term.at("Frequency").get<std::vector<double>>();
+      data.sigma1 = term.at("Sigma1").get<std::vector<double>>();
+      data.sigma2 = term.at("Sigma2").get<std::vector<double>>();
+      std::ranges::transform(data.omega, data.omega.begin(),
+                             [](double f) { return ghz_to_angular_si * f; });
+      for (auto *sigma : {&data.sigma1, &data.sigma2})
+      {
+        std::ranges::transform(*sigma, sigma->begin(),
+                               [](double x) { return x / electromagnetics::epsilon0_; });
+      }
+      model.terms.push_back(std::move(data));
+    }
+    else
+    {
+      MFEM_ABORT("Unknown permittivity term Type \"" << type << "\"!");
+    }
+  }
+  permittivity::CheckTerms(model.eps_inf, model.terms);
+  return model;
+}
+
+}  // namespace
+
 MaterialData::MaterialData(const json &domain)
 {
   attributes = domain.at("Attributes").get<std::vector<int>>();  // Required
@@ -344,53 +456,9 @@ MaterialData::MaterialData(const json &domain)
     return;
   }
 
-  epsilon_r =
-      SymmetricMatrixData<3>(ParseFiniteNumber(*permittivity, "HighFrequencyLimit"));
-  const auto &terms = permittivity->at("Terms");
-  MFEM_VERIFY(terms.is_array() && !terms.empty(),
-              "Material permittivity \"Terms\" must be a nonempty array!");
-  constexpr double ghz_to_angular_si = 2.0 * std::numbers::pi * 1.0e9;
-  for (const auto &term : terms)
-  {
-    const std::string type = term.at("Type").get<std::string>();
-    if (type == "Drude")
-    {
-      permittivity_terms.push_back(
-          DrudeData{ghz_to_angular_si * ParseFiniteNumber(term, "PlasmaFrequency"),
-                    ghz_to_angular_si * ParseFiniteNumber(term, "CollisionFrequency")});
-    }
-    else if (type == "Debye")
-    {
-      permittivity_terms.push_back(
-          DebyeData{ParseFiniteNumber(term, "DeltaPermittivity"),
-                    ParseFiniteNumber(term, "RelaxationTime") * 1.0e-9});
-    }
-    else if (type == "Lorentz")
-    {
-      permittivity_terms.push_back(
-          LorentzData{ParseFiniteNumber(term, "DeltaPermittivity"),
-                      ghz_to_angular_si * ParseFiniteNumber(term, "ResonanceFrequency"),
-                      ghz_to_angular_si * ParseFiniteNumber(term, "DampingFrequency")});
-    }
-    else if (type == "PoleResidue")
-    {
-      permittivity_terms.push_back(
-          PermittivityPoleData{ParseComplexNumber(term.at("Pole"), "Pole"),
-                               ParseComplexNumber(term.at("Residue"), "Residue")});
-    }
-    else if (type == "DjordjevicSarkar")
-    {
-      permittivity_terms.push_back(DjordjevicSarkarData{
-          ParseFiniteNumber(term, "Strength"),
-          ghz_to_angular_si * ParseFiniteNumber(term, "LowerFrequency"),
-          ghz_to_angular_si * ParseFiniteNumber(term, "UpperFrequency")});
-    }
-    else
-    {
-      MFEM_ABORT("Unknown material permittivity term Type \"" << type << "\"!");
-    }
-  }
-  permittivity::CheckTerms(epsilon_r.s[0], permittivity_terms);
+  auto model = ParsePermittivityModel(*permittivity);
+  epsilon_r = SymmetricMatrixData<3>(model.eps_inf);
+  permittivity_terms = std::move(model.terms);
 }
 
 namespace
@@ -653,6 +721,8 @@ CurrentDipoleData::CurrentDipoleData(const json &source)
 
 PlaneWaveData::PlaneWaveData(const json &source)
 {
+  excitation = source.at("Excitation");  // Required
+  MFEM_VERIFY(excitation > 0, "\"Excitation\" of a plane wave must be positive!");
   attributes = source.at("Attributes").get<std::vector<int>>();  // Required
   std::ranges::sort(attributes);
   auto ParseDirection = [](const json &dir)
@@ -681,6 +751,15 @@ DomainData::DomainData(const json &domains)
                                                        "\"CurrentDipole\" source");
   plane_wave =
       ParseOptionalMap<PlaneWaveData>(domains, "PlaneWave", "\"PlaneWave\" source");
+  std::map<int, int> plane_wave_excitations;
+  for (const auto &[idx, data] : plane_wave)
+  {
+    auto [it, inserted] = plane_wave_excitations.try_emplace(data.excitation, idx);
+    MFEM_VERIFY(inserted, "Plane waves "
+                              << it->second << " and " << idx
+                              << " have the same \"Excitation\" " << data.excitation
+                              << ": an excitation can have only one plane wave!");
+  }
   postpro = ParseOptional<DomainPostData>(domains, "Postprocessing");
   if (auto it = domains.find("PML"); it != domains.end())
   {
@@ -758,7 +837,22 @@ ConductivityData::ConductivityData(const json &boundary)
 {
   attributes = boundary.at("Attributes").get<std::vector<int>>();  // Required
   std::ranges::sort(attributes);
-  sigma = boundary.at("Conductivity");  // Required
+  MFEM_VERIFY(boundary.contains("Conductivity") || boundary.contains("Permittivity"),
+              "Conductivity boundary requires \"Conductivity\" or \"Permittivity\"!");
+  sigma = boundary.value("Conductivity", sigma);
+  if (const auto it = boundary.find("Permittivity"); it != boundary.end())
+  {
+    if (it->is_object())
+    {
+      permittivity = ParsePermittivityModel(*it);
+    }
+    else
+    {
+      permittivity = PermittivityModelData{it->get<double>()};
+      MFEM_VERIFY(std::isfinite(permittivity->eps_inf) && permittivity->eps_inf > 0.0,
+                  "Conductivity boundary \"Permittivity\" must be positive!");
+    }
+  }
   mu_r = boundary.value("Permeability", mu_r);
   h = boundary.value("Thickness", h);
   external = boundary.value("External", external);
@@ -1722,7 +1816,8 @@ BoundaryPostData::BoundaryPostData(const json &postpro)
   attributes.shrink_to_fit();
 }
 
-BoundaryData::BoundaryData(const json &boundaries)
+BoundaryData::BoundaryData(const json &boundaries,
+                           const std::map<int, PlaneWaveData> &plane_wave)
 {
   // PEC can be specified as "PEC" or "Ground".
   auto pec_it = boundaries.find("PEC");
@@ -1769,11 +1864,12 @@ BoundaryData::BoundaryData(const json &boundaries)
   postpro = ParseOptional<BoundaryPostData>(boundaries, "Postprocessing");
 
   // Normalize excitation indices: upgrade excitation=1 to excitation=port_idx when
-  // calculating S-parameters (each port has a single excitation) and indices are valid.
-  // Flux loops (magnetostatic) form their own excitation space, normalized the same way for
-  // the inductance matrix.
+  // calculating S-parameters (each port has a single excitation, and there are no plane
+  // waves) and indices are valid. Flux loops (magnetostatic) form their own excitation
+  // space, normalized the same way for the inductance matrix.
   if (auto groups = GroupByExcitation(lumpedport, waveport, floquetport);
-      SingleSourceExcitations(groups) && SingleSourceExcitationsMatchIndices(groups))
+      plane_wave.empty() && SingleSourceExcitations(groups) &&
+      SingleSourceExcitationsMatchIndices(groups))
   {
     UpgradeUnitExcitation(lumpedport, waveport, floquetport);
   }
@@ -1832,6 +1928,21 @@ BoundaryData::BoundaryData(const json &boundaries)
   std::ranges::sort(attributes);
   attributes.erase(std::ranges::unique(attributes).begin(), attributes.end());
   attributes.shrink_to_fit();
+}
+
+std::vector<int> BoundaryData::GetPeriodicAttributes() const
+{
+  std::vector<int> attr_list;
+  for (const auto &data : periodic.boundary_pairs)
+  {
+    attr_list.insert(attr_list.end(), data.donor_attributes.begin(),
+                     data.donor_attributes.end());
+    attr_list.insert(attr_list.end(), data.receiver_attributes.begin(),
+                     data.receiver_attributes.end());
+  }
+  std::ranges::sort(attr_list);
+  attr_list.erase(std::ranges::unique(attr_list).begin(), attr_list.end());
+  return attr_list;
 }
 
 std::vector<int> BoundaryData::GetMetalSheetAttributes() const
@@ -3193,6 +3304,7 @@ LinearSolverData::LinearSolverData(const json &linear)
   mg_smooth_sf_max = linear.value("MGSmoothEigScaleMax", mg_smooth_sf_max);
   mg_smooth_sf_min = linear.value("MGSmoothEigScaleMin", mg_smooth_sf_min);
   mg_smooth_cheby_4th = linear.value("MGSmoothChebyshev4th", mg_smooth_cheby_4th);
+  mg_cycle = linear.value("MGCycleType", mg_cycle);
 
   // Preconditioner-specific options.
   pc_mat_real = linear.value("PCMatReal", pc_mat_real);
@@ -3290,6 +3402,13 @@ SolverData::SolverData(const json &solver)
   linear = ParseOptional<LinearSolverData>(solver, "Linear");
 }
 
+SensitivityData::SensitivityData(const json &sensitivity)
+{
+  enabled = true;
+  velocities = sensitivity.value("Velocities", velocities);
+  gradient = sensitivity.value("Gradient", gradient);
+}
+
 int GetNumSteps(double start, double end, double delta)
 {
   MFEM_VERIFY(delta > 0.0 && end >= start,
@@ -3332,7 +3451,8 @@ std::pair<std::array<double, 3>, CoordinateSystem> ParseStringAsDirection(std::s
   }
 }
 
-std::optional<std::string> Validate(const BoundaryData &boundaries)
+std::optional<std::string> Validate(const BoundaryData &boundaries,
+                                    const std::map<int, PlaneWaveData> &plane_wave)
 {
   std::ostringstream errors;
 
@@ -3343,76 +3463,51 @@ std::optional<std::string> Validate(const BoundaryData &boundaries)
   }
 
   // Check for duplicate indices across LumpedPort, WavePort, FloquetPort,
-  // SurfaceCurrent, FluxLoop, Terminal, PrescribedPotential.
+  // SurfaceCurrent, FluxLoop, Terminal, PrescribedPotential: the "x-palace-index-pool" of
+  // $defs/SourceIndex.
   std::map<int, std::string> index_map;
-  for (const auto &[idx, data] : boundaries.lumpedport)
+  auto CheckIndices = [&](const auto &sources, const std::string &name)
   {
-    auto [it, inserted] = index_map.try_emplace(idx, "LumpedPort");
-    if (!inserted)
+    for (const auto &[idx, data] : sources)
     {
-      errors << "Duplicate \"Index\": " << idx << " in " << it->second
-             << " and LumpedPort\n";
+      auto [it, inserted] = index_map.try_emplace(idx, name);
+      if (!inserted)
+      {
+        errors << "Duplicate \"Index\": " << idx << " in " << it->second << " and " << name
+               << "\n";
+      }
     }
-  }
-  for (const auto &[idx, data] : boundaries.waveport)
-  {
-    auto [it, inserted] = index_map.try_emplace(idx, "WavePort");
-    if (!inserted)
-    {
-      errors << "Duplicate \"Index\": " << idx << " in " << it->second << " and WavePort\n";
-    }
-  }
-  for (const auto &[idx, data] : boundaries.current)
-  {
-    auto [it, inserted] = index_map.try_emplace(idx, "SurfaceCurrent");
-    if (!inserted)
-    {
-      errors << "Duplicate \"Index\": " << idx << " in " << it->second
-             << " and SurfaceCurrent\n";
-    }
-  }
-  for (const auto &[idx, data] : boundaries.fluxloop)
-  {
-    auto [it, inserted] = index_map.try_emplace(idx, "FluxLoop");
-    if (!inserted)
-    {
-      errors << "Duplicate \"Index\": " << idx << " in " << it->second << " and FluxLoop\n";
-    }
-  }
-  for (const auto &[idx, data] : boundaries.floquetport)
-  {
-    auto [it, inserted] = index_map.try_emplace(idx, "FloquetPort");
-    if (!inserted)
-    {
-      errors << "Duplicate \"Index\": " << idx << " in " << it->second
-             << " and FloquetPort\n";
-    }
-  }
-  for (const auto &[idx, data] : boundaries.terminal)
-  {
-    auto [it, inserted] = index_map.try_emplace(idx, "Terminal");
-    if (!inserted)
-    {
-      errors << "Duplicate \"Index\": " << idx << " in " << it->second << " and Terminal\n";
-    }
-  }
-  for (const auto &[idx, data] : boundaries.prescribed_potential)
-  {
-    auto [it, inserted] = index_map.try_emplace(idx, "PrescribedPotential");
-    if (!inserted)
-    {
-      errors << "Duplicate \"Index\": " << idx << " in " << it->second
-             << " and PrescribedPotential\n";
-    }
-  }
+  };
+  CheckIndices(boundaries.lumpedport, "LumpedPort");
+  CheckIndices(boundaries.waveport, "WavePort");
+  CheckIndices(boundaries.current, "SurfaceCurrent");
+  CheckIndices(boundaries.fluxloop, "FluxLoop");
+  CheckIndices(boundaries.floquetport, "FloquetPort");
+  CheckIndices(boundaries.terminal, "Terminal");
+  CheckIndices(boundaries.prescribed_potential, "PrescribedPotential");
 
   // Check excitation indices match port indices for S-parameter calculation, and flux loop
-  // indices for the inductance matrix.
+  // indices for the inductance matrix. With plane waves, the excitation indices of the
+  // ports are kept as given (see BoundaryData), and only Floquet ports have S-parameters:
+  // those of the excitations of single plane waves, next to those of single ports, which
+  // must then give their "Index", unless a port shares the excitation of a plane wave.
   if (auto groups = GroupByExcitation(boundaries.lumpedport, boundaries.waveport,
                                       boundaries.floquetport);
-      SingleSourceExcitations(groups) && !SingleSourceExcitationsMatchIndices(groups))
+      plane_wave.empty() && SingleSourceExcitations(groups) &&
+      !SingleSourceExcitationsMatchIndices(groups))
   {
     errors << "\"Excitation\" must match \"Index\" for single ports to avoid ambiguity\n";
+  }
+  else if (!plane_wave.empty() && !boundaries.floquetport.empty() &&
+           SingleSourceExcitations(groups) &&
+           std::ranges::none_of(plane_wave, [&groups](const auto &pw)
+                                { return groups.contains(pw.second.excitation); }) &&
+           !std::ranges::all_of(groups,
+                                [](const auto &x) { return x.first == x.second[0]; }))
+  {
+    errors << "\"Excitation\" must match \"Index\" for single ports next to plane waves "
+              "with Floquet ports, to avoid ambiguity in the Floquet port S-parameters "
+              "(\"Excitation\": true is excitation 1 with plane waves)\n";
   }
   if (auto groups = GroupByExcitation(boundaries.fluxloop);
       SingleSourceExcitations(groups) && !SingleSourceExcitationsMatchIndices(groups))
@@ -3464,6 +3559,61 @@ constexpr SymmetricMatrixData<N> &operator/=(SymmetricMatrixData<N> &data, doubl
 inline auto LengthScaler(const Units &units)
 {
   return [Lc0 = units.GetMeshLengthRelativeScale()](double val) { return val / Lc0; };
+}
+
+// Angular rates and times of permittivity terms to the nondimensional time unit.
+void NondimensionalizePermittivityTerms(const Units &units,
+                                        std::vector<PermittivityTermData> &terms)
+{
+  const double tc_seconds = 1.0e-9 * units.GetScaleFactor<Units::ValueType::TIME>();
+  for (auto &term : terms)
+  {
+    std::visit(
+        [tc_seconds](auto &t)
+        {
+          using T = std::decay_t<decltype(t)>;
+          if constexpr (std::is_same_v<T, DrudeData>)
+          {
+            t.omega_p *= tc_seconds;
+            t.gamma *= tc_seconds;
+          }
+          else if constexpr (std::is_same_v<T, DebyeData>)
+          {
+            t.tau /= tc_seconds;
+          }
+          else if constexpr (std::is_same_v<T, LorentzData>)
+          {
+            t.omega_0 *= tc_seconds;
+            t.gamma *= tc_seconds;
+          }
+          else if constexpr (std::is_same_v<T, PermittivityPoleData>)
+          {
+            t.pole *= tc_seconds;
+            t.residue *= tc_seconds;
+          }
+          else if constexpr (std::is_same_v<T, DjordjevicSarkarData>)
+          {
+            t.omega_lower *= tc_seconds;
+            t.omega_upper *= tc_seconds;
+          }
+          else if constexpr (std::is_same_v<T, MattisBardeenData>)
+          {
+            t.sigma_n *= tc_seconds;
+            t.omega_gap *= tc_seconds;
+            t.omega_T *= tc_seconds;
+          }
+          else
+          {
+            static_assert(std::is_same_v<T, TabulatedConductivityData>);
+            for (auto *v : {&t.omega, &t.sigma1, &t.sigma2})
+            {
+              std::ranges::transform(*v, v->begin(),
+                                     [tc_seconds](double x) { return x * tc_seconds; });
+            }
+          }
+        },
+        term);
+  }
 }
 
 }  // namespace
@@ -3547,40 +3697,7 @@ void Nondimensionalize(const Units &units, MaterialData &data)
 {
   data.sigma /= units.GetScaleFactor<Units::ValueType::CONDUCTIVITY>();
   data.lambda_L /= units.GetMeshLengthRelativeScale();
-  const double tc_seconds = 1.0e-9 * units.GetScaleFactor<Units::ValueType::TIME>();
-  for (auto &term : data.permittivity_terms)
-  {
-    std::visit(
-        [tc_seconds](auto &t)
-        {
-          using T = std::decay_t<decltype(t)>;
-          if constexpr (std::is_same_v<T, DrudeData>)
-          {
-            t.omega_p *= tc_seconds;
-            t.gamma *= tc_seconds;
-          }
-          else if constexpr (std::is_same_v<T, DebyeData>)
-          {
-            t.tau /= tc_seconds;
-          }
-          else if constexpr (std::is_same_v<T, LorentzData>)
-          {
-            t.omega_0 *= tc_seconds;
-            t.gamma *= tc_seconds;
-          }
-          else if constexpr (std::is_same_v<T, PermittivityPoleData>)
-          {
-            t.pole *= tc_seconds;
-            t.residue *= tc_seconds;
-          }
-          else
-          {
-            t.omega_lower *= tc_seconds;
-            t.omega_upper *= tc_seconds;
-          }
-        },
-        term);
-  }
+  NondimensionalizePermittivityTerms(units, data.permittivity_terms);
 }
 
 void Nondimensionalize(const Units &units, ProbeData &data)
@@ -3602,6 +3719,10 @@ void Nondimensionalize(const Units &units, ConductivityData &data)
 {
   data.sigma /= units.GetScaleFactor<Units::ValueType::CONDUCTIVITY>();
   data.h /= units.GetMeshLengthRelativeScale();
+  if (data.permittivity)
+  {
+    NondimensionalizePermittivityTerms(units, data.permittivity->terms);
+  }
 }
 
 void Nondimensionalize(const Units &units, ImpedanceData &data)

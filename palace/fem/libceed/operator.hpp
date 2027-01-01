@@ -111,8 +111,8 @@ public:
 // one both operators were assembled from) are packed over that subset, with the elements
 // they leave out applied separately. The inputs must remain structurally unchanged and
 // unrescaled after ownership transfer, including through retained aliases or raw CEED
-// handles. Passive QData values remain shared and may be updated. Borrowed operators should
-// use ComplexWrapperOperator.
+// handles. Passive QData values remain shared and may be updated, if their tensors stay
+// symmetric. Borrowed operators should use ComplexWrapperOperator.
 std::unique_ptr<ComplexWrapperOperator>
 CreateComplexOperator(std::unique_ptr<palace::Operator> &&Ar,
                       std::unique_ptr<palace::Operator> &&Ai,

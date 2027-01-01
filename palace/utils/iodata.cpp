@@ -280,7 +280,7 @@ IoData::IoData(const nlohmann::json &config, bool print) : units(1.0, 1.0), init
   auto boundaries_it = config.find("Boundaries");
   MFEM_VERIFY(boundaries_it != config.end(),
               "\"Boundaries\" must be specified in the configuration file!");
-  boundaries = config::BoundaryData(*boundaries_it);
+  boundaries = config::BoundaryData(*boundaries_it, domains.plane_wave);
   if (auto pml_it = boundaries_it->find("PML"); pml_it != boundaries_it->end())
   {
     // The entries of the PML extruded from boundaries are the last PML blocks.
@@ -292,13 +292,17 @@ IoData::IoData(const nlohmann::json &config, bool print) : units(1.0, 1.0), init
       domains.pml.emplace_back((*pml_it)[i], true).extrusion.entry = static_cast<int>(i);
     }
   }
-  if (auto err = config::Validate(boundaries))
+  if (auto err = config::Validate(boundaries, domains.plane_wave))
   {
     MFEM_ABORT("Configuration file validation failed!\n  " << *err);
   }
   if (auto solver_it = config.find("Solver"); solver_it != config.end())
   {
     solver = config::SolverData(*solver_it);
+  }
+  if (auto sensitivity_it = config.find("Sensitivity"); sensitivity_it != config.end())
+  {
+    sensitivity = config::SensitivityData(*sensitivity_it);
   }
 
   // Check for unsupported sections. Work on a copy since we don't own the input.
@@ -309,6 +313,7 @@ IoData::IoData(const nlohmann::json &config, bool print) : units(1.0, 1.0), init
     remaining.erase("Domains");
     remaining.erase("Boundaries");
     remaining.erase("Solver");
+    remaining.erase("Sensitivity");
     MFEM_VERIFY(remaining.empty(), "Found an unsupported configuration file section!\n"
                                        << remaining.dump(2));
   }
@@ -718,6 +723,39 @@ void IoData::CheckConfiguration()
     WarnPermittivityModelDefects();
   }
 
+  // The tables of the conductor terms of the materials and of the conductivity boundaries
+  // contain the frequencies of the simulation: the samples, the frequency of a boundary
+  // mode, or the target range of an eigenmode simulation.
+  std::vector<std::pair<double, std::string>> freqs;  // GHz, and its description
+  if (problem.type == ProblemType::DRIVEN)
+  {
+    for (double f : solver.driven.sample_f)
+    {
+      freqs.emplace_back(f, fmt::format("The frequency sample {:.6g} GHz", f));
+    }
+  }
+  else if (problem.type == ProblemType::BOUNDARYMODE)
+  {
+    const double f = solver.boundary_mode.freq;
+    freqs.emplace_back(f, fmt::format("Freq = {:.6g} GHz", f));
+  }
+  else if (problem.type == ProblemType::EIGENMODE)
+  {
+    const double f = solver.eigenmode.target, f_upper = solver.eigenmode.target_upper;
+    freqs.emplace_back(f, fmt::format("Target = {:.6g} GHz", f));
+    freqs.emplace_back(f_upper,
+                       fmt::format("TargetUpper = {:.6g} GHz{}", f_upper,
+                                   (f_upper == 3 * f) ? " (3 × Target by default)" : ""));
+  }
+  const auto conductor_terms = permittivity::ConductorTerms(domains, boundaries);
+  for (const auto &[f, name] : freqs)
+  {
+    MFEM_VERIFY(permittivity::GetConductorTermAccuracy(
+                    conductor_terms, 2.0 * std::numbers::pi * 1.0e9 * f) !=
+                    permittivity::ConductorTermAccuracy::OUTSIDE_TABLE,
+                name << " lies outside a TabulatedConductivity permittivity term!");
+  }
+
   // The anchor solves are part of adaptive driven circuit synthesis.
   if (problem.type != ProblemType::DRIVEN || !solver.driven.adaptive_circuit_synthesis)
   {
@@ -799,6 +837,21 @@ void IoData::CheckConfiguration()
     }
   }
 
+  // A far-field surface on a periodic boundary cuts through the periodic structure instead
+  // of enclosing it or crossing the cell over it, so its integral is not a far field.
+  {
+    const auto periodic = boundaries.GetPeriodicAttributes();
+    for (auto attr : boundaries.postpro.farfield.attributes)
+    {
+      MFEM_VERIFY(!std::ranges::binary_search(periodic, attr),
+                  "FarField attribute "
+                      << attr
+                      << " is a periodic boundary (a donor or receiver "
+                         "attribute of Boundaries.Periodic): the far-field "
+                         "surface must not lie on a periodic boundary!");
+    }
+  }
+
   // Check that the provided domain and boundary objects are all supported by the requested
   // problem type.
   if (problem.type == ProblemType::DRIVEN)
@@ -812,6 +865,35 @@ void IoData::CheckConfiguration()
           "Surface current and current dipole sources are added to every "
           "excitation, also to those with a plane wave: their radiation is part of "
           "the scattered field, its far field and the radar cross section!\n");
+    }
+    for (const auto &[idx, data] : domains.plane_wave)
+    {
+      // Not the structured binding: Clang cannot capture one in a lambda with OpenMP.
+      const int excitation = data.excitation;
+      std::vector<int> ports;
+      auto Add = [&](const auto &port_map)
+      {
+        for (const auto &[port_idx, port] : port_map)
+        {
+          if (port.excitation == excitation)
+          {
+            ports.push_back(port_idx);
+          }
+        }
+      };
+      Add(boundaries.lumpedport);
+      Add(boundaries.waveport);
+      Add(boundaries.floquetport);
+      if (!ports.empty())
+      {
+        std::ranges::sort(ports);
+        const bool plural = (ports.size() > 1);
+        Mpi::Warning("Port{} {} {} excited with plane wave {:d} (excitation {:d}): {} "
+                     "radiation is part of the scattered field, its far field and the "
+                     "radar cross section!\n",
+                     plural ? "s" : "", fmt::join(ports, ", "), plural ? "are" : "is", idx,
+                     excitation, plural ? "their" : "its");
+      }
     }
     // Driven (frequency) solver itself has no unsupported domain or boundary objects.
     // Can't synthesize non-LRC circuit (same conditions as eigenmode solver)
@@ -1333,6 +1415,21 @@ void IoData::CheckConfiguration()
                   solver.linear.mg_smooth_aux <= 0 || solver.linear.london_pc_shift > 0.0,
               "Magnetostatic simulations with \"MGAuxiliarySmoother\" require a positive "
               "\"LondonPCShift\"!");
+  // One-sided V-cycles make a nonsymmetric preconditioner, for GMRES and FGMRES only. By
+  // default, the first two linear solves of eigenmode problems choose between them and
+  // symmetric V-cycles. Other problems keep symmetric V-cycles: one-sided ones can slow
+  // down the strongly indefinite systems of driven problems and boundary mode solves.
+  const bool gmres = (solver.linear.krylov_solver == KrylovSolver::GMRES ||
+                      solver.linear.krylov_solver == KrylovSolver::FGMRES);
+  if (solver.linear.mg_cycle == MultigridCycle::DEFAULT)
+  {
+    solver.linear.mg_cycle = (gmres && problem.type == ProblemType::EIGENMODE)
+                                 ? MultigridCycle::AUTO
+                                 : MultigridCycle::SYMMETRIC;
+  }
+  MFEM_VERIFY(solver.linear.mg_cycle == MultigridCycle::SYMMETRIC || gmres,
+              "One-sided multigrid V-cycles (\"MGCycleType\") require the GMRES or FGMRES "
+              "Krylov solver (\"KSPType\")!");
   if (solver.linear.mg_smooth_order < 0)
   {
     solver.linear.mg_smooth_order = std::max(2 * solver.order, 4);
@@ -1438,8 +1535,9 @@ void IoData::CheckConfiguration()
   // Krylov solver can report convergence to a meaningless solution.
   MFEM_VERIFY(!has_pml || solver.linear.type != LinearSolver::AMS,
               "PML regions are not supported with the AMS linear solver! Use a sparse "
-              "direct solver (\"Type\": \"SuperLU\", \"STRUMPACK\", or \"MUMPS\"), "
-              "which requires building Palace with SuperLU_DIST, STRUMPACK, or MUMPS.");
+              "direct solver (\"Type\": \"SuperLU\", \"STRUMPACK\", \"MUMPS\", or "
+              "\"cuDSS\"), which requires building Palace with SuperLU_DIST, STRUMPACK, "
+              "MUMPS, or cuDSS.");
   if (solver.linear.pml_subdomain_solver != PMLSubdomainSolver::NONE &&
       solver.linear.mg_max_levels == 1)
   {
@@ -1506,6 +1604,65 @@ void IoData::CheckConfiguration()
     solver.linear.sym_factorization = SymbolicFactorization::METIS;
   }
 #endif
+
+  // Sensitivities are available for the capacitances and inductances of electrostatic and
+  // magnetostatic problems, and for the frequencies and quality factors of eigenmode
+  // problems.
+  if (!sensitivity.empty())
+  {
+    // Shape sensitivities, from velocities or the gradient, as opposed to the derivatives
+    // with respect to material and lumped port properties alone.
+    const bool shape = !sensitivity.velocities.empty() || sensitivity.gradient;
+    MFEM_VERIFY(problem.type == ProblemType::ELECTROSTATIC ||
+                    problem.type == ProblemType::MAGNETOSTATIC ||
+                    problem.type == ProblemType::EIGENMODE,
+                "\"Sensitivity\" is only available for electrostatic, magnetostatic and "
+                "eigenmode problems!");
+    MFEM_VERIFY(
+        problem.type != ProblemType::EIGENMODE ||
+            (boundaries.waveport.empty() && boundaries.floquetport.empty() &&
+             std::ranges::all_of(boundaries.periodic.wave_vector,
+                                 [](double k) { return k == 0.0; })),
+        "\"Sensitivity\" is not available for eigenmode problems with wave ports or "
+        "Floquet periodicity!");
+    MFEM_VERIFY(domains.pml.empty(), "\"Sensitivity\" is not available with PML regions!");
+    MFEM_VERIFY(
+        problem.type != ProblemType::EIGENMODE ||
+            std::ranges::none_of(domains.materials, [](const auto &material)
+                                 { return material.HasFrequencyDependentPermittivity(); }),
+        "\"Sensitivity\" is not available for eigenmode problems with "
+        "frequency-dependent permittivities!");
+    if (problem.type == ProblemType::MAGNETOSTATIC)
+    {
+      const bool short_ports =
+          boundaries.current.size() > 1 &&
+          std::ranges::any_of(boundaries.current,
+                              [this](const auto &source)
+                              {
+                                return source.second.inactive_port_mode.value_or(
+                                           solver.magnetostatic.inactive_port_mode) ==
+                                       InactivePortMode::SHORT;
+                              });
+      MFEM_VERIFY(boundaries.fluxloop.empty() && boundaries.superconductor.empty() &&
+                      !short_ports,
+                  "\"Sensitivity\" is not available for magnetostatic problems with flux "
+                  "loops, superconductors or shorted inactive ports!");
+      const bool coaxial_sources = std::ranges::any_of(
+          boundaries.current,
+          [](const auto &source)
+          {
+            return std::ranges::any_of(
+                source.second.elements, [](const auto &element)
+                { return element.coordinate_system == CoordinateSystem::CYLINDRICAL; });
+          });
+      MFEM_VERIFY(!shape || !coaxial_sources,
+                  "\"Sensitivity\" \"Velocities\" and \"Gradient\" are not available with "
+                  "coaxial surface current sources!");
+    }
+    MFEM_VERIFY(!shape || boundaries.periodic.boundary_pairs.empty(),
+                "\"Sensitivity\" \"Velocities\" and \"Gradient\" are not available with "
+                "periodic boundaries!");
+  }
 
   // Configure settings for quadrature rules and partial assembly.
   BilinearForm::pa_order_threshold = solver.pa_order_threshold;

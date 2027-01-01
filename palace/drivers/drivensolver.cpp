@@ -13,6 +13,7 @@
 #include <fmt/core.h>
 #include <fmt/ranges.h>
 #include <mfem.hpp>
+#include <nlohmann/json.hpp>
 #include "drivers/fluxerrorestimator.hpp"
 #include "fem/errorindicator.hpp"
 #include "fem/fespace.hpp"
@@ -147,6 +148,26 @@ bool DrivenSolver::AddMarkedElements(Mesh &mesh, mfem::Array<int> &marked_elemen
   return plane_wave_op.AddLayerToMarkedElements(mesh, marked_elements);
 }
 
+void DrivenSolver::AddRowFailures(const SpaceOperator &space_op,
+                                  const FloquetCorrSolver<ComplexVector> *floquet_corr,
+                                  int excitation_idx, double omega,
+                                  const std::array<double, 2> &linear_failure) const
+{
+  const double freq = iodata.units.Dimensionalize<Units::ValueType::FREQUENCY>(omega) /
+                      (2 * std::numbers::pi);
+  const nlohmann::json output = {{"Excitation", excitation_idx}, {"FrequencyGHz", freq}};
+  AddFailure("LinearSolve", output, linear_failure);
+  if (floquet_corr)
+  {
+    AddFailure("FloquetCorrection", output, floquet_corr->TakeFailure());
+  }
+  if (excitation_idx == space_op.GetPortExcitations().begin()->first)
+  {
+    // The wave port modes do not depend on the excitation.
+    AddFailure(space_op.GetWavePortOp(), {{"FrequencyGHz", freq}});
+  }
+}
+
 ErrorIndicator DrivenSolver::SweepUniform(SpaceOperator &space_op) const
 {
   const auto &port_excitations = space_op.GetPortExcitations();
@@ -228,10 +249,8 @@ ErrorIndicator DrivenSolver::SweepUniform(SpaceOperator &space_op) const
 
   // Set up RHS vector for the incident field at port boundaries, and the vector for the
   // first frequency step.
-  ComplexVector RHS(Curl.Width()), E(Curl.Width()), E_corrected, B(Curl.Height()), D,
-      D_corrected;
+  ComplexVector RHS(Curl.Width()), E_corrected, B(Curl.Height()), D, D_corrected;
   RHS.UseDevice(true);
-  E.UseDevice(true);
   B.UseDevice(true);
   if (post_op.NeedsRecoveredElectricFlux())
   {
@@ -239,7 +258,6 @@ ErrorIndicator DrivenSolver::SweepUniform(SpaceOperator &space_op) const
     D.SetSize(estimator.GetElectricFluxSpace().GetTrueVSize());
     D.UseDevice(true);
   }
-  E = 0.0;
   B = 0.0;
   if (self_consistent_response)
   {
@@ -298,13 +316,12 @@ ErrorIndicator DrivenSolver::SweepUniform(SpaceOperator &space_op) const
     }
   }
 
-  // Main excitation and frequency loop.
+  // Main frequency and excitation loop. The operators, the preconditioner, and the wave
+  // port modes depend on the frequency only, so solve all excitations at a frequency before
+  // the next one. "Restart" counts the solves in this order.
   auto t0 = Timer::Now();
-  std::size_t excitation_counter = 0;
-  const std::size_t excitation_restart_counter =
-      ((iodata.solver.driven.restart - 1) / omega_sample.size()) + 1;
-  const std::size_t freq_restart_idx =
-      (iodata.solver.driven.restart - 1) % omega_sample.size();
+  const std::size_t num_omega = omega_sample.size(), num_ex = port_excitations.Size();
+  const std::size_t start = iodata.solver.driven.restart - 1;
 
   // With an initial guess, each solve of an excitation after the first starts from the
   // combination of its solutions at up to num_guess previous frequencies which minimizes
@@ -316,58 +333,61 @@ ErrorIndicator DrivenSolver::SweepUniform(SpaceOperator &space_op) const
   // solutions than the solves of an excitation in this run, and none if it could keep only
   // one.
   constexpr std::size_t num_guess = 4;
-  const std::size_t max_solves = (excitation_restart_counter == port_excitations.Size())
-                                     ? omega_sample.size() - freq_restart_idx
-                                     : omega_sample.size();
+  const std::size_t max_solves = num_omega - start / num_ex;
   const std::size_t capacity = std::min(num_guess, max_solves - 1);
-  linalg::SolutionHistory<ComplexOperator> E_prev(
-      (iodata.solver.linear.initial_guess && capacity > 1) ? capacity : 0, E.Size());
 
+  // The solution and the frequency-independent excitation vector of each excitation.
+  struct ExcitationData
+  {
+    int idx;
+    ComplexVector E, RHS1;
+    bool has_RHS1;
+    linalg::SolutionHistory<ComplexOperator> E_prev;
+  };
+  std::vector<ExcitationData> excitations;
+  excitations.reserve(num_ex);
   for (const auto &[excitation_idx, excitation_spec] : port_excitations)
   {
-    if (++excitation_counter < excitation_restart_counter)
-    {
-      continue;
-    }
-    if (port_excitations.Size() > 1)
-    {
-      Mpi::Print("\nSweeping excitation index {:d} ({:d}/{:d}):\n", excitation_idx,
-                 excitation_counter, port_excitations.Size());
-    }
-    // Start each excitation from zero rather than the previous excitation's solution.
-    E = 0.0;
-    E_prev.Clear();
+    auto &ex = excitations.emplace_back(
+        ExcitationData{excitation_idx,
+                       ComplexVector(Curl.Width()),
+                       {},
+                       false,
+                       {(iodata.solver.linear.initial_guess && capacity > 1) ? capacity : 0,
+                        Curl.Width()}});
+    ex.E.UseDevice(true);
+    ex.E = 0.0;
+    ex.has_RHS1 = space_op.GetExcitationVector1(excitation_idx, ex.RHS1);
+  }
 
-    // Frequency loop. Delay the potentially large visualization operators until the
-    // first solution is ready, so they do not increase the solve/preconditioner peak.
-    const std::size_t omega_start =
-        (excitation_counter == excitation_restart_counter) ? freq_restart_idx : 0;
-    for (std::size_t omega_i = omega_start; omega_i < omega_sample.size(); omega_i++)
+  for (std::size_t omega_i = start / num_ex; omega_i < num_omega; omega_i++)
+  {
+    // Assemble frequency dependent matrices and initialize operators in linear solver. The
+    // system operator refers to P, so P must outlive it.
+    const double omega = omega_sample[omega_i];
+    auto P = space_op.GetPreconditionerMatrix<ComplexOperator>(
+        1.0 + 0.0i, 1i * omega, -omega * omega + 0.0i, omega);
+    auto system_op = internal::BuildDrivenSystemOperator(
+        space_op, omega, *P, K, C, M, response_mass.get(), response_stiffness.get());
+    ksp->SetOperators(*system_op.A, *P);
+    if (corrected_ksp)
     {
-      auto omega = omega_sample[omega_i];
-      // Assemble frequency dependent matrices and initialize operators in linear
-      // solver. The system operator refers to P, so P must outlive it.
-      auto P = space_op.GetPreconditionerMatrix<ComplexOperator>(
-          1.0 + 0.0i, 1i * omega, -omega * omega + 0.0i, omega);
-      auto system_op = internal::BuildDrivenSystemOperator(
-          space_op, omega, *P, K, C, M, response_mass.get(), response_stiffness.get());
-      ksp->SetOperators(*system_op.A, *P);
-      if (corrected_ksp)
-      {
-        corrected_ksp->SetOperators(*system_op.corrected, *P);
-      }
+      corrected_ksp->SetOperators(*system_op.corrected, *P);
+    }
 
-      Mpi::Print(
-          "\nIt {:d}/{:d}: ω/2π = {:.3e} GHz (total elapsed time = {:.2e} s{})\n",
-          omega_i + 1, omega_sample.size(),
-          iodata.units.Dimensionalize<Units::ValueType::FREQUENCY>(omega) /
-              (2 * std::numbers::pi),
-          Timer::Duration(Timer::Now() - t0).count(),
-          (port_excitations.Size() > 1)
-              ? fmt::format(", solve {:d}/{:d}",
-                            1 + omega_i + (excitation_counter - 1) * omega_sample.size(),
-                            omega_sample.size() * port_excitations.Size())
-              : "");
+    for (std::size_t ex_i = (omega_i == start / num_ex) ? start % num_ex : 0; ex_i < num_ex;
+         ex_i++)
+    {
+      auto &[excitation_idx, E, RHS1, has_RHS1, E_prev] = excitations[ex_i];
+      Mpi::Print("\nIt {:d}/{:d}{}: ω/2π = {:.3e} GHz (total elapsed time = {:.2e} s{})\n",
+                 omega_i + 1, num_omega,
+                 (num_ex > 1) ? fmt::format(", excitation {:d}", excitation_idx) : "",
+                 iodata.units.Dimensionalize<Units::ValueType::FREQUENCY>(omega) /
+                     (2 * std::numbers::pi),
+                 Timer::Duration(Timer::Now() - t0).count(),
+                 (num_ex > 1) ? fmt::format(", solve {:d}/{:d}",
+                                            omega_i * num_ex + ex_i + 1, num_omega * num_ex)
+                              : "");
       if (corrected_ksp)
       {
         // The path the response-corrected system operator wraps (log only).
@@ -376,7 +396,11 @@ ErrorIndicator DrivenSolver::SweepUniform(SpaceOperator &space_op) const
       }
 
       // Solve linear system.
-      space_op.GetExcitationVector(excitation_idx, omega, RHS);
+      space_op.GetExcitationVector2(excitation_idx, omega, RHS);
+      if (has_RHS1)
+      {
+        RHS.Add(1i * omega, RHS1);
+      }
       space_op.AddPlaneWaveExcitationVector(excitation_idx, omega, *system_op.A, RHS);
       if (E_prev.Size() > 1)
       {
@@ -386,6 +410,7 @@ ErrorIndicator DrivenSolver::SweepUniform(SpaceOperator &space_op) const
 
       Mpi::Print("\n");
       ksp->Mult(RHS, E);
+      const auto linear_failure = ksp->TakeFailure();
       E_prev.Push(E);
       if (response_correction && !response_correction->IsRawFallback() &&
           response_correction->HasConductorConsistencyProbes())
@@ -417,15 +442,17 @@ ErrorIndicator DrivenSolver::SweepUniform(SpaceOperator &space_op) const
         corrected_ksp->Mult(RHS, E_corrected);
       }
 
-      if (omega_i + 1 == omega_sample.size() &&
-          excitation_counter == port_excitations.Size())
+      if (omega_i + 1 == num_omega && ex_i + 1 == num_ex)
       {
         // That was the last solve (raw and, when self-consistent, corrected): save the
         // solver totals and release the linear solvers and system operators, so they do not
         // add to the memory peak of the field output and error estimation which follow.
         SaveMetadata(*ksp);
         ksp.reset();
-        E_prev.Release();
+        for (auto &ex : excitations)
+        {
+          ex.E_prev.Release();
+        }
         if (corrected_ksp)
         {
           SaveSurfaceResponseSolverMetadata(space_op.GetComm(), "Driven",
@@ -448,22 +475,25 @@ ErrorIndicator DrivenSolver::SweepUniform(SpaceOperator &space_op) const
                  linalg::Norml2(space_op.GetComm(), E),
                  linalg::Norml2(space_op.GetComm(), RHS));
 
-      if (omega_i == omega_start)
+      // Switch to the ParaView collection of the excitation. The potentially large
+      // visualization operators are set up with the first one, when the first solution is
+      // ready, so they do not increase the solve/preconditioner peak. Our corrected fields
+      // are set after the switch: they are registered in the collection of this solve.
+      post_op.InitializeParaviewDataCollection(excitation_idx);
+      if (const auto pw_idx = plane_wave_op.GetExcitationPlaneWave(excitation_idx))
       {
-        // Switch ParaView subfolders once per excitation, after the first solve.
-        post_op.InitializeParaviewDataCollection(excitation_idx);
-      }
-      if (plane_wave_op.GetTotalAndScatteredField(excitation_idx, omega,
-                                                  space_op.GetNDSpace(), E, E_t, E_s))
-      {
+        plane_wave_op.GetTotalAndScatteredField(*pw_idx, omega, space_op.GetNDSpace(), E,
+                                                E_t, E_s);
         CurlE(E_t, B_t, omega);
         CurlE(E_s, B_s, omega);
+        AddRowFailures(space_op, floquet_corr.get(), excitation_idx, omega, linear_failure);
+        SaveFailures();  // Before the row of the CSV files, for a restart of the sweep
         post_op.MeasureAndPrintAll(excitation_idx, int(omega_i), E_t, B_t, omega, &E_s,
                                    &B_s);
         Mpi::Print(" Updating solution error estimates\n");
         estimator.AddErrorIndicator(E_t, B_t, E_s, B_s,
-                                    plane_wave_op.GetSource(excitation_idx).attr_marker,
-                                    omega, indicator);
+                                    plane_wave_op.GetSource(*pw_idx).attr_marker, omega,
+                                    indicator);
         continue;
       }
       CurlE(E, B, omega);
@@ -487,6 +517,8 @@ ErrorIndicator DrivenSolver::SweepUniform(SpaceOperator &space_op) const
         }
         post_op.SetSurfaceResponseCorrectedField(E_corrected, corrected_flux);
       }
+      AddRowFailures(space_op, floquet_corr.get(), excitation_idx, omega, linear_failure);
+      SaveFailures();  // As above
       auto total_domain_energy =
           post_op.MeasureAndPrintAll(excitation_idx, int(omega_i), E, B, omega);
       if (v2_route)
@@ -524,14 +556,6 @@ ErrorIndicator DrivenSolver::SweepUniform(SpaceOperator &space_op) const
       {
         estimator.AddErrorIndicator(E, B, total_domain_energy, omega, indicator);
       }
-    }
-
-    // Final postprocessing & printing. After the last excitation, the solver totals were
-    // already saved when the solver was released.
-    BlockTimer bt0(Timer::POSTPRO);
-    if (ksp)
-    {
-      SaveMetadata(*ksp);
     }
   }
   if (v2_route)  // the held fields' last batch, or the word of none (M2 MAJOR-2, m7)
@@ -801,14 +825,15 @@ ErrorIndicator DrivenSolver::SweepAdaptive(SpaceOperator &space_op) const
     // PostOperator for energy postprocessing and error estimation. With a plane wave, the
     // error indicator is that of the total and scattered fields (see SweepUniform).
     BlockTimer bt0(Timer::POSTPRO);
-    if (plane_wave_op.GetTotalAndScatteredField(excitation_idx, omega,
-                                                space_op.GetNDSpace(), field, E_t, E_s))
+    if (const auto pw_idx = plane_wave_op.GetExcitationPlaneWave(excitation_idx))
     {
+      plane_wave_op.GetTotalAndScatteredField(*pw_idx, omega, space_op.GetNDSpace(), field,
+                                              E_t, E_s);
       CurlE(E_t, B_t, omega);
       CurlE(E_s, B_s, omega);
       estimator.AddErrorIndicator(E_t, B_t, E_s, B_s,
-                                  plane_wave_op.GetSource(excitation_idx).attr_marker,
-                                  omega, indicator);
+                                  plane_wave_op.GetSource(*pw_idx).attr_marker, omega,
+                                  indicator);
       return update.error;
     }
     CurlE(field, B, omega);
@@ -962,6 +987,15 @@ ErrorIndicator DrivenSolver::SweepAdaptive(SpaceOperator &space_op) const
       }
       if (memory < convergence_memory)
       {
+        if (update_indicator)  // the failures are those of the raw PROM's outputs
+        {
+          // The sweep converges with convergence_memory samples in a row below the
+          // tolerance.
+          const auto last =
+              max_errors.end() - std::min(max_errors.size(), convergence_memory);
+          AddFailure("AdaptiveSweep", {{"Excitation", excitation_idx}},
+                     {*std::max_element(last, max_errors.end()), offline_tol});
+        }
         Mpi::Warning("Adaptive sampling reached \"AdaptiveMaxSamples\" = {:d} before "
                      "converging to \"AdaptiveTol\" = {:.3e} (last error estimate {:.3e}): "
                      "the outputs may not be accurate to the tolerance. Increase "
@@ -970,6 +1004,11 @@ ErrorIndicator DrivenSolver::SweepAdaptive(SpaceOperator &space_op) const
       }
       if (num_unreproduced > 0)
       {
+        if (update_indicator)
+        {
+          AddFailure("AdaptiveSweep", {{"Excitation", excitation_idx}},
+                     "The reduced-order model does not reproduce all samples to AdaptiveTol");
+        }
         Mpi::Warning(
             "The PROM did not reproduce {:d} sample{} to \"AdaptiveTol\" = {:.3e} "
             "even after their refinement: the HDM solutions may not reach this "
@@ -1031,6 +1070,11 @@ ErrorIndicator DrivenSolver::SweepAdaptive(SpaceOperator &space_op) const
   if (save_basis)
   {
     post_op.WriteBasisGridFunctions(prom_op.GetBasis());
+  }
+
+  if (floquet_corr)
+  {
+    floquet_corr->TakeFailure();  // Discard those of the samples, which are not outputs
   }
 
   // Main fast frequency sweep loop (online phase).
@@ -1112,9 +1156,10 @@ ErrorIndicator DrivenSolver::SweepAdaptive(SpaceOperator &space_op) const
 
     // Compute B = -1/(iω) ∇ x E on the true dofs, with the total and scattered fields of a
     // plane wave.
-    if (plane_wave_op.GetTotalAndScatteredField(excitation_idx, omega,
-                                                space_op.GetNDSpace(), E, E_t, E_s))
+    if (const auto pw_idx = plane_wave_op.GetExcitationPlaneWave(excitation_idx))
     {
+      plane_wave_op.GetTotalAndScatteredField(*pw_idx, omega, space_op.GetNDSpace(), E, E_t,
+                                              E_s);
       CurlE(E_t, B_t, omega);
       CurlE(E_s, B_s, omega);
       post_op.MeasureAndPrintAll(excitation_idx, int(omega_i), E_t, B_t, omega, &E_s, &B_s);
@@ -1179,6 +1224,7 @@ ErrorIndicator DrivenSolver::SweepAdaptive(SpaceOperator &space_op) const
       for (const auto &[excitation_idx, excitation_spec] : port_excitations)
       {
         postprocess_online_point(excitation_idx, omega_i);
+        AddRowFailures(space_op, floquet_corr.get(), excitation_idx, omega_sample[omega_i]);
       }
     }
   }
@@ -1200,6 +1246,7 @@ ErrorIndicator DrivenSolver::SweepAdaptive(SpaceOperator &space_op) const
           corrected_prom_op->SolvePROM(omega_sample[omega_i], excitation_idx);
         }
         postprocess_online_point(excitation_idx, omega_i);
+        AddRowFailures(space_op, floquet_corr.get(), excitation_idx, omega_sample[omega_i]);
       }
     }
   }

@@ -20,6 +20,7 @@ namespace mfem
 
 template <typename T>
 class Array;
+class DenseMatrix;
 
 }  // namespace mfem
 
@@ -139,9 +140,17 @@ private:
   mutable std::shared_ptr<const SurfacePostGeometry> surface_post_geometry;
   mutable std::shared_ptr<const SurfaceResponseGeometry> response_geometry;
 
-  void PostprocessTerminals(PostOperator<ProblemType::ELECTROSTATIC> &post_op,
-                            const std::map<int, mfem::Array<int>> &terminal_sources,
-                            const std::vector<Vector> &V) const;
+  // Compute and write the capacitance matrix, returned in nondimensional units.
+  mfem::DenseMatrix
+  PostprocessTerminals(PostOperator<ProblemType::ELECTROSTATIC> &post_op,
+                       const std::map<int, mfem::Array<int>> &terminal_sources,
+                       const std::vector<Vector> &V) const;
+
+  // Compute and write the derivatives of the capacitance matrix.
+  void PostprocessSensitivities(const LaplaceOperator &laplace_op,
+                                const std::map<int, mfem::Array<int>> &terminal_sources,
+                                const std::vector<Vector> &V,
+                                const mfem::DenseMatrix &C) const;
   // The response-corrected capacitance matrices (terminal-C-corrected.csv with the C_m and
   // C⁻¹ variants; the raw terminal files are untouched): the fixed-trace matrix
   // C_ft(i, j) = V_jᵀ M V_i + V_jᵀ Pᵀ W (Q_fab,dom - Q_thin,dom) P V_i on the raw fields

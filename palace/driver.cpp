@@ -97,11 +97,13 @@ std::vector<std::unique_ptr<Mesh>> LoadMesh(IoData &iodata, MPI_Comm comm,
 {
   std::vector<std::unique_ptr<Mesh>> mesh;
   BlockTimer bt(Timer::INIT);
-  auto smesh = mesh::Load(iodata, comm);
+  auto *velocities = solver.GetDesignVelocities();
+  auto smesh = mesh::Load(iodata, comm, true, velocities);
   solver.Preprocess(iodata, smesh, comm);
   std::vector<std::unique_ptr<mfem::ParMesh>> mfem_mesh;
-  mfem_mesh.push_back(mesh::Partition(iodata, std::move(smesh), comm));
-  mesh::RefineMesh(iodata, mfem_mesh);
+  mfem_mesh.push_back(mesh::Partition(iodata, std::move(smesh), comm,
+                                      /*try_single_rank_direct=*/true, velocities));
+  mesh::RefineMesh(iodata, mfem_mesh, velocities);
   const std::string curved_mesh_line =
       SurfaceResponseCurvedMeshLine(iodata, *mfem_mesh.back());
   if (!curved_mesh_line.empty())

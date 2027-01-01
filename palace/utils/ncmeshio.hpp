@@ -22,13 +22,6 @@ bool PrintParallelNCMesh(const mfem::ParMesh &mesh, double length_scale,
                          const std::string &path, bool compress,
                          MeshEntityCounts *counts = nullptr, std::string *reason = nullptr);
 
-// Rebalance a nonconforming mesh as MFEM's default partition does (consecutive ranges of
-// the leaves, in the order of the processes), but with each root of the refinement tree on
-// the process its middle leaf goes to, so that saving the mesh moves no root; unless that
-// is less balanced than half the tolerance on the largest load over the mean, or than the
-// tolerance on the largest load over the smallest.
-void RebalanceRootAligned(mfem::ParMesh &mesh, double tol);
-
 // Scale the top-level vertex coordinates which a nonconforming mesh without nodes keeps in
 // its NCMesh: MFEM's mesh transformations only move the vertices.
 void ScaleNCMeshCoordinates(mfem::Mesh &mesh, double length_scale);
@@ -51,13 +44,12 @@ std::shared_ptr<NCMeshFile> ReadNCMeshCoarse(MPI_Comm comm, const std::string &p
 
 // Distribute that coarse mesh (on every process, which frees it once it is distributed)
 // along the trees of its roots, and refine it into the mesh of the file, with the nodes of
-// the file divided by the length scale; then rebalance it if the largest number of elements
-// on a process is more than `tol` times the smallest. Returns null on every process if the
-// file does not match (for example, if its numbering is not that of PrintParallelNCMesh).
-// Collective.
+// the file divided by the length scale; then rebalance it, since consecutive elements of
+// the file can be far apart. Returns null on every process if the file does not match (for
+// example, if its numbering is not that of PrintParallelNCMesh). Collective.
 std::unique_ptr<mfem::ParMesh> PartitionNCMeshFile(MPI_Comm comm, NCMeshFile &file,
                                                    std::unique_ptr<mfem::Mesh> coarse,
-                                                   double length_scale, double tol);
+                                                   double length_scale);
 
 }  // namespace palace::mesh
 

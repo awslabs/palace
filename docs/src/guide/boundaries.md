@@ -446,14 +446,14 @@ the multigrid preconditioner is therefore complemented by a sparse direct solve 
 unknowns of the PML elements, and the smoothers do not update the unknowns of the strongly
 stretched elements (above
 [`"PMLSmootherThreshold"`](../config/reference.md#config-solver-linear-pmlsmootherthreshold)
-of the magnitude of the stretch factors). SuperLU_DIST, STRUMPACK, and MUMPS factor the
-complex-valued PML subdomain matrix in complex arithmetic, with less memory than the
-equivalent real-valued system. The static pivoting of SuperLU_DIST can be unstable for this
-indefinite matrix, so the accuracy of its factorization is checked: an inaccurate
+of the magnitude of the stretch factors). SuperLU_DIST, STRUMPACK, MUMPS, and cuDSS
+factor the complex-valued PML subdomain matrix in complex arithmetic, with less memory than
+the equivalent real-valued system. The static pivoting of SuperLU_DIST can be unstable for
+this indefinite matrix, so the accuracy of its factorization is checked: an inaccurate
 factorization is repeated with tiny pivot replacement and iterative refinement, and a
 warning suggests STRUMPACK or MUMPS if it is still inaccurate. Simulations with PML regions
-therefore require a sparse direct solver (SuperLU_DIST, STRUMPACK, or MUMPS), and AMS is not
-supported with PML regions.
+therefore require a sparse direct solver (SuperLU_DIST, STRUMPACK, MUMPS, or cuDSS), and AMS
+is not supported with PML regions.
 
 The coarse-level solve uses the real-valued approximation of the operator, in which the PML
 terms are those of the magnitudes of the stretch factors and do not absorb. A
@@ -489,8 +489,8 @@ A finite conductivity boundary condition can be specified using the
 [`"Conductivity"`](../config/reference.md#config-boundaries-conductivity) boundary
 keyword. This boundary condition models the effect of a boundary with non-infinite
 conductivity (an imperfect conductor) for conductors with thickness much larger than the
-skin depth. It is available only for frequency domain driven and eigenmode simulations. For more
-information see the
+skin depth. It is available for frequency domain driven, eigenmode, and boundary mode
+simulations. For more information see the
 [Other boundary conditions](../reference.md#Other-boundary-conditions) section of the
 reference.
 
@@ -501,6 +501,18 @@ conductor: as a single sheet by default, or as independent surfaces with `"Crack
 computational domain (only one conductor surface), the
 [`"External"`](../config/reference.md#config-boundaries-conductivity) flag should be set
 for the thickness correction.
+
+The conductor can also be given a relative permittivity,
+[`"Permittivity"`](../config/reference.md#config-boundaries-conductivity), a number or the
+object form of a [frequency-dependent permittivity](model.md#Frequency-dependent-permittivity),
+which adds its displacement and polarization currents to the conductivity in the surface
+impedance. With a `"MattisBardeen"` or `"TabulatedConductivity"` term, this models
+superconducting films without resolving the penetration depth in the mesh, when the film is
+wide compared to its thickness. The energy stored in the films, the kinetic energy of the
+carriers and the magnetic energy inside the films, is in none of the domain energies:
+participation ratios and other energy-based outputs miss it, and the magnetic energy of an
+eigenmode falls short of its electric energy by it (see
+[Limits of stored-energy accounting](postprocessing.md#Limits-of-stored-energy-accounting)).
 
 ## Interior boundaries
 
@@ -753,7 +765,24 @@ for implementation details.
     `S[P<port>(<m>,<n>)<pol>][<exc>]` where `<port>` is the port index, `(<m>,<n>)` is
     the diffraction order, `<pol>` is the polarization (TE/TM or RHC/LHC for circular
     excitation), and `<exc>` is the excitation index. Values of `nan` are given to non-propagating
-    modes.
+    modes. The TE and TM parts of an order with the transverse wave vector ``\bm{k}_t`` are
+    its tangential electric fields along the unit vectors
+    ``\hat{\bm{e}}_\text{TE} = \hat{\bm{k}}_t \times \hat{\bm{n}}`` and
+    ``\hat{\bm{e}}_\text{TM} = \hat{\bm{n}} \times \hat{\bm{e}}_\text{TE}``, with
+    ``\hat{\bm{n}}`` the outward normal of the port. At normal incidence, ``\bm{k}_t = 0``,
+    ``\hat{\bm{n}}`` is replaced by the absolute values of its components, and
+    ``\hat{\bm{k}}_t`` by the first coordinate axis along which they are the smallest: for
+    a port normal to ``z``, ``\hat{\bm{e}}_\text{TE} = -\hat{\bm{y}}`` and
+    ``\hat{\bm{e}}_\text{TM} = \hat{\bm{x}}``.
+    The circular polarizations `"RHC"` and `"LHC"` rotate by the right-hand and
+    left-hand rule about the direction of propagation (the IEEE convention, for the time
+    dependence ``e^{i\omega t}``): that of the incident wave into the domain, and that of
+    each outgoing wave out of it. A transparent structure keeps the handedness of a circular
+    wave, and reflection at normal incidence on an isotropic structure reverses it. The TE
+    and TM parts of a circular wave carry the same power, so that it is circular also at
+    oblique incidence. For the excitation of a single
+    [plane wave](../features/planewave.md) instead of a port, the S-parameters are
+    normalized to the incident plane wave, which enters through one of the ports.
 
     The port boundary must be planar and on the true boundary of the computational domain.
     The medium adjacent to the port must be homogeneous and isotropic. For a
@@ -789,9 +818,18 @@ The `Excitation` settings can either be specified as non-negative integers or bo
     the port index and excitation index must be equal. This avoids ambiguity in the scattering
     matrix.
 
+[Plane waves](../features/planewave.md) share the excitation indices of the ports. With plane
+waves, the excitation indices of the ports are kept as given: they are not promoted to the port
+`"Index"`. Without Floquet ports, there is no scattering matrix with plane waves, and they need
+not match it. With Floquet ports, the Floquet port S-parameters of the excitations of single
+plane waves are written next to those of the single ports, which must then give their
+`"Index"` as `"Excitation"`, unless a port shares the excitation of a plane wave, which
+leaves no S-parameters.
+
 For frequency domain driven simulations only, it is possible to specify multiple excitations in the
-same simulation using different positive integers ("multi-excitation"). These excitations are
-simulated consecutively during the Palace run. The results are printed to shared csv files. When
+same simulation using different positive integers ("multi-excitation"). A uniform sweep solves
+all excitations at each frequency before the next one, and an adaptive sweep treats the
+excitations one after the other. The results are printed to shared csv files. When
 there are multiple excitations, the columns of the csv files are post-indexed by the excitation
 index (e.g. `Φ_elec[1][5] (C)` denoting the flux through surface 1 of excitation 5). The far-field
 file (`farfield-rE.csv`) is the exception: it has one row per (frequency, angle) pair so the
@@ -812,13 +850,16 @@ multiplied by the weight ``a = A e^{i\varphi}``, so that the incident power is s
 ``e^{i\omega t}`` time convention of the frequency domain solver. This allows ports that
 share an excitation index to be driven together with different amplitudes and phases, for
 example to drive a pair of ports differentially. By linearity, the solution is the weighted
-sum of the solutions with each port excited alone. A phase of 180 degrees gives the same
-fields as reversing `"Direction"`. With the phase, the voltage, current, incident voltage
-and incident current of the port change sign, and its S-parameters do not. Reversing
+sum of the solutions with each port excited alone. With a Floquet wave vector, the phase is
+that of the physical field, so that ports without `"ExcitationPhase"` are driven in phase
+wherever they are in the unit cell. Ports which [continue in the neighboring
+cells](../reference.md#Scattering-Parameters) are an exception. A phase of 180 degrees gives
+the same fields as reversing `"Direction"`. With the phase, the voltage, current, incident
+voltage and incident current of the port change sign, and its S-parameters do not. Reversing
 `"Direction"` also reverses the voltage reference of the port, so these keep their sign, and
 the S-parameters between this port and the others change sign. Both settings require a
-nonzero `"Excitation"` on the same port, and are an error otherwise. They are only
-available for lumped ports.
+nonzero `"Excitation"` on the same port, and are an error otherwise. They are only available
+for lumped ports.
 
   - *Scattering parameters*: When every excitation drives a single port, the S-parameters
     are normalized by the weight of the driven port, so they do not depend on
@@ -841,7 +882,8 @@ available for lumped ports.
     Any `"Index"` of [`"LumpedPort"`](../config/reference.md#config-boundaries-lumpedport),
     [`"WavePort"`](../config/reference.md#config-boundaries-waveport),
     [`"FloquetPort"`](../config/reference.md#config-boundaries-floquetport),
-    [`"SurfaceCurrent"`](../config/reference.md#config-boundaries-surfacecurrent), or
+    [`"SurfaceCurrent"`](../config/reference.md#config-boundaries-surfacecurrent),
+    [`"FluxLoop"`](../config/reference.md#config-boundaries-fluxloop), or
     [`"Terminal"`](../config/reference.md#config-boundaries-terminal) must be unique, including between
     different boundary conditions types (e.g. you can not have a lumped port and wave port both with
     `Index: 5`).
@@ -853,8 +895,13 @@ driven simulations is a surface current excitation, specified under
 [`config["Boundaries"]["SurfaceCurrent"]`](../config/reference.md#config-boundaries-surfacecurrent).
 This is the excitation used for magnetostatic simulation types as well. This option
 prescribes a unit source surface current excitation on the given boundary in order to
-excite the model. It does does not prescribe any boundary condition to the model and only
-affects the source term on the right hand side.
+excite the model: a total current of ``\sqrt{1\text{ W}/Z_0} \approx 51.5`` mA, one unit of
+current in the non-dimensional unit system (see
+[Magnetostatic problems](problem.md#Magnetostatic-problems)), split equally between the
+elements of a multielement source. This is the peak current in driven simulations, and it
+is multiplied by the excitation waveform in transient simulations. It does not prescribe
+any boundary condition to the model and only affects the source term on the right hand
+side.
 
 ## Flux boundary
 
@@ -880,8 +927,12 @@ both port types. Every surface-current element must provide an oriented `"Apertu
 `"Attributes"` and a Cartesian `"Direction"`, and all current ports must be `"Open"` when
 inactive; see [Magnetostatic problems](problem.md#Magnetostatic-problems) for details. The
 `"FluxAmounts"` entries are nondimensional internal excitation amplitudes, analogous to
-unit-current excitations for current-driven magnetostatic solves. Palace reports
-`terminal-Phi.csv` in physical webers.
+unit-current excitations for current-driven magnetostatic solves. One unit of
+`"FluxAmounts"` is ``\mu_0 I_c L_c``, with ``I_c = \sqrt{1\text{ W}/Z_0} \approx 51.5`` mA
+and ``L_c`` the characteristic length in meters printed in the log (by default the extent
+of the mesh), so the same amounts impose a different fluxoid when the mesh extent or
+[`config["Model"]["Lc"]`](../config/reference.md#config-model-lc) changes (the inductances
+do not). Palace reports the imposed fluxoids in webers in `terminal-Phi.csv`.
 
 Each `"FluxLoop"` is its own excitation by default, so the loops are driven one at a time to
 assemble the inductance matrix. The `"Excitation"` keyword takes the same boolean or

@@ -16,6 +16,8 @@
 #include "fem/mesh.hpp"
 #include "linalg/complexcoarse.hpp"
 #include "linalg/complexcsr.hpp"
+#include "linalg/cudss.hpp"
+#include "linalg/cudsscomplex.hpp"
 #include "linalg/iterative.hpp"
 #include "linalg/ksp.hpp"
 #include "linalg/mumps.hpp"
@@ -35,7 +37,8 @@
 #include "utils/iodata.hpp"
 #include "utils/units.hpp"
 
-#if defined(MFEM_USE_STRUMPACK) || defined(MFEM_USE_SUPERLU) || defined(MFEM_USE_MUMPS)
+#if defined(MFEM_USE_STRUMPACK) || defined(MFEM_USE_SUPERLU) || defined(MFEM_USE_MUMPS) || \
+    defined(MFEM_USE_CUDSS)
 
 namespace palace
 {
@@ -275,12 +278,11 @@ TEST_CASE("STRUMPACK complex arithmetic solver with compression",
 TEST_CASE("STRUMPACK complex arithmetic solver selective inversion",
           "[strumpack][Serial][Parallel]")
 {
-  // As for StrumpackSolver (see test-strumpack.cpp), the solver object, which SetOperator
-  // creates, has the selective inversion of the distributed fronts enabled when the solver
-  // is constructed with it (the default is without), except with lossy ZFP compression,
-  // alone or with BLR and HODLR, where the fronts would store their compressed inverses.
-  // Checked when STRUMPACK is built with the option; the options do not depend on whether
-  // it is built with ZFP.
+  // The solver object, which SetOperator creates, has the selective inversion of the
+  // distributed fronts disabled when the solver is constructed without its
+  // selective_inversion argument (the default). That the option follows the argument is
+  // checked in "STRUMPACK complex arithmetic solver". Checked when STRUMPACK is built with
+  // the option.
   MPI_Comm comm = Mpi::World();
   mfem::Mesh serial_mesh =
       mfem::Mesh::MakeCartesian3D(4, 4, 4, mfem::Element::HEXAHEDRON, 1.0, 1.0, 1.0);
@@ -288,41 +290,16 @@ TEST_CASE("STRUMPACK complex arithmetic solver selective inversion",
   mfem::H1_FECollection fec(2, 3);
   mfem::ParFiniteElementSpace fespace(&mesh, &fec);
   const auto A = AssembleTestMatrix(fespace);
-  auto CheckOption = [](const StrumpackComplexSolver &solver, bool enabled)
-  {
-    [&](const auto &opts)
-    {
-      if constexpr (requires { opts.selective_inversion(); })
-      {
-        CHECK(opts.selective_inversion() == enabled);
-      }
-    }(solver.GetSolver().options());
-  };
-
-  // Compression type, lossy precision (0 is lossless), and whether the option is enabled.
-  struct Case
-  {
-    SparseCompression type;
-    int lossy_prec;
-    bool enabled;
-  };
-  for (const auto &[type, lossy_prec, enabled] :
-       std::vector<Case>{{SparseCompression::NONE, 0, true},
-                         {SparseCompression::BLR, 0, true},
-                         {SparseCompression::ZFP, 0, true},
-                         {SparseCompression::ZFP, 16, false},
-                         {SparseCompression::ZFP_BLR_HODLR, 16, false}})
-  {
-    INFO("compression " << static_cast<int>(type) << ", lossy precision " << lossy_prec);
-    StrumpackComplexSolver solver(comm, SymbolicFactorization::DEFAULT, type, 1.0e-6, 1,
-                                  lossy_prec, false, true, 0, true);
-    solver.SetOperator(*A);
-    CheckOption(solver, enabled);
-  }
   StrumpackComplexSolver by_default(comm, SymbolicFactorization::DEFAULT,
                                     SparseCompression::NONE, 0.0, 0, 0, false, true, 0);
   by_default.SetOperator(*A);
-  CheckOption(by_default, false);
+  [](const auto &opts)
+  {
+    if constexpr (requires { opts.selective_inversion(); })
+    {
+      CHECK_FALSE(opts.selective_inversion());
+    }
+  }(by_default.GetSolver().options());
 }
 
 // As for StrumpackSolver (see test-strumpack.cpp), the parallel matrix products of hypre
@@ -452,6 +429,45 @@ TEST_CASE("MUMPS complex arithmetic solver", "[mumps][Serial][Parallel]")
 }
 #endif
 
+#if defined(MFEM_USE_CUDSS)
+TEST_CASE("cuDSS complex arithmetic solver", "[cudss][Serial][Parallel][GPU]")
+{
+  // Complex symmetric and unsymmetric matrices, against the equivalent real-valued system,
+  // with and without the reuse of the analysis. The reference CuDSSSolver needs the device.
+  if (!mfem::Device::Allows(mfem::Backend::CUDA_MASK))
+  {
+    SKIP("cuDSS requires the CUDA device");
+  }
+  MPI_Comm comm = Mpi::World();
+  const auto sym = GENERATE(MatrixSymmetry::SYMMETRIC, MatrixSymmetry::UNSYMMETRIC);
+  const bool reorder_reuse = GENERATE(false, true);
+  CuDSSComplexSolver solver(comm, sym, false, reorder_reuse, 0);
+  MfemWrapperSolver<ComplexOperator> ref(
+      std::make_unique<CuDSSSolver>(comm, sym, SymbolicFactorization::DEFAULT, true, 0),
+      true, true, false, true);
+  TestComplexDirectSolver(solver, ref, 1.0e-10, sym == MatrixSymmetry::UNSYMMETRIC);
+
+  // Vectors on the device, when it is enabled.
+  mfem::Mesh serial_mesh =
+      mfem::Mesh::MakeCartesian3D(4, 4, 4, mfem::Element::HEXAHEDRON, 1.0, 1.0, 1.0);
+  mfem::ParMesh mesh(comm, serial_mesh);
+  mfem::H1_FECollection fec(2, 3);
+  mfem::ParFiniteElementSpace fespace(&mesh, &fec);
+  auto A = AssembleTestMatrix(fespace, 1.0, sym == MatrixSymmetry::UNSYMMETRIC);
+  ComplexVector b(A->Height()), x(A->Height()), r(A->Height());
+  b.UseDevice(true);
+  x.UseDevice(true);
+  r.UseDevice(true);
+  b.Real().Randomize(1);
+  b.Imag().Randomize(2);
+  solver.SetOperator(*A);
+  solver.Mult(b, x);
+  A->Mult(x, r);
+  r -= b;
+  CHECK(linalg::Norml2(comm, r) / linalg::Norml2(comm, b) < 1.0e-10);
+}
+#endif
+
 namespace
 {
 
@@ -469,6 +485,12 @@ std::vector<std::string> SparseDirectSolverTypes()
 #endif
 #if defined(MFEM_USE_MUMPS)
   types.push_back("MUMPS");
+#endif
+#if defined(MFEM_USE_CUDSS)
+  if (mfem::Device::Allows(mfem::Backend::CUDA_MASK))
+  {
+    types.push_back("cuDSS");
+  }
 #endif
   return types;
 }
@@ -492,6 +514,12 @@ bool IsComplexArithmeticSolver(const std::string &type, Solver<ComplexOperator> 
   if (type == "MUMPS")
   {
     return dynamic_cast<MumpsComplexSolver *>(pc) != nullptr;
+  }
+#endif
+#if defined(MFEM_USE_CUDSS)
+  if (type == "cuDSS")
+  {
+    return dynamic_cast<CuDSSComplexSolver *>(pc) != nullptr;
   }
 #endif
   return false;
@@ -594,14 +622,19 @@ json LinearOptions(const std::string &type, json options)
 }  // namespace
 
 TEST_CASE("ComplexKspSolver sparse direct solver with ComplexCoarseSolve",
-          "[strumpack][superlu][mumps][Serial][Parallel]")
+          "[strumpack][superlu][mumps][cudss][Serial][Parallel][GPU]")
 {
   // ConfigurePreconditionerSolver uses the complex arithmetic solvers where they apply,
   // and they solve the ComplexParOperator of a simulation (assembled again for a new
   // operator after the previous assembly was released, essential boundary conditions
   // eliminated) as the equivalent real-valued system of twice the size does.
   MPI_Comm comm = Mpi::World();
-  const auto type = GENERATE(from_range(SparseDirectSolverTypes()));
+  const auto types = SparseDirectSolverTypes();
+  if (types.empty())
+  {
+    SKIP("No sparse direct solver for this device");
+  }
+  const auto type = GENERATE_COPY(from_range(types));
   INFO("type " << type);
 
   // Reference: the solution with the real-valued approximation of the preconditioner
@@ -696,10 +729,13 @@ TEST_CASE("ComplexKspSolver sparse direct solver with ComplexCoarseSolve",
     CHECK(pc->GetSolver().Height() == 2 * n);
   }
 
-  // The real-valued approximation, and the real-valued preconditioner matrix of PCMatReal
-  // (also with ComplexCoarseSolve): the real-valued solver, for a matrix of the same size.
-  for (const auto &options : {json{{"ComplexCoarseSolve", false}},
-                              json{{"ComplexCoarseSolve", true}, {"PCMatReal", true}}})
+  // The real-valued approximation (also with small entries dropped), and the real-valued
+  // preconditioner matrix of PCMatReal (also with ComplexCoarseSolve): the real-valued
+  // solver, for a matrix of the same size.
+  for (const auto &options :
+       {json{{"ComplexCoarseSolve", false}},
+        json{{"ComplexCoarseSolve", false}, {"DropSmallEntries", true}},
+        json{{"ComplexCoarseSolve", true}, {"PCMatReal", true}}})
   {
     INFO("options " << options.dump());
     DrivenTestProblem problem(LinearOptions(type, options));
@@ -713,14 +749,19 @@ TEST_CASE("ComplexKspSolver sparse direct solver with ComplexCoarseSolve",
 }
 
 TEST_CASE("ComplexCoarseSolver zero imaginary part",
-          "[strumpack][superlu][mumps][Serial][Parallel]")
+          "[strumpack][superlu][mumps][cudss][Serial][Parallel][GPU]")
 {
   // The solver which ConfigurePreconditionerSolver builds for ComplexCoarseSolve factors
   // the real part alone, in real arithmetic, when the imaginary part is exactly zero, the
   // complex-valued matrix in complex arithmetic otherwise, and follows the operators it is
   // given, with one solver at a time.
   MPI_Comm comm = Mpi::World();
-  const auto type = GENERATE(from_range(SparseDirectSolverTypes()));
+  const auto types = SparseDirectSolverTypes();
+  if (types.empty())
+  {
+    SKIP("No sparse direct solver for this device");
+  }
+  const auto type = GENERATE_COPY(from_range(types));
   INFO("type " << type);
   DrivenTestProblem problem(LinearOptions(type, json{{"ComplexCoarseSolve", true}}));
   auto ksp = problem.MakeKspSolver();
@@ -848,7 +889,7 @@ mfem::Array<int> BoundaryTrueDofs(mfem::ParFiniteElementSpace &fespace)
 }  // namespace
 
 TEST_CASE("ComplexLocalCSR drops small entries",
-          "[strumpack][superlu][mumps][Serial][Parallel]")
+          "[strumpack][superlu][mumps][cudss][Serial][Parallel]")
 {
   // The complex-valued matrix which the solvers in complex arithmetic factor with
   // DropSmallEntries. For a real-valued matrix, it has the entries which
@@ -921,7 +962,7 @@ TEST_CASE("ComplexLocalCSR drops small entries",
 }
 
 TEST_CASE("Complex arithmetic solvers drop small entries",
-          "[strumpack][superlu][mumps][Serial][Parallel]")
+          "[strumpack][superlu][mumps][cudss][Serial][Parallel][GPU]")
 {
   // With DropSmallEntries, each solver in complex arithmetic factors the matrix without
   // its small entries, for the same solution as without it: the solution is exactly zero
@@ -931,7 +972,12 @@ TEST_CASE("Complex arithmetic solvers drop small entries",
   // pattern of the factored matrix then changes with the values of the matrix, also when
   // the reordering is reused.
   MPI_Comm comm = Mpi::World();
-  const auto type = GENERATE(from_range(SparseDirectSolverTypes()));
+  const auto types = SparseDirectSolverTypes();
+  if (types.empty())
+  {
+    SKIP("No sparse direct solver for this device");
+  }
+  const auto type = GENERATE_COPY(from_range(types));
   INFO("type " << type);
   auto MakeSolver = [&](bool drop_small_entries) -> std::unique_ptr<Solver<ComplexOperator>>
   {
@@ -955,6 +1001,13 @@ TEST_CASE("Complex arithmetic solvers drop small entries",
     {
       return std::make_unique<MumpsComplexSolver>(comm, MatrixSymmetry::SYMMETRIC,
                                                   SymbolicFactorization::DEFAULT, 0.0,
+                                                  drop_small_entries, true, 0);
+    }
+#endif
+#if defined(MFEM_USE_CUDSS)
+    if (type == "cuDSS")
+    {
+      return std::make_unique<CuDSSComplexSolver>(comm, MatrixSymmetry::SYMMETRIC,
                                                   drop_small_entries, true, 0);
     }
 #endif

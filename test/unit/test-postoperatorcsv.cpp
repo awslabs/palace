@@ -2,6 +2,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
 #include <cmath>
+#include <fstream>
+#include <string>
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/matchers/catch_matchers_string.hpp>
 #include "fem/mesh.hpp"
@@ -355,15 +357,36 @@ public:
     }
   }
 
+  // Write the first rows of the tables of restart2_c14, which have 6 rows for the first
+  // excitation and 4 for the second, to the output directory.
+  void restart2_write_tables(const fs::path &dir, int rows)
+  {
+    iodata.problem.output = dir;
+    if (!Mpi::Root(Mpi::World()))
+    {
+      return;
+    }
+    fs::create_directories(dir);
+    for (const auto *file : {"port-V.csv", "port-I.csv"})
+    {
+      std::ifstream in(fs::path(PALACE_TEST_DATA_DIR) /
+                       "postoperatorcsv_restart/restart2_c14" / file);
+      std::ofstream out(dir / file);
+      std::string line;
+      for (int i = 0; i < 1 + rows && std::getline(in, line); i++)
+      {
+        out << line << '\n';
+      }
+    }
+  }
+
   void restart2_restart_in_middle_ex1()
   {
-    iodata.problem.output =
-        fs::path(PALACE_TEST_DATA_DIR) / "postoperatorcsv_restart/restart2_c03";
-    REQUIRE(fs::exists(fs::path(iodata.problem.output) / "port-V.csv"));
-
-    // No restart, no previous file to load.
+    // Both excitations at the first 3 frequencies: restart with the first excitation.
+    palace::test::SharedTempDir tmp;
+    restart2_write_tables(tmp.temp_dir / "restart", 3);
     {
-      iodata.solver.driven.restart = 3 + 1;  // Restart is 1 Indexed.
+      iodata.solver.driven.restart = 2 * 3 + 1;  // Restart is 1 Indexed.
       PostOperatorCSVManualTest post_op_csv{iodata, space_op};
 
       if (Mpi::Root(Mpi::World()))
@@ -408,7 +431,7 @@ public:
         for (std::size_t i = 8; i < post_op_csv.port_V->table.n_cols(); i++)
         {
           CHECK(post_op_csv.port_V->table[i].column_group_idx == 2);
-          CHECK(post_op_csv.port_V->table[i].n_rows() == 0);
+          CHECK(post_op_csv.port_V->table[i].n_rows() == 3);
         }
       }
     }
@@ -435,7 +458,7 @@ public:
       if (Mpi::Root(Mpi::World()))
       {
         // Check cursor is at zero.
-        CHECK(post_op_csv.row_i == 1);
+        CHECK(post_op_csv.row_i == 3);
         CHECK(post_op_csv.ex_idx_i == 1);
         CHECK(post_op_csv.nr_expected_measurement_rows == 6);
         CHECK(post_op_csv.ex_idx_v_all == std::vector<std::size_t>{1, 2});
@@ -449,13 +472,12 @@ public:
 
   void restart2_restart_in_middle_ex2()
   {
-    iodata.problem.output =
-        fs::path(PALACE_TEST_DATA_DIR) / "postoperatorcsv_restart/restart2_c14";
-    REQUIRE(fs::exists(fs::path(iodata.problem.output) / "port-V.csv"));
-
-    // No restart, no previous file to load.
+    // Both excitations at the first 4 frequencies, and the first one at the 5th: restart
+    // with the second excitation.
+    palace::test::SharedTempDir tmp;
+    restart2_write_tables(tmp.temp_dir / "restart", 5);
     {
-      iodata.solver.driven.restart = 6 + 4 + 1;  // Restart is 1 Indexed.
+      iodata.solver.driven.restart = 2 * 4 + 1 + 1;  // Restart is 1 Indexed.
       PostOperatorCSVManualTest post_op_csv{iodata, space_op};
       if (Mpi::Root(Mpi::World()))
       {
@@ -472,13 +494,13 @@ public:
         REQUIRE(post_op_csv.port_V.has_value());
         REQUIRE(post_op_csv.port_I.has_value());
 
-        CHECK(post_op_csv.port_V->table.n_rows() == 6);
+        CHECK(post_op_csv.port_V->table.n_rows() == 5);
         REQUIRE(post_op_csv.port_V->table.n_cols() == 15);
 
         for (std::size_t i = 1; i < 8; i++)
         {
           CHECK(post_op_csv.port_V->table[i].column_group_idx == 1);
-          CHECK(post_op_csv.port_V->table[i].n_rows() == 6);
+          CHECK(post_op_csv.port_V->table[i].n_rows() == 5);
         }
         for (std::size_t i = 8; i < post_op_csv.port_V->table.n_cols(); i++)
         {
@@ -733,26 +755,19 @@ public:
     // ones: a recomputed frequency matches to the printed precision, another does not. The
     // writes go to a copy of the tables.
     palace::test::SharedTempDir tmp;
-    const auto dir = tmp.temp_dir / "restart";
-    if (Mpi::Root(Mpi::World()))
-    {
-      fs::copy(fs::path(PALACE_TEST_DATA_DIR) / "postoperatorcsv_restart/restart2_c14",
-               dir);
-    }
-    iodata.problem.output = dir;
-    iodata.solver.driven.restart = 6 + 4 + 1;  // Restart is 1 Indexed.
+    restart2_write_tables(tmp.temp_dir / "restart", 5);
+    iodata.solver.driven.restart = 2 * 4 + 1 + 1;  // Restart is 1 Indexed.
     PostOperatorCSVManualTest post_op_csv{iodata, space_op};
     if (Mpi::Root(Mpi::World()))
     {
       REQUIRE_NOTHROW(post_op_csv.InitializePortVI(space_op));
       REQUIRE(post_op_csv.port_V->table["idx"].data.at(4) == 26.0);
-      post_op_csv.row_idx_v = std::nextafter(26.0, 0.0);
-      CHECK_NOTHROW(post_op_csv.PrintPortVI(space_op.GetLumpedPortOp(), iodata.units));
-      post_op_csv.row_i++;
-      post_op_csv.row_idx_v = 31.0;
+      post_op_csv.row_idx_v = 25.0;
       CHECK_THROWS_WITH(
           post_op_csv.PrintPortVI(space_op.GetLumpedPortOp(), iodata.units),
           Catch::Matchers::ContainsSubstring("Writing data table at incorrect index"));
+      post_op_csv.row_idx_v = std::nextafter(26.0, 0.0);
+      CHECK_NOTHROW(post_op_csv.PrintPortVI(space_op.GetLumpedPortOp(), iodata.units));
     }
   }
 
@@ -766,16 +781,16 @@ public:
                                      space_op.GetH1Space(), space_op.GetNDSpace());
     REQUIRE(surf_post_op.farfield.size() == 2);
 
-    // Restart after the 9th of the 12 measurements (excitation 1 complete, excitation 2
-    // at 3 of 6 frequencies). The far-field table gains one row block per measurement,
-    // so every column group must hold 9 * 2 = 18 rows.
+    // Restart after the 9th of the 12 measurements (both excitations at 4 of 6
+    // frequencies, and excitation 1 at the 5th). The far-field table gains one row block
+    // per measurement, so every column group must hold 9 * 2 = 18 rows.
     {
-      iodata.solver.driven.restart = 6 + 3 + 1;  // Restart is 1 Indexed.
+      iodata.solver.driven.restart = 9 + 1;  // Restart is 1 Indexed.
       PostOperatorCSVManualTest post_op_csv{iodata, space_op};
 
       if (Mpi::Root(Mpi::World()))
       {
-        CHECK(post_op_csv.row_i == 3);
+        CHECK(post_op_csv.row_i == 4);
         CHECK(post_op_csv.ex_idx_i == 1);
         CHECK(post_op_csv.nr_expected_measurement_rows == 6);
         CHECK(post_op_csv.ex_idx_v_all == std::vector<std::size_t>{1, 2});
@@ -866,13 +881,13 @@ public:
 TEST_CASE("PostOperatorCSV_Restart_Helper_ExpectedFilling", "[postoperatorcsv][Serial]")
 {
   using vs = std::vector<std::size_t>;
-  CHECK(_impl::table_expected_filling(0, 0, 5, 1) == vs{0, 0});
-  CHECK(_impl::table_expected_filling(3, 0, 5, 1) == vs{3, 3});
+  CHECK(_impl::table_expected_filling(0, 0, 1) == vs{0, 0});
+  CHECK(_impl::table_expected_filling(3, 0, 1) == vs{3, 3});
 
-  CHECK(_impl::table_expected_filling(3, 0, 5, 3) == vs{3, 3, 0, 0});
-  CHECK(_impl::table_expected_filling(0, 1, 5, 3) == vs{5, 5, 0, 0});
-  CHECK(_impl::table_expected_filling(3, 1, 5, 3) == vs{5, 5, 3, 0});
-  CHECK(_impl::table_expected_filling(2, 2, 5, 3) == vs{5, 5, 5, 2});
+  CHECK(_impl::table_expected_filling(0, 0, 3) == vs{0, 0, 0, 0});
+  CHECK(_impl::table_expected_filling(3, 0, 3) == vs{3, 3, 3, 3});
+  CHECK(_impl::table_expected_filling(3, 1, 3) == vs{4, 4, 3, 3});
+  CHECK(_impl::table_expected_filling(3, 2, 3) == vs{4, 4, 4, 3});
 }
 
 // Could also use METHOD_AS_TEST_CASE with fixture. This reuses fixture class, *without*

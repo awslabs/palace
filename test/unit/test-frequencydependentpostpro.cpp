@@ -39,6 +39,7 @@
 #include "models/farfieldboundaryoperator.hpp"
 #include "models/floquetportoperator.hpp"
 #include "models/materialoperator.hpp"
+#include "models/modeoperatorassembly.hpp"
 #include "models/romoperator.hpp"
 #include "models/spaceoperator.hpp"
 #include "models/surfacepostoperator.hpp"
@@ -293,7 +294,7 @@ TEST_CASE("Frequency-dependent material identity and exterior wave speed",
 TEST_CASE("Absorbing boundaries next to Drude and zero-pole materials",
           "[frequencydependent][Serial][Parallel]")
 {
-  // The absorbing boundary scale r(ω) = √(ε_w(iω)/ε∞) of the neighboring material uses its
+  // The absorbing boundary scale r = √(s ε_w)/√(s ε∞) of the neighboring material uses its
   // wave permittivity ε_w = ε + σ/s: the complete permittivity, including the zero pole
   // folded into the conductivity (whose omission dropped the loss and reversed the sign of
   // the boundary loss), plus the user conductivity σ, once (not the conductivity matrix,
@@ -328,19 +329,70 @@ TEST_CASE("Absorbing boundaries next to Drude and zero-pole materials",
         {
           chi = 2.0 / s;
         }
-        const auto r = std::sqrt((eps_inf + chi + sigma / s) / eps_inf);
+        // r = k/(s √ε∞), with the wave number k = √(s² ε_w), Re k > 0.
+        const auto r = std::sqrt(s * s * (eps_inf + chi + sigma / s) / eps_inf) / s;
         const auto value = farfield_op.GetDispersiveScale(0, omega);
         CHECK_THAT(value.real(), WithinRel(r.real(), 1.0e-12));
         CHECK_THAT(value.imag(), WithinRel(r.imag(), 1.0e-12));
         const auto eps = mat_op.EvaluateFrequencyDependentPermittivity(0, s);
         CHECK(std::abs(eps - (eps_inf + chi)) < 1.0e-12 * std::abs(eps));
-        // Passive at real ω: the boundary dissipates, Re{iω r} ≤ 0 is the loss sign of the
-        // first-order term i ω r (here r has Im r < 0).
+        // Passive at real ω: the wave decays, Re{iω r} > 0.
         if (omega.imag() == 0.0)
         {
           CHECK(value.imag() < 0.0);
         }
       }
+    }
+  }
+
+  // The wave number k = s r √ε∞ of a weakly damped Drude medium, k² = s²ε∞ + ωₚ² s/(s + γ),
+  // with Re ε < 0 at a real ω below ωₚ/√ε∞: at |ω| below it, the decaying wave, Re k > 0,
+  // also where Im ε changes sign (Im ω = γ/2). At |ω| above it, Im k > 0 for Re ω > 0.
+  {
+    constexpr double omega_p = 3.0, gamma = 0.01;
+    MaterialOperator mat_op({MakeMaterial({1, 2}, {config::DrudeData{omega_p, gamma}})},
+                            periodic, ProblemType::EIGENMODE, mesh);
+    config::FarfieldBoundaryData farfield;
+    farfield.attributes = {1, 2, 3, 4, 5, 6};
+    FarfieldBoundaryOperator farfield_op(farfield, ProblemType::EIGENMODE, mat_op,
+                                         mesh.Get());
+    for (std::complex<double> omega : {std::complex<double>(1.0, 0.0),
+                                       {1.0, 0.004},
+                                       {1.0, 0.006},
+                                       {1.0, 0.1},
+                                       {1.0, 1.1},
+                                       {1.8, 0.8},
+                                       {1.9, 1.5},
+                                       {4.0, 0.2},
+                                       {4.0, 5.0},
+                                       {-1.0, 0.0},
+                                       {-1.0, 0.1},
+                                       {-4.0, 0.2}})
+    {
+      CAPTURE(omega);
+      const std::complex<double> s = 1i * omega;
+      const auto k2 = s * s * eps_inf + omega_p * omega_p * s / (s + gamma);
+      const auto k = (std::abs(omega) < omega_p / std::sqrt(eps_inf))
+                         ? std::sqrt(k2)
+                         : std::copysign(1.0, omega.real()) * 1i * std::sqrt(-k2);
+      const auto r = k / (s * std::sqrt(eps_inf));
+      CHECK(std::abs(farfield_op.GetDispersiveScale(0, omega) - r) < 1.0e-12 * std::abs(r));
+    }
+  }
+
+  // A weak and narrow resonance at ω₀ = 1, with its pole and the zero of ε at Im ω = γ/2 =
+  // 0.01 and only 0.005 apart. A mode over them keeps an outgoing wave with r near 1.
+  {
+    MaterialOperator mat_op({MakeMaterial({1, 2}, {config::LorentzData{0.02, 1.0, 0.02}})},
+                            periodic, ProblemType::EIGENMODE, mesh);
+    config::FarfieldBoundaryData farfield;
+    farfield.attributes = {1, 2, 3, 4, 5, 6};
+    FarfieldBoundaryOperator farfield_op(farfield, ProblemType::EIGENMODE, mat_op,
+                                         mesh.Get());
+    for (double t : {0.0, 0.005, 0.02, 0.03, 0.046, 0.06, 0.08, 0.2, 1.0})
+    {
+      CAPTURE(t);
+      CHECK(farfield_op.GetDispersiveScale(0, {1.0025, t}).real() > 0.75);
     }
   }
 
@@ -371,35 +423,47 @@ TEST_CASE("Absorbing boundaries next to Drude and zero-pole materials",
 TEST_CASE("Floquet propagation constants in lossy and gain media", "[floquetport][Serial]")
 {
   using F = FloquetPortData;
+  using mode_assembly::PropagationConstant;
   // Lossless propagating and evanescent orders keep their established roots, exactly: a
   // real part of round-off size on an evanescent order would count it as propagating.
-  CHECK(F::OutgoingPropagationConstant({4.0, 0.0}) == std::complex<double>(2.0, 0.0));
-  CHECK(F::OutgoingPropagationConstant({0.0, 0.0}) == std::complex<double>(0.0, 0.0));
+  CHECK(PropagationConstant({4.0, 0.0}) == std::complex<double>(2.0, 0.0));
+  CHECK(PropagationConstant({0.0, 0.0}) == std::complex<double>(0.0, 0.0));
   for (const double zero : {0.0, -0.0})
   {
-    const auto evanescent = F::OutgoingPropagationConstant({-4.0, zero});
+    const auto evanescent = PropagationConstant({-4.0, zero});
     CHECK(evanescent.real() == 0.0);
     CHECK(evanescent.imag() == -2.0);
     // No power in either polarization of a lossless evanescent order.
     CHECK(F::DtNEigenvalue(true, evanescent, 2.0, 1.5).real() == 0.0);
     CHECK(F::DtNEigenvalue(false, evanescent, 2.0, 1.5).real() == 0.0);
-    const auto far = F::OutgoingPropagationConstant({-3.0e7, zero});
+    const auto far = PropagationConstant({-3.0e7, zero});
     CHECK(far.real() == 0.0);
     CHECK(far.imag() == -std::sqrt(3.0e7));
   }
-  // A passive lossy medium decays in the outgoing direction.
-  const auto lossy = F::OutgoingPropagationConstant({4.0, -1.0});
-  CHECK(lossy.real() > 0.0);
-  CHECK(lossy.imag() < 0.0);
-  CHECK(std::abs(lossy * lossy - std::complex<double>(4.0, -1.0)) < 1.0e-14);
   // A gain medium keeps the outgoing direction (Re γ > 0) and grows.
-  const auto gain = F::OutgoingPropagationConstant({4.0, 1.0});
+  const auto gain = PropagationConstant({4.0, 1.0});
   CHECK(gain.real() > 0.0);
   CHECK(gain.imag() > 0.0);
   CHECK(std::abs(gain * gain - std::complex<double>(4.0, 1.0)) < 1.0e-14);
+  // An evanescent order decays, also with a gain, which leaves it without outgoing power in
+  // either polarization.
+  for (const double im : {-1.0, -1.0e-6, 1.0e-6, 1.0})
+  {
+    CAPTURE(im);
+    const auto evanescent = PropagationConstant({-4.0, im});
+    CHECK(evanescent.imag() < 0.0);
+    CHECK(std::abs(evanescent * evanescent - std::complex<double>(-4.0, im)) < 1.0e-14);
+    const std::complex<double> me(1.5, 0.25 * im);
+    CHECK((F::DtNEigenvalue(true, evanescent, 2.0, me).real() > 0.0) == (im < 0.0));
+    CHECK((F::DtNEigenvalue(false, evanescent, 2.0, me).real() > 0.0) == (im < 0.0));
+  }
+  // With a gain, the root changes at Re γ² = 0.
+  CHECK(PropagationConstant({0.5, 4.0}).imag() > 0.0);
+  CHECK(PropagationConstant({-0.5, 4.0}).imag() < 0.0);
   // DtN eigenvalues: TE γ, TM ω²με/γ, and their real parts are the power per amplitude.
   const double omega = 2.0;
   const std::complex<double> mu_eps(1.5, -0.2);
+  const auto lossy = PropagationConstant({4.0, -1.0});
   CHECK(F::DtNEigenvalue(true, lossy, omega, mu_eps) == lossy);
   const auto tm = F::DtNEigenvalue(false, lossy, omega, mu_eps);
   CHECK(std::abs(tm - omega * omega * mu_eps / lossy) < 1.0e-14);

@@ -16,8 +16,11 @@
 namespace palace
 {
 
+class ComplexOperator;
+class EigenvalueSolver;
 class ErrorIndicator;
 class Mesh;
+class SpaceOperator;
 class SurfacePostGeometry;
 class SurfaceResponseGeometry;
 class VectorFieldTransfer;
@@ -193,6 +196,13 @@ private:
 
   std::pair<ErrorIndicator, long long int>
   Solve(const std::vector<std::unique_ptr<Mesh>> &mesh) const override;
+
+  // Compute and write the derivatives of the frequencies and quality factors of the modes
+  // of angular frequencies omega.
+  void PostprocessSensitivities(SpaceOperator &space_op, const EigenvalueSolver &eigen,
+                                const ComplexOperator *C, const ComplexOperator &M,
+                                bool has_A2,
+                                const std::vector<std::complex<double>> &omega) const;
 
   void UpdateAfterMeshChange(Mesh &mesh) const override;
 

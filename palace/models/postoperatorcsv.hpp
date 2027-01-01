@@ -39,6 +39,9 @@ struct SolverData;
 
 }  // namespace config
 
+// Precision of the index column of the CSV files (frequency, time, mode, ...).
+int PrecIndexCol(const ProblemType solver_t);
+
 // Advance declaration.
 template <ProblemType solver_t>
 class PostOperator;
@@ -180,9 +183,12 @@ struct Measurement
     // populated for wave ports with VoltagePath configured; left as 0 otherwise.
     std::complex<double> Z_PV = 0.0;
 
-    // Time-averaged stored energies (currently only for lumped port).
-    double inductor_energy = 0.0;   // E_ind = ∑_j 1/4 L_j |I_mj|².
-    double capacitor_energy = 0.0;  // E_cap = ∑_j 1/4 C_j |V_mj|².
+    // Stored energies (currently only for lumped port): time averages in the frequency
+    // domain, E_ind = ∑_j 1/4 L_j |I_mj|² and E_cap = ∑_j 1/4 C_j |V_mj|², and
+    // instantaneous in transient simulations, E_ind = ∑_j Φ_j² / (2 L_j) with the flux
+    // linkage Φ_j = ∫ V_j dt and E_cap = ∑_j 1/2 C_j V_j².
+    double inductor_energy = 0.0;
+    double capacitor_energy = 0.0;
 
     // Resistive lumped port (only eigenmode), normalized by the total stored energy 2 U, so
     // empty without U (Measurement::ElectricEnergyNormalization).
@@ -326,7 +332,6 @@ namespace _impl
 // Filling pattern of rows of column groups — needed to validate reload position of
 // previous data. Make it public in an _impl namespace for testing.
 std::vector<std::size_t> table_expected_filling(std::size_t m_idx_row, std::size_t ex_idx_i,
-                                                std::size_t nr_rows,
                                                 std::size_t nr_col_blocks);
 
 }  // namespace _impl
@@ -369,9 +374,8 @@ protected:
   double row_idx_v;          // Value of row index (time, freq..); must be dimensionful
   std::size_t m_ex_idx = 0;  // ex_idx_v: Excitation index value (= ex_idx_v_all[ex_idx_i])
 
-  // Required in validation of re-loaded table (driven), otherwise just to reserve space.
-  // Transient (adaptive time-stepping) or eigenvalue (converged eigenvalues) solver output
-  // may differ from expectation.
+  // Used to reserve space. Transient (adaptive time-stepping) or eigenvalue (converged
+  // eigenvalues) solver output may differ from expectation.
   std::size_t nr_expected_measurement_rows = 1;
 
   // Stored column groups (excitations). Default single "0" for solvers without excitations.

@@ -8,6 +8,7 @@
 #include <complex>
 #include <map>
 #include <memory>
+#include <optional>
 #include <string>
 #include <tuple>
 #include <vector>
@@ -102,8 +103,12 @@ public:
 
   // Access the enumerated orders (for CSV column setup).
   const auto &GetOrders() const { return orders; }
-  // Propagation constant of the (0,0) TE mode, the Robin reference iγ₀/μ (complex in a
-  // lossy port medium).
+  // Unit normal of the port pointing out of the domain.
+  const mfem::Vector &GetNormal() const { return port_normal; }
+  // Area of the port, the area of the unit cell.
+  double GetArea() const { return port_area; }
+  // Propagation constant of the (0,0) TE mode, the Robin reference iγ₀/μ (complex in a port
+  // medium with loss or gain), or zero (see Initialize).
   std::complex<double> GetGamma0() const { return gamma0; }
 
   // Check if mode (m, n, is_te) is part of the incident excitation at this port.
@@ -117,15 +122,21 @@ public:
     return is_te ? (std::abs(inc_alpha_te) > 1e-14) : (std::abs(inc_alpha_tm) > 1e-14);
   }
 
-  // Get the complex polarization coefficient for the incident mode.
-  [[nodiscard]] std::complex<double> GetIncidentAlpha(bool is_te) const
-  {
-    return is_te ? inc_alpha_te : inc_alpha_tm;
-  }
+  // Get the complex polarization coefficient of the incident mode in the TE/TM basis of the
+  // (0,0) order.
+  [[nodiscard]] std::complex<double> GetIncidentAlpha(bool is_te) const;
   [[nodiscard]] bool HasCircularExcitation() const
   {
     return std::abs(inc_alpha_te) > 1e-14 && std::abs(inc_alpha_tm) > 1e-14;
   }
+
+  // Orientation σ = ±1 of the TE and TM polarization vectors of order (m, n) about the
+  // outward normal of the port, the sign of (ê_TE × ê_TM) · n. The circular polarizations
+  // rotate by the right-hand rule about the direction of propagation, so that right-hand
+  // circular is (ê_TE + iσ ê_TM)/√2 for the wave which enters the domain, and
+  // (ê_TE − iσ ê_TM)/√2 for a wave which leaves it. σ is 1 at oblique incidence, and −1
+  // at normal incidence on a port whose normal points along a negative coordinate axis.
+  [[nodiscard]] double GetOrientation(int m, int n) const;
 
   FloquetPortData(const config::FloquetPortData &data,
                   const config::PeriodicBoundaryData &periodic, const Units &units,
@@ -137,12 +148,6 @@ public:
   // Static utility functions (public for testability).
   static void ComputeReciprocalLattice(const mfem::Vector &a1, const mfem::Vector &a2,
                                        mfem::Vector &b1, mfem::Vector &b2);
-  // The outgoing propagation constant γ = √(γ²) for e^{iωt − iγ n·r} at the port at a real
-  // frequency: the principal root (Re{γ} ≥ 0, outgoing), which is the positive root for a
-  // lossless propagating order, decays for a passive lossy medium, and grows for a gain
-  // medium; −i|γ| (decaying) for a lossless evanescent order, on the branch cut.
-  static std::complex<double> OutgoingPropagationConstant(std::complex<double> gamma_sq);
-
   // DtN eigenvalue λ of a mode, TE: γ, TM: ω²με/γ, so that the mode's tangential
   // magnetic field is (λ / (ωμ)) n × e and its time-averaged power through the port is
   // |e|² Re{λ} |Γ| / (2ωμ) per unit amplitude.
@@ -198,7 +203,7 @@ private:
   // Bloch wave vector (BZ-wrapped, from MaterialOperator).
   mfem::Vector k_F;
 
-  // Port geometry.
+  // Port geometry, with the normal pointing out of the domain.
   mfem::Vector port_normal;
   double port_area;
 
@@ -230,29 +235,34 @@ private:
   // Stored for computing frequency-dependent BZ offsets.
   mfem::Vector kF_config_Lc;
 
-  // Incident polarization coefficients: E_inc = α_TE ê_TE + α_TM ê_TM.
-  // TE: (1,0). TM: (0,1). RHC: (1,j)/√2. LHC: (1,-j)/√2.
+  // Incident polarization coefficients: the amplitudes of the TE and TM parts of the
+  // unit-power incident wave in units of √W, so that |α_TE|² + |α_TM|² = 1.
+  // TE: (1,0). TM: (0,1). RHC: (1,j)/√2. LHC: (1,-j)/√2, for a TE/TM pair which is
+  // right-handed about the port normal (GetIncidentAlpha applies the orientation). TE and
+  // TM carry different powers per unit tangential field at oblique incidence, so the equal
+  // powers keep a circular wave circular there.
   std::complex<double> inc_alpha_te, inc_alpha_tm;
 
   // MPI communicator.
   MPI_Comm comm;
 
-  // Compute the effective DtN eigenvalue and unit-power normalization for the incident
-  // polarization, for AddExcitationVector and for GetAllSParameters at the driving port.
+  // Compute the DtN eigenvalues and the field amplitudes of the unit-power incident wave,
+  // for AddExcitationVector.
   struct IncidentNormalization
   {
     std::complex<double> gamma_00;      // Propagation constant of the (0,0) mode
     std::complex<double> lambda_te_00;  // TE DtN eigenvalue: γ
     std::complex<double> lambda_tm_00;  // TM DtN eigenvalue: ω²με/γ
-    // Weighted real power per unit amplitude: |α_TE|² Re{λ_TE} + |α_TM|² Re{λ_TM}.
-    double lambda_eff;
-    double c_inc;  // Unit-power scale factor: 1/√(λ_eff |Γ| / (2ωμ))
+    // Tangential field amplitudes of the TE (0) and TM (1) parts, α_p / √(Re{λ_p} |Γ| /
+    // (2ωμ)), for the real power Re{λ_p} |Γ| / (2ωμ) per unit amplitude.
+    std::array<std::complex<double>, 2> amplitude;
   };
   IncidentNormalization ComputeIncidentNormalization(double omega) const;
 
   // The real power per unit amplitude of a mode at the current frequency, Re{λ} (up to the
   // factor |Γ| / (2ωμ)): positive for a mode which carries power, also in a lossy medium
-  // where Re{γ²} ≤ 0, and zero for a lossless evanescent mode and at cutoff.
+  // where Re{γ²} ≤ 0, zero for a lossless evanescent mode and at cutoff, and negative for
+  // an evanescent mode in a medium with gain.
   double ModalPower(const FloquetOrder &order, bool is_te) const;
 
   // Compute the full DtN coefficient g_full (NOT the correction g_full - g_uniform).
@@ -304,6 +314,10 @@ public:
 
   // Collect all boundary attributes from all Floquet ports.
   mfem::Array<int> GetAttrList() const;
+
+  // The index of the port through which a plane wave with the given propagation direction
+  // enters the domain, if it enters through exactly one port and propagates along none.
+  std::optional<int> GetIlluminatedPort(const mfem::Vector &direction) const;
 };
 
 }  // namespace palace

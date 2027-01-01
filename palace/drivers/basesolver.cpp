@@ -22,12 +22,14 @@
 #include "models/materialoperator.hpp"
 #include "models/portexcitations.hpp"
 #include "models/postoperator.hpp"
+#include "models/postoperatorcsv.hpp"
 #include "models/spaceoperator.hpp"
 #include "models/surfacepostoperator.hpp"
 #include "models/surfaceresponsefilmrule.hpp"
 #include "models/surfaceresponselibrarycheck.hpp"
 #include "models/surfaceresponseoperator.hpp"
 #include "models/surfaceresponseresolution.hpp"
+#include "models/waveportoperator.hpp"
 #include "utils/communication.hpp"
 #include "utils/dorfler.hpp"
 #include "utils/edgedistance.hpp"
@@ -37,6 +39,7 @@
 #include "utils/iodata.hpp"
 #include "utils/memoryreporting.hpp"
 #include "utils/metadatafile.hpp"
+#include "utils/nodalfields.hpp"
 #include "utils/outputdir.hpp"
 #include "utils/timer.hpp"
 
@@ -45,7 +48,8 @@ namespace palace
 
 using json = nlohmann::json;
 
-fs::path SaveIteration(MPI_Comm comm, const fs::path &output_dir, int step, int width)
+fs::path SaveIteration(MPI_Comm comm, const fs::path &output_dir, int step, int width,
+                       const fs::path &keep)
 {
   BlockTimer bt(Timer::IO);
   Mpi::Barrier(comm);  // Wait for all processes to write postprocessing files
@@ -105,13 +109,14 @@ fs::path SaveIteration(MPI_Comm comm, const fs::path &output_dir, int step, int 
               fs::copy(path, dest, fs::copy_options::overwrite_existing);
             }
           }
-          else if (fname.ends_with("_resolved.json") || fname == kSurfaceParticipationFile)
+          else if (fname.ends_with("_resolved.json") || path.filename() == keep.filename() ||
+                   fname == kSurfaceParticipationFile)
           {
             // CUT-PLAN step 4 (lane v1table): the per-iteration table holds every level
             // and is appended at each one: it stays at the top level too.
-            // The resolved configuration is a global record of the run, not per-iteration
-            // output. Leave it in the top-level output folder rather than moving it into an
-            // iteration subfolder and symlinking back.
+            // The resolved configuration and the exported mesh are global records of the
+            // run, not per-iteration output. Leave them in the top-level output folder
+            // rather than moving them into an iteration subfolder and symlinking back.
             continue;
           }
           else
@@ -159,6 +164,34 @@ void WriteMetadata(const fs::path &post_dir, const json &meta,
                       fo.setstate(std::ios::failbit);
                     }
                   });
+}
+
+// Round a floating point number as the frequencies of the CSV files.
+json Round(const json &x)
+{
+  return x.is_number_float()
+             ? json(std::stod(fmt::format("{:.{}e}", x.get<double>(),
+                                          PrecIndexCol(ProblemType::DRIVEN))))
+             : x;
+}
+
+// Add an output to the entry of a check with the given "Tolerance" or "Reason".
+json &AddOutput(std::vector<json> &failures, const char *check, const json &output,
+                const char *key, const json &value)
+{
+  auto it = std::ranges::find_if(
+      failures, [&](const json &entry)
+      { return entry.at("Check") == check && entry.value(key, json()) == value; });
+  if (it == failures.end())
+  {
+    failures.push_back({{"Check", check}, {"Output", json::object()}, {key, value}});
+    it = std::prev(failures.end());
+  }
+  for (const auto &[column, x] : output.items())
+  {
+    (*it)["Output"][column].push_back(Round(x));
+  }
+  return *it;
 }
 
 // Map an MFEM geometry type to its lowercase JSON key used in the SavedAdaptedMesh block.
@@ -470,10 +503,21 @@ BaseSolver::BaseSolver(const IoData &iodata, bool root, int size, int num_thread
                        const char *git_tag)
   : iodata(iodata), post_dir(iodata.problem.output), root(root)
 {
+  if (!iodata.sensitivity.velocities.empty())
+  {
+    design_velocities = std::make_unique<mesh::NodalFields>();
+  }
+
   // Initialize simulation metadata for this simulation.
   if (root)
   {
     json meta;
+    if (iodata.problem.type == ProblemType::DRIVEN && iodata.solver.driven.restart > 1 &&
+        fs::exists(post_dir / "palace.json"))
+    {
+      // The CSV files keep the rows of the previous run.
+      failures = LoadMetadata(post_dir).value("ConvergenceFailures", failures);
+    }
     if (git_tag)
     {
       meta["GitTag"] = std::string(git_tag);
@@ -487,8 +531,11 @@ BaseSolver::BaseSolver(const IoData &iodata, bool root, int size, int num_thread
       meta["Problem"]["OpenMPThreads"] = num_thread;
     }
     WriteMetadata(post_dir, meta);
+    SaveFailures();
   }
 }
+
+BaseSolver::~BaseSolver() = default;
 
 void BaseSolver::Preprocess(IoData &iodata, std::unique_ptr<mfem::Mesh> &smesh,
                             MPI_Comm comm) const
@@ -496,6 +543,17 @@ void BaseSolver::Preprocess(IoData &iodata, std::unique_ptr<mfem::Mesh> &smesh,
   if (!(iodata.model.Lc > 0.0))
   {
     iodata.model.Lc = mesh::ComputeReferenceLength(smesh, comm);
+    if (!iodata.sensitivity.empty() && smesh && smesh->Dimension() == 2 &&
+        (iodata.problem.type == ProblemType::ELECTROSTATIC ||
+         iodata.problem.type == ProblemType::MAGNETOSTATIC))
+    {
+      Mpi::Warning(
+          comm,
+          "In 2D, the capacitances and inductances depend on config[\"Model\"][\"Lc\"], "
+          "by default the largest extent of the mesh, which their sensitivities "
+          "hold fixed: set it for them to be those of simulations on morphed "
+          "meshes!\n");
+    }
   }
   iodata.NondimensionalizeInputs(smesh);
 }
@@ -565,10 +623,16 @@ void BaseSolver::SolveEstimateMarkRefine(std::vector<std::unique_ptr<Mesh>> &mes
   // no indicators, and the mask verifies one per element (a mask without PML is a no-op).
   auto BuildRefinementIndicators = [&](const ErrorIndicator &current_indicators)
   {
+    // A solve which estimates no error, such as a boundary mode solve whose requested modes
+    // are not propagating, returns an empty indicator: there is nothing to weight or mask,
+    // and its zero norm ends the adaptation.
+    const bool estimated = (current_indicators.NumSamples() > 0);
     Vector refinement_indicators =
-        BuildMarkingIndicators(current_indicators, mesh.back()->Get(), iodata.boundaries);
+        estimated ? BuildMarkingIndicators(current_indicators, mesh.back()->Get(),
+                                           iodata.boundaries)
+                  : Vector(current_indicators.Local());
     int masked = 0;
-    if (!iodata.domains.pml.empty())
+    if (estimated && !iodata.domains.pml.empty())
     {
       masked = MaskPMLRefinementIndicators(iodata, *mesh.back(), refinement_indicators);
       Mpi::GlobalSum(1, &masked, comm);
@@ -673,12 +737,20 @@ void BaseSolver::SolveEstimateMarkRefine(std::vector<std::unique_ptr<Mesh>> &mes
       }
       const long long int initial_elem_count = fine_mesh.GetGlobalNE();
       fine_mesh.GeneralRefinement(marked_elements, -1, refinement.max_nc_levels);
+      if (design_velocities)
+      {
+        design_velocities->Update();
+      }
       UpdateAfterMeshChange(*mesh.back());
       for (mfem::Array<int> extra;
            fine_mesh.Nonconforming() && AddMarkedElements(*mesh.back(), extra);
            extra.SetSize(0))
       {
         fine_mesh.GeneralRefinement(extra, -1, refinement.max_nc_levels);
+        if (design_velocities)
+        {
+          design_velocities->Update();
+        }
         UpdateAfterMeshChange(*mesh.back());
       }
       const long long int final_elem_count = fine_mesh.GetGlobalNE();
@@ -727,9 +799,13 @@ void BaseSolver::SolveEstimateMarkRefine(std::vector<std::unique_ptr<Mesh>> &mes
     // never sees an iteration whose output is still being moved.
     if (refinement.save_adapt_iterations)
     {
+      const auto exported_mesh = iodata.model.export_prerefined_mesh
+                                     ? mesh::PreprocessedMeshPath(iodata)
+                                     : fs::path();
       SaveAdaptationIteration(
           it, SaveIteration(comm, post_dir, it,
-                            1 + static_cast<int>(std::log10(refinement.max_it))));
+                            1 + static_cast<int>(std::log10(refinement.max_it)),
+                            exported_mesh));
     }
     else
     {
@@ -738,7 +814,8 @@ void BaseSolver::SolveEstimateMarkRefine(std::vector<std::unique_ptr<Mesh>> &mes
 
     // Optionally rebalance and write the adapted mesh to file.
     {
-      const auto ratio_pre = mesh::RebalanceMesh(iodata, *mesh.back(), &mesh_counts);
+      const auto ratio_pre =
+          mesh::RebalanceMesh(iodata, *mesh.back(), &mesh_counts, design_velocities.get());
       if (ratio_pre > refinement.maximum_imbalance)
       {
         const auto ratio_post = mesh::GetImbalanceRatio(*mesh.back());
@@ -762,14 +839,15 @@ void BaseSolver::SolveEstimateMarkRefine(std::vector<std::unique_ptr<Mesh>> &mes
       }
     }
 
-    // Print statistics (element counts, size h, and shape regularity kappa) for the
-    // newly-refined mesh so the evolution of mesh quality under AMR is visible.
+    // Report the newly refined mesh. At normal verbosity the quality statistics
+    // show how the mesh evolves across adaptive refinement iterations.
     mesh::PrintMeshInfo(*mesh.back(), iodata, /*full=*/false);
 
     // Solve + estimate.
     Mpi::Print("\nProceeding with solve/estimate iteration {}...\n", it + 1);
     const auto prev_ntdof = ntdof;
     solve_level = it + 1;
+    failures.clear();
     std::tie(indicators, ntdof) = Solve(mesh);
     FinishSurfaceParticipationLevel(ntdof, comm);
     if (!solve_converged_)
@@ -787,6 +865,20 @@ void BaseSolver::SolveEstimateMarkRefine(std::vector<std::unique_ptr<Mesh>> &mes
     std::tie(marking_indicators, masked_pml_elements) =
         BuildRefinementIndicators(indicators);
     err = linalg::Norml2(comm, marking_indicators);
+  }
+
+  // "SaveAdaptMesh" saves the mesh of the final solve. When no adaptation iteration saved
+  // it (no AMR, or the initial solve already met the tolerance or the maximum size), save
+  // it now, as an adapted mesh is: it differs from the input mesh when Palace refined it,
+  // for example with refinement boxes.
+  if (refinement.save_adapt_mesh && it == 0)
+  {
+    mesh::RebalanceMesh(iodata, *mesh.back(), &mesh_counts, design_velocities.get());
+    mesh::CompleteMeshEntityCounts(*mesh.back(), mesh_counts);
+    if (mesh_counts.valid)
+    {
+      SaveMetadata(mesh_counts);
+    }
   }
 
   // The last converged solve is never archived: its output stays in post_dir. A failed
@@ -808,6 +900,40 @@ void BaseSolver::SolveEstimateMarkRefine(std::vector<std::unique_ptr<Mesh>> &mes
   // the final level's. Its Final flag is written by the end-of-run timer write
   // (SaveMetadata(const Timer &), driver.cpp), not by a load of its own (review mn-3).
   coverage_final = coverage_block_written;
+}
+
+void BaseSolver::AddFailure(const char *check, const json &output,
+                            const std::array<double, 2> &error_tol) const
+{
+  if (const auto &[error, tol] = error_tol; error != 0.0)
+  {
+    AddOutput(failures, check, output, "Tolerance", Round(tol))["Error"].push_back(
+        Round(error));
+  }
+}
+
+void BaseSolver::AddFailure(const char *check, const json &output, const char *reason) const
+{
+  AddOutput(failures, check, output, "Reason", reason);
+}
+
+void BaseSolver::AddFailure(const WavePortOperator &wave_port_op, json output) const
+{
+  for (const auto &[idx, data] : wave_port_op)
+  {
+    output["WavePort"] = idx;
+    AddFailure("WavePortLinearSolve", output, data.failure);
+  }
+}
+
+void BaseSolver::SaveFailures() const
+{
+  if (root && !failures.empty())
+  {
+    json meta = LoadMetadata(post_dir);
+    meta["ConvergenceFailures"] = failures;
+    WriteMetadata(post_dir, meta);
+  }
 }
 
 void BaseSolver::SaveMetadata(const FiniteElementSpaceHierarchy &fespaces) const
@@ -836,6 +962,7 @@ void BaseSolver::SaveAdaptationIteration(int iteration, const fs::path &archive_
   {
     json meta = LoadMetadata(post_dir);
     meta["Problem"]["Iteration"] = iteration;
+    meta["ConvergenceFailures"] = failures;
     if (!archive_dir.empty())
     {
       // Update the archived copy before post_dir, which is the one readers poll.

@@ -21,64 +21,6 @@ namespace palace
 namespace
 {
 
-class ResponseWeakDivergenceOperator : public Operator
-{
-private:
-  const Operator &response, &grad;
-  mutable Vector z;
-
-public:
-  ResponseWeakDivergenceOperator(const Operator &response, const Operator &grad)
-    : Operator(grad.Width(), response.Width()), response(response), grad(grad),
-      z(response.Height())
-  {
-    z.UseDevice(true);
-  }
-
-  void Mult(const Vector &x, Vector &y) const override
-  {
-    response.Mult(x, z);
-    grad.MultTranspose(z, y);
-    y *= -1.0;
-  }
-};
-
-class ResponseGradientMassOperator : public Operator
-{
-private:
-  const Operator &response, &grad;
-  const mfem::Array<int> *essential_tdofs;
-  mutable Vector x_free, z1, z2;
-
-public:
-  ResponseGradientMassOperator(const Operator &response, const Operator &grad,
-                               const mfem::Array<int> *essential_tdofs)
-    : Operator(grad.Width()), response(response), grad(grad),
-      essential_tdofs(essential_tdofs), x_free(grad.Width()), z1(grad.Height()),
-      z2(response.Height())
-  {
-    x_free.UseDevice(true);
-    z1.UseDevice(true);
-    z2.UseDevice(true);
-  }
-
-  void Mult(const Vector &x, Vector &y) const override
-  {
-    x_free = x;
-    if (essential_tdofs)
-    {
-      linalg::SetSubVector(x_free, *essential_tdofs, 0.0);
-    }
-    grad.Mult(x_free, z1);
-    response.Mult(z1, z2);
-    grad.MultTranspose(z2, y);
-    if (essential_tdofs)
-    {
-      linalg::SetSubVector(y, *essential_tdofs, 0.0);
-    }
-  }
-};
-
 template <OperatorType OperType>
 auto BuildLevelParOperator(std::unique_ptr<Operator> &&a,
                            const FiniteElementSpace &fespace);
@@ -97,14 +39,65 @@ auto BuildLevelParOperator<ComplexOperator>(std::unique_ptr<Operator> &&a,
   return std::make_unique<ComplexParOperator>(std::move(a), nullptr, fespace);
 }
 
+// Gᵀ (Mr + i Mi) G on the potentials: its real part Ar, with identity rows and columns for
+// the essential true dofs, and the imaginary part Mi of the mass matrix, applied as
+// Gᵀ Mi G to the potentials without their essential true dofs.
+class ComplexPotentialOperator : public ComplexOperator
+{
+private:
+  const Operator &Ar, &Grad, &Mi;
+  const mfem::Array<int> *dbc_tdof_list;
+  mutable Vector x_free, u, Mu, z;
+
+  // y += a Gᵀ Mi G x, on the dofs which are not essential.
+  void AddImagMult(const Vector &x, Vector &y, double a) const
+  {
+    x_free = x;
+    if (dbc_tdof_list)
+    {
+      linalg::SetSubVector(x_free, *dbc_tdof_list, 0.0);
+    }
+    Grad.Mult(x_free, u);
+    Mi.Mult(u, Mu);
+    Grad.MultTranspose(Mu, z);
+    if (dbc_tdof_list)
+    {
+      linalg::SetSubVector(z, *dbc_tdof_list, 0.0);
+    }
+    y.Add(a, z);
+  }
+
+public:
+  ComplexPotentialOperator(const Operator &Ar, const Operator &Grad, const Operator &Mi,
+                           const mfem::Array<int> *dbc_tdof_list)
+    : ComplexOperator(Ar.Height(), Ar.Width()), Ar(Ar), Grad(Grad), Mi(Mi),
+      dbc_tdof_list(dbc_tdof_list), x_free(Ar.Width()), u(Grad.Height()), Mu(Grad.Height()),
+      z(Ar.Height())
+  {
+    x_free.UseDevice(true);
+    u.UseDevice(true);
+    Mu.UseDevice(true);
+    z.UseDevice(true);
+  }
+
+  void Mult(const ComplexVector &x, ComplexVector &y) const override
+  {
+    Ar.Mult(x.Real(), y.Real());
+    Ar.Mult(x.Imag(), y.Imag());
+    AddImagMult(x.Imag(), y.Real(), -1.0);
+    AddImagMult(x.Real(), y.Imag(), 1.0);
+  }
+};
+
 }  // namespace
 
 template <typename VecType>
 DivFreeSolver<VecType>::DivFreeSolver(
-    const MaterialOperator &mat_op, FiniteElementSpace &nd_fespace,
-    FiniteElementSpaceHierarchy &h1_fespaces,
-    const std::vector<mfem::Array<int>> &h1_bdr_tdof_lists, double tol, int max_it,
-    int print, const Operator *response)
+    const MaterialOperator &mat_op, const MaterialPropertyCoefficient &fb,
+    FiniteElementSpace &nd_fespace, FiniteElementSpaceHierarchy &h1_fespaces,
+    const std::vector<mfem::Array<int>> &h1_bdr_tdof_lists, const OperType &mass,
+    double tol, int max_it, int print)
+  : Mass(&mass)
 {
   BlockTimer bt(Timer::DIV_FREE);
 
@@ -140,13 +133,20 @@ DivFreeSolver<VecType>::DivFreeSolver(
     }
   }
 
-  // Create the mass and weak divergence operators for divergence-free projection.
+  // Create the operator on the potentials for the real part of the mass matrix, also for
+  // the multigrid preconditioner: the permittivity, and the boundary capacitances, whose
+  // terms on the gradients are those of the surface gradients. The divergence is that of
+  // the mass matrix of the problem.
   MaterialPropertyCoefficient epsilon_func(mat_op.GetAttributeToMaterial(),
                                            mat_op.GetPermittivityReal());
   {
     constexpr bool skip_zeros = false;
     BilinearForm m(h1_fespaces.GetFinestFESpace());
     m.AddDomainIntegrator<DiffusionIntegrator>(epsilon_func);
+    if (!fb.empty())
+    {
+      m.AddBoundaryIntegrator<DiffusionIntegrator>(fb);
+    }
     // m.AssembleQuadratureData();
     auto m_vec = m.Assemble(h1_fespaces, skip_zeros);
     auto M_mg =
@@ -165,37 +165,28 @@ DivFreeSolver<VecType>::DivFreeSolver(
     }
     M = std::move(M_mg);
   }
-  {
-    // Weak divergence operator is always partially assembled.
-    BilinearForm weakdiv(nd_fespace, h1_fespaces.GetFinestFESpace());
-    weakdiv.AddDomainIntegrator<MixedVectorWeakDivergenceIntegrator>(epsilon_func);
-    WeakDiv = std::make_unique<ParOperator>(weakdiv.PartialAssemble(), nd_fespace,
-                                            h1_fespaces.GetFinestFESpace(), false);
-  }
   Grad = &nd_fespace.GetDiscreteInterpolator(h1_fespaces.GetFinestFESpace());
 
-  if (response)
+  // With a loss tangent, the eigenvectors of an eigenvalue problem satisfy Gᵀ M x = 0 with
+  // the complex permittivity of its mass matrix: the other terms of the problem vanish on
+  // the gradients of the potentials, which are zero on the boundaries where these terms
+  // are (see SpaceOperator::GetAuxBdrTDofLists). The projection is not used with the
+  // terms of a conductivity, a London depth, a PML, a Floquet wave vector or a
+  // frequency-dependent permittivity. The projection with respect to the real part would
+  // remove an irrotational part of the eigenvectors where the loss tangent varies. The
+  // imaginary part Gᵀ Mi G is applied with the mass matrix, rather than assembled.
+  if constexpr (std::is_same_v<VecType, ComplexVector>)
   {
-    MFEM_VERIFY(response->Height() == Grad->Height() && response->Width() == Grad->Height(),
-                "Invalid response operator dimensions for divergence-free projection!");
-    ResponseWeakDiv = std::make_unique<ResponseWeakDivergenceOperator>(*response, *Grad);
-    CorrectedWeakDiv = std::make_unique<SumOperator>(*WeakDiv, *ResponseWeakDiv);
-    ResponseMass =
-        std::make_unique<ResponseGradientMassOperator>(*response, *Grad, bdr_tdof_list_M);
-    if constexpr (std::is_same<OperType, ComplexOperator>::value)
+    if (Mass->Imag())
     {
-      ResponseMassWrapper =
-          std::make_unique<ComplexWrapperOperator>(ResponseMass.get(), nullptr);
+      const auto &M_mg = static_cast<const BaseMultigridOperator<OperType> &>(*M);
+      A = std::make_unique<ComplexPotentialOperator>(*M_mg.GetFinestOperator().Real(),
+                                                     *Grad, *Mass->Imag(), bdr_tdof_list_M);
     }
-    else
-    {
-      ResponseMassWrapper = std::make_unique<SumOperator>(*ResponseMass);
-    }
-    CorrectedM = std::make_unique<BaseSumOperator<OperType>>(*M);
-    CorrectedM->AddOperator(*ResponseMassWrapper);
   }
 
-  // The system matrix for the projection is real and SPD. As the coarse solver of
+  // The system matrix for the projection is real and SPD, or complex symmetric with a
+  // positive definite real part, which preconditions it. As the coarse solver of
   // multigrid, the AMG solve is a small problem whose V-cycle is latency bound in parallel:
   // a second level of aggressive coarsening shortens the hierarchy.
   auto amg = std::make_unique<MfemWrapperSolver<OperType>>(
@@ -216,20 +207,34 @@ DivFreeSolver<VecType>::DivFreeSolver(
     pc = std::move(amg);
   }
 
-  auto pcg =
-      std::make_unique<CgSolver<OperType>>(h1_fespaces.GetFinestFESpace().GetComm(), print);
-  pcg->SetInitialGuess(false);
-  pcg->SetRelTol(tol);
-  pcg->SetAbsTol(std::numeric_limits<double>::epsilon());
-  pcg->SetMaxIter(max_it);
+  std::unique_ptr<IterativeSolver<OperType>> solver;
+  MPI_Comm comm = h1_fespaces.GetFinestFESpace().GetComm();
+  if (A)
+  {
+    // The Krylov basis stays allocated with the solver: a restart bounds it.
+    auto gmres = std::make_unique<GmresSolver<OperType>>(comm, print);
+    gmres->SetOrthogonalization(Orthogonalization::DEFAULT);
+    gmres->SetRestartDim(50);
+    solver = std::move(gmres);
+  }
+  else
+  {
+    solver = std::make_unique<CgSolver<OperType>>(comm, print);
+  }
+  solver->SetInitialGuess(false);
+  solver->SetRelTol(tol);
+  solver->SetAbsTol(std::numeric_limits<double>::epsilon());
+  solver->SetMaxIter(max_it);
 
-  ksp = std::make_unique<BaseKspSolver<OperType>>(std::move(pcg), std::move(pc));
-  ksp->SetOperators(CorrectedM ? static_cast<const OperType &>(*CorrectedM) : *M, *M);
+  ksp = std::make_unique<BaseKspSolver<OperType>>(std::move(solver), std::move(pc));
+  ksp->SetOperators(A ? *A : *M, *M);
 
   psi.SetSize(h1_fespaces.GetFinestFESpace().GetTrueVSize());
   rhs.SetSize(h1_fespaces.GetFinestFESpace().GetTrueVSize());
+  My.SetSize(Mass->Height());
   psi.UseDevice(true);
   rhs.UseDevice(true);
+  My.UseDevice(true);
 }
 
 template <typename VecType>
@@ -237,16 +242,16 @@ void DivFreeSolver<VecType>::Mult(VecType &y) const
 {
   BlockTimer bt(Timer::DIV_FREE);
 
-  // Compute the divergence of y.
+  // Compute the divergence Gᵀ M y.
+  Mass->Mult(y, My);
   if constexpr (std::is_same_v<VecType, ComplexVector>)
   {
-    const Operator &weak_div = CorrectedWeakDiv ? *CorrectedWeakDiv : *WeakDiv;
-    weak_div.Mult(y.Real(), rhs.Real());
-    weak_div.Mult(y.Imag(), rhs.Imag());
+    Grad->MultTranspose(My.Real(), rhs.Real());
+    Grad->MultTranspose(My.Imag(), rhs.Imag());
   }
   else
   {
-    (CorrectedWeakDiv ? *CorrectedWeakDiv : *WeakDiv).Mult(y, rhs);
+    Grad->MultTranspose(My, rhs);
   }
 
   // Apply essential BC and solve the linear system.
@@ -259,12 +264,12 @@ void DivFreeSolver<VecType>::Mult(VecType &y) const
   // Compute the irrotational portion of y and subtract.
   if constexpr (std::is_same_v<VecType, ComplexVector>)
   {
-    Grad->AddMult(psi.Real(), y.Real(), 1.0);
-    Grad->AddMult(psi.Imag(), y.Imag(), 1.0);
+    Grad->AddMult(psi.Real(), y.Real(), -1.0);
+    Grad->AddMult(psi.Imag(), y.Imag(), -1.0);
   }
   else
   {
-    Grad->AddMult(psi, y, 1.0);
+    Grad->AddMult(psi, y, -1.0);
   }
 }
 

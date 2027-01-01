@@ -4,8 +4,11 @@
 #ifndef PALACE_LINALG_KSP_HPP
 #define PALACE_LINALG_KSP_HPP
 
+#include <array>
 #include <memory>
 #include <type_traits>
+#include <utility>
+#include <vector>
 #include "linalg/iterative.hpp"
 #include "linalg/operator.hpp"
 #include "linalg/solver.hpp"
@@ -16,6 +19,9 @@ namespace palace
 
 class FiniteElementSpaceHierarchy;
 class IoData;
+
+template <OperatorType OperType>
+class GeometricMultigridSolver;
 
 namespace config
 {
@@ -50,12 +56,32 @@ protected:
   std::unique_ptr<IterativeSolver<OperType>> ksp;
   std::unique_ptr<Solver<OperType>> pc;
 
-  // Counters for number of calls to Mult method for linear solves, and cumulative number
-  // of iterations; and the number of those solves that did not converge.
+  // Counters for number of calls to Mult method for linear solves, cumulative number of
+  // iterations, and number of solves which did not converge.
   mutable int ksp_mult, ksp_mult_it, ksp_mult_unconverged;
+
+  // Relative residual and tolerance of the least converged solve (see TakeFailure).
+  mutable std::array<double, 2> failure{};
+
+  // Whether the most recent Mult converged, and whether it was stopped by the correction
+  // limit (see SetMaxRelativeCorrection).
+  mutable bool converged, correction_exceeded;
 
   // Enable timer contribution for Timer::KSP_PRECONDITIONER.
   bool use_timer;
+
+  // Multigrid preconditioners (not owned) whose V-cycles the first two solves choose, the
+  // print level for the choice, and the number of iterations of the first, symmetric, solve
+  // (no iterations before it).
+  mutable std::vector<GeometricMultigridSolver<OperType> *> auto_cycle_gmg;
+  int auto_cycle_print;
+  mutable int auto_cycle_its;
+
+  bool MultAutoCycle(const VecType &x, VecType &y, double &final_res,
+                     double &initial_res) const;
+
+  // Whether the most recent solve of the Krylov solver was stopped by the correction limit.
+  bool KrylovCorrectionExceeded() const;
 
 public:
   BaseKspSolver(const config::LinearSolverData &linear, MatrixSymmetry pc_mat_sym,
@@ -81,7 +107,11 @@ public:
   }
 
   // Whether the most recent Mult converged to the requested tolerance.
-  bool GetConverged() const { return ksp->GetConverged(); }
+  bool GetConverged() const { return converged; }
+
+  // Largest relative residual, with its tolerance, of the solves since the last call which
+  // did not converge. Zero if they all converged.
+  std::array<double, 2> TakeFailure() const { return std::exchange(failure, {}); }
 
   // Forward tolerance access to the underlying iterative solver.
   double GetRelTol() const { return ksp->GetRelTol(); }
@@ -105,6 +135,13 @@ public:
   // Update the system operator without rebuilding an unchanged preconditioner.
   void SetOperator(const OperType &op);
   void SetOperators(const OperType &op, const OperType &pc_op);
+
+  // Choose between symmetric and one-sided V-cycles for these multigrid preconditioners on
+  // the next two solves, with GMRES or FGMRES: the first uses symmetric V-cycles and the
+  // second one-sided ones, which are kept if it converges within the smoothing work of the
+  // first.
+  void SetAutoMultigridCycle(std::vector<GeometricMultigridSolver<OperType> *> &&gmg,
+                             int print);
 
   // Whether the iterative solver uses the given solution vector as initial guess.
   void SetInitialGuess(bool guess) { ksp->SetInitialGuess(guess); }
