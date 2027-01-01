@@ -1,3 +1,6 @@
+name = "DevcutMeshWorker"
+uuid = "85a0d511-1e0d-440f-acd2-ef1432c325f9"
+
 [deps]
 Gmsh = "705231aa-382f-11e9-3f0c-b7cb4346fdeb"
 JSON = "682c06a0-de6a-54ab-a142-c8b1cf79cde6"
