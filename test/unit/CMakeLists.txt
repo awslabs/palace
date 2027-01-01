@@ -72,6 +72,7 @@ add_executable(unit-tests
   ${CMAKE_CURRENT_SOURCE_DIR}/test-nondimensionalize.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/test-orthog.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/test-outputdir.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/test-partition.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/test-permittivitymodel.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/test-planewaveoperator.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/test-pml.cpp
