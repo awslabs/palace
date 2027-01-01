@@ -111,7 +111,7 @@ MaxwellServedSolve ServeMaxwellSolvedRun(mfem::ParMesh &mesh, const ServingRoute
   StopOnAnyRank(comm, local_error);
   // THE CUT FIRST, in every run: the surface cells are cut before any stored model is
   // served (one order of the passes), and held through the stored models' stage.
-  const SurfaceCells cells = CutSurfaceCells(
+  SurfaceCells cells = CutSurfaceCells(
       comm, mesh, run.entries, run.density_degree, run.nm_per_unit,
       root ? route.cells_input.get() : nullptr,
       root ? nullptr : fields.front().re->ParFESpace()->GetParMesh(), port_points);
@@ -277,6 +277,7 @@ MaxwellServedSolve ServeMaxwellSolvedRun(mfem::ParMesh &mesh, const ServingRoute
     StopOnAnyRank(comm, local_error);
   }
   final_keys = LedgerKeys{};  // every field's ledger formed: the keys released
+  ReleaseCutSamples(cells);   // and the cut's samples (their last reader done)
   try  // THE BOXES' COLUMNS (WR-R31's addition; ruling WM-R27): MaxwellBoxColumns.
   {
     if (root)
