@@ -7,8 +7,6 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
-#include <functional>
-#include <optional>
 #include <span>
 #include <string>
 #include <vector>
@@ -117,15 +115,11 @@ ItemBuild BuildEdgeItems(const EdgeClassification &classification, const ChainSe
 // box's outward axis, else the canonical one (the largest-magnitude component positive, a
 // tie by the lower axis), a TRUNC patch off the box flagged SIDE_UNREAD and counted. Within
 // a kind, ranks by the patch's smallest sorted welded triple. box = (x-, x+, y-, y+, z-,
-// z+). tester: the near flags of the MFACE and DFACE members (NearQuery; null, or nothing
-// returned: read here as before).
-struct NearQuery;
-using NearTester =
-    std::function<std::optional<std::vector<std::uint8_t>>(const NearQuery &)>;
+// z+).
 void AddFaceItems(ItemBuild &build, const EdgeClassification &classification,
                   const ChainSet &chains, const DeviceMetal &metal,
                   const KeptDevice &device, const std::array<double, 6> &box, double tau,
-                  double r_o, const NearTester *tester = nullptr);
+                  double r_o);
 
 // THE FACING PLANES OF K1 (a) (note 9.6; base 13 facing_faces [items.py:334-357]): the
 // triangles of the MFACE set (the chain metal) and of the DFACE set (as AddFaceItems'),
@@ -154,57 +148,7 @@ std::vector<GammaPiece> GammaPieces(const EdgeClassification &classification,
                                     const ChainSet &chains);
 FacingTriangles FacingFaces(const EdgeClassification &classification,
                             const DeviceMetal &metal, const std::vector<GammaPiece> &pieces,
-                            double tau, double a_drive, const NearTester *tester = nullptr);
-
-// THE NEAR TESTS OF THE MEMBER TRIANGLES (AddFaceItems' MFACE and DFACE; FacingFaces): a
-// member triangle t is near when a piece of a leaf of the pieces' tree whose box meets t's
-// box widened by r (NearBox) holds the test's predicate with t and lies within r of t.
-// The tree (S1's rule, as KdTree's and KeptIndex's: a cell of more than 8 pieces splits at
-// the median of their midpoints on the widest axis of the midpoints' box, ties by the lower
-// axis and then by piece index), each cell the union box of its pieces; cell 0 the root,
-// children 0 for a leaf.
-struct PieceTree
-{
-  struct Cell
-  {
-    Point3 lo, hi;
-    std::size_t begin = 0, end = 0, left = 0, right = 0;
-  };
-  std::vector<Cell> cell;
-  std::vector<std::size_t> id;
-};
-// The predicates: NON-COPLANAR (AddFaceItems, r = r_o: some vertex of t farther than tau
-// from the piece's sheet plane) and PARALLEL (FacingFaces, r = a_drive: t's three heights
-// over the sheet span at most tau and the least |height| above tau).
-enum class NearKind : std::int32_t
-{
-  kNonCoplanar = 0,
-  kParallel = 1
-};
-bool NonCoplanarSheet(const std::array<Point3, 3> &t, const GammaPiece &g, double tau);
-bool ParallelSheet(const std::array<Point3, 3> &t, const GammaPiece &g, double tau);
-// t's box widened by r: {min - r, max + r} on each axis.
-std::array<Point3, 2> NearBox(const std::array<Point3, 3> &t, double r);
-// t's test in a tree of pieces (AnyPieceNear with the test's predicate): true when a piece
-// of a leaf the tree reaches for t (every cell on its way meeting NearBox(t, r)) holds the
-// predicate and lies within r of t. On a part of a tree that keeps every cell meeting a box
-// that holds NearBox(t, r), with its box and its children (a child that does not meet that
-// box may stand as a leaf without pieces), it is the whole tree's answer: the same cells
-// are reached in the same order and the same tests decide each of their pieces.
-bool NearInTree(const std::array<Point3, 3> &t, NearKind kind, double tau, double r,
-                const PieceTree &tree, const std::vector<GammaPiece> &pieces);
-// What a NearTester is given: a list's triangles (node, tri), its members (member >= 0),
-// the pieces, their tree, the test; it returns one flag a triangle (1: a near member).
-struct NearQuery
-{
-  const std::vector<Point3> *node = nullptr;
-  const std::vector<std::array<std::int64_t, 3>> *tri = nullptr;
-  const std::vector<int> *member = nullptr;
-  const std::vector<GammaPiece> *pieces = nullptr;
-  const PieceTree *tree = nullptr;
-  NearKind kind = NearKind::kNonCoplanar;
-  double tau = 0.0, r = 0.0;
-};
+                            double tau, double a_drive);
 
 // The exact squared distances of the section test's proximity reads (note 9.4-9.6; base
 // 13's spatial.segment_pairs and tri_candidates, exact): segment [p, q] to segment [a, b]
