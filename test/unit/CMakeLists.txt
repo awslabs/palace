@@ -280,6 +280,7 @@ add_executable(unit-tests
   ${CMAKE_CURRENT_SOURCE_DIR}/test-identificationv2curvaturepieces.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/test-perimeterpointweld.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/test-edgedistancewithin.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/identificationv2-listener.cpp
 )
 
 if(PALACE_WITH_ENZYME)
