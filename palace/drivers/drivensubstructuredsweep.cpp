@@ -602,7 +602,10 @@ void DrivenSubstructuredSweep::FindModes(std::vector<std::pair<double, Record>> 
     auto rec = CondensedEnvironment(shift, at);
     // The region searched from just below the mode under the shift: the modes there, found
     // again, cannot stall the convergence of those above it.
-    opts.bottom = bottom;
+    // EXPERIMENT, not for commit: with "STRUMPACKCompressionTol": 0.5 the first shift also
+    // searches below the window, from 0.8 of its bottom, for the modes held below it.
+    opts.bottom =
+        (k == 0 && iodata.solver.linear.strumpack_lr_tol == 0.5) ? 0.8 * lo : bottom;
     EnvironmentModes::Statistics stats;
     const auto found = at.Modes(shift, opts, Vectors(shift), ne + np, &stats);
     // The modes nearest a shift converge first: one that found all the modes asked for may
