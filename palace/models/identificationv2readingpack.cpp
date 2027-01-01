@@ -3,7 +3,9 @@
 
 #include "models/identificationv2readingpack.hpp"
 
+#include <algorithm>
 #include <array>
+#include <cmath>
 #include <cstdint>
 #include <optional>
 #include <span>
@@ -460,6 +462,134 @@ std::string StationCurvatureKernel(std::string_view item)
   SpreadWriter w;
   w.PutVector(r.code), w.PutVector(r.kR);
   return std::move(w.out);
+}
+
+std::size_t StationCurvaturePieces(const ChainReading &reading, std::size_t stations,
+                                   std::size_t share)
+{
+  const auto below = [](const std::vector<double> &w)
+  {
+    return std::all_of(w.begin(), w.end(), [](double a) { return std::abs(a) < 0x1p960; });
+  };
+  bool weights = below(reading.ks.periodic_a);
+  for (const SectionPart &part : reading.ks.parts)
+  {
+    weights = weights && below(part.w);
+  }
+  if (share == 0 || stations <= share || !weights)
+  {
+    return 1;
+  }
+  return (stations - 1) / share + 1;
+}
+
+std::size_t StationPieceStart(std::size_t j, std::size_t n, std::size_t k)
+{
+  return (k == 0) ? 0 : j * n / k;
+}
+
+std::vector<PointReading>
+UnpackStationCurvatureReplies(std::span<const std::string> replies,
+                              std::span<const std::size_t> counts)
+{
+  if (replies.size() != counts.size())
+  {
+    throw std::runtime_error(
+        "identification v2 device stage: a call's station readings are "
+        "not one a piece");
+  }
+  std::vector<PointReading> out(replies.size());
+  for (std::size_t j = 0; j < replies.size(); j++)
+  {
+    SpreadReader from{replies[j]};
+    out[j].code = from.Vector<std::int8_t>();
+    out[j].kR = from.Vector<double>();
+    if (out[j].code.size() != counts[j] || out[j].kR.size() != counts[j] ||
+        from.at != replies[j].size())
+    {
+      throw std::runtime_error("identification v2 device stage: a piece's station readings "
+                               "came back short or long");
+    }
+  }
+  return out;
+}
+
+StationCurvatureSpread SpreadStationCurvatures(
+    const RootSpread &spread, double X, std::span<const ChainReading *const> readings,
+    std::span<const std::size_t> stations,
+    const std::function<std::vector<double>(std::size_t)> &coordinates,
+    const std::function<void(std::size_t, std::size_t, const PointReading &)> &place)
+{
+  if (stations.size() != readings.size())
+  {
+    throw std::logic_error("identification v2 device stage: the station counts are not "
+                           "one a chain");
+  }
+  std::size_t all = 0;
+  for (const std::size_t n : stations)
+  {
+    all += n;
+  }
+  const auto ranks = static_cast<std::size_t>(std::max(1, spread.Size()));
+  const std::size_t share = (all + ranks - 1) / ranks;  // a fair share of the stations
+  struct Piece
+  {
+    std::size_t chain, first, count;
+  };
+  std::vector<Piece> pieces;  // the pieces of `items`
+  std::vector<std::string> items;
+  std::size_t bytes = 0;
+  StationCurvatureSpread told;
+  const auto run = [&]()
+  {
+    const std::vector<std::string> read = spread.Run(SpreadKind::kStationCurvature, items);
+    std::vector<std::size_t> counts;
+    for (const Piece &piece : pieces)
+    {
+      counts.push_back(piece.count);
+    }
+    const std::vector<PointReading> got = UnpackStationCurvatureReplies(read, counts);
+    for (std::size_t j = 0; j < pieces.size(); j++)
+    {
+      place(pieces[j].chain, pieces[j].first, got[j]);
+    }
+    pieces.clear(), items.clear(), bytes = 0, told.calls++;
+  };
+  for (std::size_t c = 0; c < readings.size(); c++)
+  {
+    if (stations[c] == 0)
+    {
+      continue;
+    }
+    const std::vector<double> q = coordinates(c);
+    if (q.size() != stations[c])
+    {
+      throw std::logic_error(
+          "identification v2 device stage: a chain's reading coordinates "
+          "are not one a station");
+    }
+    const std::size_t n = q.size();
+    const std::size_t k = StationCurvaturePieces(*readings[c], n, share);
+    told.cut += (k > 1), told.pieces += k;
+    for (std::size_t j = 0; j < k; j++)
+    {
+      const std::size_t lo = StationPieceStart(j, n, k),
+                        hi = StationPieceStart(j + 1, n, k);
+      pieces.push_back({c, lo, hi - lo});
+      items.push_back(
+          PackStationCurvatureItem(X, *readings[c], std::span(q).subspan(lo, hi - lo)));
+      bytes += items.back().size();
+      if (bytes >= kSpreadCallBytes)
+      {
+        run();
+      }
+    }
+  }
+  if (!items.empty())
+  {
+    run();
+  }
+  return told;
 }
 
 }  // namespace palace::identv2

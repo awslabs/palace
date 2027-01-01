@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 #include <algorithm>
+#include <array>
 #include <chrono>
 #include <cmath>
 #include <cstring>
@@ -20,6 +21,7 @@
 #include "models/identificationv2servingenergies.hpp"
 #include "models/identificationv2servingplacing.hpp"
 #include "utils/communication.hpp"
+#include "utils/memoryreporting.hpp"
 
 // THE SERVING'S DRIVER (commit W3d; contract 1 S8, 3, 5): the plan's
 // placements to their ranks, the stored models served, the fallback set, the section pass
@@ -599,7 +601,8 @@ SubIntervalEnergies(const StretchApplication &app, const StretchStations &at, st
 
 // A run's cell form energy at part f (W5; page F8): SUM w_j a_j^T D a_j (ResponseEnergy on
 // the section's one owned sub-slot's D) over its p + 1 stations (set 0) in Gauss order,
-// the stations of a left-out sub-interval adding none (SubIntervalEnergies' rule).
+// the stations of a left-out sub-interval adding none (SubIntervalEnergies' rule); a
+// station's term as the walk formed it where it did (its amplitudes then dropped).
 double RunCellEnergy(const StretchApplication &app, const StretchStations &at,
                      std::size_t f, const StoredCell &cell)
 {
@@ -618,8 +621,10 @@ double RunCellEnergy(const StretchApplication &app, const StretchStations &at,
   {
     if (st[j].set == 0 && left_out[st[j].interval] == 0)
     {
-      const auto &a = app.stations[j].fields.at(f).amplitudes;
-      energy += st[j].weight * OwnedCellEnergy(cell, a, std::vector<int>{0});
+      const auto &x = app.stations[j].fields.at(f);
+      energy +=
+          st[j].weight *
+          (x.cell ? *x.cell : OwnedCellEnergy(cell, x.amplitudes, std::vector<int>{0}));
     }
   }
   return energy;
@@ -1000,6 +1005,139 @@ void PrintSectionPassParts(MPI_Comm comm, const std::array<double, 4> &seconds)
              words);
 }
 
+template <typename T>
+double BytesOf(const std::vector<T> &v)
+{
+  return static_cast<double>(v.size() * sizeof(T));
+}
+
+// A run's application's bytes and, of them, its stations' amplitudes', as their vectors'
+// sizes (log only).
+std::array<double, 2> ApplicationBytes(const StretchApplication &a)
+{
+  std::array<double, 2> n = {BytesOf(a.stations) + BytesOf(a.groups) + BytesOf(a.sums) +
+                                 BytesOf(a.contact) + BytesOf(a.spread) +
+                                 BytesOf(a.knot_edges),
+                             0.0};
+  for (const auto &s : a.stations)
+  {
+    n[0] += BytesOf(s.fields);
+    for (const auto &f : s.fields)
+    {
+      n[0] += BytesOf(f.load) + BytesOf(f.amplitudes) + BytesOf(f.energies);
+      n[1] += BytesOf(f.amplitudes);
+    }
+  }
+  for (const auto &g : a.groups)
+  {
+    n[0] += BytesOf(g.potential) + BytesOf(g.spread);
+  }
+  for (const auto &s : a.sums)
+  {
+    n[0] += BytesOf(s[0]) + BytesOf(s[1]);
+  }
+  return n;
+}
+
+// The dealt runs', their stretches' and stations' bytes, as their vectors' sizes (log
+// only).
+double RunsBytes(const std::vector<ServedStretch> &list,
+                 const std::vector<SectionStretch> &stretches,
+                 const std::vector<StretchStations> &stations)
+{
+  double n = BytesOf(list) + BytesOf(stretches) + BytesOf(stations);
+  const auto stretch = [&n](const SectionStretch &s)
+  {
+    n += BytesOf(s.polyline) + BytesOf(s.group_points) + BytesOf(s.places_xi) +
+         BytesOf(s.unread_places);
+    for (const auto &g : s.group_points)
+    {
+      n += BytesOf(g);
+    }
+  };
+  for (const auto &r : list)
+  {
+    stretch(r.stretch);
+    n += BytesOf(r.builds) + BytesOf(r.unread_places);
+  }
+  std::for_each(stretches.begin(), stretches.end(), stretch);
+  for (const auto &s : stations)
+  {
+    n += BytesOf(s.breakpoints) + BytesOf(s.stations);
+  }
+  return n;
+}
+
+// A held build's bytes as its vectors' sizes (log only; the entry's JSON tree is not
+// counted): [0] the heavy members (the stored rows, the responses' Q, the prepared rows and
+// masses, the segments and the sheet flags), [1] the other arrays.
+std::array<double, 2> HeldBuildBytes(const StoredBuild &build)
+{
+  const auto &s = build.stored;
+  const auto &p = build.prepared;
+  std::array<double, 2> n = {
+      BytesOf(s.rows) + BytesOf(p.mode_row) + BytesOf(p.lift_row) +
+          BytesOf(p.mass_reference) + BytesOf(p.mass_lift) + BytesOf(build.sheet),
+      BytesOf(s.X) + BytesOf(s.cells) + BytesOf(s.group) + BytesOf(s.row_kind) +
+          BytesOf(s.row_group) + BytesOf(s.check_combination) +
+          BytesOf(build.check2_combination) + BytesOf(build.check_energies) +
+          BytesOf(build.cell.DM0) + BytesOf(build.cell.DM1)};
+  for (const auto &r : s.responses)
+  {
+    n[0] += BytesOf(r.Q);
+  }
+  for (const auto &x : build.segments)
+  {
+    n[0] += BytesOf(x);
+  }
+  for (const auto &c : build.components)
+  {
+    n[1] += BytesOf(c.sheet_groups) + BytesOf(c.contact_groups);
+  }
+  for (const auto &c : build.cell.sub_slots)
+  {
+    n[1] += BytesOf(c.D) + BytesOf(c.DX) + BytesOf(c.VM) + BytesOf(c.MR);
+  }
+  return n;
+}
+
+// THE SECTION PASS'S BYTES BY HOLDER (log only: no value, count or choice reads it): a
+// rank's `h`, each holder at its largest, summed over the ranks and the most a rank;
+// printed after the pass's last part (its two reductions follow the pass's last
+// collective).
+void PrintSectionPassBytes(MPI_Comm comm, const std::array<double, 15> &h)
+{
+  auto sum = h, most = h;
+  Mpi::GlobalSum(15, sum.data(), comm);
+  Mpi::GlobalMax(15, most.data(), comm);
+  const std::array<const char *, 15> names = {
+      "the sections' heavy members",
+      "their residue",
+      "the applications",
+      "of them the stations' amplitudes",
+      "the walked pieces",
+      "the exchange's records sent",
+      "got",
+      "the pieces by item",
+      "the seeds",
+      "the knot edges",
+      "the dealt runs, stretches and stations",
+      "the walk's and the locator's tables",
+      "the seeds, their records and the walked lists held when the values' exchange starts",
+      "the ranks' high water before the pass",
+      "after it"};
+  std::string words;
+  for (std::size_t k = 0; k < names.size(); k++)
+  {
+    words += fmt::format("{}{} {:.3f} ({:.3f})", (k > 0) ? ", " : "", names[k],
+                         sum[k] / 1e9, most[k] / 1e9);
+  }
+  Mpi::Print(comm,
+             "Identification v2 serving, the section pass's bytes by holder (summed over "
+             "the ranks, the most a rank; GB): {}\n",
+             words);
+}
+
 }  // namespace
 
 std::string StoredModelsStageLine(double held, std::size_t distinct, double rows,
@@ -1288,6 +1426,8 @@ ServedEnergies ServeEnergies(mfem::ParMesh &mesh, const ServingRoute &route,
     error = std::string(e.what()) + "\n";
   }
   StopOnAnyRank(comm, error);
+  std::array<double, 15> holder = {};  // the bytes by holder (log only)
+  holder[13] = static_cast<double>(memory_reporting::GetPeakMemory());
   DealtStretches dealt = DealServedStretches(pass, pass_rank, MeshVertexBox(mesh, ls),
                                              kInFaceToleranceOverR * R, comm);
   std::array<double, 2> dealt_sum = {dealt.near, dealt.bytes}, dealt_most = dealt_sum;
@@ -1393,12 +1533,32 @@ ServedEnergies ServeEnergies(mfem::ParMesh &mesh, const ServingRoute &route,
   }
   part_lap = std::chrono::steady_clock::now();
   const StationWalkSettings walk = {kInFaceToleranceOverR * R * ls, kDeltaOutOverR * R * ls,
-                                    ls, settings.models.t_um};
+                                    ls, settings.models.t_um, true};
   const bool own = !section_fields.empty();  // a Maxwell run's (WR-R10)
+  SectionApplicationBytes passing;           // the call's holders (log only)
   auto apps = ApplySectionsAtStations(
       mesh, stretches, run_rank, stations, sections, own ? section_fields : fields,
-      own ? std::span<const double>{} : excitation, walk, integrand);
+      own ? std::span<const double>{} : excitation, walk, integrand, &passing);
   part_end(2);
+  for (const auto &[name, b] : sections.builds)  // the bytes by holder (log only)
+  {
+    const auto n = HeldBuildBytes(b);
+    holder[0] += n[0], holder[1] += n[1];
+  }
+  for (const auto &a : apps)
+  {
+    const auto n = ApplicationBytes(a);
+    holder[2] += n[0], holder[3] += n[1];
+    for (const auto &e : a.knot_edges)
+    {
+      holder[9] += BytesOf(e);
+    }
+  }
+  holder[4] = passing.walked, holder[5] = passing.sent, holder[6] = passing.got;
+  holder[7] = passing.pieces, holder[8] = passing.seeds;
+  holder[10] = RunsBytes(local, stretches, stations), holder[11] = passing.tables;
+  holder[12] = passing.at_exchange;
+  part_lap = std::chrono::steady_clock::now();  // the count is in no part
   if (section_consumer)  // THE SECTION HOOK (WR-R7): before the runs' records are formed
   {
     section_consumer(SectionPass{stretches, stations, sections, apps});
@@ -1448,6 +1608,8 @@ ServedEnergies ServeEnergies(mfem::ParMesh &mesh, const ServingRoute &route,
   stage(SectionPassStageLine(held_sections, run_distinct.size(), rows_sections,
                              given_sections, refused_sections));
   PrintSectionPassParts(comm, part_s);
+  holder[14] = static_cast<double>(memory_reporting::GetPeakMemory());
+  PrintSectionPassBytes(comm, holder);
   // THE CANONICAL GATHER; a fallback owner's runs at its fallback's parts only.
   ServedEnergies out;
   out.contacts = std::move(placement_contacts);

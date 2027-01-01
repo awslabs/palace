@@ -26,6 +26,7 @@
 #include "models/identificationv2fold.hpp"
 #include "models/identificationv2mesh.hpp"
 #include "models/identificationv2provider.hpp"
+#include "models/identificationv2readingpack.hpp"
 #include "models/surfaceresponseidentification.hpp"
 #include "utils/communication.hpp"
 #include "utils/configfile.hpp"
@@ -1187,4 +1188,79 @@ TEST_CASE("IdentificationV2 device stage: a cell count beyond int32 stops every 
                         "P3b): identification v2: the narrow width's cell "
                         "count 7.04") &&
           ContainsSubstring("beyond int32 (rate 1.000000e+03, l 1.000000e+00"));
+}
+
+TEST_CASE("IdentificationV2 device stage: the station curvature over the ranks, and read "
+          "again one by one after a call that does not complete",
+          "[identificationv2][Serial][Parallel]")
+{
+  // M1 through the stage on the root three times: alone (the chains read one by one), with
+  // the run's ranks (each chain in the rule's pieces under the fair share) and with a
+  // spread that refuses every call (finished before the stage): the stations' kR and kap
+  // are the same to the bit, and the stage's lines tell the chains cut, the items, the
+  // calls and the one read again.
+  const double R = 0.5;
+  MPI_Comm comm = Mpi::World();
+  RootSpread spread(comm);
+  if (Mpi::Root(comm))
+  {
+    const IoData iodata = FixtureIoData("M1");
+    mfem::Mesh serial((FixtureDir("M1") / "mesh.msh2").string());
+    mfem::ParMesh mesh(MPI_COMM_SELF, serial);
+    const EdgeStageResult stage = RunEdgeStage(iodata, mesh, R);
+    StatementStageResult st;
+    ProviderLayers layers;
+    DeviceStageInput in;
+    DeviceInputOn(iodata, stage, stage.chains, st, layers, in);
+    DeviceStageResult alone, over, fell;
+    RunDeviceStage(in, alone);
+    const StationList &S = alone.stations.stations;
+    std::vector<std::size_t> n(st.chains.size(), 0);
+    for (const std::int32_t ch : S.chain)
+    {
+      n.at(static_cast<std::size_t>(ch))++;
+    }
+    const std::size_t P = static_cast<std::size_t>(spread.Size());
+    const std::size_t share = (S.chain.size() + P - 1) / P;
+    std::int64_t cut = 0, items = 0;
+    for (std::size_t ch = 0; ch < n.size(); ch++)
+    {
+      const std::size_t k =
+          n[ch] ? StationCurvaturePieces(st.chains[ch].reading, n[ch], share) : 0;
+      cut += (k > 1), items += static_cast<std::int64_t>(k);
+    }
+    INFO("M1: " << S.chain.size() << " stations on " << n.size() << " chains at " << P
+                << " ranks: " << cut << " cut, " << items << " items");
+    in.spread = &spread;
+    RunDeviceStage(in, over);
+    RootSpread refused(MPI_COMM_SELF);
+    refused.Finish();
+    in.spread = &refused;
+    RunDeviceStage(in, fell);
+    CHECK(alone.curvature_calls == 0);
+    CHECK(over.curvature_cut == cut);
+    CHECK(over.curvature_pieces == items);
+    CHECK(over.curvature_calls >= 1);
+    CHECK(S.chain.size() == 72);
+    CHECK(std::count(n.begin(), n.end(), std::size_t(36)) == 2);
+    CHECK(cut == (P >= 3 ? 2 : 0));  // M1's two chains of 36 stations: cut from 3 ranks on
+    CHECK(over.curvature_falls == 0);
+    CHECK(fell.curvature_falls == 1);
+    CHECK(fell.curvature_calls == 0);
+    const auto same = [](const std::vector<double> &a, const std::vector<double> &b)
+    { return a.size() == b.size() && std::memcmp(a.data(), b.data(), 8 * a.size()) == 0; };
+    for (const DeviceStageResult *r : {&over, &fell})
+    {
+      CHECK(same(r->stations.stations.kR, S.kR));
+      CHECK(same(r->stations.stations.kap, S.kap));
+    }
+    CHECK_THAT(DeviceStageLines(over, 1.0),
+               Catch::Matchers::ContainsSubstring("over the ranks: " + std::to_string(cut) +
+                                                  " chains cut into pieces, " +
+                                                  std::to_string(items) + " items"));
+    CHECK_THAT(DeviceStageLines(fell, 1.0),
+               Catch::Matchers::ContainsSubstring(
+                   "read again one by one after a call that did not complete: 1 times"));
+  }
+  spread.Finish();
 }
