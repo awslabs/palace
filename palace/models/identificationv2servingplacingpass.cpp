@@ -376,10 +376,13 @@ PlacingRowCase PlacingRowCaseOf(const PlacingEstimate &estimate, bool holds_not_
   {
     return PlacingRowCase::kNoneOnRow;
   }
-  // THE GATE, Cochran's rule (Sampling Techniques, 1977: n > 25 G1^2, skewness <= 1/5).
-  // DERIVED: D - M = SUM delta (I / p - 1), each term of skewness (1 - 2p) / sqrt(p (1 -
-  // p)), so q equal terms give D's (1 - 2p) / sqrt(qp (1 - p)) <= 1/5 iff qp (1 - p) >= 25
-  // (1 - 2p)^2, which n = k (1 - p) >= 25 implies (k the drawn, about qp).
+  // THE GATE, Cochran's rule (Sampling Techniques, 1977: n > 25 G1^2, G1 the population's
+  // skewness). For q owners of EQUAL corrections drawn at one p, D - M is the sum of
+  // delta (I / p - 1), each term of skewness (1 - 2p) / sqrt(p (1 - p)), so that D's is
+  // (1 - 2p) / sqrt(qp (1 - p)) and the rule reads qp (1 - p) >= 25 (1 - 2p)^2, which
+  // n = k (1 - p) >= 25 implies (k the drawn, about qp). With unequal corrections n counts
+  // only the drawn owners and does not meet the rule: a large correction not drawn is not
+  // seen.
   return (PlacingEffectiveSampled(estimate) >= kPlacingCochranCount)
              ? PlacingRowCase::kEstimated
              : PlacingRowCase::kNotEstimated;

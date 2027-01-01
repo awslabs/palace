@@ -103,8 +103,10 @@ enum class PlacingRowCase : std::uint8_t
   kEstimated = 2,
   kNotEstimated = 3
 };
-// Cochran's rule (Sampling Techniques, 1977): n > 25 G1^2 (the estimator's skewness at most
-// 1/5), as PlacingRowCaseOf derives it for the sample's draw.
+// Cochran's rule (Sampling Techniques, 1977: n > 25 G1^2, which keeps a 95 % normal
+// interval's misses near 5 %), as PlacingRowCaseOf derives it for owners of equal
+// corrections drawn at one p; with unequal corrections n counts only the drawn owners and
+// does not meet the rule.
 inline constexpr double kPlacingCochranCount = 25.0;
 PlacingRowCase PlacingRowCaseOf(const PlacingEstimate &estimate, bool holds_not_placed);
 // n = (D / s)^2, the effective number of sampled owners on the row (Kish's: k (1 - p) for k

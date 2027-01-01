@@ -3883,10 +3883,10 @@ n the effective number of sampled owners on the row (the number of equally weigh
 that would give the estimate the same relative spread: 1 where a single owner was drawn,
 however many the row holds). IT IS AN ESTIMATE, NOT A BOUND: it can miss where an owner
 that was not drawn carries a large share of the loss, which no count of the drawn owners
-can see. The 25 is Cochran's rule for an interval from an estimated variance (n > 25 G₁²:
-the estimator's skewness at most 1/5), read for the sample's draw: an owner drawn at
-probability p weighs 1/p, and with one such term D ± 5 s is about [-4 D, 6 D] whatever the
-row lost. In
+can see. The 25 is Cochran's rule (n > 25 G₁², which keeps a 95 % normal interval's misses
+near 5 %) for owners of equal corrections drawn at one p; with unequal corrections n counts
+only the drawn owners and does not meet the rule. An owner drawn at probability p weighs
+1/p, and with one such term D ± 5 s is about [-4 D, 6 D] whatever the row lost. In
 `palace.json` as
 `Placing` of the field or source (`Owners3D`, `Kept`, `Sampled`, `NotPlaced`; per type
 `NearEdge`, `ThinNotPlaced`, `Estimate`, `Spread`; per target entry `Entry`, `Boxed`,
