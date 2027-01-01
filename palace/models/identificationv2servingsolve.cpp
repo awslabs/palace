@@ -517,7 +517,7 @@ ServedSolve ServeSolvedRun(mfem::ParMesh &mesh, const ServingRoute &route,
   StopOnAnyRank(comm, local_error);
   // THE CUT FIRST, in every run: the surface cells are cut before any stored model is
   // served (one order of the passes), and held through the stored models' stage.
-  const SurfaceCells cells =
+  SurfaceCells cells =
       CutSurfaceCells(comm, mesh, run.entries, run.density_degree, run.nm_per_unit,
                       root ? route.cells_input.get() : nullptr, root ? nullptr : &mesh);
   const SurfaceDensity density = [&](std::int32_t e, std::size_t f, int be, const Point3 &x)
@@ -572,6 +572,7 @@ ServedSolve ServeSolvedRun(mfem::ParMesh &mesh, const ServingRoute &route,
       ServingCellLedgers(comm, cells, classify, parts.size(), density, run.density_part,
                          nullptr, part_terms.empty() ? nullptr : &part_terms);
   part_terms = LedgerTerms{};  // read: released
+  ReleaseCutSamples(cells);    // and the cut's samples (their last reader done)
   // Per part on the root: the totals, the ledgers' identities, the per-entry rows.
   std::vector<std::vector<double>> raw_entry(parts.size());
   try
