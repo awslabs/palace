@@ -313,6 +313,9 @@ struct ChunkRounds
   std::array<double, 2> receipts = {0.0, 0.0};
   std::array<double, 3> unbounded = {0.0, 0.0, 0.0};
   double above_node = 0.0;
+  // The builds held refused at the serving by each hash check (kHashChecks' order; summed
+  // over the ranks: SumHashRefusals): the stage's line says them (LibraryChangedWords).
+  HashRefusals refused_by_hash;
 };
 std::vector<PlacementServing>
 ServeStoredModels(mfem::ParMesh &mesh, std::vector<ServedPlacement> &block,
@@ -493,6 +496,9 @@ struct ServingRunSettings
   ServingSettings models;
   int order = 1;
   double R_um = 0.0;
+  // Called on every rank right after the stored models' give-back, before the section
+  // pass (empty: nothing); no collective; a throw stops every rank with its words.
+  std::function<void()> models_given_back;
 };
 
 // ONE RUN OF THE SECTION PASS: the run, its owner (-1: a section home's), its cause (a 3D
@@ -612,6 +618,9 @@ struct ServedEnergies
   std::vector<ServedRun> runs;
   std::vector<ServedCover> covers;
   std::vector<ContactCounts> contacts;  // per part: the 3D placements' share (every rank)
+  // The section pass's builds held refused by each hash check, summed over the ranks (the
+  // pass's line says them), the same on every rank.
+  HashRefusals sections_refused_by_hash;
 };
 // THE BOOKED TABLE of the stored 3D models (identificationv2servingplacing.hpp; null in
 // ServeEnergies: every plan placement placed and booked at every part). `booked` on the
@@ -633,6 +642,18 @@ ServeEnergies(mfem::ParMesh &mesh, const ServingRoute &route, const ServingPlan 
               const SectionConsumer &section_consumer = {},
               std::span<const mfem::ParGridFunction *const> section_fields = {},
               const SectionIntegrand &integrand = {}, PlacingBooked *placing = nullptr);
+
+// THE TWO STAGE LINES OF ServeEnergies (log only), formed from their counts: the stored
+// models' (builds held summed over the ranks and distinct, index rows held summed and on
+// the root, the bytes given back, the chunks' words, the walk's rounds of `rounds`) and the
+// section pass's (sections held summed and distinct, index rows held, the bytes given
+// back); each ends with LibraryChangedWords of its hash refusals (none: nothing).
+std::string StoredModelsStageLine(double held, std::size_t distinct, double rows,
+                                  std::size_t index_rows, double given_bytes,
+                                  const std::string &chunk_words,
+                                  const ChunkRounds &rounds);
+std::string SectionPassStageLine(double held, std::size_t distinct, double rows,
+                                 double given_bytes, const HashRefusals &refused);
 
 // THE PLAN'S MEAN PLACEMENT (the Maxwell batch law's read, once a run): the stored
 // triangles of the plan's placements with a BUILT candidate (PlacementWork) over their

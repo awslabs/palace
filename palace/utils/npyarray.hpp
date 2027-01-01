@@ -78,6 +78,13 @@ struct NpzMember
   std::string file;
 };
 std::vector<NpzMember> ReadNpzMembers(const fs::path &path);
+// ReadNpzMembers in its two steps, for a caller that checks the file's bytes before they
+// are parsed (the store read's sha256 of an archive: one read of the file): ReadNpzBytes,
+// the file's bytes by one read (std::runtime_error where it cannot be opened), and
+// NpzMembersOfBytes, ReadNpzMembers' parse of those bytes (`path` names them in its
+// errors).
+std::string ReadNpzBytes(const fs::path &path);
+std::vector<NpzMember> NpzMembersOfBytes(const std::string &file, const fs::path &path);
 // The NPY header (descr, order, shape; no data) of one STORED member of a .npz, by its full
 // name ('T.npy'), reading the end record, the central directory, the member's local header
 // and its NPY header alone: never the archive whole (review MINOR-7 of lane idv2-p7c2: the

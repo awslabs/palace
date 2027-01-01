@@ -19,6 +19,23 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
 
 #### Interface Changes
 
+  - WITH `"StoredModelPlacing": "ByEnergy"`, A ROW PRINTS ITS ESTIMATE ONLY WHERE AT LEAST
+    25 EFFECTIVE OWNERS WERE DRAWN ON IT (texts and the statement's fields; no value
+    changes): a type's total or a target row reads one of three cases: `none on this row`
+    where no owner not placed holds its region (its energy loses exactly 0); `estimate D/U
+    +- 5s/U of the row's energy` where n = (D/s)^2, the effective number of sampled owners
+    on it, is at least 25: AN ESTIMATE, NOT A BOUND, which can miss where an owner not drawn
+    carries a large share of the loss (the 25 is Cochran's rule, n > 25 G1^2, for owners of
+    equal corrections drawn at one p; with unequal corrections n counts only the drawn
+    owners and does not meet the rule); else `not estimated by the sample` with n (rounded
+    down to one decimal), the thin energy not placed as a share of the row's energy and of
+    its near-edge energy (at most 1e-4 by the rule), and that the loss is its correction, not
+    bounded by it.
+    `palace.json`'s `Placing` keeps its keys: `EstimatedBySample` true only for an estimate;
+    `Estimate` and `Spread` 0 where none is on the row and null where not estimated. The
+    field's log line counts the target rows not estimated. With the key absent or `"All"`
+    nothing changes.
+
   - THE FOURTH SYNC WITH PALACE MAIN (cad0236faf, the merge of PR 1130): what it changes for
     the surface-participation correction. (1) PT-Scotch partitions the meshes (PR 1130): the
     outputs of a run on more than one process move at solver accuracy. (2) A uniform driven
@@ -4310,8 +4327,59 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     gives the same finders, so no output changes; where a batch cannot be read the root
     computes it as before. The wiring's 3D lookup line counts the owners and readings whose
     finders were read on other processes.
+  - THE LAST FIELD BATCH OF A MAXWELL RUN ON A CLEAN BASE, AND THE PREPARED WALLS RELEASED
+    WITH THEIR STAGE (identification v2's route alone): before a driven or eigenmode run's
+    last batch of fields is served, and before an electrostatic run's serving, the driver
+    releases the error estimator (its operators, their vectors and the projector's solver);
+    the error indicators are kept. A batch that fills at the run's last field is served
+    after that field's error indicator instead of before. The stored models' prepared 3D
+    walls are released right after that stage's give-back of memory, before the section
+    pass, instead of at the batch's end. No output changes; a run without the route runs as
+    before.
+  - THE DEVICE STAGE'S CLAIM SWEEP READ OVER THE PROCESSES: with more than one process the
+    claim sweep's own rows (a chain's own segment's presence along each row, every change
+    bisected) are read on the processes other than the root, a chain's rows in pieces of
+    at most a fair share with its kept polyline. The same routine on the same numbers gives
+    the same cuts, so no output changes; a call that cannot be read is read on the root as
+    before. The device stage's units line counts the own rows and those read on other
+    processes.
+  - THE SURFACE CELLS CUT HELD SMALLER ON EVERY PROCESS BUT THE ROOT, WITH EVERY OUTPUT
+    UNCHANGED (identification v2): a process other than the root keeps of the owner
+    geometry's segments only those its later queries read (the segments its candidate grid
+    names and its device cut's, with every other segment of their owners), in their order,
+    where every process held the whole list; each device piece records its segment's
+    number in the whole list as before. The cut's samples, frames, roots and offsets are
+    held at their own size and released once the last ledger that reads them is formed.
+    Two log lines print a process's bytes of each holder of the cut and of the cells'
+    ledgers: the least, the most and the sum over the processes.
 
 #### Bug Fixes
+
+  - A STORED BUILD THAT CHANGED UNDER A RUN (identification v2): never served from bytes that
+    were not checked, never a stop after the solve. Each read of a stored archive (a
+    candidate's contacts at the lookup, a 3D build's full read at the stored models' stage, a
+    section's at the section pass) hashes the bytes it parses, read once, against the sha256
+    its entry.json pins, before any other check: a mismatch, or an archive that cannot be
+    read, refuses the build (NPZ-SHA); the developer option that alone asked for that check
+    is removed. A 3D build's entry.json read at the serving is compared with the pin the
+    store read checked right after the read, before any parse (JSON-SHA, as where it cannot
+    be read, the serving cannot read the index or the index no longer lists it). A build so
+    refused serves nothing: its placements go to their next candidate or raw by a word of
+    their own in every table, the refusing check's name (JSON-SHA or NPZ-SHA; STAMP keeps its
+    meaning alone), its section pieces likewise; the stage's line counts such builds
+    by each check's name (the holds summed over the processes, the distinct builds, the
+    unreadable, the first by name) after the words THE LIBRARY CHANGED, and a warning says it
+    once a stage; the lookup's line says its own refusals (none of it for an unchanged
+    library). The served builds' records (MA's numbers, the stored entry's list and key; 3D
+    builds and sections alike) come from the store read's checked entries on the root (about
+    6.7 MB for 2,121 3D builds and 22,545 sections), no index and no file read for them after
+    the solve: an entry.json re-made, or the index removed, while the stage holds the builds
+    no longer stops the run after its solve, and the records are the unchanged run's. Every
+    output is unchanged for a library that does not change; the records' stage line counts
+    the builds answered from the checked entries. A run takes t, R and a Maxwell run's metal
+    thickness from the process the load read (the root's one read of the index, broadcast;
+    an index that cannot be read or parsed there stops the run by name before the solve),
+    never from the index read again: a Maxwell run no longer re-reads the index a batch.
 
   - THE CUT'S CURE AT A JOINT (the far recipe `p10b-recipe-13` / `-14`, its definition amended:
     every owned end inside a metal curve is a station, but an end whose station would fold the

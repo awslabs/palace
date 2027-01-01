@@ -245,7 +245,9 @@ ErrorIndicator DrivenSolver::SweepUniform(SpaceOperator &space_op) const
   }
 
   // Initialize structures for storing and reducing the results of error estimation.
-  const FluxErrorEstimator<ComplexVector> estimator(space_op, iodata);
+  std::optional<FluxErrorEstimator<ComplexVector>> estimator_held(std::in_place, space_op,
+                                                                  iodata);
+  const auto &estimator = *estimator_held;  // released by the route alone (below)
 
   // Set up RHS vector for the incident field at port boundaries, and the vector for the
   // first frequency step.
@@ -543,7 +545,8 @@ ErrorIndicator DrivenSolver::SweepUniform(SpaceOperator &space_op) const
               return identv2::MaxwellPartsInVolts(
                   E, space_op.GetNDSpace().Get(),
                   iodata.units.Dimensionalize<Units::ValueType::VOLTAGE>(1.0));
-            });
+            },
+            !ksp);
       }
 
       // Calculate and record the error indicators.
@@ -560,6 +563,7 @@ ErrorIndicator DrivenSolver::SweepUniform(SpaceOperator &space_op) const
   }
   if (v2_route)  // the held fields' last batch, or the word of none (M2 MAJOR-2, m7)
   {
+    estimator_held.reset();  // the solves' remains no later step reads go first
     if (!v2_batch)
     {
       v2_batch.emplace(iodata, *iodata.solver.surface_response_correction,

@@ -113,8 +113,22 @@ struct DeviceStageResult
   // one after a call that did not complete.
   std::int64_t curvature_cut = 0, curvature_pieces = 0, curvature_calls = 0,
                curvature_falls = 0;
+  // K2's own rows, and of them those answered on other ranks (SpreadOwnChainCuts; 0 where
+  // they were read on the root: one rank, or a call that did not complete).
+  std::int64_t own_rows = 0, own_rows_read = 0;
 };
 void RunDeviceStage(const DeviceStageInput &in, DeviceStageResult &out);
+
+// K2'S CUTS OVER THE RANKS (OwnChainCuts' answer): the own rows (IsOwnPart) by chain in row
+// order, in pieces of at most a fair share ceil(own rows / answering ranks), each item its
+// chain's kept polyline once and its rows (piece, part, lo, hi); OwnRowCutsOf of each row
+// by the kernel kOwnRowCuts on ranks 1 .. P - 1 (the root keeps none), in calls of at most
+// kSpreadCallBytes of items (and one item); the cuts assembled in row order as OwnChainCuts
+// does. read: the own rows answered on other ranks. A call that does not complete raises.
+OwnCuts SpreadOwnChainCuts(const RootSpread &spread, const std::vector<GammaPiece> &pieces,
+                           const std::vector<KeptPolyline> &kept, const ItemBuild &build,
+                           const PartIntervals &segment, double D, double tau_id,
+                           std::int64_t &read);
 
 // THE FINDINGS' CLAIMS FLAGGED (P3B-R55 (2), R56; erratum E17), the stage's last step:
 // every claim a finding of the station check names carries STATION-CHECK (a later serving

@@ -222,7 +222,8 @@ std::string MaxwellRouteRefusalAtLoad(const IoData &iodata,
 MaxwellRunInputs MaxwellRunInputsOf(const IoData &iodata, const ResponseCorrection &request,
                                     const MaterialOperator &mat_op,
                                     const SurfacePostOperator &surf, mfem::ParMesh &mesh,
-                                    std::span<const MaxwellSolvedField> fields)
+                                    std::span<const MaxwellSolvedField> fields,
+                                    const LibraryProcess &process)
 {
   MaxwellRunInputs inputs;
   SolvedRun &run = inputs.run;
@@ -230,8 +231,6 @@ MaxwellRunInputs MaxwellRunInputsOf(const IoData &iodata, const ResponseCorrecti
   run.density_degree = owners::DensityDegree(iodata);
   run.um_per_unit = iodata.units.Dimensionalize<Units::ValueType::LENGTH>(1.0) * 1.0e6;
   run.nm_per_unit = 1000.0 * run.um_per_unit;
-  const LibraryProcess process =
-      Version4Process(request, iodata.units.GetMeshLengthRelativeScale());
   const PassRadius radius = PassRadiusOf(iodata, process);
   run.settings.models.t_um = kMatchingToleranceR * radius.R_um;
   // kR's index (M1 MAJOR-2; QM7 (A)): the largest sqrt(eps_r mu_r) of the mesh's
@@ -338,8 +337,8 @@ MaxwellRunInputs MaxwellRunInputsOf(const IoData &iodata, const ResponseCorrecti
     }
     return InterfaceDensityAt(*coefficient, mesh, interface, be, x) / (volt * volt);
   };
-  // The feet: the profile is read on every rank alike, so its stop comes before the
-  // collective faces on every rank.
+  // The feet: the profile is the same on every rank (the load's one read, broadcast), so
+  // its stop comes before the collective faces on every rank.
   if (!process.profile)
   {
     throw std::runtime_error(
@@ -445,7 +444,8 @@ MaxwellServing ServeMaxwellRun(
         raw.size(), fields.size()));
   }
   std::vector<MaxwellSolvedField> solved(fields.begin(), fields.end());
-  MaxwellRunInputs inputs = MaxwellRunInputsOf(iodata, request, mat_op, surf, mesh, solved);
+  MaxwellRunInputs inputs =
+      MaxwellRunInputsOf(iodata, request, mat_op, surf, mesh, solved, RouteProcess(route));
   inputs.run.kept_terms_bytes = kept_terms_bytes;
   for (std::size_t F = 0; F < solved.size(); F++)
   {
@@ -1022,7 +1022,7 @@ std::size_t MaxwellFieldBatch::FieldsByLaw(const mfem::ParGridFunction &re,
 }
 
 void MaxwellFieldBatch::Add(std::array<std::unique_ptr<mfem::ParGridFunction>, 2> parts,
-                            const MaxwellFieldRaw &raw)
+                            const MaxwellFieldRaw &raw, bool last_field)
 {
   if (cap == kMaxwellFieldsByLaw)  // the run's first field: the batch law, once
   {
@@ -1031,7 +1031,7 @@ void MaxwellFieldBatch::Add(std::array<std::unique_ptr<mfem::ParGridFunction>, 2
   held.push_back(std::move(parts));
   raw_held.push_back(raw);
   raw_corrected.push_back(1);
-  if (held.size() >= cap)
+  if (held.size() >= cap && !last_field)  // at the last field: served by Finish
   {
     Serve();
   }

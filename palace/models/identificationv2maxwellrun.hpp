@@ -52,7 +52,7 @@ namespace palace::identv2
 //
 
 // THE MAXWELL RUN'S INPUTS (for ServeMaxwellSolvedRun of `fields`), the same on every
-// rank, from ONE read of the Version-4 index (Version4Process):
+// rank, from the process the load read (Version4Process: the root's one read, broadcast):
 // - run: ElectrostaticSolvedRun's settings (the target entries, P4's density degree, um and
 //   nm of one Palace length unit, R by PassRadiusOf and from it t, tau, delta_out and the
 //   cracked attributes, no mirror planes, Solver.Order, volt and joule, the request's
@@ -101,7 +101,8 @@ std::string MaxwellRouteRefusalAtLoad(const IoData &iodata,
 MaxwellRunInputs MaxwellRunInputsOf(const IoData &iodata, const ResponseCorrection &request,
                                     const MaterialOperator &mat_op,
                                     const SurfacePostOperator &surf, mfem::ParMesh &mesh,
-                                    std::span<const MaxwellSolvedField> fields);
+                                    std::span<const MaxwellSolvedField> fields,
+                                    const LibraryProcess &process);
 
 // THE FACES OF PORT-IN-CELL (QM9 (A); contract 5): the boundary attributes of the lumped
 // ports (every element's), the wave ports, the Floquet ports, the absorbing (Farfield)
@@ -240,12 +241,13 @@ MaxwellFieldRaw MaxwellFieldRawOf(const CachedEnergies &cached, int point, doubl
 // "CorrectedFrequencies" does not name that sample, else with its parts (`parts()`, made
 // then only). True when the point is corrected. Stops by name (on every rank: each calls
 // it alike) when the point's `frequency` (GHz) is not the sample of its index in GHz,
-// compared as the names are matched: the choice reads the index alone.
+// compared as the names are matched: the choice reads the index alone. `last_field`: the
+// run's last field (MaxwellFieldBatch::Add; the adaptive sweep's default: false).
 template <typename Batch, typename CachedEnergies, typename MakeParts>
 bool AddDrivenSweepPoint(Batch &batch, const ResponseCorrection &request,
                          const std::vector<double> &samples, const Units &units,
                          std::size_t sample, const CachedEnergies &cached, double frequency,
-                         int excitation, MakeParts &&parts)
+                         int excitation, MakeParts &&parts, bool last_field = false)
 {
   MFEM_VERIFY(
       sample < samples.size() &&
@@ -264,7 +266,7 @@ bool AddDrivenSweepPoint(Batch &batch, const ResponseCorrection &request,
     batch.AddNotCorrected(raw);
     return false;
   }
-  batch.Add(parts(), raw);
+  batch.Add(parts(), raw, last_field);
   return true;
 }
 
@@ -329,8 +331,11 @@ public:
                     mfem::ParMesh &mesh, const ServingRoute &route,
                     SurfaceParticipationTable &table, MaxwellRunRecord &record,
                     std::size_t cap = kMaxwellFieldsByLaw);
+  // `last_field`: the run's last field (no solve follows): a batch it fills waits for
+  // Finish, which the driver calls after it released what the solves left (the error
+  // estimator); a batch that fills earlier is served at its field.
   void Add(std::array<std::unique_ptr<mfem::ParGridFunction>, 2> parts,
-           const MaxwellFieldRaw &raw);
+           const MaxwellFieldRaw &raw, bool last_field = false);
   // A driven point "CorrectedFrequencies" does not name: its raw energies alone, in its
   // place among the fields (no parts; the law and the cap count corrected fields only).
   void AddNotCorrected(const MaxwellFieldRaw &raw);

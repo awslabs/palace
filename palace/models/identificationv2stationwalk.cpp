@@ -549,8 +549,10 @@ struct OwnerItem
 };
 
 // The fallback word of a stretch's build (the lane's contract 1): not held or not listed
-// LISTING; refused or not accepted by the core's at-load checks STAMP; not a BUILT section
-// with its arrays SECTION; GroupPoints not one a stored group GROUPS.
+// LISTING; refused by a store's hash check that check's own name (JSON-SHA, NPZ-SHA: the
+// library changed under the run); refused otherwise or not accepted by the core's at-load
+// checks STAMP; not a BUILT section with its arrays SECTION; GroupPoints not one a stored
+// group GROUPS.
 std::string StretchFallback(const SectionStretch &s, const HeldEntries &held)
 {
   const auto it = held.builds.find(s.build);
@@ -562,6 +564,11 @@ std::string StretchFallback(const SectionStretch &s, const HeldEntries &held)
   if (b.refusal && b.refusal->check == "LISTING")
   {
     return "LISTING";
+  }
+  if (b.refusal &&
+      (b.refusal->check == kHashChecks[0] || b.refusal->check == kHashChecks[1]))
+  {
+    return b.refusal->check;
   }
   if (b.refusal || !b.prepared.accepted)
   {

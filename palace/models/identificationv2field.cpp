@@ -19,6 +19,7 @@
 #include <utility>
 #include <fmt/format.h>
 #include "models/identificationv2maxwell.hpp"
+#include "models/identificationv2sha256.hpp"
 #include "models/surfaceresponseidentification.hpp"
 #include "models/surfaceresponselibrarycheck.hpp"
 #include "utils/communication.hpp"
@@ -588,18 +589,20 @@ std::map<std::string, npy::NpyArray> ReadMembers(const std::vector<npy::NpzMembe
 // next: ZIP (a damaged archive), CRC, DEFLATED, MEMBER-MISSING, MEMBER-EXTRA (a repeated
 // name too), NPY-FORMAT (NPY format 1.0 and its header), DTYPE, ORDER; then the arrays
 // (their data's size: NPY-FORMAT). `names`: the members the entry must hold, by array name.
-std::map<std::string, npy::NpyArray> ReadArchive(const fs::path &path,
-                                                 const std::vector<std::string> &names)
+// ArchiveOfBytes checks the bytes PinnedArchiveBytes read and hashed (NPZ-SHA) first.
+std::map<std::string, npy::NpyArray> ArchiveOfBytes(std::string bytes, const fs::path &path,
+                                                    const std::vector<std::string> &names)
 {
   std::vector<npy::NpzMember> members;
   try
   {
-    members = npy::ReadNpzMembers(path);
+    members = npy::NpzMembersOfBytes(bytes, path);
   }
   catch (const std::exception &e)
   {
     Refuse("ZIP", std::string(e.what()).substr(0, 160));
   }
+  std::string().swap(bytes);  // main's peak: the file's bytes go once its members are out
   for (const auto &m : members)
   {
     if (m.unpacked && !m.intact)
@@ -1758,21 +1761,43 @@ void CheckListing(const json &e, bool test, const StoreIndexRow &row, bool liste
   }
 }
 
+// THE ARCHIVE ITS ENTRY.JSON PINS, its bytes read once and hashed before any check parses
+// them: NPZ-SHA where they are not the pinned bytes, and where the file cannot be read (the
+// bytes of record are not on disk: the refusal's words begin kUnreadableWord).
+std::string PinnedArchiveBytes(const fs::path &npz, const json &e, const std::string &name)
+{
+  std::optional<std::string> bytes;
+  try
+  {
+    bytes = npy::ReadNpzBytes(npz);
+  }
+  catch (const std::exception &x)
+  {
+    Refuse(kHashChecks[1], std::string(kUnreadableWord) + ": " + name + ": " +
+                               std::string(x.what()).substr(0, 160));
+  }
+  if (identv2::StationSha256Hex(*bytes) != e.at("npz_sha256").get<std::string>())
+  {
+    Refuse(kHashChecks[1], name);
+  }
+  return std::move(*bytes);
+}
+
 // R2 to R9 on a build with an archive (npz_sha256 not null), then the core's at-load
-// checks.
+// checks. THE ARCHIVE'S SHA-256 AT ITS FULL READ (always, in every run): the bytes read
+// once are hashed against entry.json's npz_sha256 before any check parses them (NPZ-SHA:
+// an archive that is not the one its entry pins), then those same bytes are checked.
 void ReadBuildArrays(const fs::path &dir, const json &e, const StoreIndex &index,
                      const StoreReadOptions &options, StoredBuild &build)
 {
-  if (options.check_npz_sha256)
+  const fs::path npz = dir / "entry.npz";
+  std::vector<std::string> names;
+  std::map<std::string, npy::NpyArray> A;
   {
-    const auto bytes = FileBytes(dir / "entry.npz");
-    if (!bytes || Sha256Hex(*bytes) != e.at("npz_sha256").get<std::string>())
-    {
-      Refuse("NPZ-SHA", build.row.name);
-    }
+    std::string bytes = PinnedArchiveBytes(npz, e, build.row.name);  // NPZ-SHA
+    names = MemberNames(e);
+    A = ArchiveOfBytes(std::move(bytes), npz, names);  // R3, the same bytes, freed there
   }
-  const auto names = MemberNames(e);
-  const auto A = ReadArchive(dir / "entry.npz", names);  // R3
   CheckShapes(e, A, names);
   auto a = TypedArrays(e, A);
   CheckZeroAndFrame(e, a);                               // R4
@@ -1924,7 +1949,41 @@ CheckedEntry CheckedEntryOf(const StoredBuild &build)
   const json &e = build.entry;
   const json &b = (e.is_object() && e.contains("box_of")) ? e.at("box_of") : json();
   const bool named = b.is_object() && b.contains("parent") && b.at("parent").is_string();
-  return {build.row.entry_json_sha256, named ? b.at("parent").get<std::string>() : "", {}};
+  CheckedEntry checked;
+  checked.sha256 = build.row.entry_json_sha256;
+  checked.parent = named ? b.at("parent").get<std::string>() : "";
+  // What its records read, from the bytes checked (3D and section alike).
+  checked.family = build.row.family, checked.key = build.row.key;
+  checked.convergence = RecordsConvergence(
+      (e.is_object() && e.contains("convergence")) ? e.at("convergence") : json());
+  return checked;
+}
+
+std::string RecordsConvergence(const json &c)
+{
+  if (!c.is_object() || !c.contains("types") || !c.at("types").is_object())
+  {
+    return c.dump();  // null, or a form MaRecordOf refuses as it is
+  }
+  json kept = json::object();
+  if (c.contains("r_bar"))
+  {
+    kept["r_bar"] = c.at("r_bar");
+  }
+  json &types = kept["types"] = json::object();
+  if (c.at("types").contains("MA"))
+  {
+    const json &ma = c.at("types").at("MA");
+    json &to = types["MA"] = ma.is_object() ? json::object() : ma;
+    for (const char *k : {"b_conv", "r"})
+    {
+      if (ma.is_object() && ma.contains(k))
+      {
+        to[k] = ma.at(k);
+      }
+    }
+  }
+  return kept.dump();
 }
 
 void KeepEntryFiles(CheckedEntries &checked, const fs::path &store,
@@ -1959,7 +2018,10 @@ SheetContacts ReadSheetContacts(const fs::path &store, const StoredBuild &build)
       Refuse("FIELD-TYPE", build.row.name + ": no 3D archive to read contacts from");
     }
     const auto names = MemberNames(e);
-    const auto A = ReadArchive(store / build.row.name / "entry.npz", names);  // R3
+    const fs::path npz = store / build.row.name / "entry.npz";
+    // Hashed as at its full read (NPZ-SHA before any check): the lookup places no candidate
+    // by an archive other than the one its entry.json pins.
+    const auto A = ArchiveOfBytes(PinnedArchiveBytes(npz, e, build.row.name), npz, names);
     CheckShapes(e, A, names);
     const auto a = TypedArrays(e, A);
     CheckZeroAndFrame(e, a);  // R4
@@ -2529,6 +2591,7 @@ void PutRowsAsked(const StoreIndex &index, const CheckedEntries &checked,
                   bool with_files, CheckedFilesSent sent, std::vector<char> &out)
 {
   std::set<std::size_t> rows;
+  std::set<std::string> unlisted;  // asked, checked by the store read, no longer listed
   std::map<std::size_t, const std::string *> pin;  // a row's sha256 sent, if not its own
   const std::string changed;                       // no bytes hash to it
   std::map<std::string, const EntryFiles *> files;
@@ -2539,6 +2602,10 @@ void PutRowsAsked(const StoreIndex &index, const CheckedEntries &checked,
     const auto c = checked.find(name);
     if (it == rows_of.end())
     {
+      if (c != checked.end())
+      {
+        unlisted.insert(name);  // held refused (JSON-SHA) by its rank
+      }
       continue;  // not listed: held refused (LISTING) by its rank
     }
     if (c == checked.end())
@@ -2606,6 +2673,11 @@ void PutRowsAsked(const StoreIndex &index, const CheckedEntries &checked,
       PutText(out, *text);
     }
   }
+  PutInt(out, static_cast<std::int64_t>(unlisted.size()));
+  for (const auto &name : unlisted)
+  {
+    PutText(out, name);
+  }
   if (with_files)
   {
     PutInt(out, static_cast<std::int64_t>(files.size()));
@@ -2653,6 +2725,10 @@ StoreIndex IndexOfBytes(const std::vector<char> &header, const std::vector<char>
     StoreRefusal refusal{GetText(rows, at)};
     refusal.what = GetText(rows, at);
     index.key_refusals.emplace(key, std::move(refusal));
+  }
+  for (auto n = GetInt(rows, at); n > 0; n--)
+  {
+    index.checked_unlisted.insert(GetText(rows, at));
   }
   for (auto n = files ? GetInt(rows, at) : 0; n > 0; n--)
   {
@@ -2799,13 +2875,34 @@ void HoldOne(HeldEntries &held, const fs::path &store, const StoreIndex &index,
   {
     return;
   }
+  const auto refused = [&](const StoreIndexRow &row, std::string what)
+  {
+    StoredBuild build;
+    build.row = row;
+    build.refusal = StoreRefusal{kHashChecks[0], std::move(what)};
+    held.builds.emplace(name, std::move(build));
+  };
+  if (index.refusal)  // the serving's read of the index refused: no pin of record on disk
+  {
+    StoreIndexRow row;
+    row.name = name;
+    refused(row, std::string(kUnreadableWord) + ": " + name +
+                     ": the index refused at the " + "serving's read (" +
+                     index.refusal->check + ")");
+    return;
+  }
   const auto listed = std::count_if(index.rows.begin(), index.rows.end(),
                                     [&](const StoreIndexRow &r) { return r.name == name; });
+  // Not listed: LISTING; JSON-SHA where the store read checked it (a re-written index).
   if (listed == 0)
   {
     StoredBuild build;
     build.row.name = name;
-    build.refusal = StoreRefusal{"LISTING", name + ": not listed in the index"};
+    build.refusal =
+        index.checked_unlisted.contains(name)
+            ? StoreRefusal{kHashChecks[0],
+                           name + ": not listed in the index at the serving's read"}
+            : StoreRefusal{"LISTING", name + ": not listed in the index"};
     held.builds.emplace(name, std::move(build));
     return;
   }
@@ -2826,9 +2923,22 @@ void HoldOne(HeldEntries &held, const fs::path &store, const StoreIndex &index,
   {
     throw std::logic_error("no files of the listed build " + name + " came with its rows");
   }
-  held.builds.emplace(name, ReadStoredBuild(store, index, row, listed > 1, options,
-                                            files ? &sent->second : nullptr));
+  // No kept files (a 3D build): its entry.json read now and checked against the pin the
+  // store read checked right after the read, before any parse (JSON-SHA; UNREADABLE where
+  // it cannot be read); those bytes then read as the build (R2 again, equal).
+  EntryFiles own;
+  own.json = files ? std::nullopt : FileBytes(store / name / "entry.json");
+  own.npz_unknown = true;  // its archive looked for where the read asks, as before
   held.reads++;
+  if (!files && (!own.json || Sha256Hex(*own.json) != row.entry_json_sha256))
+  {
+    refused(row, own.json ? name
+                          : std::string(kUnreadableWord) + ": " + name +
+                                ": no entry.json at the serving's read");
+    return;
+  }
+  held.builds.emplace(name, ReadStoredBuild(store, index, row, listed > 1, options,
+                                            files ? &sent->second : &own));
 }
 
 }  // namespace
@@ -2842,6 +2952,123 @@ void HoldEntries(HeldEntries &held, const fs::path &store, const StoreIndex &ind
   for (const auto &name : wanted)
   {
     HoldOne(held, store, index, name, options, files);
+  }
+}
+
+bool UnreadableRefusal(const StoreRefusal &refusal)
+{
+  return refusal.what.starts_with(kUnreadableWord);
+}
+
+HashRefusals HashRefusedBuilds(const HeldEntries &held)
+{
+  HashRefusals refused;
+  for (const auto &[name, build] : held.builds)
+  {
+    for (std::size_t k = 0; k < kHashChecks.size(); k++)
+    {
+      const bool by = build.refusal && build.refusal->check == kHashChecks[k];
+      refused.holds[k] += by ? 1.0 : 0.0;
+      refused.unreadable[k] += (by && UnreadableRefusal(*build.refusal)) ? 1.0 : 0.0;
+      if (by)
+      {
+        refused.builds[k].insert(name);
+      }
+    }
+  }
+  return refused;
+}
+
+void SumHashRefusals(HashRefusals &refused, MPI_Comm comm)
+{
+  std::array<double, 4> n = {refused.holds[0], refused.holds[1], refused.unreadable[0],
+                             refused.unreadable[1]};
+  Mpi::GlobalSum(4, n.data(), comm);
+  refused.holds = {n[0], n[1]}, refused.unreadable = {n[2], n[3]};
+  if (n[0] == 0.0 && n[1] == 0.0)
+  {
+    return;  // an unchanged library: no names to join, no collective more
+  }
+  std::vector<char>
+      mine;  // this rank's refused builds, a line each: the check's index, name
+  for (std::size_t k = 0; k < refused.builds.size(); k++)
+  {
+    for (const auto &name : refused.builds[k])
+    {
+      mine.push_back(static_cast<char>('0' + k));
+      mine.insert(mine.end(), name.begin(), name.end());
+      mine.push_back('\n');
+    }
+  }
+  std::vector<char> all = Mpi::GatherLarge(mine, 0, comm);
+  auto size = static_cast<std::int64_t>(all.size());
+  Mpi::Broadcast(1, &size, 0, comm);
+  all.resize(static_cast<std::size_t>(size));
+  Mpi::BroadcastLarge(size, all.data(), 0, comm);
+  refused.builds = {};
+  for (auto at = all.begin(); at != all.end();)
+  {
+    const auto end = std::find(at, all.end(), '\n');
+    refused.builds.at(static_cast<std::size_t>(*at - '0')).emplace(at + 1, end);
+    at = (end == all.end()) ? end : end + 1;
+  }
+}
+
+std::string LibraryChangedWords(const HashRefusals &refused)
+{
+  if (refused.holds[0] == 0.0 && refused.holds[1] == 0.0)
+  {
+    return {};
+  }
+  const auto clause = [&](std::size_t k)
+  {
+    const auto &b = refused.builds[k];
+    std::string s = fmt::format("{} {:.0f} holds of {} build{}", kHashChecks[k],
+                                refused.holds[k], b.size(), (b.size() == 1) ? "" : "s");
+    if (refused.unreadable[k] > 0.0)
+    {
+      s += fmt::format(", {:.0f} of the holds {} (the file not on disk or not readable)",
+                       refused.unreadable[k], kUnreadableWord);
+    }
+    return b.empty() ? s : s + ", the first " + *b.begin();
+  };
+  return fmt::format(
+      "; THE LIBRARY CHANGED: builds refused at the serving by "
+      "the store's hash checks, summed over the ranks, {} (an entry.json other "
+      "than the one the store read checked before the solve), {} (an archive "
+      "other than the one its entry.json pins: changed since it was written): "
+      "nothing of them served, their pieces served by the next candidate or raw",
+      clause(0), clause(1));
+}
+
+std::string ContactsChangedWords(const HashRefusals &refused)
+{
+  if (refused.holds[1] == 0.0)
+  {
+    return {};
+  }
+  const auto &b = refused.builds[1];
+  return fmt::format(
+      "; THE LIBRARY CHANGED: the contacts' read refused {:.0f} 3D entr{} by {} (an "
+      "archive "
+      "other than the one its entry.json pins: changed since it was written){}{}: their "
+      "owners passed on to the next candidate in rank",
+      refused.holds[1], (refused.holds[1] == 1.0) ? "y" : "ies", kHashChecks[1],
+      (refused.unreadable[1] > 0.0)
+          ? fmt::format(", {:.0f} of them {} (the file not on disk or not readable)",
+                        refused.unreadable[1], kUnreadableWord)
+          : std::string(),
+      b.empty() ? std::string() : ", the first " + *b.begin());
+}
+
+void CountContactsRefusal(HashRefusals &refused, const SheetContacts &contacts,
+                          const std::string &name)
+{
+  if (contacts.refusal && contacts.refusal->check == kHashChecks[1])
+  {
+    refused.holds[1] += 1.0;
+    refused.unreadable[1] += UnreadableRefusal(*contacts.refusal) ? 1.0 : 0.0;
+    refused.builds[1].insert(name);
   }
 }
 
@@ -2923,9 +3150,14 @@ void ServeCandidates(std::vector<Placement> &block, HeldEntries &held,
                        [&](const StoreIndexRow &r) { return r.name == c.build; });
       built = built || (row != index.rows.end() && row->state == "BUILT");
       not_built = not_built || (row != index.rows.end() && row->state == "NOT-BUILT");
+      // A candidate the store read checked that the index no longer lists goes to HoldOne:
+      // held refused by JSON-SHA (the library changed under the run), counted.
+      const bool unlisted =
+          row == index.rows.end() && index.checked_unlisted.contains(c.build);
       std::string word;  // why this candidate is passed over (none: it serves)
-      if (row == index.rows.end() || row->state != "BUILT" || row->family != "3D" ||
-          (!index.test && !row->served))
+      if (!index.refusal && !unlisted &&
+          (row == index.rows.end() || row->state != "BUILT" || row->family != "3D" ||
+           (!index.test && !row->served)))
       {  // never read for it: only a key's served (SCH-R22) BUILT (R10) 3D build serves
         word = (row == index.rows.end()) ? "LISTING"
                : (row->state != "BUILT") ? row->state
