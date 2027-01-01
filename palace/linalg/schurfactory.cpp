@@ -223,7 +223,9 @@ MakeSchurFactorization(MPI_Comm comm, HYPRE_BigInt n_glob, int n_loc,
             options.border, options.keep,
             options.keep ? std::move(rows) : std::vector<int>{});
       }
-      perm = tree.perm;
+      MFEM_VERIFY(static_cast<int>(tree.node.size()) == n_loc,
+                  "A shared nested dissection is not of these rows!");
+      perm = options.order ? tree.perm : std::move(tree.perm);
     }
     // Without internal variables, the Schur complement is the matrix itself, which a
     // partial factorization does not take (MUMPS's analysis fails on it):
