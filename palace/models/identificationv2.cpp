@@ -11,6 +11,9 @@
 #include <map>
 #include <memory>
 #include <string>
+#include <tuple>
+#include <utility>
+#include <vector>
 #include <fmt/format.h>
 #include <nlohmann/json.hpp>
 #include "models/identificationv2armtable.hpp"
@@ -333,6 +336,58 @@ std::string ProviderStageOnRoot(MPI_Comm comm, const StatementStageResult &state
       });
 }
 
+// THE MATCHING'S PARTS ON THE ROOT (a log line only): the root's clock read at the end of
+// each part of the pass, so that the parts tile the pass's wall on the root; a part may
+// hold named sub-parts the stage read itself. No value, count or choice reads them.
+class MatchingParts
+{
+public:
+  explicit MatchingParts(MPI_Comm comm)
+    : root_(Mpi::Root(comm)), start_(Clock::now()), last_(start_)
+  {
+  }
+  // The part since the last lap: its named sub-parts first, the rest named `name`; outside
+  // the stages' units when `unit` is false.
+  void Lap(std::string name, bool unit = true,
+           std::vector<std::pair<std::string, double>> sub = {})
+  {
+    const auto now = Clock::now();
+    double rest = std::chrono::duration<double>(now - last_).count();
+    last_ = now;
+    for (auto &[n, s] : sub)
+    {
+      rest -= s;
+      parts_.push_back({std::move(n), s, true});
+    }
+    parts_.push_back({std::move(name), rest, unit});
+  }
+  std::string Line() const
+  {
+    if (!root_)
+    {
+      return {};
+    }
+    std::string units, names;
+    double outside = 0.0;
+    for (const auto &[n, s, unit] : parts_)
+    {
+      std::string &to = unit ? units : names;
+      to += fmt::format("{}{} {:.3f} s", to.empty() ? "" : ", ", n, s);
+      outside += unit ? 0.0 : s;
+    }
+    return fmt::format("Identification v2 matching, its parts on the root: {}; outside the "
+                       "stages {:.3f} s ({}); in all {:.3f} s\n",
+                       units, outside, names,
+                       std::chrono::duration<double>(last_ - start_).count());
+  }
+
+private:
+  using Clock = std::chrono::steady_clock;
+  bool root_;
+  Clock::time_point start_, last_;
+  std::vector<std::tuple<std::string, double, bool>> parts_;
+};
+
 }  // namespace
 
 std::int64_t StatementChainsMetalOnRight(const StatementStageResult &stage)
@@ -403,12 +458,14 @@ RouteIdentification(const config::ElectrostaticSolverData::ResponseCorrectionDat
   Mpi::Print(comm, "{}", kSwitchOnLine);
   const PassRadius radius = PassRadiusOf(iodata, process);
   const double R = radius.R;
+  MatchingParts parts(comm);
   const auto started = std::chrono::steady_clock::now();
   // Not const: on the root the fold decision reclassifies its classification in place, once
   // P1's files are made (ruling P2-R33 (i)).
   EdgeStageResult stage = RunEdgeStage(iodata, mesh, R);
   const double seconds =
       std::chrono::duration<double>(std::chrono::steady_clock::now() - started).count();
+  parts.Lap("the edge stage");
   const double length_scale = iodata.units.GetMeshLengthRelativeScale();
   PrintEdgeStage(comm, stage, seconds);
   PrintPerimeterTable(comm, stage, length_scale);
@@ -537,17 +594,22 @@ RouteIdentification(const config::ElectrostaticSolverData::ResponseCorrectionDat
     AddStatementStageKeys(files.at("stage.json"), statement, cost, folds, fold_perimeter);
     std::vector<std::array<double, 2>> extent_um;
     ProviderStageResult provider;
+    parts.Lap("the folds and the class statement");
     table_stop = ProviderStageOnRoot(comm, statement, stage.classification, chains, points,
                                      files, extent_um, provider, &spread);
     // PACKAGE P3b (design note 13; commit 7): on the root after P3's map, on the pass's
     // classification (after the folds) and chains; P1's gather released after it.
     std::string lines;
+    parts.Lap("the provider map");
     auto device = std::make_unique<DeviceStageResult>();
     if (table_stop.empty())
     {
       table_stop = DeviceStageOnRoot(iodata, stage, chains, statement, extent_um, *device,
                                      files, station_files, lines, &spread);
     }
+    parts.Lap("the device stage's files", true,
+              {{"the mesh file's sha256 (read once)", device->mesh_seconds},
+               {"the device stage", device->seconds}});
     // PACKAGE P5 (its design note 2.1, 14 commit 6): on the root after P3b's stage, from
     // P3's and P3b's results; its files and line beside theirs. Nothing is served by it.
     // Its input and result held for P4's input and P6's preflight and wiring after it.
@@ -559,6 +621,7 @@ RouteIdentification(const config::ElectrostaticSolverData::ResponseCorrectionDat
       table_stop = SplitStageOnRoot(iodata, stage, chains, statement, provider, *device,
                                     files, split_lines, split_input, split);
       lines += split_lines;
+      parts.Lap("the split stage");
       if (table_stop.empty())
       {
         // PACKAGE P4's input on the root, from P5's list and chains (NOTES W3: q bit for
@@ -573,6 +636,7 @@ RouteIdentification(const config::ElectrostaticSolverData::ResponseCorrectionDat
                           });
       }
     }
+    parts.Lap("the owner cells' input");
     // PACKAGE P6, commit a2 (its design note 11.1): the preflight on P5's hand-out; its
     // files and the station record written below, its line beside the others.
     if (table_stop.empty())
@@ -581,6 +645,7 @@ RouteIdentification(const config::ElectrostaticSolverData::ResponseCorrectionDat
                                 statement, *device, extent_um, split_input, split, files,
                                 station_files, preflight, preflight_lines);
     }
+    parts.Lap("the preflight");
     // PACKAGE P6, commits a4 (1), (2) (rulings P6-R102, R103): a Version-4 library's owners
     // and stations for the lookup, formed from P5's and a2's results before they are
     // released.
@@ -601,12 +666,14 @@ RouteIdentification(const config::ElectrostaticSolverData::ResponseCorrectionDat
                              std::move(preflight.stage), process, facts, &spread));
           });
     }
+    parts.Lap("the wiring's root and its station check");
     preflight.stage = PreflightStageResult{};
     device.reset();
     stage.gathered = BoundaryTriangles();
     Mpi::Print(comm, "{}", lines);
   }
   spread.Finish();
+  parts.Lap("the releases, the lines and the spread's end", false);
   // PACKAGE P4 (its design note 8.6, 11 commit 5; rulings P4-R41, R42): on every rank after
   // P5's stage when the root has no stop pending; its files and line beside the others'.
   // Nothing is served by it.
@@ -615,6 +682,7 @@ RouteIdentification(const config::ElectrostaticSolverData::ResponseCorrectionDat
       owners::OwnerCellsStage(comm, iodata, request.target_interfaces, mesh,
                               table_stop.empty(), cells_input, files, cells_lines);
   Mpi::Print(comm, "{}", cells_lines);
+  parts.Lap("the owner cells' stage");
   // The first stop of P1-P5, P4 and P6, in that order (a P6 stop is told after P4's stage).
   table_stop = !table_stop.empty()   ? table_stop
                : !cells_stop.empty() ? cells_stop
@@ -662,16 +730,29 @@ RouteIdentification(const config::ElectrostaticSolverData::ResponseCorrectionDat
     WriteEdgeStageDump(pre, preflight.preflight);
     WriteEdgeStageDump(dir / "station-record", preflight.record);
   }
+  std::size_t dump_files = 0, dump_bytes = 0;  // the root's: the others hold none
+  for (const auto *m : {&files, &station_files, &preflight.preflight, &preflight.record})
+  {
+    dump_files += m->size();
+    for (const auto &[name, bytes] : *m)
+    {
+      dump_bytes += bytes.size();
+    }
+  }
+  parts.Lap(fmt::format("the pass's dump ({:d} files, {:d} B)", dump_files, dump_bytes));
   StopOnRootText(comm, table_stop);
+  parts.Lap("the stop told", false);
   // PACKAGE P6, commit a4 (1): the lookup and the hand-over on every rank, once the earlier
   // stop has been told (ruling P6-R101 Q1); what it hands on (the answers and their owner
   // rows, on every rank) is HELD for the serving after the solve (WR-R2
   // Q2): with the wiring's root and P4's input on the root.
   if (version4 == nullptr)
   {
+    Mpi::Print(comm, "{}", parts.Line());
     return nullptr;
   }
   WiredLookup wired = WireLookup(comm, request, *version4, wiring.get(), dir);
+  parts.Lap("the wiring");
   auto route = std::make_shared<ServingRoute>();
   route->store = version4->store, route->run = version4->run;
   route->handover = std::move(wired.handover),
@@ -689,6 +770,7 @@ RouteIdentification(const config::ElectrostaticSolverData::ResponseCorrectionDat
       "Identification v2 serving: the hand-over holds {:d} bytes on the root and its "
       "index {:d} bytes on every other rank\n",
       route->handover_bytes, PackHandOverIndex(route->handover).size());
+  parts.Lap("the route and its line", false);
   // A FULL run: the serving plan on the root with its ledgers L1, L4, L2 (lane idv2-wire,
   // W2; a failing one is a named stop on every rank); an electrostatic run goes on with the
   // route held for the serving after its solve (W6b), a Maxwell one on
@@ -709,6 +791,7 @@ RouteIdentification(const config::ElectrostaticSolverData::ResponseCorrectionDat
       }
     }
     StopOnRootText(comm, plan_stop);
+    parts.Lap("the serving plan");
   }
   // A Maxwell run on the new route (lane idv2-wire-mx, MX5b; QM8): post-processing only.
   MFEM_VERIFY(request.preflight_only || version4->run == StoreRunKind::kElectrostatic ||
@@ -722,6 +805,8 @@ RouteIdentification(const config::ElectrostaticSolverData::ResponseCorrectionDat
              "Identification v2: the matching's freed memory given back to the system: "
              "{:.3f} GB over the ranks\n",
              GiveBackFreedMemory(comm) / 1e9);
+  parts.Lap("the freed memory given back", false);
+  Mpi::Print(comm, "{}", parts.Line());
   return route;
 }
 

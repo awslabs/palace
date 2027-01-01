@@ -120,6 +120,8 @@ struct DeviceStageResult
   // for a mesh made in memory): the one read of the file a pass makes for it, recorded in
   // the station files and handed to the preflight.
   std::string mesh_sha256;
+  // The seconds of that read, told in the matching's parts line only.
+  double mesh_seconds = 0.0;
 };
 void RunDeviceStage(const DeviceStageInput &in, DeviceStageResult &out);
 

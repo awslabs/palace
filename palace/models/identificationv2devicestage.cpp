@@ -1004,8 +1004,13 @@ std::string DeviceStageOnRoot(const IoData &iodata, const EdgeStageResult &stage
       [&]()
       {
         const double k = iodata.units.GetMeshLengthRelativeScale();
+        const auto hashed = std::chrono::steady_clock::now();
+        std::string mesh_sha256 = MeshFileSha256(iodata.model.mesh);
+        const double mesh_seconds =
+            std::chrono::duration<double>(std::chrono::steady_clock::now() - hashed)
+                .count();
         StationFileFacts facts{
-            stage.R * k,      kStationTR, kStationAR, MeshFileSha256(iodata.model.mesh),
+            stage.R * k,      kStationTR, kStationAR, std::move(mesh_sha256),
             NpyDigest(files), 0,          k};
         facts.unit_m = iodata.units.Dimensionalize<Units::ValueType::LENGTH>(1.0) / k;
         DeviceStageInput in =
@@ -1014,6 +1019,7 @@ std::string DeviceStageOnRoot(const IoData &iodata, const EdgeStageResult &stage
         in.spread = spread;
         RunDeviceStage(in, r);
         r.mesh_sha256 = facts.mesh_sha256;
+        r.mesh_seconds = mesh_seconds;
         facts.n_conductors = r.metal.conductors.n_conductors;
         facts.check_findings = r.check.findings;
         auto list = DeviceListFiles(r.claims, r.homes, r.metal.conductors, r.device, k);
