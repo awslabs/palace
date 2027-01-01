@@ -9075,7 +9075,7 @@ TEST_CASE("HierarchicalSchurSolver near a resonance of a leaf", "[substructure][
 }
 
 TEST_CASE("HierarchicalSchurSolver near a resonance of a separator",
-          "[substructure][Parallel]")
+          "[substructure][Parallel][Regression]")
 {
   // K - sigma M on the split cube (H1, order 2), with a face as the Schur variables and
   // leaves of one process; sigma at the smallest eigenvalue of the interior pencil of the
@@ -9084,7 +9084,8 @@ TEST_CASE("HierarchicalSchurSolver near a resonance of a separator",
   // complement onto it, is then near singular, and its elimination pivots within blocks of
   // the grid's block size (see EliminateFront); the leaves below it, and the environment as
   // a whole, are not resonant there, so MUMPS's Schur complement of the same entries is the
-  // reference. From 3 processes, where the tree has nodes below the root.
+  // reference. From 3 processes, where the tree has nodes below the root (a regression
+  // case, so that CI runs it on more than the 2 processes of its unit tests).
   auto pmesh = MakeSplitCube(8);
   mfem::H1_FECollection fec(2, 3);
   mfem::ParFiniteElementSpace fes(pmesh.get(), &fec);
