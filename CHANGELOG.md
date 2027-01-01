@@ -4154,6 +4154,15 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     whole reading on one process. A line of the stage tells the chains cut, the items and
     the calls, and how many times every chain was read again one by one after a call that
     did not complete.
+  - THE LAST FIELD BATCH OF A MAXWELL RUN ON A CLEAN BASE, AND THE PREPARED WALLS RELEASED
+    WITH THEIR STAGE (identification v2's route alone): before a driven or eigenmode run's
+    last batch of fields is served, and before an electrostatic run's serving, the driver
+    releases the error estimator (its operators, their vectors and the projector's solver);
+    the error indicators are kept. A batch that fills at the run's last field is served
+    after that field's error indicator instead of before. The stored models' prepared 3D
+    walls are released right after that stage's give-back of memory, before the section
+    pass, instead of at the batch's end. No output changes; a run without the route runs as
+    before.
 
 #### Bug Fixes
 
