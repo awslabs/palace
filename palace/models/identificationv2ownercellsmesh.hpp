@@ -206,10 +206,11 @@ struct BroadcastGeometry
   // WHOLE_LOOP rows of several spans), for the line and the dump.
   std::int64_t chain_end_ulp = 0, whole_loop_multi = 0;
   double chain_end_gap_nm = 0.0;
-  // Empty: g.segments is the whole list. Else (a process's reach, kept so by the serving's
-  // cut: CutSurfaceCells) g.segments holds only some segments, in increasing order, and
-  // segment_global their numbers in the whole list (what a piece records as its segment),
-  // segment_scale the whole list's DeviceSegmentsScale (the device cut's; 1: none kept).
+  // Empty: g.segments is the whole list, or none kept (segments_cut_for not null: kept).
+  // Else (a process's reach, kept so by the serving's cut: CutSurfaceCells) g.segments
+  // holds only some segments, in increasing order, and segment_global their numbers in
+  // the whole list (what a piece records as its segment), segment_scale the whole list's
+  // DeviceSegmentsScale (the device cut's; 1: not cut).
   std::vector<std::int32_t> segment_global;
   double segment_scale = 1.0;
   // The mesh the kept segments were cut for (CutSurfaceCells' pieces_for; null: not cut):
