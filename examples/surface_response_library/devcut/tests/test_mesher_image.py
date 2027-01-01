@@ -44,6 +44,17 @@ class MesherImage(unittest.TestCase):
             mesh.check_image(line(files))
         self.assertIn("MESHER-IMAGE-STALE: %s:" % files[2][0], str(e.exception))
 
+    def test_a_changed_project_file_is_refused_by_name(self):
+        """the stamp guards a COPIED cache only: on its own depot Julia itself refuses a stale cache (after any change of an
+        included file, of Project.toml or Manifest.toml, or of Julia) and compiles it anew, so the stamp does not fire
+        there; this case is the stamp's own refusal of a project file, by name."""
+        files = [(f, sha(f)) for f in sources() if not f.endswith("Manifest.toml")]
+        k = next(i for i, (f, _) in enumerate(files) if f.endswith("window_validation/Project.toml"))
+        files[k] = (files[k][0], hashlib.sha256(b"name = \"DevcutMeshWorker\"\n").hexdigest())
+        with self.assertRaises(mesh.MesherImageRefused) as e:
+            mesh.check_image(line(files))
+        self.assertIn("MESHER-IMAGE-STALE: %s:" % files[k][0], str(e.exception))
+
     def test_another_julia_an_absent_file_and_no_line_are_refused(self):
         f = sources()[0]
         for bad, word in ((line([(f, sha(f))], now="1.12.6"), "the image's Julia"),
