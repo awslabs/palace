@@ -179,7 +179,9 @@ enum class SpreadKind : std::int32_t
   kFoldSections = 6,
   // identificationv2context: a chain's uncertain corners (a block of its members against
   // its own corners; its seam read)
-  kUncertainCorners = 7
+  kUncertainCorners = 7,
+  // identificationv2handover: one 3D owner's finders (FinderNumbers3D of each reading)
+  kFinders3D = 8
 };
 std::string SpreadKernel(SpreadKind kind, std::string_view item);
 

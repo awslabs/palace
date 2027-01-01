@@ -234,7 +234,15 @@ HandOver LookupRun(LibraryLookup &lookup, StoreRunKind run,
 // decided over its ranks in rounds of at most kSpreadCallBytes of listed pairs
 // (SpreadDecisions3D), each owner's answer then formed from them in the owners' order, an
 // owner's exception of Pairs3D raised at its turn: the answers and stops of Find3D; where
-// a round's spread failed, its owners are answered by Find3D.
+// a round's spread failed, its owners are answered by Find3D. With more than one rank the
+// owners' finders are read over the ranks first, a batch at a time (ReadFinders3D), and
+// each round's pairs formed from them (Pairs3D with finders; a batch not read: Pairs3D);
+// finders_read (given): the owners and readings whose finders were read on other ranks,
+// added to it.
+struct FindersRead3D
+{
+  std::size_t owners = 0, readings = 0;
+};
 struct StationAnswers
 {
   std::vector<LookupAnswer> answers;
@@ -249,7 +257,8 @@ HandOver LookupRun(LibraryLookup &lookup, StoreRunKind run,
                    const std::vector<LookupOwner3D> &owners, const OwnerSpans &spans,
                    const PlaneMetalFunction &metal, const LookupStations &stations,
                    std::span<const owners::KeptChain> chains, StationAnswers answers,
-                   double *find3d_seconds = nullptr, const RootSpread *spread = nullptr);
+                   double *find3d_seconds = nullptr, const RootSpread *spread = nullptr,
+                   FindersRead3D *finders_read = nullptr);
 
 // THE SECTION LOOKUP SPREAD OVER THE RANKS (WR-R25 (A)): the root's stations in contiguous
 // blocks in their order, one a rank; the library's section entries (SectionEntries: each
@@ -329,6 +338,44 @@ SpreadDecisions3D(const LibraryLookup &lookup, std::span<const LookupOwner3D> ow
 // The kernel of SpreadKind::kWithin3DPairs: one block of SpreadDecisions3D to its pairs'
 // decisions in their order (two bytes a pair: within, cause).
 std::string Within3DPairsKernel(std::string_view block);
+
+// THE OWNERS' FINDERS READ OVER THE RANKS (LookupRun with a spread of more than one rank;
+// the root, inside its open spread). A batch from owner lo: owners listed, each by
+// LibraryLookup::Searches3D (its exception kept for the owner), until the searched owners'
+// packed problems or their finders (kFinderReplyBytes a reading) reach kSpreadCallBytes;
+// one call of the spread (kind kFinders3D: ranks 1 .. P - 1, the root keeps none) returns
+// each searched owner's finders, FinderNumbers3D of each reading, by their bits. read:
+// false where the call or a reply failed (a kernel on any rank, a reply of another shape,
+// a pack): the batch's owners are then searched by Pairs3D on the root.
+//
+// A reading's finder in a reply, its fixed size: V (kProbeCount + 1 doubles), Psi (8
+// kProbeCount + 9 x 17 x 7 doubles: the probes' labels, the wider grid's stretch and
+// labels) and Oc (2 kProbeCount bytes), each after its count: 10,450 bytes.
+inline constexpr std::size_t kFinderReplyBytes =
+    3 * sizeof(std::uint64_t) + (9 * kProbeCount + 1 + 9 * 17 * 7) * sizeof(double) +
+    2 * kProbeCount;
+struct Finders3D
+{
+  std::size_t lo = 0, hi = 0;  // owners [lo, hi)
+  bool read = false;
+  std::vector<std::exception_ptr> stop;   // owner lo + k's exception of Searches3D
+  std::vector<std::vector<Finder3D>> of;  // owner lo + k's finders (none: not searched)
+  std::size_t owners = 0, readings = 0;   // the searched owners and their readings
+  std::size_t item_bytes = 0, reply_bytes = 0;  // their packed problems and finders
+};
+Finders3D ReadFinders3D(const LibraryLookup &lookup, std::span<const LookupOwner3D> owners,
+                        std::size_t lo, const RootSpread &spread);
+
+// Owner o's pairs: by Pairs3D with its finders where `finders` was read and holds o (its
+// Searches3D exception raised), else by Pairs3D on the root; its finders freed as taken.
+std::vector<LibraryLookup::Pair3D> PairsOf(const LibraryLookup &lookup,
+                                           const LookupOwner3D &owner, std::size_t o,
+                                           Finders3D &finders);
+
+// The kernel of SpreadKind::kFinders3D: one owner's packed problem (PackProblem3D) to the
+// count of its readings and each reading's finder (V, Psi, Oc); a problem that fails its
+// check (CheckProblem3D) is refused.
+std::string Finders3DKernel(std::string_view item);
 
 }  // namespace palace::identv2
 

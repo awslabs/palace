@@ -29,9 +29,9 @@ namespace palace::identv2
 // kFieldPartWhole}): its records, its class table, its sample densities and its cell
 // integrand combine the two parts with the time-average weight, so that the serving's own
 // ledgers, device cells and totals (CellClassTableOf, ServingCellLedgers,
-// DeviceCellEnergies, V2TotalsOf, ConsistentTotalOf, CheckServingLedgers) run on the whole
-// field unchanged: one cell loop a field; no ledger of a part. Not part of Palace's
-// interface.
+// DeviceCellEnergiesStreamed, V2TotalsOf, ConsistentTotalOf, CheckServingLedgers) run on
+// the whole field unchanged: one cell loop a field; no ledger of a part. Not part of
+// Palace's interface.
 //
 
 // THE TIME-AVERAGE WEIGHT, the one place it is applied: a whole field's value from its two
@@ -69,12 +69,12 @@ ServedEnergies MaxwellFieldServing(MPI_Comm comm, const ServedEnergies &served,
 // the peak form).
 SurfaceDensity MaxwellFieldDensity(SurfaceDensity part_density);
 
-// THE WHOLE FIELD'S CELL INTEGRAND (QM6 (B); for DeviceCellEnergies on the field's Nedelec
-// space, at whole field F): MaxwellWhole(eps E_re . E_re, eps E_im . E_im) at the point, so
-// that 1/2 its integral over a cell is the whole field's time-averaged electric energy
-// there (on the whole mesh: Palace's E_elec of the field). The two parts are on one space
-// of a vector-valued (Nedelec) collection: else std::invalid_argument. Both fields are
-// referenced, not copied.
+// THE WHOLE FIELD'S CELL INTEGRAND (QM6 (B); for DeviceCellEnergiesStreamed on the field's
+// Nedelec space, at whole field F): MaxwellWhole(eps E_re . E_re, eps E_im . E_im) at the
+// point, so that 1/2 its integral over a cell is the whole field's time-averaged electric
+// energy there (on the whole mesh: Palace's E_elec of the field). The two parts are on one
+// space of a vector-valued (Nedelec) collection: else std::invalid_argument. Both fields
+// are referenced, not copied.
 cutcell::CellIntegrand MaxwellCellIntegrand(const mfem::ParGridFunction &E_re,
                                             const mfem::ParGridFunction &E_im);
 // The same integrand on a given table of the reference shapes: the integrands of fields on

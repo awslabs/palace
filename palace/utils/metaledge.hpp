@@ -11,6 +11,7 @@
 #include <map>
 #include <optional>
 #include <string>
+#include <unordered_map>
 #include <vector>
 #include <mfem.hpp>
 
@@ -325,6 +326,36 @@ MetalEdgeGeometry ExtractMetalEdgeGeometry(const mfem::ParMesh &mesh,
 // step, with the texts of the ranks that stopped. Collective.
 void StopEveryRankIfAny(MPI_Comm comm, const std::string &step,
                         const std::string &local_error);
+
+// THE PERIMETER's POINT WELD (ExtractMetalEdgeGeometry, step (3), on the root): the
+// canonical point of a coordinate is the first registered point within `tolerance` of it,
+// the 27 neighbouring cells of the tolerance grid searched in (dx, dy, dz) order and each
+// cell's points in index order; that point keeps the lexicographically smallest copy. A
+// coordinate with no such point is registered in its own cell. The cells are hashed: no
+// order of the cells is ever read (Renumber maps each cell's list on its own), so every
+// answer is the one an ordered map of the cells gives.
+class PerimeterPointWeld
+{
+public:
+  using Point = std::array<double, 3>;
+  using Key = std::array<long long int, 3>;
+  PerimeterPointWeld(const Point &origin, double tolerance, std::size_t expected_cells);
+  // The cell of the tolerance grid that holds a coordinate.
+  Key Cell(const Point &point) const;
+  // The index in `points` of the canonical point of `point` (appended when new).
+  std::size_t Canonical(std::vector<Point> &points, const Point &point);
+  // The points renumbered (new_index[old] = new): every cell's list mapped and sorted.
+  void Renumber(const std::vector<std::size_t> &new_index);
+
+private:
+  struct KeyHash
+  {
+    std::size_t operator()(const Key &key) const;
+  };
+  Point origin;
+  double tolerance;
+  std::unordered_map<Key, std::vector<std::size_t>, KeyHash> cells;
+};
 
 // Infer a process normal for selected physical metal-edge segments from their supporting
 // metal faces. The material score must increase from the process/substrate side toward

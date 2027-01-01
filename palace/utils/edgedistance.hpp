@@ -82,6 +82,11 @@ private:
   static double DistanceSquaredToBox(const mfem::Vector &point, const Node &node);
   int Build(std::size_t begin, std::size_t end);
   NearestResult Search(int node_index, const mfem::Vector &point, NearestResult best) const;
+  // Whether some segment of a node not farther than `bound` from the point is at most
+  // `tolerance_squared` from it (a stub within the bound counts as such a node; a stub
+  // beyond it is passed over, so WithinSquared calls this on an untrimmed tree alone).
+  bool AnyWithinSquared(int node_index, const mfem::Vector &point, double tolerance_squared,
+                        double bound) const;
 
 public:
   explicit EdgeDistanceTree(std::vector<mesh::BoundaryEdgeSegment> segments,
@@ -89,6 +94,14 @@ public:
                             std::vector<SegmentMetadata> metadata = {});
 
   double DistanceSquared(const mfem::Vector &point) const;
+  // Exactly DistanceSquared(point) <= tolerance_squared, with no nearest search where no
+  // segment can be that near: a node is passed over when its box is farther than
+  // tolerance_squared + 2^-40 D^2 (D the diagonal of the box that holds the point and the
+  // root box; part_reach_absolute); where a segment within tolerance_squared remains, or
+  // the bound does not hold (tolerance_squared above D^2), DistanceSquared answers. On a
+  // part (a trimmed tree) no node is passed over: DistanceSquared answers every point, and
+  // a stub its search enters stops by name.
+  bool WithinSquared(const mfem::Vector &point, double tolerance_squared) const;
   NearestResult Nearest(const mfem::Vector &point) const;
 
   // THE TRIM (used on the surface post set-up's ranks other than the root): a copy
