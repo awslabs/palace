@@ -3042,6 +3042,17 @@ std::string ContactsChangedWords(const HashRefusals &refused)
       b.empty() ? std::string() : ", the first " + *b.begin());
 }
 
+void CountContactsRefusal(HashRefusals &refused, const SheetContacts &contacts,
+                          const std::string &name)
+{
+  if (contacts.refusal && contacts.refusal->check == kHashChecks[1])
+  {
+    refused.holds[1] += 1.0;
+    refused.unreadable[1] += UnreadableRefusal(*contacts.refusal) ? 1.0 : 0.0;
+    refused.builds[1].insert(name);
+  }
+}
+
 std::optional<PlacedFrame> ComposePlacedFrame(const Placement &placement,
                                               const std::array<std::int64_t, 2> &reading,
                                               const StoredBuild &build)

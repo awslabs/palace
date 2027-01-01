@@ -25,6 +25,7 @@
 #include <fstream>
 #include <functional>
 #include <map>
+#include <memory>
 #include <set>
 #include <string>
 #include <utility>
@@ -33,12 +34,15 @@
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/matchers/catch_matchers_string.hpp>
+#include "fem/mesh.hpp"
 #include "fixtures.hpp"
 #include "identificationv2fix3dtesting.hpp"
 #include "models/identificationv2.hpp"
 #include "models/identificationv2electrostaticserving.hpp"
 #include "models/identificationv2servingplacing.hpp"
 #include "models/identificationv2servingplacingpass.hpp"
+#include "models/laplaceoperator.hpp"
+#include "models/surfacepostoperator.hpp"
 #include "models/surfaceresponseidentification.hpp"
 #include "utils/communication.hpp"
 #include "utils/npyarray.hpp"
@@ -1217,6 +1221,25 @@ TEST_CASE_METHOD(palace::test::PerRankTempDir,
   CHECK(held == 0.0);
   CHECK((c.refused.holds == std::array<double, 2>{0.0, 0.0}));
   CHECK((Mpi::Root(comm) ? c.records != pristine.records : true));
+  // The lookup's count by its function (WireLookup's contacts function calls it): K1's
+  // contacts read from the changed store are refused by NPZ-SHA and counted with its name;
+  // unrefused contacts count nothing.
+  StoreReadOptions options;
+  options.developer = true;
+  const fs::path store = temp_dir / "lookup" / "store";
+  const Library library = ReadLibrary(store, options);
+  const auto k1 =
+      std::find_if(library.entries.begin(), library.entries.end(),
+                   [](const LibraryEntry &e) { return e.build.row.name == K1Row().name; });
+  REQUIRE(k1 != library.entries.end());
+  HashRefusals counted;
+  CountContactsRefusal(counted, ReadSheetContacts(store, k1->build), k1->build.row.name);
+  CountContactsRefusal(counted, SheetContacts{}, "3d/unrefused");
+  CHECK(ContactsChangedWords(counted) ==
+        "; THE LIBRARY CHANGED: the contacts' read refused 1 3D entry by NPZ-SHA (an "
+        "archive other than the one its entry.json pins: changed since it was written), "
+        "the first " +
+            K1Row().name + ": their owners passed on to the next candidate in rank");
   HashRefusals refused;
   CHECK(ContactsChangedWords(refused).empty());
   refused.holds[1] = 2.0, refused.unreadable[1] = 1.0, refused.builds[1] = {"3d/b", "3d/a"};
@@ -1349,4 +1372,82 @@ TEST_CASE_METHOD(palace::test::PerRankTempDir,
     REQUIRE(fs::remove(path));
   }
   stops();  // removed on the root
+}
+
+// THE ELECTROSTATIC RUN'S PROCESS AFTER THE SOLVE IS THE LOAD'S (re-check 9's MAJOR-2 (a)):
+// the fixture's seam on a copy of its store, the copy's index removed after the load, the
+// run served through ServeElectrostaticRun (Palace's Laplace and surface operators on the
+// device, the island's potential for its one source): no stop; the run's R_um, t and the
+// walk's tau (ElectrostaticSolvedRun on the route's process) the load's by their bits. A
+// serving that read the index again would stop by name (the index cannot be read).
+TEST_CASE_METHOD(palace::test::PerRankTempDir,
+                 "IdentificationV2 fix3d stage THE ELECTROSTATIC RUN'S PROCESS AFTER THE "
+                 "SOLVE IS THE LOAD'S: the index removed after the load, the serving stops "
+                 "nothing; R_um, t and tau the load's by their bits",
+                 "[identificationv2][Serial][Parallel]")
+{
+  MPI_Comm comm = MPI_COMM_WORLD;
+  const auto store = temp_dir / "store";
+  fs::create_directories(temp_dir);
+  fs::copy(StoreDir(), store, fs::copy_options::recursive);
+  StoreReadOptions options;
+  options.developer = true;
+  const LibraryProcess load =
+      ProcessOfStoreIndex(ReadStoreIndex(store, options).fields, 1.0);
+  Seam seam = SeamOf(comm, temp_dir / "world", store);  // the load, with that process
+  REQUIRE(fs::remove(store / "process-library.json"));  // between the load and the serving
+  std::vector<std::unique_ptr<Mesh>> meshes;
+  meshes.push_back(std::make_unique<Mesh>(std::make_unique<mfem::ParMesh>(*seam.mesh)));
+  LaplaceOperator laplace(seam.iodata, meshes);
+  config::BoundaryPostData post = seam.iodata.boundaries.postpro;  // Palace's entries
+  std::map<int, std::string> types;
+  for (auto &[index, d] : post.dielectric)
+  {
+    d.edge_distances.clear();
+    types[index] = (d.type == InterfaceDielectric::SA)   ? "SA"
+                   : (d.type == InterfaceDielectric::MS) ? "MS"
+                                                         : "MA";
+  }
+  SurfacePostOperator surf(post, ProblemType::ELECTROSTATIC, laplace.GetMaterialOp(),
+                           laplace.GetH1Space().Get(), laplace.GetNDSpace().Get());
+  mfem::ParGridFunction phi(&laplace.GetH1Space().Get());
+  mfem::FunctionCoefficient island([](const mfem::Vector &x)
+                                   { return IslandPotential(x); });
+  phi.ProjectCoefficient(island);
+  std::vector<Vector> V(1);
+  V[0].SetSize(laplace.GetH1Space().Get().GetTrueVSize());
+  phi.GetTrueDofs(V[0]);
+  std::vector<SourceRawEnergies> raw(1);
+  raw[0].source = 1, raw[0].domain = 1.0;
+  for (const auto &[index, type] : types)
+  {
+    raw[0].interfaces[index] = {1.0e-3, 0.0};
+  }
+  config::ElectrostaticSolverData::ResponseCorrectionData request;
+  request.identification_v2 = true;
+  request.developer = true;
+  request.target_interfaces = {1, 2, 3};
+  request.library = (store / "process-library.json").string();
+  std::string stop;
+  try
+  {
+    ServeElectrostaticRun(seam.iodata, request, laplace, surf, *seam.route, V, raw, types,
+                          {});
+  }
+  catch (const std::exception &e)
+  {
+    stop = e.what();
+  }
+  CHECK(stop.empty());
+  const auto run_of = [&](const LibraryProcess &process)
+  {
+    return ElectrostaticSolvedRun(seam.iodata, request, laplace, laplace.GetMaterialOp(),
+                                  surf, V, process);
+  };
+  const SolvedRun kept = run_of(RouteProcess(*seam.route)), at_load = run_of(load);
+  const auto bits = [](double v) { return std::bit_cast<std::uint64_t>(v); };
+  CHECK(bits(kept.settings.R_um) == bits(at_load.settings.R_um));
+  CHECK(bits(kept.settings.models.t_um) == bits(at_load.settings.models.t_um));
+  CHECK(bits(kept.settings.models.walk.tau) == bits(at_load.settings.models.walk.tau));
+  CHECK(at_load.settings.R_um == 1.9);
 }

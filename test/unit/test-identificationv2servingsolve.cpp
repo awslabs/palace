@@ -180,9 +180,10 @@ TEST_CASE(
 }
 
 // THE RECORDS FROM THE CHECKED BYTES: after the store read the library changes on the disk
-// (the first section build's entry.json other bytes, the second's index row another
-// sha256); the records read then are the unchanged run's, with the checked files dropped
-// too (every served build answered from its checked entry: nothing read after the solve).
+// (the first section build's entry.json re-made with other MA numbers, the second's index
+// row another sha256); the records read then are the unchanged run's, with the checked
+// files dropped too and the second's entry.json removed (every served build answered from
+// its checked entry: nothing read after the solve).
 TEST_CASE_METHOD(
     palace::test::PerRankTempDir,
     "IdentificationV2 serving THE SERVED BUILDS' RECORDS FROM THE CHECKED BYTES: a library "
@@ -210,7 +211,14 @@ TEST_CASE_METHOD(
   route.checked = StoreReadCheckedEntries(route.store, options);  // the store read
   ServedBuildRecords unchanged, changed;
   ReadServedBuildRecords(MPI_COMM_WORLD, route, options, served, unchanged);
-  std::ofstream(route.store / builds[0] / "entry.json", std::ios::app) << "\n";
+  // The first build's entry.json re-made, parseable, with other MA numbers: a record read
+  // from the disk would differ.
+  const fs::path first = route.store / builds[0] / "entry.json";
+  auto entry = nlohmann::json::parse(std::ifstream(first));
+  entry.at("convergence")["r_bar"] = 0.5;
+  entry.at("convergence")["types"]["MA"]["b_conv"] = 0.25;
+  entry.at("convergence")["types"]["MA"]["r"] = 0.5;
+  std::ofstream(first, std::ios::trunc) << entry.dump(1);
   const fs::path index_file = route.store / "process-library.json";
   auto index = nlohmann::json::parse(std::ifstream(index_file));
   for (auto &row : index.at("Sections"))
@@ -237,6 +245,7 @@ TEST_CASE_METHOD(
   {
     c.files.reset();
   }
+  REQUIRE(fs::remove(route.store / builds[1] / "entry.json"));
   ServedBuildRecords disk;  // no files kept either: nothing read, the same records
   ReadServedBuildRecords(MPI_COMM_WORLD, route, options, served, disk);
   REQUIRE(disk.ma.size() == unchanged.ma.size());

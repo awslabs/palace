@@ -3,13 +3,16 @@
 
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <cmath>
+#include <cstdint>
 #include <filesystem>
 #include <fstream>
 #include <iterator>
 #include <limits>
 #include <map>
 #include <memory>
+#include <optional>
 #include <set>
 #include <span>
 #include <sstream>
@@ -1602,4 +1605,123 @@ TEST_CASE("IdentificationV2 Maxwell run THE DRIVEN SWEEPS' CHOICE: a point hande
   int stopped = names(after, "4");  // every rank's own stop, summed over the ranks
   Mpi::GlobalSum(1, &stopped, Mpi::World());
   CHECK(stopped == Mpi::Size(Mpi::World()));
+}
+
+// THE PROCESS AFTER THE SOLVE IS THE LOAD'S (re-check 9's MAJOR-2 (a)): the tree's metal
+// fixture on a copy of its built store, the route made with the process the load reads
+// (Version4Process), the copy's index removed after the load: one served field (a Maxwell
+// batch, ServeMaxwellRun) stops nothing, and the run's R_um, the walk's tau and the feet's
+// metal thickness are the load's by their bits. A batch that read the index again would
+// stop by name (the index cannot be read).
+TEST_CASE_METHOD(palace::test::PerRankTempDir,
+                 "IdentificationV2 Maxwell run THE PROCESS AFTER THE SOLVE IS THE LOAD'S: "
+                 "the index removed after the load, a served batch stops nothing; R_um, "
+                 "tau and the metal thickness the load's by their bits",
+                 "[identificationv2][Serial][Parallel]")
+{
+  const auto dir = std::filesystem::path(PALACE_TEST_DATA_DIR) / "identificationv2";
+  const nlohmann::json config =
+      nlohmann::json::parse(std::ifstream(dir / "metal" / "M1" / "config.json"));
+  IoData iodata(Units(1.0e-6, 3.8e-6));
+  iodata.model.L0 = config["Model"]["L0"].get<double>();
+  std::vector<config::MaterialData> materials;
+  for (const auto &m : config["Domains"]["Materials"])
+  {
+    auto &d = materials.emplace_back();
+    d.attributes = m["Attributes"].get<std::vector<int>>();
+    d.epsilon_r.s.fill(m["Permittivity"].get<double>());
+  }
+  iodata.domains.materials = materials;
+  iodata.boundaries = config::BoundaryData(config["Boundaries"]);
+  iodata.model.mesh = (dir / "metal" / "M1" / "mesh.msh2").string();
+  iodata.problem.output = temp_dir.string();
+  iodata.solver.order = 2;
+  config::InterfaceDielectricData data;
+  data.attributes = iodata.boundaries.pec.attributes;
+  data.type = InterfaceDielectric::MA;
+  data.t = 0.2;
+  data.epsilon_r = 2.0;
+  config::BoundaryPostData post;  // Palace's operator's entry: no edge distances
+  post.dielectric.emplace(1, data);
+  data.edge_distances = {1.9};  // the identification's target
+  iodata.boundaries.postpro.dielectric.emplace(1, data);
+  const auto store = temp_dir / "store-built";
+  std::filesystem::copy(dir / "p6" / "store-built", store,
+                        std::filesystem::copy_options::recursive);
+  config::ElectrostaticSolverData::ResponseCorrectionData request;
+  request.library = (store / "process-library.json").string();
+  request.developer = true;
+  request.target_interfaces = {1};
+  mfem::Mesh serial(iodata.model.mesh);
+  Mesh mesh(std::make_unique<mfem::ParMesh>(Mpi::World(), serial));
+  mfem::ParMesh &pmesh = mesh.Get();
+  config::PeriodicBoundaryData periodic;
+  MaterialOperator mat_op(materials, periodic, ProblemType::DRIVEN, mesh);
+  mfem::H1_FECollection h1(2, 3);
+  mfem::ND_FECollection nd(2, 3);
+  FiniteElementSpace h1_space(mesh, &h1), nd_space(mesh, &nd);
+  fem::DefaultIntegrationOrder::p_trial = 2;
+  SurfacePostOperator surf(post, ProblemType::DRIVEN, mat_op, h1_space, nd_space);
+  config::ElectrostaticSolverData::ResponseCorrectionData seam;
+  seam.identification_v2 = true;
+  seam.preflight_only = true;
+  const Version4Run mx_run{store, StoreRunKind::kMaxwell};
+  const LibraryProcess load =
+      Version4Process(request, iodata.units.GetMeshLengthRelativeScale(), pmesh.GetComm());
+  REQUIRE(load.profile);
+  const auto route = RouteIdentification(seam, iodata, pmesh, load, &mx_run);
+  REQUIRE(route);
+  REQUIRE(std::filesystem::remove(store / "process-library.json"));  // after the load
+  GridFunction E(nd_space, true);
+  mfem::VectorFunctionCoefficient linear(3,
+                                         [](const mfem::Vector &x, mfem::Vector &e)
+                                         {
+                                           e.SetSize(3);
+                                           e(0) = 0.5 * x(1);
+                                           e(1) = 0.25 - x(0);
+                                           e(2) = 1.0 + x(0);
+                                         });
+  E.Real().ProjectCoefficient(linear);
+  E.Imag() = E.Real();
+  E.Imag() *= 1.0 / 3.0;
+  E.Real().ExchangeFaceNbrData();
+  E.Imag().ExchangeFaceNbrData();
+  const double volt = iodata.units.Dimensionalize<Units::ValueType::VOLTAGE>(1.0);
+  mfem::ParGridFunction re(&nd_space.Get()), im(&nd_space.Get());
+  re = E.Real();
+  re *= volt;
+  im = E.Imag();
+  im *= volt;
+  const std::vector<MaxwellSolvedField> fields = {{&re, &im}};
+  std::vector<MaxwellFieldRaw> raw(1);
+  raw[0].energies.source = 1;
+  raw[0].energies.interfaces[1] = {surf.GetInterfaceElectricFieldEnergy(1, E, 0.0), 0.0};
+  raw[0].energies.domain = 10.0 * raw[0].energies.interfaces[1].energy;
+  raw[0].frequency = 5.0;
+  raw[0].excitation = 1;
+  const auto bits = [](double v) { return std::bit_cast<std::uint64_t>(v); };
+  const MaxwellRunInputs kept = MaxwellRunInputsOf(iodata, request, mat_op, surf, pmesh,
+                                                   fields, RouteProcess(*route));
+  const MaxwellRunInputs at_load =
+      MaxwellRunInputsOf(iodata, request, mat_op, surf, pmesh, fields, load);
+  CHECK(bits(kept.run.settings.R_um) == bits(at_load.run.settings.R_um));
+  CHECK(bits(kept.run.settings.models.walk.tau) ==
+        bits(at_load.run.settings.models.walk.tau));
+  CHECK(bits(kept.feet.metal_thickness) == bits(at_load.feet.metal_thickness));
+  CHECK(kept.feet.metal_thickness > 0.0);
+  std::string stop;  // a batch's serving, the index gone: no stop
+  std::optional<MaxwellServing> served;
+  try
+  {
+    served.emplace(ServeMaxwellRun(iodata, request, mat_op, surf, pmesh, *route, fields,
+                                   raw, {{1, "MA"}}, {}));
+  }
+  catch (const std::exception &e)
+  {
+    stop = e.what();
+  }
+  CHECK(stop.empty());
+  REQUIRE(served);
+  CHECK((Mpi::Root(Mpi::World()) ? served->metadata["Fields"].size() == 1
+                                 : served->metadata.is_null()));
 }

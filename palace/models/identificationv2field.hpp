@@ -466,6 +466,12 @@ std::string LibraryChangedWords(const HashRefusals &refused);
 // NPZ-SHA (`refused`'s second check: the entries, of them the unreadable, their names; the
 // root's), empty where none is (an unchanged library's line is as before).
 std::string ContactsChangedWords(const HashRefusals &refused);
+// THE LOOKUP'S COUNT OF ONE CANDIDATE'S CONTACTS (WireLookup's contacts function, on the
+// root; ContactsChangedWords says it): contacts refused by the archive's hash (NPZ-SHA)
+// count one in `refused`'s second check (of it the unreadable) with the build's `name`;
+// any other contacts count nothing.
+void CountContactsRefusal(HashRefusals &refused, const SheetContacts &contacts,
+                          const std::string &name);
 
 // B's form of a frame (O, M): O two floats without -0.0, M two rows of two floats, each
 // entry canonical (C3), |M M^T - I| <= 1e-12 entrywise; R1 of problem.frames, and package
