@@ -272,12 +272,29 @@ TEST_CASE_METHOD(
   options.developer = true;
   ServingRoute route;
   route.store = store;
-  // The store read before the solve read the entry whole (it changed after it). A 3D build
-  // keeps no files in the route (the runs name section builds alone): read from the disk.
+  // The store read before the solve read the entry whole (it changed after it). With the
+  // records it kept of a 3D build (its key and convergence), the changed entry is never
+  // read again: no stop, every build answered on the root. A route whose checked entries
+  // keep neither files nor records reads them from the disk: the stop below.
   route.checked = StoreReadCheckedEntries(StoreDir(), options);
+  {
+    ServedBuildRecords kept;
+    std::string none;
+    try
+    {
+      ReadServedBuildRecords(MPI_COMM_WORLD, route, options, ServedBy3d(kBuilds), kept);
+    }
+    catch (const std::runtime_error &e)
+    {
+      none = e.what();
+    }
+    CHECK(none.empty());
+    CHECK(kept.ma.size() == (Mpi::Root(MPI_COMM_WORLD) ? kBuilds.size() : 0u));
+  }
   for (auto &[name, c] : route.checked)
   {
     c.files.reset();
+    c.convergence.reset();
   }
   ServedBuildRecords held;
   std::string stop;
