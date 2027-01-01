@@ -258,6 +258,7 @@ SurfaceCells CutSurfaceCells(MPI_Comm comm, const mfem::ParMesh &mesh,
     if (pieces_for != nullptr)  // a process's own grid: the segments it reads alone kept
     {
       KeepSegmentsOfReach(out, wanted, pieces_for->SpaceDimension());
+      out.geometry.segments_cut_for = pieces_for;
     }
   }
   catch (const std::exception &err)

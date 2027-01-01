@@ -41,8 +41,8 @@ namespace palace::identv2
 // stops by name. With pieces_for set, geometry.g.segments keeps only the segments this
 // process's later queries read (the grid's entries' and the device cut's, with every other
 // segment of their owners), in increasing order, their numbers in the whole list in
-// geometry.segment_global (the grid's entries renumbered alike). The cut prints its stage
-// line and CutHoldersLine's.
+// geometry.segment_global (the grid's entries renumbered alike) and pieces_for in
+// geometry.segments_cut_for. The cut prints its stage line and CutHoldersLine's.
 struct SurfaceCells
 {
   owners::BroadcastGeometry geometry;

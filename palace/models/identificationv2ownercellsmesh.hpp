@@ -212,6 +212,9 @@ struct BroadcastGeometry
   // segment_scale the whole list's DeviceSegmentsScale (the device cut's; 1: none kept).
   std::vector<std::int32_t> segment_global;
   double segment_scale = 1.0;
+  // The mesh the kept segments were cut for (CutSurfaceCells' pieces_for; null: not cut):
+  // DevicePiecesOf stops by name on kept segments asked for another mesh.
+  const mfem::ParMesh *segments_cut_for = nullptr;
 };
 BroadcastGeometry BroadcastOwnerGeometry(MPI_Comm comm, const OwnerCellsRootInput *root,
                                          double nm_per_unit);

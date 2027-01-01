@@ -37,7 +37,8 @@ namespace palace::identv2
 // kept node whose turn sign is convex) with the key of its own point under the label of
 // OwnerOfPoint's owner there (P4's rule at the node) and its adjacent pieces (`in` the one
 // ending there, `out` the one starting there; -1: none). radius R and tie_tolerance P4's
-// delta (mesh units). std::logic_error: a segment's owner outside the geometry.
+// delta (mesh units). std::logic_error: a segment's owner outside the geometry, or segments
+// kept for another mesh than cut_for (BroadcastGeometry::segments_cut_for).
 // A LIST CUT FOR cut_for (not null): the pieces only of the P4 segments and the sites only
 // at the points that meet cutcell::RulesReachOf(*cut_for, R, delta, S) in every coordinate
 // (S: the largest |coordinate| of the segments' ends and the chains' nodes), and the pieces

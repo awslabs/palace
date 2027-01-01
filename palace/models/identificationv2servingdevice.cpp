@@ -400,6 +400,10 @@ DevicePieces DevicePiecesOf(const owners::BroadcastGeometry &geometry,
   {
     DeviceDefect("the kept segments' numbers are not one a segment");
   }
+  if (!global.empty() && cut_for != geometry.segments_cut_for)
+  {
+    DeviceDefect("the kept segments were cut for another mesh");
+  }
   std::vector<std::vector<double>> lambda(g.segments.size());
   CoverCuts(geometry, table, owner_row, to_um, lambda);
   DevicePieces out;

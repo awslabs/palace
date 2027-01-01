@@ -4027,3 +4027,63 @@ TEST_CASE(
     CHECK(beyond_grid == 1.0);
   }
 }
+
+TEST_CASE(
+    "IdentificationV2 serving A KEPT LIST ASKED FOR ANOTHER MESH: the device pieces of "
+    "segments kept for one mesh stop by name for another mesh or for none",
+    "[identificationv2][Serial][Parallel]")
+{
+  // The cut with the pieces' mesh on every rank records that mesh: its device pieces for
+  // that mesh are formed; for another mesh (a second copy of the box) or for none they stop
+  // by name wherever segments were kept, and the drivers' stop tells every rank; the whole
+  // list's pieces are formed for any mesh.
+  const MPI_Comm world = MPI_COMM_WORLD;
+  const bool root = Mpi::Root(world);
+  int bottom = -1, other_bottom = -1;
+  const auto mesh = CellsTetBox(world, bottom);
+  const auto other = CellsTetBox(world, other_bottom);
+  REQUIRE(bottom > 0);
+  auto entries = CellsEntries();
+  entries[0].attributes = entries[1].attributes = {bottom};
+  const auto in = CellsRoot();
+  const SurfaceCells cut =
+      CutSurfaceCells(world, *mesh, entries, 2, 1.0, root ? &in : nullptr, mesh.get());
+  const SurfaceCells whole =
+      CutSurfaceCells(world, *mesh, entries, 2, 1.0, root ? &in : nullptr, nullptr);
+  CHECK(cut.geometry.segments_cut_for == mesh.get());
+  CHECK(whole.geometry.segments_cut_for == nullptr);
+  const HandOver h = CellsHandOver();
+  const RouteHandOver held(h);
+  CellClassTable t =
+      root ? CellClassTableOf(h, CellsStations(h), CellsPlan(), CellsServed(), 2)
+           : CellClassTable{};
+  BroadcastCellClassTable(world, t);
+  const std::vector<std::int64_t> owner_row = {1, 2, 3};
+  const CellClassifier mine(cut.geometry, cut.grid, t, held, owner_row, 1.0);
+  const CellClassifier all(whole.geometry, whole.grid, t, held, owner_row, 1.0);
+  const auto stop = [&](const SurfaceCells &c, const CellClassifier &classify,
+                        const mfem::ParMesh *cut_for) -> std::string
+  {
+    try
+    {
+      DevicePiecesOf(c.geometry, t, held, owner_row, classify, 1.0, cut_for);
+    }
+    catch (const std::exception &e)
+    {
+      return e.what();
+    }
+    return {};
+  };
+  const bool kept = !cut.geometry.segment_global.empty();
+  const std::string name = "the kept segments were cut for another mesh";
+  CHECK(stop(cut, mine, mesh.get()).empty());
+  CHECK((stop(cut, mine, other.get()).find(name) != std::string::npos) == kept);
+  const std::string for_none = stop(cut, mine, nullptr);
+  CHECK((for_none.find(name) != std::string::npos) == kept);
+  CHECK(stop(whole, all, other.get()).empty());
+  CHECK(stop(whole, all, nullptr).empty());
+  double kept_somewhere = kept ? 1.0 : 0.0;
+  Mpi::GlobalMax(1, &kept_somewhere, world);
+  CHECK(kept_somewhere == 1.0);
+  CHECK_THROWS_AS(StopOnAnyRank(world, for_none), std::runtime_error);
+}
