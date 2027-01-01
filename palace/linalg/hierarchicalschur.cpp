@@ -21,67 +21,7 @@ namespace palace
 namespace
 {
 
-// Exchanges plain records E grouped by destination process (out[q], released as they are
-// sent): returns those this process receives, in process order, with their counts. The
-// counts are of records, of an MPI type of their size, so that more than 2 GB can pass.
-// Collective.
-template <typename E>
-std::vector<E> Exchange(MPI_Comm comm, std::vector<std::vector<E>> out,
-                        std::vector<int> *count = nullptr)
-{
-  static_assert(std::is_trivially_copyable_v<E>);
-  const int nranks = Mpi::Size(comm);
-  constexpr auto int_max = static_cast<std::size_t>(std::numeric_limits<int>::max());
-  auto check = [comm](bool fits)
-  {
-    int big = !fits;
-    MPI_Allreduce(MPI_IN_PLACE, &big, 1, MPI_INT, MPI_MAX, comm);
-    MFEM_VERIFY(!big, "HierarchicalSchurSolver: more than 2^31 entries to exchange on a "
-                      "process!");
-  };
-  std::size_t ns = 0, nr = 0;
-  for (const auto &o : out)
-  {
-    ns += o.size();
-  }
-  check(ns <= int_max);
-  std::vector<int> scnt(nranks), rcnt(nranks), sdsp(nranks, 0), rdsp(nranks, 0);
-  for (int q = 0; q < nranks; q++)
-  {
-    scnt[q] = static_cast<int>(out[q].size());
-  }
-  MPI_Alltoall(scnt.data(), 1, MPI_INT, rcnt.data(), 1, MPI_INT, comm);
-  for (int q = 0; q < nranks; q++)
-  {
-    nr += static_cast<std::size_t>(rcnt[q]);
-  }
-  check(nr <= int_max);
-  for (int q = 1; q < nranks; q++)
-  {
-    sdsp[q] = sdsp[q - 1] + scnt[q - 1];
-    rdsp[q] = rdsp[q - 1] + rcnt[q - 1];
-  }
-  // The records to send, the buckets released as they are copied, then those to receive.
-  std::vector<E> sbuf;
-  sbuf.reserve(ns);
-  for (auto &o : out)
-  {
-    sbuf.insert(sbuf.end(), o.begin(), o.end());
-    std::vector<E>().swap(o);
-  }
-  std::vector<E> in(nr);
-  MPI_Datatype type;
-  MPI_Type_contiguous(static_cast<int>(sizeof(E)), MPI_BYTE, &type);
-  MPI_Type_commit(&type);
-  MPI_Alltoallv(sbuf.data(), scnt.data(), sdsp.data(), type, in.data(), rcnt.data(),
-                rdsp.data(), type, comm);
-  MPI_Type_free(&type);
-  if (count)
-  {
-    *count = std::move(rcnt);
-  }
-  return in;
-}
+using mpi::Concatenate, mpi::Displacements, mpi::Exchange;
 
 #if defined(MFEM_USE_MUMPS)
 
@@ -100,15 +40,6 @@ std::vector<E> NodeExchange(MPI_Comm node, MPI_Comm peers, int nodes, int per_no
   MPI_Datatype type;
   MPI_Type_contiguous(static_cast<int>(sizeof(E)), MPI_BYTE, &type);
   MPI_Type_commit(&type);
-  auto displacements = [](const std::vector<int> &c)
-  {
-    std::vector<int> d(c.size(), 0);
-    for (std::size_t k = 1; k < c.size(); k++)
-    {
-      d[k] = d[k - 1] + c[k - 1];
-    }
-    return d;
-  };
   // Within the node: to the process of each rank r on it, the records for the process of
   // that rank on each node k in turn, with their counts.
   std::vector<int> sub(static_cast<std::size_t>(per_node) * nodes), scnt(per_node, 0);
@@ -150,12 +81,12 @@ std::vector<E> NodeExchange(MPI_Comm node, MPI_Comm peers, int nodes, int per_no
   MFEM_VERIFY(nm <= int_max, "HierarchicalSchurSolver: more than 2^31 entries to exchange "
                              "on a process!");
   std::vector<E> mid(nm);
-  MPI_Alltoallv(sbuf.data(), scnt.data(), displacements(scnt).data(), type, mid.data(),
-                rcnt.data(), displacements(rcnt).data(), type, node);
+  MPI_Alltoallv(sbuf.data(), scnt.data(), Displacements(scnt).data(), type, mid.data(),
+                rcnt.data(), Displacements(rcnt).data(), type, node);
   std::vector<E>().swap(sbuf);
   // Between the nodes: to the process of this rank on each node k, the records of all
   // this node's processes for it, by their ranks.
-  const auto rdsp = displacements(rcnt);
+  const auto rdsp = Displacements(rcnt);
   std::vector<int> pcnt(nodes, 0);
   std::vector<E> pbuf;
   pbuf.reserve(nm);
@@ -185,8 +116,8 @@ std::vector<E> NodeExchange(MPI_Comm node, MPI_Comm peers, int nodes, int per_no
   MFEM_VERIFY(nr <= int_max, "HierarchicalSchurSolver: more than 2^31 entries to exchange "
                              "on a process!");
   std::vector<E> in(nr);
-  MPI_Alltoallv(pbuf.data(), pcnt.data(), displacements(pcnt).data(), type, in.data(),
-                qcnt.data(), displacements(qcnt).data(), type, peers);
+  MPI_Alltoallv(pbuf.data(), pcnt.data(), Displacements(pcnt).data(), type, in.data(),
+                qcnt.data(), Displacements(qcnt).data(), type, peers);
   MPI_Type_free(&type);
   return in;
 }
@@ -267,39 +198,6 @@ struct SolveEntry
   T v;
 };
 
-// The entries of a vector of the solves on the host, and back.
-void HostGet(const mfem::Vector &x, std::vector<double> &out)
-{
-  const double *p = x.HostRead();
-  out.assign(p, p + x.Size());
-}
-
-void HostGet(const ComplexVector &x, std::vector<std::complex<double>> &out)
-{
-  const double *r = x.Real().HostRead(), *i = x.Imag().HostRead();
-  out.resize(x.Size());
-  for (int j = 0; j < x.Size(); j++)
-  {
-    out[j] = {r[j], i[j]};
-  }
-}
-
-void HostSet(mfem::Vector &x, const std::vector<double> &in)
-{
-  double *p = x.HostWrite();
-  std::copy(in.begin(), in.end(), p);
-}
-
-void HostSet(ComplexVector &x, const std::vector<std::complex<double>> &in)
-{
-  double *r = x.Real().HostWrite(), *i = x.Imag().HostWrite();
-  for (std::size_t j = 0; j < in.size(); j++)
-  {
-    r[j] = in[j].real();
-    i[j] = in[j].imag();
-  }
-}
-
 // An entry sent to the process that holds it, with the node it is assigned to.
 struct Routed
 {
@@ -312,17 +210,7 @@ std::vector<HYPRE_BigInt> Union(MPI_Comm comm, std::vector<HYPRE_BigInt> mine)
 {
   std::sort(mine.begin(), mine.end());
   mine.erase(std::unique(mine.begin(), mine.end()), mine.end());
-  const int nranks = Mpi::Size(comm);
-  int n = static_cast<int>(mine.size());
-  std::vector<int> cnt(nranks), dsp(nranks, 0);
-  MPI_Allgather(&n, 1, MPI_INT, cnt.data(), 1, MPI_INT, comm);
-  for (int q = 1; q < nranks; q++)
-  {
-    dsp[q] = dsp[q - 1] + cnt[q - 1];
-  }
-  std::vector<HYPRE_BigInt> all(dsp.back() + cnt.back());
-  MPI_Allgatherv(mine.data(), n, HYPRE_MPI_BIG_INT, all.data(), cnt.data(), dsp.data(),
-                 HYPRE_MPI_BIG_INT, comm);
+  auto all = Concatenate(comm, mine);
   std::sort(all.begin(), all.end());
   all.erase(std::unique(all.begin(), all.end()), all.end());
   return all;
@@ -336,45 +224,6 @@ int Find(const std::vector<HYPRE_BigInt> &rows, HYPRE_BigInt g)
 }
 
 #endif
-
-// The trailing block from row and column offset of a matrix on a grid (F, the local part of
-// this process, of which the lower triangle is referenced), to the processes of a grid of
-// its size: its lower triangle, with the upper one by symmetry. Collective on comm.
-template <typename T>
-std::vector<T> ReleaseTrailing(MPI_Comm comm, const BlockCyclicGrid &from,
-                               const std::vector<T> &F, int offset,
-                               const BlockCyclicGrid &to)
-{
-  std::vector<std::vector<GridEntry<T>>> out(Mpi::Size(comm));
-  if (from.InGrid())
-  {
-    const int ld = from.LeadingDim();
-    for (int c = 0; c < from.LocalCols(); c++)
-    {
-      const int b = from.GlobalCol(c) - offset;
-      for (int r = 0; b >= 0 && r < from.LocalRows(); r++)
-      {
-        const int a = from.GlobalRow(r) - offset;
-        if (a >= b)
-        {
-          const T &v = F[static_cast<std::size_t>(r) + static_cast<std::size_t>(c) * ld];
-          out[to.Owner(a, b)].push_back({a, b, v});
-          if (a != b)
-          {
-            out[to.Owner(b, a)].push_back({b, a, v});
-          }
-        }
-      }
-    }
-  }
-  const auto in = Exchange(comm, std::move(out));
-  std::vector<T> local(to.LocalSize(), T(0.0));
-  for (const auto &e : in)
-  {
-    local[to.LocalIndex(e.a, e.b)] = e.v;
-  }
-  return local;
-}
 
 }  // namespace
 
@@ -796,16 +645,7 @@ HierarchicalSchurSolverT<T>::HierarchicalSchurSolverT(
                      static_cast<int>(node.B.size()), static_cast<int>(nborder)});
       }
     }
-    const int n = static_cast<int>(mine.size());
-    std::vector<int> cnt(nranks), dsp(nranks, 0);
-    MPI_Allgather(&n, 1, MPI_INT, cnt.data(), 1, MPI_INT, comm);
-    for (int q = 1; q < nranks; q++)
-    {
-      dsp[q] = dsp[q - 1] + cnt[q - 1];
-    }
-    std::vector<int> all(dsp.back() + cnt.back());
-    MPI_Allgatherv(mine.data(), n, MPI_INT, all.data(), cnt.data(), dsp.data(), MPI_INT,
-                   comm);
+    const auto all = Concatenate(comm, mine);
     for (std::size_t k = 0; k < all.size(); k += 5)
     {
       auto &L = layout[all[k] + 1];
@@ -1037,39 +877,34 @@ void HierarchicalSchurSolverT<T>::Factor(bool first)
     t_exchange += t_values - t;
     if (!pending.empty())
     {
-      // The leaves on their new processes: their entries sent there, and each one's
-      // boundary's rows in its parent's front from the first process of its rows; then
-      // factored anew.
-      leaf.reset();
-      leaf_grid.reset();
-      MPI_Comm_free(&leaf_comm);
-      leaf_np = std::move(pending);
+      // The leaves analyzed on their new processes, contiguous ranges in the order of the
+      // leaves, and put back on those of before if a node would then pass pending_fraction
+      // of its memory.
+      auto before = leaf_ranks;
+      std::vector<std::vector<int>> ranks(pending.size());
+      for (std::size_t m = 0, r0 = 0; m < ranks.size(); r0 += pending[m++])
+      {
+        ranks[m].resize(pending[m]);
+        std::iota(ranks[m].begin(), ranks[m].end(), static_cast<int>(r0));
+      }
       pending.clear();
-      for (std::size_t l = 0; l < fronts.size() && l < plans.size(); l++)
+      PlaceLeaves(std::move(ranks));
+      const double share = memory_reporting::NodeMemoryShare(
+          memory_reporting::GetCurrentMemory() + (leaf ? leaf->EstimatedFactorBytes() : 0L),
+          comm);
+      if (share > pending_fraction)
       {
-        for (int d : leaf_depths)
-        {
-          plans[l].valid = plans[l].valid && fronts[l].depth != d - 1;
-        }
+        Mpi::Print(
+            comm,
+            " Hierarchical condensation: the leaves not rebalanced, a node would reach "
+            "about {:.0f}% of its memory by MUMPS's estimates\n",
+            100.0 * share);
+        PlaceLeaves(std::move(before));
       }
-      for (std::size_t m = 0, r0 = 0; m < leaf_np.size(); r0 += leaf_np[m++])
+      if (leaf)
       {
-        leaf_ranks[m].resize(leaf_np[m]);
-        std::iota(leaf_ranks[m].begin(), leaf_ranks[m].end(), static_cast<int>(r0));
+        leaf->Factor();
       }
-      RouteLeaves();
-      std::vector<std::vector<int>> ups(nranks);
-      if (Mpi::Rank(comm) == home_first)
-      {
-        for (int q : leaf_ranks[home_leaf])
-        {
-          ups[q] = boundary_up;
-        }
-      }
-      work_up = Exchange(comm, std::move(ups));
-      MFEM_VERIFY(work_up.size() == work_boundary.size(),
-                  "HierarchicalSchurSolver: a leaf without the rows of its boundary!");
-      MakeLeaf();
     }
     else
     {
@@ -1089,15 +924,8 @@ void HierarchicalSchurSolverT<T>::Factor(bool first)
   // entries of its node there, its leaf's Schur complement and its front of the depth below
   // to the lower triangle of their parents' fronts (see EliminateFront), each of which is
   // then assembled and eliminated.
-  std::vector<double> level_seconds, level_flops, level_fastest;
-  std::vector<std::array<double, 11>> level_slowest;
-  // The tiles of each level's fronts in BLR: compressed, dense, dropped, the sum of the
-  // ranks, the entries stored and dense, and the compressed and dense tiles and the ranks
-  // by the third of V of their panel.
-  std::vector<std::array<double, 15>> level_blr;
-  // Each level's exchange: whether by records, its volume (bytes sent), and the time of its
-  // packing, of the exchange itself and of its assembly.
-  std::vector<std::array<double, 5>> level_exchange;
+  double t_fronts = 0.0;
+  BlrStats blr;
   if (plans.size() != fronts.size())
   {
     plans.assign(fronts.size(), LevelPlan{});
@@ -1196,8 +1024,6 @@ void HierarchicalSchurSolverT<T>::Factor(bool first)
       }
     }
     {
-      std::array<double, 5> ex = {records ? 1.0 : 0.0, 0.0, MPI_Wtime() - t, 0.0, 0.0};
-      double t0 = MPI_Wtime();
       if (fr.grid->InGrid())
       {
         fr.front.assign(fr.grid->LocalSize(), T(0.0));
@@ -1209,11 +1035,8 @@ void HierarchicalSchurSolverT<T>::Factor(bool first)
         for (int q = 0; q < nranks; q++)
         {
           plan.send[q] = static_cast<int>(out[q].size());
-          ex[1] += static_cast<double>(sizeof(GridEntry<T>)) * plan.send[q];
         }
         const auto in = exchange(std::move(out));
-        ex[3] = MPI_Wtime() - t0;
-        t0 = MPI_Wtime();
         plan.runs.clear();
         for (const auto &e : in)
         {
@@ -1239,11 +1062,8 @@ void HierarchicalSchurSolverT<T>::Factor(bool first)
               static_cast<int>(values[q].size()) == plan.send[q],
               "HierarchicalSchurSolver: the entries of a level are not those of its "
               "plan!");
-          ex[1] += static_cast<double>(sizeof(T)) * plan.send[q];
         }
         const auto rbuf = exchange(std::move(values));
-        ex[3] = MPI_Wtime() - t0;
-        t0 = MPI_Wtime();
         std::size_t e = 0;
         for (const auto &[k, len] : plan.runs)
         {
@@ -1253,165 +1073,33 @@ void HierarchicalSchurSolverT<T>::Factor(bool first)
           }
         }
       }
-      ex[4] = MPI_Wtime() - t0;
-      level_exchange.push_back(ex);
     }
     const double t_assembled = Wall(comm);
     t_exchange += t_assembled - t;
-    FrontSeconds stages;
-    BlrStats blr;
-    double flops = 0.0;
     if (compression_tol > 0.0 && !keep)
     {
-      // Each process's flops, the front's their sum.
-      flops = EliminateFrontBlr(*fr.grid, fr.front, fr.nv, fr.nb, layout[fr.id + 1].nborder,
-                                compression_tol, &stages, &blr);
-      MPI_Allreduce(MPI_IN_PLACE, &flops, 1, MPI_DOUBLE, MPI_SUM, fr.comm);
+      EliminateFrontBlr(*fr.grid, fr.front, fr.nv, fr.nb, layout[fr.id + 1].nborder,
+                        compression_tol, &blr);
     }
     else
     {
-      flops = EliminateFront(*fr.grid, fr.front, fr.nv, fr.nb, &stages,
-                             keep ? &fr.kept : nullptr);
+      EliminateFront(*fr.grid, fr.front, fr.nv, fr.nb, keep ? &fr.kept : nullptr);
     }
-    level_blr.push_back(
-        {static_cast<double>(blr.compressed), static_cast<double>(blr.dense),
-         static_cast<double>(blr.dropped), static_cast<double>(blr.rank_sum),
-         blr.stored_entries, blr.dense_entries, static_cast<double>(blr.compressed_by[0]),
-         static_cast<double>(blr.compressed_by[1]),
-         static_cast<double>(blr.compressed_by[2]), static_cast<double>(blr.dense_by[0]),
-         static_cast<double>(blr.dense_by[1]), static_cast<double>(blr.dense_by[2]),
-         static_cast<double>(blr.rank_by[0]), static_cast<double>(blr.rank_by[1]),
-         static_cast<double>(blr.rank_by[2])});
-    const double own =
-        fr.grid->InGrid() ? MPI_Wtime() - t_assembled : std::numeric_limits<double>::max();
-    // The front's sizes, processes, time and stages (each of its slowest process), for
-    // the slowest front of the depth.
-    std::array<double, 11> slowest = {static_cast<double>(fr.nv),
-                                      static_cast<double>(fr.nb),
-                                      static_cast<double>(Mpi::Size(fr.comm)),
-                                      static_cast<double>(fr.grid->NumProcessRows()),
-                                      static_cast<double>(fr.grid->NumProcessCols()),
-                                      flops,
-                                      fr.grid->InGrid() ? own : 0.0,
-                                      stages.blocks,
-                                      stages.exchanges,
-                                      stages.panels,
-                                      stages.rest};
-    MPI_Allreduce(MPI_IN_PLACE, slowest.data() + 6, 5, MPI_DOUBLE, MPI_MAX, fr.comm);
-    level_slowest.push_back(slowest);
-    flops = (Mpi::Rank(fr.comm) == 0) ? flops : 0.0;  // once per front
     t = Wall(comm);
-    level_seconds.push_back(t - t_assembled);
-    level_flops.push_back(flops);
-    level_fastest.push_back(own);
+    t_fronts += t - t_assembled;
   }
 
-  // The time of the stages (each that of its slowest leaf or node, with the fastest's), and
-  // the fronts' by level, from the deepest.
-  MPI_Allreduce(MPI_IN_PLACE, level_flops.data(), static_cast<int>(level_flops.size()),
-                MPI_DOUBLE, MPI_SUM, comm);
-  MPI_Allreduce(MPI_IN_PLACE, level_fastest.data(), static_cast<int>(level_fastest.size()),
-                MPI_DOUBLE, MPI_MIN, comm);
-  const double leaf_own = t_own;
+  // The fastest leaf's time, and the share of the fronts' L21 that the compression stores.
   MPI_Allreduce(MPI_IN_PLACE, &t_own, 1, MPI_DOUBLE, MPI_MIN, comm);
-  double t_fronts = 0.0, flops = 0.0;
-  std::string by_level;
-  for (std::size_t l = 0; l < level_seconds.size(); l++)
-  {
-    t_fronts += level_seconds[l];
-    flops += level_flops[l];
-    by_level += fmt::format("{}{:.1f} ({:.1f})", (l > 0) ? ", " : "", level_seconds[l],
-                            level_fastest[l]);
-  }
+  Mpi::GlobalSum(2, blr.entries.data(), comm);
   Mpi::Print(comm,
              " Hierarchical condensation in {:.1f} s: leaves {:.1f} s (the fastest {:.1f} "
-             "s), fronts {:.1f} s (by level from the deepest, with the fastest node: {} s; "
-             "{:.2e} flops at {:.0f} Gflop/s), exchanges {:.1f} s\n",
-             t - t_start + (first ? t_leaf : 0.0), t_leaf, t_own, t_fronts, by_level, flops,
-             flops / std::max(t_fronts, 1.0e-9) / 1.0e9, t_exchange);
-
-  // The slowest front of each level: its sizes, processes and grid, and the time of the
-  // stages of its elimination (see EliminateFront).
-  for (std::size_t l = 0; l < level_slowest.size(); l++)
-  {
-    auto &f = level_slowest[l];
-    struct
-    {
-      double seconds;
-      int rank;
-    } mine = {f[6], Mpi::Rank(comm)};
-    MPI_Allreduce(MPI_IN_PLACE, &mine, 1, MPI_DOUBLE_INT, MPI_MAXLOC, comm);
-    MPI_Bcast(f.data(), static_cast<int>(f.size()), MPI_DOUBLE, mine.rank, comm);
-    std::string blr;
-    if (compression_tol > 0.0 && !keep)
-    {
-      // The level's tiles, of all its fronts (in BLR unless the factors are kept).
-      auto &z = level_blr[l];
-      MPI_Allreduce(MPI_IN_PLACE, z.data(), static_cast<int>(z.size()), MPI_DOUBLE, MPI_SUM,
-                    comm);
-      const double tiles = std::max(z[0] + z[1] + z[2], 1.0);
-      std::string thirds;
-      for (int q = 0; q < 3; q++)
-      {
-        thirds += fmt::format("{}{:.1f} ({:.1f}%)", (q > 0) ? " / " : "",
-                              z[12 + q] / std::max(z[6 + q], 1.0),
-                              100.0 * z[9 + q] / std::max(z[6 + q] + z[9 + q], 1.0));
-      }
-      blr = fmt::format("; in BLR, {:.0f} tiles: {:.1f}% compressed (mean rank {:.1f}), "
-                        "{:.1f}% dense, {:.1f}% dropped, storing {:.1f}%; by the thirds of "
-                        "V, the mean rank (dense) {}",
-                        tiles, 100.0 * z[0] / tiles, z[3] / std::max(z[0], 1.0),
-                        100.0 * z[1] / tiles, 100.0 * z[2] / tiles,
-                        100.0 * z[4] / std::max(z[5], 1.0), thirds);
-    }
-    Mpi::Print(
-        comm,
-        "  Fronts, level {:d}: the slowest of {:d} + {:d} rows on {:d} processes ({:d} "
-        "x {:d}) in {:.1f} s ({:.0f} Gflop/s): blocks {:.1f} s, exchanges {:.1f} s, "
-        "panels {:.1f} s, the rest {:.1f} s{}\n",
-        l + 1, static_cast<long long>(f[0]), static_cast<long long>(f[1]),
-        static_cast<int>(f[2]), static_cast<int>(f[3]), static_cast<int>(f[4]), f[6],
-        f[5] / std::max(f[6], 1.0e-9) / 1.0e9, f[7], f[8], f[9], f[10], blr);
-  }
-
-  // Each level's exchange: its volume, and the time of its stages, each of the slowest
-  // process.
-  for (std::size_t l = 0; l < level_exchange.size(); l++)
-  {
-    auto &ex = level_exchange[l];
-    MPI_Allreduce(MPI_IN_PLACE, &ex[1], 1, MPI_DOUBLE, MPI_SUM, comm);
-    MPI_Allreduce(MPI_IN_PLACE, &ex[2], 3, MPI_DOUBLE, MPI_MAX, comm);
-    Mpi::Print(comm,
-               "  Exchange, level {:d}: {:.1f} GB of {} in {:.1f} s: packing {:.1f} s, the "
-               "exchange {:.1f} s, assembly {:.1f} s\n",
-               l + 1, ex[1] / 1.0e9, (ex[0] > 0.0) ? "records" : "values",
-               ex[2] + ex[3] + ex[4], ex[2], ex[3], ex[4]);
-  }
-
-  // Each leaf: its rows, its boundary, its processes, and the flops and the time (of its
-  // slowest process) of its factorization.
-  const int nl = static_cast<int>(leaf_np.size());
-  std::vector<double> stats(5 * static_cast<std::size_t>(nl), 0.0);
-  if (leaf)
-  {
-    double *s = stats.data() + 5 * static_cast<std::size_t>(work_leaf);
-    s[0] = static_cast<double>(leaf_rows[work_leaf]);
-    s[1] = static_cast<double>(work_boundary.size());
-    s[2] = leaf_np[work_leaf];
-    s[3] = leaf->Flops();
-    s[4] = leaf_own;
-  }
-  MPI_Allreduce(MPI_IN_PLACE, stats.data(), 5 * nl, MPI_DOUBLE, MPI_MAX, comm);
-  for (int k = 0; k < nl; k++)
-  {
-    const double *s = stats.data() + 5 * static_cast<std::size_t>(k);
-    Mpi::Print(comm,
-               "  Leaf {:d}: {:d} rows, {:d} on its boundary, on {:d} process{}: {:.2e} "
-               "flops in {:.1f} s ({:.0f} Gflop/s)\n",
-               k, static_cast<long long>(s[0]), static_cast<long long>(s[1]),
-               static_cast<int>(s[2]), (s[2] > 1.0) ? "es" : "", s[3], s[4],
-               s[3] / std::max(s[4], 1.0e-9) / 1.0e9);
-  }
+             "s), fronts {:.1f} s{}, exchanges {:.1f} s\n",
+             t - t_start + (first ? t_leaf : 0.0), t_leaf, t_own, t_fronts,
+             (blr.entries[1] > 0.0) ? fmt::format(" (compressed to {:.1f}%)",
+                                                  100.0 * blr.entries[0] / blr.entries[1])
+                                    : "",
+             t_exchange);
 }
 
 template <typename T>
@@ -1422,7 +1110,8 @@ void HierarchicalSchurSolverT<T>::Refactor()
 }
 
 template <typename T>
-void HierarchicalSchurSolverT<T>::RebalanceLeaves(const std::vector<int> &processes)
+void HierarchicalSchurSolverT<T>::RebalanceLeaves(const std::vector<int> &processes,
+                                                  double fraction)
 {
   MFEM_VERIFY(
       processes.size() == leaf_np.size() &&
@@ -1430,6 +1119,7 @@ void HierarchicalSchurSolverT<T>::RebalanceLeaves(const std::vector<int> &proces
           std::accumulate(processes.begin(), processes.end(), 0) == Mpi::Size(comm),
       "HierarchicalSchurSolver: not a share of the processes for each leaf!");
   pending = (processes != leaf_np) ? processes : std::vector<int>{};
+  pending_fraction = fraction;
 }
 
 template <typename T>
@@ -1568,7 +1258,43 @@ std::vector<T> HierarchicalSchurSolverT<T>::LeafValues() const
 }
 
 template <typename T>
-void HierarchicalSchurSolverT<T>::MakeLeaf()
+void HierarchicalSchurSolverT<T>::PlaceLeaves(std::vector<std::vector<int>> &&ranks)
+{
+  // The leaves' entries to their processes, and each one's boundary's rows in its parent's
+  // front from the first process of its rows.
+  const int nranks = Mpi::Size(comm);
+  leaf.reset();
+  leaf_grid.reset();
+  MPI_Comm_free(&leaf_comm);
+  leaf_ranks = std::move(ranks);
+  for (std::size_t m = 0; m < leaf_ranks.size(); m++)
+  {
+    leaf_np[m] = static_cast<int>(leaf_ranks[m].size());
+  }
+  for (std::size_t l = 0; l < fronts.size() && l < plans.size(); l++)
+  {
+    for (int d : leaf_depths)
+    {
+      plans[l].valid = plans[l].valid && fronts[l].depth != d - 1;
+    }
+  }
+  RouteLeaves();
+  std::vector<std::vector<int>> ups(nranks);
+  if (Mpi::Rank(comm) == home_first)
+  {
+    for (int q : leaf_ranks[home_leaf])
+    {
+      ups[q] = boundary_up;
+    }
+  }
+  work_up = Exchange(comm, std::move(ups));
+  MFEM_VERIFY(work_up.size() == work_boundary.size(),
+              "HierarchicalSchurSolver: a leaf without the rows of its boundary!");
+  MakeLeaf(false);
+}
+
+template <typename T>
+void HierarchicalSchurSolverT<T>::MakeLeaf(bool factor)
 {
   const int rank = Mpi::Rank(comm), nranks = Mpi::Size(comm);
   const long long n = leaf_rows[work_leaf];
@@ -1659,7 +1385,7 @@ void HierarchicalSchurSolverT<T>::MakeLeaf()
       leaf_comm, n + nb, nl, std::move(coo), leaf_schur, kLeafCompression * compression_tol,
       true, false, std::vector<int>{}, SymbolicFactorization::DEFAULT, mb,
       leaf_grid->NumProcessRows(), leaf_grid->NumProcessCols(), !keep, std::move(perm),
-      false);
+      false, factor);
   leaf_nl = nl;
   leaf_start = start(i);
 }
@@ -1673,7 +1399,7 @@ std::vector<T> HierarchicalSchurSolverT<T>::ReleaseSchurBlocks(const BlockCyclic
   // The trailing block of the root's front, to the processes of the grid that hold it: its
   // lower triangle (see EliminateFront), with the upper one by symmetry.
   Front &root = fronts.back();
-  auto S = ReleaseTrailing(comm, *root.grid, root.front, ns, grid);
+  auto S = ReleaseTrailing(comm, root.grid.get(), root.front, ns, grid);
   released = keep;
   if (keep && root.grid->InGrid())
   {
@@ -2210,7 +1936,7 @@ std::vector<T> EliminateLeading(const BlockCyclicGrid &grid, std::vector<T> &&F,
   MFEM_VERIFY(F.size() == grid.LocalSize() && target.Size() == grid.Size() - nv,
               "EliminateLeading: wrong sizes of the matrix or of its grids!");
   EliminateFront(grid, F, nv, grid.Size() - nv);
-  return ReleaseTrailing(grid.GetComm(), grid, F, nv, target);
+  return ReleaseTrailing(grid.GetComm(), &grid, F, nv, target);
 }
 
 template std::vector<double> EliminateLeading(const BlockCyclicGrid &,
@@ -2224,8 +1950,8 @@ std::vector<T> EliminateLeadingBlr(const BlockCyclicGrid &grid, std::vector<T> &
 {
   MFEM_VERIFY(F.size() == grid.LocalSize() && target.Size() == grid.Size() - nv,
               "EliminateLeadingBlr: wrong sizes of the matrix or of its grids!");
-  EliminateFrontBlr(grid, F, nv, grid.Size() - nv, nborder, tol, nullptr, stats);
-  return ReleaseTrailing(grid.GetComm(), grid, F, nv, target);
+  EliminateFrontBlr(grid, F, nv, grid.Size() - nv, nborder, tol, stats);
+  return ReleaseTrailing(grid.GetComm(), &grid, F, nv, target);
 }
 
 template std::vector<double> EliminateLeadingBlr(const BlockCyclicGrid &,
@@ -2265,8 +1991,8 @@ EliminateLeadingComplex(const BlockCyclicGrid &grid, std::vector<double> &&real,
   {
     return EliminateLeading(grid, std::move(F), nv, target);
   }
-  EliminateFront(grid, F, nv, grid.Size() - nv, nullptr, kept);
-  auto trailing = ReleaseTrailing(comm, grid, F, nv, target);
+  EliminateFront(grid, F, nv, grid.Size() - nv, kept);
+  auto trailing = ReleaseTrailing(comm, &grid, F, nv, target);
   F.resize(grid.InGrid()
                ? static_cast<std::size_t>(grid.LeadingDim()) *
                      BlockCyclicGrid::LocalCount(nv, grid.BlockSize(), grid.MyCol(),

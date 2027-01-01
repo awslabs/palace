@@ -40,11 +40,6 @@ namespace palace
 namespace
 {
 
-// The fraction of the memory of each node which the adaptive sampling of the environment
-// takes at most: it stops before a sample whose condensation, which peaks as the last one
-// did, and record would take more.
-constexpr double kSamplingMemoryFraction = 0.9;
-
 // The modes of the environment held apart from its rational model ("EnvironmentModes"):
 // those in the band and a tenth of its width on either side, of quality factor 5 or more,
 // found by at most kModeShifts shifts from the window's bottom upward, each of
@@ -779,8 +774,8 @@ void DrivenSubstructuredSweep::SampleEnvironment()
   bool out_of_memory = false;
   auto room = [&]()
   {
-    out_of_memory =
-        !memory_reporting::NodeMemoryAllows(sample_bytes, kSamplingMemoryFraction, comm);
+    out_of_memory = !memory_reporting::NodeMemoryAllows(
+        sample_bytes, memory_reporting::kNodeMemoryFraction, comm);
     return !out_of_memory;
   };
   // The regions of the band where the samples are not accurate to the tolerance, on root,
