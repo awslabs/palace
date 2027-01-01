@@ -187,11 +187,10 @@ struct DrivenSubstructureModel
   std::vector<double> limited;
 
   // The modes of the environment held on Γ that the records exclude (see EnvironmentModes),
-  // which makes them remainders: S_E(ω) = R_S(ω) - Σ_m u_m u_mᵀ / (iω - λ_m), and likewise
-  // g and h with the mode's pairings with the sources (at the pole) and with the port
-  // functionals for one of the u_m, and c for both (of the other sign). On every process: u
-  // on all of Γ in interface order (by mode), and src (modes x excitations) and port (modes
-  // x ports), row-major.
+  // which makes them remainders: S_E(ω) = R_S(ω) - Σ_m u_m u_mᵀ / (iω - λ_m), g and h
+  // likewise with src or port (at the pole) in place of one u_m, and c with both, of the
+  // other sign. On every process: u on all of Γ in interface order (by mode), and src
+  // (modes x excitations) and port (modes x ports), row-major.
   struct ModalPart
   {
     std::vector<std::complex<double>> lambda, src, port;
