@@ -621,7 +621,7 @@ HandOver LookupRun(LibraryLookup &lookup, StoreRunKind run,
   std::vector<LookupAnswer> found(owners.size());
   std::set<std::int32_t> tier3;  // the claim-kind-1 stretches of the tier-3 owners
   h.wedge_off.assign(1, 0);
-  Round3D round;      // with the spread: the owners' pairs and decisions, a round at a time
+  Round3D round;      // with the spread: the owners' pairs and answers, a round at a time
   Finders3D finders;  // with more than one rank: the owners' finders, a batch at a time
   for (std::size_t o = 0; o < owners.size(); o++)
   {

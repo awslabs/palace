@@ -4097,7 +4097,7 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     3D owners' finder numbers (each reading's probe and grid distances) are computed on the
     processes other than the root, in batches of at most 64 MiB of problems or of their
     finders, from each owner's problem sent by its bits; the root keeps the checks, the
-    bucket search, the admission and every decision. The same routine on the same numbers
+    bucket search, the admission and every exact test. The same routine on the same numbers
     gives the same finders, so no output changes; where a batch cannot be read the root
     computes it as before. The wiring's 3D lookup line counts the owners and readings whose
     finders were read on other processes.
