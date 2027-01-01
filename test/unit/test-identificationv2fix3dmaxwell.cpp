@@ -41,6 +41,11 @@ namespace
 // RESIDUAL columns (the wall's reading, departure and misclosure, the owner's residual and
 // departure) 1.2e-5 / 1.4e-5, bound 1e-3; every other number (the stretch's ends, the wall
 // scale, the uncovered wall, the frequency, the foot) 5.0e-9 / 6.1e-9, the table's 1e-7.
+// A fault that drops the imaginary part of the Maxwell line integrals moves the driven
+// owners' served energies by 2.3e-4 (seen at 1e-6). THE RUNS TABLE IS BLIND TO IT BY ITS
+// OWN READINGS: its energy columns are thin energies, which that fault does not move, and
+// the one cell it moves (misclosure / scale, by 1.2e-4) lies within ten times that column's
+// round-off reading (1.35e-5: bound 1e-3).
 const std::map<std::string, double> kWallColumnBounds = {
     {"served SA (J)", 1.0e-6},
     {"served MS (J)", 1.0e-6},
