@@ -1676,16 +1676,17 @@ namespace
 {
 
 // The islands fixture of the corrected-matrix coverage cases below: the box walls as
-// terminal 1 and the islands as terminals 2 and 3, the surface mortar, both corrections.
+// terminal 1, the first island as terminal 2 and the second island as Ground (a regular
+// 2 x 2 capacitance matrix: with every conductor a terminal it is singular), the surface
+// mortar, both corrections.
 json CoverageMatrixIslandsConfig(json config, const fs::path &mesh_path)
 {
   config["Model"]["Mesh"] = mesh_path.string();
   config["Model"]["L0"] = 1.0;
   config["Model"]["Lc"] = 1.0;
-  config["Boundaries"].erase("Ground");
+  config["Boundaries"]["Ground"] = {{"Attributes", {10}}};
   config["Boundaries"]["Terminal"] = {{{"Index", 1}, {"Attributes", {1, 2, 3, 4, 5, 6}}},
-                                      {{"Index", 2}, {"Attributes", {9}}},
-                                      {{"Index", 3}, {"Attributes", {10}}}};
+                                      {{"Index", 2}, {"Attributes", {9}}}};
   auto &correction = config["Solver"]["Electrostatic"]["ResponseCorrection"];
   correction.erase("PatchConstruction");
   correction["TraceCoupling"] = "SurfaceMortar";
@@ -1701,14 +1702,14 @@ json CoverageMatrixIslandsConfig(json config, const fs::path &mesh_path)
 // Lane L1 (ruling 1654 (III) Q3): terminal-C-corrected(i, j) is formed with the FINAL patch
 // weights, so the matrix coverage re-measures a source whose own measurement came BEFORE a
 // later conductor-consistency exclusion. The islands fixture with the box walls as terminal
-// 1 and the islands as terminals 2 and 3, and the SWAPPED-CONDUCTOR coupon (an island-2
-// metal vertex held at island 1's potential): consistent in source 1 (both islands at 0 V:
-// deviation 0), excluded at source 2 (island 1 at 1 V, island 2 at 0 V). (An INCONSISTENT
-// coupon is excluded at source 1 already: its fictitious gap vertex reads the gap
-// potential the walls raise.)
+// 1, the first island as terminal 2 and the second island as Ground, and the
+// SWAPPED-CONDUCTOR coupon (an island-2 metal vertex held at island 1's potential):
+// consistent in source 1 (both islands at 0 V: deviation 0), excluded at source 2 (island 1
+// at 1 V, island 2 at 0 V). (An INCONSISTENT coupon is excluded at source 1 already: its
+// fictitious gap vertex reads the gap potential the walls raise.)
 // Source 1's own coverage row keeps its measurement (the coupon served); its matrix row is
 // re-measured with the final portions (the coupon kept raw: a larger uncovered share);
-// sources 2 and 3 were measured with the final portions already.
+// source 2 was measured with the final portions already.
 TEST_CASE_METHOD(test::SurfaceResponseFiles,
                  "Electrostatic corrected-matrix coverage is re-measured after a later "
                  "conductor-consistency exclusion",
@@ -1757,7 +1758,7 @@ TEST_CASE_METHOD(test::SurfaceResponseFiles,
           std::stod(row[cc.Column("conductorconsistency raw energy[4] (J)")]);
     }
   }
-  REQUIRE(cc_energy.size() == 3);
+  REQUIRE(cc_energy.size() == 2);
   REQUIRE(cc_energy.at(1) == 0.0);
   REQUIRE(cc_energy.at(2) > 0.0);
   // The per-source rows (their own measurement) and the matrix rows (the final one).
@@ -1771,10 +1772,10 @@ TEST_CASE_METHOD(test::SurfaceResponseFiles,
     own_share[source] =
         own_share.count(source) ? std::max(own_share[source], share) : share;
   }
-  REQUIRE(own_share.size() == 3);
+  REQUIRE(own_share.size() == 2);
   const test::TextCsv matrix =
       ReadTrimmedTextCsv(output_dir / "terminal-C-corrected-coverage.csv");
-  REQUIRE(matrix.rows.size() == 3);
+  REQUIRE(matrix.rows.size() == 2);
   std::map<int, std::string> final_status;
   for (const auto &row : matrix.rows)
   {
@@ -1802,7 +1803,7 @@ TEST_CASE_METHOD(test::SurfaceResponseFiles,
   for (const auto &row : matrix.rows)
   {
     const int i = std::stoi(row[matrix.Column("i")]);
-    for (int j = 1; j <= 3; j++)
+    for (int j = 1; j <= 2; j++)
     {
       const std::string &entry =
           row[matrix.Column(fmt::format("coverage status[i][{}]", j))];
@@ -1880,8 +1881,8 @@ TEST_CASE_METHOD(
     const auto one = test::ReadTextCsv(one_process / name);
     const auto empty = test::ReadTextCsv(with_empty_processes / name);
     REQUIRE(empty.header == one.header);
-    REQUIRE(empty.rows.size() == 3);
-    REQUIRE(one.rows.size() == 3);
+    REQUIRE(empty.rows.size() == 2);
+    REQUIRE(one.rows.size() == 2);
     for (std::size_t c = 0; c < one.header.size(); c++)
     {
       INFO(one.header[c]);
