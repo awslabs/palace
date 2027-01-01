@@ -4154,6 +4154,14 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     whole reading on one process. A line of the stage tells the chains cut, the items and
     the calls, and how many times every chain was read again one by one after a call that
     did not complete.
+  - THE 3D LOOKUP'S FINDER NUMBERS READ OVER THE PROCESSES: with more than one process the
+    3D owners' finder numbers (each reading's probe and grid distances) are computed on the
+    processes other than the root, in batches of at most 64 MiB of problems or of their
+    finders, from each owner's problem sent by its bits; the root keeps the checks, the
+    bucket search, the admission and every exact test. The same routine on the same numbers
+    gives the same finders, so no output changes; where a batch cannot be read the root
+    computes it as before. The wiring's 3D lookup line counts the owners and readings whose
+    finders were read on other processes.
 
 #### Bug Fixes
 

@@ -684,20 +684,46 @@ bool LibraryLookup::MapGroups(LookupCandidate &c, const LookupOwner3D &owner,
   return true;
 }
 
-std::vector<LibraryLookup::Pair3D> LibraryLookup::Pairs3D(const LookupOwner3D &owner) const
+bool LibraryLookup::Searches3D(const LookupOwner3D &owner) const
 {
-  std::vector<Pair3D> pairs;
   // Decided before any search (8.1, 8.2): no pair is tested.
   if (owner.tier == split::kTierRawTruncCond || owner.own_count ||
       (owner.substrate_side != 1 && owner.substrate_side != -1))
   {
-    return pairs;
+    return false;
   }
   const auto &p = owner.problem;
   if (const auto failed = CheckProblem3D(p); !failed.empty())
   {
     throw LookupInputError("identification v2 lookup: owner " +
                            std::to_string(owner.owner) + "'s problem: " + failed);
+  }
+  return buckets3d_.count(BucketKey3D(p, kMatchingToleranceR)) > 0;
+}
+
+std::vector<LibraryLookup::Pair3D> LibraryLookup::Pairs3D(const LookupOwner3D &owner) const
+{
+  if (!Searches3D(owner))
+  {
+    return {};
+  }
+  std::vector<Finder3D> finders;
+  for (std::size_t im = 0; im < owner.problem.readings.size(); im++)
+  {
+    finders.push_back(FinderNumbers3D(owner.problem, static_cast<int>(im)));
+  }
+  return Pairs3D(owner, finders);
+}
+
+std::vector<LibraryLookup::Pair3D>
+LibraryLookup::Pairs3D(const LookupOwner3D &owner, std::span<const Finder3D> finders) const
+{
+  std::vector<Pair3D> pairs;
+  const auto &p = owner.problem;
+  if (finders.size() != p.readings.size())
+  {
+    throw std::logic_error("identification v2 lookup: an owner's finders are not one a "
+                           "reading");
   }
   // M2 (7.3): the bucket, the finder's window (wider than its admission by the first
   // number: it only adds candidates), the admission; the exact distance of each admitted
@@ -707,7 +733,7 @@ std::vector<LibraryLookup::Pair3D> LibraryLookup::Pairs3D(const LookupOwner3D &o
   for (std::size_t im = 0; bucket != buckets3d_.end() && im < p.readings.size(); im++)
   {
     const auto &rows = bucket->second;
-    const auto f = FinderNumbers3D(p, static_cast<int>(im));
+    const Finder3D &f = finders[im];
     auto it = std::lower_bound(rows.begin(), rows.end(), f.V.at(0) - window,
                                [](const Reading3DRow &r, double v) { return r.v0 < v; });
     for (; it != rows.end() && it->v0 <= f.V.at(0) + window; ++it)
