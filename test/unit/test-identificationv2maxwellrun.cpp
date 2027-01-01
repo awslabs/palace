@@ -876,7 +876,6 @@ TEST_CASE_METHOD(
   // where the cap is given; the cap then fixed: the fields served in whole batches of the
   // first batch's size.
   std::vector<std::size_t> after;
-  int starts = 0;  // the batches' first acts (their give-back lines), on every rank
   const auto law_lines = [&](std::size_t cap, const std::string &tag)
   {
     const std::string out = test::CaptureStdout([&] { after = serve(cap, tag); });
@@ -886,24 +885,15 @@ TEST_CASE_METHOD(
     {
       n++;
     }
-    const std::string start = "the batch's start (";
-    starts = 0;
-    for (auto at = out.find(start); at != std::string::npos; at = out.find(start, at + 1))
-    {
-      starts++;
-    }
     Mpi::Broadcast(1, &n, 0, Mpi::World());  // the root's log, on every rank
-    Mpi::Broadcast(1, &starts, 0, Mpi::World());
     return n;
   };
   CHECK(law_lines(1, "one") == 0);
-  CHECK(starts == 17);  // a give-back first in each of the 17 batches
   for (std::size_t F = 0; F < after.size(); F++)
   {
     CHECK(after[F] == F + 1);
   }
   CHECK(law_lines(16, "sixteen") == 0);
-  CHECK(starts == 2);
   CHECK(law_lines(kMaxwellFieldsByLaw, "law") == 1);  // the byte law's batch
   std::size_t k = 1;
   while (k < after.size() && after[k - 1] == 0)

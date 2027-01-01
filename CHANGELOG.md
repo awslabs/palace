@@ -4089,10 +4089,9 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     last batch of fields is served, and before an electrostatic run's serving, the driver
     releases the error estimator (its operators, their vectors and the projector's solver);
     the error indicators are kept. A batch that fills at the run's last field is served
-    after that field's error indicator instead of before. Each batch of fields gives the
-    freed memory back to the system as its first act (the stage line "the batch's start").
-    The stored models' prepared 3D walls are released at that stage's end instead of the
-    batch's. No output changes; a run without the route runs as before.
+    after that field's error indicator instead of before. The stored models' prepared 3D
+    walls are released at that stage's end instead of the batch's. No output changes; a run
+    without the route runs as before.
 
 #### Bug Fixes
 
