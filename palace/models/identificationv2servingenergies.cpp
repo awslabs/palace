@@ -424,7 +424,7 @@ std::string ModelMalformed(const StoredBuild &build)
 }
 
 // THE TABLES' WORD OF A PLACEMENT LEFT RAW BECAUSE THE SERVING REFUSED ITS BUILD BY A HASH
-// CHECK (kHashChecks; ruling CCP-R87: a designer-visible word is the user's to choose; the
+// CHECK (kHashChecks; a designer-visible word for them is the user's to choose; the
 // stage's line names the check): the existing word for both, on this one line.
 const std::map<std::string, std::string> kHashRefusalTableWord = {
     {kHashChecks[0], "STAMP"}, {kHashChecks[1], "STAMP"}};
@@ -791,7 +791,7 @@ ServeStoredModels(mfem::ParMesh &mesh, std::vector<ServedPlacement> &block,
     error = std::string(e.what()) + "\n";
   }
   StopOnAnyRank(comm, error);
-  // THE LIBRARY CHANGED UNDER THE RUN (ruling CCP-R87): the builds refused by a hash check,
+  // THE LIBRARY CHANGED UNDER THE RUN: the builds refused by a hash check,
   // counted on every rank and said once (a warning; the stage's line names them too).
   std::array<double, 2> refused_by_hash = HashRefusedBuilds(held);
   Mpi::GlobalSum(2, refused_by_hash.data(), comm);

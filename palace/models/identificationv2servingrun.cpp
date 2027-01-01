@@ -1311,7 +1311,7 @@ ServedEnergies ServeEnergies(mfem::ParMesh &mesh, const ServingRoute &route,
   StoreIndex section_rows;  // M2: the index rows of those builds (collective), their files
   std::map<std::string, EntryFiles> section_files;  // the root's (no entry.json opened)
   double rows_sections = 0.0;
-  std::array<double, 2> refused_sections = {0.0, 0.0};  // by each hash check (CCP-R87)
+  std::array<double, 2> refused_sections = {0.0, 0.0};  // by each hash check
   try
   {
     section_rows = IndexRowsOfNames(index, route.checked, {names.begin(), names.end()},

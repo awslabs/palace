@@ -129,7 +129,7 @@ struct ServedBuildRecords
 // absent from `held` (the root's list in the order met). A 3D build the route's checked
 // entries hold is answered on the root from them (its MA record by MaRecordOf of the
 // convergence and the key the store read checked before the solve: no file is read for it,
-// so a library changed under the run changes nothing of it; ruling CCP-R87). The others,
+// so a library changed under the run changes nothing of it). The others,
 // the i-th read JSON-only by rank i mod the ranks (ReadStoredBuild, MaRecordOf; the index
 // on the root alone, a rank's rows by IndexRowsOfNames); a build the route keeps the
 // checked files of (the section pass served it from them) read from them, opening no

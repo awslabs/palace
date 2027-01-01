@@ -1783,7 +1783,7 @@ void CheckListing(const json &e, bool test, const StoreIndexRow &row, bool liste
 }
 
 // R2 to R9 on a build with an archive (npz_sha256 not null), then the core's at-load
-// checks. THE ARCHIVE'S SHA-256 AT ITS FULL READ (ruling CCP-R87: always): the bytes read
+// checks. THE ARCHIVE'S SHA-256 AT ITS FULL READ (always, in every run): the bytes read
 // once are hashed against entry.json's npz_sha256 before any check parses them (NPZ-SHA:
 // an archive that is not the one its entry pins), then those same bytes are checked.
 void ReadBuildArrays(const fs::path &dir, const json &e, const StoreIndex &index,
@@ -1957,7 +1957,7 @@ CheckedEntry CheckedEntryOf(const StoredBuild &build)
                        {},
                        {},
                        {}};
-  if (build.row.family == "3D")  // what its records read, from the bytes checked (G2)
+  if (build.row.family == "3D")  // what its records read, from the bytes checked
   {
     checked.key = build.row.key;
     checked.convergence =

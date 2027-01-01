@@ -96,7 +96,7 @@ enum class StoreRunKind : std::uint8_t
 
 // developer: the run's "Developer": true, without which a TEST library is refused by name
 // (TEST-LIBRARY, SCH-R16). The archive's sha256 (entry.json's npz_sha256, NPZ-SHA) is
-// checked at every full read, from the bytes it parses (ruling CCP-R87; page F5 (1)).
+// checked at every full read, from the bytes it parses (page F5 (1)).
 // json_only: THE JSON-ONLY READ of a build (ruling P6-R24 (a); the lookup's key data at
 // load): the page's R1, R2, R10 and R11 alone, no archive opened (has_arrays false; its
 // archive's checks, its sha256 and R3 to R9, run at the build's full read, which may still
@@ -225,7 +225,7 @@ StoredBuild ReadStoredBuild(const fs::path &store, const StoreIndex &index,
 // IndexRowsOfNames answers from, so that no rank opens an entry.json for it; for a 3D
 // build, its row's key and its entry.json's `convergence` (what the served builds' records
 // read: ReadServedBuildRecords answers a 3D build from them on the root, reading no file
-// after the solve; ruling CCP-R87 (G2)); nullopt for a section (its records read its
+// after the solve); nullopt for a section (its records read its
 // files).
 struct CheckedEntry
 {
@@ -433,7 +433,7 @@ void HoldEntries(HeldEntries &held, const fs::path &store, const StoreIndex &ind
                  const std::vector<std::string> &names, const StoreReadOptions &options,
                  const std::map<std::string, EntryFiles> *files = nullptr);
 
-// THE STORE'S TWO HASH CHECKS (ruling CCP-R87): a build refused by one at the serving is
+// THE STORE'S TWO HASH CHECKS: a build refused by one at the serving is
 // not the build of record: JSON-SHA, its entry.json other than the bytes the store read
 // checked before the solve (the library changed under the run); NPZ-SHA, its archive other
 // than the one its entry.json pins (changed since it was written). HashRefusedBuilds: this

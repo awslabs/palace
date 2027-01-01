@@ -171,7 +171,7 @@ void ReadServedBuildRecords(MPI_Comm comm, const ServingRoute &route,
   const auto rank = static_cast<std::size_t>(Mpi::Rank(comm));
   const std::string site = "the consistent total and MA's numbers: ";
   std::vector<std::string> names;  // the served builds not yet held, in the order met
-  std::size_t answered = 0;        // of them, the 3D builds answered on the root (G2)
+  std::size_t answered = 0;        // of them, the 3D builds answered on the root
   std::string local_error, bytes;
   try
   {
@@ -199,7 +199,7 @@ void ReadServedBuildRecords(MPI_Comm comm, const ServingRoute &route,
       {
         continue;
       }
-      // A 3D BUILD from its checked entry, on the root (ruling CCP-R87, G2): what the store
+      // A 3D BUILD from its checked entry, on the root: what the store
       // read checked before the solve, from which the stage served it: no file read now.
       const auto c = route.checked.find(name);
       if (c != route.checked.end() && c->second.convergence)
