@@ -3,6 +3,7 @@
 
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <cmath>
 #include <functional>
 #include <limits>
@@ -2152,6 +2153,106 @@ TEST_CASE(
   // A place named twice on one node; the lists of unequal length: no deal.
   CHECK_THROWS_AS(RanksByNodeOrder(V{0, 0, 2, 2}, V{0, 1, 0, 0}), std::runtime_error);
   CHECK_THROWS_AS(RanksByNodeOrder(V{0, 0, 2}, V{0, 1}), std::runtime_error);
+}
+
+TEST_CASE(
+    "IdentificationV2 serving THE STORED MODELS' PARTS: the walk's parts and the stage's "
+    "other parts on every rank, inside the parts that hold them, and their words",
+    "[identificationv2][Serial][Parallel]")
+{
+  // Log only. A block served at every rank count (placement p on rank p mod np): on every
+  // rank each part is at least 0; the walk's parts sum to at most the walk's part (they lie
+  // inside it); its counts are those of a walk (a rank's floods test at least one cell
+  // each); the stored models' own parts sum to at most the call's seconds (they lie inside
+  // it). Then two ranks' rows by known answer: each new part's most, its rank and least,
+  // and what no part holds.
+  HeldEntries all;
+  const std::vector<ServedPlacement> placements = {
+      Served(0, kOneGroup, all, kI, {0.0, 0.0}),
+      Served(1, kThreeGroups, all, kTurn, {5.0, -3.0}),
+      Served(2, kOneGroup, all, kMirror, {-4.0, 6.0}, 1.5)};
+  const auto index = ReadStoreIndex(EnergiesStore(), Options());
+  const std::vector<double> excitation = {1.0, 1.0};
+  auto serial = DeviceBox(6);
+  mfem::ParMesh mesh(MPI_COMM_WORLD, serial);
+  const int np = Mpi::Size(mesh.GetComm()), rank = Mpi::Rank(mesh.GetComm());
+  std::vector<ServedPlacement> block;
+  for (std::size_t p = 0; p < placements.size(); p++)
+  {
+    if (static_cast<int>(p) % np == rank)
+    {
+      block.push_back(placements[p]);
+    }
+  }
+  DeviceFields fields(mesh);
+  HeldEntries held;
+  ChunkRounds r;
+  const auto begun = std::chrono::steady_clock::now();
+  ServeStoredModels(mesh, block, held, EnergiesStore(), index, Options(), fields.pointers,
+                    excitation, Settings(), {}, &r);
+  const double call =
+      std::chrono::duration<double>(std::chrono::steady_clock::now() - begun).count();
+  double walk = 0.0, own = 0.0;
+  for (const double s : r.walk)
+  {
+    CHECK(s >= 0.0);
+    walk += s;
+  }
+  for (const double s : r.seconds)
+  {
+    CHECK(s >= 0.0);
+    own += s;
+  }
+  for (std::size_t k = 3; k <= 8; k++)  // ServeStoredModels' own parts of the stage
+  {
+    CHECK(r.stage[k] >= 0.0);
+    own += r.stage[k];
+  }
+  CHECK(walk <= r.seconds[1]);
+  CHECK(own <= call);
+  CHECK(r.cells >= r.floods);
+  CHECK(r.walk_rounds_most <= r.walk_rounds);
+  std::array<double, 2> counts = {r.walk_rounds, r.floods};
+  Mpi::GlobalSum(2, counts.data(), mesh.GetComm());
+  CHECK(counts[0] > 0.0);
+  CHECK(counts[1] > 0.0);
+  // Two ranks' rows: rank 1 the slower walk's tables and the longer builds read.
+  std::array<ChunkRounds, 2> two;
+  two[0].seconds = {1.0, 2.0}, two[1].seconds = {1.0, 3.0};
+  two[0].walk = {0.5, 0.25, 0.75, 0.25, 0.25}, two[1].walk = {1.5, 0.25, 0.5, 0.5, 0.25};
+  two[0].walk_rounds = 6.0, two[0].walk_rounds_most = 4.0, two[0].floods = 10.0;
+  two[0].cells = 30.0, two[1].walk_rounds = 8.0, two[1].walk_rounds_most = 5.0;
+  two[1].floods = 20.0, two[1].cells = 90.0;
+  two[0].stage[3] = 0.5, two[1].stage[3] = 2.5, two[0].stage[10] = 1.0;
+  two[0].stage_seconds = 5.0, two[1].stage_seconds = 7.0;  // 0.5 and 0.5 under no part
+  std::vector<double> rows;
+  for (int k = 0; k < 2; k++)
+  {
+    const auto row = StoredModelsRow(two[k], 0);
+    rows.insert(rows.end(), row.begin(), row.end());
+  }
+  const std::string words = StoredModelsPartsWords(rows, two[0], 2);
+  CAPTURE(words);
+  for (
+      const char *says :
+      {"; THE WALK'S PARTS (summed over the rounds): its mesh tables and walker made "
+       "(waits "
+       "in) 1.50 s at most (rank 1), 0.50 s at least; its starts located (waits in) 0.25 s "
+       "at most (rank 0), 0.25 s at least; its floods 0.75 s at most (rank 0), 0.50 s at "
+       "least;",
+       "; its exchange rounds summed 8 at most (rank 1), 6 at least; its exchange rounds "
+       "in "
+       "one walk 5 at most (rank 1), 4 at least; its items flooded 20 at most (rank 1), 10 "
+       "at least; the cells they tested 90 at most (rank 1), 30 at least",
+       "; THE STAGE OUTSIDE ITS ROUNDS: the index read and the placements listed (waits "
+       "in) 0.00 s at most (rank 0), 0.00 s at least;",
+       "the builds read (each placement's candidates) 2.50 s at most (rank 1), 0.50 s at "
+       "least;",
+       "the records 1.00 s at most (rank 0), 0.00 s at least; under no part (the waits "
+       "where parts end) 0.50 s at most (rank 0), 0.50 s at least;"})
+  {
+    CHECK(words.find(says) != std::string::npos);
+  }
 }
 
 }  // namespace palace::identv2

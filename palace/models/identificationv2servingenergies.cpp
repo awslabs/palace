@@ -291,6 +291,13 @@ void ServeChunk(mfem::ParMesh &mesh, const std::vector<ServedPlacement> &block,
   part(0);
   const auto walked = WalkPlacedWalls(mesh, chunk, held, located, settings.walk);
   part(1);
+  for (std::size_t k = 0; k < made.walk.size(); k++)  // the walk's parts (log only)
+  {
+    made.walk[k] += walked.seconds[k];
+  }
+  made.walk_rounds += walked.exchange_rounds, made.floods += walked.floods;
+  made.walk_rounds_most = std::max(made.walk_rounds_most, walked.exchange_rounds);
+  made.cells += walked.cells;
   const auto loads = ProjectPlacedWalls(walked, chunk, held, fields, comm);
   part(2);
   const auto values = EvaluatePlacedVertices(located, fields, comm);
@@ -615,6 +622,14 @@ RoundsOfBlocks(mfem::ParMesh &mesh, const std::vector<ServedPlacement> &block,
 {
   MPI_Comm comm = mesh.GetComm();
   const int P = Mpi::Size(comm), rank = Mpi::Rank(comm);
+  auto lap = std::chrono::steady_clock::now();  // the stage's parts (log only)
+  const auto since = [&lap]()
+  {
+    const auto now = std::chrono::steady_clock::now();
+    const double s = std::chrono::duration<double>(now - lap).count();
+    lap = now;
+    return s;
+  };
   std::vector<std::size_t> applied;
   std::vector<std::int64_t> mine;  // per applied placement: its triangles, its cell's rank
   std::vector<double> centre;
@@ -672,6 +687,7 @@ RoundsOfBlocks(mfem::ParMesh &mesh, const std::vector<ServedPlacement> &block,
   {
     mine[2 * j + 1] = (found.owners.at(j) < P) ? found.owners.at(j) : rank;
   }
+  made.stage[4] += since();  // the centres located
   const bool root = Mpi::Root(comm);
   int count = static_cast<int>(mine.size());
   std::vector<int> counts(root ? P : 0), at(root ? P + 1 : 0, 0);
@@ -704,8 +720,10 @@ RoundsOfBlocks(mfem::ParMesh &mesh, const std::vector<ServedPlacement> &block,
       }
       std::array<double, 2> load = {0.0, 0.0}, plain = {0.0, 0.0};
       double above_node = 0.0;
+      const double gathered = since();
       sent = ScheduleRounds(owner, w, cell, P, settings.triangle_budget, &load, nodes,
                             &above_node);
+      made.stage[7] += gathered, made.stage[5] += since();
       // THE SCHEDULE WITHOUT THE NODE BOUND (log only: what the bound bought and cost).
       const auto unbounded =
           ScheduleRounds(owner, w, cell, P, settings.triangle_budget, &plain);
@@ -718,6 +736,7 @@ RoundsOfBlocks(mfem::ParMesh &mesh, const std::vector<ServedPlacement> &block,
       const auto receipts0 = RoundReceipts(unbounded, w, cell, nodes);
       head = {rounds_of(sent),      load[0],      load[1],      receipts[0], receipts[1],
               rounds_of(unbounded), receipts0[0], receipts0[1], above_node};
+      made.stage[6] += since();
     }
   }
   catch (const std::exception &e)
@@ -745,6 +764,7 @@ RoundsOfBlocks(mfem::ParMesh &mesh, const std::vector<ServedPlacement> &block,
     }
     rounds[static_cast<std::size_t>(got[j])].push_back(applied[j]);
   }
+  made.stage[7] += since();  // the gathers, before the part's last collective
   StopOnAnyRank(comm, error);
   made.rounds = static_cast<double>(R), made.load = {head[1], head[2]};
   made.receipts = {head[3], head[4]};
@@ -762,6 +782,14 @@ ServeStoredModels(mfem::ParMesh &mesh, std::vector<ServedPlacement> &block,
 {
   MPI_Comm comm = mesh.GetComm();
   const auto high_water = static_cast<double>(memory_reporting::GetPeakMemory());
+  auto lap = std::chrono::steady_clock::now();  // the stage's parts (log only)
+  const auto since = [&lap]()
+  {
+    const auto now = std::chrono::steady_clock::now();
+    const double s = std::chrono::duration<double>(now - lap).count();
+    lap = now;
+    return s;
+  };
   std::vector<PlacementServing> out(block.size());
   std::string error;
   try
@@ -779,9 +807,11 @@ ServeStoredModels(mfem::ParMesh &mesh, std::vector<ServedPlacement> &block,
   {
     error = std::string(e.what()) + "\n";
   }
+  const double builds_read = since();  // before its part's last collective
   StopOnAnyRank(comm, error);
   // THE RUN'S ROUNDS (ScheduleRounds: by where the applied placements' cells are).
   ChunkRounds made;
+  made.stage[3] = builds_read;
   made.high_water_before = high_water, made.lines = settings.walk.record_visits;
   made.budget = static_cast<double>(settings.triangle_budget);
   const auto chunks = RoundsOfBlocks(mesh, block, out, held, settings, made);
@@ -800,11 +830,13 @@ ServeStoredModels(mfem::ParMesh &mesh, std::vector<ServedPlacement> &block,
   }
   if (consumer)  // THE LAST CALL (WR-R7): every rank, the whole block's records
   {
+    since();
     const std::vector<Placement> no_placements;
     const LocatedWalls no_located;
     const WalkedWalls no_walked;
     consumer(WalkedChunk{none, no_placements, no_located, no_walked, held, out, true,
                          settings.triangle_budget, &made});
+    made.stage[8] = since();
   }
   made.high_water_after = static_cast<double>(memory_reporting::GetPeakMemory());
   if (rounds != nullptr)
@@ -840,14 +872,93 @@ std::array<double, kStoredModelsRow> StoredModelsRow(const ChunkRounds &rounds, 
       r.owned_most, r.received_most, r.above_own, r.above_triangles,   r.above_largest,
       r.pieces,     r.given,         r.helped,    r.high_water_before, r.high_water_after};
   std::copy(std::begin(rest), std::end(rest), row.begin() + 1 + r.seconds.size());
+  auto at = row.begin() + 1 + r.seconds.size() + 10;  // the walk's and the stage's parts
+  at = std::copy(r.walk.begin(), r.walk.end(), at);
+  const double walk[4] = {r.walk_rounds, r.walk_rounds_most, r.floods, r.cells};
+  at = std::copy(std::begin(walk), std::end(walk), at);
+  at = std::copy(r.stage.begin(), r.stage.end(), at);
+  *at = r.stage_seconds;
   return row;
 }
+
+namespace
+{
+
+// The walk's parts and the stage's other parts on the parts line (row entries from `a` on
+// of `w` a row): per part the most with its rank and the least; the walks' exchange rounds
+// (summed over its rounds, the most in one walk), floods and cells tested, the most a rank;
+// the seconds no part holds (the stage's own less its parts: the waits where parts end).
+std::string StoredModelsOtherPartsWords(std::span<const double> rows, std::size_t w,
+                                        std::size_t a)
+{
+  const std::size_t P = rows.size() / w, V = kWalkPartNames.size(),
+                    G = kStoredModelsStagePartNames.size();
+  const auto spread = [&](const auto &value)  // the most (the lowest rank at a tie), least
+  {
+    std::size_t most = 0;
+    double least = (P > 0) ? value(0) : 0.0;
+    for (std::size_t r = 0; r < P; r++)
+    {
+      most = (value(r) > value(most)) ? r : most, least = std::min(least, value(r));
+    }
+    return std::tuple((P > 0) ? value(most) : 0.0, most, least);
+  };
+  const auto entry = [&](std::size_t k)
+  { return [&, k](std::size_t r) { return rows[w * r + k]; }; };
+  std::string words = "; THE WALK'S PARTS (summed over the rounds):";
+  for (std::size_t k = 0; k < V; k++)
+  {
+    const auto [m, r, l] = spread(entry(a + k));
+    words += fmt::format("{} {}{} {:.2f} s at most (rank {}), {:.2f} s at least",
+                         (k > 0) ? ";" : "", kWalkPartNames[k],
+                         kWalkPartWaits[k] ? " (waits in)" : "", m, r, l);
+  }
+  const char *count[4] = {"its exchange rounds summed", "its exchange rounds in one walk",
+                          "its items flooded", "the cells they tested"};
+  for (std::size_t k = 0; k < 4; k++)
+  {
+    const auto [m, r, l] = spread(entry(a + V + k));
+    words +=
+        fmt::format("; {} {:.0f} at most (rank {}), {:.0f} at least", count[k], m, r, l);
+  }
+  words += "; THE STAGE OUTSIDE ITS ROUNDS:";
+  for (std::size_t k = 0; k < G; k++)
+  {
+    const auto [m, r, l] = spread(entry(a + V + 4 + k));
+    words += fmt::format("{} {}{} {:.2f} s at most (rank {}), {:.2f} s at least",
+                         (k > 0) ? ";" : "", kStoredModelsStagePartNames[k],
+                         kStoredModelsStagePartWaits[k] ? " (waits in)" : "", m, r, l);
+  }
+  const auto none = [&](std::size_t r)  // the stage's own seconds less every part's
+  {
+    double parts = 0.0;
+    for (std::size_t k = 1; k <= kStoredModelsPartNames.size(); k++)
+    {
+      parts += rows[w * r + k];
+    }
+    for (std::size_t k = 0; k < G; k++)
+    {
+      parts += rows[w * r + a + V + 4 + k];
+    }
+    return rows[w * r + a + V + 4 + G] - parts;
+  };
+  const auto [m, r, l] = spread(none);
+  words += fmt::format("; under no part (the waits where parts end) {:.2f} s at most (rank "
+                       "{}), {:.2f} s at least",
+                       m, r, l);
+  return words;
+}
+
+}  // namespace
 
 std::string StoredModelsPartsWords(std::span<const double> rows, const ChunkRounds &rounds,
                                    std::size_t parts)
 {
   constexpr std::size_t W = kStoredModelsRow, S = kStoredModelsPartNames.size();
-  static_assert(W == 1 + S + 10, "a parts row: its node, the seconds, ten numbers");
+  constexpr std::size_t A = 1 + S + 10, V = kWalkPartNames.size(),
+                        G = kStoredModelsStagePartNames.size();
+  static_assert(W == A + V + 4 + G + 1, "a parts row: its node, the seconds, ten numbers, "
+                                        "the walk's parts and four counts, the stage's");
   const std::size_t P = rows.size() / W;
   const auto at = [&](std::size_t r, std::size_t k) { return rows[W * r + k]; };
   const auto spread = [&](std::size_t k)  // the most (the lowest rank at a tie), the least
@@ -878,6 +989,7 @@ std::string StoredModelsPartsWords(std::span<const double> rows, const ChunkRoun
   }
   words += fmt::format(" ({}: the levelled call's own work, its waits out)",
                        kStoredModelsPartNames[6]);
+  words += StoredModelsOtherPartsWords(rows, W, A);
   double given = 0.0, helped = 0.0, done = 0.0;  // the line pieces
   std::size_t done_at = 0;
   for (std::size_t r = 0; r < P; r++)

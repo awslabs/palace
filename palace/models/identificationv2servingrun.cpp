@@ -1204,6 +1204,14 @@ ServedEnergies ServeEnergies(mfem::ParMesh &mesh, const ServingRoute &route,
   auto lap = std::chrono::steady_clock::now();  // the stage lines (WR-R25 (A))
   const auto stage = [&](std::string_view what)
   { PrintServingStage(comm, what, lap), lap = std::chrono::steady_clock::now(); };
+  auto stage_lap = lap;  // the stored models' stage outside its rounds (log only)
+  std::array<double, kStoredModelsStagePartNames.size()> stage_s = {};
+  const auto stage_part = [&](std::size_t k)
+  {
+    const auto now = std::chrono::steady_clock::now();
+    stage_s.at(k) += std::chrono::duration<double>(now - stage_lap).count(),
+        stage_lap = now;
+  };
   const std::size_t parts = (field_parts == 0) ? fields.size() : field_parts;
   std::string error;
   StoreIndex index;  // M2 (WR-R58): the whole index, read on the root alone
@@ -1256,6 +1264,7 @@ ServedEnergies ServeEnergies(mfem::ParMesh &mesh, const ServingRoute &route,
     first.push_back(work_list[i].candidates.empty() ? std::string()
                                                     : work_list[i].candidates[0].build);
   }
+  stage_part(0);
   auto rank_of = EntryBlocks(PlacementWork(route.store, index, work_list, comm),
                              FirstCandidateRows(index, first, comm), P);
   std::vector<int> by_node;  // THE DEAL SPREAD BY NODE: block b to its b-th rank
@@ -1277,6 +1286,7 @@ ServedEnergies ServeEnergies(mfem::ParMesh &mesh, const ServingRoute &route,
   {
     placing->block = ScatterBlockFlags(placing->booked, placed_at, rank_of, parts, comm);
   }
+  stage_part(1);
   const auto booked_at = [&](std::size_t i, std::size_t f)
   { return !placing || placing->block.at(i * parts + f) != 0; };
   std::vector<PlacementServing> served;
@@ -1328,13 +1338,16 @@ ServedEnergies ServeEnergies(mfem::ParMesh &mesh, const ServingRoute &route,
         "most ranks {})",
         models.triangle_budget, chunk, parts, node.bytes, node.total, node.available,
         node.resident_least, node.resident_most, node.ranks);
+    stage_part(2);
     served = ServeStoredModels(mesh, block, held, route.store, block_rows, options, fields,
                                excitation, models, consumer, &rounds);
     held_3d = static_cast<double>(held.builds.size());
   }
+  stage_lap = std::chrono::steady_clock::now();       // the rounds' own parts are theirs
   const double given_3d = GiveBackFreedMemory(comm);  // Q4: the held models' pages
   Mpi::GlobalSum(1, &held_3d, comm);
   Mpi::GlobalSum(1, &rows_3d, comm);
+  stage_part(9);
   std::vector<ServedRecord> records;
   std::vector<std::int64_t> fallback;  // (owner, part or -1: every part, its cause)
   try
@@ -1396,7 +1409,14 @@ ServedEnergies ServeEnergies(mfem::ParMesh &mesh, const ServingRoute &route,
   {
     error = std::string(e.what()) + "\n";
   }
+  stage_part(10);
   StopOnAnyRank(comm, error);
+  for (const std::size_t k : std::array<std::size_t, 5>{0, 1, 2, 9, 10})  // the serving's
+  {
+    rounds.stage.at(k) = stage_s.at(k);
+  }
+  rounds.stage_seconds =
+      std::chrono::duration<double>(std::chrono::steady_clock::now() - lap).count();
   stage(fmt::format(
       "the stored models (each placement by its candidates' builds, over the "
       "ranks; builds held {:.0f} summed over the ranks, {} distinct; index rows "
