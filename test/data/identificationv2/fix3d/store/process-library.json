@@ -1,0 +1,78 @@
+{
+ "Changes": [],
+ "CrackForm": "NONE",
+ "CurvatureTolerance": null,
+ "Entries3D": [
+  {
+   "entry_json_sha256": "678c2310dae06cc8334f167bfd95e2c4b90c5120ae84d33d8c3220343d2a9fd1",
+   "key": "77ed3406e662c660a299b319fb322ed64eb17203ecf14f2025a2fcf4e98b643b",
+   "kind": "window-plain",
+   "name": "3d/77ed3406e662c660a299b319fb322ed64eb17203ecf14f2025a2fcf4e98b643b/test-fixture-1-v2/7cddf6691501a692/NONE/b0001",
+   "rank": 0,
+   "served": true,
+   "state": "BUILT"
+  },
+  {
+   "entry_json_sha256": "5400e594da35fed83c429a46eb0e91eb006bc2639dc958991d620eaa2995ef88",
+   "key": "8fac5f4207e6484c4b9f3f92bf4bea37e9c5f9f7b2bc3ca04d5ec2ba12c37903",
+   "kind": "corner-single-vertex",
+   "name": "3d/8fac5f4207e6484c4b9f3f92bf4bea37e9c5f9f7b2bc3ca04d5ec2ba12c37903/test-fixture-1-v2/7cddf6691501a692/NONE/b0001",
+   "rank": 2,
+   "served": true,
+   "state": "BUILT"
+  },
+  {
+   "entry_json_sha256": "3dbba525fd414101a16a8cacb6776cee7d31498571ab1747a7687c7ead3303bc",
+   "key": "9746436e0fcbce60a54dd67fb903fdfce337ac02c5b2fe2088cf5a91ae5ca09f",
+   "kind": "window-plain",
+   "name": "3d/9746436e0fcbce60a54dd67fb903fdfce337ac02c5b2fe2088cf5a91ae5ca09f/test-fixture-1-v2/7cddf6691501a692/NONE/b0001",
+   "rank": 3,
+   "served": true,
+   "state": "NOT-BUILT"
+  }
+ ],
+ "Fabrication": {
+  "BottomRoundingRadius": 0.0,
+  "InterfaceLayers": {
+   "MA": {
+    "Permittivity": 6.0,
+    "Thickness": 0.005
+   },
+   "MS": {
+    "Permittivity": 8.0,
+    "Thickness": 0.005
+   },
+   "SA": {
+    "Permittivity": 5.0,
+    "Thickness": 0.005
+   }
+  },
+  "LengthUnit": "um",
+  "MetalThickness": 0.1,
+  "OveretchDepth": 0.05,
+  "SidewallAngle": 90.0,
+  "SubstratePermittivity": 11.45,
+  "TopRoundingRadius": 0.0
+ },
+ "LimitForm": {
+  "exponents": null,
+  "form": "NONE"
+ },
+ "MatchingRadius": 1.9,
+ "MatchingTolerance": 0.02,
+ "MetalLaw": "PEC",
+ "ModeCount": 160,
+ "RuleVersion": "10a-19i",
+ "Sections": [
+  {
+   "entry_json_sha256": "7a20f09fa799a037df692d350aa2faa45e222646a48ca7193b5161f6e6b2558b",
+   "key": "eeabdb84b8ae216bb4ef484bb2eb7641deb977ad3913674407c5b8459ad29baa",
+   "name": "sections/eeabdb84b8ae216bb4ef484bb2eb7641deb977ad3913674407c5b8459ad29baa/test-fixture-1-sec-v2/7cddf6691501a692/NONE/b0001",
+   "rank": 0,
+   "served": true,
+   "state": "BUILT"
+  }
+ ],
+ "Test": false,
+ "Version": 4
+}
