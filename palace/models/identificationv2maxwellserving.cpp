@@ -1269,9 +1269,6 @@ ChunkConsumer MaxwellChunkConsumer(MaxwellServingState &state)
         state.conductors_at.emplace_back(all[k], all[k + 1]);
       }
       std::sort(state.conductors_at.begin(), state.conductors_at.end());
-      // THE STAGE'S END: no later round, nor the section pass, the ledgers or the rules,
-      // reads a prepared wall (they read the reads): released before the stage's give-back.
-      state.walls.clear();
       return;
     }
     if (!state.feet)
@@ -1323,6 +1320,11 @@ ChunkConsumer MaxwellChunkConsumer(MaxwellServingState &state)
       state.reads[chunk.members[p]] = std::move(r);
     }
   };
+}
+
+std::function<void()> MaxwellWallsRelease(MaxwellServingState &state)
+{
+  return [&state]() noexcept { state.walls.clear(); };
 }
 
 std::map<std::int64_t, std::int64_t>
@@ -1413,6 +1415,7 @@ MaxwellServedEnergies ServeMaxwellEnergies(mfem::ParMesh &mesh, const ServingRou
   MaxwellSectionState sections;
   sections.t_um = settings.models.t_um;  // the readable contacts' 2 t (WM-R12 (1))
   state.t_um = settings.models.t_um;     // and the 3D walls' (WM-R13)
+  settings.models_given_back = MaxwellWallsRelease(state);
   MaxwellServedEnergies out;
   const auto row_of_run = MaxwellRowsOfRuns(plan, route, mesh.GetComm());  // F4, MINOR-D
   out.walls =
