@@ -877,39 +877,34 @@ void HierarchicalSchurSolverT<T>::Factor(bool first)
     t_exchange += t_values - t;
     if (!pending.empty())
     {
-      // The leaves on their new processes: their entries sent there, and each one's
-      // boundary's rows in its parent's front from the first process of its rows; then
-      // factored anew.
-      leaf.reset();
-      leaf_grid.reset();
-      MPI_Comm_free(&leaf_comm);
-      leaf_np = std::move(pending);
+      // The leaves analyzed on their new processes, contiguous ranges in the order of the
+      // leaves, and put back on those of before if a node would then pass pending_fraction
+      // of its memory.
+      auto before = leaf_ranks;
+      std::vector<std::vector<int>> ranks(pending.size());
+      for (std::size_t m = 0, r0 = 0; m < ranks.size(); r0 += pending[m++])
+      {
+        ranks[m].resize(pending[m]);
+        std::iota(ranks[m].begin(), ranks[m].end(), static_cast<int>(r0));
+      }
       pending.clear();
-      for (std::size_t l = 0; l < fronts.size() && l < plans.size(); l++)
+      PlaceLeaves(std::move(ranks));
+      const double share = memory_reporting::NodeMemoryShare(
+          memory_reporting::GetCurrentMemory() + (leaf ? leaf->EstimatedFactorBytes() : 0L),
+          comm);
+      if (share > pending_fraction)
       {
-        for (int d : leaf_depths)
-        {
-          plans[l].valid = plans[l].valid && fronts[l].depth != d - 1;
-        }
+        Mpi::Print(
+            comm,
+            " Hierarchical condensation: the leaves not rebalanced, a node would reach "
+            "about {:.0f}% of its memory by MUMPS's estimates\n",
+            100.0 * share);
+        PlaceLeaves(std::move(before));
       }
-      for (std::size_t m = 0, r0 = 0; m < leaf_np.size(); r0 += leaf_np[m++])
+      if (leaf)
       {
-        leaf_ranks[m].resize(leaf_np[m]);
-        std::iota(leaf_ranks[m].begin(), leaf_ranks[m].end(), static_cast<int>(r0));
+        leaf->Factor();
       }
-      RouteLeaves();
-      std::vector<std::vector<int>> ups(nranks);
-      if (Mpi::Rank(comm) == home_first)
-      {
-        for (int q : leaf_ranks[home_leaf])
-        {
-          ups[q] = boundary_up;
-        }
-      }
-      work_up = Exchange(comm, std::move(ups));
-      MFEM_VERIFY(work_up.size() == work_boundary.size(),
-                  "HierarchicalSchurSolver: a leaf without the rows of its boundary!");
-      MakeLeaf();
     }
     else
     {
@@ -1115,7 +1110,8 @@ void HierarchicalSchurSolverT<T>::Refactor()
 }
 
 template <typename T>
-void HierarchicalSchurSolverT<T>::RebalanceLeaves(const std::vector<int> &processes)
+void HierarchicalSchurSolverT<T>::RebalanceLeaves(const std::vector<int> &processes,
+                                                  double fraction)
 {
   MFEM_VERIFY(
       processes.size() == leaf_np.size() &&
@@ -1123,6 +1119,7 @@ void HierarchicalSchurSolverT<T>::RebalanceLeaves(const std::vector<int> &proces
           std::accumulate(processes.begin(), processes.end(), 0) == Mpi::Size(comm),
       "HierarchicalSchurSolver: not a share of the processes for each leaf!");
   pending = (processes != leaf_np) ? processes : std::vector<int>{};
+  pending_fraction = fraction;
 }
 
 template <typename T>
@@ -1261,7 +1258,43 @@ std::vector<T> HierarchicalSchurSolverT<T>::LeafValues() const
 }
 
 template <typename T>
-void HierarchicalSchurSolverT<T>::MakeLeaf()
+void HierarchicalSchurSolverT<T>::PlaceLeaves(std::vector<std::vector<int>> &&ranks)
+{
+  // The leaves' entries to their processes, and each one's boundary's rows in its parent's
+  // front from the first process of its rows.
+  const int nranks = Mpi::Size(comm);
+  leaf.reset();
+  leaf_grid.reset();
+  MPI_Comm_free(&leaf_comm);
+  leaf_ranks = std::move(ranks);
+  for (std::size_t m = 0; m < leaf_ranks.size(); m++)
+  {
+    leaf_np[m] = static_cast<int>(leaf_ranks[m].size());
+  }
+  for (std::size_t l = 0; l < fronts.size() && l < plans.size(); l++)
+  {
+    for (int d : leaf_depths)
+    {
+      plans[l].valid = plans[l].valid && fronts[l].depth != d - 1;
+    }
+  }
+  RouteLeaves();
+  std::vector<std::vector<int>> ups(nranks);
+  if (Mpi::Rank(comm) == home_first)
+  {
+    for (int q : leaf_ranks[home_leaf])
+    {
+      ups[q] = boundary_up;
+    }
+  }
+  work_up = Exchange(comm, std::move(ups));
+  MFEM_VERIFY(work_up.size() == work_boundary.size(),
+              "HierarchicalSchurSolver: a leaf without the rows of its boundary!");
+  MakeLeaf(false);
+}
+
+template <typename T>
+void HierarchicalSchurSolverT<T>::MakeLeaf(bool factor)
 {
   const int rank = Mpi::Rank(comm), nranks = Mpi::Size(comm);
   const long long n = leaf_rows[work_leaf];
@@ -1352,7 +1385,7 @@ void HierarchicalSchurSolverT<T>::MakeLeaf()
       leaf_comm, n + nb, nl, std::move(coo), leaf_schur, kLeafCompression * compression_tol,
       true, false, std::vector<int>{}, SymbolicFactorization::DEFAULT, mb,
       leaf_grid->NumProcessRows(), leaf_grid->NumProcessCols(), !keep, std::move(perm),
-      false);
+      false, factor);
   leaf_nl = nl;
   leaf_start = start(i);
 }

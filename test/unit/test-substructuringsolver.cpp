@@ -8901,7 +8901,8 @@ TEST_CASE("HierarchicalSchurSolver with its factors kept solves as MUMPS does",
         }
         f->Refactor();
       }
-      CHECK(engine.LeafProcesses() == ((Mpi::Rank(comm) < nl - 1) ? 1 : nranks - (nl - 1)));
+      CHECK(engine.LeafProcesses().size() ==
+            static_cast<std::size_t>((Mpi::Rank(comm) < nl - 1) ? 1 : nranks - (nl - 1)));
       check("rebalanced");
     }
   };
@@ -9270,6 +9271,107 @@ TEST_CASE("HierarchicalSchurSolver near a resonance of a separator",
   }
 }
 
+TEST_CASE("HierarchicalSchurSolver keeps its leaves where a rebalance would not fit",
+          "[substructure][Parallel][Regression]")
+{
+  // K + M on the split cube (H1, order 2), with a face as the Schur variables and leaves of
+  // about two processes, rebalanced onto one process each but the last: with a fraction of
+  // the nodes' memory below 0, which no node holds, the leaves stay on the processes of
+  // their rows, and with the default, they move. Each refactorization's Schur complement
+  // is MUMPS's. From 3 processes, where a leaf has several (hence [Regression]).
+  auto pmesh = MakeSplitCube(4);
+  mfem::H1_FECollection fec(2, 3);
+  mfem::ParFiniteElementSpace fes(pmesh.get(), &fec);
+  mfem::ParBilinearForm k(&fes), m(&fes);
+  k.AddDomainIntegrator(new mfem::DiffusionIntegrator);
+  m.AddDomainIntegrator(new mfem::MassIntegrator);
+  for (auto *f : {&k, &m})
+  {
+    f->Assemble();
+    f->Finalize();
+  }
+  std::unique_ptr<mfem::HypreParMatrix> K(k.ParallelAssemble()), M(m.ParallelAssemble());
+  MPI_Comm comm = fes.GetComm();
+  const int nt = fes.GetTrueVSize(), nranks = Mpi::Size(comm);
+  if (nranks < 3)
+  {
+    return;
+  }
+  mfem::Array<int> bdr(pmesh->bdr_attributes.Max()), face;
+  bdr = 0;
+  bdr[0] = 1;
+  fes.GetEssentialTrueDofs(bdr, face);
+  std::vector<HYPRE_BigInt> mine(face.Size());
+  for (int i = 0; i < face.Size(); i++)
+  {
+    mine[i] = fes.GetMyTDofOffset() + face[i];
+  }
+  const auto schur_vars = mpi::Concatenate(comm, mine);
+  std::vector<int> irn, jcn, row_ptr, rows(nt);
+  std::vector<std::vector<double>> vals;
+  LowerTrianglePattern({K.get(), M.get()}, irn, jcn, vals, row_ptr);
+  std::iota(rows.begin(), rows.end(), 0);
+  const auto tree = NestedDissection(comm, nt, irn, jcn, rows, *fes.Dof_TrueDof_Matrix(),
+                                     schur_vars, 2 * K->GetGlobalNumRows() / nranks);
+  auto entries = [&]()
+  {
+    HierarchicalSchurSolver::Coo coo;
+    coo.irn = irn;
+    coo.jcn = jcn;
+    for (std::size_t q = 0; q < irn.size(); q++)
+    {
+      coo.val.push_back(vals[0][q] + vals[1][q]);
+    }
+    return coo;
+  };
+  HierarchicalSchurSolver engine(comm, K->GetGlobalNumRows(), nt, entries(), schur_vars,
+                                 tree);
+  MumpsSchurSolver mumps(comm, K->GetGlobalNumRows(), nt, entries(), schur_vars, 0.0, true);
+  const int nl = engine.NumLeaves();
+  REQUIRE(nl > 1);
+  REQUIRE(nl < nranks);
+  auto same = [&](const char *when)
+  {
+    const auto S = engine.ReleaseSchur(), R = mumps.ReleaseSchur();
+    if (Mpi::Root(comm))
+    {
+      double d = 0.0, mr = 0.0;
+      for (std::size_t q = 0; q < R.size(); q++)
+      {
+        d = std::max(d, std::abs(S[q] - R[q]));
+        mr = std::max(mr, std::abs(R[q]));
+      }
+      CAPTURE(when, d, mr);
+      CHECK(d <= 1.0e-12 * mr);
+    }
+  };
+  auto refactor = [&](double s)
+  {
+    for (auto *f : {static_cast<SchurFactorization<double> *>(&engine),
+                    static_cast<SchurFactorization<double> *>(&mumps)})
+    {
+      for (auto &v : f->Values())
+      {
+        v *= s;
+      }
+      f->Refactor();
+    }
+  };
+  same("first");
+  std::vector<int> processes(nl, 1);
+  processes.back() = nranks - (nl - 1);
+  const auto first = engine.LeafProcesses();
+  engine.RebalanceLeaves(processes, -1.0);
+  refactor(2.0);
+  CHECK(engine.LeafProcesses() == first);
+  same("kept on their processes");
+  engine.RebalanceLeaves(processes);
+  refactor(0.5);
+  CHECK(engine.LeafProcesses().size() ==
+        static_cast<std::size_t>((Mpi::Rank(comm) < nl - 1) ? 1 : nranks - (nl - 1)));
+  same("rebalanced");
+}
+
 TEST_CASE("HierarchicalSchurSolver condenses a system bordered by an extra unknown",
           "[substructure][Serial][Parallel]")
 {
@@ -9449,8 +9551,8 @@ TEST_CASE("HierarchicalSchurSolver condenses a system bordered by an extra unkno
     }
     if (nl > 1)
     {
-      CHECK(engine->LeafProcesses() ==
-            ((Mpi::Rank(comm) < nl - 1) ? 1 : nranks - (nl - 1)));
+      CHECK(engine->LeafProcesses().size() ==
+            static_cast<std::size_t>((Mpi::Rank(comm) < nl - 1) ? 1 : nranks - (nl - 1)));
     }
     mumps.Refactor();
   }
