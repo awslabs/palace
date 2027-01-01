@@ -198,8 +198,8 @@ void MultiplyDiagonal(const T *d, const T *e, int k, T *x, std::size_t row, std:
 // the process of its diagonal block factors it (LAPACK's ?sytrf_rk) and sends its factors
 // (kb x kb, D's subdiagonal after them) and interchanges (with the status last) along the
 // column, whose processes leave L21 = A21 P L^-T D^-1 on their rows below the block, from
-// local row rk. message, on every process of the row's size, takes D's diagonal and
-// subdiagonal, the interchanges if kept, and L21, to be sent along the process rows.
+// local row rk. message, sized by the caller, takes D's diagonal and subdiagonal, the
+// interchanges if kept, and L21, to be sent along the process rows.
 template <typename T>
 void FactorBlock(const BlockCyclicGrid &grid, MPI_Comm column, std::vector<T> &F, int k0,
                  int kb, int rk, bool kept, std::vector<T> &factors,
@@ -538,12 +538,10 @@ template <typename T>
 void EliminateFront(const BlockCyclicGrid &grid, std::vector<T> &F, int nv, int nb,
                     LdltFactors<T> *kept)
 {
-  constexpr bool real = std::is_same_v<T, double>;
   const int n = nv + nb, mb = grid.BlockSize(), pw = kPanelBlocks * mb,
             ld = grid.LeadingDim();
   const int nprow = grid.NumProcessRows(), npcol = grid.NumProcessCols(),
             myrow = grid.MyRow(), mycol = grid.MyCol();
-  const T one(1.0);
   int info = 0;
   // The processes of this process's column, by their process rows, and of its row, by
   // their process columns.
@@ -964,8 +962,8 @@ void EliminateFrontBlr(const BlockCyclicGrid &grid, std::vector<T> &F, int nv, i
     };
     for (int k = 0; k * b < nv; k++)
     {
-      const int k0 = k * b, kb = std::min(b, nv - k0), k1 = k0 + kb, prow = k % nprow,
-                pcol = k % npcol, rk = rows_before(k1), rows = mloc - rk;
+      const int k0 = k * b, kb = std::min(b, nv - k0), k1 = k0 + kb, pcol = k % npcol,
+                rk = rows_before(k1), rows = mloc - rk;
       message.resize(2 * static_cast<std::size_t>(kb) +
                      static_cast<std::size_t>(rows) * kb);
       // 1. The block's factors, from its process along its process column, whose processes
@@ -1047,19 +1045,17 @@ void EliminateFrontBlr(const BlockCyclicGrid &grid, std::vector<T> &F, int nv, i
       // factors.
       {
         cnt.assign(npcol, 0);
-        dsp.assign(npcol, 0);
         for (int c = 0; c < npcol; c++)
         {
           cnt[c] = (nt > c) ? (nt - c + npcol - 1) / npcol : 0;
-          dsp[c] = (c > 0) ? dsp[c - 1] + cnt[c - 1] : 0;
         }
+        dsp = mpi::Displacements(cnt);
         std::vector<int> all_ranks(nt);
         MPI_Allgatherv(ranks.data(), cnt[mycol], MPI_INT, all_ranks.data(), cnt.data(),
                        dsp.data(), MPI_INT, row);
         // The tiles in their order; their factors gathered by the processes that compressed
         // them, in turn.
         tcnt.assign(npcol, 0);
-        tdsp.assign(npcol, 0);
         for (int c = 0; c < npcol; c++)
         {
           std::size_t sz = 0;
@@ -1068,8 +1064,8 @@ void EliminateFrontBlr(const BlockCyclicGrid &grid, std::vector<T> &F, int nv, i
             sz += size_of(tiles[ti].rows, all_ranks[dsp[c] + q], kb);
           }
           tcnt[c] = static_cast<int>(sz);
-          tdsp[c] = (c > 0) ? tdsp[c - 1] + tcnt[c - 1] : 0;
         }
+        tdsp = mpi::Displacements(tcnt);
         row_t.resize(static_cast<std::size_t>(tdsp.back()) + tcnt.back());
         MPI_Allgatherv(mine_t.data(), tcnt[mycol], type, row_t.data(), tcnt.data(),
                        tdsp.data(), type, row);
@@ -1123,17 +1119,15 @@ void EliminateFrontBlr(const BlockCyclicGrid &grid, std::vector<T> &F, int nv, i
           }
         }
         cnt.assign(nprow, 0);
-        dsp.assign(nprow, 0);
         for (int r = 0; r < nprow; r++)
         {
           cnt[r] = static_cast<int>(gs[r].size());
-          dsp[r] = (r > 0) ? dsp[r - 1] + cnt[r - 1] : 0;
         }
+        dsp = mpi::Displacements(cnt);
         std::vector<int> all_ranks(static_cast<std::size_t>(dsp.back()) + cnt.back());
         MPI_Allgatherv(my_ranks.data(), cnt[myrow], MPI_INT, all_ranks.data(), cnt.data(),
                        dsp.data(), MPI_INT, column);
         tcnt.assign(nprow, 0);
-        tdsp.assign(nprow, 0);
         for (int r = 0; r < nprow; r++)
         {
           std::size_t sz = 0;
@@ -1143,8 +1137,8 @@ void EliminateFrontBlr(const BlockCyclicGrid &grid, std::vector<T> &F, int nv, i
             sz += size_of(part(gs[r][q], k1, row0), all_ranks[dsp[r] + q], kb);
           }
           tcnt[r] = static_cast<int>(sz);
-          tdsp[r] = (r > 0) ? tdsp[r - 1] + tcnt[r - 1] : 0;
         }
+        tdsp = mpi::Displacements(tcnt);
         col_t.resize(static_cast<std::size_t>(tdsp.back()) + tcnt.back());
         MPI_Allgatherv(give.data(), tcnt[myrow], type, col_t.data(), tcnt.data(),
                        tdsp.data(), type, column);

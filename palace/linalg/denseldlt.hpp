@@ -30,9 +30,8 @@ struct LdltFactors
 // and sends L21 and D along the process rows; the panel's columns are updated by their
 // process columns, and the rest of the lower triangle by each process's own products, as in
 // SUMMA. That leaves the Schur complement F_BB - F_BV F_VV^-1 F_VB in the trailing block.
-// With kept, each block's
-// interchanges also apply to the columns before it, so that F_VV holds L for the solves.
-// Collective on the grid's communicator.
+// With kept, each block's interchanges also apply to the columns before it, so that F_VV
+// holds L for the solves. Collective on the grid's communicator.
 template <typename T>
 void EliminateFront(const BlockCyclicGrid &grid, std::vector<T> &F, int nv, int nb,
                     LdltFactors<T> *kept = nullptr);
@@ -68,8 +67,8 @@ struct BlrStats
 // the row's tiles (CompressTile) within tol of the panel's largest entry, but for the tiles
 // of the last nborder rows, which border the system and stay dense; the rest of the front
 // is updated a pair of tiles at a time by U_I (S_I D S_J^T) U_J^T. That leaves the Schur
-// complement within about tol of the exact one. The tiles add to
-// stats, if given. Collective on the grid's communicator.
+// complement within about tol of the exact one. The tiles add to stats, if given.
+// Collective on the grid's communicator.
 template <typename T>
 void EliminateFrontBlr(const BlockCyclicGrid &grid, std::vector<T> &F, int nv, int nb,
                        int nborder, double tol, BlrStats *stats = nullptr);

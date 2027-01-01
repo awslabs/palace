@@ -21,7 +21,7 @@ namespace palace
 namespace
 {
 
-using mpi::Displacements, mpi::Exchange;
+using mpi::Concatenate, mpi::Displacements, mpi::Exchange;
 
 #if defined(MFEM_USE_MUMPS)
 
@@ -210,7 +210,7 @@ std::vector<HYPRE_BigInt> Union(MPI_Comm comm, std::vector<HYPRE_BigInt> mine)
 {
   std::sort(mine.begin(), mine.end());
   mine.erase(std::unique(mine.begin(), mine.end()), mine.end());
-  auto all = mpi::Concatenate(comm, mine);
+  auto all = Concatenate(comm, mine);
   std::sort(all.begin(), all.end());
   all.erase(std::unique(all.begin(), all.end()), all.end());
   return all;
@@ -645,7 +645,7 @@ HierarchicalSchurSolverT<T>::HierarchicalSchurSolverT(
                      static_cast<int>(node.B.size()), static_cast<int>(nborder)});
       }
     }
-    const auto all = mpi::Concatenate(comm, mine);
+    const auto all = Concatenate(comm, mine);
     for (std::size_t k = 0; k < all.size(); k += 5)
     {
       auto &L = layout[all[k] + 1];
@@ -1094,8 +1094,7 @@ void HierarchicalSchurSolverT<T>::Factor(bool first)
     t_fronts += t - t_assembled;
   }
 
-  // The time of the stages, each that of its slowest process, and the part of the fronts'
-  // L21 that the compression stores.
+  // The fastest leaf's time, and the share of the fronts' L21 that the compression stores.
   MPI_Allreduce(MPI_IN_PLACE, &t_own, 1, MPI_DOUBLE, MPI_MIN, comm);
   Mpi::GlobalSum(2, blr.entries.data(), comm);
   Mpi::Print(comm,

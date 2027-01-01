@@ -54,12 +54,12 @@ RegionSolver<T, TD>::RegionSolver(
   processes = static_cast<int>(std::clamp<long long>(
       (static_cast<long long>(n_glob) + kRegionRows - 1) / kRegionRows,
       std::min(np, kRegionProcesses), np));
-  // A real system with a real interface term is positive definite (static), and with a
-  // complex one indefinite (driven).
   const double t0 = Wall(comm);
   SchurOptions options;
   options.type = type;
   options.ordering = ordering;
+  // A real system with a real interface term is positive definite (static), and with a
+  // complex one indefinite (driven).
   options.spd = std::is_same_v<TD, double>;
   options.refactor = refactor;
   options.compression_tol = kBlrTol;
