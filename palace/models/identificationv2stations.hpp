@@ -373,7 +373,7 @@ struct SectionIntegrand
 };
 
 // THE HOLDERS MADE IN ONE APPLICATION OF THE SECTIONS (a memory count in bytes, log only:
-// no value, count or decision reads it), a rank's, each as its vectors' sizes at its
+// no value, count or choice reads it), a rank's, each as its vectors' sizes at its
 // largest: the seeds and their records, the walked pieces with their cells' visits, the
 // values' exchange's records sent and got, the pieces by owned item, the walk's and the
 // locator's tables; `at_exchange`: the seeds, their records and the walked lists still held

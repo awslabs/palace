@@ -1101,7 +1101,7 @@ std::array<double, 2> HeldBuildBytes(const StoredBuild &build)
   return n;
 }
 
-// THE SECTION PASS'S BYTES BY HOLDER (log only: no value, count or decision reads it): a
+// THE SECTION PASS'S BYTES BY HOLDER (log only: no value, count or choice reads it): a
 // rank's `h`, each holder at its largest, summed over the ranks and the most a rank;
 // printed after the pass's last part (its two reductions follow the pass's last
 // collective).
