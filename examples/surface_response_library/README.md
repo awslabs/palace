@@ -271,6 +271,21 @@ the git-ignored path `examples/cpw3d_surface/window_validation/Manifest.toml` (s
 Without the Manifest, `Pkg.instantiate()` resolves a new one (other versions of the unpinned
 packages): never build library entries from such an environment.
 
+THE MESH WORKER'S IMAGE (once an extract, after the Manifest): the project is the package
+`DevcutMeshWorker` (`src/DevcutMeshWorker.jl`: `devcut/mesher.jl` and the meshers it includes,
+compiled with a workload on a synthetic cut); every model's worker process loads its compiled
+code (`devcut/mesher_image.jl`; ready in about 1 s) instead of compiling the mesher afresh:
+
+    julia --project=examples/cpw3d_surface/window_validation -e 'using DevcutMeshWorker'
+
+about 250 s on one core (about 330 s where the depot has none of the project's dependencies
+compiled); 41 MB in the depot's `compiled/v1.12/DevcutMeshWorker` (the first entry of
+`JULIA_DEPOT_PATH`), once, not a model. Julia compiles it again after any change of its files
+or of Julia; without this step the first worker compiles it (the others wait on Julia's lock).
+A worker whose image names a file that differs from the disk's is refused (MESHER-IMAGE-STALE).
+The image is native code of the processor that compiled it: on another processor Julia compiles
+its own, whose meshes are shown equal there before a library is built with them.
+
 BUILDING A LIBRARY ENTRY: THE COMMAND (from `examples/surface_response_library`, the Julia
 environment instantiated, `julia` on the path, the lock file's Python with numpy, scipy, shapely).
 One model problem goes through the steps below, one call a step; each step prints one line

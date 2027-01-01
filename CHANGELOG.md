@@ -4171,6 +4171,15 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     own rule on that build's measured walls: 466 jobs where 1,127 ran, none past its limit. A
     build's records hold the new value in `plan_row.legs[].list_est_min` and `est_min` (a planning
     number; in no key or recorded hash); MUMPS legs (no measured leg) keep the upper minutes.
+  - THE BUILDERS' MESH WORKER COMPILED ONCE (examples only): the window mesher's pinned project
+    `examples/cpw3d_surface/window_validation` is the package `DevcutMeshWorker` (the builders'
+    `devcut/mesher.jl` and the meshers it includes, precompiled with a workload on a synthetic
+    cut; the pinned Manifest unchanged), and each model's worker process starts from its
+    compiled code (`devcut/mesher_image.jl`) instead of compiling the mesher afresh: the same
+    sources, Julia, Gmsh and target, nothing carried between models. The worker names each file
+    of its image with its sha256; `devcut.mesh` refuses an image whose file differs from the
+    disk's (MESHER-IMAGE-STALE). `mesher.jl` still runs as a script (its jobs are `run_job`, its
+    loop `serve`). The image is built once an extract (README, about 250 s, 41 MB).
 
 #### Bug Fixes
 

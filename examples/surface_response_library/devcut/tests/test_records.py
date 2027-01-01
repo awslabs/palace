@@ -12,9 +12,12 @@ from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
 from devcut import build, mesh, records  # noqa: E402
+from devcut.tests import mesher_env  # noqa: E402
 
 LOCKED = records.lock_check()["lock"]["gmsh"]
-FAKE_WORKER = "import sys; print('GMSH_VERSION %s'); print('READY'); sys.stdout.flush(); sys.stdin.read()"
+IMAGE = mesher_env.image_line()   # a worker from a fresh image (devcut.mesh.check_image)
+FAKE_WORKER = ("import sys; print('GMSH_VERSION %s'); print('" + IMAGE + "'); print('READY'); sys.stdout.flush(); "
+               "sys.stdin.read()")
 
 
 def fake_worker(version):
