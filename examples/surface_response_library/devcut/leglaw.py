@@ -6,12 +6,12 @@ fills a job). fit(legs) makes the table from measured legs, each a dict:
   it), reader_factor (the factor the harness applied to the leg's est_min: its class ratio; 1 on two nodes and more)
 The form (one power at 192 ranks x a ratio a class; the classes of a build hold disjoint unknowns, so a line per class or one
 line x a ratio cannot be read apart from it):
-  t = ratio(ranks) x k N^p x (1 + slope (S / S_ref - 1)) x [two_node on two nodes, more_node on more] x order[p]  seconds
-fitted by medians: k, p by least squares of log t on log N over the one-node Order-4 legs of about S_ref sources, each wall
+  t = ratio(ranks) x k N^p  seconds
+k, p by least squares of log t on log N over the one-node Order-4 legs of about S_REF sources (below 1.5 S_REF), each wall
 divided by its class's ratio, the ratios the medians of wall / (k N^p) a class (192 ranks = 1), alternated to a fixed point;
-slope, two_node and order[3], order[5] the medians of their own legs (the legs of about twice S_ref sources, of two nodes, of
-Orders 3 and 5); more_node = two_node. THE FILL: k x the median over ALL legs of wall / (the law at 192 ranks x the leg's
-reader_factor): the fill is each leg's median as the harness reads it. A later build re-makes the table by
+the ratios are the fit's, not the table's (the power and the ratios are read together). THE FILL: k x the median over ALL
+legs of wall / (k N^p x the leg's reader_factor): the fill is each leg's median as the harness reads it. A later build
+re-makes the table by
     python3 -m devcut.leglaw LEGS.tsv     (a header line naming the columns above; prints the table as JSON)
 and a change of FILL_LAW in the code adopts it; nothing reads a table at plan time."""
 import json
@@ -46,23 +46,10 @@ def fit(legs, s_ref=S_REF, rounds=200):
         r = new
         if done:
             break
-    one = lambda x: r[int(x["ranks_per_node"])] if int(x["nodes"]) == 1 else 1.0  # noqa: E731
     power = lambda x: k * x["N"] ** p  # noqa: E731
-    many = [x for x in L if int(x["order"]) == 4 and x["S"] >= 1.5 * s_ref and int(x["nodes"]) == 1]
-    slope = _median([(x["w"] / (one(x) * power(x)) - 1.0) / (x["S"] / s_ref - 1.0) for x in many])
-    g = lambda x: 1.0 + slope * (x["S"] / s_ref - 1.0)  # noqa: E731
-    two = [x for x in L if int(x["nodes"]) == 2 and int(x["order"]) == 4]
-    two_node = _median([x["w"] / (power(x) * g(x)) for x in two])
-    node = lambda x: 1.0 if int(x["nodes"]) == 1 else two_node  # noqa: E731
-    order = {4: 1.0}
-    for o in (3, 5):
-        order[o] = _median([x["w"] / (one(x) * power(x) * g(x) * node(x)) for x in L if int(x["order"]) == o])
-    law = lambda x: power(x) * g(x) * node(x) * order[int(x["order"])]  # noqa: E731
-    q = _median([x["w"] / (law(x) * float(x["reader_factor"])) for x in L])
-    fill = {"k_s": k * q, "p": float(p), "sources_ref": s_ref, "sources_slope": slope, "two_node": two_node,
-            "more_node": two_node, "order": order}
-    return {"fill": fill, "ratio": r, "median_over_law": q,
-            "legs": {"all": len(L), "one_node_order_4": len(base), "many_sources": len(many), "two_node": len(two)}}
+    q = _median([x["w"] / (power(x) * float(x["reader_factor"])) for x in L])
+    return {"fill": {"k_s": k * q, "p": float(p)}, "ratio": r, "median_over_law": q,
+            "legs": {"all": len(L), "one_node_order_4": len(base)}}
 
 
 def read(path):

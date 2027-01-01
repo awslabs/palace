@@ -247,7 +247,8 @@ configuration. This directory holds the Python package `devcut/`:
     `constants()` records `linear_tol_3d`. Sections keep their own 1e-12.
     THE TWO NUMBERS OF A LEG: `est_min` (column 10) is THE FILL, the minutes by which the run harness
     fills a job (`fill_minutes`, `FILL_LAW`: the median of the ended library build's 4,371 legs as the
-    harness reads them, k N^p x a sources' term x a node and an order factor, fitted by
+    harness reads them, k_s N^p with N the leg's unknowns: a scale and a power; a term for the sources, a
+    second node and Order 3 / 5 bought nothing in or out of sample; fitted by
     `devcut.leglaw`); `limit_min` (column 4) stays the upper law's (`leg_minutes`, x 3, at least 30
     min), unchanged. Re-planned by the harness's own rule on that build's measured walls the fill makes
     466 jobs where 1,127 ran, none past its limit. The fill is its recipe's and image's (FGMRES, the
