@@ -257,12 +257,15 @@ struct ErrorStats
 
 void CheckStats(const std::string &name, const ErrorStats &stats)
 {
+  // Some processes can have no elements to compare, for example boundary elements.
+  long long count = stats.count;
+  Mpi::GlobalSum(1, &count, Mpi::World());
   INFO("field = " << name);
   INFO("count = " << stats.count);
   INFO("max_abs = " << stats.max_abs);
   INFO("max_scaled = " << stats.max_scaled);
   INFO("rms = " << stats.Rms());
-  CHECK(stats.count > 0);
+  CHECK(count > 0);
   CHECK(stats.max_scaled <= 1.0);
 }
 
