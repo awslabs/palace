@@ -7,6 +7,7 @@
 #include <array>
 #include <cstdio>
 #include <exception>
+#include "models/identificationv2devicekernels.hpp"
 #include "models/identificationv2fold.hpp"
 #include "models/identificationv2handover.hpp"
 #include "models/identificationv2provider.hpp"
@@ -242,6 +243,10 @@ std::string SpreadKernel(SpreadKind kind, std::string_view item)
       return UncertainCornersKernel(item);
     case SpreadKind::kFinders3D:
       return Finders3DKernel(item);
+    case SpreadKind::kOwnRowCuts:
+      return OwnRowCutsKernel(item);
+    case SpreadKind::kNearTriangles:
+      return NearTrianglesKernel(item);
     case SpreadKind::kEnd:
       break;
   }

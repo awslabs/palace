@@ -11,11 +11,13 @@
 #include <iterator>
 #include <limits>
 #include <numeric>
+#include <optional>
 #include <stdexcept>
 #include <string>
 #include <tuple>
 #include <vector>
 #include <fmt/format.h>
+#include "models/identificationv2devicekernels.hpp"
 #include "models/identificationv2readingpack.hpp"
 #include "models/identificationv2sha256.hpp"
 #include "models/identificationv2statementconstants.hpp"
@@ -213,6 +215,405 @@ DeviceStageInput DeviceStageInputOf(const IoData &iodata, const EdgeClassificati
 namespace
 {
 
+// A Gamma piece and a kept polyline packed member by member (by structured bindings, so
+// that a member added does not compile until it is packed).
+void PutGammaPiece(SpreadWriter &w, const GammaPiece &g)
+{
+  const auto &[chain, k, t0, L, p, q, u, nz] = g;
+  w.Put(chain), w.Put(k), w.Put(t0), w.Put(L), w.Put(p), w.Put(q), w.Put(u), w.Put(nz);
+}
+GammaPiece GetGammaPiece(SpreadReader &in)
+{
+  GammaPiece g;
+  auto &[chain, k, t0, L, p, q, u, nz] = g;
+  chain = in.Get<std::int32_t>(), k = in.Get<std::int32_t>();
+  t0 = in.Get<double>(), L = in.Get<double>();
+  p = in.Get<Point3>(), q = in.Get<Point3>(), u = in.Get<Point3>(), nz = in.Get<Point3>();
+  return g;
+}
+void PutKept(SpreadWriter &w, const KeptPolyline &kp)
+{
+  const auto &[loop, x, s, length] = kp;
+  w.Put<std::uint8_t>(loop ? 1 : 0), w.PutVector(x), w.PutVector(s), w.PutVector(length);
+}
+KeptPolyline GetKept(SpreadReader &in)
+{
+  KeptPolyline kp;
+  auto &[loop, x, s, length] = kp;
+  loop = in.Get<std::uint8_t>() != 0;
+  x = in.Vector<Point3>(), s = in.Vector<double>(), length = in.Vector<double>();
+  return kp;
+}
+// A reply or an item read to its end.
+void ReadToEnd(const SpreadReader &in, const char *what)
+{
+  if (in.at != in.in.size())
+  {
+    throw std::runtime_error(
+        fmt::format("identification v2 device stage: {} has bytes after "
+                    "its end",
+                    what));
+  }
+}
+
+}  // namespace
+
+std::string OwnRowCutsKernel(std::string_view item)
+{
+  SpreadReader in{item};
+  const double D = in.Get<double>(), tau_id = in.Get<double>();
+  const KeptPolyline kp = GetKept(in);
+  const auto n = in.Get<std::uint64_t>();
+  std::vector<std::uint8_t> changed;
+  std::vector<std::uint64_t> count;
+  std::vector<double> s;
+  for (std::uint64_t i = 0; i < n; i++)
+  {
+    const GammaPiece pc = GetGammaPiece(in);
+    OwnRowPart own;
+    auto &[a, b, u0, u1] = own;
+    a = in.Get<Point3>(), b = in.Get<Point3>(), u0 = in.Get<double>(),
+    u1 = in.Get<double>();
+    const double lo = in.Get<double>(), hi = in.Get<double>();
+    const OwnRowCuts row = OwnRowCutsOf(pc, kp, own, lo, hi, D, tau_id);
+    changed.push_back(row.changed ? 1 : 0);
+    count.push_back(row.s.size());
+    s.insert(s.end(), row.s.begin(), row.s.end());
+  }
+  ReadToEnd(in, "an own rows' item");
+  SpreadWriter out;
+  out.PutVector(changed), out.PutVector(count), out.PutVector(s);
+  return std::move(out.out);
+}
+
+OwnCuts SpreadOwnChainCuts(const RootSpread &spread, const std::vector<GammaPiece> &pieces,
+                           const std::vector<KeptPolyline> &kept, const ItemBuild &build,
+                           const PartIntervals &segment, double D, double tau_id,
+                           std::int64_t &read)
+{
+  read = 0;
+  std::vector<std::size_t> own;  // the own rows, in row order
+  std::vector<std::vector<std::size_t>> of_chain(kept.size());  // their ordinals by chain
+  for (std::size_t r = 0; r < segment.piece.size(); r++)
+  {
+    const GammaPiece &pc = pieces.at(static_cast<std::size_t>(segment.piece[r]));
+    if (IsOwnPart(pc, build, segment.part[r]))
+    {
+      of_chain.at(static_cast<std::size_t>(pc.chain)).push_back(own.size());
+      own.push_back(r);
+    }
+  }
+  const auto ranks = static_cast<std::size_t>(std::max(1, spread.Size() - 1));
+  const std::size_t share = std::max<std::size_t>((own.size() + ranks - 1) / ranks, 1);
+  std::vector<std::uint8_t> changed(own.size(), 0);
+  std::vector<std::vector<double>> cuts(own.size());
+  struct Piece
+  {
+    std::size_t chain, first, count;  // the rows of_chain[chain][first, first + count)
+  };
+  std::vector<Piece> at;
+  std::vector<std::string> items;
+  std::size_t bytes = 0;
+  const auto call = [&]()
+  {
+    if (items.empty())
+    {
+      return;
+    }
+    SpreadCall c(spread, SpreadKind::kOwnRowCuts, items);
+    const std::vector<std::string> replies = c.Results();
+    for (std::size_t j = 0; j < at.size(); j++)
+    {
+      SpreadReader in{replies.at(j)};
+      const auto ch = in.Vector<std::uint8_t>();
+      const auto count = in.Vector<std::uint64_t>();
+      const auto s = in.Vector<double>();
+      ReadToEnd(in, "an own rows' reply");
+      const auto short_reply = []()
+      {
+        return std::runtime_error(
+            "identification v2 device stage: an own rows' reply is not one a row");
+      };
+      if (ch.size() != at[j].count || count.size() != at[j].count)
+      {
+        throw short_reply();
+      }
+      std::size_t x = 0;
+      for (std::size_t i = 0; i < at[j].count; i++)
+      {
+        if (count[i] > s.size() - x || ch[i] > 1)
+        {
+          throw short_reply();
+        }
+        const std::size_t o = of_chain[at[j].chain][at[j].first + i];
+        changed[o] = ch[i];
+        cuts[o].assign(s.begin() + x, s.begin() + x + count[i]);
+        x += count[i];
+      }
+      if (x != s.size())
+      {
+        throw short_reply();
+      }
+    }
+    items.clear(), at.clear(), bytes = 0;
+  };
+  for (std::size_t c = 0; c < of_chain.size(); c++)
+  {
+    for (std::size_t first = 0; first < of_chain[c].size(); first += share)
+    {
+      const std::size_t count = std::min(share, of_chain[c].size() - first);
+      SpreadWriter w;
+      w.Put(D), w.Put(tau_id);
+      PutKept(w, kept[c]);
+      w.Put<std::uint64_t>(count);
+      for (std::size_t i = first; i < first + count; i++)
+      {
+        const std::size_t r = own[of_chain[c][i]];
+        const auto part = static_cast<std::size_t>(segment.part[r]);
+        PutGammaPiece(w, pieces[static_cast<std::size_t>(segment.piece[r])]);
+        w.Put(build.items.seg_a[part]), w.Put(build.items.seg_b[part]);
+        w.Put(build.seg_u0[part]), w.Put(build.seg_u1[part]);
+        w.Put(segment.lo[r]), w.Put(segment.hi[r]);
+      }
+      bytes += w.out.size();
+      items.push_back(std::move(w.out));
+      at.push_back({c, first, count});
+      if (bytes >= kSpreadCallBytes)
+      {
+        call();
+      }
+    }
+  }
+  call();
+  // OwnChainCuts' assembly: each own row's cuts in row order, its piece beside each.
+  OwnCuts out;
+  out.own_rows = static_cast<std::int64_t>(own.size());
+  for (std::size_t o = 0; o < own.size(); o++)
+  {
+    for (const double s : cuts[o])
+    {
+      out.piece.push_back(segment.piece[own[o]]);
+      out.s.push_back(s);
+    }
+    out.changing_rows += changed[o];
+  }
+  read = (spread.Size() > 1) ? out.own_rows : 0;  // one rank: the root answered
+  return out;
+}
+
+std::string NearTrianglesKernel(std::string_view item)
+{
+  SpreadReader in{item};
+  const auto kind = in.Get<NearKind>();
+  if (kind != NearKind::kNonCoplanar && kind != NearKind::kParallel)
+  {
+    throw std::runtime_error("identification v2 device stage: a near test of no kind");
+  }
+  const double tau = in.Get<double>(), r = in.Get<double>();
+  const auto tri = in.Vector<std::array<Point3, 3>>();
+  const auto box = in.Vector<std::array<Point3, 2>>();
+  const auto count = in.Vector<std::uint64_t>();
+  const auto pqn = in.Vector<std::array<Point3, 3>>();  // each piece's p, q, nz
+  ReadToEnd(in, "a near triangles' item");
+  std::vector<NearLeaf> leaves;
+  std::size_t begin = 0;
+  bool held = box.size() == count.size();
+  for (std::size_t j = 0; held && j < box.size(); j++)
+  {
+    held = count[j] <= pqn.size() - begin;
+    leaves.push_back({box[j][0], box[j][1], begin, begin + (held ? count[j] : 0)});
+    begin += held ? count[j] : 0;
+  }
+  if (!held || begin != pqn.size())
+  {
+    throw std::runtime_error("identification v2 device stage: a near triangles' item's "
+                             "leaves do not hold its pieces");
+  }
+  std::vector<GammaPiece> pieces(pqn.size());
+  for (std::size_t k = 0; k < pqn.size(); k++)
+  {
+    pieces[k].p = pqn[k][0], pieces[k].q = pqn[k][1], pieces[k].nz = pqn[k][2];
+  }
+  std::vector<std::uint8_t> near(tri.size(), 0);
+  for (std::size_t i = 0; i < tri.size(); i++)
+  {
+    near[i] = NearAmongLeaves(tri[i], kind, tau, r, leaves, pieces) ? 1 : 0;
+  }
+  SpreadWriter out;
+  out.PutVector(near);
+  return std::move(out.out);
+}
+
+namespace
+{
+
+// The member triangles' flags of one list over the ranks (SpreadNearTester's form).
+std::vector<std::uint8_t> NearFlagsOverRanks(const RootSpread &spread, const NearQuery &q)
+{
+  const auto &node = *q.node;
+  const auto &tri = *q.tri;
+  if (q.member->size() != tri.size())
+  {
+    throw std::logic_error("identification v2 device stage: the members are not one a "
+                           "triangle");
+  }
+  std::vector<std::size_t> m;  // the members, grouped in place below
+  for (std::size_t s = 0; s < tri.size(); s++)
+  {
+    if ((*q.member)[s] >= 0)
+    {
+      m.push_back(s);
+    }
+  }
+  const auto ranks = static_cast<std::size_t>(std::max(1, spread.Size() - 1));
+  const std::size_t share = std::max<std::size_t>((m.size() + ranks - 1) / ranks, 1);
+  const auto first = [&](std::size_t s) -> const Point3 & { return node[tri[s][0]]; };
+  const auto triangle = [&](std::size_t s)
+  { return std::array<Point3, 3>{node[tri[s][0]], node[tri[s][1]], node[tri[s][2]]}; };
+  // The groups [b, e) of m: a range above the share split at the median of its first
+  // vertices on the widest axis of their box (ties by the lower axis, then by triangle).
+  std::vector<std::array<std::size_t, 2>> groups, todo;
+  if (!m.empty())
+  {
+    todo.push_back({0, m.size()});
+  }
+  while (!todo.empty())
+  {
+    const auto [b, e] = todo.back();
+    todo.pop_back();
+    if (e - b <= share)
+    {
+      groups.push_back({b, e});
+      continue;
+    }
+    Point3 lo = first(m[b]), hi = lo;
+    for (std::size_t i = b; i < e; i++)
+    {
+      for (int a = 0; a < 3; a++)
+      {
+        lo[a] = std::min(lo[a], first(m[i])[a]), hi[a] = std::max(hi[a], first(m[i])[a]);
+      }
+    }
+    int axis = 0;
+    for (int a = 1; a < 3; a++)
+    {
+      axis = (hi[a] - lo[a] > hi[axis] - lo[axis]) ? a : axis;
+    }
+    const std::size_t half = b + (e - b) / 2;
+    std::nth_element(m.begin() + b, m.begin() + half, m.begin() + e,
+                     [&](std::size_t i, std::size_t j)
+                     {
+                       const double xi = first(i)[axis], xj = first(j)[axis];
+                       return (xi < xj) || (xi == xj && i < j);
+                     });
+    todo.push_back({half, e});
+    todo.push_back({b, half});
+  }
+  std::vector<std::uint8_t> flags(tri.size(), 0);
+  std::vector<std::string> items;
+  std::vector<std::size_t> at;  // the groups of `items`
+  std::size_t bytes = 0;
+  const auto call = [&]()
+  {
+    if (items.empty())
+    {
+      return;
+    }
+    SpreadCall c(spread, SpreadKind::kNearTriangles, items);
+    const std::vector<std::string> replies = c.Results();
+    for (std::size_t j = 0; j < at.size(); j++)
+    {
+      SpreadReader in{replies.at(j)};
+      const auto near = in.Vector<std::uint8_t>();
+      ReadToEnd(in, "a near triangles' reply");
+      const auto [b, e] = groups[at[j]];
+      if (near.size() != e - b)
+      {
+        throw std::runtime_error("identification v2 device stage: a near triangles' reply "
+                                 "is not one a triangle");
+      }
+      for (std::size_t i = b; i < e; i++)
+      {
+        if (near[i - b] > 1)
+        {
+          throw std::runtime_error(
+              "identification v2 device stage: a near flag not 0 or 1");
+        }
+        flags[m[i]] = near[i - b];
+      }
+    }
+    items.clear(), at.clear(), bytes = 0;
+  };
+  for (std::size_t g = 0; g < groups.size(); g++)
+  {
+    // The group's triangles and the union of their NearBox (each one's box inside it).
+    const auto [b, e] = groups[g];
+    std::vector<std::array<Point3, 3>> t;
+    std::array<Point3, 2> box = NearBox(triangle(m[b]), q.r);
+    for (std::size_t i = b; i < e; i++)
+    {
+      t.push_back(triangle(m[i]));
+      const auto [lo, hi] = NearBox(t.back(), q.r);
+      for (int a = 0; a < 3; a++)
+      {
+        box[0][a] = std::min(box[0][a], lo[a]), box[1][a] = std::max(box[1][a], hi[a]);
+      }
+    }
+    // Every leaf the tree reaches for one of them: its box meets that triangle's NearBox.
+    std::vector<std::array<Point3, 2>> leaf_box;
+    std::vector<std::uint64_t> count;
+    std::vector<std::array<Point3, 3>> pqn;
+    for (const std::size_t c : LeavesMeeting(*q.tree, box[0], box[1]))
+    {
+      const PieceTree::Cell &cell = q.tree->cell[c];
+      leaf_box.push_back({cell.lo, cell.hi});
+      count.push_back(cell.end - cell.begin);
+      for (std::size_t k = cell.begin; k < cell.end; k++)
+      {
+        const GammaPiece &piece = (*q.pieces)[q.tree->id[k]];
+        pqn.push_back({piece.p, piece.q, piece.nz});
+      }
+    }
+    SpreadWriter w;
+    w.Put(q.kind), w.Put(q.tau), w.Put(q.r);
+    w.PutVector(t), w.PutVector(leaf_box), w.PutVector(count), w.PutVector(pqn);
+    bytes += w.out.size();
+    items.push_back(std::move(w.out));
+    at.push_back(g);
+    if (bytes >= kSpreadCallBytes)
+    {
+      call();
+    }
+  }
+  call();
+  return flags;
+}
+
+}  // namespace
+
+NearTester SpreadNearTester(const RootSpread &spread, NearSpreadCount &count)
+{
+  return [&spread, &count](const NearQuery &q) -> std::optional<std::vector<std::uint8_t>>
+  {
+    const auto members =
+        std::count_if(q.member->begin(), q.member->end(), [](int m) { return m >= 0; });
+    count.members += members;
+    try
+    {
+      std::vector<std::uint8_t> flags = NearFlagsOverRanks(spread, q);
+      count.read += (spread.Size() > 1) ? members : 0;  // one rank: the root answered
+      return flags;
+    }
+    catch (const std::exception &)
+    {
+      return std::nullopt;  // the list's own loop reads it on the root
+    }
+  };
+}
+
+namespace
+{
+
 // The constants of the stage (note 16): K6 gamma_max = sqrt(5e-3) (0.0707), K12 a_drive =
 // 3 R, K17 a = 3 R, the cover's t = 0.02 R at the operating point (11.2; the recorder's
 // T_R); K2 r_o = sqrt 2 R, K3 D = R + r_o, K4 tau = 1e-3 R.
@@ -365,7 +766,14 @@ DeviceFront RunDeviceFront(const DeviceStageInput &in, DeviceStageResult &out)
   }
   Lap(f, out, "kept polylines");
   out.build = BuildEdgeItems(ec, chains, f.runs, out.metal);
-  AddFaceItems(out.build, ec, chains, out.metal, out.device, in.box, tau, r_o);
+  // The member triangles' near tests over the ranks where there are several.
+  NearSpreadCount near;
+  const NearTester tester = (in.spread != nullptr && in.spread->Size() > 1)
+                                ? SpreadNearTester(*in.spread, near)
+                                : NearTester{};
+  AddFaceItems(out.build, ec, chains, out.metal, out.device, in.box, tau, r_o,
+               tester ? &tester : nullptr);
+  out.near_members += near.members, out.near_members_read += near.read;
   Lap(f, out, "items");
   return f;
 }
@@ -429,8 +837,26 @@ void RunDeviceRest(const DeviceStageInput &in, DeviceStageResult &out, DeviceFro
   const ImageFilter filter = BuildImageFilter(out.build, out.images, group, ends, tau);
   out.census = CountOuterFaces(out.build.items, intervals);
   Lap(front, out, "images and outer faces");
+  // K2's own rows over the ranks where there are several; where a call does not complete
+  // the sweep makes them on the root, as with one rank.
+  OwnCuts own;
+  const OwnCuts *own_cuts = nullptr;
+  if (in.spread != nullptr && in.spread->Size() > 1)
+  {
+    try
+    {
+      own = SpreadOwnChainCuts(*in.spread, pieces, out.kept, out.build, intervals.segment,
+                               D, tau_id, out.own_rows_read);
+      own_cuts = &own;
+    }
+    catch (const std::exception &)
+    {
+      out.own_rows_read = 0;
+    }
+  }
   const ClaimSweep w = SweepClaims(pieces, out.kept, runs, out.build, intervals, out.images,
-                                   filter, D, tau_id);
+                                   filter, D, tau_id, own_cuts);
+  out.own_rows = w.own_rows;
   Lap(front, out, "claim sweep");
   // The section test, the claims and the homes (notes 9, 10). RunSectionTest reads the band
   // contents and flags the taper neighbours once, on its own claims (package S-B).
@@ -442,7 +868,13 @@ void RunDeviceRest(const DeviceStageInput &in, DeviceStageResult &out, DeviceFro
   out.claims = ClaimSetOf(out.test);
   FillClaimReadings(out.claims, out.kept, in);
   Lap(front, out, "band, taper and claims");
-  const FacingTriangles facing = FacingFaces(ec, out.metal, pieces, tau, p.a_drive);
+  NearSpreadCount near;
+  const NearTester tester = (in.spread != nullptr && in.spread->Size() > 1)
+                                ? SpreadNearTester(*in.spread, near)
+                                : NearTester{};
+  const FacingTriangles facing =
+      FacingFaces(ec, out.metal, pieces, tau, p.a_drive, tester ? &tester : nullptr);
+  out.near_members += near.members, out.near_members_read += near.read;
   const SectionContents contents = ReadSectionContents(
       out.test, pieces, out.kept, n_metal, conductor, src, out.images, facing, p);
   out.homes = BuildSectionHomes(out.test, contents, out.kept, tau_id);
@@ -719,7 +1151,9 @@ std::string DeviceStageLines(const DeviceStageResult &r, double um_per_unit)
     out += fmt::format("{} {} {:.3f}", (i == 0) ? "" : ";", r.unit_seconds[i].first,
                        r.unit_seconds[i].second);
   }
-  out += "\n";
+  out += fmt::format("; own rows {} ({} read on other ranks); near members {} ({} read on "
+                     "other ranks)\n",
+                     r.own_rows, r.own_rows_read, r.near_members, r.near_members_read);
   return out;
 }
 

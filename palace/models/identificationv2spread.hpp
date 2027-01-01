@@ -181,7 +181,11 @@ enum class SpreadKind : std::int32_t
   // its own corners; its seam read)
   kUncertainCorners = 7,
   // identificationv2handover: one 3D owner's finders (FinderNumbers3D of each reading)
-  kFinders3D = 8
+  kFinders3D = 8,
+  // identificationv2devicestage: the cuts of a piece of a chain's own rows (OwnRowCutsOf);
+  // the near tests of a group of member triangles (NearAmongLeaves)
+  kOwnRowCuts = 9,
+  kNearTriangles = 10
 };
 std::string SpreadKernel(SpreadKind kind, std::string_view item);
 

@@ -107,8 +107,36 @@ struct DeviceStageResult
   double seconds = 0.0;
   // The seconds of each unit of the stage, in its order (P3B-R44 (1): the profile).
   std::vector<std::pair<std::string, double>> unit_seconds;
+  // The units read over the ranks (SpreadOwnChainCuts, SpreadNearTester): K2's own rows and
+  // the near tests' member triangles, and of them those answered on other ranks (0 where a
+  // unit was read on the root: one rank, or a call that did not complete).
+  std::int64_t own_rows = 0, own_rows_read = 0, near_members = 0, near_members_read = 0;
 };
 void RunDeviceStage(const DeviceStageInput &in, DeviceStageResult &out);
+
+// K2'S CUTS OVER THE RANKS (OwnChainCuts' answer): the own rows (IsOwnPart) by chain in row
+// order, in pieces of at most a fair share ceil(own rows / answering ranks), each item its
+// chain's kept polyline once and its rows (piece, part, lo, hi); OwnRowCutsOf of each row
+// by the kernel kOwnRowCuts on ranks 1 .. P - 1 (the root keeps none), in calls of at most
+// kSpreadCallBytes of items (and one item); the cuts assembled in row order as OwnChainCuts
+// does. read: the own rows answered on other ranks. A call that does not complete raises.
+OwnCuts SpreadOwnChainCuts(const RootSpread &spread, const std::vector<GammaPiece> &pieces,
+                           const std::vector<KeptPolyline> &kept, const ItemBuild &build,
+                           const PartIntervals &segment, double D, double tau_id,
+                           std::int64_t &read);
+
+// THE NEAR TESTS OVER THE RANKS (a NearTester for AddFaceItems and FacingFaces): a list's
+// members in groups of at most a fair share ceil(members / answering ranks) by median
+// splits of their first vertices (the grouping decides no answer), each item its triangles
+// and the tree's leaves meeting the union of their NearBox (every leaf the tree reaches for
+// one of them); NearAmongLeaves of each by the kernel kNearTriangles on ranks 1 .. P - 1,
+// in calls as above; the flags placed by triangle. A call that does not complete: nothing
+// returned (the list's own loop reads it), counted in `members` only.
+struct NearSpreadCount
+{
+  std::int64_t members = 0, read = 0;
+};
+NearTester SpreadNearTester(const RootSpread &spread, NearSpreadCount &count);
 
 // THE FINDINGS' CLAIMS FLAGGED (P3B-R55 (2), R56; erratum E17), the stage's last step:
 // every claim a finding of the station check names carries STATION-CHECK (a later serving
