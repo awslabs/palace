@@ -179,8 +179,9 @@ void Repin(const fs::path &path, const std::string &old, const std::string &now)
   std::ofstream(path, std::ios::binary) << bytes;
 }
 
-// THE INDEX RE-WRITTEN WITHOUT K1'S ROW (parseable; re-check 9's plant nok1): the library
-// changed under the run as a re-made index without that build would change it.
+// THE INDEX RE-WRITTEN WITHOUT K1'S ROW (still parseable, between the store read and the
+// serving's read): the library changed under the run as a re-made index without that build
+// would change it.
 void DropK1Row(const fs::path &store)
 {
   const auto path = store / "process-library.json";
@@ -1403,7 +1404,7 @@ TEST_CASE_METHOD(palace::test::PerRankTempDir,
   stops();  // removed on the root
 }
 
-// THE ELECTROSTATIC RUN'S PROCESS AFTER THE SOLVE IS THE LOAD'S (re-check 9's MAJOR-2 (a)):
+// THE ELECTROSTATIC RUN'S PROCESS AFTER THE SOLVE IS THE LOAD'S (no index read for it):
 // the fixture's seam on a copy of its store, the copy's index removed after the load, the
 // run served through ServeElectrostaticRun (Palace's Laplace and surface operators on the
 // device, the island's potential for its one source): no stop; the run's R_um, t and the

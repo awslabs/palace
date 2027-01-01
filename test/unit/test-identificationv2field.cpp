@@ -2860,7 +2860,7 @@ TEST_CASE_METHOD(palace::test::PerRankTempDir,
   std::sort(counts.begin(), counts.end());
   CHECK(counts == std::vector<std::size_t>{32, 35, 47});  // O4 cut, O4 window, S7 window
   // Every plant: refused by the full read's name at R1 to R5 (the same order of the same
-  // checks) and where only the archive's sha256 is planted (NPZ-SHA: the contacts' read is
+  // checks) and where only the archive's sha256 differs (NPZ-SHA: the contacts' read is
   // hashed as the full read is), read at R6 to R9 (the full read's: the lookup's next
   // candidate in rank); FIELD-TYPE for a section's, or a build's without its archive.
   std::size_t refused = 0, read = 0, skipped = 0;

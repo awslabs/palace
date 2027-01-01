@@ -1639,7 +1639,7 @@ TEST_CASE("IdentificationV2 Maxwell run THE DRIVEN SWEEPS' CHOICE: a point hande
   CHECK(stopped == Mpi::Size(Mpi::World()));
 }
 
-// THE PROCESS AFTER THE SOLVE IS THE LOAD'S (re-check 9's MAJOR-2 (a)): the tree's metal
+// THE PROCESS AFTER THE SOLVE IS THE LOAD'S (a batch reads no index): the tree's metal
 // fixture on a copy of its built store, the route made with the process the load reads
 // (Version4Process), the copy's index removed after the load: one served field (a Maxwell
 // batch, ServeMaxwellRun) stops nothing, and the run's R_um, the walk's tau and the feet's
