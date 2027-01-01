@@ -234,7 +234,7 @@ TEST_CASE("IdentificationV2 station curvature: chains read over the ranks, a lon
       std::copy(r.kR.begin(), r.kR.end(), got[c].kR.begin() + first);
       placed[c] += r.code.size(), pieces++;
     };
-    SpreadStationCurvatures(
+    const StationCurvatureSpread told = SpreadStationCurvatures(
         spread, X, of, stations, [&](std::size_t c) { return q[c]; }, place);
     // The pieces the rule asks at this rank count; from 2 ranks on the long chain is cut.
     const std::size_t P = static_cast<std::size_t>(spread.Size()), all = 20750;
@@ -253,6 +253,9 @@ TEST_CASE("IdentificationV2 station curvature: chains read over the ranks, a lon
     }
     CHECK(pieces == asked);
     CHECK((P == 1 ? long_pieces == 1 : long_pieces >= 2));
+    CHECK(told.pieces == asked);
+    CHECK(told.cut == (P == 1 ? 0 : 1));
+    CHECK(told.calls >= 1);
     // Coordinates that are not one a station: refused before any call.
     CHECK_THROWS_AS(SpreadStationCurvatures(
                         spread, X, of, stations, [&](std::size_t c)

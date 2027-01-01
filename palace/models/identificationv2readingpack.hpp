@@ -66,8 +66,13 @@ UnpackStationCurvatureReplies(std::span<const std::string> replies,
 // StationCurvaturePieces pieces under the fair share ceil(S / P) of the S stations over the
 // spread's P ranks; each piece's code and kR handed to place(c, its first station, its
 // reading) as its call ends. Throws where a call does not complete or its replies are not
-// its pieces' readings (UnpackStationCurvatureReplies).
-void SpreadStationCurvatures(
+// its pieces' readings (UnpackStationCurvatureReplies). Returns the chains it cut (read in
+// more than one piece), all its items (a whole chain or a piece) and its calls.
+struct StationCurvatureSpread
+{
+  std::size_t cut = 0, pieces = 0, calls = 0;
+};
+StationCurvatureSpread SpreadStationCurvatures(
     const RootSpread &spread, double X, std::span<const ChainReading *const> readings,
     std::span<const std::size_t> stations,
     const std::function<std::vector<double>(std::size_t)> &coordinates,

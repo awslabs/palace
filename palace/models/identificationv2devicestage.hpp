@@ -107,6 +107,12 @@ struct DeviceStageResult
   double seconds = 0.0;
   // The seconds of each unit of the stage, in its order (P3B-R44 (1): the profile).
   std::vector<std::pair<std::string, double>> unit_seconds;
+  // The station curvature over the ranks, told in the stage's lines and read by no value:
+  // the chains read in more than one piece, all the items (a whole chain or a piece) and
+  // the calls (SpreadStationCurvatures), and the times every chain was read again one by
+  // one after a call that did not complete.
+  std::int64_t curvature_cut = 0, curvature_pieces = 0, curvature_calls = 0,
+               curvature_falls = 0;
 };
 void RunDeviceStage(const DeviceStageInput &in, DeviceStageResult &out);
 

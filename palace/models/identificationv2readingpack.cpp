@@ -514,7 +514,7 @@ UnpackStationCurvatureReplies(std::span<const std::string> replies,
   return out;
 }
 
-void SpreadStationCurvatures(
+StationCurvatureSpread SpreadStationCurvatures(
     const RootSpread &spread, double X, std::span<const ChainReading *const> readings,
     std::span<const std::size_t> stations,
     const std::function<std::vector<double>(std::size_t)> &coordinates,
@@ -539,6 +539,7 @@ void SpreadStationCurvatures(
   std::vector<Piece> pieces;  // the pieces of `items`
   std::vector<std::string> items;
   std::size_t bytes = 0;
+  StationCurvatureSpread told;
   const auto run = [&]()
   {
     const std::vector<std::string> read = spread.Run(SpreadKind::kStationCurvature, items);
@@ -552,7 +553,7 @@ void SpreadStationCurvatures(
     {
       place(pieces[j].chain, pieces[j].first, got[j]);
     }
-    pieces.clear(), items.clear(), bytes = 0;
+    pieces.clear(), items.clear(), bytes = 0, told.calls++;
   };
   for (std::size_t c = 0; c < readings.size(); c++)
   {
@@ -569,6 +570,7 @@ void SpreadStationCurvatures(
     }
     const std::size_t n = q.size();
     const std::size_t k = StationCurvaturePieces(*readings[c], n, share);
+    told.cut += (k > 1), told.pieces += k;
     for (std::size_t j = 0; j < k; j++)
     {
       const std::size_t lo = StationPieceStart(j, n, k),
@@ -587,6 +589,7 @@ void SpreadStationCurvatures(
   {
     run();
   }
+  return told;
 }
 
 }  // namespace palace::identv2

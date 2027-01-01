@@ -4092,7 +4092,9 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     or more in magnitude is read whole. A chain's reading answers each point from that point
     alone, so the stations' kR and kap are those of before: no output changes. Where the
     processes outnumber a long chain's share, the stage no longer waits for that chain's
-    whole reading on one process.
+    whole reading on one process. A line of the stage tells the chains cut, the items and
+    the calls, and how many times every chain was read again one by one after a call that
+    did not complete.
 
 #### Bug Fixes
 
