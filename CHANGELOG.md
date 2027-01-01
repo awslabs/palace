@@ -3609,12 +3609,16 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     the cells they tested, then the stage outside its rounds (the index read and the
     placements listed, the deal, the index rows and the headroom, the builds read, the
     centres located, the schedule and the schedule without the node bound, the schedule's
-    gathers, the last call, the give-back, the records) and the seconds no part holds; each
-    part the most, with its process, and the least; no value reads them. The stored models'
-    blocks, formed in the store index's order, go to the processes in the order (place in
-    its node, node), so that the first builds' blocks no longer all lie on the first node;
-    with one node the order is the processes' own. Each block, its chunk and its rounds are
-    as before; every output is unchanged.
+    gathers, the last call, the give-back, the records), the waits where parts end that it
+    names (the levelled line integrals' waits, the call's wall less its own work, and the
+    stops' waits, each read after its stop) and the seconds no part holds; each part the
+    most, with its process, and the least; no value reads them. The stored models' blocks,
+    formed in the store index's order, go to the processes in the order (place in its
+    node, node), so that the first builds' blocks no longer all lie on the first node; with
+    one node the order is the processes' own. The processes' nodes are read once a serving
+    and serve the deal, the headroom, the schedule and the parts line. Each block and its
+    chunk are as before; the rounds can differ where the schedule breaks a tie by the
+    process that holds a placement; every output is unchanged.
 
   - THE SECTION PASS HOLDS EACH THING ONCE AND GIVES IT BACK AT ITS LAST READ
     (identification v2): a walked piece's record is held once, where the values' exchange
@@ -4158,14 +4162,15 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
 
 #### Bug Fixes
 
-  - A STOP ONE PROCESS RAISES IN THE SECTION PASS'S WALK (identification v2) stopped that
-    process alone and left the others waiting: a stop in a step that a process makes on its
-    own before the values' exchange (its items, a flood, a piece's values) is now carried to
-    just after that exchange, the process still taking its part in every collective step; a
-    stop after it, in the stations' assembly, leaves the walk as it comes. The serving then
-    stops every process by name ("the sections at their stations: ...") before the section
-    hook reads a value. A stop inside one of the walk's own collective steps is not covered.
-    Every output is unchanged.
+  - A STOP ONE PROCESS RAISES IN THE SECTION PASS'S WALK (identification v2) ended a run
+    with that process's words alone (the job's end; under the unit harness it left the
+    others waiting): a stop in a step that a process makes on its own before the values'
+    exchange (its items, a flood, a piece's values) is now carried to just after that
+    exchange, the process still taking its part in every collective step; a stop after it,
+    in the stations' assembly, is carried in the same form. The serving then stops every
+    process by name ("the sections at their stations: ...") before the section hook reads
+    a value. An exception raised inside one of the walk's own collective steps is not
+    carried: it leaves as before and ends the job. Every output is unchanged.
 
   - THE CUT'S CURE AT A JOINT (the far recipe `p10b-recipe-13` / `-14`, its definition amended:
     every owned end inside a metal curve is a station, but an end whose station would fold the
