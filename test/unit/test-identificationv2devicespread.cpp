@@ -122,6 +122,33 @@ OwnProblem MakeOwnProblem(int chains, int n, int rows_per_piece, double gap, uns
   return P;
 }
 
+// The rows reordered so that the rows whose cuts are not empty come last (each chain's last
+// own row then has cuts where the chain has any): a row lost at a piece's end shows.
+void ChangingRowsLast(OwnProblem &P)
+{
+  std::vector<std::size_t> quiet, changing;
+  for (std::size_t r = 0; r < P.segment.piece.size(); r++)
+  {
+    const GammaPiece &pc = P.pieces[static_cast<std::size_t>(P.segment.piece[r])];
+    const auto part = static_cast<std::size_t>(P.segment.part[r]);
+    const bool cuts = IsOwnPart(pc, P.build, P.segment.part[r]) &&
+                      !OwnRowCutsOf(pc, P.kept[static_cast<std::size_t>(pc.chain)],
+                                    {P.build.items.seg_a[part], P.build.items.seg_b[part],
+                                     P.build.seg_u0[part], P.build.seg_u1[part]},
+                                    P.segment.lo[r], P.segment.hi[r], P.D, P.tau_id)
+                           .s.empty();
+    (cuts ? changing : quiet).push_back(r);
+  }
+  quiet.insert(quiet.end(), changing.begin(), changing.end());
+  PartIntervals out;
+  for (const std::size_t r : quiet)
+  {
+    out.piece.push_back(P.segment.piece[r]), out.part.push_back(P.segment.part[r]);
+    out.lo.push_back(P.segment.lo[r]), out.hi.push_back(P.segment.hi[r]);
+  }
+  P.segment = std::move(out);
+}
+
 bool SameCuts(const OwnCuts &a, const OwnCuts &b)
 {
   return SameBits(a.piece, b.piece) && SameBits(a.s, b.s) && a.own_rows == b.own_rows &&
@@ -203,8 +230,12 @@ TEST_CASE("IdentificationV2 device spread: the own rows' cuts over the ranks are
          {std::array<double, 4>{1, 40, 3, 0.5}, std::array<double, 4>{5, 64, 4, 0.7},
           std::array<double, 4>{4, 9, 4, 2.5}})
     {
-      const OwnProblem P = MakeOwnProblem(static_cast<int>(chains), static_cast<int>(n),
-                                          static_cast<int>(rows), gap, 7);
+      OwnProblem P = MakeOwnProblem(static_cast<int>(chains), static_cast<int>(n),
+                                    static_cast<int>(rows), gap, 7);
+      if (gap < 1.0 && chains > 1)
+      {
+        ChangingRowsLast(P);
+      }
       const OwnCuts serial =
           OwnChainCuts(P.pieces, P.kept, P.build, P.segment, P.D, P.tau_id);
       std::int64_t read = -1;
