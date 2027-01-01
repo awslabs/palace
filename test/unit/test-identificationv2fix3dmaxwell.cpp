@@ -33,7 +33,8 @@ namespace
 // mode: about 1e-13 V and 1e-16 A). Driven: domain-E 3.9e-5 (E_mag, a small part of
 // the field); error-indicators 4.8e-6; port-I, port-S (its phase), port-V 1.9e-7;
 // surface-Q-edge 1.2e-8; surface-Q 2.5e-9; surface-participation 2.9e-9; the serving's
-// record 3.5e-7.
+// record 3.5e-7, but its largest imaginary share 1.8e-4 (8 ranks), read at 1e-2 (in the
+// eigenmode that share is round-off of a real field: free).
 // THE RUNS' AND OWNERS' TABLES (surface-response-maxwell-runs.csv, -owners.csv) A COLUMN
 // CLASS APART, by the same rule over the same eight runs, eigenmode / driven: the ENERGY
 // columns (served, thin, device cells, stored cell energy) 3.7e-8 / 2.8e-8, bound 1e-6; the
@@ -59,11 +60,12 @@ const std::map<std::string, double> kWallColumnBounds = {
     {"misclosure / scale", 1.0e-3},
     {"misclosure / own wall scale", 1.0e-3},
     {"foot paths' difference / wall scale", 1.0e-3}};
-// THE EIGENMODE'S FREE CELLS: the round-off cells and the port's round-off parts.
+// THE EIGENMODE'S FREE CELLS: the round-off cells, the port's round-off parts and the real
+// field's largest imaginary share.
 const std::set<std::string> kEigenFreeCells = []
 {
   auto cells = kRoundOffCells;
-  cells.insert({"Im{V[1]} (V)", "Re{I[1]} (A)"});
+  cells.insert({"Im{V[1]} (V)", "Re{I[1]} (A)", "LargestImaginaryShare"});
   return cells;
 }();
 const KeptRules kEigenRules = {{{"domain-E.csv", 1.0e-5},
@@ -98,7 +100,8 @@ const KeptRules kDrivenRules = {{{"domain-E.csv", 1.0e-3},
                                 {},
                                 {},
                                 {{"surface-response-maxwell-runs.csv", kWallColumnBounds},
-                                 {"surface-response-owners.csv", kWallColumnBounds}}};
+                                 {"surface-response-owners.csv", kWallColumnBounds},
+                                 {"v2serving.json", {{"LargestImaginaryShare", 1.0e-2}}}}};
 
 // THE DEVICE'S MAXWELL FORM: problem `type`, the lumped port's own keys `port`.
 json MaxwellConfig(const std::filesystem::path &out, const std::string &type,

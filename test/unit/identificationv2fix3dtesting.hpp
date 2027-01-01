@@ -248,18 +248,13 @@ struct KeptRules
 
 // THE ROUND-OFF CELLS (FREE in every problem: a value that is round-off itself carries no
 // digit to compare): the serving's ledger closure L5, the contact check's largest passing
-// departure and spread (about 1e-16 V over the drive), a Maxwell field's largest imaginary
-// share; an eigenmode's imaginary frequency, its Q (1 / round-off for a lossless mode) and
-// the eigensolver's errors; a lossless one-port's |S11| in dB (about -3e-7 dB).
-inline const std::set<std::string> kRoundOffCells = {"L5",
-                                                     "SpreadLargestPassing",
-                                                     "ContactLargestPassing",
-                                                     "LargestImaginaryShare",
-                                                     "Im{f} (GHz)",
-                                                     "Q",
-                                                     "Error (Bkwd.)",
-                                                     "Error (Abs.)",
-                                                     "|S[1][1]| (dB)"};
+// departure and spread (about 1e-16 V over the drive); an eigenmode's imaginary frequency,
+// its Q (1 / round-off for a lossless mode) and the eigensolver's errors; a lossless
+// one-port's |S11| in dB (about -3e-7 dB). A Maxwell field's largest imaginary share is
+// round-off in an eigenmode only (its field is real): free there, compared in a driven run.
+inline const std::set<std::string> kRoundOffCells = {
+    "L5", "SpreadLargestPassing", "ContactLargestPassing", "Im{f} (GHz)",
+    "Q",  "Error (Bkwd.)",        "Error (Abs.)",          "|S[1][1]| (dB)"};
 
 // ONE CELL AGAINST ITS KEPT CELL: text equal (spaces trimmed); a whole number (no '.', 'e'
 // or "nan") equal; a number (it reads whole as a double) within `bound` of the larger
