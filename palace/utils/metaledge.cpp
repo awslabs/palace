@@ -585,12 +585,18 @@ PerimeterPointWeld::PerimeterPointWeld(const Point &grid_origin, double grid_tol
 
 std::size_t PerimeterPointWeld::KeyHash::operator()(const Key &key) const
 {
-  // A multiply-xorshift mix of the three cell indices (the speed of the lookups only).
+  // Fibonacci hashing of the three cell indices, each folded in by an xor: the multiplier
+  // is 2^64 divided by the golden ratio, rounded to an odd integer (Knuth), which spreads
+  // an index over the high bits; the xorshift by 29 (about half of the 64 bits) brings them
+  // down to the low bits the table's buckets read. The speed of the lookups only: any
+  // values give the same answers.
+  constexpr std::uint64_t fibonacci_multiplier = 0x9E3779B97F4A7C15ull;
+  constexpr int xorshift = 29;
   std::uint64_t h = 0;
   for (const long long int k : key)
   {
-    h = (h ^ static_cast<std::uint64_t>(k)) * 0x9E3779B97F4A7C15ull;
-    h ^= h >> 29;
+    h = (h ^ static_cast<std::uint64_t>(k)) * fibonacci_multiplier;
+    h ^= h >> xorshift;
   }
   return static_cast<std::size_t>(h);
 }
