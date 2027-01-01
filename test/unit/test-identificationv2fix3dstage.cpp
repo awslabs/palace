@@ -150,6 +150,15 @@ void RemoveSectionArchive(const fs::path &store)
   REQUIRE(fs::remove(store / SectionRow().name / "entry.npz"));
 }
 
+// K1'S ENTRY.JSON HALF WRITTEN under the run (its first half; the index as it was).
+void TruncateK1Entry(const fs::path &store)
+{
+  const auto path = store / K1Row().name / "entry.json";
+  const std::string bytes = BytesIn(path);
+  std::ofstream(path, std::ios::binary | std::ios::trunc)
+      << bytes.substr(0, bytes.size() / 2);
+}
+
 // `old` replaced by `now` once in the file at `path` (a pin: a sha256 in hex).
 void Repin(const fs::path &path, const std::string &old, const std::string &now)
 {
@@ -983,4 +992,38 @@ TEST_CASE_METHOD(
   CHECK((section.refused.holds == std::array<double, 2>{0.0, 0.0}));  // the 3D builds
   CHECK(section.section_served == 0);
   CHECK((Mpi::Root(comm) ? section.stamp_records > 0 : section.stamp_records == 0));
+}
+
+TEST_CASE_METHOD(
+    palace::test::PerRankTempDir,
+    "IdentificationV2 fix3d stage AN ENTRY.JSON HALF WRITTEN, AND THE INDEX GONE, UNDER "
+    "THE "
+    "RUN: K1's entry.json cut to its first half after the store read and before the stage "
+    "(the index as it was): refused by JSON-SHA right after the serving's read, before any "
+    "parse, counted alike on every rank, its four placements raw by the tables' word; the "
+    "index removed before the stage: every build the serving holds refused by JSON-SHA as "
+    "UNREADABLE (3D and section), counted alike on every rank; no stop",
+    "[identificationv2][Serial][Parallel]")
+{
+  MPI_Comm comm = MPI_COMM_WORLD;
+  const auto half =
+      ServeChanged(temp_dir / "half", TruncateK1Entry, ChangeAt::kBeforeStage);
+  CheckRefusedBy(half, 0);
+  const auto gone = ServeChanged(
+      temp_dir / "gone", [](const fs::path &s)
+      { REQUIRE(fs::remove(s / "process-library.json")); }, ChangeAt::kBeforeStage);
+  CHECK(gone.stop.empty());
+  for (const HashRefusals *r : {&gone.refused, &gone.sections})
+  {
+    std::array<double, 2> lo = r->holds, hi = r->holds;
+    Mpi::GlobalMin(2, lo.data(), comm);
+    Mpi::GlobalMax(2, hi.data(), comm);
+    CHECK((lo == r->holds && hi == r->holds));
+    CHECK(r->holds[0] >= 1.0);
+    CHECK(r->unreadable[0] == r->holds[0]);
+    CHECK(r->holds[1] == 0.0);
+  }
+  CHECK(gone.refused.builds[0].contains(K1Row().name));
+  CHECK(gone.sections.builds[0] == std::set<std::string>{SectionRow().name});
+  CHECK(gone.section_served == 0);
 }

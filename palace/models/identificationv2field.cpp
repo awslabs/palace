@@ -2856,6 +2856,22 @@ void HoldOne(HeldEntries &held, const fs::path &store, const StoreIndex &index,
   {
     return;
   }
+  const auto refused = [&](const StoreIndexRow &row, std::string what)
+  {
+    StoredBuild build;
+    build.row = row;
+    build.refusal = StoreRefusal{kHashChecks[0], std::move(what)};
+    held.builds.emplace(name, std::move(build));
+  };
+  if (index.refusal)  // the serving's read of the index refused: no pin of record on disk
+  {
+    StoreIndexRow row;
+    row.name = name;
+    refused(row, std::string(kUnreadableWord) + ": " + name +
+                     ": the index refused at the " + "serving's read (" +
+                     index.refusal->check + ")");
+    return;
+  }
   const auto listed = std::count_if(index.rows.begin(), index.rows.end(),
                                     [&](const StoreIndexRow &r) { return r.name == name; });
   if (listed == 0)
@@ -2883,9 +2899,22 @@ void HoldOne(HeldEntries &held, const fs::path &store, const StoreIndex &index,
   {
     throw std::logic_error("no files of the listed build " + name + " came with its rows");
   }
-  held.builds.emplace(name, ReadStoredBuild(store, index, row, listed > 1, options,
-                                            files ? &sent->second : nullptr));
+  // No kept files (a 3D build): its entry.json read now and checked against the pin the
+  // store read checked right after the read, before any parse (JSON-SHA; UNREADABLE where
+  // it cannot be read); those bytes then read as the build (R2 again, equal).
+  EntryFiles own;
+  own.json = files ? std::nullopt : FileBytes(store / name / "entry.json");
+  own.npz_unknown = true;  // its archive looked for where the read asks, as before
   held.reads++;
+  if (!files && (!own.json || Sha256Hex(*own.json) != row.entry_json_sha256))
+  {
+    refused(row, own.json ? name
+                          : std::string(kUnreadableWord) + ": " + name +
+                                ": no entry.json at the serving's read");
+    return;
+  }
+  held.builds.emplace(name, ReadStoredBuild(store, index, row, listed > 1, options,
+                                            files ? &sent->second : &own));
 }
 
 }  // namespace

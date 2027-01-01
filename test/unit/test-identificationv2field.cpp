@@ -1786,8 +1786,9 @@ TEST_CASE_METHOD(
            x.check2_combination == y.check2_combination &&
            x.prepared.accepted == y.prepared.accepted &&
            x.stored.wall_dimension == y.stored.wall_dimension));
-    REQUIRE(z.refusal);
-    CHECK(z.refusal->check == "LISTING");
+    REQUIRE(z.refusal);  // its entry.json not in the bare store: the pin's bytes not read
+    CHECK(z.refusal->check == "JSON-SHA");
+    CHECK(UnreadableRefusal(*z.refusal));
   }
 }
 
