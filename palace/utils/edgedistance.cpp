@@ -215,7 +215,10 @@ bool EdgeDistanceTree::AnyWithinSquared(int node_index, const mfem::Vector &poin
 // search, a minimum over segments it visits, is above t^2 too; any other point is
 // answered by today's search itself. A part (a trimmed tree) passes over no node: a stub
 // beyond the bound would be passed over where its search stops by name, so there today's
-// search answers every point.
+// search answers every point. The proof needs a leaf segment's squared distance in the
+// pass-over to be the search's to the bit: both call DistanceSquaredToSegment, one function
+// (compiled out of line and called from both; an inlined copy with other contractions
+// could round otherwise).
 bool EdgeDistanceTree::WithinSquared(const mfem::Vector &point,
                                      double tolerance_squared) const
 {
