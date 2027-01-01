@@ -13,6 +13,7 @@
 #include <cstdint>
 #include <cstring>
 #include <limits>
+#include <numeric>
 #include <random>
 #include <stdexcept>
 #include <string>
@@ -120,6 +121,18 @@ OwnProblem MakeOwnProblem(int chains, int n, int rows_per_piece, double gap, uns
   return P;
 }
 
+// The rows in `order` (each row once).
+void Reorder(OwnProblem &P, const std::vector<std::size_t> &order)
+{
+  PartIntervals out;
+  for (const std::size_t r : order)
+  {
+    out.piece.push_back(P.segment.piece[r]), out.part.push_back(P.segment.part[r]);
+    out.lo.push_back(P.segment.lo[r]), out.hi.push_back(P.segment.hi[r]);
+  }
+  P.segment = std::move(out);
+}
+
 // The rows reordered so that the rows whose cuts are not empty come last (each chain's last
 // own row then has cuts where the chain has any): a row lost at a piece's end shows.
 void ChangingRowsLast(OwnProblem &P)
@@ -138,13 +151,18 @@ void ChangingRowsLast(OwnProblem &P)
     (cuts ? changing : quiet).push_back(r);
   }
   quiet.insert(quiet.end(), changing.begin(), changing.end());
-  PartIntervals out;
-  for (const std::size_t r : quiet)
-  {
-    out.piece.push_back(P.segment.piece[r]), out.part.push_back(P.segment.part[r]);
-    out.lo.push_back(P.segment.lo[r]), out.hi.push_back(P.segment.hi[r]);
-  }
-  P.segment = std::move(out);
+  Reorder(P, quiet);
+}
+
+// The rows sorted by lo across the chains (a stable sort): the rows with cuts of two chains
+// interleave, so that an assembly in the chains' order, not the rows', shows.
+void RowsByLo(OwnProblem &P)
+{
+  std::vector<std::size_t> order(P.segment.piece.size());
+  std::iota(order.begin(), order.end(), std::size_t(0));
+  std::stable_sort(order.begin(), order.end(), [&P](std::size_t a, std::size_t b)
+                   { return P.segment.lo[a] < P.segment.lo[b]; });
+  Reorder(P, order);
 }
 
 bool SameCuts(const OwnCuts &a, const OwnCuts &b)
@@ -188,6 +206,26 @@ TEST_CASE("IdentificationV2 device spread: the own rows' cuts over the ranks are
       {
         CHECK(serial.changing_rows > 0);  // the bisection reached
       }
+    }
+    // Two chains' rows sorted by lo across the chains: their rows with cuts interleave, and
+    // the cuts come in the rows' order (OwnChainCuts'), not the chains'.
+    {
+      OwnProblem P = MakeOwnProblem(2, 64, 12, 0.5, 11);
+      RowsByLo(P);
+      const OwnCuts serial =
+          OwnChainCuts(P.pieces, P.kept, P.build, P.segment, P.D, P.tau_id);
+      std::vector<std::int32_t> chain_of_cut;
+      for (const std::int64_t g : serial.piece)
+      {
+        chain_of_cut.push_back(P.pieces[static_cast<std::size_t>(g)].chain);
+      }
+      std::int64_t read = -1;
+      const OwnCuts dealt = SpreadOwnChainCuts(spread, P.pieces, P.kept, P.build, P.segment,
+                                               P.D, P.tau_id, read);
+      INFO("rows by lo: own rows " << serial.own_rows << ", cuts " << serial.s.size());
+      CHECK(!std::is_sorted(chain_of_cut.begin(), chain_of_cut.end()));  // interleaved
+      CHECK(SameCuts(dealt, serial));
+      CHECK(read == (spread.Size() > 1 ? serial.own_rows : 0));
     }
     // No own row: no call, nothing read.
     OwnProblem P = MakeOwnProblem(2, 8, 2, 0.5, 3);
