@@ -201,7 +201,7 @@ TEST_CASE("IdentificationV2 device spread: the own rows' cuts over the ranks are
   {
     for (const auto &[chains, n, rows, gap] :
          {std::array<double, 4>{1, 40, 3, 0.5}, std::array<double, 4>{5, 64, 4, 0.7},
-          std::array<double, 4>{4, 9, 1, 2.5}})
+          std::array<double, 4>{4, 9, 4, 2.5}})
     {
       const OwnProblem P = MakeOwnProblem(static_cast<int>(chains), static_cast<int>(n),
                                           static_cast<int>(rows), gap, 7);
@@ -260,7 +260,8 @@ TEST_CASE("IdentificationV2 device spread: the own rows' kernel is OwnRowCutsOf'
     want.push_back(
         OwnRowCutsOf(g, kp, own, P.segment.lo[r], P.segment.hi[r], P.D, P.tau_id));
   }
-  SpreadReader in{OwnRowCutsKernel(w.out)};
+  const std::string reply = OwnRowCutsKernel(w.out);
+  SpreadReader in{reply};
   const auto changed = in.Vector<std::uint8_t>();
   const auto count = in.Vector<std::uint64_t>();
   const auto s = in.Vector<double>();
@@ -386,7 +387,8 @@ TEST_CASE("IdentificationV2 device spread: a leaf met at its box's face and a pi
                                                    {at.p, at.q, at.nz}});
     return w.out + tail;
   };
-  SpreadReader in{NearTrianglesKernel(item(NearKind::kParallel, 1, ""))};
+  const std::string reply = NearTrianglesKernel(item(NearKind::kParallel, 1, ""));
+  SpreadReader in{reply};
   CHECK(in.Vector<std::uint8_t>() == std::vector<std::uint8_t>{1, 1});
   CHECK_THROWS_AS(NearTrianglesKernel(item(static_cast<NearKind>(7), 1, "")),
                   std::runtime_error);
