@@ -45,6 +45,12 @@ conditions, order and quadrature) exactly, and on the full mesh its operator, ap
 without assembling it; on the mesh of the region written with the model, only the region is read.
 The formulation is written out in the [reference](../reference.md#Substructuring).
 
+A saved model pays off over the redesigns that reuse it. With few terminals, a regular electrostatic
+simulation can solve them all in less time than the environment takes to condense, so the model pays
+off only after several redesigns. In magnetostatics, whose regular solves converge slowly, the
+condensation can take less time than one regular simulation, and an offline driven sweep takes about
+as long as a regular one: these pay off from the first redesign.
+
 ## Configuration
 
 Substructuring is enabled with a
