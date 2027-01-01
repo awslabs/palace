@@ -812,7 +812,7 @@ ServeStoredModels(mfem::ParMesh &mesh, std::vector<ServedPlacement> &block,
   // THE LIBRARY CHANGED UNDER THE RUN: the builds held refused by a hash check, counted on
   // every rank and said once (a warning; the stage's summary line names them too).
   made.refused_by_hash = HashRefusedBuilds(held);
-  Mpi::GlobalSum(2, made.refused_by_hash.data(), comm);
+  SumHashRefusals(made.refused_by_hash, comm);
   if (const auto words = LibraryChangedWords(made.refused_by_hash); !words.empty())
   {
     Mpi::Warning(comm, "identification v2, the stored models{}", words);

@@ -314,8 +314,8 @@ struct ChunkRounds
   std::array<double, 3> unbounded = {0.0, 0.0, 0.0};
   double above_node = 0.0;
   // The builds held refused at the serving by each hash check (kHashChecks' order; summed
-  // over the ranks: HashRefusedBuilds): the stage's line says them (LibraryChangedWords).
-  std::array<double, 2> refused_by_hash = {0.0, 0.0};
+  // over the ranks: SumHashRefusals): the stage's line says them (LibraryChangedWords).
+  HashRefusals refused_by_hash;
 };
 std::vector<PlacementServing>
 ServeStoredModels(mfem::ParMesh &mesh, std::vector<ServedPlacement> &block,
@@ -615,6 +615,9 @@ struct ServedEnergies
   std::vector<ServedRun> runs;
   std::vector<ServedCover> covers;
   std::vector<ContactCounts> contacts;  // per part: the 3D placements' share (every rank)
+  // The section pass's builds held refused by each hash check, summed over the ranks (the
+  // pass's line says them), the same on every rank.
+  HashRefusals sections_refused_by_hash;
 };
 // THE BOOKED TABLE of the stored 3D models (identificationv2servingplacing.hpp; null in
 // ServeEnergies: every plan placement placed and booked at every part). `booked` on the

@@ -127,6 +127,29 @@ StoreIndexRow K1Row()
   return *k1;
 }
 
+// The fixture's one section build's row.
+StoreIndexRow SectionRow()
+{
+  StoreReadOptions options;
+  options.developer = true;
+  const auto index = ReadStoreIndex(StoreDir(), options);
+  REQUIRE(std::count_if(index.rows.begin(), index.rows.end(),
+                        [](const StoreIndexRow &r) { return r.family == "SECTION"; }) == 1);
+  return *std::find_if(index.rows.begin(), index.rows.end(),
+                       [](const StoreIndexRow &r) { return r.family == "SECTION"; });
+}
+
+// THE FILES OF RECORD GONE UNDER THE RUN (the index as it was): K1's or the section's
+// archive removed.
+void RemoveK1Archive(const fs::path &store)
+{
+  REQUIRE(fs::remove(store / K1Row().name / "entry.npz"));
+}
+void RemoveSectionArchive(const fs::path &store)
+{
+  REQUIRE(fs::remove(store / SectionRow().name / "entry.npz"));
+}
+
 // `old` replaced by `now` once in the file at `path` (a pin: a sha256 in hex).
 void Repin(const fs::path &path, const std::string &old, const std::string &now)
 {
@@ -214,10 +237,12 @@ enum class ChangeAt
 struct ChangedRun
 {
   std::string records;
-  std::size_t stamp_records = 0;  // the root's records raw by STAMP
-  std::array<double, 2> refused = {-1.0, -1.0};
-  double k1_held = 0.0;  // this rank's stage held K1 (1) or not (0)
-  std::string k1_check;  // its refusal's check ("": read)
+  std::size_t stamp_records = 0;   // the root's records raw by STAMP
+  std::size_t section_served = 0;  // the root's records served by a section's runs
+  HashRefusals refused{{-1.0, -1.0}, {-1.0, -1.0}};
+  HashRefusals sections;  // the section pass's count (every rank)
+  double k1_held = 0.0;   // this rank's stage held K1 (1) or not (0)
+  std::string k1_check;   // its refusal's check ("": read)
   std::vector<std::string> hash_words;
   std::string stop;
   ServedBuildRecords held;
@@ -280,10 +305,13 @@ ChangedRun ServeChanged(const fs::path &dir,
     out.stop = e.what();
   }
   out.records = root ? RecordBits(served.records) : "";
+  out.sections = served.sections_refused_by_hash;
   for (const ServedRecord &r : served.records)
   {
     out.stamp_records +=
         (r.record.by == ServedBy::kRaw && r.record.word == "STAMP") ? 1 : 0;
+    out.section_served +=
+        (r.record.by != ServedBy::kRaw && r.record.by != ServedBy::kStoredModel) ? 1 : 0;
   }
   return out;
 }
@@ -806,20 +834,22 @@ std::string HeldBits(const ServedBuildRecords &held)
 // check `k` (kHashChecks) the ranks' holds of K1 and the other check's 0, the same on every
 // rank; K1 refused by that check wherever held; K1's four placements, and only they, raw by
 // the tables' word STAMP; the root's STAMP records four (one field part); no stop.
-void CheckRefusedBy(const ChangedRun &c, std::size_t k)
+void CheckRefusedBy(const ChangedRun &c, std::size_t k, bool unreadable = false)
 {
   MPI_Comm comm = MPI_COMM_WORLD;
   double held = c.k1_held, words = static_cast<double>(c.hash_words.size());
   Mpi::GlobalSum(1, &held, comm);
   Mpi::GlobalSum(1, &words, comm);
-  std::array<double, 2> lo = c.refused, hi = c.refused;
+  std::array<double, 2> lo = c.refused.holds, hi = c.refused.holds;
   Mpi::GlobalMin(2, lo.data(), comm);
   Mpi::GlobalMax(2, hi.data(), comm);
   CHECK(c.stop.empty());
   CHECK(held >= 1.0);
-  CHECK(c.refused[k] == held);
-  CHECK(c.refused[1 - k] == 0.0);
-  CHECK((lo == c.refused && hi == c.refused));
+  CHECK(c.refused.holds[k] == held);
+  CHECK(c.refused.holds[1 - k] == 0.0);
+  CHECK((lo == c.refused.holds && hi == c.refused.holds));
+  CHECK(c.refused.unreadable[k] == (unreadable ? held : 0.0));
+  CHECK(c.refused.unreadable[1 - k] == 0.0);
   CHECK(c.k1_check == ((c.k1_held > 0.0) ? std::string(kHashChecks[k]) : std::string()));
   CHECK(words == 4.0);
   for (const auto &w : c.hash_words)
@@ -832,8 +862,9 @@ void CheckRefusedBy(const ChangedRun &c, std::size_t k)
       said,
       Catch::Matchers::ContainsSubstring("THE LIBRARY CHANGED UNDER THE RUN") &&
           Catch::Matchers::ContainsSubstring(
-              fmt::format("{} {:.0f} (", kHashChecks[k], held)) &&
+              fmt::format("{} {:.0f}", kHashChecks[k], held)) &&
           Catch::Matchers::ContainsSubstring(fmt::format("{} 0 (", kHashChecks[1 - k])));
+  CHECK((said.find(kUnreadableWord) != std::string::npos) == unreadable);
 }
 
 }  // namespace
@@ -850,13 +881,13 @@ TEST_CASE_METHOD(
   MPI_Comm comm = MPI_COMM_WORLD;
   const auto pristine = ServeChanged(temp_dir / "pristine", {}, ChangeAt::kWhileHeld);
   REQUIRE(pristine.stop.empty());
-  CHECK((pristine.refused == std::array<double, 2>{0.0, 0.0}));
+  CHECK((pristine.refused.holds == std::array<double, 2>{0.0, 0.0}));
   CHECK(pristine.stamp_records == 0);
   const auto held = ServeChanged(temp_dir / "held", RemakeEntry, ChangeAt::kWhileHeld);
   Mpi::Print(comm, "fix3d stage the build re-made while held: {}\n",
              held.stop.empty() ? std::string("no stop") : held.stop);
   CHECK(held.stop.empty());
-  CHECK((held.refused == std::array<double, 2>{0.0, 0.0}));
+  CHECK((held.refused.holds == std::array<double, 2>{0.0, 0.0}));
   CHECK(held.k1_check.empty());
   CHECK(held.hash_words.empty());
   CHECK(held.records == pristine.records);
@@ -903,7 +934,7 @@ TEST_CASE_METHOD(
   Mpi::GlobalSum(1, &held, comm);
   CHECK(kept.stop.empty());
   CHECK(held >= 1.0);
-  CHECK((kept.refused == std::array<double, 2>{0.0, 0.0}));
+  CHECK((kept.refused.holds == std::array<double, 2>{0.0, 0.0}));
   CHECK(kept.k1_check.empty());  // read whole: every structural check passes the byte
   CHECK(kept.hash_words.empty());
   CHECK(kept.stamp_records == 0);
@@ -914,4 +945,37 @@ TEST_CASE_METHOD(
   const auto caught =
       ServeChanged(temp_dir / "caught", ChangeArchiveByte, ChangeAt::kBeforeStage);
   CheckRefusedBy(caught, 1);  // the hash before the CRC that would also refuse it
+}
+
+TEST_CASE_METHOD(
+    palace::test::PerRankTempDir,
+    "IdentificationV2 fix3d stage AN ARCHIVE OF RECORD REMOVED UNDER THE RUN: K1's "
+    "entry.npz removed after the store read and before the stored models' stage: "
+    "refused at the serving by NPZ-SHA wherever held, counted by that name as "
+    "UNREADABLE alike on every rank, its four placements raw by the tables' word; the "
+    "section's entry.npz removed before the section pass: the pass counts it by NPZ-SHA "
+    "as UNREADABLE alike on every rank, no piece served by it; no stop",
+    "[identificationv2][Serial][Parallel]")
+{
+  MPI_Comm comm = MPI_COMM_WORLD;
+  const auto removed =
+      ServeChanged(temp_dir / "k1", RemoveK1Archive, ChangeAt::kBeforeStage);
+  CheckRefusedBy(removed, 1, true);
+  const auto pristine = ServeChanged(temp_dir / "pristine", {}, ChangeAt::kBeforeStage);
+  REQUIRE(pristine.stop.empty());
+  CHECK((pristine.sections.holds == std::array<double, 2>{0.0, 0.0}));
+  CHECK((Mpi::Root(comm) ? pristine.section_served > 0 : pristine.section_served == 0));
+  const auto section =
+      ServeChanged(temp_dir / "section", RemoveSectionArchive, ChangeAt::kBeforeStage);
+  std::array<double, 2> lo = section.sections.holds, hi = section.sections.holds;
+  Mpi::GlobalMin(2, lo.data(), comm);
+  Mpi::GlobalMax(2, hi.data(), comm);
+  CHECK(section.stop.empty());
+  CHECK(section.sections.holds[0] == 0.0);
+  CHECK(section.sections.holds[1] >= 1.0);
+  CHECK(section.sections.unreadable[1] == section.sections.holds[1]);
+  CHECK((lo == section.sections.holds && hi == section.sections.holds));
+  CHECK((section.refused.holds == std::array<double, 2>{0.0, 0.0}));  // the 3D builds
+  CHECK(section.section_served == 0);
+  CHECK((Mpi::Root(comm) ? section.stamp_records > 0 : section.stamp_records == 0));
 }

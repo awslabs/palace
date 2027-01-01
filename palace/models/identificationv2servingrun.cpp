@@ -1311,7 +1311,7 @@ ServedEnergies ServeEnergies(mfem::ParMesh &mesh, const ServingRoute &route,
   StoreIndex section_rows;  // M2: the index rows of those builds (collective), their files
   std::map<std::string, EntryFiles> section_files;  // the root's (no entry.json opened)
   double rows_sections = 0.0;
-  std::array<double, 2> refused_sections = {0.0, 0.0};  // by each hash check
+  HashRefusals refused_sections;  // by each hash check
   try
   {
     section_rows = IndexRowsOfNames(index, route.checked, {names.begin(), names.end()},
@@ -1368,7 +1368,7 @@ ServedEnergies ServeEnergies(mfem::ParMesh &mesh, const ServingRoute &route,
   auto held_sections = static_cast<double>(sections.builds.size());  // M1's count
   Mpi::GlobalSum(1, &held_sections, comm);
   Mpi::GlobalSum(1, &rows_sections, comm);
-  Mpi::GlobalSum(2, refused_sections.data(), comm);
+  SumHashRefusals(refused_sections, comm);
   if (const auto words = LibraryChangedWords(refused_sections); !words.empty())
   {
     Mpi::Warning(comm, "identification v2, the section pass{}", words);
@@ -1437,6 +1437,7 @@ ServedEnergies ServeEnergies(mfem::ParMesh &mesh, const ServingRoute &route,
   // THE CANONICAL GATHER; a fallback owner's runs at its fallback's parts only.
   ServedEnergies out;
   out.contacts = std::move(placement_contacts);
+  out.sections_refused_by_hash = refused_sections;
   for (auto &g : GatherServedRecords(records, comm))
   {
     const auto it = needs.find(g.record.owner);

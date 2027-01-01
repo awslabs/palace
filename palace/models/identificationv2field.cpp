@@ -590,7 +590,7 @@ std::map<std::string, npy::NpyArray> ReadMembers(const std::vector<npy::NpzMembe
 // name too), NPY-FORMAT (NPY format 1.0 and its header), DTYPE, ORDER; then the arrays
 // (their data's size: NPY-FORMAT). `names`: the members the entry must hold, by array name.
 // ArchiveBytes reads the file once (ZIP where it cannot be read); ArchiveOfBytes checks
-// those bytes (the full read hashes them between the two: NPZ-SHA, ReadBuildArrays).
+// those bytes (a read hashed against its pin takes them from PinnedArchiveBytes: NPZ-SHA).
 std::string ArchiveBytes(const fs::path &path)
 {
   try
@@ -1782,6 +1782,28 @@ void CheckListing(const json &e, bool test, const StoreIndexRow &row, bool liste
   }
 }
 
+// THE ARCHIVE ITS ENTRY.JSON PINS, its bytes read once and hashed before any check parses
+// them: NPZ-SHA where they are not the pinned bytes, and where the file cannot be read (the
+// bytes of record are not on disk: the refusal's words begin kUnreadableWord).
+std::string PinnedArchiveBytes(const fs::path &npz, const json &e, const std::string &name)
+{
+  std::optional<std::string> bytes;
+  try
+  {
+    bytes = npy::ReadNpzBytes(npz);
+  }
+  catch (const std::exception &x)
+  {
+    Refuse(kHashChecks[1], std::string(kUnreadableWord) + ": " + name + ": " +
+                               std::string(x.what()).substr(0, 160));
+  }
+  if (identv2::StationSha256Hex(*bytes) != e.at("npz_sha256").get<std::string>())
+  {
+    Refuse(kHashChecks[1], name);
+  }
+  return std::move(*bytes);
+}
+
 // R2 to R9 on a build with an archive (npz_sha256 not null), then the core's at-load
 // checks. THE ARCHIVE'S SHA-256 AT ITS FULL READ (always, in every run): the bytes read
 // once are hashed against entry.json's npz_sha256 before any check parses them (NPZ-SHA:
@@ -1793,13 +1815,9 @@ void ReadBuildArrays(const fs::path &dir, const json &e, const StoreIndex &index
   std::vector<std::string> names;
   std::map<std::string, npy::NpyArray> A;
   {
-    std::string bytes = ArchiveBytes(npz);  // moved into the parse, freed there
-    if (identv2::StationSha256Hex(bytes) != e.at("npz_sha256").get<std::string>())
-    {
-      Refuse("NPZ-SHA", build.row.name);
-    }
+    std::string bytes = PinnedArchiveBytes(npz, e, build.row.name);  // NPZ-SHA
     names = MemberNames(e);
-    A = ArchiveOfBytes(std::move(bytes), npz, names);  // R3
+    A = ArchiveOfBytes(std::move(bytes), npz, names);  // R3, the same bytes, freed there
   }
   CheckShapes(e, A, names);
   auto a = TypedArrays(e, A);
@@ -2884,32 +2902,55 @@ void HoldEntries(HeldEntries &held, const fs::path &store, const StoreIndex &ind
   }
 }
 
-std::array<double, 2> HashRefusedBuilds(const HeldEntries &held)
+bool UnreadableRefusal(const StoreRefusal &refusal)
 {
-  std::array<double, 2> refused = {0.0, 0.0};
+  return refusal.what.starts_with(kUnreadableWord);
+}
+
+HashRefusals HashRefusedBuilds(const HeldEntries &held)
+{
+  HashRefusals refused;
   for (const auto &[name, build] : held.builds)
   {
     for (std::size_t k = 0; k < kHashChecks.size(); k++)
     {
-      refused[k] += (build.refusal && build.refusal->check == kHashChecks[k]) ? 1.0 : 0.0;
+      const bool by = build.refusal && build.refusal->check == kHashChecks[k];
+      refused.holds[k] += by ? 1.0 : 0.0;
+      refused.unreadable[k] += (by && UnreadableRefusal(*build.refusal)) ? 1.0 : 0.0;
     }
   }
   return refused;
 }
 
-std::string LibraryChangedWords(const std::array<double, 2> &refused)
+void SumHashRefusals(HashRefusals &refused, MPI_Comm comm)
 {
-  if (refused[0] == 0.0 && refused[1] == 0.0)
+  std::array<double, 4> n = {refused.holds[0], refused.holds[1], refused.unreadable[0],
+                             refused.unreadable[1]};
+  Mpi::GlobalSum(4, n.data(), comm);
+  refused.holds = {n[0], n[1]}, refused.unreadable = {n[2], n[3]};
+}
+
+std::string LibraryChangedWords(const HashRefusals &refused)
+{
+  if (refused.holds[0] == 0.0 && refused.holds[1] == 0.0)
   {
     return {};
   }
+  const auto unread = [&](std::size_t k)
+  {
+    return (refused.unreadable[k] == 0.0)
+               ? std::string()
+               : fmt::format(", {:.0f} of them {} (the file not on disk or not readable)",
+                             refused.unreadable[k], kUnreadableWord);
+  };
   return fmt::format(
       "; THE LIBRARY CHANGED UNDER THE RUN: builds refused at the serving by "
-      "the store's hash checks, summed over the ranks, {} {:.0f} (an entry.json "
-      "other than the one the store read checked before the solve), {} {:.0f} "
+      "the store's hash checks, summed over the ranks, {} {:.0f}{} (an entry.json "
+      "other than the one the store read checked before the solve), {} {:.0f}{} "
       "(an archive other than the one its entry.json pins): nothing of them "
       "served, their pieces served by the next candidate or raw",
-      kHashChecks[0], refused[0], kHashChecks[1], refused[1]);
+      kHashChecks[0], refused.holds[0], unread(0), kHashChecks[1], refused.holds[1],
+      unread(1));
 }
 
 std::optional<PlacedFrame> ComposePlacedFrame(const Placement &placement,
