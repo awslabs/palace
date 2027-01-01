@@ -7237,13 +7237,19 @@ TEST_CASE_METHOD(palace::test::SharedTempDir,
   const int nt = fes.GetTrueVSize();
   auto model = SampleEnvironmentModel(iodata, space_op);
   auto exact = ExactEnvironmentModel(exact_io, space_op);
-  REQUIRE(model->NumRecords() > 2);
   // The saved model holds the two modes of the band, at least, apart, with the band of the
-  // sweep and a search that reached the top of its window.
+  // sweep and a search that reached the top of its window, and its samples in the band (the
+  // condensation at the first shift, below it, is none).
   {
     DrivenSubstructureModel saved;
     saved.ReadHeader((temp_dir / "modal" / "environment.model").string(), comm);
     CHECK(saved.modal.Size() >= 2);
+    CHECK(model->NumRecords() == saved.omega.size() + saved.modal.Size());
+    for (const double w : saved.omega)
+    {
+      CHECK(w >= saved.modal.band_lo * (1.0 - 1.0e-12));
+      CHECK(w <= saved.modal.band_hi * (1.0 + 1.0e-12));
+    }
     CHECK(saved.modal.band_lo == Catch::Approx(iodata.solver.driven.sample_f.front()));
     CHECK(saved.modal.band_hi == Catch::Approx(iodata.solver.driven.sample_f.back()));
     CHECK(saved.modal.reach >= saved.modal.hi * (1.0 - 1.0e-10));
