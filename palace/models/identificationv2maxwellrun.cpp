@@ -337,8 +337,8 @@ MaxwellRunInputs MaxwellRunInputsOf(const IoData &iodata, const ResponseCorrecti
     }
     return InterfaceDensityAt(*coefficient, mesh, interface, be, x) / (volt * volt);
   };
-  // The feet: the profile is read on every rank alike, so its stop comes before the
-  // collective faces on every rank.
+  // The feet: the profile is the same on every rank (the load's one read, broadcast), so
+  // its stop comes before the collective faces on every rank.
   if (!process.profile)
   {
     throw std::runtime_error(

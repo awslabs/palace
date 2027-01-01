@@ -88,8 +88,8 @@ const LibraryProcess &RouteProcess(const ServingRoute &route)
   if (!route.process)
   {
     throw std::logic_error(
-        "identification v2 serving: a route without the process the store "
-        "read checked (the route's identification keeps it)");
+        "identification v2 serving: a route without the process the load read (the "
+        "route's identification keeps it)");
   }
   return *route.process;
 }

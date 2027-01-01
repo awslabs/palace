@@ -121,10 +121,12 @@ SolvedRun ElectrostaticSolvedRun(const IoData &iodata, const ResponseCorrection 
                                  const SurfacePostOperator &surf, std::span<const Vector> V,
                                  const LibraryProcess &process);
 
-// THE PROCESS A RUN READS AFTER ITS SOLVE: the one the store read checked, kept with the
-// route (ServingRoute::process), never the index read again, so an index changed or
-// removed under the run moves none of it (the pass radius R and R_um, hence t; a Maxwell
-// run's metal thickness for its feet). std::logic_error: a route without it.
+// THE PROCESS A RUN READS AFTER ITS SOLVE: the one the load read (Version4Process: the
+// root's one read of the index, broadcast; a refused read stopped the run by name before
+// the solve), kept with the route (ServingRoute::process), never the index read again, so
+// an index changed or removed under the run moves none of it (the pass radius R and R_um,
+// hence t; a Maxwell run's metal thickness for its feet). std::logic_error: a route without
+// it.
 const LibraryProcess &RouteProcess(const ServingRoute &route);
 
 // ONE SOURCE'S SOLVED PART: its potential in volts (the caller's, on the H1 space) and

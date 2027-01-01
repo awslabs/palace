@@ -52,7 +52,7 @@ namespace palace::identv2
 //
 
 // THE MAXWELL RUN'S INPUTS (for ServeMaxwellSolvedRun of `fields`), the same on every
-// rank, from ONE read of the Version-4 index (Version4Process):
+// rank, from the process the load read (Version4Process: the root's one read, broadcast):
 // - run: ElectrostaticSolvedRun's settings (the target entries, P4's density degree, um and
 //   nm of one Palace length unit, R by PassRadiusOf and from it t, tau, delta_out and the
 //   cracked attributes, no mirror planes, Solver.Order, volt and joule, the request's
