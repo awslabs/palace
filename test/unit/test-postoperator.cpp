@@ -2358,7 +2358,7 @@ TEST_CASE_METHOD(test::SharedTempDir, "Transient FluxRecovery sets the recovered
   auto Measured = [&](const Vector &flux, int step)
   {
     post_op.SetRecoveredElectricFlux(flux);
-    post_op.MeasureAndPrintAll(step, e, b, 0.1 * step, 0.0);
+    post_op.MeasureAndPrintAll(step, e, b, 0.1 * step, 0.0, {});
     REQUIRE(post_op.Cache().interface_eps_i.size() == 1);
     return post_op.Cache().interface_eps_i.front().energy;
   };
@@ -2382,7 +2382,7 @@ TEST_CASE_METHOD(test::SharedTempDir, "Transient FluxRecovery sets the recovered
 
   // Each D serves one measurement: the next time step without a new D is refused.
   CHECK_THROWS_WITH(
-      post_op.MeasureAndPrintAll(2, e, b, 0.2, 0.0),
+      post_op.MeasureAndPrintAll(2, e, b, 0.2, 0.0, {}),
       ContainsSubstring("requires the recovered electric flux of the current time step"));
 }
 
