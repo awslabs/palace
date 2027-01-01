@@ -2134,18 +2134,18 @@ PartitionWork BuildPartitionCellRulesInto(const mfem::ParFiniteElementSpace &fes
   std::map<int, std::size_t> wanted;
   if (!(radius > 0.0) || !std::isfinite(radius))
   {
-    throw std::invalid_argument("PartitionCellEnergies: a positive finite radius");
+    throw std::invalid_argument("BuildPartitionCellRulesInto: a positive finite radius");
   }
   if (segments.size() > std::numeric_limits<std::uint32_t>::max())
   {
     throw std::invalid_argument(
-        "PartitionCellEnergies: more segments than the rules index");
+        "BuildPartitionCellRulesInto: more segments than the rules index");
   }
   for (std::size_t k = 0; k < slots.size(); k++)
   {
     if (!wanted.emplace(slots[k], k).second)
     {
-      throw std::invalid_argument("PartitionCellEnergies: a slot wanted twice");
+      throw std::invalid_argument("BuildPartitionCellRulesInto: a slot wanted twice");
     }
   }
   auto &mesh = *fespace.GetParMesh();
