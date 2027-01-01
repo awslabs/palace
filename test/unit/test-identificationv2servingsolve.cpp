@@ -327,3 +327,43 @@ TEST_CASE_METHOD(
   CHECK(std::count(each.begin(), each.end(), ';') == (rank == 0 ? P : 1));
   CHECK(each.find("the defect of rank 0;") != std::string::npos);
 }
+
+// A 3D BUILD'S MA RECORD FROM THE STORE READ'S CHECKED ENTRY: the convergence record the
+// store read kept of a 3D build is the one its records answer (every number to the bit),
+// with its row's list and key; a build whose kept record is null has none. The test store's
+// 3D entries hold no record: one is set in the kept entry, the disk's untouched.
+TEST_CASE(
+    "IdentificationV2 serving THE MA RECORD OF A 3D BUILD FROM ITS CHECKED ENTRY: the "
+    "numbers the store read kept, with the build's list and key of record",
+    "[identificationv2][Serial][Parallel]")
+{
+  StoreReadOptions options;
+  options.developer = true;
+  ServingRoute route;
+  route.store = StoreDir();
+  route.checked = StoreReadCheckedEntries(StoreDir(), options);
+  const double b_conv = 0.015625, r = 0.1 / 3.0, r_bar = 0.7;
+  auto &kept = route.checked.at(kBuilds[1]);
+  REQUIRE(kept.convergence);
+  CHECK(kept.convergence->is_null());  // the store's own: no record
+  *kept.convergence = nlohmann::json{{"eps_conv", 0.02},
+                                     {"r_bar", r_bar},
+                                     {"types", {{"MA", {{"b_conv", b_conv}, {"r", r}}}}}};
+  ServedBuildRecords held;
+  ReadServedBuildRecords(MPI_COMM_WORLD, route, options, ServedBy3d(kBuilds), held);
+  if (Mpi::Root(MPI_COMM_WORLD))
+  {
+    REQUIRE(held.ma.size() == kBuilds.size());
+    const auto &m = held.ma.at(kBuilds[1]);
+    REQUIRE(m);
+    CHECK((m->b_conv == b_conv && m->r == r && m->r_bar == r_bar));
+    CHECK(!held.ma.at(kBuilds[0]));
+    CHECK(held.entry.at(kBuilds[1]).list == "Entries3D");
+    CHECK(held.entry.at(kBuilds[1]).key == kept.key);
+    CHECK(!kept.key.empty());
+  }
+  else
+  {
+    CHECK(held.ma.empty());
+  }
+}
