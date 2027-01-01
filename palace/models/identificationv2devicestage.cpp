@@ -442,7 +442,7 @@ void FillClaimReadings(ClaimSet &claims, const std::vector<KeptPolyline> &kept,
 // kR where P2 reads SECTION times the chain's metal side (+1 metal_left: kap > 0 where the
 // metal is convex, as the recorder's statement_kR), NaN elsewhere; kap = kR / R.
 void ReadStationCurvature(StationList &S, const std::vector<KeptPolyline> &kept,
-                          const DeviceStageInput &in)
+                          const DeviceStageInput &in, DeviceStageResult &told)
 {
   const Guard guard(in.statement->X);
   std::vector<std::vector<std::size_t>> at(kept.size());
@@ -489,13 +489,16 @@ void ReadStationCurvature(StationList &S, const std::vector<KeptPolyline> &kept,
         readings.push_back(at[ch].empty() ? nullptr : &in.statement->chains[ch].reading);
         stations.push_back(at[ch].size());
       }
-      SpreadStationCurvatures(*in.spread, in.statement->X, readings, stations, coordinates,
-                              place);
+      const StationCurvatureSpread over_ranks = SpreadStationCurvatures(
+          *in.spread, in.statement->X, readings, stations, coordinates, place);
+      told.curvature_cut = static_cast<std::int64_t>(over_ranks.cut);
+      told.curvature_pieces = static_cast<std::int64_t>(over_ranks.pieces);
+      told.curvature_calls = static_cast<std::int64_t>(over_ranks.calls);
       return;
     }
     catch (const std::exception &)
     {
-      // read below, chain by chain
+      told.curvature_falls++;  // read below, chain by chain
     }
   }
   for (std::size_t ch = 0; ch < at.size(); ch++)
@@ -701,7 +704,7 @@ void RunDeviceRest(const DeviceStageInput &in, DeviceStageResult &out, DeviceFro
   Lap(front, out, "wall and dielectric grids");
   out.stations = BuildStationLists(out.homes, out.claims, ss, sp);
   Lap(front, out, "station lists");
-  ReadStationCurvature(out.stations.stations, out.kept, in);
+  ReadStationCurvature(out.stations.stations, out.kept, in, out);
   Lap(front, out, "station curvature");
   out.check = CheckStationLists(out.stations, out.claims, out.kept, sp,
                                 out.metal.conductors.n_conductors);
@@ -929,6 +932,11 @@ std::string DeviceStageLines(const DeviceStageResult &r, double um_per_unit)
   }
   out +=
       fmt::format("; own rows {} ({} read on other ranks)\n", r.own_rows, r.own_rows_read);
+  out += fmt::format(
+      "identification v2: station curvature over the ranks: {} chains cut into pieces, {} "
+      "items (a whole chain or a piece), {} calls; every chain read again one by one after "
+      "a call that did not complete: {} times\n",
+      r.curvature_cut, r.curvature_pieces, r.curvature_calls, r.curvature_falls);
   return out;
 }
 

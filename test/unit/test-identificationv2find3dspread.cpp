@@ -355,12 +355,14 @@ bool SamePairs(const std::vector<LibraryLookup::Pair3D> &a,
 struct Batch
 {
   std::size_t lo = 0, hi = 0, owners = 0, readings = 0, item_bytes = 0, reply_bytes = 0;
+  std::size_t built = 0;    // the owners the fixture makes searched (Built)
   std::size_t later = 0;    // the pairs of an owner's reading other than its first
   std::size_t unequal = 0;  // the finders, pair lists and pair sets not the root's own
 };
 
 // The owners with a second reading of their own: its edge 0.002 R off the first's, its
-// frame turned, so that each reading has its own finder.
+// frame turned, so that each reading has its own finder; every third owner faces a sheet (a
+// finite dz, a finder's number of its own).
 std::vector<LookupOwner3D> Distinct(std::vector<LookupOwner3D> owners)
 {
   for (auto &owner : owners)
@@ -371,8 +373,35 @@ std::vector<LookupOwner3D> Distinct(std::vector<LookupOwner3D> owners)
       readings[1] = Edge(readings[0].a[1] + 0.002).readings[0];
       readings[1].M = {-1.0, 0.0, 0.0, -1.0};
     }
+    if (owner.owner % 3 == 0)
+    {
+      owner.problem.dz = 0.5 + 0.004 * static_cast<double>(owner.owner % 5);
+    }
   }
   return owners;
+}
+
+// Planted's entries and five that face a sheet at 0.5 R (edges at 0.01 j R, one or two
+// readings): the facing owners' bucket.
+Library Facing()
+{
+  Library library = Planted();
+  for (int j = 0; j < 5; j++)
+  {
+    Problem3D p = Edge(0.01 * j, 1 + j % 2);
+    p.dz = 0.5;
+    library.entries.push_back(Entry("f" + std::to_string(j), p));
+  }
+  return library;
+}
+
+// The owners the fixture makes searched: not decided before any search, their problem
+// whole, and a bucket (a facing owner's only in Facing).
+bool Built(const LookupOwner3D &owner, bool facing)
+{
+  return owner.tier != split::kTierRawTruncCond && !owner.own_count &&
+         std::abs(owner.substrate_side) == 1 && !owner.problem.own.empty() &&
+         (facing || std::isnan(owner.problem.dz));
 }
 
 // The pairs Pairs3D must give a searched owner, as a set, from their definition: every
@@ -410,11 +439,12 @@ std::set<std::array<std::size_t, 3>> ExpectedPairs(const LibraryLookup &lookup,
 
 // Every batch of ReadFinders3D from the first owner to the last, each against the root's
 // own calls: a searched owner's finders FinderNumbers3D's by the bits (a finder's 26, 1,271
-// and 50 numbers: 10,450 bytes in a reply with their three counts) and its pairs Pairs3D's;
-// Searches3D's exception kept for its owner; the batch's counts and bytes.
+// and 50 numbers: kFinderReplyBytes in a reply with their three counts) and its pairs
+// Pairs3D's; Searches3D's exception kept for its owner; the batch's counts and bytes; its
+// searched owners the ones the fixture builds (Built).
 std::vector<Batch> CheckBatches(const LibraryLookup &lookup,
                                 const std::vector<LookupOwner3D> &owners,
-                                const RootSpread &spread)
+                                const RootSpread &spread, bool facing)
 {
   std::vector<Batch> batches;
   for (std::size_t lo = 0; lo < owners.size();)
@@ -427,6 +457,7 @@ std::vector<Batch> CheckBatches(const LibraryLookup &lookup,
     for (std::size_t o = lo; o < f.hi; o++)
     {
       const std::size_t k = o - lo;
+      b.built += Built(owners[o], facing);
       bool searched = false;
       try
       {
@@ -445,7 +476,7 @@ std::vector<Batch> CheckBatches(const LibraryLookup &lookup,
         const Finder3D own = FinderNumbers3D(p, static_cast<int>(im));
         b.unequal += (Bits(f.of[k][im]) != Bits(own));
         CHECK((own.V.size() == 26 && own.Psi.size() == 1271 && own.Oc.size() == 50));
-        b.reply_bytes += 10450;
+        b.reply_bytes += kFinderReplyBytes;
       }
       if (searched)
       {
@@ -468,6 +499,7 @@ std::vector<Batch> CheckBatches(const LibraryLookup &lookup,
     }
     CHECK(b.unequal == 0);
     CHECK((f.owners == b.owners && f.readings == b.readings));
+    CHECK(f.owners == b.built);
     CHECK((f.item_bytes == b.item_bytes && f.reply_bytes == b.reply_bytes));
     batches.push_back(b);
     lo = f.hi;
@@ -487,13 +519,19 @@ TEST_CASE("IdentificationV2 find3d spread: the owners' finders read over the ran
   {
     const Library library = Planted();
     LibraryLookup lookup(library, {}, [](const LibraryEntry &) { return SheetContacts{}; });
-    // 40 owners: one batch holding every way of Searches3D; 6,000 owners: batches cut by
-    // their readings (kFinderReadings), each from the last one's end. An owner's two
-    // readings have their own finders (Distinct).
-    for (const std::size_t n : {40, 6000})
+    // 40 owners without Facing's entries: the facing owners have no bucket, none is sent.
+    CHECK(CheckBatches(lookup, Distinct(Owners(40)), spread, false).size() == 1);
+    // With them: 40 owners: one batch holding every way of Searches3D; 10,000 owners:
+    // batches cut where their finders' bytes reach kSpreadCallBytes (6,422 readings), each
+    // from the last one's end. An owner's two readings have their own finders (Distinct).
+    CHECK(kSpreadCallBytes / kFinderReplyBytes + 1 == 6422);
+    const Library facing = Facing();
+    LibraryLookup facing_lookup(facing, {},
+                                [](const LibraryEntry &) { return SheetContacts{}; });
+    for (const std::size_t n : {40, 10000})
     {
       INFO("owners " << n);
-      const auto batches = CheckBatches(lookup, Distinct(Owners(n)), spread);
+      const auto batches = CheckBatches(facing_lookup, Distinct(Owners(n)), spread, true);
       CHECK(batches.size() >= (n == 40 ? 1 : 2));
       std::size_t later = 0;
       for (const Batch &b : batches)
@@ -504,8 +542,9 @@ TEST_CASE("IdentificationV2 find3d spread: the owners' finders read over the ran
       CHECK((n > 40 || batches.size() == 1));
       for (const Batch &b : batches)
       {
-        CHECK(b.readings < kFinderReadings + 2);  // an owner holds at most 2 readings
-        CHECK((b.hi == n || b.readings >= kFinderReadings));
+        // an owner holds at most 2 readings
+        CHECK(b.readings * kFinderReplyBytes < kSpreadCallBytes + 2 * kFinderReplyBytes);
+        CHECK((b.hi == n || b.readings * kFinderReplyBytes >= kSpreadCallBytes));
       }
     }
     // The kernel: one owner's problem to its finders; a problem cut short, with bytes past
@@ -524,7 +563,7 @@ TEST_CASE("IdentificationV2 find3d spread: the owners' finders read over the ran
       CHECK((Bits(f) == Bits(FinderNumbers3D(p, im))));
     }
     CHECK(in.at == in.in.size());
-    CHECK(reply.size() == sizeof(std::uint64_t) + 2 * 10450);
+    CHECK(reply.size() == sizeof(std::uint64_t) + 2 * kFinderReplyBytes);
     Problem3D failing = p;
     failing.own.clear();
     SpreadWriter bad;
@@ -535,12 +574,32 @@ TEST_CASE("IdentificationV2 find3d spread: the owners' finders read over the ran
     CHECK_THROWS_AS(Finders3DKernel(bad.out), std::runtime_error);
     CHECK_THROWS_AS(spread.Run(SpreadKind::kFinders3D, {w.out, bad.out}), SpreadFailure);
     // A batch whose call cannot be made (another call's replies owed): not read, its extent
-    // kept, so that its owners are searched on the root once each.
+    // kept, so that its owners are searched on the root once each: Pairs3D's pairs and
+    // stops (PairsOf), for every owner of its extent.
     const std::vector<std::string> other = {w.out};
     SpreadCall open(spread, SpreadKind::kFinders3D, other);
-    const Finders3D f = ReadFinders3D(lookup, Owners(40), 0, spread);
+    const std::vector<LookupOwner3D> owners = Owners(40);
+    Finders3D f = ReadFinders3D(lookup, owners, 0, spread);
     CHECK((!f.read && f.hi == 40 && f.of.empty() && f.stop.empty()));
     CHECK(open.Results() == std::vector<std::string>{reply});
+    std::size_t paired = 0;
+    for (std::size_t o = f.lo; o < f.hi; o++)
+    {
+      INFO("owner " << o);
+      std::vector<LibraryLookup::Pair3D> pairs;
+      try
+      {
+        pairs = lookup.Pairs3D(owners[o]);
+      }
+      catch (const LookupInputError &)
+      {
+        CHECK_THROWS_AS(PairsOf(lookup, owners[o], o, f), LookupInputError);
+        continue;
+      }
+      CHECK(SamePairs(PairsOf(lookup, owners[o], o, f), pairs));
+      paired += !pairs.empty();
+    }
+    CHECK(paired > 0);  // owners with pairs among them
   }
   spread.Finish();
 }
@@ -554,11 +613,11 @@ TEST_CASE(
   RootSpread spread(comm);
   if (Mpi::Root(comm))
   {
-    const Library library = Planted();
+    const Library library = Facing();
     LibraryLookup lookup(library, {}, [](const LibraryEntry &) { return SheetContacts{}; });
     std::vector<LookupOwner3D> owners = Distinct(Owners(41052));
     // A run of owners whose stretch holds 50,000 nodes (0.8 MB a reading): a batch cut by
-    // its problems' bytes (kSpreadCallBytes) before its readings.
+    // its problems' bytes (kSpreadCallBytes) before its finders'.
     std::size_t largest = 0;
     for (std::size_t o = 20000; o < 20096; o++)
     {
@@ -575,21 +634,26 @@ TEST_CASE(
       PackProblem3D(w, owners[o].problem);
       largest = std::max(largest, w.out.size());
     }
-    const auto batches = CheckBatches(lookup, owners, spread);
+    const auto batches = CheckBatches(lookup, owners, spread, true);
     std::size_t read = 0, by_bytes = 0, held = 0;
     for (const Batch &b : batches)
     {
       read += b.owners;
-      CHECK(b.readings < kFinderReadings + 2);
+      CHECK(b.readings * kFinderReplyBytes < kSpreadCallBytes + 2 * kFinderReplyBytes);
       CHECK(b.item_bytes < kSpreadCallBytes + largest);
-      CHECK(b.reply_bytes <= b.owners * sizeof(std::uint64_t) + b.readings * 10450);
-      by_bytes += (b.hi < owners.size() && b.readings < kFinderReadings);
+      CHECK(b.reply_bytes <=
+            b.owners * sizeof(std::uint64_t) + b.readings * kFinderReplyBytes);
+      by_bytes +=
+          (b.hi < owners.size() && b.readings * kFinderReplyBytes < kSpreadCallBytes);
       held = std::max(held, b.item_bytes + 2 * b.reply_bytes);
     }
     INFO("batches " << batches.size() << ", owners read " << read << ", held " << held);
     CHECK(by_bytes >= 1);
     CHECK(read > 30000);
-    CHECK(held < kSpreadCallBytes + largest + 2 * (kFinderReadings + 2) * 10458);
+    // The root at once: a batch's problems, its replies and its finders.
+    CHECK(held < kSpreadCallBytes + largest +
+                     2 * (kSpreadCallBytes / kFinderReplyBytes + 2) *
+                         (kFinderReplyBytes + sizeof(std::uint64_t)));
   }
   spread.Finish();
 }

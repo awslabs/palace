@@ -54,7 +54,22 @@ configuration. This directory holds the Python package `devcut/`:
     uncertainty of about 7 %; the third level `cr4` over the cell cap G8 not built (CAP).
   - `mesh.py`, `mesher.jl`, `join.py`: one Julia worker meshes the thick leg with the window
     mesher and the thin leg with `surface_response_identification/mesh_thin_window.jl`; a
-    two-plane cut's per-plane thick meshes are joined with the same pinned Gmsh. The join's
+    two-plane cut's per-plane thick meshes are joined with the same pinned Gmsh. In the far
+    recipe the own plane's thick mesh takes each owned end inside a metal curve as a station
+    (the cut's cure, `far_law.jl`), but an end within r / tan(w / 2) of an end point of its
+    curve (w the narrower of the curve's two side wedges there whose neighbouring curve is metal;
+    r the first row of the attempt the level is made from, one answer an end at every level of a
+    model) would fold the band's first row: it makes
+    no station and is listed unmatched with that end point (`build.json` `far.cure`
+    `unmatched_ends`, key `vertex`). A STATED LIMIT, in two forms: an end just outside that bound
+    (1.0006 times it, beside a 90-degree end point), where the band's first-row quad is nearly a
+    triangle, or an end a fraction of a nanometre beside a vertex ladder's rung, leaves an element
+    that G1 refuses; such a model stays NOT-BUILT by name (in a two-chip plan of 2,125 models: 3
+    of the first 1,850, two of the first form, one of the second; 0.015 % of its weight). A FURTHER
+    STATED LIMIT: the cure takes no bound at a curve's end on the window wall; where the wall meets
+    the curve at theta < 90 degrees on the band's side, an end at s <= r / tan(theta) from that end
+    folds the band's first row too and the band mesher refuses the model by its own words (NO-MESH);
+    that plan holds no such end. The join's
     cavity is meshed by Delaunay with Gmsh's and Netgen's optimizers; on a few geometries (both
     planes' metal outlines identical in plan, a bump clipped by the cut's box) Gmsh 4.15.2's
     Netgen optimizer dies by SIGSEGV on zero-volume slivers of exactly coplanar nodes. The join's
