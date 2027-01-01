@@ -1510,10 +1510,19 @@ ServedEnergies ServeEnergies(mfem::ParMesh &mesh, const ServingRoute &route,
                                     ls, settings.models.t_um, true};
   const bool own = !section_fields.empty();  // a Maxwell run's (WR-R10)
   SectionApplicationBytes passing;           // the call's holders (log only)
-  auto apps = ApplySectionsAtStations(
-      mesh, stretches, run_rank, stations, sections, own ? section_fields : fields,
-      own ? std::span<const double>{} : excitation, walk, integrand, &passing);
+  std::vector<StretchApplication> apps;
+  try  // a stop one rank raises in the walk leaves it after the walk's last collective step
+  {
+    apps = ApplySectionsAtStations(
+        mesh, stretches, run_rank, stations, sections, own ? section_fields : fields,
+        own ? std::span<const double>{} : excitation, walk, integrand, &passing);
+  }
+  catch (const std::exception &e)
+  {
+    error = "the sections at their stations: " + std::string(e.what()) + "\n";
+  }
   part_end(2);
+  StopOnAnyRank(comm, error);  // told on every rank by name, before the hook reads a value
   for (const auto &[name, b] : sections.builds)  // the bytes by holder (log only)
   {
     const auto n = HeldBuildBytes(b);

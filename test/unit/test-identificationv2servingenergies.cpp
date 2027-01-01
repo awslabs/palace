@@ -2051,4 +2051,83 @@ TEST_CASE(
   CHECK(n[2] == n[3]);
 }
 
+TEST_CASE(
+    "IdentificationV2 serving A STOP ONE PROCESS RAISES IN THE SECTION PASS'S WALK is "
+    "told on every process by name, before and after the values' exchange",
+    "[identificationv2][Serial][Parallel]")
+{
+  // The section pass in the Maxwell form (its fields given apart, an integrand): a piece's
+  // values are the field's own, a station's group potentials 0. A first pass reads the
+  // highest process that evaluates a piece and the highest that reads a station; then a
+  // stop is planted there, in a piece's values (before the values' exchange, the walk's
+  // last collective step) and in a station's reading (after it): every process stops by the
+  // serving's name with that process's words. (A process left waiting for the others never
+  // ends: the case runs under the test's time limit.)
+  const auto s = SectionHomeRuns();
+  const ServingRunSettings settings = {Settings(), 4, 1.9};
+  auto serial = DeviceBox(6);
+  mfem::ParMesh mesh(MPI_COMM_WORLD, serial);
+  MPI_Comm comm = mesh.GetComm();
+  DeviceFields fields(mesh);
+  const int rank = Mpi::Rank(comm);
+  std::array<int, 2> at = {-1, -1};  // this process evaluated a piece; read a station
+  int planted = 0, where = -1;       // 1: in a piece's values, 2: in a station's reading
+  SectionIntegrand integrand;
+  integrand.piece = [&](const mfem::ParGridFunction *field, int cell,
+                        std::span<const mfem::IntegrationPoint> ip,
+                        const std::array<double, 3> &, const std::array<double, 3> &,
+                        std::span<double> values)
+  {
+    at[0] = rank;
+    if (planted == 1 && rank == where)
+    {
+      throw std::runtime_error("a piece's values refused here");
+    }
+    for (std::size_t q = 0; q < ip.size(); q++)
+    {
+      values[q] = field->GetValue(cell, ip[q]);
+    }
+  };
+  integrand.station = [&](std::size_t, std::size_t, std::size_t, const StoredBuild &build,
+                          std::span<const WallSubSegment>, std::span<const double>,
+                          std::vector<std::vector<PieceValues>> &, GroupPotentials &groups)
+  {
+    at[1] = rank;
+    if (planted == 2 && rank == where)
+    {
+      throw std::runtime_error("a station's reading refused here");
+    }
+    groups.potential.assign(static_cast<std::size_t>(build.stored.groups), 0.0);
+    groups.spread.assign(static_cast<std::size_t>(build.stored.groups), 0.0);
+  };
+  const auto serve = [&]()
+  {
+    std::string told;
+    try
+    {
+      ServeEnergies(mesh, s.route, Mpi::Root(comm) ? s.plan : ServingPlan(), Options(), {},
+                    {}, settings, {}, fields.pointers.size(), {}, fields.pointers,
+                    integrand);
+    }
+    catch (const std::runtime_error &e)
+    {
+      told = e.what();
+    }
+    return told;
+  };
+  REQUIRE(serve().empty());
+  Mpi::GlobalMax(2, at.data(), comm);
+  REQUIRE((at[0] >= 0 && at[1] >= 0));
+  const std::array<std::string, 2> words = {"a piece's values refused here",
+                                            "a station's reading refused here"};
+  for (planted = 1; planted <= 2; planted++)
+  {
+    where = at[planted - 1];
+    CAPTURE(planted, where);
+    CHECK(serve() == "IDENTIFICATION v2 STOP in the serving: the sections at their "
+                     "stations: " +
+                         words[planted - 1] + "\n");
+  }
+}
+
 }  // namespace palace::identv2

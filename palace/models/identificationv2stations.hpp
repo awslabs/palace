@@ -396,7 +396,9 @@ struct SectionApplicationBytes
 // count and partition given the same field. `excitation`: per field its largest potential
 // (the group spread's bar). Scalar fields; with `integrand` any fields it reads
 // (`excitation` then unread: it may be empty). `bytes`: its holders' bytes (log only;
-// null: not counted). Collective.
+// null: not counted). Collective. A stop this rank raises in it (its items, floods, pieces'
+// values or assembly) leaves it on this rank only, after the values' exchange, its last
+// collective step, which it still takes part in: the caller tells it on every rank.
 std::vector<StretchApplication> ApplySectionsAtStations(
     mfem::ParMesh &mesh, const std::vector<SectionStretch> &stretches,
     std::span<const int> rank_of, const std::vector<StretchStations> &stations,
