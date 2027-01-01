@@ -488,6 +488,32 @@ std::size_t StationPieceStart(std::size_t j, std::size_t n, std::size_t k)
   return (k == 0) ? 0 : j * n / k;
 }
 
+std::vector<PointReading>
+UnpackStationCurvatureReplies(std::span<const std::string> replies,
+                              std::span<const std::size_t> counts)
+{
+  if (replies.size() != counts.size())
+  {
+    throw std::runtime_error(
+        "identification v2 device stage: a call's station readings are "
+        "not one a piece");
+  }
+  std::vector<PointReading> out(replies.size());
+  for (std::size_t j = 0; j < replies.size(); j++)
+  {
+    SpreadReader from{replies[j]};
+    out[j].code = from.Vector<std::int8_t>();
+    out[j].kR = from.Vector<double>();
+    if (out[j].code.size() != counts[j] || out[j].kR.size() != counts[j] ||
+        from.at != replies[j].size())
+    {
+      throw std::runtime_error("identification v2 device stage: a piece's station readings "
+                               "came back short or long");
+    }
+  }
+  return out;
+}
+
 void SpreadStationCurvatures(
     const RootSpread &spread, double X, std::span<const ChainReading *const> readings,
     std::span<const std::size_t> stations,
@@ -516,18 +542,15 @@ void SpreadStationCurvatures(
   const auto run = [&]()
   {
     const std::vector<std::string> read = spread.Run(SpreadKind::kStationCurvature, items);
+    std::vector<std::size_t> counts;
+    for (const Piece &piece : pieces)
+    {
+      counts.push_back(piece.count);
+    }
+    const std::vector<PointReading> got = UnpackStationCurvatureReplies(read, counts);
     for (std::size_t j = 0; j < pieces.size(); j++)
     {
-      SpreadReader from{read.at(j)};
-      PointReading r;
-      r.code = from.Vector<std::int8_t>();
-      r.kR = from.Vector<double>();
-      if (r.code.size() != pieces[j].count || r.kR.size() != r.code.size())
-      {
-        throw std::runtime_error(
-            "identification v2 device stage: a chain's station readings came back short");
-      }
-      place(pieces[j].chain, pieces[j].first, r);
+      place(pieces[j].chain, pieces[j].first, got[j]);
     }
     pieces.clear(), items.clear(), bytes = 0;
   };

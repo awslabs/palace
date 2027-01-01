@@ -294,3 +294,37 @@ TEST_CASE("IdentificationV2 station curvature: a chain of 200,000 stations at 3,
   CHECK(SameBits(cut.code, all.code));
   CHECK(SameBits(cut.kR, all.kR));
 }
+
+TEST_CASE("IdentificationV2 station curvature: a call's replies are one a piece, each read "
+          "to its end",
+          "[identificationv2][Serial]")
+{
+  // Two pieces of one chain through the kernel: their replies read back are the whole
+  // reading's slices; a reply too few or too many, one short, one with a byte after its
+  // readings, or at the other piece's count, throws as a call that does not complete.
+  const std::vector<ChainReading> readings = Classify(HandChains());
+  const ChainReading &r = readings[0];
+  const double X = r.guard_X;
+  const std::vector<double> q = Coordinates(r, 40);
+  const std::vector<std::size_t> counts{25, 15};
+  const std::string a =
+      StationCurvatureKernel(PackStationCurvatureItem(X, r, std::span(q).subspan(0, 25)));
+  const std::string b =
+      StationCurvatureKernel(PackStationCurvatureItem(X, r, std::span(q).subspan(25, 15)));
+  const std::vector<PointReading> got =
+      UnpackStationCurvatureReplies(std::vector<std::string>{a, b}, counts);
+  REQUIRE(got.size() == 2);
+  PointReading cut;
+  Append(cut.code, got[0].code), Append(cut.code, got[1].code);
+  Append(cut.kR, got[0].kR), Append(cut.kR, got[1].kR);
+  const PointReading whole = Read(Guard(X), r, q);
+  CHECK(SameBits(cut.code, whole.code));
+  CHECK(SameBits(cut.kR, whole.kR));
+  using Replies = std::vector<std::string>;
+  for (const Replies &bad :
+       {Replies{a}, Replies{a, b, b}, Replies{a, b.substr(0, b.size() - 1)},
+        Replies{a + std::string(1, '\0'), b}, Replies{b, a}})
+  {
+    CHECK_THROWS_AS(UnpackStationCurvatureReplies(bad, counts), std::runtime_error);
+  }
+}
