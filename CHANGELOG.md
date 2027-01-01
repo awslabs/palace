@@ -19,6 +19,18 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
 
 #### Interface Changes
 
+  - THE FOURTH SYNC WITH PALACE MAIN (cad0236faf, the merge of PR 1130): what it changes for
+    the surface-participation correction. (1) PT-Scotch partitions the meshes (PR 1130): the
+    outputs of a run on more than one process move at solver accuracy. (2) A uniform driven
+    sweep with several excitations solves the excitations of a frequency before the next one
+    (PR 1397): the rows of `surface-participation.csv` and the fields of identification v2
+    follow that order, with the same values. (3) A self-consistent correction of an
+    eigenmode problem (parked, `"Developer"`) is refused unless
+    `config["Solver"]["Linear"]["DivFreeMaxIts"]` is 0: the divergence-free projection takes
+    the mass of the problem (PR 1340), so the corrected solve has none of its own. (4) The
+    STRUMPACK patch `strumpack_cholesky_fronts.diff` is re-cut over the selective inversion
+    patches of PR 1359 (a front factored by Cholesky is not inverted, as before). Our two
+    older tags which upstream now uses read "this branch's schema". SchemaVer 10-0-0
   - KEYS AND HASHES IN THE CSV OUTPUT TABLES WRITTEN AS WORDS: every cell of a key or hash
     column writes a full SHA-256 digest as `sha256:` followed by its 64 hexadecimal digits
     (several keys of one cell joined by `+`, each so; `-`, `MIXED` and the other words as
@@ -1974,7 +1986,7 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     only flag is `NO-RANGE`, and the end-of-run `NO-RANGE` count prints only when a range
     file is loaded. `"Coverage": {"ValidatedRegime"}` is a parked developer option (refused
     by name without `"Developer": true`; no range file is shipped). No value, solve,
-    marking or library changes. SchemaVer 8-0-0
+    marking or library changes. (this branch's schema 8-0-0)
   - THE CHECK OF A CONFIGURATION AGAINST ITS RESPONSE LIBRARY RUNS ONCE, AT LOAD, before
     the mesh is read, in the solve form and in `"PreflightOnly"`, and prints ONE message
     with every mismatch (quantity, the entry by its `Index`, `Type` and attributes, both
@@ -2066,7 +2078,7 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     bound compares the configured `Ls` (H/sq as written), inclusive: a sheet at exactly the
     bound was refused for about 6 % of characteristic lengths (the scaled `Ls` times its
     scale landed one unit in the last place above it), and the recorded served `Ls` values
-    are the configured numbers. SchemaVer 7-0-0
+    are the configured numbers. (this branch's schema 7-0-0)
   - Synchronized with *Palace* 0.20.0. The surface-response outputs follow its time-averaged
     energy convention ([PR 937](https://github.com/awslabs/palace/pull/937)): an energy of a
     complex (frequency-domain) field is the time average, one half of the Hermitian form,
