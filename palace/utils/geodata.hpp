@@ -7,6 +7,7 @@
 #include <cmath>
 #include <map>
 #include <memory>
+#include <string>
 #include <unordered_map>
 #include <unordered_set>
 #include <utility>
@@ -103,6 +104,14 @@ double ComputeReferenceLength(const std::unique_ptr<mfem::Mesh> &mesh, MPI_Comm 
 // meshes and it should not be deleted. The fine mesh hierarchy is owned by the user.
 void RefineMesh(const IoData &iodata, std::vector<std::unique_ptr<mfem::ParMesh>> &mesh,
                 NodalFields *fields = nullptr);
+
+// Mark a conforming mesh of simplices for refinement afresh, from its geometry only
+// (Mesh::Finalize with refine), as after each conformal refinement of the AMR loop: the
+// marks, and so the next refinement, are then the same for any number of processes and any
+// rebalance (mfem#5761). The marking reorders the vertices of the elements: the design
+// velocities `fields`, if any, are reassigned at their positions, and nothing else may live
+// on the mesh across this call. Collective.
+void MarkForRefinement(mfem::ParMesh &mesh, NodalFields *fields = nullptr);
 
 // Print parallel mesh statistics (element/vertex/edge/face counts, element size h, and
 // shape regularity kappa). When `full` is true, also prints the (refinement-invariant)
@@ -424,13 +433,31 @@ struct MeshEntityCounts
 // process has more than one: with fewer elements than processes, no partition does better.
 double GetImbalanceRatio(const mfem::ParMesh &mesh);
 
+// What RebalanceMesh did, the same on all processes: the imbalance ratio
+// (GetImbalanceRatio) before and after, and whether a rebalance was applied (moved; not
+// every element need change process). A conformal mesh which MFEM cannot move in parallel
+// keeps its distribution: its ratio after is the ratio before.
+struct RebalanceResult
+{
+  double ratio_before = 1.0, ratio_after = 1.0;
+  bool moved = false;
+  // Why a conformal mesh keeps its distribution.
+  std::string reason;
+};
+
+// The line reporting a rebalance which the tolerance `tol` called for, without its
+// indentation: the new ratio, or that the distribution was kept, and why.
+std::string RebalanceMessage(const RebalanceResult &result, double tol);
+
 // Helper function responsible for rebalancing the mesh, and optionally writing meshes from
-// the intermediate stages to disk. Returns the imbalance ratio before rebalancing. When
+// the intermediate stages to disk. Returns what was done (see RebalanceResult). When
 // `out_counts` is non-null and the adapted mesh is written, geometry-resolved counts are
 // filled on the root rank. Nonconforming vertex and edge counts must then be completed
-// collectively with CompleteMeshEntityCounts.
-double RebalanceMesh(const IoData &iodata, std::unique_ptr<mfem::ParMesh> &mesh,
-                     MeshEntityCounts *out_counts = nullptr, NodalFields *fields = nullptr);
+// collectively with CompleteMeshEntityCounts. The design velocities `fields`, if any, move
+// with the mesh.
+RebalanceResult RebalanceMesh(const IoData &iodata, std::unique_ptr<mfem::ParMesh> &mesh,
+                              MeshEntityCounts *out_counts = nullptr,
+                              NodalFields *fields = nullptr);
 
 // Complete true vertex and edge counts for a nonconforming mesh using distributed
 // lowest-order H1 and ND spaces. This is collective over the mesh communicator and must be

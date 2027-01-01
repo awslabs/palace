@@ -455,6 +455,14 @@ void BaseSolver::SolveEstimateMarkRefine(std::vector<std::unique_ptr<Mesh>> &mes
       {
         design_velocities->Update();
       }
+      if (fine_mesh.Conforming())
+      {
+        // Marked afresh, so the marks are the same with any rebalance and number of
+        // processes. The marking reorders the nodes: the design velocities are reassigned,
+        // but nothing else may live on the mesh across it, so the eigenvalue warm start is
+        // limited to nonconforming meshes.
+        mesh::MarkForRefinement(fine_mesh, design_velocities.get());
+      }
       UpdateAfterMeshChange(*mesh.back());
       for (mfem::Array<int> extra;
            fine_mesh.Nonconforming() && AddMarkedElements(*mesh.back(), extra);
@@ -476,14 +484,19 @@ void BaseSolver::SolveEstimateMarkRefine(std::vector<std::unique_ptr<Mesh>> &mes
 
     // Optionally rebalance and write the adapted mesh to file.
     {
-      const auto ratio_pre =
+      const auto result =
           mesh::RebalanceMesh(iodata, *mesh.back(), &mesh_counts, design_velocities.get());
-      if (ratio_pre > refinement.maximum_imbalance)
+      if (result.ratio_before > refinement.maximum_imbalance)
       {
-        const auto ratio_post = mesh::GetImbalanceRatio(*mesh.back());
-        Mpi::Print(" Rebalanced mesh: Ratio {:.3f} exceeded max. allowed value {:.3f} "
-                   "(new ratio = {:.3f})\n",
-                   ratio_pre, refinement.maximum_imbalance, ratio_post);
+        const auto message = mesh::RebalanceMessage(result, refinement.maximum_imbalance);
+        if (result.moved)
+        {
+          Mpi::Print(" {}\n", message);
+        }
+        else
+        {
+          Mpi::Warning(comm, "{}\n", message);
+        }
       }
       mesh.back()->Update();
       UpdateAfterMeshChange(*mesh.back());

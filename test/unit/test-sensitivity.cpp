@@ -1404,7 +1404,8 @@ nlohmann::json CubeConfig(const std::filesystem::path &mesh,
 }
 
 // The mesh of a configuration through the mesh pipeline, with its design velocities and an
-// optional adaptive refinement and rebalance.
+// optional adaptive refinement, marked afresh when conformal as in the AMR loop, and
+// rebalance.
 struct PipelineMesh
 {
   std::unique_ptr<IoData> iodata;
@@ -1441,6 +1442,10 @@ PipelineMesh ReadPipeline(const nlohmann::json &config, bool amr, bool rebalance
     {
       fields->Update();
     }
+    if (pmesh.Conforming())
+    {
+      mesh::MarkForRefinement(pmesh, fields);
+    }
   }
   if (rebalance)
   {
@@ -1469,8 +1474,8 @@ TEST_CASE_METHOD(palace::test::SharedTempDir, "Design velocities through the mes
 {
   // An affine velocity field is that of the nodes it is given at, through each change of
   // the mesh: curvature removal, element splitting and reordering, serial, region, uniform
-  // and adaptive refinement, the interface boundary elements, and rebalancing, and from an
-  // input mesh with hanging nodes.
+  // and adaptive refinement, the marking after a conformal refinement, the interface
+  // boundary elements, and rebalancing, and from an input mesh with hanging nodes.
   auto [type, order, nonconformal, remove_curvature, split, reorder, serial, box, rebalance,
         nc_input] = GENERATE(table<mfem::Element::Type, int, bool, bool, std::string, bool,
                                    int, bool, bool, bool>(

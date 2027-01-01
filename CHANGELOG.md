@@ -161,6 +161,13 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     current dipoles. The voltages in `port-V.csv` are those of the physical field instead of
     its periodic envelope.
     [PR 1415](https://github.com/awslabs/palace/pull/1415).
+  - Conformal AMR marks the mesh for refinement afresh, from its geometry, after every
+    refinement and on any number of processes. Before, a refinement kept the marks the
+    bisection hands down, except when a rebalance gathered the mesh and marked it afresh, so
+    the adapted mesh depended on the number of processes and on which steps rebalanced. It
+    no longer does: adapted meshes differ from before where a refinement was not followed by
+    a rebalance (on one process, or within `"MaximumImbalance"`), and have better shaped
+    elements there. [PR 1254](https://github.com/awslabs/palace/pull/1254).
 
 #### Performance Improvements
 
@@ -222,6 +229,17 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     change slightly, since refinement can mark different elements. The elapsed time report
     has new rows for the partition of the mesh and for moving its elements.
     [PR 1130](https://github.com/awslabs/palace/pull/1130).
+  - Conformal adapted meshes are rebalanced without being gathered: their elements move in
+    parallel, with their refinement marks, to the processes of the PT-Scotch partition,
+    instead of the whole mesh being gathered on the root process, partitioned and
+    distributed again. No process holds the mesh or its graph; the mesh is gathered only to
+    save it (`"SaveAdaptMesh"`). The partition is the same as that of the gathered mesh, and
+    results change only by round-off.
+    [PR 1254](https://github.com/awslabs/palace/pull/1254).
+  - Added an MFEM patch for [mfem/mfem#5755](https://github.com/mfem/mfem/pull/5755):
+    `ParMesh::Rebalance` with a partition for conforming meshes of triangles and
+    tetrahedra, which the parallel move needs; it also fixes the MPI requests of the 2D
+    `ParMesh::LocalRefinement`. [PR 1254](https://github.com/awslabs/palace/pull/1254).
 
 #### Bug Fixes
 
