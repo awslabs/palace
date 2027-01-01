@@ -1274,7 +1274,7 @@ constexpr std::uint32_t kHeaderTag = ModelFile::Tag("DHED"),
                         kWeightsTag = ModelFile::Tag("DWGT"),
                         kSamplingTag = ModelFile::Tag("DSMP"),
                         kLimitedTag = ModelFile::Tag("DLIM"),
-                        kModesTag = ModelFile::Tag("DMOD"),
+                        kModesTag = ModelFile::Tag("DMDU"),
                         kModesWindowTag = ModelFile::Tag("DMWN"),
                         kEnvRecordTag = substructuring::kEnvironmentRecordTag,
                         kRecordTag = ModelFile::Tag("DREC");
@@ -1798,7 +1798,8 @@ void DrivenSubstructureModel::AppendRecord(const std::string &path, const Record
 
 void DrivenSubstructureModel::WriteModes(const std::string &path) const
 {
-  // Each mode: λ, u on Γ, its pairings with the sources and with the port functionals.
+  // Each mode: λ, u on Γ, its pairings with the sources and with the port functionals
+  // (DMDU; the modes of three couplings each, DMOD, are not read).
   const std::size_t ne = excitations.size(), np = ports.size();
   std::vector<std::complex<double>> x;
   for (std::size_t m = 0; m < modal.Size(); m++)
