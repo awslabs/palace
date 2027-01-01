@@ -34,6 +34,7 @@
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/matchers/catch_matchers_string.hpp>
+#include "fem/integrator.hpp"
 #include "fem/mesh.hpp"
 #include "fixtures.hpp"
 #include "identificationv2fix3dtesting.hpp"
@@ -1416,18 +1417,17 @@ TEST_CASE_METHOD(palace::test::PerRankTempDir,
   REQUIRE(fs::remove(store / "process-library.json"));  // between the load and the serving
   std::vector<std::unique_ptr<Mesh>> meshes;
   meshes.push_back(std::make_unique<Mesh>(std::make_unique<mfem::ParMesh>(*seam.mesh)));
+  fem::DefaultIntegrationOrder::p_trial = seam.iodata.solver.order;  // the driver's set-up
   LaplaceOperator laplace(seam.iodata, meshes);
-  config::BoundaryPostData post = seam.iodata.boundaries.postpro;  // Palace's entries
-  std::map<int, std::string> types;
-  for (auto &[index, d] : post.dielectric)
+  std::map<int, std::string> types;  // the entries' Types, as the driver's table names them
+  for (const auto &[index, d] : seam.iodata.boundaries.postpro.dielectric)
   {
-    d.edge_distances.clear();
     types[index] = (d.type == InterfaceDielectric::SA)   ? "SA"
                    : (d.type == InterfaceDielectric::MS) ? "MS"
                                                          : "MA";
   }
-  SurfacePostOperator surf(post, ProblemType::ELECTROSTATIC, laplace.GetMaterialOp(),
-                           laplace.GetH1Space().Get(), laplace.GetNDSpace().Get());
+  SurfacePostOperator surf(seam.iodata, laplace.GetMaterialOp(), laplace.GetH1Space().Get(),
+                           laplace.GetNDSpace().Get());
   mfem::ParGridFunction phi(&laplace.GetH1Space().Get());
   mfem::FunctionCoefficient island([](const mfem::Vector &x)
                                    { return IslandPotential(x); });
@@ -1456,7 +1456,7 @@ TEST_CASE_METHOD(palace::test::PerRankTempDir,
   {
     stop = e.what();
   }
-  CHECK(stop.empty());
+  CHECK(stop == std::string());  // its words, if any
   const auto run_of = [&](const LibraryProcess &process)
   {
     return ElectrostaticSolvedRun(seam.iodata, request, laplace, laplace.GetMaterialOp(),
