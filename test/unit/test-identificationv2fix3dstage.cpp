@@ -283,6 +283,10 @@ TEST_CASE_METHOD(palace::test::PerRankTempDir,
   }
   INFO("run records by part and word " << nlohmann::json(words).dump());
   CHECK(records == 20);  // a run's record at each of the two parts
+  // THE BLIND SPOT AT 2 RANKS: a station piece from another rank counted twice leaves every
+  // run and record here bit-equal to the one-rank serving at 2 ranks (measured with that
+  // fault planted); it is seen at 4 and 8 ranks and
+  // by the driver cases at 2. The product gives no reader of a run's station pieces apart.
   if (P > 1)
   {
     CHECK(RunBits(s.runs) == reference_runs);
