@@ -281,7 +281,7 @@ struct MaxwellServingState
 // into `conductors_at`). A DRIVE of the chunk's own (its rule points) stays as it is.
 ChunkConsumer MaxwellChunkConsumer(MaxwellServingState &state);
 
-// THE WALLS' RELEASE (review 1's MAJOR-1): ServeMaxwellEnergies's hook after the stored
+// THE WALLS' RELEASE: ServeMaxwellEnergies's hook after the stored
 // models' give-back (ServingRunSettings::models_given_back): it clears state.walls, so that
 // no trim returns their pages and the section pass re-uses their blocks. Not collective;
 // it cannot throw.

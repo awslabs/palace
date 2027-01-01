@@ -1389,8 +1389,8 @@ TEST_CASE("IdentificationV2 Maxwell serving THE PREPARED WALLS: held from round 
   // MaxwellChunkConsumer prepares a build's wall where a placement of it is first read and
   // keeps it for the stage's later rounds (the two builds of the six central placements,
   // read a placement a round at the budget 1, all at once unbounded), through its last
-  // call to the stage's give-back; MaxwellWallsRelease then releases them (review 1's
-  // MAJOR-1: no trim returns their pages before the section pass; nothing after reads one).
+  // call to the stage's give-back; MaxwellWallsRelease then releases them (no trim
+  // returns their pages before the section pass; nothing after reads one).
   MPI_Comm comm = MPI_COMM_WORLD;
   const auto index = ReadStoreIndex(MaxwellStore(), MaxwellOptions());
   const auto settings = MaxwellSettings();
