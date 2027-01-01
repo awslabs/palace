@@ -3033,7 +3033,7 @@ std::string LibraryChangedWords(const HashRefusals &refused)
     return b.empty() ? s : s + ", the first " + *b.begin();
   };
   return fmt::format(
-      "; THE LIBRARY CHANGED UNDER THE RUN: builds refused at the serving by "
+      "; THE LIBRARY CHANGED: builds refused at the serving by "
       "the store's hash checks, summed over the ranks, {} (an entry.json other "
       "than the one the store read checked before the solve), {} (an archive "
       "other than the one its entry.json pins: changed since it was written): "

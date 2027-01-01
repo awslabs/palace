@@ -1380,26 +1380,30 @@ checked, and a changed library costs its builds, never the run after its solve. 
 read before the solve checks each entry.json against the sha256 its index row pins. Every
 later read checks its bytes before any parse: the serving reads each held 3D build's
 entry.json again (after the solve) and compares its sha256 with that pin right after the
-read; each read of an archive (the lookup's contacts read of a candidate before the solve, a
-stored model's and a section's full read at the serving) hashes the bytes it parses, read
+read; each read of an archive (the lookup's contacts read of a candidate before the solve,
+a stored model's and a section's full read at the serving) hashes the bytes it parses, read
 once, against the sha256 its entry.json pins. A build refused by a hash check, `JSON-SHA`
-(its entry.json is no longer the one checked before the solve, or the serving cannot read
-the index) or `NPZ-SHA` (its archive is not the one its entry.json pins: changed since it
-was written), serves nothing; a file that cannot be read (removed, unreadable) is refused
-by the same check with the word `UNREADABLE`. A placement whose candidate is refused is
-served by its next candidate where there is one, else raw by STAMP; a section's pieces
-likewise. The stage's line (the stored models', the section pass's) counts those builds by
-each check's name after the words `THE LIBRARY CHANGED UNDER THE RUN`: the holds summed over
-the processes, the distinct builds, the unreadable and the first by name; a warning says it
-once a stage; the lookup's line counts its own refusals the same way; an unchanged library
-prints none of it. The served builds' records (MA's numbers, the stored entry's list and
-key) come from what the store read checked, kept on the root (about 6.7 MB for a library of
-2,121 3D builds and 22,545 sections): no index and no entry.json is read for them after
-the solve. A change after the stage read a build can still reach a later batch of the same
-run (a driven or eigenmode run of several batches reads its builds again: refused from that
-batch on, told on that batch's line). The archive's hash costs about 1 s a GB a process
-with the CPU's SHA-2 instructions (measured on an aarch64 Neoverse V1 core); a build
-without that hardware path takes the portable routine, 7 to 8 times slower.
+(its entry.json is no longer the one checked before the solve, the serving cannot read the
+index, or the index no longer lists it) or `NPZ-SHA` (its archive is not the one its
+entry.json pins: changed since it was written), serves nothing; a file that cannot be read
+(removed, unreadable) is refused by the same check with the word `UNREADABLE`. A placement
+whose candidate is refused is served by its next candidate where there is one, else raw by
+STAMP; a section's pieces likewise. The stage's line (the stored models', the section
+pass's) counts those builds by each check's name after the words `THE LIBRARY CHANGED`: the
+holds summed over the processes, the distinct builds, the unreadable and the first by name;
+a warning says it once a stage; the lookup's line counts its own refusals the same way; an
+unchanged library prints none of it. The served builds' records (MA's numbers, the stored
+entry's list and key) come from what the store read checked, kept on the root (about 6.7 MB
+for a library of 2,121 3D builds and 22,545 sections): no index and no entry.json is read
+for them after the solve. A change after the stage read a build can still reach a later
+batch of the same run (a driven or eigenmode run of several batches reads its builds again:
+refused from that batch on, told on that batch's line). The archive's hash costs about 1 s
+a GB a process with the CPU's SHA-2 instructions (measured on an aarch64 Neoverse V1 core);
+a build without that hardware path takes the portable routine, 7 to 8 times slower. A run
+takes t, R and a Maxwell run's metal thickness from the process the load read (the root's
+one read of the index, broadcast to every process; an index that cannot be read or parsed
+there stops the run by name before the solve), never from the index read again: a Maxwell
+run no longer re-reads the index a batch.
 
 **GROUP-UNMAPPED, for a designer.** A 3D owner reads GROUP-UNMAPPED when the stored model
 within t has a conductor group none of whose contacts, placed on the device, lies on a

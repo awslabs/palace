@@ -4136,19 +4136,22 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     read, refuses the build (NPZ-SHA); the developer option that alone asked for that check
     is removed. A 3D build's entry.json read at the serving is compared with the pin the
     store read checked right after the read, before any parse (JSON-SHA, as where it cannot
-    be read or the serving cannot read the index). A build so refused serves nothing: its
-    placements go to their next candidate or raw by the tables' existing word (STAMP), its
-    section pieces likewise; the stage's line counts such builds by each check's name (the
-    holds summed over the processes, the distinct builds, the unreadable, the first by name)
-    after the words THE LIBRARY CHANGED UNDER THE RUN, and a warning says it once a stage; the
-    lookup's line says its own refusals (none of it for an unchanged library). The served
-    builds' records (MA's numbers, the stored entry's list and key; 3D builds and sections
-    alike) come from the store read's checked entries on the root (about 6.7 MB for 2,121 3D
-    builds and 22,545 sections), no index and no file read for them after the solve: an
-    entry.json re-made, or the index removed, while the stage holds the builds no longer
-    stops the run after its solve, and the records are the unchanged run's. Every output is
-    unchanged for a library that does not change; the records' stage line counts the builds
-    answered from the checked entries.
+    be read, the serving cannot read the index or the index no longer lists it). A build so
+    refused serves nothing: its placements go to their next candidate or raw by the tables'
+    existing word (STAMP), its section pieces likewise; the stage's line counts such builds
+    by each check's name (the holds summed over the processes, the distinct builds, the
+    unreadable, the first by name) after the words THE LIBRARY CHANGED, and a warning says it
+    once a stage; the lookup's line says its own refusals (none of it for an unchanged
+    library). The served builds' records (MA's numbers, the stored entry's list and key; 3D
+    builds and sections alike) come from the store read's checked entries on the root (about
+    6.7 MB for 2,121 3D builds and 22,545 sections), no index and no file read for them after
+    the solve: an entry.json re-made, or the index removed, while the stage holds the builds
+    no longer stops the run after its solve, and the records are the unchanged run's. Every
+    output is unchanged for a library that does not change; the records' stage line counts
+    the builds answered from the checked entries. A run takes t, R and a Maxwell run's metal
+    thickness from the process the load read (the root's one read of the index, broadcast;
+    an index that cannot be read or parsed there stops the run by name before the solve),
+    never from the index read again: a Maxwell run no longer re-reads the index a batch.
 
   - THE CUT'S CURE AT A JOINT (the far recipe `p10b-recipe-13` / `-14`, its definition amended:
     every owned end inside a metal curve is a station, but an end whose station would fold the

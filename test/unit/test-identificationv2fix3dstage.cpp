@@ -924,7 +924,7 @@ void CheckRefusedBy(const ChangedRun &c, std::size_t k, bool unreadable = false)
   CHECK(c.refused.builds[k] == k1);  // one build, named alike on every rank
   CHECK(c.refused.builds[1 - k].empty());
   CHECK_THAT(said,
-             Catch::Matchers::ContainsSubstring("THE LIBRARY CHANGED UNDER THE RUN") &&
+             Catch::Matchers::ContainsSubstring("; THE LIBRARY CHANGED: builds refused") &&
                  Catch::Matchers::ContainsSubstring(
                      fmt::format("{} {:.0f} holds of 1 build", kHashChecks[k], held)) &&
                  Catch::Matchers::ContainsSubstring(", the first " + K1Row().name + " (") &&
@@ -1131,7 +1131,7 @@ TEST_CASE("IdentificationV2 fix3d stage THE TWO STAGE LINES BY KNOWN ANSWER: the
                               "over the ranks; 0.250 GB given back after them, summed over "
                               "the ranks)";
   CHECK(SectionPassStageLine(2.0, 1, 2.0, 0.25e9, HashRefusals{}) == section);
-  const std::string head = "; THE LIBRARY CHANGED UNDER THE RUN: builds refused at the "
+  const std::string head = "; THE LIBRARY CHANGED: builds refused at the "
                            "serving by the store's hash checks, summed over the ranks, ";
   const std::string tail = ": nothing of them served, their pieces served by the next "
                            "candidate or raw";
