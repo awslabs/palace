@@ -4169,6 +4169,14 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     the same cuts, so no output changes; a call that cannot be read is read on the root as
     before. The device stage's units line counts the own rows and those read on other
     processes.
+  - THE MATCHING'S METAL QUERY BY LAYER, AND THE MESH FILE READ ONCE A PASS: the box query
+    of the metal near a piece (the station lists, the split, the preflight) visits, for each
+    layer it names, a tree of that layer's metal triangles instead of the tree of every kept
+    triangle; the same triangles are kept in the same order, so no output changes. The
+    preflight records the mesh file's sha256 that the device stage read in the same pass
+    instead of reading the whole file again; the recorded value is unchanged. A new line
+    names the matching's parts on the root with their seconds (the mesh file's hash, the
+    station check and the pass's dump among them) and what lies outside every stage.
 
 #### Bug Fixes
 
