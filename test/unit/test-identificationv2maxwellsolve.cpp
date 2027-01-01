@@ -18,6 +18,7 @@
 #include <mfem.hpp>
 #include <catch2/catch_test_macros.hpp>
 #include <nlohmann/json.hpp>
+#include "cutcellruletesting.hpp"
 #include "fixtures.hpp"
 #include "models/identificationv2.hpp"
 #include "models/identificationv2cellread.hpp"
@@ -378,8 +379,9 @@ TEST_CASE("IdentificationV2 Maxwell solve MXT-11 THE DEVICE CELLS' RULES ONCE A 
   std::vector<ServedRecord> apart = mine, together = mine;
   for (std::size_t F = 0; F < 4; F++)
   {
-    DeviceCellEnergies(nd, MaxwellCellIntegrand(*fields[F].re, *fields[F].im), eps,
-                       cells[F], 3.0, F, apart);
+    identv2::testing::DeviceCellEnergies(nd,
+                                         MaxwellCellIntegrand(*fields[F].re, *fields[F].im),
+                                         eps, cells[F], 3.0, F, apart);
   }
   const auto cells_of = [&cells](std::size_t F) { return cells.at(F); };
   const MaxwellDeviceCellCounts n =

@@ -15,6 +15,7 @@
 #include <vector>
 #include <mfem.hpp>
 #include <catch2/catch_test_macros.hpp>
+#include "cutcellruletesting.hpp"
 #include "models/cutcellrule.hpp"
 #include "models/identificationv2maxwelltotals.hpp"
 #include "utils/communication.hpp"
@@ -159,7 +160,7 @@ TEST_CASE("IdentificationV2 Maxwell cell energies equal GetVectorValue's through
       }
       const std::vector<int> slots = {0, 1, 2, 3, 4};
       const auto rules =
-          cutcell::BuildPartitionCellRules(fespace, segments, 0.07, 1e-12, slots);
+          cutcell::testing::BuildPartitionCellRules(fespace, segments, 0.07, 1e-12, slots);
       mfem::Vector e, d(dim);
       const cutcell::CellIntegrand reference =
           [&](mfem::ElementTransformation &T, const mfem::DenseMatrix &eps)
@@ -171,9 +172,10 @@ TEST_CASE("IdentificationV2 Maxwell cell energies equal GetVectorValue's through
         eps.Mult(e, d);
         return identv2::MaxwellWhole(re, e * d);
       };
-      const auto a = cutcell::ApplyPartitionCellRules(
+      const auto a = cutcell::testing::ApplyPartitionCellRules(
           rules, fespace, identv2::MaxwellCellIntegrand(E_re, E_im), Epsilon);
-      const auto b = cutcell::ApplyPartitionCellRules(rules, fespace, reference, Epsilon);
+      const auto b =
+          cutcell::testing::ApplyPartitionCellRules(rules, fespace, reference, Epsilon);
       REQUIRE(a.size() == b.size());
       std::size_t different = 0, nonzero = 0;
       for (std::size_t k = 0; k < a.size(); k++)
@@ -279,10 +281,10 @@ TEST_CASE(
       }
       const std::vector<int> slots = {0, 1, 2, 3, 4};
       const auto rules =
-          cutcell::BuildPartitionCellRules(fespace, segments, 0.07, 1e-12, slots);
-      const auto ra = cutcell::ApplyPartitionCellRules(
+          cutcell::testing::BuildPartitionCellRules(fespace, segments, 0.07, 1e-12, slots);
+      const auto ra = cutcell::testing::ApplyPartitionCellRules(
           rules, fespace, identv2::MaxwellCellIntegrand(a_re, a_im), Epsilon);
-      const auto rb = cutcell::ApplyPartitionCellRules(
+      const auto rb = cutcell::testing::ApplyPartitionCellRules(
           rules, fespace, identv2::MaxwellCellIntegrand(b_re, b_im), Epsilon);
       const auto n = static_cast<std::size_t>(rules.work.elements);
       for (const std::size_t count : {std::size_t(1), std::size_t(3), n + 1})

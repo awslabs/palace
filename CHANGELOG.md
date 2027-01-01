@@ -4126,10 +4126,12 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     element's rules from the source before. The count of rule points past the table's bound
     is read from the table the group's sources share. A cut-cell integrand that throws on
     one process now stops every process with the same message, where the held rules' apply
-    left the other processes waiting. Six forms keep no caller in a run and stay as the unit
-    cases' references: DeviceCellRules (fresh, and from another source's held rules),
-    DeviceCellEnergies on held rules, RebuildPartitionCellRules, BuildPartitionCellRules,
-    ApplyPartitionCellRules and PotentialDensity of a potential alone.
+    left the other processes waiting. The forms no run calls have left the product:
+    DeviceCellRules (fresh, and from another source's held rules), DeviceCellEnergies (on
+    held rules, and on its own), RebuildPartitionCellRules, BuildPartitionCellRules,
+    ApplyPartitionCellRules, PartitionCellEnergies, CellEnergies and PotentialDensity of a
+    potential alone; the unit cases hold their references in a test header, made of the
+    rules' build loop with a sink that keeps every element and its per-element energies.
   - THE EDGE STAGE'S COMMON SUBDIVISION CHEAPER ON THE ROOT, AND THE STORE READ'S LINE
     READS ITS BLOCKS APART: a subdivision's incidences are placed by their lower nodes and
     sorted node by node, its split edges' sub-edges are merged into the others instead of

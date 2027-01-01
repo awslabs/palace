@@ -405,7 +405,7 @@ struct ServedRecord
   std::int64_t run = -1;
   std::vector<std::array<double, kServedTypes>> units;
   std::string cell_word;
-  // Its device cells' energy formed (DeviceCellEnergies: a slot of the record occurs); a
+  // Its device cells' energy formed (DeviceCellEnergiesStreamed: a slot of it occurs); a
   // D-READ record without it stays out of E_cons (WR-R17 (3)).
   bool cell_device_evaluated = false;
   // It holds a target region at Type T (HoldsTargetRegion over the Type's slots: unboxed,
