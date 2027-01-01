@@ -3541,6 +3541,107 @@ TEST_CASE("IdentificationV2 serving THE POTENTIALS' DEVICE CELLS HOLD ONE BLOCK 
   }
 }
 
+TEST_CASE("IdentificationV2 serving THE DEVICE CELLS' RECORD OF SEVERAL SLOTS: its sums "
+          "take the slots' energies in the slots' order, bit for bit the held form's",
+          "[identificationv2][Serial][Parallel]")
+{
+  // Tetrahedra of [0, 1]^2 x [0, 0.5] (order 2) cut by six short lines of segments, a slot
+  // each (radius 0.05); four potentials on the space, each a part whose six slots serve ONE
+  // record. A record's numbers are sums of six slot energies of unlike bits: the streamed
+  // records (DeviceCellEnergiesStreamed, the serving's) are bit for bit the held form's
+  // (identv2::testing::DeviceCellEnergies), whose sums are the slots' energies in the
+  // slots' order; and for at least one part the same sums in the reverse order differ in a
+  // bit (the case's power: records summed in another order fail it).
+  const MPI_Comm world = Mpi::World();
+  const bool root = Mpi::Root(world);
+  const auto bits = [](double x) { return std::bit_cast<std::uint64_t>(x); };
+  auto serial =
+      mfem::Mesh::MakeCartesian3D(8, 8, 4, mfem::Element::TETRAHEDRON, 1.0, 1.0, 0.5);
+  mfem::ParMesh mesh(world, serial);
+  mfem::H1_FECollection fec(2, 3);
+  mfem::ParFiniteElementSpace S(&mesh, &fec);
+  const cutcell::Permittivity eps = [](int, mfem::DenseMatrix &e)
+  {
+    e.SetSize(3);
+    e = 0.0;
+    e(0, 0) = 2.0, e(1, 1) = 3.0, e(2, 2) = 5.0;
+  };
+  DeviceCells c;
+  for (int line = 0; line < 6; line++)
+  {
+    for (int k = 0; k < 3 + line % 2; k++)
+    {
+      c.segments.push_back({line,
+                            {0.1 + 0.07 * k + 0.013 * line, 0.08 + 0.15 * line, 0.26},
+                            {0.07, 0.01 * (line % 3), 0.0}});
+    }
+  }
+  c.slots = {0, 1, 2, 3, 4, 5};
+  c.radius = 0.05, c.tie_tolerance = 1e-12;
+  ShareDeviceCellSlots(world, c);
+  constexpr std::size_t parts = 4;
+  std::vector<std::unique_ptr<mfem::ParGridFunction>> phi;
+  std::vector<cutcell::CellIntegrand> q;
+  std::vector<std::vector<std::int64_t>> record;
+  std::vector<ServedRecord> mine;
+  for (std::size_t f = 0; f < parts; f++)
+  {
+    phi.push_back(std::make_unique<mfem::ParGridFunction>(&S));
+    mfem::FunctionCoefficient g(
+        [f](const mfem::Vector &x)
+        { return std::sin(x(0) + 0.3 * f) * x(1) + f * x(2) * x(0); });
+    phi.back()->ProjectCoefficient(g);
+    q.push_back(cutcell::testing::PotentialDensity(*phi.back()));
+    // The six slots' one record: part f's.
+    record.emplace_back(c.slots.size(), static_cast<std::int64_t>(f));
+    if (root)
+    {
+      ServedRecord &r = mine.emplace_back();
+      r.record.field.field = static_cast<std::int32_t>(f);
+      r.cell_word = kCellReadWord;
+    }
+  }
+  // The held form a part at a time (an integrand of its own), each part's slots' energies
+  // beside it; then the serving's one stream of the four parts.
+  const auto held = identv2::testing::DeviceCellRules(S, c, 0);
+  std::vector<ServedRecord> reference = mine, streamed = mine;
+  std::vector<std::vector<std::array<double, 2>>> e;
+  for (std::size_t f = 0; f < parts; f++)
+  {
+    const auto qf = cutcell::testing::PotentialDensity(*phi[f]);
+    identv2::testing::DeviceCellEnergies(held, S, qf, eps, record[f], 3.0, f, reference);
+    e.push_back(cutcell::testing::ApplyPartitionCellRules(held, S, qf, eps));
+  }
+  DeviceCellEnergiesStreamed(S, q, eps, c, record, 3.0, 0, streamed);
+  int order_shows = 0;
+  for (std::size_t f = 0; f < parts; f++)
+  {
+    INFO("part " << f);
+    REQUIRE(e[f].size() == c.slots.size());
+    std::array<double, 2> forward{}, reverse{};
+    for (std::size_t i = 0; i < e[f].size(); i++)
+    {
+      const std::size_t j = e[f].size() - 1 - i;
+      forward[0] += e[f][i][0], forward[1] += e[f][i][1];
+      reverse[0] += e[f][j][0], reverse[1] += e[f][j][1];
+    }
+    const double device = 3.0 * forward[1], bar = 3.0 * std::abs(forward[1] - forward[0]);
+    order_shows += (bits(device) != bits(3.0 * reverse[1]) ||
+                    bits(bar) != bits(3.0 * std::abs(reverse[1] - reverse[0])));
+    if (root)
+    {
+      const auto &a = reference[f].record, &b = streamed[f].record;
+      CHECK((reference[f].cell_device_evaluated && streamed[f].cell_device_evaluated));
+      CHECK(a.cell_device > 0.0);
+      CHECK((bits(a.cell_device) == bits(device) && bits(a.cell_bar) == bits(bar)));
+      CHECK((bits(b.cell_device) == bits(a.cell_device) &&
+             bits(b.cell_bar) == bits(a.cell_bar) &&
+             bits(b.cell_device_d) == bits(a.cell_device_d)));
+    }
+  }
+  CHECK(order_shows > 0);
+}
+
 TEST_CASE("IdentificationV2 serving THE ROOT'S PER-PART WEDGES AND CONTACT COUNTS of the "
           "serving's run: each of three parts its own",
           "[identificationv2][Serial]")
