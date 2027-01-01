@@ -1479,6 +1479,8 @@ TEST_CASE_METHOD(palace::test::PerRankTempDir,
   CHECK(bits(kept.settings.models.t_um) == bits(at_load.settings.models.t_um));
   CHECK(bits(kept.settings.models.walk.tau) == bits(at_load.settings.models.walk.tau));
   CHECK(at_load.settings.R_um == 1.9);
+  // The block names no "StoredModelPlacing": the run places by energy (the default).
+  CHECK(kept.placing.mode == StoredModelPlacing::kByEnergy);
 }
 
 TEST_CASE_METHOD(
