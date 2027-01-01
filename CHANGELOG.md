@@ -4183,8 +4183,9 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     is removed. A 3D build's entry.json read at the serving is compared with the pin the
     store read checked right after the read, before any parse (JSON-SHA, as where it cannot
     be read, the serving cannot read the index or the index no longer lists it). A build so
-    refused serves nothing: its placements go to their next candidate or raw by the tables'
-    existing word (STAMP), its section pieces likewise; the stage's line counts such builds
+    refused serves nothing: its placements go to their next candidate or raw by a word of
+    their own in every table, the refusing check's name (JSON-SHA or NPZ-SHA; STAMP keeps its
+    meaning alone), its section pieces likewise; the stage's line counts such builds
     by each check's name (the holds summed over the processes, the distinct builds, the
     unreadable, the first by name) after the words THE LIBRARY CHANGED, and a warning says it
     once a stage; the lookup's line says its own refusals (none of it for an unchanged

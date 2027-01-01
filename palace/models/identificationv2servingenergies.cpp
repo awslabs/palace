@@ -424,10 +424,12 @@ std::string ModelMalformed(const StoredBuild &build)
 }
 
 // THE TABLES' WORD OF A PLACEMENT LEFT RAW BECAUSE THE SERVING REFUSED ITS BUILD BY A HASH
-// CHECK (kHashChecks; a designer-visible word for them is the user's to choose; the
-// stage's line names the check): the existing word for both, on this one line.
-const std::map<std::string, std::string> kHashRefusalTableWord = {
-    {kHashChecks[0], "STAMP"}, {kHashChecks[1], "STAMP"}};
+// CHECK (kHashChecks): the refusing check's own name, a word of its own for a library that
+// changed under the run (JSON-SHA, NPZ-SHA); STAMP keeps its meaning alone.
+bool HashRefusalWord(const std::string &word)
+{
+  return word == kHashChecks[0] || word == kHashChecks[1];
+}
 
 }  // namespace
 
@@ -462,12 +464,9 @@ void TakeStoredModel(ServedPlacement &sp, HeldEntries &held, const fs::path &sto
       out.by = ServedBy::kSectionUnanchored, out.word = kNoSharedGroupWord;
       return;
     }
-    const auto hash = std::find_if(w.begin(), w.end(), [](const std::string &x)
-                                   { return kHashRefusalTableWord.contains(x); });
+    const auto hash = std::find_if(w.begin(), w.end(), HashRefusalWord);
     out.by = ServedBy::kRaw;
-    out.word = (hash != w.end())       ? kHashRefusalTableWord.at(*hash)
-               : (!built && not_built) ? "NOT-BUILT"
-                                       : "STAMP";
+    out.word = (hash != w.end()) ? *hash : (!built && not_built) ? "NOT-BUILT" : "STAMP";
     return;
   }
   const ServedCandidate &c = sp.candidates[static_cast<std::size_t>(sp.taken)];
