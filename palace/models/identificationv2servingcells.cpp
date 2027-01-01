@@ -170,6 +170,9 @@ void KeepSegmentsOfReach(SurfaceCells &cells, const std::vector<std::uint8_t> &w
   {
     owner(static_cast<std::size_t>(s)) = 1;
   }
+  // Implied by the grid's loop, said as the set is defined: AddDeviceKeyBlocks adds each
+  // wanted segment's box, widened by R + delta, to the blocks the grid holds, so every
+  // wanted segment has an entry there.
   for (std::size_t s = 0; s < wanted.size(); s++)
   {
     owner(s) = (wanted[s] != 0) ? 1 : owner(s);

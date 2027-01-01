@@ -237,7 +237,9 @@ bool Reached(const cutcell::RulesReach &reach, const Point3 &a, const Point3 &b)
 
 // The reach a list is cut to for the rules on the mesh's local elements (DevicePiecesOf);
 // `floor` (DeviceSegmentsScale of the whole list where g holds some of its segments; else
-// 1) joins the scale.
+// 1) joins the scale. The floor guards rounding only: a segment's ends lie on its chain's
+// piece and every process keeps every chain's nodes, so the nodes' share bounds the
+// segments' but for the rounding of a point along a piece.
 cutcell::RulesReach DeviceReach(const owners::OwnerGeometry &g, const mfem::ParMesh &mesh,
                                 double floor)
 {
