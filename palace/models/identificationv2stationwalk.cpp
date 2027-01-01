@@ -601,7 +601,7 @@ std::vector<StretchApplication> ApplySectionsAtStations(
     std::span<const int> rank_of, const std::vector<StretchStations> &stations,
     const HeldEntries &held, std::span<const mfem::ParGridFunction *const> fields,
     std::span<const double> excitation, const StationWalkSettings &settings,
-    const SectionIntegrand &integrand)
+    const SectionIntegrand &integrand, SectionApplicationBytes *bytes)
 {
   MPI_Comm comm = mesh.GetComm();
   const int size = Mpi::Size(comm), rank = Mpi::Rank(comm);
@@ -703,6 +703,8 @@ std::vector<StretchApplication> ApplySectionsAtStations(
   }
   // THE SEEDS (one per item end), located; each found seed starts its item in the holding
   // cell's rank.
+  SectionApplicationBytes counted;  // the holders' bytes (log only)
+  counted.seeds = 8.0 * static_cast<double>(seeds.size() + records.size());
   WalkMesh walk(mesh);
   const double knot_unit = WalkedKnotUnit(mesh);  // the walls census's band (collective)
   std::vector<std::vector<double>> to(size);
@@ -722,6 +724,7 @@ std::vector<StretchApplication> ApplySectionsAtStations(
     DistributedPointLocator locator(mesh, 3, 0, &PointsAcceptedByImageOnRank(),
                                     DistributedPointLocator::kCellLengthFromMesh);
     const auto found = locator.Locate(xyz, nullptr, false);
+    counted.tables += locator.HeldBytes();
     for (std::size_t i = 0; i < n; i++)
     {
       if (found.owners[i] < size && found.elements[i] >= 0)
@@ -733,8 +736,16 @@ std::vector<StretchApplication> ApplySectionsAtStations(
       }
     }
   }
+  std::vector<double>().swap(seeds);  // the seeds and their records: no reader after this
+  std::vector<double>().swap(records);
   SegmentWalker walker(walk, settings.delta_out);
   WalkSegments(walker, std::move(to), comm);
+  for (const auto &item : walker.items)
+  {
+    counted.walked +=
+        static_cast<double>(sizeof(int) * (item.visited.size() + item.forwarded.size()) +
+                            sizeof(item.pieces[0]) * item.pieces.size());
+  }
   // THE PER-PIECE VALUES (design note 7.4 (2)): each held piece evaluated by its cell's
   // rank at its p + 1 parameters, every field; one record a piece to the item's owner: id,
   // t0, t1, then the values field after field.
@@ -779,30 +790,56 @@ std::vector<StretchApplication> ApplySectionsAtStations(
       r.insert(r.end(), knot.begin(), knot.end());  // the walls census's report
     }
   }
+  std::vector<SegmentItem>().swap(walker.items);  // the walked lists: no reader after this
+  walker.slot_of.clear();
+  for (const auto &r : to)
+  {
+    counted.sent += 8.0 * static_cast<double>(r.size());
+  }
+  counted.at_exchange = 8.0 * static_cast<double>(seeds.capacity() + records.capacity()) +
+                        static_cast<double>(sizeof(SegmentItem) * walker.items.capacity());
+  for (const auto &item : walker.items)
+  {
+    counted.at_exchange += static_cast<double>(
+        sizeof(int) * (item.visited.capacity() + item.forwarded.capacity()) +
+        sizeof(item.pieces[0]) * item.pieces.capacity());
+  }
   const auto from = Exchange(std::move(to), comm);
-  // Per owned item its pieces, sorted by (t0, t1, values): the order every partition gives.
-  const std::size_t record = 3 + F * m + kWalkedKnotPieceValues;
-  std::vector<std::vector<std::vector<double>>> pieces(owned.size());
+  for (const auto &r : from)
+  {
+    counted.got += 8.0 * static_cast<double>(r.size());
+  }
+  // Per owned item its pieces, each its record in `from` after its id (held once there),
+  // sorted by (t0, t1, values) as the records' own vectors compare (std::vector's <=>): the
+  // order every partition gives.
+  const std::size_t record = 3 + F * m + kWalkedKnotPieceValues, length = record - 1;
+  std::vector<std::vector<const double *>> pieces(owned.size());
   for (const auto &r : from)
   {
     for (std::size_t k = 0; k + record <= r.size(); k += record)
     {
-      pieces[static_cast<std::size_t>(r[k])].emplace_back(r.begin() + k + 1,
-                                                          r.begin() + k + record);
+      pieces[static_cast<std::size_t>(r[k])].push_back(r.data() + k + 1);
     }
   }
+  const auto before = [length](const double *a, const double *b)
+  { return std::lexicographical_compare_three_way(a, a + length, b, b + length) < 0; };
   for (auto &p : pieces)
   {
-    std::sort(p.begin(), p.end());
+    std::sort(p.begin(), p.end(), before);
+    counted.pieces += static_cast<double>(sizeof(p[0]) * p.size());
+  }
+  counted.tables += walk.HeldBytes();
+  if (bytes != nullptr)
+  {
+    *bytes = counted;
   }
   const auto values = [&](std::size_t id, std::size_t fi)
   {
     std::vector<PieceValues> out;
-    for (const auto &p : pieces[id])
+    for (const double *p : pieces[id])
     {
       out.push_back(
-          {p[0], p[1],
-           std::vector<double>(p.begin() + 2 + fi * m, p.begin() + 2 + (fi + 1) * m)});
+          {p[0], p[1], std::vector<double>(p + 2 + fi * m, p + 2 + (fi + 1) * m)});
     }
     return out;
   };
@@ -819,6 +856,7 @@ std::vector<StretchApplication> ApplySectionsAtStations(
     list[o.a].push_back(id);
   }
   const double clip_bar = settings.delta_out / ls;
+  std::vector<std::vector<double>> reports;  // a sub-segment's pieces' census reports
   // THE SECTIONS' CONTACT RUNS (WR-R27; the Maxwell route's unit), once a build: its SMP's
   // intervals by the entry's rep_conductors; a build whose runs cannot be formed: none.
   std::map<std::string, std::optional<std::vector<ContactRun>>> contact_runs;
@@ -864,8 +902,17 @@ std::vector<StretchApplication> ApplySectionsAtStations(
       app.knot_edges[j] = WalkedKnotEdges(
           b.stored.X, subs[ai],
           FrameOfStation(st[j], s.metal_side, SectionStationSz(s.substrate_side)), ls,
-          knot_unit, [&](std::size_t u) -> const std::vector<std::vector<double>> &
-          { return pieces[walls[ai][j][u]]; });
+          knot_unit,
+          [&](std::size_t u) -> const std::vector<std::vector<double>> &
+          {  // each piece's report alone (WalkedKnotEdge reads a record's last values)
+            const auto &p = pieces[walls[ai][j][u]];
+            reports.resize(p.size());
+            for (std::size_t q = 0; q < p.size(); q++)
+            {
+              reports[q].assign(p[q] + length - kWalkedKnotPieceValues, p[q] + length);
+            }
+            return reports;
+          });
     }
     // The electrostatic route's check reads the contact runs of the section's SMP; an entry
     // without one has none to read (in a run it is GROUPS before the walk): not checked.
@@ -1002,6 +1049,22 @@ std::vector<StretchApplication> ApplySectionsAtStations(
           sf.amplitudes = ProjectWallLoad(b.stored, b.prepared, sf.load, use.potential);
           sf.energies = OwnedSlotEnergies(b.stored, sf.amplitudes, std::vector<int>{0});
           std::vector<double>().swap(sf.load);  // Q3 (WR-R58): no reader after this
+          if (settings.consume_amplitudes)  // their one later reader: the run's cell form
+          {                                 // energy (W5), of a D-READ build's set 0 alone
+            try
+            {
+              if (b.cell.state == CellState::kRead && st[j].set == 0)
+              {
+                sf.cell = OwnedCellEnergy(b.cell, sf.amplitudes, std::vector<int>{0});
+              }
+              std::vector<double>().swap(sf.amplitudes);  // no reader after this
+            }
+            catch (const std::logic_error &)
+            {
+              // Refused (a sub-slot or rows the cell form lacks): the amplitudes are kept
+              // and the records' own reading refuses them where it reads them.
+            }
+          }
         }
       }
       // THE STATION SUMS (design note 19.6): the sub-intervals in order, a sub-interval's

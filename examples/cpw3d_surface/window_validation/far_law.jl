@@ -12,7 +12,8 @@
 # station. In the curve's
 # middle part (between its vertex ladders) each end is a break and each piece takes today's rule (ceil(length / t) equal
 # intervals); inside a vertex ladder an end is one more rung unless a station lies within CURE_TOL_UM; an end at the
-# curve's end point is a node already. CURE_ENDS[] = the plan points of the ends for the plan mesh in hand (empty:
+# curve's end point is a node already; an end so near an end point that its station would fold the band's first row
+# there makes none (THE CURE AT A JOINT, below). CURE_ENDS[] = the plan points of the ends for the plan mesh in hand (empty:
 # today's stations); CURE_RECORD[] counts the stations made and the shortest interval the cure made, beside a rung it
 # inserted or in the middle part (devcut/mesher.jl sets and reads both around each mesh).
 const CURE_ENDS = Ref{Vector{Tuple{Float64, Float64}}}(Tuple{Float64, Float64}[])
@@ -26,26 +27,85 @@ const CURE_ENDS = Ref{Vector{Tuple{Float64, Float64}}}(Tuple{Float64, Float64}[]
 # file's 9 decimals stay three orders below q.
 const PLAN_SNAP_UM = 1.0e-6   # devcut/localdev.py SNAP_UM
 const CURE_TOL_UM = 3.0 * PLAN_SNAP_UM / sqrt(2.0)
-const CURE_ZERO = (cuts=0, in_ladder=0, shortest_um=Inf)
+const CURE_ZERO = (cuts=0, in_ladder=0, shortest_um=Inf, folds=())
 const CURE_RECORD = Ref{Any}(CURE_ZERO)
+# THE CURE AT A JOINT (the fold form). At a joint J of two metal curves the band's chain turns by tau on the side of the
+# partition between them (wedge w = pi - tau); its column at J runs along the normals' bisector scaled 1 / cos(tau / 2)
+# (chain_columns: every joint of a chain is a corner), so the top of its first row (height r, never dropped: rows_within)
+# lies r tan(tau / 2) = r / tan(w / 2) along the curve from J. A station at s from J tops its column at s: the first-row
+# quad between the two columns is strictly convex only if s > r / tan(w / 2) (push_band_elements! refuses it otherwise:
+# 'not strictly convex; the fronts collide'). The vertex ladder keeps its first rung at s_1 >= 2 r / tan(phi / 2) with
+# phi <= w (vertex_ladder_stations), twice the bound or more: only the cure can put a station inside it. So an end at
+# s <= r / tan(w / 2) from an end point of its curve makes NO station: it is recorded unmatched with that end point and its
+# distance (CURE_RECORD[].folds). w is the smaller of the curve's two side wedges at J whose neighbouring curve is metal
+# (a side ending at a non-metal curve, a wall end, takes no bound); r is the first row of the attempt the mesh's level is
+# made from (the model's base or its retry: CURE_FOLD_R_UM, the job's 19th token, where it is not the ladder's r, as at a
+# finer level of a class whose ladder is not held): ONE ANSWER AN END AT EVERY LEVEL OF A MODEL, by the base's bound.
+# A FURTHER STATED LIMIT (no form of its own): at a curve's end on the window wall the column runs along the wall scaled
+# 1 / sin(theta) (structured_band.jl, an open chain's end; theta the wall's angle to the curve on the band's side), its
+# first-row top r / tan(theta) along the curve: an end at s <= r / tan(theta) from an oblique wall end (theta < 90
+# degrees) folds the band's first row too. The cure takes no bound there: the end makes a station and the band mesher
+# refuses the model by its own words (NO-MESH). A two-chip plan of 2,125 models holds no such end.
+const CURE_SIDE_WEDGES = Ref(Dict{Tuple{Int32, Int32}, Float64}())   # (curve tag, end point tag) => w (rad), w < pi
+const CURE_FOLD_R_UM = Ref(NaN)   # the attempt's r for the fold (devcut/mesher.jl sets it each job); NaN: the ladder's r
+cure_fold_um(curve, k::Int, radial_um::Float64) =
+    (w = get(CURE_SIDE_WEDGES[], (curve.tag, curve.points[k]), NaN);
+     isnan(w) ? -Inf : (isnan(CURE_FOLD_R_UM[]) ? radial_um : CURE_FOLD_R_UM[]) / tan(0.5 * w))
+# CURE_SIDE_WEDGES of a plan's curves (every curve, metal or not, by its end point tags): around each point the curves'
+# bearings in order; for a metal curve the gap to its neighbour on each side whose neighbour is metal; the smaller kept
+function cure_side_wedges(curves)
+    around = Dict{Int32, Vector{Tuple{Float64, Int}}}()
+    for (k, c) in enumerate(curves), (point, from, to) in ((c.points[1], c.a, c.b), (c.points[2], c.b, c.a))
+        push!(get!(around, point, Tuple{Float64, Int}[]), (atan(to[2] - from[2], to[1] - from[1]), k))
+    end
+    wedges = Dict{Tuple{Int32, Int32}, Float64}()
+    for (point, incident) in around
+        n = length(incident)
+        n >= 2 || continue
+        sort!(incident)
+        for i = 1:n
+            k = incident[i][2]
+            curves[k].metal || continue
+            w = Inf
+            for (j, gap) in ((mod1(i + 1, n), mod(incident[mod1(i + 1, n)][1] - incident[i][1], 2pi)),
+                             (mod1(i - 1, n), mod(incident[i][1] - incident[mod1(i - 1, n)][1], 2pi)))
+                curves[incident[j][2]].metal && gap > 0.0 && (w = min(w, gap))
+            end
+            w < pi && (wedges[(curves[k].tag, point)] = w)
+        end
+    end
+    return wedges
+end
 # the cure's ends inside a metal curve: their distances from its point a, sorted (an end within CURE_TOL_UM of the curve's
-# line, more than CURE_TOL_UM from both end points: an end at an end point is a node already)
-function cure_cuts(curve, length_um::Float64)
+# line, more than CURE_TOL_UM from both end points: an end at an end point is a node already), and the ends that lie
+# within the fold bound of an end point (cure_fold_um), for which no station is made: (x, y, the end point's x, y, the
+# end's distance from it, the bound)
+function cure_cuts(curve, length_um::Float64, radial_um::Float64)
     ux, uy = (curve.b[1] - curve.a[1]) / length_um, (curve.b[2] - curve.a[2]) / length_um
+    fold_a, fold_b = cure_fold_um(curve, 1, radial_um), cure_fold_um(curve, 2, radial_um)
     cuts = Float64[]
+    folded = NTuple{6, Float64}[]
     for p in CURE_ENDS[]
         dx, dy = p[1] - curve.a[1], p[2] - curve.a[2]
         s = dx * ux + dy * uy
-        abs(dx * uy - dy * ux) <= CURE_TOL_UM && CURE_TOL_UM < s < length_um - CURE_TOL_UM && push!(cuts, s)
+        (abs(dx * uy - dy * ux) <= CURE_TOL_UM && CURE_TOL_UM < s < length_um - CURE_TOL_UM) || continue
+        if s <= fold_a || length_um - s <= fold_b
+            at_a = s <= fold_a && (length_um - s > fold_b || s <= length_um - s)   # the nearer end point whose bound holds
+            v, d, f = at_a ? (curve.a, s, fold_a) : (curve.b, length_um - s, fold_b)
+            push!(folded, (p[1], p[2], v[1], v[2], d, f))
+        else
+            push!(cuts, s)
+        end
     end
-    return sort!(cuts)
+    return sort!(cuts), folded
 end
 function cure_curve_nodes(curve, tangential_um::Float64, radial_um::Float64, phi_a::Float64, phi_b::Float64;
                           row_law::Symbol=:today)
     nodes, nl = vertex_graded_curve_nodes(curve, tangential_um, radial_um, phi_a, phi_b; row_law=row_law)
     isempty(CURE_ENDS[]) && return nodes, nl
     length_um = point_distance(curve.a, curve.b)
-    cuts = cure_cuts(curve, length_um)
+    cuts, folded = cure_cuts(curve, length_um, radial_um)
+    isempty(folded) || (CURE_RECORD[] = merge(CURE_RECORD[], (folds=(CURE_RECORD[].folds..., folded...),)))
     isempty(cuts) && return nodes, nl
     ladder_a = isnan(phi_a) ? Float64[] : vertex_ladder_stations(length_um, tangential_um, radial_um, phi_a; row_law=row_law)
     ladder_b = isnan(phi_b) ? Float64[] : vertex_ladder_stations(length_um, tangential_um, radial_um, phi_b; row_law=row_law)
@@ -81,7 +141,7 @@ function cure_curve_nodes(curve, tangential_um::Float64, radial_um::Float64, phi
     end
     CURE_RECORD[] = (cuts=CURE_RECORD[].cuts + length(breaks) - 2 + in_ladder,
                         in_ladder=CURE_RECORD[].in_ladder + in_ladder,
-                        shortest_um=min(CURE_RECORD[].shortest_um, shortest))
+                        shortest_um=min(CURE_RECORD[].shortest_um, shortest), folds=CURE_RECORD[].folds)
     out = [
         (curve.a[1] + (curve.b[1] - curve.a[1]) * x / length_um, curve.a[2] + (curve.b[2] - curve.a[2]) * x / length_um)
         for x in vcat(head, middle, tail)
@@ -97,19 +157,41 @@ far_curve_nodes(curve, curves, t::Float64, radial::Float64, phi_a::Float64, phi_
 
 # THE CURE'S ENDS AGAINST THE PLANE'S METAL CURVES: an end within CURE_TOL_UM of a metal curve (inside it: a station of
 # cure_curve_nodes; at its end point: a node already) is MATCHED; any other end makes no station and is UNMATCHED, listed
-# with its distance (um) from the nearest metal curve: (matched, [(x, y, distance)]).
+# with its distance (um) from the nearest metal curve: (matched, [(x, y, distance)], [the fold form's records]); an end
+# inside a curve within the fold bound of its end point (CURE_RECORD[].folds) is UNMATCHED too, with that end point.
 function cure_point_curve_um(p, c)
     ux, uy = c.b[1] - c.a[1], c.b[2] - c.a[2]
     s = clamp(((p[1] - c.a[1]) * ux + (p[2] - c.a[2]) * uy) / (ux * ux + uy * uy), 0.0, 1.0)
     return hypot(p[1] - c.a[1] - s * ux, p[2] - c.a[2] - s * uy)
 end
 function cure_ends_matched(curves)
+    folds = Dict((f[1], f[2]) => f for f in CURE_RECORD[].folds)
     unmatched = Tuple{Float64, Float64, Float64}[]
+    folded = NTuple{6, Float64}[]
     for p in CURE_ENDS[]
+        haskey(folds, p) && (push!(folded, folds[p]); continue)
         d = minimum((cure_point_curve_um(p, c) for c in curves if c.metal); init=Inf)
         d <= CURE_TOL_UM || push!(unmatched, (p[1], p[2], d))
     end
-    return length(CURE_ENDS[]) - length(unmatched), unmatched
+    return length(CURE_ENDS[]) - length(unmatched) - length(folded), unmatched, folded
+end
+# THE THICK MESH'S CURE RECORD (band.cure; devcut/build.py cure_record sums it into build.json far.cure): the ends given,
+# matched and unmatched; each unmatched end with its distance (um) from the nearest metal curve, or, for an end of the
+# fold form, from the end point it lies beside ('vertex') with the bound; the stations the cure made, those inside a
+# ladder, the shortest interval it made; STATIONS = the mesh's stations along its metal curves. Without a folded end the
+# record is today's, pair for pair.
+function cure_band_record(curves, stations::Int)
+    cure_matched, cure_unmatched, cure_folded = cure_ends_matched(curves)
+    unmatched_ends = [Dict("x" => u[1], "y" => u[2], "distance_um" => u[3]) for u in cure_unmatched]
+    isempty(cure_folded) || (unmatched_ends = vcat(unmatched_ends, [
+        Dict("x" => f[1], "y" => f[2], "distance_um" => f[5], "vertex" => [f[3], f[4]], "fold_bound_um" => f[6])
+        for f in cure_folded]))
+    return Dict(
+        "ends" => length(CURE_ENDS[]), "matched" => cure_matched,
+        "unmatched" => length(cure_unmatched) + length(cure_folded), "unmatched_ends" => unmatched_ends,
+        "cut_stations" => CURE_RECORD[].cuts, "in_ladder" => CURE_RECORD[].in_ladder,
+        "shortest_interval_um" => isfinite(CURE_RECORD[].shortest_um) ? CURE_RECORD[].shortest_um : nothing,
+        "stations" => stations)
 end
 
 # THE FAR-MESH LAW (the far recipe's form "law": devcut/mesher.jl far_plane_sizes sets FAR_LAW[] for each plan mesh
@@ -172,7 +254,7 @@ function law_subset_nodes(curve, curves, tangential_um::Float64, radial_um::Floa
     last = findfirst(x -> x >= stop - CURE_TOL_UM, along)
     last - first >= 2 || return nodes, nl
     d = along[first:last]
-    cuts = cure_cuts(curve, length_um)
+    cuts, _ = cure_cuts(curve, length_um, radial_um)
     pinned = [any(abs(x - s) <= CURE_TOL_UM for s in cuts) for x in d]   # the cure: an end's station is never dropped
     A = [far_tau_curve(nodes[i], tangential_um, curve, curves) for i = first:last]
     isempty(ladder_a) || (A[1] = tangential_um)

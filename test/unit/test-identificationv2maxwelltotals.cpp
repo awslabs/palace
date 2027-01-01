@@ -10,6 +10,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <memory>
+#include <span>
 #include <stdexcept>
 #include <string>
 #include <utility>
@@ -18,6 +19,7 @@
 #include <mfem.hpp>
 #include <catch2/catch_message.hpp>
 #include <catch2/catch_test_macros.hpp>
+#include "cutcellruletesting.hpp"
 #include "models/cutcellrule.hpp"
 #include "models/identificationv2cellread.hpp"
 #include "models/identificationv2maxwelltotals.hpp"
@@ -141,9 +143,9 @@ TEST_CASE("IdentificationV2 Maxwell totals: MXT-8a the cell integrand of a Nedel
     zero = 0.0;
     const auto whole = [&](const mfem::ParGridFunction &re, const mfem::ParGridFunction &im)
     {
-      return cutcell::PartitionCellEnergies(nd, MaxwellCellIntegrand(re, im),
-                                            TotalsPermittivity, kWholeSegments, 10.0, tol,
-                                            {0});
+      return cutcell::testing::PartitionCellEnergies(nd, MaxwellCellIntegrand(re, im),
+                                                     TotalsPermittivity, kWholeSegments,
+                                                     10.0, tol, {0});
     };
     const double closed = 17.0 / (24.0 * (2 * p - 1));
     const auto half = whole(curl, zero), full = whole(curl, curl);
@@ -162,15 +164,15 @@ TEST_CASE("IdentificationV2 Maxwell totals: MXT-8a the cell integrand of a Nedel
     mfem::FunctionCoefficient fv([p](const mfem::Vector &x)
                                  { return TotalsPotential(x, p); });
     phi.ProjectCoefficient(fv);
-    const auto nd_cut =
-        cutcell::PartitionCellEnergies(nd, MaxwellCellIntegrand(grad, grad),
-                                       TotalsPermittivity, kCutSegments, R, tol, {0, 1});
+    const auto nd_cut = cutcell::testing::PartitionCellEnergies(
+        nd, MaxwellCellIntegrand(grad, grad), TotalsPermittivity, kCutSegments, R, tol,
+        {0, 1});
     std::vector<cutcell::CellIndicator> cells;
     for (const int slot : {0, 1})
     {
       cells.emplace_back(kCutSegments, R, tol, slot, 3);
     }
-    const auto h1_cut = cutcell::CellEnergies(phi, TotalsPermittivity, cells);
+    const auto h1_cut = cutcell::testing::CellEnergies(phi, TotalsPermittivity, cells);
     for (std::size_t k = 0; k < 2; k++)
     {
       for (int l = 0; l < 2; l++)
@@ -446,9 +448,9 @@ TEST_CASE("IdentificationV2 Maxwell totals: MXT-8c the serving's totals on a who
   E_im.ProjectCoefficient(fg);
   const auto own = [&](const mfem::ParGridFunction &E)
   {
-    return cutcell::PartitionCellEnergies(nd, MaxwellCellIntegrand(E, E),
-                                          TotalsPermittivity, kCutSegments, R, tol,
-                                          {0})[0][1];
+    return cutcell::testing::PartitionCellEnergies(nd, MaxwellCellIntegrand(E, E),
+                                                   TotalsPermittivity, kCutSegments, R, tol,
+                                                   {0})[0][1];
   };
   const double s_re = own(E_re), s_im = own(E_im);
   DeviceCells cells;
@@ -459,8 +461,9 @@ TEST_CASE("IdentificationV2 Maxwell totals: MXT-8c the serving's totals on a who
   {
     device[0].record.cell_stored = MaxwellWhole(s_re, s_im);
   }
-  DeviceCellEnergies(nd, MaxwellCellIntegrand(E_re, E_im), TotalsPermittivity, cells, 1.0,
-                     0, device);
+  const cutcell::CellIntegrand q = MaxwellCellIntegrand(E_re, E_im);  // the serving's form
+  DeviceCellEnergiesStreamed(nd, std::span(&q, 1), TotalsPermittivity, cells,
+                             std::span(&cells.record, 1), 1.0, 0, device);
   if (root)
   {
     const double E_raw = 3.0, cd = device[0].record.cell_device;

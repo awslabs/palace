@@ -66,6 +66,15 @@ public:
   Lattice3 CellKey(int e) const;
   std::array<Point3, 3> CanonicalVertices(int e, int k) const;
   int LocalCellOf(int rank, int slot) const;
+  // This rank's tables' bytes as their vectors' sizes (a memory count, log only).
+  double HeldBytes() const
+  {
+    const auto b = [](const auto &v)
+    { return static_cast<double>(v.size() * sizeof(v[0])); };
+    return b(low) + b(high) + b(ghost_low) + b(ghost_high) + b(ghost_corners) +
+           b(ghost_rank) + b(ghost_slot) + b(offsets) + b(neighbours) + b(boundary) +
+           b(cells) + static_cast<double>(made.size() / 8) + b(master_of) + b(masters);
+  }
 
 private:
   std::vector<LatticeCell> cells;

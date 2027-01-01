@@ -1,0 +1,160 @@
+{
+ "Boundaries": {
+  "Ground": {
+   "Attributes": [
+    5
+   ]
+  },
+  "Postprocessing": {
+   "Dielectric": [
+    {
+     "Attributes": [
+      8
+     ],
+     "AutomaticEdges": true,
+     "EdgeDistances": [
+      1.9
+     ],
+     "Index": 1,
+     "LocalizeEdgeEnergy": false,
+     "LossTan": 0.002,
+     "Permittivity": 5.0,
+     "SaveLocalEdgeEnergy": false,
+     "Thickness": 0.005,
+     "Type": "SA"
+    },
+    {
+     "Attributes": [
+      5,
+      9
+     ],
+     "AutomaticEdges": true,
+     "EdgeDistances": [
+      1.9
+     ],
+     "EdgeFrameNormal": [
+      0.0,
+      0.0,
+      1.0
+     ],
+     "Index": 2,
+     "LocalizeEdgeEnergy": false,
+     "LossTan": 0.0003,
+     "Permittivity": 8.0,
+     "SaveLocalEdgeEnergy": false,
+     "Thickness": 0.005,
+     "Type": "MS"
+    },
+    {
+     "Attributes": [
+      5,
+      9
+     ],
+     "AutomaticEdges": true,
+     "EdgeDistances": [
+      1.9
+     ],
+     "EdgeFrameNormal": [
+      0.0,
+      0.0,
+      1.0
+     ],
+     "Index": 3,
+     "LocalizeEdgeEnergy": false,
+     "LossTan": 0.03,
+     "Permittivity": 6.0,
+     "SaveLocalEdgeEnergy": false,
+     "Thickness": 0.005,
+     "Type": "MA"
+    }
+   ]
+  },
+  "Terminal": [
+   {
+    "Attributes": [
+     9
+    ],
+    "Index": 1
+   }
+  ]
+ },
+ "Domains": {
+  "Materials": [
+   {
+    "Attributes": [
+     1
+    ],
+    "Permittivity": 11.45
+   },
+   {
+    "Attributes": [
+     2
+    ],
+    "Permittivity": 1.0
+   }
+  ],
+  "Postprocessing": {
+   "Energy": [
+    {
+     "Attributes": [
+      1
+     ],
+     "Index": 1
+    }
+   ]
+  }
+ },
+ "Model": {
+  "L0": 1e-06,
+  "Mesh": "fix3d-a.msh2",
+  "Refinement": {
+   "MaxIts": 0,
+   "SerialUniformLevels": 0,
+   "UniformLevels": 0
+  }
+ },
+ "Problem": {
+  "Output": "postpro",
+  "OutputFormats": {
+   "GridFunction": false,
+   "Paraview": false
+  },
+  "Type": "Electrostatic",
+  "Verbose": 1
+ },
+ "Solver": {
+  "Electrostatic": {
+   "ResponseCorrection": {
+    "CorrectionMode": "PostprocessOnly",
+    "Developer": true,
+    "Diagnostics": {
+     "ConductorConsistencyRecords": "Directory",
+     "Directory": "diagnostics",
+     "ExclusionEnergy": true,
+     "WithinRVolumeEnergy": true
+    },
+    "GeometryFailurePolicy": "RecordRaw",
+    "IdentificationV2": true,
+    "Library": "store/process-library.json",
+    "PatchEnergy": true,
+    "TargetInterfaces": [
+     1,
+     2,
+     3
+    ],
+    "TraceCoupling": "Collocated",
+    "UnmatchedPolicy": "Warn"
+   },
+   "Save": 1
+  },
+  "Linear": {
+   "EstimatorMG": true,
+   "EstimatorTol": 0.1,
+   "KSPType": "CG",
+   "MaxIts": 1000,
+   "Tol": 1e-10,
+   "Type": "BoomerAMG"
+  },
+  "Order": 2
+ }
+}
