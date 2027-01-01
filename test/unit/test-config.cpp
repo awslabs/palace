@@ -1396,6 +1396,58 @@ TEST_CASE(
   }
 }
 
+TEST_CASE("Config refuses a self-consistent eigenmode correction with the divergence-free "
+          "projection",
+          "[config][Serial]")
+{
+  // The corrected eigenmode solve has no divergence-free projection of its own: a
+  // self-consistent correction of an eigenmode problem loads only with "DivFreeMaxIts" 0.
+  // A loss tangent (a complex mass, which the projection takes) is inside the same refusal.
+  auto MakeConfig = [](const std::string &mode, const json &linear, double tan_delta)
+  {
+    json entry = {{"Index", 1},
+                  {"Attributes", {7}},
+                  {"Type", "MA"},
+                  {"Thickness", 1.0e-9},
+                  {"Permittivity", 4.0}};
+    json correction = {{"Library", "fabrication-process.json"},
+                       {"TargetInterfaces", {1}},
+                       {"CorrectionMode", mode}};
+    if (mode != "PostprocessOnly")
+    {
+      correction["Developer"] = true;  // The self-consistent path is parked.
+    }
+    json material = {{"Attributes", {1, 2}}, {"LossTan", tan_delta}};
+    json config = {
+        {"Problem", {{"Type", "Eigenmode"}, {"Output", "test_output"}}},
+        {"Model", {{"Mesh", "test.msh"}}},
+        {"Domains", {{"Materials", {material}}}},
+        {"Boundaries", {{"Postprocessing", {{"Dielectric", {entry}}}}}},
+        {"Solver",
+         {{"Eigenmode", {{"Target", 1.0}}}, {"SurfaceResponseCorrection", correction}}}};
+    if (!linear.is_null())
+    {
+      config["Solver"]["Linear"] = linear;
+    }
+    return config;
+  };
+  const auto refused = Catch::Matchers::ContainsSubstring(
+      "of an eigenmode problem has no divergence-free projection of its own");
+  for (const std::string mode : {"SelfConsistent", "Both"})
+  {
+    for (const double tan_delta : {0.0, 1.0e-6})  // a real and a complex mass
+    {
+      CAPTURE(mode, tan_delta);
+      CHECK_THROWS_WITH(IoData(MakeConfig(mode, json(), tan_delta), false), refused);
+      CHECK_THROWS_WITH(IoData(MakeConfig(mode, {{"DivFreeMaxIts", 10}}, tan_delta), false),
+                        refused);
+      CHECK_NOTHROW(IoData(MakeConfig(mode, {{"DivFreeMaxIts", 0}}, tan_delta), false));
+    }
+  }
+  // The post-processing-only correction (the product path) keeps the projection.
+  CHECK_NOTHROW(IoData(MakeConfig("PostprocessOnly", json(), 1.0e-6), false));
+}
+
 TEST_CASE("Config electrostatic response matrix", "[config][Serial]")
 {
   json config = {{"Problem", {{"Type", "Electrostatic"}, {"Output", "test_output"}}},

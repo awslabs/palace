@@ -749,6 +749,7 @@ TEST_CASE_METHOD(test::SurfaceResponseFiles,
   // 8-rank run measured a converged mode the self-consistent step had no field for); the
   // checks read mode 1.
   config["Solver"]["Eigenmode"] = {{"Target", 0.05}, {"N", 2}};
+  config["Solver"]["Linear"]["DivFreeMaxIts"] = 0;  // the corrected solve: no projection
   auto Run = [&](const std::string &stem, const json &region)
   {
     json run = config;

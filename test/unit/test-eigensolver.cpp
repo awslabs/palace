@@ -250,6 +250,7 @@ TEST_CASE_METHOD(test::SurfaceResponseFiles,
   config["Solver"]["SurfaceResponseCorrection"]["CorrectionMode"] = "Both";
   // The two lowest modes of the 2 m PEC box (about 0.1 GHz).
   config["Solver"]["Eigenmode"] = {{"Target", 0.05}, {"N", 2}};
+  config["Solver"]["Linear"]["DivFreeMaxIts"] = 0;  // the corrected solve: no projection
   auto Run = [&](const std::string &stem, int save)
   {
     test::json run = config;
@@ -430,6 +431,7 @@ TEST_CASE_METHOD(test::SurfaceResponseFiles,
   config["Solver"]["SurfaceResponseCorrection"]["CorrectionMode"] = "Both";
   // The two lowest modes of the 2 m PEC box (about 0.1 GHz).
   config["Solver"]["Eigenmode"] = {{"Target", 0.05}, {"N", 2}, {"Save", 0}};
+  config["Solver"]["Linear"]["DivFreeMaxIts"] = 0;  // the corrected solve: no projection
   constexpr const char *kUnconvergedLine =
       "corrected linear solves did not reach their tolerance";
   // The run's palace.json and, on the root, its log.
@@ -537,6 +539,7 @@ TEST_CASE_METHOD(test::SurfaceResponseFiles,
   config["Solver"]["SurfaceResponseCorrection"]["Developer"] = true;
   config["Solver"]["SurfaceResponseCorrection"]["CorrectionMode"] = "Both";
   config["Solver"]["Eigenmode"] = {{"Target", 0.05}, {"N", 1}, {"Save", 0}};
+  config["Solver"]["Linear"]["DivFreeMaxIts"] = 0;  // the corrected solve: no projection
   // The run's log; the first eigenvalue's |Q| of the line that holds `found`.
   auto Run = [&](const std::string &stem, double min_q)
   {

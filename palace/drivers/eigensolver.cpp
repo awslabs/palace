@@ -1022,7 +1022,7 @@ EigenSolver::Solve(const std::vector<std::unique_ptr<Mesh>> &mesh) const
 
   // Construct a divergence-free projector so the eigenvalue solve is performed in the space
   // orthogonal to the zero eigenvalues of the stiffness matrix.
-  std::unique_ptr<DivFreeSolver<ComplexVector>> divfree, corrected_divfree;
+  std::unique_ptr<DivFreeSolver<ComplexVector>> divfree;
   if (iodata.solver.linear.divfree_max_it > 0 &&
       !space_op.GetMaterialOp().HasWaveVector() &&
       !space_op.GetMaterialOp().HasLondonDepth() &&
@@ -1037,15 +1037,11 @@ EigenSolver::Solve(const std::vector<std::unique_ptr<Mesh>> &mesh) const
         iodata.solver.linear.divfree_tol, iodata.solver.linear.divfree_max_it,
         divfree_verbose);
     eigen->SetDivFreeProjector(*divfree);
-    if (corrected_eigen)
-    {
-      Mpi::Print(" Configuring response-corrected divergence-free projection\n");
-      corrected_divfree = std::make_unique<DivFreeSolver<ComplexVector>>(
-          space_op.GetMaterialOp(), space_op.GetNDSpace(), space_op.GetH1Spaces(),
-          space_op.GetAuxBdrTDofLists(), iodata.solver.linear.divfree_tol,
-          iodata.solver.linear.divfree_max_it, divfree_verbose, response_correction);
-      corrected_eigen->SetDivFreeProjector(*corrected_divfree);
-    }
+    // The corrected eigensolver has no projection of its own (refused at load with
+    // "DivFreeMaxIts" above 0): a backstop on every process.
+    MFEM_VERIFY(!corrected_eigen,
+                "The self-consistent corrected eigenmode solve has no "
+                "divergence-free projection: set \"DivFreeMaxIts\" to 0!");
   }
   else if (iodata.solver.linear.divfree_max_it > 0 &&
            space_op.GetMaterialOp().HasFrequencyDependentPermittivity())

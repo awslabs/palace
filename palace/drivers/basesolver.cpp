@@ -109,8 +109,8 @@ fs::path SaveIteration(MPI_Comm comm, const fs::path &output_dir, int step, int 
               fs::copy(path, dest, fs::copy_options::overwrite_existing);
             }
           }
-          else if (fname.ends_with("_resolved.json") || path.filename() == keep.filename() ||
-                   fname == kSurfaceParticipationFile)
+          else if (fname.ends_with("_resolved.json") ||
+                   path.filename() == keep.filename() || fname == kSurfaceParticipationFile)
           {
             // CUT-PLAN step 4 (lane v1table): the per-iteration table holds every level
             // and is appended at each one: it stays at the top level too.

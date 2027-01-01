@@ -506,6 +506,19 @@ void IoData::CheckConfiguration()
     };
     RefuseSurfaceResponseKeys(Refuse);
   }
+  // The self-consistent corrected eigenmode solve has no divergence-free projection of its
+  // own: the projection takes the mass of the raw problem, without the response terms, and
+  // would approximate the corrected problem without notice.
+  MFEM_VERIFY(
+      problem.type != ProblemType::EIGENMODE || !solver.surface_response_correction ||
+          !solver.surface_response_correction->IncludesSelfConsistent() ||
+          solver.linear.divfree_max_it <= 0,
+      "A self-consistent \"SurfaceResponseCorrection\" (\"CorrectionMode\": "
+      "\"SelfConsistent\" or \"Both\") of an eigenmode problem has no "
+      "divergence-free projection of its own in this version (the projection of the "
+      "raw problem would approximate the corrected one without notice): set "
+      "\"Solver\": {\"Linear\": {\"DivFreeMaxIts\": 0}}, or use "
+      "\"PostprocessOnly\"!");
   MFEM_VERIFY(problem.type == ProblemType::ELECTROSTATIC ||
                   boundaries.prescribed_potential.empty(),
               "\"PrescribedPotential\" boundary conditions are only supported for "

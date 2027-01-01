@@ -1006,8 +1006,9 @@ ErrorIndicator DrivenSolver::SweepAdaptive(SpaceOperator &space_op) const
       {
         if (update_indicator)
         {
-          AddFailure("AdaptiveSweep", {{"Excitation", excitation_idx}},
-                     "The reduced-order model does not reproduce all samples to AdaptiveTol");
+          AddFailure(
+              "AdaptiveSweep", {{"Excitation", excitation_idx}},
+              "The reduced-order model does not reproduce all samples to AdaptiveTol");
         }
         Mpi::Warning(
             "The PROM did not reproduce {:d} sample{} to \"AdaptiveTol\" = {:.3e} "
