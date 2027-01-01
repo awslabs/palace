@@ -19,6 +19,23 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
 
 #### Interface Changes
 
+  - WITH `"StoredModelPlacing": "ByEnergy"`, A ROW PRINTS ITS ESTIMATE ONLY WHERE AT LEAST
+    25 EFFECTIVE OWNERS WERE DRAWN ON IT (texts and the statement's fields; no value
+    changes): a type's total or a target row reads one of three cases: `none on this row`
+    where no owner not placed holds its region (its energy loses exactly 0); `estimate D/U
+    +- 5s/U of the row's energy` where n = (D/s)^2, the effective number of sampled owners
+    on it, is at least 25: AN ESTIMATE, NOT A BOUND, which can miss where an owner not drawn
+    carries a large share of the loss (the 25 is Cochran's rule, n > 25 G1^2, for owners of
+    equal corrections drawn at one p; with unequal corrections n counts only the drawn
+    owners and does not meet the rule); else `not estimated by the sample` with n (rounded
+    down to one decimal), the thin energy not placed as a share of the row's energy and of
+    its near-edge energy (at most 1e-4 by the rule), and that the loss is its correction, not
+    bounded by it.
+    `palace.json`'s `Placing` keeps its keys: `EstimatedBySample` true only for an estimate;
+    `Estimate` and `Spread` 0 where none is on the row and null where not estimated. The
+    field's log line counts the target rows not estimated. With the key absent or `"All"`
+    nothing changes.
+
   - KEYS AND HASHES IN THE CSV OUTPUT TABLES WRITTEN AS WORDS: every cell of a key or hash
     column writes a full SHA-256 digest as `sha256:` followed by its 64 hexadecimal digits
     (several keys of one cell joined by `+`, each so; `-`, `MIXED` and the other words as
