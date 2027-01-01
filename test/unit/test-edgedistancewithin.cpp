@@ -12,6 +12,7 @@
 #include <random>
 #include <vector>
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/matchers/catch_matchers_string.hpp>
 #include "utils/edgedistance.hpp"
 
 namespace palace
@@ -146,6 +147,23 @@ TEST_CASE("EdgeDistanceTreeWithinSquaredOnATrimmedTree", "[edgedistance][Serial]
   CHECK(differences == 0);
   CHECK(within > 0);
   CHECK(within < 60000);
+  // A point the part cannot answer (on a segment far from its box, all of whose near
+  // segments were trimmed away) stops by name, as DistanceSquared does: a stub is never
+  // read as holding no segment.
+  using Catch::Matchers::ContainsSubstring;
+  std::size_t k = 0;
+  while (segments[k].p0[0] < 0.7 || segments[k].p0[1] < 0.7)
+  {
+    k++;
+  }
+  const auto &far = segments[k];
+  const auto point = At(far.p0[0], far.p0[1], far.p0[2]);
+  CHECK_THROWS_WITH(part->WithinSquared(point, 1.0e-12),
+                    ContainsSubstring("left the nodes this rank kept (rank 1, the tree of "
+                                      "a test part"));
+  const auto none = whole.Trimmed({}, {}, 2, "no part");
+  CHECK_THROWS_WITH(none->WithinSquared(point, 1.0e-12),
+                    ContainsSubstring("(rank 2, the tree of no part"));
 }
 
 TEST_CASE("EdgeDistanceTreeWithinSquaredKeepsASegmentBelowItsBox", "[edgedistance][Serial]")
