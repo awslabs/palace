@@ -203,8 +203,10 @@ file. These include:
     Postprocess the integrated flux through a surface defined by a list of boundary
     attributes. Electric, magnetic, and power flux are all supported. Surface capacitance
     can be computed by dividing the computed electric flux by the excitation voltage (for a
-    lossy dielectric the flux uses the complex permittivity, so take the real part), while
-    inductance can be computed by dividing the computed magnetic flux by the excitation
+    lossy dielectric the flux uses the complex permittivity, so take the real part). Use
+    `"TwoSided": true` for it: the electric flux is then the charge on the conductor, with
+    the right sign, on exterior boundaries as well as on metal sheets inside the domain.
+    Inductance can be computed by dividing the computed magnetic flux by the excitation
     current. The resulting fluxes are written to `surface-F.csv` in the specified output
     directory. With a Floquet wave vector, the electric and magnetic fluxes are those of the
     [periodic envelope](../reference.md#Floquet-periodic-boundary-conditions) of the fields.

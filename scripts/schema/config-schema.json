@@ -1,6 +1,6 @@
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
-  "$id": "urn:palace:schema:8-0-0",
+  "$id": "urn:palace:schema:9-0-0",
   "title": "Configuration File Schema",
   "description": "Palace configuration file schema for 3D electromagnetic simulations.",
   "type": "object",
@@ -2586,12 +2586,12 @@
         },
         "TwoSided": {
           "type": "boolean",
-          "description": "For internal boundary surfaces: when `false`, the flux on both sides is averaged; when `true`, it is summed with opposite normal direction.",
+          "description": "For internal boundary surfaces: when `false`, the flux on both sides is averaged; when `true`, it is summed with opposite normal direction. On an exterior boundary, when `true`, the flux points into the domain. In both cases, `true` gives the charge on a conductor from the electric flux.",
           "default": false
         },
         "Center": {
           "$ref": "#/$defs/Vector3",
-          "description": "Point used to determine the outward normal orientation, in mesh length units. Only used when `\"TwoSided\"` is `false`. If not specified, the point will be computed as the centroid of the axis-aligned bounding box for all elements making up the postprocessing boundary."
+          "description": "Point used to determine the outward normal orientation, in mesh length units. Only used when `\"TwoSided\"` is `false`. Must not lie in the plane of a flat boundary. If not specified, the flux through a flat exterior boundary points out of the domain, a flat boundary with the domain on both sides is an error, and for any other boundary the point is the centroid of the axis-aligned bounding box of its elements."
         }
       }
     },
