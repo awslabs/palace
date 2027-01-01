@@ -42,7 +42,7 @@ bool IsCoincident(const mesh::BoundaryEdgeSegment &segment, const EdgeDistanceTr
     {
       point[d] = (1.0 - t) * segment.p0[d] + t * segment.p1[d];
     }
-    if (tree.DistanceSquared(point) > tolerance_squared)
+    if (!tree.WithinSquared(point, tolerance_squared))
     {
       return false;
     }
