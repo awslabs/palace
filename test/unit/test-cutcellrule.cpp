@@ -28,6 +28,7 @@
 #include <catch2/catch_test_macros.hpp>
 #include <nlohmann/json.hpp>
 #include <catch2/matchers/catch_matchers_string.hpp>
+#include "cutcellruletesting.hpp"
 #include "fem/bilinearform.hpp"
 #include "fem/coefficient.hpp"
 #include "fem/fespace.hpp"
@@ -1085,7 +1086,7 @@ std::vector<std::array<double, 2>> PlantedEnergies(mfem::ParMesh &mesh,
   mfem::ParFiniteElementSpace fespace(&mesh, &fec);
   mfem::ParGridFunction phi(&fespace);
   ProjectHalfR2(phi, c);
-  return cutcell::CellEnergies(phi, FixturePermittivity, PlantedCells(dim, c));
+  return cutcell::testing::CellEnergies(phi, FixturePermittivity, PlantedCells(dim, c));
 }
 
 // Caller 2 against caller 1 (AssembleCellMatrix) on the same field and cells: the largest
@@ -1098,7 +1099,7 @@ std::array<double, 2> CallersOnOneField(mfem::ParMesh &mesh, const std::array<do
   mfem::ParGridFunction phi(&fespace);
   ProjectHalfR2(phi, c);
   const auto cells = PlantedCells(dim, c);
-  const auto energies = cutcell::CellEnergies(phi, FixturePermittivity, cells);
+  const auto energies = cutcell::testing::CellEnergies(phi, FixturePermittivity, cells);
   double worst = 0.0;
   for (std::size_t k = 0; k < cells.size(); k++)
   {
@@ -2190,8 +2191,8 @@ TEST_CASE("CutCellRule axisymmetric callers equal at every rank count",
       std::vector<std::array<double, 2>> energies;
       for (const auto &phi : gf)
       {
-        energies.push_back(
-            cutcell::CellEnergies(phi, FixturePermittivity, {FixtureCell(2)}, true)[0]);
+        energies.push_back(cutcell::testing::CellEnergies(phi, FixturePermittivity,
+                                                          {FixtureCell(2)}, true)[0]);
       }
       return std::make_pair(matrix, energies);
     };
@@ -2234,8 +2235,10 @@ TEST_CASE("CutCellRule axisymmetric callers equal at every rank count",
   CHECK_THROWS_WITH(cutcell::AssembleCellMatrix(fespace, {&phi}, FixturePermittivity,
                                                 FixtureCell(3), true),
                     Catch::Matchers::ContainsSubstring("needs a two-dimensional mesh"));
-  CHECK_THROWS_WITH(cutcell::CellEnergies(phi, FixturePermittivity, {FixtureCell(3)}, true),
-                    Catch::Matchers::ContainsSubstring("needs a two-dimensional mesh"));
+  // The rules' build (the streamed energies' own loop) refuses the measure the same way.
+  CHECK_THROWS_WITH(
+      cutcell::testing::BuildPartitionCellRules(fespace, {}, 1.0, 1e-12, {}, true),
+      Catch::Matchers::ContainsSubstring("needs a two-dimensional mesh"));
 }
 
 namespace
@@ -2293,15 +2296,15 @@ TEST_CASE("CutCellRule the cells of one partition equal the cells one at a time"
           { return std::sin(x(0)) * x(1) + ((dim == 3) ? x(2) * x(2) * x(0) : x(0)); });
       phi.ProjectCoefficient(f);
       const auto segments = PartitionSegments(dim);
-      const auto all =
-          cutcell::PartitionCellEnergies(fespace, cutcell::PotentialDensity(phi),
-                                         FixturePermittivity, segments, R, tol, slots);
+      const auto all = cutcell::testing::PartitionCellEnergies(
+          fespace, cutcell::testing::PotentialDensity(phi), FixturePermittivity, segments,
+          R, tol, slots);
       std::vector<CellIndicator> cells;
       for (const int slot : slots)
       {
         cells.emplace_back(segments, R, tol, slot, dim);
       }
-      const auto one = cutcell::CellEnergies(phi, FixturePermittivity, cells);
+      const auto one = cutcell::testing::CellEnergies(phi, FixturePermittivity, cells);
       REQUIRE(all.size() == slots.size());
       for (std::size_t k = 0; k < slots.size(); k++)
       {
@@ -2311,7 +2314,7 @@ TEST_CASE("CutCellRule the cells of one partition equal the cells one at a time"
         CHECK(((slots[k] == 7) ? (all[k][1] == 0.0) : (all[k][1] > 0.0)));
       }
       // Another integrand (WR-R4 (4)): q = 2 integrates each cell's volume, caller 1's.
-      const auto volume = cutcell::PartitionCellEnergies(
+      const auto volume = cutcell::testing::PartitionCellEnergies(
           fespace, [](mfem::ElementTransformation &, const mfem::DenseMatrix &)
           { return 2.0; }, FixturePermittivity, segments, R, tol, {0});
       const auto M = cutcell::AssembleCellMatrix(fespace, {&phi}, FixturePermittivity,
@@ -2320,12 +2323,12 @@ TEST_CASE("CutCellRule the cells of one partition equal the cells one at a time"
       {
         CHECK(std::abs(volume[0][l] / M.moments[l][0] - 1.0) <= 1e-13);
       }
-      const auto q = cutcell::PotentialDensity(phi);
-      CHECK_THROWS_AS(cutcell::PartitionCellEnergies(fespace, q, FixturePermittivity,
-                                                     segments, R, tol, {0, 3, 0}),
+      const auto q = cutcell::testing::PotentialDensity(phi);
+      CHECK_THROWS_AS(cutcell::testing::PartitionCellEnergies(
+                          fespace, q, FixturePermittivity, segments, R, tol, {0, 3, 0}),
                       std::invalid_argument);
-      CHECK_THROWS_AS(cutcell::PartitionCellEnergies(fespace, q, FixturePermittivity,
-                                                     segments, 0.0, tol, slots),
+      CHECK_THROWS_AS(cutcell::testing::PartitionCellEnergies(
+                          fespace, q, FixturePermittivity, segments, 0.0, tol, slots),
                       std::invalid_argument);
     }
   }
@@ -2418,17 +2421,17 @@ TEST_CASE("CutCellRule the rules formed once applied to several fields equal eac
       psi.ProjectCoefficient(g);
       const auto segments = PartitionSegments(dim);
       const std::vector<cutcell::CellIntegrand> q = {
-          cutcell::PotentialDensity(phi), cutcell::PotentialDensity(psi),
+          cutcell::testing::PotentialDensity(phi), cutcell::testing::PotentialDensity(psi),
           [](mfem::ElementTransformation &, const mfem::DenseMatrix &) { return 2.0; }};
-      const auto rules =
-          cutcell::BuildPartitionCellRules(fespace, segments, R, tol, slots, false);
+      const auto rules = cutcell::testing::BuildPartitionCellRules(fespace, segments, R,
+                                                                   tol, slots, false);
       const cutcell::PartitionWork &work = rules.work;
       for (std::size_t i = 0; i < q.size(); i++)
       {
-        const auto applied =
-            cutcell::ApplyPartitionCellRules(rules, fespace, q[i], FixturePermittivity);
-        const auto one = cutcell::PartitionCellEnergies(fespace, q[i], FixturePermittivity,
-                                                        segments, R, tol, slots);
+        const auto applied = cutcell::testing::ApplyPartitionCellRules(rules, fespace, q[i],
+                                                                       FixturePermittivity);
+        const auto one = cutcell::testing::PartitionCellEnergies(
+            fespace, q[i], FixturePermittivity, segments, R, tol, slots);
         REQUIRE(applied.size() == slots.size());
         for (std::size_t k = 0; k < slots.size(); k++)
         {
@@ -2438,11 +2441,6 @@ TEST_CASE("CutCellRule the rules formed once applied to several fields equal eac
           CHECK(applied[k][1] == one[k][1]);
         }
       }
-      mfem::ParMesh other(comm, serial);
-      mfem::ParFiniteElementSpace elsewhere(&other, &fec);
-      CHECK_THROWS_AS(
-          cutcell::ApplyPartitionCellRules(rules, elsewhere, q[2], FixturePermittivity),
-          std::invalid_argument);
       CHECK(work.elements <= work.slot_elements);
       CHECK(work.seconds >= 0.0);
       long long counted[4] = {work.elements, work.balls, work.points, work.rule_points};
@@ -2483,13 +2481,13 @@ TEST_CASE("CutCellRule the rules and energies an element at a time equal the hel
       psi.ProjectCoefficient(g);
       const auto segments = PartitionSegments(dim);
       const std::vector<cutcell::CellIntegrand> q = {
-          cutcell::PotentialDensity(phi), cutcell::PotentialDensity(psi),
+          cutcell::testing::PotentialDensity(phi), cutcell::testing::PotentialDensity(psi),
           [](mfem::ElementTransformation &, const mfem::DenseMatrix &) { return 2.0; }};
       for (const std::vector<int> &slots :
            {std::vector<int>{3, 0, 7, 4}, std::vector<int>{901, 902}})
       {
-        const auto rules =
-            cutcell::BuildPartitionCellRules(fespace, segments, R, tol, slots, false);
+        const auto rules = cutcell::testing::BuildPartitionCellRules(fespace, segments, R,
+                                                                     tol, slots, false);
         const auto streamed = cutcell::StreamPartitionCellEnergies(
             fespace, q, FixturePermittivity, segments, R, tol, slots, false, {});
         CHECK(streamed.met.size() <= slots.size());
@@ -2502,8 +2500,8 @@ TEST_CASE("CutCellRule the rules and energies an element at a time equal the hel
                streamed.work.rule_points == rules.work.rule_points));
         for (std::size_t i = 0; i < q.size(); i++)
         {
-          const auto held =
-              cutcell::ApplyPartitionCellRules(rules, fespace, q[i], FixturePermittivity);
+          const auto held = cutcell::testing::ApplyPartitionCellRules(rules, fespace, q[i],
+                                                                      FixturePermittivity);
           const auto mine = streamed.Energies(i, comm);
           REQUIRE(mine.size() == slots.size());
           for (std::size_t k = 0; k < slots.size(); k++)
@@ -2520,9 +2518,9 @@ TEST_CASE("CutCellRule the rules and energies an element at a time equal the hel
       const std::vector<cutcell::CellIntegrand> bad = {
           [](mfem::ElementTransformation &, const mfem::DenseMatrix &) -> double
           { throw std::runtime_error("a planted integrand defect"); }};
-      long long elements =
-          cutcell::BuildPartitionCellRules(fespace, segments, R, tol, {3, 0, 7, 4}, false)
-              .work.elements;
+      long long elements = cutcell::testing::BuildPartitionCellRules(
+                               fespace, segments, R, tol, {3, 0, 7, 4}, false)
+                               .work.elements;
       if (elements > 0)
       {
         CHECK_THROWS_AS(
@@ -2582,15 +2580,15 @@ TEST_CASE("CutCellRule the rules and energies in blocks of elements equal the el
         };
       };
       const std::vector<cutcell::CellIntegrand> q = {
-          logged(0, cutcell::PotentialDensity(phi)),
-          logged(1, cutcell::PotentialDensity(psi))};
-      const auto rules =
-          cutcell::BuildPartitionCellRules(fespace, segments, R, tol, slots, false);
+          logged(0, cutcell::testing::PotentialDensity(phi)),
+          logged(1, cutcell::testing::PotentialDensity(psi))};
+      const auto rules = cutcell::testing::BuildPartitionCellRules(fespace, segments, R,
+                                                                   tol, slots, false);
       std::vector<std::vector<std::array<double, 2>>> held;
       for (std::size_t i = 0; i < q.size(); i++)
       {
-        held.push_back(
-            cutcell::ApplyPartitionCellRules(rules, fespace, q[i], FixturePermittivity));
+        held.push_back(cutcell::testing::ApplyPartitionCellRules(rules, fespace, q[i],
+                                                                 FixturePermittivity));
       }
       const auto held_log = log;
       // Each element's bytes by the law, from the held rules (the same build, the same
@@ -2668,143 +2666,6 @@ TEST_CASE("CutCellRule the rules and energies in blocks of elements equal the el
             }
           }
         }
-      }
-    }
-  }
-}
-
-TEST_CASE("CutCellRule a rebuild from held rules equals the build",
-          "[CutCell][Serial][Parallel]")
-{
-  // RebuildPartitionCellRules (ruling WR-R41 (2)) of new cells from the rules of held ones
-  // against BuildPartitionCellRules of the new cells: every element, slot index, point and
-  // weight BIT FOR BIT and the energies applied, in 2D and 3D, on the plain and the curved
-  // fixture mesh, at every rank count, for (0) the slots relabelled with their order kept:
-  // every element kept; (1) one line's slots changed and one piece moved; (2) the labels of
-  // two slots swapped (a piece of each lies on one line: their tie goes to the smaller);
-  // (3) a wanted slot no longer wanted: some kept, some built; (4) another radius: none
-  // kept; (5) the slots relabelled, order kept, but one piece of slot 3 given a slot of its
-  // own (one held slot paired with two); (6) a near segment keeping its first point with
-  // another direction: some built (review C m6, its M3); (7) another tie tolerance: none
-  // kept (its M4). The held rules are left empty.
-  MPI_Comm comm = Mpi::World();
-  const double R = 0.3, tol = 1e-12;
-  const std::vector<int> slots = {3, 0, 7, 4};
-  const auto same_rules =
-      [](const cutcell::PartitionCellRules &a, const cutcell::PartitionCellRules &b)
-  {
-    bool same = a.elements.size() == b.elements.size();
-    for (std::size_t i = 0; same && i < a.elements.size(); i++)
-    {
-      const auto &x = a.elements[i], &y = b.elements[i];
-      same = x.element == y.element && x.order == y.order && x.near == y.near &&
-             x.slots.size() == y.slots.size();
-      for (std::size_t s = 0; same && s < x.slots.size(); s++)
-      {
-        same = x.slots[s].first == y.slots[s].first;
-        for (int l = 0; same && l < 2; l++)
-        {
-          const auto &p = x.slots[s].second.level[l], &q = y.slots[s].second.level[l];
-          same = p.GetNPoints() == q.GetNPoints();
-          for (int j = 0; same && j < p.GetNPoints(); j++)
-          {
-            const auto &u = p.IntPoint(j), &v = q.IntPoint(j);
-            same = u.x == v.x && u.y == v.y && u.z == v.z && u.weight == v.weight;
-          }
-        }
-      }
-    }
-    return same;
-  };
-  for (const int dim : {2, 3})
-  {
-    for (const int nodes : {0, 2})
-    {
-      auto serial = FixtureMesh(dim, nodes);
-      mfem::ParMesh mesh(comm, serial);
-      mfem::H1_FECollection fec(2, dim);
-      mfem::ParFiniteElementSpace fespace(&mesh, &fec);
-      mfem::ParGridFunction phi(&fespace);
-      mfem::FunctionCoefficient f([](const mfem::Vector &x)
-                                  { return std::sin(x(0)) * x(1) + x(0); });
-      phi.ProjectCoefficient(f);
-      const auto q = cutcell::PotentialDensity(phi);
-      auto segments = PartitionSegments(dim);
-      segments.push_back({4, segments[0].first, segments[0].direction});  // 0 and 4 tie
-      const int length = (dim == 3) ? 5 : 4;
-      std::vector<std::vector<Segment>> changed(8, segments);
-      std::vector<std::vector<int>> wanted(8, slots);
-      std::vector<double> radius(8, R), tie(8, tol);
-      for (auto &s : changed[0])
-      {
-        s.slot = 3 * s.slot + 11;
-      }
-      wanted[0] = {20, 11, 32, 23};
-      for (int k = 0; k < length; k++)
-      {
-        changed[1][k].slot = (changed[1][k].slot + 1) % 5;
-      }
-      changed[1][length + 1].first[0] += 0.125;
-      for (auto &s : changed[2])
-      {
-        s.slot = (s.slot == 0) ? 4 : (s.slot == 4) ? 0 : s.slot;
-      }
-      wanted[2] = {3, 4, 7, 0};
-      wanted[3] = {3, 7, 4};
-      radius[4] = 1.25 * R;
-      for (auto &s : changed[5])
-      {
-        s.slot *= 10;
-      }
-      changed[5][3].slot = 35;  // line 0's piece 3 (slot 3) apart from the other 3s
-      wanted[5] = {30, 0, 70, 40, 35};
-      auto &turned = changed[6][length + 1].direction;
-      turned = {-turned[1], turned[0], turned[2]};
-      tie[7] = 2.0 * tol;
-      for (int c = 0; c < 8; c++)
-      {
-        INFO("dim " << dim << " nodes " << nodes << " case " << c);
-        auto held = cutcell::BuildPartitionCellRules(fespace, segments, R, tol, slots);
-        const auto fresh = cutcell::BuildPartitionCellRules(fespace, changed[c], radius[c],
-                                                            tie[c], wanted[c]);
-        const auto again =
-            cutcell::RebuildPartitionCellRules(fespace, changed[c], radius[c], tie[c],
-                                               wanted[c], std::move(held), segments, slots);
-        CHECK(held.elements.empty());
-        CHECK(same_rules(fresh, again));
-        const auto a =
-            cutcell::ApplyPartitionCellRules(fresh, fespace, q, FixturePermittivity);
-        const auto b =
-            cutcell::ApplyPartitionCellRules(again, fespace, q, FixturePermittivity);
-        REQUIRE(a.size() == wanted[c].size());
-        REQUIRE(b.size() == a.size());
-        for (std::size_t k = 0; k < a.size(); k++)
-        {
-          CHECK(a[k][0] == b[k][0]);
-          CHECK(a[k][1] == b[k][1]);
-        }
-        long long n[5] = {again.work.elements, again.work.kept, fresh.work.kept,
-                          again.work.rule_points - fresh.work.rule_points,
-                          again.work.near_segments - fresh.work.near_segments};
-        Mpi::GlobalSum(5, n, comm);
-        CHECK(n[0] > 0);
-        if (c == 0)
-        {
-          CHECK(n[1] == n[0]);  // every element kept
-        }
-        else if (c == 4 || c == 7)
-        {
-          CHECK(n[1] == 0);  // another radius, another tie tolerance: none
-        }
-        else
-        {
-          CHECK(n[1] < n[0]);  // some built
-          CHECK((c == 2 || c == 6 ||
-                 n[1] > 0));  // (2): on a curved 3D mesh every element sees both
-        }
-        CHECK(n[2] == 0);
-        CHECK(n[3] == 0);
-        CHECK(n[4] == 0);
       }
     }
   }

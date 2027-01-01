@@ -75,6 +75,15 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     A driven sweep's post-processed point whose frequency is not the sample of the index
     it hands the choice of `"CorrectedFrequencies"` stops by name on every rank; the key's
     refusal at load where the run holds no new route is named in every rank's stop.
+  - WITH `"StoredModelPlacing": "ByEnergy"` EVERY TARGET ROW IS COVERED AS A TOTAL IS
+    (values change only where the rule acts; `"All"` and the key absent unchanged): a
+    field also keeps, for each unboxed target entry, the owners holding most of the row's
+    own thin near-edge energy until those left out hold at most 1e-4 of it (no count), so
+    that a small feature whose owners hold a few millionths of their type's energy is no
+    longer left to the sample; every owner booked before is booked, the sample drawn as
+    before over the owners the types' and the boxes' lines leave. The field's log line
+    reads `the target entries' own lines keep N owners, M of them beyond the Types' and the
+    boxes' lines` (it read `would keep N owners, M of them not placed`).
 
   - THE CHOLESKY FRONTS OF STRUMPACK, CHOSEN BY THE PROBLEM TYPE (rulings CF-R1, CF-R2,
     CF-R11): for the symmetric positive definite matrix of an electrostatic or transient
@@ -3593,6 +3602,22 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
 
 #### Performance Improvements
 
+  - THE SECTION PASS HOLDS EACH THING ONCE AND GIVES IT BACK AT ITS LAST READ
+    (identification v2): a walked piece's record is held once, where the values' exchange
+    returns it (the pieces by owned item are an index into it, read in the same order); the
+    seeds, their records and the walked lists are given back at their last read, before the
+    values' exchange; a section station's amplitudes are emptied once its cell form's
+    energy, their one later reader, is formed in the walk. A log line after the pass's parts
+    gives its holders' bytes, each summed over the processes and the most one process holds:
+    the sections' heavy members and their residue, the applications and of them the
+    amplitudes, the walked pieces, the values' records sent and got, the pieces by item, the
+    seeds, the knot edges, the dealt runs, the walk's and the locator's tables, what is still
+    held when the values' exchange starts, and the processes' high water before and after
+    the pass. Its counts made inside the sections' application run within that part's
+    seconds (their cost is below what those seconds show); the others are made outside
+    the pass's timed parts, and it is reduced after the pass's last collective; no value
+    reads it. Every output is unchanged.
+
   - THE SURFACE POST SET-UP'S METAL PERIMETER FASTER ON THE ROOT: the weld of the gathered
     metal faces' points looks up the cells of its tolerance grid in a hashed map (the same
     cells, lists, search order and answers as the ordered map before), and the perimeter's
@@ -4110,10 +4135,12 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     element's rules from the source before. The count of rule points past the table's bound
     is read from the table the group's sources share. A cut-cell integrand that throws on
     one process now stops every process with the same message, where the held rules' apply
-    left the other processes waiting. Six forms keep no caller in a run and stay as the unit
-    cases' references: DeviceCellRules (fresh, and from another source's held rules),
-    DeviceCellEnergies on held rules, RebuildPartitionCellRules, BuildPartitionCellRules,
-    ApplyPartitionCellRules and PotentialDensity of a potential alone.
+    left the other processes waiting. The forms no run calls have left the product:
+    DeviceCellRules (fresh, and from another source's held rules), DeviceCellEnergies (on
+    held rules, and on its own), RebuildPartitionCellRules, BuildPartitionCellRules,
+    ApplyPartitionCellRules, PartitionCellEnergies, CellEnergies and PotentialDensity of a
+    potential alone; the unit cases hold their references in a test header, made of the
+    rules' build loop with a sink that keeps every element and its per-element energies.
   - THE EDGE STAGE'S COMMON SUBDIVISION CHEAPER ON THE ROOT, AND THE STORE READ'S LINE
     READS ITS BLOCKS APART: a subdivision's incidences are placed by their lower nodes and
     sorted node by node, its split edges' sub-edges are merged into the others instead of
@@ -4125,6 +4152,25 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     prints the slowest process's seconds in its own block of entry files with that process,
     the median block's seconds, the most file operations of one process and the root's own
     parse and checks of the entries.
+  - A LONG CHAIN'S STATIONS READ IN PIECES OVER THE PROCESSES: the device stage's station
+    curvature reads a chain that holds more than a fair share of all the stations (their
+    count over the processes) in pieces of consecutive stations, each with the chain's
+    reading, as many as the share asks, each piece's item held like any other item of the
+    spread (one call at a time); a chain whose section density has a weight of 2^960
+    or more in magnitude is read whole. A chain's reading answers each point from that point
+    alone, so the stations' kR and kap are those of before: no output changes. Where the
+    processes outnumber a long chain's share, the stage no longer waits for that chain's
+    whole reading on one process. A line of the stage tells the chains cut, the items and
+    the calls, and how many times every chain was read again one by one after a call that
+    did not complete.
+  - THE 3D LOOKUP'S FINDER NUMBERS READ OVER THE PROCESSES: with more than one process the
+    3D owners' finder numbers (each reading's probe and grid distances) are computed on the
+    processes other than the root, in batches of at most 64 MiB of problems or of their
+    finders, from each owner's problem sent by its bits; the root keeps the checks, the
+    bucket search, the admission and every exact test. The same routine on the same numbers
+    gives the same finders, so no output changes; where a batch cannot be read the root
+    computes it as before. The wiring's 3D lookup line counts the owners and readings whose
+    finders were read on other processes.
 
 #### Bug Fixes
 

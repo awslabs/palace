@@ -205,13 +205,22 @@ public:
   // before any search); it throws Find3D's LookupInputError for an owner's problem that
   // fails its check. Decide3D: one pair's decision, the call Find3D makes (pure). Find3D
   // with the owner's pairs and decisions[k] = Decide3D of pairs[k]: Find3D's answer; the
-  // Find3D above is these three steps.
+  // Find3D above is these three steps. Pairs3D IN TWO STEPS, for a caller that reads an
+  // owner's finders elsewhere (the spread, identificationv2handover.cpp): Searches3D is
+  // Pairs3D's own checks in its order (false for an owner decided before any search or
+  // whose bucket M lacks; Pairs3D's LookupInputError for a problem that fails its check);
+  // Pairs3D with `finders`, finders[im] = FinderNumbers3D(owner.problem, im) for every
+  // reading im of an owner Searches3D accepts: Pairs3D's pairs (its window and admission
+  // with the given finders; no check made again). Pairs3D(owner) is the two steps.
   struct Pair3D
   {
     std::size_t entry = 0;
     std::int32_t reading = 0, i_m = 0;
   };
   std::vector<Pair3D> Pairs3D(const LookupOwner3D &owner) const;
+  bool Searches3D(const LookupOwner3D &owner) const;
+  std::vector<Pair3D> Pairs3D(const LookupOwner3D &owner,
+                              std::span<const Finder3D> finders) const;
   static Decision Decide3D(const Problem3D &owner, const Problem3D &entry,
                            std::int32_t reading, std::int32_t i_m);
   LookupAnswer Find3D(const LookupOwner3D &owner, const PlaneMetalFunction &metal,
