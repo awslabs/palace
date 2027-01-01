@@ -3,6 +3,7 @@
 
 #include "chebyshev.hpp"
 
+#include <algorithm>
 #include <cmath>
 #include <type_traits>
 #include <vector>
@@ -119,8 +120,12 @@ void SetInverseDiagonal(MPI_Comm comm, const OperType &op, const std::vector<int
   }
   MFEM_VERIFY(valid, "Chebyshev smoother spectral estimation requires a finite, nonzero "
                      "operator diagonal!");
-  const mfem::Array<int> rows(const_cast<int *>(mask.data()),
-                              static_cast<int>(mask.size()));
+  // The rows go to the device, so they are copied to MFEM's memory. An mfem::Array over the
+  // memory of the std::vector would register it with the host memory type of the device:
+  // when it starts at a page boundary, the debug device then protects its whole pages,
+  // with the unrelated data on them.
+  mfem::Array<int> rows(static_cast<int>(mask.size()));
+  std::copy(mask.begin(), mask.end(), rows.HostWrite());
   linalg::SetSubVector(dinv, rows, 0.0);
 }
 
