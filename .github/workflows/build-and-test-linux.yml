@@ -209,7 +209,7 @@ jobs:
 
       - name: Configure Intel MPI
         if: needs.filter.outputs.test == 'true' && matrix.mpi == 'intelmpi'
-        uses: mpi4py/setup-mpi@231cbb22b6143150c89040e33af4e08f12ee5481 # v1.4.5
+        uses: mpi4py/setup-mpi@14e030bea3a4c0cce75efaf5777d465dcd4b8810 # v1.4.6
         with:
           mpi: ${{ matrix.mpi }}
 
@@ -512,7 +512,7 @@ jobs:
       # scripts/measure-test-coverage report.
       - name: Upload coverage to Codecov
         if: needs.filter.outputs.test == 'true' && matrix.with-coverage
-        uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
+        uses: codecov/codecov-action@84b928902c8a96b3233d9019a0c1384c2a593d32 # v7.2.0
         with:
           files: palace-build/coverage_filtered.info
           disable_search: true
