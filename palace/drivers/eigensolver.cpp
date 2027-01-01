@@ -1099,12 +1099,6 @@ EigenSolver::Solve(const std::vector<std::unique_ptr<Mesh>> &mesh) const
     {
       space_op.GetRandomInitialVector(v0);
     }
-    ComplexVector corrected_v0;
-    if (corrected_divfree)
-    {
-      corrected_v0 = v0;
-      corrected_divfree->Mult(corrected_v0);
-    }
     if (prev_eigenvectors &&
         prev_eigenvectors->IsCurrent(space_op.GetNDSpace().GetParMesh()))
     {
@@ -1162,7 +1156,7 @@ EigenSolver::Solve(const std::vector<std::unique_ptr<Mesh>> &mesh) const
     }
     if (corrected_eigen)
     {
-      corrected_eigen->SetInitialSpace(corrected_divfree ? corrected_v0 : v0);
+      corrected_eigen->SetInitialSpace(v0);  // no projection of its own (refused at load)
     }
 
     // Debug
@@ -1721,7 +1715,6 @@ EigenSolver::Solve(const std::vector<std::unique_ptr<Mesh>> &mesh) const
     corrected_eigen.reset();
     corrected_ksp.reset();
     corrected_A.reset();
-    corrected_divfree.reset();
     corrected_Kp = {};
     corrected_K = {};
     corrected_Mp = {};
