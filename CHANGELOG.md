@@ -3628,7 +3628,8 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     centres located, the schedule and the schedule without the node bound, the schedule's
     gathers, the last call, the give-back, the records), the waits where parts end that it
     names (the levelled line integrals' waits, the call's wall less its own work, and the
-    stops' waits, each read after its stop) and the seconds no part holds; each part the
+    stops' waits, each read after its stop) and the seconds under no part (the seconds
+    between the parts' reads); each part the
     most, with its process, and the least; no value reads them. The stored models' blocks,
     formed in the store index's order, go to the processes in the order (place in its
     node, node), so that the first builds' blocks no longer all lie on the first node; with

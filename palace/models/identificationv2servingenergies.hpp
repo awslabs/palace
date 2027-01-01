@@ -353,7 +353,7 @@ struct ChunkRounds
   // them): the walk's by kWalkPartNames summed over the rounds, its exchange rounds summed
   // and the most in one walk, the items flooded, the cells they tested; the stage outside
   // the rounds by kStoredModelsStagePartNames; the stage's own seconds (what no part holds:
-  // the waits where a part ends); the waits named by kStoredModelsWaitNames.
+  // the seconds between the parts' reads); the waits named by kStoredModelsWaitNames.
   std::array<double, kWalkPartNames.size()> walk = {};
   double walk_rounds = 0.0, walk_rounds_most = 0.0, floods = 0.0, cells = 0.0;
   std::array<double, kStoredModelsStagePartNames.size()> stage = {};

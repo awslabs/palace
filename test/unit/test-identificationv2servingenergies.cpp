@@ -2366,8 +2366,8 @@ TEST_CASE(
        "least;",
        "the records 1.00 s at most (rank 0), 0.00 s at least; THE WAITS WHERE PARTS END: "
        "the line integrals' waits 1.00 s at most (rank 1), 0.25 s at least; the stops' "
-       "waits 0.50 s at most (rank 0), 0.25 s at least; under no part (the other waits "
-       "where parts end) 0.50 s at most (rank 0), 0.50 s at least;"})
+       "waits 0.50 s at most (rank 0), 0.25 s at least; under no part (the seconds "
+       "between the parts' reads) 0.50 s at most (rank 0), 0.50 s at least;"})
   {
     CHECK(words.find(says) != std::string::npos);
   }

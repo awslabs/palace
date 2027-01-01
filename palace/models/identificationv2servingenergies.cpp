@@ -936,7 +936,7 @@ namespace
 // of `w` a row): per part the most with its rank and the least; the walks' exchange rounds
 // (summed over its rounds, the most in one walk), floods and cells tested, the most a rank;
 // the named waits (kStoredModelsWaitNames); the seconds no part holds (the stage's own less
-// its parts and named waits: the other waits where parts end).
+// its parts and named waits: the seconds between the parts' reads).
 std::string StoredModelsOtherPartsWords(std::span<const double> rows, std::size_t w,
                                         std::size_t a)
 {
@@ -1003,9 +1003,10 @@ std::string StoredModelsOtherPartsWords(std::span<const double> rows, std::size_
                          (k > 0) ? ";" : "", kStoredModelsWaitNames[k], m, r, l);
   }
   const auto [m, r, l] = spread(none);
-  words += fmt::format("; under no part (the other waits where parts end) {:.2f} s at most "
-                       "(rank {}), {:.2f} s at least",
-                       m, r, l);
+  words +=
+      fmt::format("; under no part (the seconds between the parts' reads) {:.2f} s at most "
+                  "(rank {}), {:.2f} s at least",
+                  m, r, l);
   return words;
 }
 
