@@ -126,8 +126,8 @@ OwnCuts SpreadOwnChainCuts(const RootSpread &spread, const std::vector<GammaPiec
                            std::int64_t &read);
 
 // THE NEAR TESTS OVER THE RANKS (a NearTester for AddFaceItems and FacingFaces): a list's
-// members in groups of at most a fair share ceil(members / answering ranks) by median
-// splits of their first vertices (the grouping decides no answer), each item its triangles
+// members in groups of at most a fair share ceil(members / answering ranks) in the Z
+// order of their first vertices (the grouping decides no answer), each item its triangles
 // and the part of the pieces' tree their walks reach (every cell meeting the union of their
 // NearBox); NearInTree of each by the kernel kNearTriangles on ranks 1 .. P - 1,
 // in calls as above; the flags placed by triangle. A call that does not complete: nothing

@@ -451,6 +451,30 @@ std::string NearTrianglesKernel(std::string_view item)
 namespace
 {
 
+// A point's key in the Z order of the box [lo, hi]: each coordinate scaled to 21 bits
+// (three axes in a 64-bit key), a flat or non-finite one to 0, the bits interleaved from
+// the top.
+std::uint64_t ZOrderKey(const Point3 &x, const Point3 &lo, const Point3 &hi)
+{
+  constexpr double kTop = static_cast<double>((std::uint64_t(1) << 21) - 1);
+  std::array<std::uint64_t, 3> q{};
+  for (int a = 0; a < 3; a++)
+  {
+    const double f = (hi[a] > lo[a]) ? (x[a] - lo[a]) / (hi[a] - lo[a]) : 0.0;
+    q[a] =
+        std::isfinite(f) ? static_cast<std::uint64_t>(std::clamp(f, 0.0, 1.0) * kTop) : 0;
+  }
+  std::uint64_t key = 0;
+  for (int bit = 20; bit >= 0; bit--)
+  {
+    for (int a = 0; a < 3; a++)
+    {
+      key = (key << 1) | ((q[a] >> bit) & 1);
+    }
+  }
+  return key;
+}
+
 // The part of the tree that a group's walks can reach: every cell whose box meets `box`
 // (the union of the group's NearBox), with its box and its children, a child that does not
 // meet it standing as a leaf without pieces (no walk of the group enters it); the cells in
@@ -523,44 +547,34 @@ std::vector<std::uint8_t> NearFlagsOverRanks(const RootSpread &spread, const Nea
   const auto first = [&](std::size_t s) -> const Point3 & { return node[tri[s][0]]; };
   const auto triangle = [&](std::size_t s)
   { return std::array<Point3, 3>{node[tri[s][0]], node[tri[s][1]], node[tri[s][2]]}; };
-  // The groups [b, e) of m: a range above the share split at the median of its first
-  // vertices on the widest axis of their box (ties by the lower axis, then by triangle).
-  std::vector<std::array<std::size_t, 2>> groups, todo;
+  // The groups [b, e) of m: runs of a share in the Z order of the members' first vertices
+  // in their box (ZOrderKey), ties by triangle; one sort, no answer depends on the order.
   if (!m.empty())
   {
-    todo.push_back({0, m.size()});
-  }
-  while (!todo.empty())
-  {
-    const auto [b, e] = todo.back();
-    todo.pop_back();
-    if (e - b <= share)
-    {
-      groups.push_back({b, e});
-      continue;
-    }
-    Point3 lo = first(m[b]), hi = lo;
-    for (std::size_t i = b; i < e; i++)
+    Point3 lo = first(m[0]), hi = lo;
+    for (const std::size_t s : m)
     {
       for (int a = 0; a < 3; a++)
       {
-        lo[a] = std::min(lo[a], first(m[i])[a]), hi[a] = std::max(hi[a], first(m[i])[a]);
+        lo[a] = std::min(lo[a], first(s)[a]), hi[a] = std::max(hi[a], first(s)[a]);
       }
     }
-    int axis = 0;
-    for (int a = 1; a < 3; a++)
+    std::vector<std::pair<std::uint64_t, std::size_t>> key;
+    key.reserve(m.size());
+    for (const std::size_t s : m)
     {
-      axis = (hi[a] - lo[a] > hi[axis] - lo[axis]) ? a : axis;
+      key.push_back({ZOrderKey(first(s), lo, hi), s});
     }
-    const std::size_t half = b + (e - b) / 2;
-    std::nth_element(m.begin() + b, m.begin() + half, m.begin() + e,
-                     [&](std::size_t i, std::size_t j)
-                     {
-                       const double xi = first(i)[axis], xj = first(j)[axis];
-                       return (xi < xj) || (xi == xj && i < j);
-                     });
-    todo.push_back({half, e});
-    todo.push_back({b, half});
+    std::sort(key.begin(), key.end());
+    for (std::size_t i = 0; i < m.size(); i++)
+    {
+      m[i] = key[i].second;
+    }
+  }
+  std::vector<std::array<std::size_t, 2>> groups;
+  for (std::size_t b = 0; b < m.size(); b += share)
+  {
+    groups.push_back({b, std::min(b + share, m.size())});
   }
   std::vector<std::uint8_t> flags(tri.size(), 0);
   std::vector<std::string> items;
