@@ -148,4 +148,42 @@ TEST_CASE("EdgeDistanceTreeWithinSquaredOnATrimmedTree", "[edgedistance][Serial]
   CHECK(within < 60000);
 }
 
+TEST_CASE("EdgeDistanceTreeWithinSquaredKeepsASegmentBelowItsBox", "[edgedistance][Serial]")
+{
+  // Points just beyond a segment's end: the segment's computed squared distance can fall
+  // below its box's by the roundings. With the tolerance at the segment's distance the
+  // answer is "within" (the node must not be passed over: the bound's margin).
+  std::mt19937_64 rng(17);
+  std::uniform_real_distribution<double> unit(0.0, 1.0);
+  std::size_t below = 0, differences = 0;
+  for (int i = 0; i < 100000; i++)
+  {
+    mesh::BoundaryEdgeSegment segment{{0.0123 + 0.01 * unit(rng), 0.0456 * unit(rng), 0.0},
+                                      {0.0, 0.0, 1.0e-4 * unit(rng)}};
+    for (int d = 0; d < 2; d++)
+    {
+      segment.p1[d] = segment.p0[d] + 1.0e-3 * (unit(rng) - 0.5);
+    }
+    const EdgeDistanceTree tree({segment});
+    const double gap = 1.0e-15 * (1.0 + 100.0 * unit(rng));
+    const auto point = At(segment.p1[0] + gap * (segment.p1[0] > segment.p0[0] ? 1 : -1),
+                          segment.p1[1] + gap * (segment.p1[1] > segment.p0[1] ? 1 : -1),
+                          segment.p1[2] + gap);
+    double box = 0.0;
+    for (int d = 0; d < 3; d++)
+    {
+      const double lo = std::min(segment.p0[d], segment.p1[d]),
+                   hi = std::max(segment.p0[d], segment.p1[d]);
+      const double delta =
+          point[d] < lo ? lo - point[d] : (point[d] > hi ? point[d] - hi : 0.0);
+      box += delta * delta;
+    }
+    const double distance_squared = tree.DistanceSquared(point);
+    below += (distance_squared < box);
+    differences += !tree.WithinSquared(point, distance_squared);
+  }
+  CHECK(below > 100);
+  CHECK(differences == 0);
+}
+
 }  // namespace palace
