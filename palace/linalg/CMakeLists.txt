@@ -17,6 +17,7 @@ target_sources(${LIB_TARGET_NAME}
   ${CMAKE_CURRENT_SOURCE_DIR}/complexcoarse.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/complexcsr.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/cudss.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/denseldlt.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/densematrix.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/directschur.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/distrelaxation.cpp
@@ -26,6 +27,7 @@ target_sources(${LIB_TARGET_NAME}
   ${CMAKE_CURRENT_SOURCE_DIR}/floquetcorrection.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/gmg.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/hcurl.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/hierarchicalschur.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/hypre.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/jacobi.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/ksp.cpp
@@ -35,6 +37,7 @@ target_sources(${LIB_TARGET_NAME}
   ${CMAKE_CURRENT_SOURCE_DIR}/mumps.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/mumpscomplex.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/mumpsschur.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/nesteddissection.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/nleps.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/operator.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/rap.cpp
@@ -44,6 +47,7 @@ target_sources(${LIB_TARGET_NAME}
   ${CMAKE_CURRENT_SOURCE_DIR}/spectralnorm.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/strumpack.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/strumpackcomplex.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/subsetschur.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/superlu.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/superlucomplex.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/vector.cpp

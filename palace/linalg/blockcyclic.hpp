@@ -31,6 +31,10 @@ public:
 
   static constexpr int kMinLocal = 512;
 
+  // The process rows and columns of the grid of an n x n matrix on a communicator of nranks
+  // processes, as the constructor chooses them.
+  static std::array<int, 2> Shape(int nranks, int n, int nproc = 0);
+
   MPI_Comm GetComm() const { return comm; }
   int Size() const { return n; }
   int BlockSize() const { return mb; }
@@ -83,6 +87,21 @@ public:
   template <typename T>
   std::vector<T> GatherToRoot(const std::vector<T> &local) const;
 
+  // The columns [col0, col0 + ncols) of the n x n matrix on rank 0 (n x ncols,
+  // column-major; empty on the other processes) from the local parts of the processes of
+  // the grid, which it receives in turn. Collective.
+  template <typename T>
+  std::vector<T> GatherColumnsToRoot(const std::vector<T> &local, int col0,
+                                     int ncols) const;
+
+  // Right-hand sides on rank 0 (n x nb, column-major) to the grid's first process column,
+  // its local rows by the leading dimension (a buffer of one entry elsewhere), and back to
+  // rank 0. Collective.
+  template <typename T>
+  std::vector<T> ScatterToFirstColumn(const std::vector<T> &b, int nb) const;
+  template <typename T>
+  void GatherFromFirstColumn(const std::vector<T> &B, int nb, std::vector<T> &b) const;
+
   // Adds the columns [col0, col0 + ncols) of an n x n matrix, given by rows, each process's
   // nrows of them from row row0 (nrows x ncols, row-major), to the local part of this
   // process (local), exchanging at most chunk entries per process at a time. Collective.
@@ -93,6 +112,25 @@ private:
   MPI_Comm comm;
   int n, mb, nprow = 1, npcol = 1, myrow = -1, mycol = -1, mloc = 0, nloc = 0;
 };
+
+// An entry of a dense matrix on a BlockCyclicGrid (row a, column b), as sent to the process
+// that holds it.
+template <typename T>
+struct GridEntry
+{
+  int a, b;
+  T v;
+};
+
+// The trailing block from row and column offset of a symmetric matrix on a grid (F, the
+// local part of this process, of which the lower triangle is referenced), to the processes
+// of a grid of its size: the local part there, both triangles. from is null on a process
+// outside its communicator, whose processes are the first of comm, or a part of them.
+// Collective on comm.
+template <typename T>
+std::vector<T> ReleaseTrailing(MPI_Comm comm, const BlockCyclicGrid *from,
+                               const std::vector<T> &F, int offset,
+                               const BlockCyclicGrid &to);
 
 // The BLACS context of the process grid of a BlockCyclicGrid while in scope (with
 // ScaLAPACK; without it, the grid is one process and there is none). Collective.

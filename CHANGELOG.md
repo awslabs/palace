@@ -90,6 +90,11 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     sweep, and saved, and later sweeps solve only the region, also after a redesign or
     re-meshing of it. An exact offline sweep gives the outputs of the whole device.
     SchemaVer 7-1-1. [PR 1044](https://github.com/awslabs/palace/pull/1044).
+  - Added `config["Solver"]["Substructuring"]["Condensation"]: "Hierarchical"`, which
+    condenses large driven substructuring environments over a nested dissection tree
+    (`"LeafSize"`, `"CompressionTol"`), and `"AdaptiveMaxSamples"`, which bounds the
+    environment's samples. Offline sweeps also use less memory. SchemaVer 7-1-2.
+    [PR 1394](https://github.com/awslabs/palace/pull/1394).
 
 #### Interface Changes
 

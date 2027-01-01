@@ -6,14 +6,19 @@
 
 #include <array>
 #include <complex>
+#include <functional>
 #include <map>
 #include <memory>
 #include <optional>
 #include <string>
+#include <utility>
 #include <vector>
 #include <mfem.hpp>
 #include "fem/substructure.hpp"
 #include "fem/substructuremesh.hpp"
+#include "linalg/blockcyclic.hpp"
+#include "linalg/denseldlt.hpp"
+#include "linalg/nesteddissection.hpp"
 #include "linalg/operator.hpp"
 #include "linalg/schursolver.hpp"
 #include "linalg/vector.hpp"
@@ -33,7 +38,6 @@ struct DomainData;
 
 }  // namespace config
 
-class BlockCyclicGrid;
 class PortExcitations;
 class SideSystem;
 class SpaceOperator;
@@ -63,6 +67,9 @@ public:
   // is smallest (near a pole, or far from the samples): the next sample.
   double FindMaxError() const;
 
+  // As FindMaxError, but not where excluded(ω): NaN if it excludes all the grid.
+  double FindMaxError(const std::function<bool(double)> &excluded) const;
+
   const std::vector<double> &Samples() const { return z; }
   const std::vector<std::complex<double>> &Weights() const { return w; }
 
@@ -85,6 +92,46 @@ private:
   // x̃(ω) = Σ_i y_i(ω) q_i.
   std::vector<std::complex<double>> BasisCoefficients(double omega) const;
 };
+
+//
+// The regions of a rational model's band where its samples are not accurate to its
+// tolerance. Near a pole that the samples' errors move (an error τ of a condensation's
+// factorization moves the poles of its Schur complement by about τ), a sample is off by
+// about τ over its distance to the pole, and the interpolant has spurious pole-zero pairs
+// there, where a greedy sampling samples again and again. Three samples within a thousandth
+// of the band, all above the tolerance, mark such a region, at the least of their errors:
+// the sampling samples it no more, and a region met again widens twice as far.
+//
+class SampleAccuracy
+{
+public:
+  SampleAccuracy(double tol, double lo, double hi) : tol(tol), width(hi - lo) {}
+
+  // Whether ω lies in a limited region, which the sampling samples no more.
+  bool Excludes(double omega) const;
+
+  // Whether a region is limited.
+  bool Limits() const { return !regions.empty(); }
+
+  // A new sample at ω, where the model before it erred by e.
+  void Add(double omega, double e);
+
+  // The limited regions: the lowest and highest frequency of each, then its level.
+  std::vector<double> Limited() const;
+
+private:
+  struct Region
+  {
+    double lo, hi, margin, level;
+  };
+  double tol, width;
+  std::vector<std::pair<double, double>> above;  // the samples with errors above tol
+  std::vector<Region> regions;
+};
+
+// The limited regions of a model (see DrivenSubstructureModel::limited), "lo-hi (level),
+// ..." in the units of unit (frequencies times it).
+std::string LimitedRegions(const std::vector<double> &limited, double unit);
 
 //
 // A model saved by an offline driven substructuring sweep, written and read on rank 0 (the
@@ -124,6 +171,9 @@ struct DrivenSubstructureModel
   // Im S_E / ‖S_E‖ between its samples below that at the samples (0 if passive).
   bool converged = true;
   double error = 0.0, tol = 0.0, passivity = 0.0;
+  // The regions where the samples limit the model (see SampleAccuracy): the lowest and
+  // highest frequency of each, then the least error of its samples.
+  std::vector<double> limited;
 
   struct Record
   {
@@ -193,10 +243,11 @@ private:
 // The environment of a driven substructuring, condensed at a frequency: the environment
 // operator A_E(ω) = K_E + iω C_E - ω² M_E + A2_E(ω), assembled with Palace's operators
 // restricted to the environment, is condensed onto the interface Γ by a partial complex
-// symmetric factorization, which gives S_E(ω) and the condensations of vectors of the
-// environment (see CondenseEnvironment). Online, with a saved model, the environment is
-// not assembled: the class classifies the DOFs of Γ and of the two sides, and gives the
-// fingerprints and the port and boundary queries of the run (see EnvironmentOperator).
+// symmetric factorization, which gives S_E(ω), and with it the condensations of vectors of
+// the environment bordering its system (see Condense). Online, with a saved model, the
+// environment is not assembled: the class classifies the DOFs of Γ and of the two sides,
+// and gives the fingerprints and the port and boundary queries of the run (see
+// EnvironmentOperator).
 //
 class DrivenSubstructure
 {
@@ -204,11 +255,21 @@ public:
   // Offline: the environment is condensed (see Condense), factored with its Schur
   // complement onto Γ by the sparse direct solver given (STRUMPACK, MUMPS or SUPERLU), else
   // by MUMPS, STRUMPACK or SuperLU_DIST (see SchurSolverFor), with the fill-reducing
-  // ordering given.
-  DrivenSubstructure(SpaceOperator &space_op, const std::vector<int> &region_attributes,
-                     const std::vector<int> &environment_attributes,
-                     LinearSolver solver = LinearSolver::DEFAULT,
-                     SymbolicFactorization ordering = SymbolicFactorization::DEFAULT);
+  // ordering given. With expand, the environment's factors are kept for ExpandEnvironment;
+  // without, MUMPS discards them during the factorization, as Condense needs only the Schur
+  // complement. With nested_dissection, MUMPS is given the environment ordered in parallel
+  // by nested dissection of its partition over the processes (see NestedDissection). A
+  // hierarchical condensation condenses it over that tree instead (see
+  // HierarchicalSchurSolver), whose leaves of several processes hold at most leaf_rows
+  // rows, eliminating its fronts in block low-rank form within compression_tol if set.
+  DrivenSubstructure(
+      SpaceOperator &space_op, const std::vector<int> &region_attributes,
+      const std::vector<int> &environment_attributes,
+      LinearSolver solver = LinearSolver::DEFAULT,
+      SymbolicFactorization ordering = SymbolicFactorization::DEFAULT, bool expand = true,
+      bool nested_dissection = false,
+      EnvironmentCondensation condensation = EnvironmentCondensation::DEFAULT,
+      long long leaf_rows = kNestedDissectionLeafRows, double compression_tol = 0.0);
 
   // Online, against a model of the environment (saved, or sampled in this run): its
   // fingerprint centers, and on a mesh of the region alone, whose Γ's faces have the
@@ -222,21 +283,37 @@ public:
   ~DrivenSubstructure();
 
   // Condense the environment at the angular frequency ω (nondimensional): S_E(ω) (see
-  // TakeSchur), and its factorization for CondenseEnvironment. The analysis of the first
-  // frequency is reused at the next ones. Offline only. Collective.
-  void Condense(double omega);
+  // TakeSchur), and ny vectors y of the environment's interior and Γ (its sources and
+  // functionals) bordering its system: their condensations onto Γ, y_Γ - A_ΓE A_EE^-1 y_E,
+  // and pairings y_j^T A_EE^-1 y_k (see TakeBorder), from the one partial factorization.
+  // vector(k, y) sets y to vector k (true DOFs) at ω, one at a time, and only its entries
+  // on its support are kept: its nonzeros at the first frequency, whose analysis is reused,
+  // with the DOFs of the environment's wave ports it touches. An environment lossless at
+  // the first frequency but for a few complex terms (lumped ports, say) is condensed in
+  // real arithmetic onto their unknowns, Γ and the bordering unknowns, a quarter of the
+  // flops and half the memory, and those unknowns are then eliminated densely in complex
+  // arithmetic (with expand, keeping their factors; see SolveRealEnvironment). Offline
+  // only. Collective.
+  using VectorFunction = std::function<void(int, ComplexVector &)>;
+  void Condense(double omega, int ny, const VectorFunction &vector);
 
-  // Condensation onto Γ of vectors supported on the environment interior and Γ with the
-  // environment factorization of the last condensation, b_Γ - A_ΓE A_EE^-1 b_E, on rank 0
-  // (|Γ| x |b|, column-major), and with x the environment interior solutions A_EE^-1 b_E
-  // (true DOFs, 0 elsewhere). Offline only. Collective.
-  std::vector<std::complex<double>>
-  CondenseEnvironment(const std::vector<const ComplexVector *> &b,
-                      std::vector<ComplexVector> *x = nullptr);
+  // Whether the environment is condensed in real arithmetic, and the unknowns of its
+  // complex terms among the Schur variables (see Condense), once condensed.
+  bool RealEnvironment() const { return env.real; }
+  int ComplexTermUnknowns() const { return static_cast<int>(env.complex_rows.size()); }
+
+  // The condensations onto Γ (|Γ| x |y|) and the pairings (|y| x |y|) of the vectors of the
+  // last condensation, column-major, on rank 0 (empty on the others), handed over.
+  std::pair<std::vector<std::complex<double>>, std::vector<std::complex<double>>>
+  TakeBorder()
+  {
+    return {std::move(red_y), std::move(pair_y)};
+  }
 
   // The environment's part u_E = A_EE^-1 (b_E - A_EΓ u_Γ) of the solution E of the region
   // and Γ (zero on the environment's interior, where it is set) of the right-hand side b,
-  // with the environment factorization of the last condensation. Offline only. Collective.
+  // with the environment factorization of the last condensation (kept with expand).
+  // Offline only. Collective.
   void ExpandEnvironment(const ComplexVector &b, ComplexVector &E);
 
   // S_E(ω) of the last condensation (complex symmetric, in interface order), by the share
@@ -298,7 +375,10 @@ private:
   SpaceOperator &space_op;
   LinearSolver solver;
   SymbolicFactorization ordering;
-  bool online, region_only = false;
+  bool online, expand = true, nested_dissection = false, region_only = false;
+  EnvironmentCondensation condensation = EnvironmentCondensation::DEFAULT;
+  long long leaf_rows = kNestedDissectionLeafRows;
+  double compression_tol = 0.0;
   std::vector<int> region_attrs;
   SubstructureInterface iface;
 
@@ -306,7 +386,9 @@ private:
                      const std::vector<int> &environment_attributes,
                      const DrivenSubstructureModel *model, int region_mesh_interface,
                      double length_scale, LinearSolver solver,
-                     SymbolicFactorization ordering);
+                     SymbolicFactorization ordering, bool expand, bool nested_dissection,
+                     EnvironmentCondensation condensation, long long leaf_rows,
+                     double compression_tol);
 
   // The operator K + iω C - ω² M + A2(ω) of the environment, factored on its interior and
   // Γ: the lower-triangle pattern and the entries of the
@@ -322,9 +404,21 @@ private:
     // over.
     std::unique_ptr<SideSystem> system;
     bool extra = false;  // A2(ω) is present
-    // The local entries at the first frequency, until factored.
+    // Whether the system is real (see Setup), factored in real arithmetic, and its local
+    // entries at the first frequency, until factored: real (val_real), or complex.
+    bool real = false;
     std::vector<std::complex<double>> val;
+    std::vector<double> val_real;
     std::unique_ptr<SchurFactorization<std::complex<double>>> schur;
+    std::unique_ptr<SchurFactorization<double>> schur_real;
+    // The complex terms of a real system (see Setup): the Schur unknowns of their rows off
+    // Γ (system indices, sorted, replicated), its local imaginary entries by pattern index
+    // with their row and column among the Schur variables [those unknowns, Γ, the bordering
+    // unknowns], and the imaginary entries of its bordering vectors there at the last
+    // frequency.
+    std::vector<HYPRE_BigInt> complex_rows;
+    std::vector<std::array<int, 3>> imag_entries;
+    std::vector<GridEntry<std::complex<double>>> border_imag;
     // The rank-one modal terms g s sᵀ of the side's wave ports, bordering the system: an
     // extra unknown y per term after those of the system, on the last rank, with the
     // entries √(gσ) s against the term's DOFs (local true DOFs, in the system) and -σ on
@@ -333,13 +427,26 @@ private:
     std::vector<int> wave_ports, term_ports;
     std::vector<std::vector<int>> term_dofs;
     double border = 1.0;
+    // The vectors y bordering the system (see Condense): an extra unknown per vector, after
+    // those of the modal terms, on the last rank, a Schur variable with Γ, with the entries
+    // a y against its support (local true DOFs) and none on its diagonal. a scales the
+    // vector's largest entry at the first frequency to border, as MUMPS's BLR tolerance is
+    // absolute after its scaling of the matrix.
+    std::vector<std::vector<int>> border_dofs;
+    std::vector<double> border_scale;
   };
   Side env;
-  // The share of this process of the lower triangle of S_E of the last condensation, and
-  // the grid of the interface, of all the processes, on which the environment is condensed
-  // (offline).
-  std::vector<std::complex<double>> S;
-  std::unique_ptr<BlockCyclicGrid> gamma_grid;
+  // This process's share of the lower triangle of the last condensation's S_E and, on rank
+  // 0, the bordering vectors' condensations and pairings (see TakeBorder), with the grid of
+  // the Schur complement (of Γ and the bordering unknowns) on all the processes (offline).
+  std::vector<std::complex<double>> S, red_y, pair_y;
+  std::unique_ptr<BlockCyclicGrid> schur_grid;
+  // The grid of the real Schur complement of an environment with complex terms, onto their
+  // unknowns, Γ and the bordering unknowns, before those unknowns' elimination; with
+  // expand, that elimination's factors (see EliminateLeadingComplex).
+  std::unique_ptr<BlockCyclicGrid> env_grid;
+  std::vector<std::complex<double>> env_front;
+  LdltFactors<std::complex<double>> env_kept;
 
   // The local true DOFs of the wave ports (each in the wave_ports of its side).
   std::map<int, std::vector<char>> wave_port_dofs;
@@ -364,17 +471,39 @@ private:
   std::vector<std::unique_ptr<mfem::HypreParMatrix>> ExtraParts(const Side &side,
                                                                 double omega);
 
-  // The pattern and entries of a side at the first frequency.
-  void Setup(Side &side, double omega);
+  // The pattern and entries of a side at the first frequency, bordered by ny vectors.
+  void Setup(Side &side, double omega, int ny, const VectorFunction &vector);
 
   // Factor a side (set up at ω), or refactor it at another frequency.
-  void Factor(Side &side, double omega);
+  void Factor(Side &side, double omega, int ny, const VectorFunction &vector);
 
-  // The entries of a side at ω on its pattern, given its A2(ω) and modal terms.
+  // The entries of a side at ω on its pattern, from its A2(ω), modal terms and bordering
+  // vectors: complex, or real (T = double) for a real side but for its complex terms, the
+  // imaginary entries of its bordering vectors then in border_imag.
+  template <typename T>
   void Fill(const Side &side, double omega,
             const std::vector<std::unique_ptr<mfem::HypreParMatrix>> &extra,
             const std::vector<std::pair<int, WavePortOperator::ModalCorrectionTerm>> &terms,
-            std::vector<std::complex<double>> &val) const;
+            int ny, const VectorFunction &vector, std::vector<T> &val,
+            std::vector<GridEntry<std::complex<double>>> *border_imag = nullptr) const;
+
+  // The solution x (true DOFs) of a real environment's system (see Condense) on its
+  // interior and Γ, for the right-hand side b on its interior (its other entries ignored)
+  // and the values u_gamma on Γ (on rank 0, in interface order; 0 if empty), by the last
+  // condensation's factors, kept with expand: the real and imaginary parts are reduced in
+  // real arithmetic, the complex terms' unknowns solved by their kept elimination, and the
+  // parts expanded. x may alias b. Collective.
+  void SolveRealEnvironment(const ComplexVector &b,
+                            const std::vector<std::complex<double>> &u_gamma,
+                            ComplexVector &x);
+
+  // The row among the Schur variables of a real side (see Side) of a local true DOF on Γ or
+  // of its complex terms, -1 for another.
+  int SchurRow(const Side &side, int i) const;
+
+  // The entries of a real side's complex terms at ω, among its Schur variables (the lower
+  // triangle), its bordering vectors' imaginary entries taken.
+  std::vector<GridEntry<std::complex<double>>> ComplexTerms(Side &side, double omega) const;
 };
 
 // The lumped ports on the environment side (and its wave ports, as -index), with the

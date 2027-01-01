@@ -1612,6 +1612,30 @@ public:
   // given (set by IoData before it resolves the default), DEFAULT for Palace's preference.
   LinearSolver direct_solver = LinearSolver::DEFAULT;
 
+  // Whether config["Solver"]["Linear"]["ColumnOrdering"] asks for a parallel ordering
+  // ("ParMETIS" or "PTScotch") as given, before IoData replaces one Palace is built
+  // without: MUMPS is then given a driven run's environment ordered by Palace in parallel,
+  // with METIS alone (see NestedDissection).
+  bool parallel_ordering = false;
+
+  // How an offline driven run condenses the environment: by one partial factorization, or
+  // hierarchically over the tree of a nested dissection of its partition (see
+  // HierarchicalSchurSolver), whose leaves of several processes hold at most leaf_size
+  // unknowns (0: the default; see DrivenSubstructure::Factor).
+  EnvironmentCondensation condensation = EnvironmentCondensation::DEFAULT;
+  long long leaf_size = 0;
+
+  // The tolerance of the compression of the hierarchical condensation's fronts, in block
+  // low-rank form (see EliminateFrontBlr), relative to each panel's largest entry; 0 for
+  // none, the condensation exact but for rounding.
+  double compression_tol = 0.0;
+
+  // The most frequencies at which an offline adaptive sweep condenses the environment for
+  // its rational model (see DrivenSubstructuredSweep): sampled once for all excitations,
+  // the environment can need more than each excitation's sweep of the region, as many as
+  // its resonances in the band take.
+  std::size_t adaptive_max_samples = 100;
+
   SubstructuringData() = default;
   SubstructuringData(const json &substructuring);
 };

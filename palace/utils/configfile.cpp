@@ -68,6 +68,7 @@ PALACE_JSON_SERIALIZE_ENUM(DomainOrthogonalizationWeight)
 PALACE_JSON_SERIALIZE_ENUM(Device)
 PALACE_JSON_SERIALIZE_ENUM(InactivePortMode)
 PALACE_JSON_SERIALIZE_ENUM(InteriorBoundaryOutput)
+PALACE_JSON_SERIALIZE_ENUM(EnvironmentCondensation)
 }  // namespace palace
 
 namespace palace::config
@@ -2227,6 +2228,14 @@ SubstructuringData::SubstructuringData(const json &substructuring)
   }
   model_file = substructuring.value("ModelFile", model_file);
   save_model = substructuring.value("SaveModel", save_model);
+  condensation = substructuring.value("Condensation", condensation);
+  leaf_size = substructuring.value("LeafSize", leaf_size);
+  compression_tol = substructuring.value("CompressionTol", compression_tol);
+  MFEM_VERIFY(compression_tol >= 0.0,
+              "config[\"Substructuring\"][\"CompressionTol\"] must be non-negative!");
+  adaptive_max_samples = substructuring.value("AdaptiveMaxSamples", adaptive_max_samples);
+  MFEM_VERIFY(adaptive_max_samples > 0,
+              "config[\"Substructuring\"][\"AdaptiveMaxSamples\"] must be positive!");
 }
 
 SolverData::SolverData(const json &solver)
