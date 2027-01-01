@@ -54,19 +54,26 @@ public:
   // keeping only its active fronts: the Schur complement alone is used, with no solves.
   // perm_in, on rank 0, is the analysis's pivot order (ICNTL(7) = 1): each global row's
   // position (1-based), the Schur variables last (see NestedDissection). With print, the
-  // first factorization prints its memory.
+  // first factorization prints its memory. Without factor, the construction stops after the
+  // analysis, for EstimatedFactorBytes, and Factor factors.
   MumpsSchurSolverT(MPI_Comm comm, HYPRE_BigInt n_glob, int n_loc, Coo &&A,
                     const std::vector<HYPRE_BigInt> &schur_vars, double blr_tol = 0.0,
                     bool refactor = false, bool spd = true, std::vector<int> rows = {},
                     SymbolicFactorization ordering = SymbolicFactorization::DEFAULT,
                     int block = 64, int grid_rows = 0, int grid_cols = 0,
                     bool discard = false, std::vector<MUMPS_INT> perm_in = {},
-                    bool print = true);
+                    bool print = true, bool factor = true);
 
   ~MumpsSchurSolverT() override;
 
   // With refactor (the factorization releases the entries otherwise).
   std::vector<T> &Values() override { return val; }
+
+  // MUMPS's estimate after the analysis of the memory of the factorization on this process,
+  // in bytes (INFO(15), in core and of full rank: with BLR, an upper bound), and the
+  // factorization of the entries given.
+  long EstimatedFactorBytes() const { return 1000000L * id.info[14]; }
+  void Factor();
 
   // With the sparsity pattern and the ordering of the analysis.
   void Refactor() override;
@@ -82,9 +89,6 @@ public:
   // overwrite: the next factorization writes the Schur complement in it again.
   std::vector<T> &SchurBlocks() { return schur; }
 
-  // The floating-point operations of the last factorization (MUMPS's RINFOG(3)).
-  double Flops() const { return id.rinfog[2]; }
-
   void SolveInternal(const std::vector<const VecType *> &X,
                      const std::vector<VecType *> &Y) override;
 
@@ -95,8 +99,7 @@ public:
   void Condense(const std::vector<const VecType *> &X, std::vector<T> &g) override;
 
 private:
-  void Init(const std::vector<HYPRE_BigInt> &schur_vars);
-  void Factor();
+  void Init(const std::vector<HYPRE_BigInt> &schur_vars, bool factor);
   // This rank holds a part of the Schur complement, whose grid is of the first ranks.
   bool InGrid() const { return rank < nprow * npcol; }
   void Check(const char *phase) const;
