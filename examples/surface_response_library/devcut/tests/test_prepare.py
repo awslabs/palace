@@ -483,6 +483,16 @@ class MesherFaultsThroughPrepare(PlanFixture):
             rc = BL.main(argv)
         return rc, out.getvalue().splitlines(), M, len(os.listdir(state))
 
+    def test_a_stale_compiled_image_is_a_fault_named_exit_3(self):
+        """the worker names a file of its image whose sha256 is not the disk's: refused at its start (devcut.mesh.check_image),
+        the prepare's FAULT line names it; nothing NOT-BUILT."""
+        stale = mesher_env.image_line().rsplit("=", 1)[0] + "=" + "0" * 64
+        rc, out, M, n = self.run_standin("geometry", patches=(mock.patch.dict(os.environ, {"STANDIN_IMAGE": stale}),))
+        self.assertEqual((rc, out[-1].split()[:2]), (3, ["PREPARE", "FAULT"]), out[-3:])
+        self.assertIn("MESHER-IMAGE-STALE: surface_response_library/devcut/mesh.py", out[-1])
+        self.assertFalse(any("NOT-BUILT" in x for x in out))
+        self.assertFalse(os.path.exists(os.path.join(M, "not-built.tsv")))
+
     def test_a_worker_killed_in_the_base_attempt_and_a_dead_join_child_are_faults_exit_3(self):
         for mode, word, workers in (("kill", "WORKER-DIED", 1), ("killrecord", "WORKER-DIED", 1), ("norecord", "WORKER-DIED", 1),
                                     ("join", "JOIN-FAULT", 1), ("joinmem", "JOIN-FAULT", 1), ("oom", "MESHER-FAULT", 1)):
