@@ -280,18 +280,6 @@ double ReceivedTriangles(const WalkedWalls &walked, bool visits)
   return n;
 }
 
-// This rank's node (collective): the ranks that share its memory (MPI_COMM_TYPE_SHARED),
-// named by the lowest rank among them.
-int NodeOfRank(MPI_Comm comm)
-{
-  int node = Mpi::Rank(comm);
-  MPI_Comm shared;
-  MPI_Comm_split_type(comm, MPI_COMM_TYPE_SHARED, node, MPI_INFO_NULL, &shared);
-  Mpi::GlobalMin(1, &node, shared);
-  MPI_Comm_free(&shared);
-  return node;
-}
-
 // One chunk of a rank's applied placements (`members`, indices into `block`; empty on a
 // rank with fewer chunks): located, walked and projected at every field part; per
 // placement DRIVE, else per part its groups, amplitudes and energies. Collective.
@@ -740,8 +728,7 @@ RoundsOfBlocks(mfem::ParMesh &mesh, const std::vector<ServedPlacement> &block,
   int count = static_cast<int>(mine.size());
   std::vector<int> counts(root ? P : 0), at(root ? P + 1 : 0, 0);
   MPI_Gather(&count, 1, MPI_INT, counts.data(), 1, MPI_INT, 0, comm);
-  const int node =  // each rank's node on the root (the receipts)
-      (settings.node >= 0) ? settings.node : NodeOfRank(comm);
+  const int node = settings.node;  // each rank's node on the root (the receipts)
   std::vector<int> nodes(root ? P : 0);
   MPI_Gather(&node, 1, MPI_INT, nodes.data(), 1, MPI_INT, 0, comm);
   for (int r = 0; r < P && root; r++)
@@ -1143,7 +1130,7 @@ std::string StoredModelsPartsWords(std::span<const double> rows, const ChunkRoun
 void PrintStoredModelsParts(MPI_Comm comm, const ChunkRounds &rounds, std::size_t parts,
                             int node)
 {
-  const auto row = StoredModelsRow(rounds, (node >= 0) ? node : NodeOfRank(comm));
+  const auto row = StoredModelsRow(rounds, node);
   const bool root = Mpi::Root(comm);
   constexpr int W = static_cast<int>(kStoredModelsRow);
   std::vector<double> rows(

@@ -143,6 +143,14 @@ ServingSettings MaxwellSettings()
   return s;
 }
 
+// `s` with this process's node of `comm` (NodeMapOf's; collective): the stored models'
+// serving reads it (ServingSettings::node).
+ServingSettings OnItsNode(ServingSettings s, MPI_Comm comm)
+{
+  s.node = NodeMapOf(comm).node.at(static_cast<std::size_t>(Mpi::Rank(comm)));
+  return s;
+}
+
 // The largest |x_i - y_i| over the largest |y_i| (infinite where the sizes differ).
 double Relative(const std::vector<double> &x, const std::vector<double> &y)
 {
@@ -260,12 +268,12 @@ TEST_CASE("IdentificationV2 Maxwell serving A POTENTIAL READ AS A MAXWELL FIELD 
     auto held_copy = held;
     return ServeStoredModels(mesh, block_copy, held_copy, MaxwellStore(), index,
                              MaxwellOptions(), scalars, std::vector<double>{drive},
-                             settings, consumer);
+                             OnItsNode(settings, mesh.GetComm()), consumer);
   };
   const auto out2 = at_drive(2.0e6), out1 = at_drive(1.0);
   const auto out =
       ServeStoredModels(mesh, block, held, MaxwellStore(), index, MaxwellOptions(), scalars,
-                        excitation, settings, consumer);
+                        excitation, OnItsNode(settings, mesh.GetComm()), consumer);
   const auto amax = FinishMaxwellReads(reads, 2, comm);
   REQUIRE(amax.size() == 2);
   CHECK(std::abs(amax[1] - std::sqrt(5.0) * amax[0]) <= 1.0e-14 * amax[1]);
@@ -814,7 +822,8 @@ TEST_CASE("IdentificationV2 Maxwell serving MXT-13 THE MAP'S ROWS ONLY: the cont
     };
     HeldEntries held;
     ServeStoredModels(mesh, block, held, MaxwellStore(), index, MaxwellOptions(), scalars,
-                      std::vector<double>{1.0}, settings, consumer);
+                      std::vector<double>{1.0}, OnItsNode(settings, mesh.GetComm()),
+                      consumer);
     return reads;
   };
   const auto plain = read({});
@@ -947,7 +956,7 @@ TEST_CASE("IdentificationV2 Maxwell serving A UNIT PHASE: energies, r, the own-s
   const std::vector<double> excitation = {1.0};
   const auto index = ReadStoreIndex(MaxwellStore(), MaxwellOptions());
   ServeStoredModels(mesh, block, held, MaxwellStore(), index, MaxwellOptions(), scalars,
-                    excitation, settings, consumer);
+                    excitation, OnItsNode(settings, mesh.GetComm()), consumer);
   FinishMaxwellReads(reads, list.size(), comm);
   double wrong = 0.0, compared = 0.0;
   const auto near = [](double a, double b)
@@ -1145,7 +1154,8 @@ TEST_CASE("IdentificationV2 Maxwell serving THE STORED MODELS' PARTS LINE (log o
   // The line itself on every rank (collective): it ends on every rank.
   ChunkRounds mine;
   mine.high_water_after = 1.0;
-  PrintStoredModelsParts(MPI_COMM_WORLD, mine, 2);
+  PrintStoredModelsParts(MPI_COMM_WORLD, mine, 2,
+                         OnItsNode(MaxwellSettings(), MPI_COMM_WORLD).node);
 }
 
 namespace
@@ -1306,7 +1316,7 @@ TEST_CASE(
   };
   const std::vector<const mfem::ParGridFunction *> none;  // the walk alone
   ServeStoredModels(*mesh, block, held, MaxwellStore(), index, MaxwellOptions(), none, {},
-                    settings, consumer);
+                    OnItsNode(settings, mesh->GetComm()), consumer);
   double pieces = scale[2];
   Mpi::GlobalSum(1, &pieces, comm);
   CHECK(pieces > 0.0);  // the walls were walked
@@ -1361,9 +1371,9 @@ TEST_CASE("IdentificationV2 Maxwell serving ServeStoredModels AT TRIANGLE BUDGET
       const std::vector<const mfem::ParGridFunction *> none;
       ChunkRounds rounds;
       const auto begun = std::chrono::steady_clock::now();
-      out.push_back(ServeStoredModels(*mesh, block_copy, held_copy, MaxwellStore(), index,
-                                      MaxwellOptions(), none, {}, s,
-                                      MaxwellChunkConsumer(state), &rounds));
+      out.push_back(ServeStoredModels(
+          *mesh, block_copy, held_copy, MaxwellStore(), index, MaxwellOptions(), none, {},
+          OnItsNode(s, mesh->GetComm()), MaxwellChunkConsumer(state), &rounds));
       const double call =
           std::chrono::duration<double>(std::chrono::steady_clock::now() - begun).count();
       double timed = 0.0;  // the parts and the named waits (log only) lie inside the call
@@ -1457,7 +1467,7 @@ TEST_CASE("IdentificationV2 Maxwell serving THE PREPARED WALLS: held from round 
     const std::vector<const mfem::ParGridFunction *> none;
     ChunkRounds rounds;
     ServeStoredModels(*mesh, block_copy, held_copy, MaxwellStore(), index, MaxwellOptions(),
-                      none, {}, s, probe, &rounds);
+                      none, {}, OnItsNode(s, mesh->GetComm()), probe, &rounds);
     CHECK(last_calls == 1);
     CHECK(held_at_last == builds_read.size());        // alive at the stage's last call
     CHECK(state.walls.size() == builds_read.size());  // and at its give-back

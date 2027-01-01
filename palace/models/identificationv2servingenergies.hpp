@@ -162,7 +162,7 @@ struct ServingSettings
   double length_scale = 1.0;
   WalkSettings walk;
   std::int64_t triangle_budget = kServingTriangleBudget;
-  int node = -1;  // this rank's node (NodeMap; -1: read where it is needed)
+  int node = -1;  // this rank's node (NodeMapOf's node of this rank: every caller sets it)
 };
 
 // ONE APPLIED PLACEMENT AT ONE FIELD PART: the group potentials (V_ref first; CONDUCTORS:
@@ -389,9 +389,9 @@ std::array<double, 2> RoundReceipts(std::span<const std::int64_t> round,
 // row (StoredModelsRow of ServeStoredModels' `rounds`, its node the ranks that share its
 // memory, MPI_COMM_TYPE_SHARED, named by its lowest rank) gathered on the root, there
 // StoredModelsPartsWords printed. `parts`: the batch's field parts (a stored triangle's
-// bytes by the walls' law). `node`: this rank's node (-1: read here).
+// bytes by the walls' law). `node`: this rank's node (NodeMapOf's node of this rank).
 void PrintStoredModelsParts(MPI_Comm comm, const ChunkRounds &rounds, std::size_t parts,
-                            int node = -1);
+                            int node);
 // One rank's row of the parts line: its node, then the parts of `rounds` in their order
 // (seconds, owned_most to helped, the high water before and after; the walk's parts, its
 // rounds summed and most, floods and cells; the stage's other parts and its own seconds;

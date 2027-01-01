@@ -224,6 +224,14 @@ ServingSettings Settings()
   return s;
 }
 
+// `s` with this process's node of `comm` (NodeMapOf's; collective): the stored models'
+// serving reads it (ServingSettings::node).
+ServingSettings OnItsNode(ServingSettings s, MPI_Comm comm)
+{
+  s.node = NodeMapOf(comm).node.at(static_cast<std::size_t>(Mpi::Rank(comm)));
+  return s;
+}
+
 // The largest difference of two parts' amplitudes and energies, relative to the largest
 // amplitude and energy of `y` (infinite where their CONDUCTORS or sizes differ).
 double Worst(const PlacementField &x, const PlacementField &y)
@@ -375,8 +383,9 @@ TEST_CASE("IdentificationV2 serving ENERGIES BY KNOWN ANSWER: a block's stored m
   DeviceFields fields(mesh);
   const std::vector<double> excitation = {1.0, 1.0};
   const auto index = ReadStoreIndex(EnergiesStore(), Options());
-  const auto out = ServeStoredModels(mesh, block, held, EnergiesStore(), index, Options(),
-                                     fields.pointers, excitation, Settings());
+  const auto out =
+      ServeStoredModels(mesh, block, held, EnergiesStore(), index, Options(),
+                        fields.pointers, excitation, OnItsNode(Settings(), mesh.GetComm()));
   REQUIRE(out.size() == block.size());
   for (std::size_t p = 0; p < 3; p++)
   {
@@ -419,7 +428,8 @@ TEST_CASE("IdentificationV2 serving ENERGIES BY KNOWN ANSWER: a block's stored m
   auto &origin = bad[0].candidates[0].placed.origin[0];
   origin = std::nextafter(origin, INFINITY);
   CHECK_THROWS_AS(ServeStoredModels(mesh, bad, held, EnergiesStore(), index, Options(),
-                                    fields.pointers, excitation, Settings()),
+                                    fields.pointers, excitation,
+                                    OnItsNode(Settings(), mesh.GetComm())),
                   std::runtime_error);
 }
 
@@ -454,7 +464,7 @@ TEST_CASE("IdentificationV2 serving THE MESH'S UNIT: a mesh in another length un
     }
     mfem::ParMesh mesh(MPI_COMM_SELF, serial);
     DeviceFields fields(mesh, mfem::BasisType::GaussLobatto, s);
-    ServingSettings settings = Settings();
+    ServingSettings settings = OnItsNode(Settings(), mesh.GetComm());
     settings.length_scale = 1.0 / s;
     settings.walk.tau /= s;
     settings.walk.delta_out /= s;
@@ -492,7 +502,7 @@ TEST_CASE("IdentificationV2 serving CHUNKS AND RANKS: a block's values at every 
   {
     DeviceFields fields(mesh, basis);
     HeldEntries held;
-    auto settings = Settings();
+    auto settings = OnItsNode(Settings(), mesh.GetComm());
     settings.triangle_budget = budget;
     std::size_t calls = 0, members = 0, last = 0;  // the second consumer's view
     const auto out = ServeStoredModels(
@@ -1144,9 +1154,9 @@ TEST_CASE_METHOD(
   DeviceFields fields(whole);
   HeldEntries held;
   auto block = plan.placements;
-  const auto direct =
-      ServeStoredModels(whole, block, held, EnergiesStore(), index, Options(),
-                        fields.pointers, excitation, settings.models);
+  const auto direct = ServeStoredModels(whole, block, held, EnergiesStore(), index,
+                                        Options(), fields.pointers, excitation,
+                                        OnItsNode(settings.models, whole.GetComm()));
   std::vector<ServedRecord> expected;
   for (std::size_t i = 0; i < block.size(); i++)
   {
@@ -1369,7 +1379,7 @@ TEST_CASE("IdentificationV2 serving CONDUCTORS AT ITS BAR: a spread 1e-6 either 
     }
     HeldEntries held;
     return ServeStoredModels(mesh, block, held, EnergiesStore(), index, Options(), pointers,
-                             excitation, Settings());
+                             excitation, OnItsNode(Settings(), mesh.GetComm()));
   };
   const auto largest = [](const PlacementField &f)
   { return *std::max_element(f.groups.spread.begin(), f.groups.spread.end()); };
@@ -1443,7 +1453,8 @@ TEST_CASE(
     block[0].candidates.at(0).placement.unread_contacts = std::move(unread);
     HeldEntries held;
     return ServeStoredModels(whole, block, held, EnergiesStore(), index, Options(), fields,
-                             std::vector<double>{1.0}, Settings());
+                             std::vector<double>{1.0},
+                             OnItsNode(Settings(), whole.GetComm()));
   };
   const auto plain = serve({});
   const auto masked = serve(std::vector<int>(group0.begin() + 1, group0.end()));
@@ -1543,8 +1554,9 @@ TEST_CASE("IdentificationV2 serving THE CELL FORM'S STORED SIDE: a^T D a over th
   DeviceFields fields(mesh);
   const std::vector<double> excitation = {1.0, 1.0};
   const auto index = ReadStoreIndex(EnergiesStore(), Options());
-  const auto out = ServeStoredModels(mesh, block, held, EnergiesStore(), index, Options(),
-                                     fields.pointers, excitation, Settings());
+  const auto out =
+      ServeStoredModels(mesh, block, held, EnergiesStore(), index, Options(),
+                        fields.pointers, excitation, OnItsNode(Settings(), mesh.GetComm()));
   REQUIRE(out.size() == 2);
   for (std::size_t p = 0; p < 2; p++)
   {
@@ -1658,8 +1670,9 @@ TEST_CASE("IdentificationV2 serving MODEL-MALFORMED IN A BLOCK: a held model the
   mfem::ParMesh mesh(MPI_COMM_SELF, serial);
   DeviceFields fields(mesh);
   const std::vector<double> excitation = {1.0, 1.0};
-  const auto served = ServeStoredModels(mesh, block, held, EnergiesStore(), index,
-                                        Options(), fields.pointers, excitation, Settings());
+  const auto served =
+      ServeStoredModels(mesh, block, held, EnergiesStore(), index, Options(),
+                        fields.pointers, excitation, OnItsNode(Settings(), mesh.GetComm()));
   REQUIRE(served.size() == 2);
   CHECK(served[0].by == ServedBy::kSectionMalformed);
   CHECK(served[0].word == kModelMalformedWord);
@@ -1870,7 +1883,8 @@ TEST_CASE(
       {
         try
         {
-          RoundsOfBlocks(mesh, block, out, held, Settings(), made);
+          RoundsOfBlocks(mesh, block, out, held, OnItsNode(Settings(), mesh.GetComm()),
+                         made);
         }
         catch (const std::runtime_error &e)
         {
@@ -2254,7 +2268,8 @@ TEST_CASE(
   ChunkRounds r;
   const auto begun = std::chrono::steady_clock::now();
   const auto out = ServeStoredModels(mesh, block, held, EnergiesStore(), index, Options(),
-                                     fields.pointers, excitation, Settings(), {}, &r);
+                                     fields.pointers, excitation,
+                                     OnItsNode(Settings(), mesh.GetComm()), {}, &r);
   const double call =
       std::chrono::duration<double>(std::chrono::steady_clock::now() - begun).count();
   double walk = 0.0, own = 0.0;
