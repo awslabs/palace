@@ -2860,9 +2860,9 @@ TEST_CASE_METHOD(palace::test::PerRankTempDir,
   std::sort(counts.begin(), counts.end());
   CHECK(counts == std::vector<std::size_t>{32, 35, 47});  // O4 cut, O4 window, S7 window
   // Every plant: refused by the full read's name at R1 to R5 (the same order of the same
-  // checks), read at R6 to R9 (the full read's: the lookup's next candidate in rank) and
-  // where only the archive's sha256 is planted; FIELD-TYPE for a section's, or a build's
-  // without its archive.
+  // checks) and where only the archive's sha256 is planted (NPZ-SHA: the contacts' read is
+  // hashed as the full read is), read at R6 to R9 (the full read's: the lookup's next
+  // candidate in rank); FIELD-TYPE for a section's, or a build's without its archive.
   std::size_t refused = 0, read = 0, skipped = 0;
   const auto plants = AllPlants();
   for (std::size_t k = 0; k < plants.size(); k++)
@@ -2887,17 +2887,18 @@ TEST_CASE_METHOD(palace::test::PerRankTempDir,
     const auto got = contacts.refusal ? contacts.refusal->check : std::string("READ");
     const bool json_stage = !ArchiveStage(check) && check != "READ";
     const bool no_archive = p.section || p.entry.at("npz_sha256").is_null();
-    const std::string want = json_stage                           ? check
-                             : no_archive                         ? "FIELD-TYPE"
-                             : kArchiveChecksR3R5.contains(check) ? check
-                                                                  : "READ";
+    const std::string want = json_stage   ? check
+                             : no_archive ? "FIELD-TYPE"
+                             : kArchiveChecksR3R5.contains(check) || check == "NPZ-SHA"
+                                 ? check
+                                 : "READ";
     CHECK((got == want || (check == "NPZ-SHA" && kArchiveChecksR3R5.contains(got))));
     refused += got != "READ";
     read += got == "READ";
     fs::remove_all(p.store.parent_path());
   }
-  CHECK(refused == 140);  // R1 to R5, R10, R11 and the FIELD-TYPE of no 3D archive
-  CHECK(read == 17);      // R6 to R9 and NPZ-SHA: placed, then refused by the full read
+  CHECK(refused == 141);  // R1 to R5, NPZ-SHA, R10, R11 and the FIELD-TYPE of no archive
+  CHECK(read == 16);      // R6 to R9: placed, then refused by the full read
   CHECK(skipped == 8);    // the index refused: no build read
 }
 
