@@ -1241,7 +1241,9 @@ TEST_CASE("IdentificationV2 device stage: the station curvature over the ranks, 
     CHECK(over.curvature_cut == cut);
     CHECK(over.curvature_pieces == items);
     CHECK(over.curvature_calls >= 1);
-    CHECK((P == 1 ? cut == 0 : cut > 0));
+    CHECK(S.chain.size() == 72);
+    CHECK(std::count(n.begin(), n.end(), std::size_t(36)) == 2);
+    CHECK(cut == (P >= 3 ? 2 : 0));  // M1's two chains of 36 stations: cut from 3 ranks on
     CHECK(over.curvature_falls == 0);
     CHECK(fell.curvature_falls == 1);
     CHECK(fell.curvature_calls == 0);
