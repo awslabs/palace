@@ -2527,6 +2527,12 @@ TEST_CASE("Config Index pools of the schema", "[config][Serial]")
   {
     for (auto b = std::next(a); b != entries.end(); ++b)
     {
+      // Our schema forbids "Terminal" with "PrescribedPotential" (a terminal's potential is
+      // uniform, a prescribed one varies): not a configuration to validate.
+      if (a->first == "PrescribedPotential" && b->first == "Terminal")
+      {
+        continue;
+      }
       json boundaries = json::object();
       for (auto [section, entry] : {*a, *b})
       {
