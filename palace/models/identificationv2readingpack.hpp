@@ -38,16 +38,16 @@ std::string StationCurvatureKernel(std::string_view item);
 
 // The pieces kStationCurvature reads a chain of `stations` stations in: one where it holds
 // at most `share` stations, or where a hat weight of its reading's section density (ks) is
-// not below 2^960 in magnitude; else ceil(stations / share), but at most floor(8 stations /
-// header_bytes), the bytes an item holds besides its coordinates (X and the reading), so
-// that the pieces' copies of the reading never outweigh the chain's coordinates; at
-// least 1. Read answers each point from it and the chain alone but for HatSum's column
-// count (the widest window of a call), which pads each point's terms with zeros: Fsum
-// leaves zeros out and rounds the exact sum, and only where a partial overflows does its
-// fallback read the count; weights below 2^960 (a B-spline weight is at most 2/3) leave
-// every partial below 2^1023, so a piece's answer is the whole chain's at its stations.
+// not below 2^960 in magnitude; else ceil(stations / share). Each piece's item holds the
+// reading and its own stations' coordinates: no larger than the whole chain's item, and
+// held like any other item of the spread, one call at a time. Read answers each point from
+// it and the chain alone but for HatSum's column count (the widest window of a call),
+// which pads each point's terms with zeros: Fsum leaves zeros out and rounds the exact
+// sum, and only where a partial overflows does its fallback read the count; weights below
+// 2^960 (a B-spline weight is at most 2/3) leave every partial below 2^1023, so a piece's
+// answer is the whole chain's at its stations.
 std::size_t StationCurvaturePieces(const ChainReading &reading, std::size_t stations,
-                                   std::size_t share, std::size_t header_bytes);
+                                   std::size_t share);
 
 // Piece j of n stations read in k pieces: [StationPieceStart(j, n, k), StationPieceStart(j
 // + 1, n, k)), floor(j n / k) on.

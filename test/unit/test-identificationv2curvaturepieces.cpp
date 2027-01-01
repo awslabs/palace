@@ -4,8 +4,8 @@
 // Identification v2, the stations' curvature read in pieces
 // (identificationv2readingpack.hpp: StationCurvaturePieces, StationPieceStart,
 // SpreadStationCurvatures): a chain's reading at a slice of its points is the whole
-// reading's slice, every field to the bit; the rule's pieces by the fair share, its law in
-// bytes and its bound on the hat weights; chains read over the ranks, a long one in pieces,
+// reading's slice, every field to the bit; the rule's pieces by the fair share and its
+// bound on the hat weights; chains read over the ranks, a long one in pieces,
 // equal to the one-by-one reading; a chain of 200,000 stations at 3,840 ranks through the
 // kernel. Run at 1, 2, 4 and 8 ranks: every rank opens the spread; the root alone reads.
 
@@ -163,28 +163,28 @@ TEST_CASE("IdentificationV2 station curvature: a chain read in pieces of its poi
   CHECK(weighted > 0);  // and the hat sums have weights
 }
 
-TEST_CASE("IdentificationV2 station curvature: a chain's pieces by the fair share, its "
-          "bytes and its hat weights",
+TEST_CASE("IdentificationV2 station curvature: a chain's pieces by the fair share and its "
+          "hat weights",
           "[identificationv2][Serial]")
 {
   ChainReading r;  // no weight: the weights' bound holds
-  CHECK(StationCurvaturePieces(r, 100, 100, 8) == 1);     // at most a share
-  CHECK(StationCurvaturePieces(r, 101, 100, 8) == 2);     // the share's ask
-  CHECK(StationCurvaturePieces(r, 1000, 10, 8) == 100);   // one share a piece
-  CHECK(StationCurvaturePieces(r, 1000, 10, 800) == 10);  // the law: 8000 B / 800 B
-  CHECK(StationCurvaturePieces(r, 1000, 10, 9000) == 1);  // the law under one piece
-  CHECK(StationCurvaturePieces(r, 1000, 0, 8) == 1);      // no share
+
+  CHECK(StationCurvaturePieces(r, 100, 100) == 1);    // at most a share
+  CHECK(StationCurvaturePieces(r, 101, 100) == 2);    // the share's ask
+  CHECK(StationCurvaturePieces(r, 1000, 10) == 100);  // one share a piece
+  CHECK(StationCurvaturePieces(r, 1001, 10) == 101);  // one station above 100 shares
+  CHECK(StationCurvaturePieces(r, 1000, 0) == 1);     // no share
   r.ks.periodic_a = {1.0, std::nextafter(0x1p960, 0.0)};
-  CHECK(StationCurvaturePieces(r, 1000, 10, 8) == 100);
+  CHECK(StationCurvaturePieces(r, 1000, 10) == 100);
   for (const double w : {0x1p960, -0x1p960, std::numeric_limits<double>::infinity(),
                          std::numeric_limits<double>::quiet_NaN()})
   {
     INFO("a hat weight " << w);
     r.ks.periodic_a.back() = w;
-    CHECK(StationCurvaturePieces(r, 1000, 10, 8) == 1);  // read whole
+    CHECK(StationCurvaturePieces(r, 1000, 10) == 1);  // read whole
     r.ks.periodic_a.back() = 1.0;
     r.ks.parts.push_back({0.0, 1.0, {0.5, 0.7}, {2.0, w}});
-    CHECK(StationCurvaturePieces(r, 1000, 10, 8) == 1);  // a part's weight alike
+    CHECK(StationCurvaturePieces(r, 1000, 10) == 1);  // a part's weight alike
     r.ks.parts.clear();
   }
   for (const std::size_t n : {1, 7, 1000})
@@ -246,11 +246,9 @@ TEST_CASE("IdentificationV2 station curvature: chains read over the ranks, a lon
       const PointReading whole = Read(Guard(X), readings[c], q[c]);
       CHECK(SameBits(got[c].code, whole.code));
       CHECK(SameBits(got[c].kR, whole.kR));
-      const std::size_t H = PackStationCurvatureItem(X, readings[c], q[c]).size() -
-                            sizeof(double) * stations[c];
-      const std::size_t k = stations[c] ? StationCurvaturePieces(readings[c], stations[c],
-                                                                 (all + P - 1) / P, H)
-                                        : 0;
+      const std::size_t k =
+          stations[c] ? StationCurvaturePieces(readings[c], stations[c], (all + P - 1) / P)
+                      : 0;
       asked += k, long_pieces = (c == 1) ? k : long_pieces;
     }
     CHECK(pieces == asked);
@@ -268,8 +266,8 @@ TEST_CASE("IdentificationV2 station curvature: a chain of 200,000 stations at 3,
           "[identificationv2][Serial]")
 {
   // The scale of a chip: its longest chain beside short ones, cut by the rule at 3,840
-  // ranks; the pieces' items hold at most twice the whole item's bytes and their kernel
-  // replies are the whole item's.
+  // ranks into one share a piece; each piece's item holds the reading and its own
+  // stations, no more than the whole item, and their kernel replies are the whole item's.
   const std::vector<ChainReading> readings = Classify(HandChains());
   const ChainReading &r = readings[1];
   const double X = r.guard_X;
@@ -277,9 +275,8 @@ TEST_CASE("IdentificationV2 station curvature: a chain of 200,000 stations at 3,
   const std::vector<double> q = Coordinates(r, n);
   const std::string whole = PackStationCurvatureItem(X, r, q);
   const std::size_t H = whole.size() - sizeof(double) * n;
-  const std::size_t k = StationCurvaturePieces(r, n, share, H);
-  CHECK(k == std::min((n - 1) / share + 1, sizeof(double) * n / H));
-  CHECK(k > 1);
+  const std::size_t k = StationCurvaturePieces(r, n, share);
+  CHECK(k == (n - 1) / share + 1);
   PointReading cut, all;
   std::size_t bytes = 0;
   for (std::size_t j = 0; j < k; j++)
@@ -287,10 +284,12 @@ TEST_CASE("IdentificationV2 station curvature: a chain of 200,000 stations at 3,
     const std::size_t lo = StationPieceStart(j, n, k), hi = StationPieceStart(j + 1, n, k);
     const std::string item =
         PackStationCurvatureItem(X, r, std::span(q).subspan(lo, hi - lo));
+    CHECK(hi - lo <= share);
+    CHECK(item.size() <= whole.size());
     bytes += item.size();
     AppendReply(cut, StationCurvatureKernel(item));
   }
-  CHECK(bytes <= 2 * whole.size());
+  CHECK(bytes == k * H + sizeof(double) * n);
   AppendReply(all, StationCurvatureKernel(whole));
   CHECK(SameBits(cut.code, all.code));
   CHECK(SameBits(cut.kR, all.kR));

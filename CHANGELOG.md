@@ -4087,8 +4087,8 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
   - A LONG CHAIN'S STATIONS READ IN PIECES OVER THE PROCESSES: the device stage's station
     curvature reads a chain that holds more than a fair share of all the stations (their
     count over the processes) in pieces of consecutive stations, each with the chain's
-    reading, as many as the share asks but never so many that the copies of the reading
-    outweigh the chain's coordinates; a chain whose section density has a weight of 2^960
+    reading, as many as the share asks, each piece's item held like any other item of the
+    spread (one call at a time); a chain whose section density has a weight of 2^960
     or more in magnitude is read whole. A chain's reading answers each point from that point
     alone, so the stations' kR and kap are those of before: no output changes. Where the
     processes outnumber a long chain's share, the stage no longer waits for that chain's

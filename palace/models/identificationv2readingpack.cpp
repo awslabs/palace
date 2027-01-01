@@ -465,7 +465,7 @@ std::string StationCurvatureKernel(std::string_view item)
 }
 
 std::size_t StationCurvaturePieces(const ChainReading &reading, std::size_t stations,
-                                   std::size_t share, std::size_t header_bytes)
+                                   std::size_t share)
 {
   const auto below = [](const std::vector<double> &w)
   {
@@ -480,10 +480,7 @@ std::size_t StationCurvaturePieces(const ChainReading &reading, std::size_t stat
   {
     return 1;
   }
-  const std::size_t asked = (stations - 1) / share + 1;
-  const std::size_t law =
-      sizeof(double) * stations / std::max<std::size_t>(header_bytes, 1);
-  return std::max<std::size_t>(1, std::min(asked, law));
+  return (stations - 1) / share + 1;
 }
 
 std::size_t StationPieceStart(std::size_t j, std::size_t n, std::size_t k)
@@ -547,17 +544,15 @@ void SpreadStationCurvatures(
           "identification v2 device stage: a chain's reading coordinates "
           "are not one a station");
     }
-    std::string whole = PackStationCurvatureItem(X, *readings[c], q);
-    const std::size_t n = q.size(), header = whole.size() - sizeof(double) * n;
-    const std::size_t k = StationCurvaturePieces(*readings[c], n, share, header);
+    const std::size_t n = q.size();
+    const std::size_t k = StationCurvaturePieces(*readings[c], n, share);
     for (std::size_t j = 0; j < k; j++)
     {
       const std::size_t lo = StationPieceStart(j, n, k),
                         hi = StationPieceStart(j + 1, n, k);
       pieces.push_back({c, lo, hi - lo});
-      items.push_back((k == 1) ? std::move(whole)
-                               : PackStationCurvatureItem(
-                                     X, *readings[c], std::span(q).subspan(lo, hi - lo)));
+      items.push_back(
+          PackStationCurvatureItem(X, *readings[c], std::span(q).subspan(lo, hi - lo)));
       bytes += items.back().size();
       if (bytes >= kSpreadCallBytes)
       {
