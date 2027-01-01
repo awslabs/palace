@@ -407,7 +407,6 @@ StoreReadOptions DeveloperRead()
 {
   StoreReadOptions options;
   options.developer = true;  // a test library (TEST-LIBRARY)
-  options.check_npz_sha256 = true;
   return options;
 }
 

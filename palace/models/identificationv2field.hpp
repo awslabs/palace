@@ -95,15 +95,15 @@ enum class StoreRunKind : std::uint8_t
 };
 
 // developer: the run's "Developer": true, without which a TEST library is refused by name
-// (TEST-LIBRARY, SCH-R16). check_npz_sha256: entry.json's npz_sha256 checked against the
-// archive (NPZ-SHA, page F5 (1): the product checks it only under a developer option).
+// (TEST-LIBRARY, SCH-R16). The archive's sha256 (entry.json's npz_sha256, NPZ-SHA) is
+// checked at every full read, from the bytes it parses (ruling CCP-R87; page F5 (1)).
 // json_only: THE JSON-ONLY READ of a build (ruling P6-R24 (a); the lookup's key data at
 // load): the page's R1, R2, R10 and R11 alone, no archive opened (has_arrays false; its
-// archive's checks R3 to R9 run at the build's full read, which may still refuse it).
+// archive's checks, its sha256 and R3 to R9, run at the build's full read, which may still
+// refuse it).
 struct StoreReadOptions
 {
   bool developer = false;
-  bool check_npz_sha256 = false;
   bool json_only = false;
   StoreRunKind run = StoreRunKind::kElectrostatic;
 };

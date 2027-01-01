@@ -19,6 +19,7 @@
 #include <utility>
 #include <fmt/format.h>
 #include "models/identificationv2maxwell.hpp"
+#include "models/identificationv2sha256.hpp"
 #include "models/surfaceresponseidentification.hpp"
 #include "models/surfaceresponselibrarycheck.hpp"
 #include "utils/communication.hpp"
@@ -588,18 +589,33 @@ std::map<std::string, npy::NpyArray> ReadMembers(const std::vector<npy::NpzMembe
 // next: ZIP (a damaged archive), CRC, DEFLATED, MEMBER-MISSING, MEMBER-EXTRA (a repeated
 // name too), NPY-FORMAT (NPY format 1.0 and its header), DTYPE, ORDER; then the arrays
 // (their data's size: NPY-FORMAT). `names`: the members the entry must hold, by array name.
-std::map<std::string, npy::NpyArray> ReadArchive(const fs::path &path,
-                                                 const std::vector<std::string> &names)
+// ArchiveBytes reads the file once (ZIP where it cannot be read); ArchiveOfBytes checks
+// those bytes (the full read hashes them between the two: NPZ-SHA, ReadBuildArrays).
+std::string ArchiveBytes(const fs::path &path)
 {
-  std::vector<npy::NpzMember> members;
   try
   {
-    members = npy::ReadNpzMembers(path);
+    return npy::ReadNpzBytes(path);
   }
   catch (const std::exception &e)
   {
     Refuse("ZIP", std::string(e.what()).substr(0, 160));
   }
+}
+
+std::map<std::string, npy::NpyArray> ArchiveOfBytes(std::string bytes, const fs::path &path,
+                                                    const std::vector<std::string> &names)
+{
+  std::vector<npy::NpzMember> members;
+  try
+  {
+    members = npy::NpzMembersOfBytes(bytes, path);
+  }
+  catch (const std::exception &e)
+  {
+    Refuse("ZIP", std::string(e.what()).substr(0, 160));
+  }
+  std::string().swap(bytes);  // main's peak: the file's bytes go once its members are out
   for (const auto &m : members)
   {
     if (m.unpacked && !m.intact)
@@ -615,6 +631,14 @@ std::map<std::string, npy::NpyArray> ReadArchive(const fs::path &path,
     }
   }
   return ReadMembers(members, names);
+}
+
+// R3 from the file, unhashed (the contacts' read of a candidate before the solve: its full
+// read at the serving hashes it).
+std::map<std::string, npy::NpyArray> ReadArchive(const fs::path &path,
+                                                 const std::vector<std::string> &names)
+{
+  return ArchiveOfBytes(ArchiveBytes(path), path, names);
 }
 
 // F2: the exact member set of an entry by array name (a NOT-BUILT or WALL build: the basis
@@ -1759,20 +1783,24 @@ void CheckListing(const json &e, bool test, const StoreIndexRow &row, bool liste
 }
 
 // R2 to R9 on a build with an archive (npz_sha256 not null), then the core's at-load
-// checks.
+// checks. THE ARCHIVE'S SHA-256 AT ITS FULL READ (ruling CCP-R87: always): the bytes read
+// once are hashed against entry.json's npz_sha256 before any check parses them (NPZ-SHA:
+// an archive that is not the one its entry pins), then those same bytes are checked.
 void ReadBuildArrays(const fs::path &dir, const json &e, const StoreIndex &index,
                      const StoreReadOptions &options, StoredBuild &build)
 {
-  if (options.check_npz_sha256)
+  const fs::path npz = dir / "entry.npz";
+  std::vector<std::string> names;
+  std::map<std::string, npy::NpyArray> A;
   {
-    const auto bytes = FileBytes(dir / "entry.npz");
-    if (!bytes || Sha256Hex(*bytes) != e.at("npz_sha256").get<std::string>())
+    std::string bytes = ArchiveBytes(npz);  // moved into the parse, freed there
+    if (identv2::StationSha256Hex(bytes) != e.at("npz_sha256").get<std::string>())
     {
       Refuse("NPZ-SHA", build.row.name);
     }
+    names = MemberNames(e);
+    A = ArchiveOfBytes(std::move(bytes), npz, names);  // R3
   }
-  const auto names = MemberNames(e);
-  const auto A = ReadArchive(dir / "entry.npz", names);  // R3
   CheckShapes(e, A, names);
   auto a = TypedArrays(e, A);
   CheckZeroAndFrame(e, a);                               // R4
