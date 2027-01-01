@@ -480,7 +480,8 @@ TEST_CASE_METHOD(palace::test::PerRankTempDir,
                  "IdentificationV2 fix3d stage THE ELECTROSTATIC PER-PART BLOCK: two field "
                  "parts (the island's potential; the same with the conductors at x > 0 not "
                  "equipotential) give distinct contact counts and records, and each part's "
-                 "block equals a serving of that part alone",
+                 "block equals a serving of that part alone; a part's block holds no other "
+                 "part's placements' margin",
                  "[identificationv2][Serial][Parallel]")
 {
   MPI_Comm comm = MPI_COMM_WORLD;
@@ -488,6 +489,11 @@ TEST_CASE_METHOD(palace::test::PerRankTempDir,
   const auto two = ServeRun(seam, {0.0, 0.01});
   const auto first = ServeRun(seam, {0.0});
   const auto second = ServeRun(seam, {0.01});
+  // The placements' own counts have no reader apart (the part's block pools them with the
+  // section runs', whose margin is the larger here): with a tilt 1e-9 at the first part its
+  // placements' passing spread (about 1e-10) is above every margin of the untilted second
+  // part (round-off), so another part's placements' margin read into it is seen.
+  const auto faint = ServeRun(seam, {1.0e-9, 0.0});
   if (!Mpi::Root(comm))
   {
     return;
@@ -506,6 +512,17 @@ TEST_CASE_METHOD(palace::test::PerRankTempDir,
   CHECK(PartBlock(two.parts[0]) == PartBlock(first.parts[0]));
   CHECK(PartBlock(two.parts[1]) == PartBlock(second.parts[0]));
   CHECK(PartBlock(two.parts[0]) != PartBlock(two.parts[1]));
+  REQUIRE(faint.parts.size() == 2);
+  Mpi::Print(comm,
+             "fix3d stage faint tilt: the largest passing spread {:.3e} (tilted part), "
+             "{:.3e} (the other), {:.3e} (that part alone)\n",
+             faint.parts[0].contacts.spread_largest_passing,
+             faint.parts[1].contacts.spread_largest_passing,
+             first.parts[0].contacts.spread_largest_passing);
+  CHECK(faint.parts[0].contacts.spread_largest_passing <= kRoundOffBar);
+  CHECK(faint.parts[0].contacts.spread_largest_passing >
+        1.0e3 * first.parts[0].contacts.spread_largest_passing);
+  CHECK(PartBlock(faint.parts[1]) == PartBlock(first.parts[0]));
   // No departure refused at either part: every wall of K1 and W2 and every section run's
   // wall meets each conductor in one piece (the departure is a piece's mean against its
   // conductor's pooled mean); the groups' spread refuses the tilted part's walls.
