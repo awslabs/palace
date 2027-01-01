@@ -4180,6 +4180,13 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     walls are released right after that stage's give-back of memory, before the section
     pass, instead of at the batch's end. No output changes; a run without the route runs as
     before.
+  - THE DEVICE STAGE'S CLAIM SWEEP READ OVER THE PROCESSES: with more than one process the
+    claim sweep's own rows (a chain's own segment's presence along each row, every change
+    bisected) are read on the processes other than the root, a chain's rows in pieces of
+    at most a fair share with its kept polyline. The same routine on the same numbers gives
+    the same cuts, so no output changes; a call that cannot be read is read on the root as
+    before. The device stage's units line counts the own rows and those read on other
+    processes.
 
 #### Bug Fixes
 

@@ -16,6 +16,7 @@
 #include <tuple>
 #include <vector>
 #include <fmt/format.h>
+#include "models/identificationv2devicekernels.hpp"
 #include "models/identificationv2readingpack.hpp"
 #include "models/identificationv2sha256.hpp"
 #include "models/identificationv2statementconstants.hpp"
@@ -208,6 +209,195 @@ DeviceStageInput DeviceStageInputOf(const IoData &iodata, const EdgeClassificati
   in.R = R;
   in.X = X;
   return in;
+}
+
+namespace
+{
+
+// A Gamma piece and a kept polyline packed member by member (by structured bindings, so
+// that a member added does not compile until it is packed).
+void PutGammaPiece(SpreadWriter &w, const GammaPiece &g)
+{
+  const auto &[chain, k, t0, L, p, q, u, nz] = g;
+  w.Put(chain), w.Put(k), w.Put(t0), w.Put(L), w.Put(p), w.Put(q), w.Put(u), w.Put(nz);
+}
+GammaPiece GetGammaPiece(SpreadReader &in)
+{
+  GammaPiece g;
+  auto &[chain, k, t0, L, p, q, u, nz] = g;
+  chain = in.Get<std::int32_t>(), k = in.Get<std::int32_t>();
+  t0 = in.Get<double>(), L = in.Get<double>();
+  p = in.Get<Point3>(), q = in.Get<Point3>(), u = in.Get<Point3>(), nz = in.Get<Point3>();
+  return g;
+}
+void PutKept(SpreadWriter &w, const KeptPolyline &kp)
+{
+  const auto &[loop, x, s, length] = kp;
+  w.Put<std::uint8_t>(loop ? 1 : 0), w.PutVector(x), w.PutVector(s), w.PutVector(length);
+}
+KeptPolyline GetKept(SpreadReader &in)
+{
+  KeptPolyline kp;
+  auto &[loop, x, s, length] = kp;
+  loop = in.Get<std::uint8_t>() != 0;
+  x = in.Vector<Point3>(), s = in.Vector<double>(), length = in.Vector<double>();
+  return kp;
+}
+// A reply or an item read to its end.
+void ReadToEnd(const SpreadReader &in, const char *what)
+{
+  if (in.at != in.in.size())
+  {
+    throw std::runtime_error(
+        fmt::format("identification v2 device stage: {} has bytes after "
+                    "its end",
+                    what));
+  }
+}
+
+}  // namespace
+
+std::string OwnRowCutsKernel(std::string_view item)
+{
+  SpreadReader in{item};
+  const double D = in.Get<double>(), tau_id = in.Get<double>();
+  const KeptPolyline kp = GetKept(in);
+  const auto n = in.Get<std::uint64_t>();
+  std::vector<std::uint8_t> changed;
+  std::vector<std::uint64_t> count;
+  std::vector<double> s;
+  for (std::uint64_t i = 0; i < n; i++)
+  {
+    const GammaPiece pc = GetGammaPiece(in);
+    OwnRowPart own;
+    auto &[a, b, u0, u1] = own;
+    a = in.Get<Point3>(), b = in.Get<Point3>(), u0 = in.Get<double>(),
+    u1 = in.Get<double>();
+    const double lo = in.Get<double>(), hi = in.Get<double>();
+    const OwnRowCuts row = OwnRowCutsOf(pc, kp, own, lo, hi, D, tau_id);
+    changed.push_back(row.changed ? 1 : 0);
+    count.push_back(row.s.size());
+    s.insert(s.end(), row.s.begin(), row.s.end());
+  }
+  ReadToEnd(in, "an own rows' item");
+  SpreadWriter out;
+  out.PutVector(changed), out.PutVector(count), out.PutVector(s);
+  return std::move(out.out);
+}
+
+OwnCuts SpreadOwnChainCuts(const RootSpread &spread, const std::vector<GammaPiece> &pieces,
+                           const std::vector<KeptPolyline> &kept, const ItemBuild &build,
+                           const PartIntervals &segment, double D, double tau_id,
+                           std::int64_t &read)
+{
+  read = 0;
+  std::vector<std::size_t> own;  // the own rows, in row order
+  std::vector<std::vector<std::size_t>> of_chain(kept.size());  // their ordinals by chain
+  for (std::size_t r = 0; r < segment.piece.size(); r++)
+  {
+    const GammaPiece &pc = pieces.at(static_cast<std::size_t>(segment.piece[r]));
+    if (IsOwnPart(pc, build, segment.part[r]))
+    {
+      of_chain.at(static_cast<std::size_t>(pc.chain)).push_back(own.size());
+      own.push_back(r);
+    }
+  }
+  const auto ranks = static_cast<std::size_t>(std::max(1, spread.Size() - 1));
+  const std::size_t share = std::max<std::size_t>((own.size() + ranks - 1) / ranks, 1);
+  std::vector<std::uint8_t> changed(own.size(), 0);
+  std::vector<std::vector<double>> cuts(own.size());
+  struct Piece
+  {
+    std::size_t chain, first, count;  // the rows of_chain[chain][first, first + count)
+  };
+  std::vector<Piece> at;
+  std::vector<std::string> items;
+  std::size_t bytes = 0;
+  const auto call = [&]()
+  {
+    if (items.empty())
+    {
+      return;
+    }
+    SpreadCall c(spread, SpreadKind::kOwnRowCuts, items);
+    const std::vector<std::string> replies = c.Results();
+    for (std::size_t j = 0; j < at.size(); j++)
+    {
+      SpreadReader in{replies.at(j)};
+      const auto ch = in.Vector<std::uint8_t>();
+      const auto count = in.Vector<std::uint64_t>();
+      const auto s = in.Vector<double>();
+      ReadToEnd(in, "an own rows' reply");
+      const auto short_reply = []()
+      {
+        return std::runtime_error(
+            "identification v2 device stage: an own rows' reply is not one a row");
+      };
+      if (ch.size() != at[j].count || count.size() != at[j].count)
+      {
+        throw short_reply();
+      }
+      std::size_t x = 0;
+      for (std::size_t i = 0; i < at[j].count; i++)
+      {
+        if (count[i] > s.size() - x || ch[i] > 1)
+        {
+          throw short_reply();
+        }
+        const std::size_t o = of_chain[at[j].chain][at[j].first + i];
+        changed[o] = ch[i];
+        cuts[o].assign(s.begin() + x, s.begin() + x + count[i]);
+        x += count[i];
+      }
+      if (x != s.size())
+      {
+        throw short_reply();
+      }
+    }
+    items.clear(), at.clear(), bytes = 0;
+  };
+  for (std::size_t c = 0; c < of_chain.size(); c++)
+  {
+    for (std::size_t first = 0; first < of_chain[c].size(); first += share)
+    {
+      const std::size_t count = std::min(share, of_chain[c].size() - first);
+      SpreadWriter w;
+      w.Put(D), w.Put(tau_id);
+      PutKept(w, kept[c]);
+      w.Put<std::uint64_t>(count);
+      for (std::size_t i = first; i < first + count; i++)
+      {
+        const std::size_t r = own[of_chain[c][i]];
+        const auto part = static_cast<std::size_t>(segment.part[r]);
+        PutGammaPiece(w, pieces[static_cast<std::size_t>(segment.piece[r])]);
+        w.Put(build.items.seg_a[part]), w.Put(build.items.seg_b[part]);
+        w.Put(build.seg_u0[part]), w.Put(build.seg_u1[part]);
+        w.Put(segment.lo[r]), w.Put(segment.hi[r]);
+      }
+      bytes += w.out.size();
+      items.push_back(std::move(w.out));
+      at.push_back({c, first, count});
+      if (bytes >= kSpreadCallBytes)
+      {
+        call();
+      }
+    }
+  }
+  call();
+  // OwnChainCuts' assembly: each own row's cuts in row order, its piece beside each.
+  OwnCuts out;
+  out.own_rows = static_cast<std::int64_t>(own.size());
+  for (std::size_t o = 0; o < own.size(); o++)
+  {
+    for (const double s : cuts[o])
+    {
+      out.piece.push_back(segment.piece[own[o]]);
+      out.s.push_back(s);
+    }
+    out.changing_rows += changed[o];
+  }
+  read = (spread.Size() > 1) ? out.own_rows : 0;  // one rank: the root answered
+  return out;
 }
 
 namespace
@@ -432,8 +622,26 @@ void RunDeviceRest(const DeviceStageInput &in, DeviceStageResult &out, DeviceFro
   const ImageFilter filter = BuildImageFilter(out.build, out.images, group, ends, tau);
   out.census = CountOuterFaces(out.build.items, intervals);
   Lap(front, out, "images and outer faces");
+  // K2's own rows over the ranks where there are several; where a call does not complete
+  // the sweep makes them on the root, as with one rank.
+  OwnCuts own;
+  const OwnCuts *own_cuts = nullptr;
+  if (in.spread != nullptr && in.spread->Size() > 1)
+  {
+    try
+    {
+      own = SpreadOwnChainCuts(*in.spread, pieces, out.kept, out.build, intervals.segment,
+                               D, tau_id, out.own_rows_read);
+      own_cuts = &own;
+    }
+    catch (const std::exception &)
+    {
+      out.own_rows_read = 0;
+    }
+  }
   const ClaimSweep w = SweepClaims(pieces, out.kept, runs, out.build, intervals, out.images,
-                                   filter, D, tau_id);
+                                   filter, D, tau_id, own_cuts);
+  out.own_rows = w.own_rows;
   Lap(front, out, "claim sweep");
   // The section test, the claims and the homes (notes 9, 10). RunSectionTest reads the band
   // contents and flags the taper neighbours once, on its own claims (package S-B).
@@ -722,7 +930,8 @@ std::string DeviceStageLines(const DeviceStageResult &r, double um_per_unit)
     out += fmt::format("{} {} {:.3f}", (i == 0) ? "" : ";", r.unit_seconds[i].first,
                        r.unit_seconds[i].second);
   }
-  out += "\n";
+  out +=
+      fmt::format("; own rows {} ({} read on other ranks)\n", r.own_rows, r.own_rows_read);
   out += fmt::format(
       "identification v2: station curvature over the ranks: {} chains cut into pieces, {} "
       "items (a whole chain or a piece), {} calls; every chain read again one by one after "
