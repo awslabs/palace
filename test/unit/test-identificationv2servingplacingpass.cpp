@@ -515,6 +515,21 @@ TEST_CASE(
   const PlacingEstimate one = drawn({3.0e-12});
   CHECK(std::abs(PlacingEffectiveSampled(one) - (1.0 - p)) < 1.0e-15);
   CHECK(PlacingRowCaseOf(one, true) == PlacingRowCase::kNotEstimated);
+  // A PRINTED n THAT IS NOT 0: that one term gives n = 1 - p, printed 0.9 in the row's
+  // sentence and on the Types' log line (from D and s in their order: 1 / (1 - p) would
+  // print 1.0).
+  CHECK(
+      PlacingRowInformation(one, 1.0e-12, true, 4.0e-12) ==
+      "3D models not placed: not estimated by the sample (0.9 effective sampled owners on "
+      "this row; an estimate needs 25); thin 2.50e-01 of the row's energy not placed (the "
+      "loss is its correction; not bounded by it)");
+  FieldPlacingSummary floor_row;
+  floor_row.acted = true, floor_row.near_edge = {1.0, 0.0, 0.0};
+  floor_row.thin_not_placed = {1.0e-12, 0.0, 0.0};
+  floor_row.holds_not_placed = {true, false, false}, floor_row.type[0] = one;
+  CHECK(PlacingEstimateLine(floor_row, 0, {4.0e-12, 0.0, 0.0})
+            .find(" SA not estimated by the sample (0.9 effective sampled owners; thin "
+                  "2.500e-01 not placed, no bound of the loss)") != std::string::npos);
   // EQUAL TERMS: n = k (1 - p): 25 drawn give 24.8 (not estimated), 26 give 25.8: the gate
   // is Cochran's q p (1 - p) >= 25 (1 - 2p)^2 made a little stricter.
   CHECK(PlacingRowCaseOf(drawn(std::vector<double>(25, 2.0)), true) ==
