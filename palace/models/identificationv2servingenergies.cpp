@@ -791,17 +791,8 @@ ServeStoredModels(mfem::ParMesh &mesh, std::vector<ServedPlacement> &block,
     error = std::string(e.what()) + "\n";
   }
   StopOnAnyRank(comm, error);
-  // THE LIBRARY CHANGED UNDER THE RUN: the builds refused by a hash check,
-  // counted on every rank and said once (a warning; the stage's line names them too).
-  std::array<double, 2> refused_by_hash = HashRefusedBuilds(held);
-  Mpi::GlobalSum(2, refused_by_hash.data(), comm);
-  if (const auto words = LibraryChangedWords(refused_by_hash); !words.empty())
-  {
-    Mpi::Warning(comm, "identification v2, the stored models{}", words);
-  }
   // THE RUN'S ROUNDS (ScheduleRounds: by where the applied placements' cells are).
   ChunkRounds made;
-  made.refused_by_hash = refused_by_hash;
   made.high_water_before = high_water, made.lines = settings.walk.record_visits;
   made.budget = static_cast<double>(settings.triangle_budget);
   const auto chunks = RoundsOfBlocks(mesh, block, out, held, settings, made);
@@ -817,6 +808,14 @@ ServeStoredModels(mfem::ParMesh &mesh, std::vector<ServedPlacement> &block,
     const auto &members = (static_cast<std::size_t>(k) < chunks.size()) ? chunks[k] : none;
     ServeChunk(mesh, block, members, held, fields, excitation, settings, consumer, out,
                made);
+  }
+  // THE LIBRARY CHANGED UNDER THE RUN: the builds held refused by a hash check, counted on
+  // every rank and said once (a warning; the stage's summary line names them too).
+  made.refused_by_hash = HashRefusedBuilds(held);
+  Mpi::GlobalSum(2, made.refused_by_hash.data(), comm);
+  if (const auto words = LibraryChangedWords(made.refused_by_hash); !words.empty())
+  {
+    Mpi::Warning(comm, "identification v2, the stored models{}", words);
   }
   if (consumer)  // THE LAST CALL (WR-R7): every rank, the whole block's records
   {
