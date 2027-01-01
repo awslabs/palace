@@ -3639,11 +3639,11 @@ namespace
 {
 
 // The box of THE BATCH'S CANDIDATE GRID (tetrahedra: the rules' reach needs simplices),
-// shifted by (-1, -1, 0); `bottom`: the attribute of its z = 0 face.
-std::unique_ptr<mfem::ParMesh> CellsTetBox(MPI_Comm comm, int &bottom)
+// `ny` unit cells high, shifted by (-1, -1, 0); `bottom`: the attribute of its z = 0 face.
+std::unique_ptr<mfem::ParMesh> CellsTetBox(MPI_Comm comm, int &bottom, int ny = 2)
 {
-  mfem::Mesh serial =
-      mfem::Mesh::MakeCartesian3D(14, 2, 1, mfem::Element::TETRAHEDRON, 14.0, 2.0, 1.0);
+  mfem::Mesh serial = mfem::Mesh::MakeCartesian3D(14, ny, 1, mfem::Element::TETRAHEDRON,
+                                                  14.0, static_cast<double>(ny), 1.0);
   for (int v = 0; v < serial.GetNV(); v++)
   {
     serial.GetVertex(v)[0] -= 1.0, serial.GetVertex(v)[1] -= 1.0;
@@ -3936,4 +3936,94 @@ TEST_CASE(
   CHECK(cells.entries.size() == entries.size());
   CHECK_THROWS(ServingCellLedgers(world, cells, classify, 1, density));
   CHECK(before.size() == 1);
+}
+
+TEST_CASE(
+    "IdentificationV2 serving THE OWNER CLOSURE: a cover end nearest a segment beyond "
+    "a process's grid is cut there, as the whole list cuts it",
+    "[identificationv2][Serial][Parallel]")
+{
+  // h 0 (P5 row 1) gets a second span: chain 1 along y = 5 from x = 1 to 11.5 (one long
+  // segment s'); its cover's ends (2, 0) and (3, 0) lie on its chain-0 segment s* ([2, 4]
+  // at y = 0) and project inside s'. A process whose grid never meets s* (its elements near
+  // y = 5 or x > 6) keeps s* by the owner closure alone; without it the ends are cut on s',
+  // and the device pieces and cells differ from the whole list's with no stop.
+  const MPI_Comm world = MPI_COMM_WORLD;
+  const bool root = Mpi::Root(world);
+  int bottom = -1;
+  const auto mesh = CellsTetBox(world, bottom, 8);
+  REQUIRE(bottom > 0);
+  auto entries = CellsEntries();
+  entries[0].attributes = entries[1].attributes = {bottom};
+  auto in = CellsRoot();
+  KeptChain far;
+  far.x = {{1.0, 5.0, 0.0}, {11.5, 5.0, 0.0}};
+  far.xi = {0.0, 10.5};
+  far.length = 10.5;
+  far.n_metal = {{0.0, 1.0, 0.0}};
+  in.chains.push_back(far);
+  in.owners[1].spans.push_back({1, 0.0, 10.5});
+  const SurfaceCells cut =
+      CutSurfaceCells(world, *mesh, entries, 2, 1.0, root ? &in : nullptr, mesh.get());
+  const SurfaceCells whole =
+      CutSurfaceCells(world, *mesh, entries, 2, 1.0, root ? &in : nullptr, nullptr);
+  const auto &kept = cut.geometry.segment_global;
+  std::int64_t star = -1;  // s*: h 0's chain-0 segment [2, 4]
+  for (std::size_t s = 0; s < whole.geometry.g.segments.size(); s++)
+  {
+    const OwnerSegment &q = whole.geometry.g.segments[s];
+    star =
+        (q.chain == 0 && q.t0 == 2.0 && q.t1 == 4.0) ? static_cast<std::int64_t>(s) : star;
+  }
+  REQUIRE(star >= 0);
+  bool in_grid = false, in_kept = false;
+  for (const std::int32_t k : cut.grid.Segments())
+  {
+    in_grid = in_grid || (!kept.empty() && kept.at(static_cast<std::size_t>(k)) == star);
+  }
+  for (const std::int32_t k : kept)
+  {
+    in_kept = in_kept || k == star;
+  }
+  double closure_only = (!kept.empty() && in_kept && !in_grid) ? 1.0 : 0.0,
+         beyond_grid = (!kept.empty() && !in_grid) ? 1.0 : 0.0;
+  Mpi::GlobalMax(1, &closure_only, world);
+  Mpi::GlobalMax(1, &beyond_grid, world);
+  const HandOver h = CellsHandOver();
+  const RouteHandOver held(h);
+  CellClassTable t =
+      root ? CellClassTableOf(h, CellsStations(h), CellsPlan(), CellsServed(), 2)
+           : CellClassTable{};
+  BroadcastCellClassTable(world, t);
+  const std::vector<std::int64_t> owner_row = {1, 2, 3};
+  const CellClassifier mine(cut.geometry, cut.grid, t, held, owner_row, 1.0);
+  const CellClassifier all(whole.geometry, whole.grid, t, held, owner_row, 1.0);
+  const DevicePieces a =
+      DevicePiecesOf(cut.geometry, t, held, owner_row, mine, 1.0, mesh.get());
+  const DevicePieces b =
+      DevicePiecesOf(whole.geometry, t, held, owner_row, all, 1.0, mesh.get());
+  bool same_pieces = a.pieces.size() == b.pieces.size() && a.sites.size() == b.sites.size();
+  for (std::size_t i = 0; same_pieces && i < a.pieces.size(); i++)
+  {
+    same_pieces = a.pieces[i].segment == b.pieces[i].segment &&
+                  a.pieces[i].first == b.pieces[i].first &&
+                  a.pieces[i].last == b.pieces[i].last;
+  }
+  const std::vector<std::uint8_t> served(9, 1);
+  const DeviceCells ca = DeviceCellsAt(a, mine, t, served, 0),
+                    cb = DeviceCellsAt(b, all, t, served, 0);
+  bool same_cells = ca.segments.size() == cb.segments.size();
+  for (std::size_t i = 0; same_cells && i < ca.segments.size(); i++)
+  {
+    same_cells = ca.segments[i].slot == cb.segments[i].slot &&
+                 ca.segments[i].first == cb.segments[i].first &&
+                 ca.segments[i].direction == cb.segments[i].direction;
+  }
+  CHECK(same_pieces);
+  CHECK(same_cells);
+  if (Mpi::Size(world) >= 4)  // the power: some process holds s* by the closure alone (at 2
+  {                           // and 3 processes every process's grid meets s*)
+    CHECK(closure_only == 1.0);
+    CHECK(beyond_grid == 1.0);
+  }
 }
