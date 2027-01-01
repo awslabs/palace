@@ -287,7 +287,11 @@ code (`devcut/mesher_image.jl`; ready in about 1 s) instead of compiling the mes
 
 about 250 s on one core (about 330 s where the depot has none of the project's dependencies
 compiled); 41 MB in the depot's `compiled/v1.12/DevcutMeshWorker` (the first entry of
-`JULIA_DEPOT_PATH`), once, not a model. Julia compiles it again after any change of its files
+`JULIA_DEPOT_PATH`), once, not a model. `JULIA_DEPOT_PATH`, if set, ends with a colon
+(`DEPOT:` or `DEPOT:$HOME/.julia:`): the empty last entry stands for the depots of Julia's own
+installation, which hold the standard libraries' compiled code; without it Julia compiles those
+libraries again into the first depot (measured: 4 packages compiled there instead of 1). Julia
+compiles the image again after any change of its files
 or of Julia; without this step the first worker compiles it (the others wait on Julia's lock).
 A worker whose image names a file that differs from the disk's is refused (MESHER-IMAGE-STALE).
 The image is native code of the processor that compiled it: on another processor Julia compiles
