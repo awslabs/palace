@@ -202,12 +202,12 @@ NestedDissection(MPI_Comm comm, int n_loc, const std::vector<int> &irn,
     mine.push_back(w);
   }
   const int nmine = static_cast<int>(mine.size());
-  std::vector<int> cnt(nranks), dsp(nranks, 0);
+  std::vector<int> cnt(nranks), dsp;
   MPI_Gather(&nmine, 1, MPI_INT, cnt.data(), 1, MPI_INT, 0, comm);
   std::vector<long long> all;
   if (rank == 0)
   {
-    std::partial_sum(cnt.begin(), cnt.end() - 1, dsp.begin() + 1);
+    dsp = mpi::Displacements(cnt);
     all.resize(static_cast<std::size_t>(dsp.back()) + cnt.back());
   }
   MPI_Gatherv(mine.data(), nmine, MPI_LONG_LONG, all.data(), cnt.data(), dsp.data(),
@@ -347,11 +347,11 @@ NestedDissection(MPI_Comm comm, int n_loc, const std::vector<int> &irn,
     {
       ask[owner(j)].push_back(j);
     }
-    std::vector<int> cnt;
-    const auto asked = mpi::Exchange(comm, std::move(ask), &cnt);
+    std::vector<int> nasked;
+    const auto asked = mpi::Exchange(comm, std::move(ask), &nasked);
     for (std::size_t q = 0, k = 0; k < asked.size(); q++)
     {
-      for (int m = 0; m < cnt[q]; m++, k++)
+      for (int m = 0; m < nasked[q]; m++, k++)
       {
         tell[q].push_back(group_of(static_cast<int>(asked[k] - r0)));
       }
