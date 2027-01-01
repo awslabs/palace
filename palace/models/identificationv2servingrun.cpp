@@ -972,8 +972,56 @@ double MeanPlacementTriangles(const ServingRoute &route, const StoreReadOptions 
   return mean;
 }
 
+std::vector<int> RanksByNodeOrder(std::span<const int> node, std::span<const int> index)
+{
+  const std::size_t P = node.size();
+  std::set<std::pair<int, int>> named;
+  for (std::size_t r = 0; r < P && index.size() == P; r++)
+  {
+    named.insert({node[r], index[r]});
+  }
+  if (index.size() != P || named.size() != P)
+  {
+    throw std::runtime_error("the deal spread by node: the ranks' nodes and places there "
+                             "do not name each rank once");
+  }
+  std::vector<int> order(P);
+  for (std::size_t r = 0; r < P; r++)
+  {
+    order[r] = static_cast<int>(r);
+  }
+  const auto key = [&](int r)
+  {
+    const auto k = static_cast<std::size_t>(r);
+    return std::pair(index[k], node[k]);
+  };
+  std::sort(order.begin(), order.end(), [&](int a, int b) { return key(a) < key(b); });
+  return order;
+}
+
 namespace
 {
+
+// The ranks in the deal's order (RanksByNodeOrder): every rank's node
+// (MPI_COMM_TYPE_SHARED, named by its lowest rank) and its place there, gathered on every
+// rank. Collective.
+std::vector<int> DealOrderByNode(MPI_Comm comm)
+{
+  const int P = Mpi::Size(comm);
+  std::array<int, 2> mine = {Mpi::Rank(comm), 0};
+  MPI_Comm shared;
+  MPI_Comm_split_type(comm, MPI_COMM_TYPE_SHARED, mine[0], MPI_INFO_NULL, &shared);
+  mine[1] = Mpi::Rank(shared);
+  Mpi::GlobalMin(1, &mine[0], shared);
+  MPI_Comm_free(&shared);
+  std::vector<int> all(2 * static_cast<std::size_t>(P)), node(P), index(P);
+  MPI_Allgather(mine.data(), 2, MPI_INT, all.data(), 2, MPI_INT, comm);
+  for (std::size_t r = 0; r < node.size(); r++)
+  {
+    node[r] = all[2 * r], index[r] = all[2 * r + 1];
+  }
+  return RanksByNodeOrder(node, index);
+}
 
 // THE SECTION PASS'S PARTS (log only): per part a rank's own seconds (read before the
 // collective that ends the part where one does), the most over the ranks with its rank and
@@ -1208,8 +1256,22 @@ ServedEnergies ServeEnergies(mfem::ParMesh &mesh, const ServingRoute &route,
     first.push_back(work_list[i].candidates.empty() ? std::string()
                                                     : work_list[i].candidates[0].build);
   }
-  const auto rank_of = EntryBlocks(PlacementWork(route.store, index, work_list, comm),
-                                   FirstCandidateRows(index, first, comm), P);
+  auto rank_of = EntryBlocks(PlacementWork(route.store, index, work_list, comm),
+                             FirstCandidateRows(index, first, comm), P);
+  std::vector<int> by_node;  // THE DEAL SPREAD BY NODE: block b to its b-th rank
+  try
+  {
+    by_node = DealOrderByNode(comm);
+  }
+  catch (const std::exception &e)
+  {
+    error = std::string(e.what()) + "\n";
+  }
+  StopOnAnyRank(comm, error);
+  for (auto &r : rank_of)
+  {
+    r = by_node.at(static_cast<std::size_t>(r));
+  }
   auto block = ScatterPlacements(to_place, rank_of, comm);
   if (placing)  // this rank's booked flags, in its block's order
   {

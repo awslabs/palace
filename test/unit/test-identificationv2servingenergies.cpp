@@ -2131,4 +2131,27 @@ TEST_CASE(
   }
 }
 
+TEST_CASE(
+    "IdentificationV2 serving THE DEAL SPREAD BY NODE: the ranks in the order (place in "
+    "its node, node) by known answer; one node is the identity; a map that does not "
+    "name each rank once stops",
+    "[identificationv2][Serial]")
+{
+  using V = std::vector<int>;
+  CHECK(RanksByNodeOrder(V{0, 0, 0, 0}, V{0, 1, 2, 3}) == V{0, 1, 2, 3});  // one node
+  // Two nodes of two ranks each, in blocks (0, 1 | 2, 3): block b on node b mod 2; the
+  // same nodes taken in turn (0, 2 | 1, 3): the identity again.
+  CHECK(RanksByNodeOrder(V{0, 0, 2, 2}, V{0, 1, 0, 1}) == V{0, 2, 1, 3});
+  CHECK(RanksByNodeOrder(V{0, 1, 0, 1}, V{0, 0, 1, 1}) == V{0, 1, 2, 3});
+  // Four nodes of two at eight ranks; two nodes of four; nodes of three and two.
+  CHECK(RanksByNodeOrder(V{0, 0, 2, 2, 4, 4, 6, 6}, V{0, 1, 0, 1, 0, 1, 0, 1}) ==
+        V{0, 2, 4, 6, 1, 3, 5, 7});
+  CHECK(RanksByNodeOrder(V{0, 0, 0, 0, 4, 4, 4, 4}, V{0, 1, 2, 3, 0, 1, 2, 3}) ==
+        V{0, 4, 1, 5, 2, 6, 3, 7});
+  CHECK(RanksByNodeOrder(V{0, 0, 0, 3, 3}, V{0, 1, 2, 0, 1}) == V{0, 3, 1, 4, 2});
+  // A place named twice on one node; the lists of unequal length: no deal.
+  CHECK_THROWS_AS(RanksByNodeOrder(V{0, 0, 2, 2}, V{0, 1, 0, 0}), std::runtime_error);
+  CHECK_THROWS_AS(RanksByNodeOrder(V{0, 0, 2}, V{0, 1}), std::runtime_error);
+}
+
 }  // namespace palace::identv2

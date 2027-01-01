@@ -567,9 +567,16 @@ std::array<double, kServedTypes> RunServedSums(const StretchApplication &app,
 void SubIntervalEndsOf(const StretchApplication &app, const StretchStations &at,
                        const SectionStretch &s, ServedRun &out);
 
+// THE DEAL SPREAD BY NODE: the ranks in the order (index in its node, node) where rank r's
+// node is node[r] (the ranks that share its memory, named by its lowest rank) and index[r]
+// its place among them in rank order; the stored models' block b goes to the b-th rank of
+// it, so that the first blocks lie on every node. One node: the identity. Throws
+// std::runtime_error unless the two lists are one pair a rank, each pair named once.
+std::vector<int> RanksByNodeOrder(std::span<const int> node, std::span<const int> index);
+
 // THE SERVING OF A RUN (contract 1 S8, 3; W3d), every field part at once ({f, 0}): the
 // root's plan placements to their ranks by their first candidate and work (PlacementWork,
-// EntryBlocks), the
+// EntryBlocks; block b to the b-th rank of RanksByNodeOrder), the
 // index read once a rank, the stored models served (ServeStoredModels; `consumer` its
 // second consumer); the fallback set on the root (DRIVE, SLOTS, NO-SHARED-GROUP: every
 // part; CONDUCTORS: its parts); THE SECTION PASS: the section homes', the NOT-BUILT owners'
