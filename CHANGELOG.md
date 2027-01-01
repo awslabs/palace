@@ -4129,21 +4129,26 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
 #### Bug Fixes
 
   - A STORED BUILD THAT CHANGED UNDER A RUN (identification v2): never served from bytes that
-    were not checked, never a stop after the solve. Each full read of a stored archive (a 3D
-    build's at the stored models' stage, a section's at the section pass) hashes the bytes it
-    parses, read once, against the sha256 its entry.json pins, before any other check: a
-    mismatch refuses the build (NPZ-SHA); the developer option that alone asked for that check
-    is removed. A build refused at the serving by a hash check (JSON-SHA: its entry.json is no
-    longer the one the store read checked before the solve; NPZ-SHA) serves nothing: its
-    placements raw by the tables' existing word (STAMP), its section pieces served by the next
-    candidate or raw; the stage's line counts such builds by each check's name, summed over
-    the processes, with the words THE LIBRARY CHANGED UNDER THE RUN, and a warning says it
-    once a stage (neither for an unchanged library). The served builds' records of a 3D build
-    (MA's numbers, its stored entry) come from the store read's checked entry on the root, no
-    file read after the solve: an entry.json re-made while the stage holds the build no longer
+    were not checked, never a stop after the solve. Each read of a stored archive (a
+    candidate's contacts at the lookup, a 3D build's full read at the stored models' stage, a
+    section's at the section pass) hashes the bytes it parses, read once, against the sha256
+    its entry.json pins, before any other check: a mismatch, or an archive that cannot be
+    read, refuses the build (NPZ-SHA); the developer option that alone asked for that check
+    is removed. A 3D build's entry.json read at the serving is compared with the pin the
+    store read checked right after the read, before any parse (JSON-SHA, as where it cannot
+    be read or the serving cannot read the index). A build so refused serves nothing: its
+    placements go to their next candidate or raw by the tables' existing word (STAMP), its
+    section pieces likewise; the stage's line counts such builds by each check's name (the
+    holds summed over the processes, the distinct builds, the unreadable, the first by name)
+    after the words THE LIBRARY CHANGED UNDER THE RUN, and a warning says it once a stage; the
+    lookup's line says its own refusals (none of it for an unchanged library). The served
+    builds' records (MA's numbers, the stored entry's list and key; 3D builds and sections
+    alike) come from the store read's checked entries on the root (about 6.7 MB for 2,121 3D
+    builds and 22,545 sections), no index and no file read for them after the solve: an
+    entry.json re-made, or the index removed, while the stage holds the builds no longer
     stops the run after its solve, and the records are the unchanged run's. Every output is
-    unchanged for a library that does not change; the records' stage line counts the 3D
-    builds answered from the checked entries apart.
+    unchanged for a library that does not change; the records' stage line counts the builds
+    answered from the checked entries.
 
   - THE CUT'S CURE AT A JOINT (the far recipe `p10b-recipe-13` / `-14`, its definition amended:
     every owned end inside a metal curve is a station, but an end whose station would fold the

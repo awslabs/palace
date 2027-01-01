@@ -10,7 +10,10 @@
 // NOT-BUILT window read raw and counted; a build whose entry changes while the stage holds
 // it (no stop; served and described from the bytes the store read checked) and before the
 // stage (refused by JSON-SHA), and one byte of its archive that keeps the archive's
-// structure (refused at the full read by NPZ-SHA): each counted by the check's name.
+// structure (refused at the full read by NPZ-SHA): each counted by the check's name; files
+// of record gone or half written (an archive, a section's archive, an entry.json, the
+// index) and a section's archive changed; a structural refusal held, counted by neither
+// check; an archive changed before the lookup; the stage lines' words by known answer.
 
 #include <algorithm>
 #include <array>
