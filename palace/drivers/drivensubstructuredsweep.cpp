@@ -38,11 +38,6 @@ namespace palace
 namespace
 {
 
-// The fraction of the memory of each node which the adaptive sampling of the environment
-// takes at most: it stops before a sample whose condensation, which peaks as the last one
-// did, and record would take more.
-constexpr double kSamplingMemoryFraction = 0.9;
-
 // The functional of a wave port's S-parameter at ω as a true-DOF vector l (S = l^T E), as
 // in WavePortData::GetSParameter: s / (sqrt(2) R), the unconjugated reaction of the field
 // with the port's n×H mode vector s relative to that of the incident wave, sqrt(2) times
@@ -448,8 +443,8 @@ void DrivenSubstructuredSweep::SampleEnvironment()
   bool out_of_memory = false;
   auto room = [&]()
   {
-    out_of_memory =
-        !memory_reporting::NodeMemoryAllows(sample_bytes, kSamplingMemoryFraction, comm);
+    out_of_memory = !memory_reporting::NodeMemoryAllows(
+        sample_bytes, memory_reporting::kNodeMemoryFraction, comm);
     return !out_of_memory;
   };
   // The regions of the band where the samples are not accurate to the tolerance, on root,
