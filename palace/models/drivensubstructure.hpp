@@ -212,27 +212,27 @@ struct DrivenSubstructureModel
   void SetCompression(double tol);
 
   // The modes of the environment held on Γ that the records exclude (see EnvironmentModes),
-  // which makes them remainders: S_E(ω) = R_S(ω) - Σ_m u_m(ω) u_m(ω)ᵀ / ((iω - λ_m) n_m),
-  // and likewise g, h and c, with the modes' pairings with the sources' parts b¹ (b(ω) = iω
-  // b¹, of lumped ports) and with the port functionals. On every process: the couplings u =
-  // uK + iω uC - ω² uM on all of Γ in interface order, and src (modes x excitations) and
-  // port (modes x ports), row-major.
+  // which makes them remainders: S_E(ω) = R_S(ω) - Σ_m u_m u_mᵀ / (iω - λ_m), g and h
+  // likewise with src or port (at the pole) in place of one u_m, and c with both, of the
+  // other sign. On every process: u on all of Γ in interface order (by mode), and src
+  // (modes x excitations) and port (modes x ports), row-major.
   struct ModalPart
   {
-    std::vector<std::complex<double>> lambda, norm, src, port;
-    std::vector<std::vector<std::complex<double>>> uK, uC, uM;
+    std::vector<std::complex<double>> lambda, src, port;
+    std::vector<std::vector<std::complex<double>>> u;
     // The window of the modes' search (nondimensional ω), those in it held apart; the band
     // of its sweep, how far up the search reached, and its tolerance (0 without a search).
     double lo = 0.0, hi = 0.0, band_lo = 0.0, band_hi = 0.0, reach = 0.0, tol = 0.0;
 
     std::size_t Size() const { return lambda.size(); }
-    // Mode m's coupling u_m(ω) on Γ.
-    std::vector<std::complex<double>> Coupling(std::size_t m, double omega) const;
-    // The coefficient -1 / ((iω - λ_m) n_m) of mode m's pole at ω.
-    std::complex<double> Pole(std::size_t m, double omega) const;
-    // Add a mode, from the rows of Γ of its couplings on each process (gathered on all of
-    // them), and its pairings with the sources at the frequency omega of its eigensolve
-    // (iω b¹, the first num_sources) and with the port functionals. Collective.
+    // The coefficient -1 / (iω - λ_m) of mode m's products at ω.
+    std::complex<double> Pole(std::size_t m, double omega) const
+    {
+      return -1.0 / (std::complex<double>(0.0, omega) - lambda[m]);
+    }
+    // Add a mode, from the rows of Γ of its coupling on each process (gathered on all of
+    // them), and its pairings with the sources iω b¹ at the frequency omega (the first
+    // num_sources) and with the port functionals. Collective.
     void Add(const EnvironmentModes::Mode &mode, double omega, int num_sources,
              const SubstructureInterface &iface, MPI_Comm comm);
   };
@@ -253,10 +253,8 @@ struct DrivenSubstructureModel
   std::array<std::size_t, 4> PartSizes() const;
 
   // r += sign times the modal part at omega (see ModalPart) of a record r of this process,
-  // or of the same as the vector x of this process (see Flatten). Collective.
+  // or of its S alone (without the other parts). Collective.
   void AddModalPart(double omega, double sign, Record &r, MPI_Comm comm) const;
-  void AddModalPart(double omega, double sign, std::vector<std::complex<double>> &x,
-                    MPI_Comm comm) const;
 
   // The records of the model in its file (see substructuring::ModelFile), written and read
   // by the calling process (AppendRecord and ReadHeader are collective): the interface
@@ -397,6 +395,10 @@ public:
                      double length_scale = 1.0);
   ~DrivenSubstructure();
 
+  // Shares the order of the environment with other substructures of the same attributes,
+  // options and bordering, made by the first condensation (see SchurOptions::order).
+  void ShareOrder(std::shared_ptr<NestedDissectionOrder> nd) { order = std::move(nd); }
+
   // Condense the environment at the angular frequency ω (nondimensional): S_E(ω) (see
   // TakeSchur), and ny vectors y of the environment's interior and Γ (its sources and
   // functionals) bordering its system: their condensations onto Γ, y_Γ - A_ΓE A_EE^-1 y_E,
@@ -502,6 +504,7 @@ private:
   EnvironmentCondensation condensation = EnvironmentCondensation::DEFAULT;
   long long leaf_rows = kNestedDissectionLeafRows;
   double compression_tol = 0.0;
+  std::shared_ptr<NestedDissectionOrder> order;
   std::vector<int> region_attrs;
   SubstructureInterface iface;
   // The frequency of the last condensation (-1 before the first).

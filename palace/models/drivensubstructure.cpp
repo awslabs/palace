@@ -30,7 +30,6 @@
 #include "models/spaceoperator.hpp"
 #include "utils/communication.hpp"
 #include "utils/iodata.hpp"
-#include "utils/memoryreporting.hpp"
 
 namespace palace
 {
@@ -251,20 +250,6 @@ std::array<std::complex<double>, 8> Coefficients(double omega)
 // The parts of imaginary coefficients, Ki, Cr and Mi, which a real system has on the
 // unknowns of its complex terms alone.
 constexpr std::array<int, 3> kImaginaryParts = {1, 2, 5};
-
-// The default most elements of the environment in a leaf of the hierarchical condensation,
-// in their unknowns (see Factor): the fastest leaves on large chips at second and third
-// order.
-constexpr long long kLeafElements = 3000000;
-
-// The tiles of the hierarchical condensation's fronts in block low-rank form, the block
-// size of their grids (see EliminateFrontBlr): tiles of 256 leave the panels' updates about
-// as few dense flops as tiles of 512, with half the solve of each panel's tile column.
-constexpr int kBlrTile = 256;
-
-// The default most processes of a leaf of the hierarchical condensation, about (see
-// Factor): MUMPS's partial factorization of a large leaf gains little beyond them.
-constexpr long long kLeafProcesses = 128;
 
 // The most unknowns of complex terms of a real system, unless Γ has more (their dense
 // elimination costs about as much as the factorization of S_E at that size), and at most
@@ -510,13 +495,7 @@ void DrivenSubstructure::Setup(Side &side, double omega, int ny,
               (counts[0] > 0 || counts[1] == 0);
   if (side.real)
   {
-    const int nranks = Mpi::Size(comm), m = static_cast<int>(rows.size());
-    std::vector<int> cnt(nranks), dsp(nranks, 0);
-    MPI_Allgather(&m, 1, MPI_INT, cnt.data(), 1, MPI_INT, comm);
-    std::partial_sum(cnt.begin(), cnt.end() - 1, dsp.begin() + 1);
-    std::vector<HYPRE_BigInt> all(static_cast<std::size_t>(dsp.back()) + cnt.back());
-    MPI_Allgatherv(rows.data(), m, HYPRE_MPI_BIG_INT, all.data(), cnt.data(), dsp.data(),
-                   HYPRE_MPI_BIG_INT, comm);
+    auto all = mpi::Concatenate(comm, rows);
     std::ranges::sort(all);
     all.erase(std::unique(all.begin(), all.end()), all.end());
     side.real = static_cast<long long>(all.size()) <= most &&
@@ -769,122 +748,38 @@ void DrivenSubstructure::Factor(Side &side, double omega, int ny,
     {
       schur_vars.push_back(n_sys + k);
     }
-    // MUMPS analyzes a matrix with a Schur complement on its host alone: with
-    // nested_dissection, the system is ordered in parallel by nested dissection of its
-    // partition and MUMPS is given the order; a hierarchical condensation condenses it over
-    // that tree instead.
-    const auto type = SchurSolverFor(solver, SchurKind::ENVIRONMENT);
-    const bool hierarchical = (condensation == EnvironmentCondensation::HIERARCHICAL);
-    std::vector<int> perm;
-    if (type == LinearSolver::MUMPS && (nested_dissection || hierarchical))
-    {
-      // Its time and the growth of the peak memory of the processes, with the orderings of
-      // the leaves of several processes on their first processes.
-      const long peak0 = memory_reporting::GetPeakMemory();
-      MPI_Barrier(comm);
-      const double t0 = MPI_Wtime();
-      // The leaves' size: given, or by default the unknowns of kLeafElements elements of
-      // the environment on at most about kLeafProcesses processes for the hierarchical
-      // condensation, and kNestedDissectionLeafRows for MUMPS's ordering.
-      long long rows = leaf_rows;
-      if (rows == 0 && hierarchical)
-      {
-        const auto &mesh = *space_op.GetNDSpace().Get().GetParMesh();
-        double elements = 0.0;
-        for (int e = 0; e < mesh.GetNE(); e++)
-        {
-          elements +=
-              (std::ranges::find(env.attrs, mesh.GetAttribute(e)) != env.attrs.end());
-        }
-        Mpi::GlobalSum(1, &elements, comm);
-        rows = static_cast<long long>(static_cast<double>(kLeafElements) *
-                                      static_cast<double>(sys.n_glob) /
-                                      std::max(elements, 1.0)) +
-               1;
-        rows = std::min(rows, static_cast<long long>(static_cast<double>(sys.n_glob) *
-                                                     kLeafProcesses / Mpi::Size(comm)) +
-                                  1);
-      }
-      else if (rows == 0)
-      {
-        rows = kNestedDissectionLeafRows;
-      }
-      // The rows of a mesh entity's unknowns ordered together in the leaves, a row of no
-      // true DOF (a bordering unknown) alone.
-      const auto entity = TrueDofEntities(space_op.GetNDSpace().Get());
-      std::vector<long long> groups(n_loc);
-      for (int r = 0; r < n_loc; r++)
-      {
-        groups[r] =
-            (sys.rows[r] >= 0) ? entity[sys.rows[r]] : -1 - static_cast<long long>(r);
-      }
-      auto nd = NestedDissection(comm, n_loc, sys.irn, sys.jcn, sys.rows,
-                                 *space_op.GetNDSpace().Get().Dof_TrueDof_Matrix(),
-                                 schur_vars, rows, groups);
-      MPI_Barrier(comm);
-      const double seconds = MPI_Wtime() - t0;
-      double grow[2];
-      grow[0] = grow[1] = static_cast<double>(memory_reporting::GetPeakMemory() - peak0);
-      Mpi::GlobalMax(1, &grow[0], comm);
-      Mpi::GlobalSum(1, &grow[1], comm);
-      long long leaves = 0, separators = 0, largest = 0;
-      for (std::size_t k = 0; k < nd.size.size(); k++)
-      {
-        const bool leaf =
-            std::ranges::find(nd.parent, static_cast<int>(k)) == nd.parent.end();
-        (leaf ? leaves : separators) += nd.size[k];
-        largest = leaf ? largest : std::max(largest, nd.size[k]);
-      }
-      Mpi::Print(
-          comm,
-          " Nested dissection of the environment over {:d} processes, into leaves of "
-          "at most {:d} unknowns, in {:.1f} s (peak memory per rank +{} max, +{} "
-          "avg): {:d} unknowns in the leaves, {:d} in the separators (largest {:d}, at "
-          "the root {:d})\n",
-          Mpi::Size(comm), rows, seconds, memory_reporting::FormatBytes(grow[0]),
-          memory_reporting::FormatBytes(grow[1] / Mpi::Size(comm)), leaves, separators,
-          largest, nd.size.empty() ? 0 : nd.size[0]);
-#if defined(MFEM_USE_MUMPS)
-      // With expand, the factors are kept for the solves of ExpandEnvironment and Modes, on
-      // the system's rows.
-      if (hierarchical && side.real)
-      {
-        side.schur_real = std::make_unique<HierarchicalSchurSolver>(
-            comm, n_sys + ny, n_loc,
-            HierarchicalSchurSolver::Coo{std::move(sys.irn), std::move(sys.jcn),
-                                         std::move(side.val_real)},
-            schur_vars, nd, (compression_tol > 0.0) ? kBlrTile : 64, compression_tol, ny,
-            expand, expand ? sys.rows : std::vector<int>{});
-        return;
-      }
-      if (hierarchical)
-      {
-        side.schur = std::make_unique<ComplexHierarchicalSchurSolver>(
-            comm, n_sys + ny, n_loc,
-            ComplexHierarchicalSchurSolver::Coo{std::move(sys.irn), std::move(sys.jcn),
-                                                std::move(side.val)},
-            schur_vars, nd, (compression_tol > 0.0) ? kBlrTile : 64, compression_tol, ny,
-            expand, expand ? sys.rows : std::vector<int>{});
-        return;
-      }
-#endif
-      perm = std::move(nd.perm);
-    }
-    // Full rank: BLR at round-off compresses an environment's factors little, and its
-    // clustering takes about 250 B per row of the whole matrix on every process in the
-    // analysis.
+    // The environment ordered in parallel by nested dissection with nested_dissection, or
+    // condensed over the tree when hierarchical (see SchurOptions), and else at full rank:
+    // BLR at round-off compresses an environment's factors little, and its clustering takes
+    // about 250 B per row of the whole matrix on every process in MUMPS's analysis. With
+    // expand, the factors are kept for the solves of ExpandEnvironment and Modes, on the
+    // system's rows.
+    SchurOptions options;
+    options.type = SchurSolverFor(solver, SchurKind::ENVIRONMENT);
+    options.ordering = ordering;
+    options.refactor = true;
+    options.keep = expand;
+    options.grid = grid;
+    options.nested_dissection = nested_dissection;
+    options.hierarchical = (condensation == EnvironmentCondensation::HIERARCHICAL);
+    options.compression_tol = options.hierarchical ? compression_tol : 0.0;
+    options.space = &space_op.GetNDSpace().Get();
+    options.attributes = env.attrs;
+    options.leaf_rows = leaf_rows;
+    options.order = order;
+    options.border = ny;
     if (side.real)
     {
       side.schur_real = MakeSchurFactorization<double>(
-          type, ordering, comm, n_sys + ny, n_loc,
+          comm, n_sys + ny, n_loc,
           {std::move(sys.irn), std::move(sys.jcn), std::move(side.val_real)}, schur_vars,
-          sys.rows, false, true, grid, !expand, std::move(perm), 0.0);
+          sys.rows, options);
       return;
     }
     side.schur = MakeSchurFactorization<std::complex<double>>(
-        type, ordering, comm, n_sys + ny, n_loc,
+        comm, n_sys + ny, n_loc,
         {std::move(sys.irn), std::move(sys.jcn), std::move(side.val)}, schur_vars, sys.rows,
-        false, true, grid, !expand, std::move(perm), 0.0);
+        options);
     return;
   }
 
@@ -1380,7 +1275,7 @@ constexpr std::uint32_t kHeaderTag = ModelFile::Tag("DHED"),
                         kWeightsTag = ModelFile::Tag("DWGT"),
                         kSamplingTag = ModelFile::Tag("DSMP"),
                         kLimitedTag = ModelFile::Tag("DLIM"),
-                        kModesTag = ModelFile::Tag("DMOD"),
+                        kModesTag = ModelFile::Tag("DMDU"),
                         kModesWindowTag = ModelFile::Tag("DMWN"),
                         kEnvRecordTag = substructuring::kEnvironmentRecordTag,
                         kRecordTag = ModelFile::Tag("DREC"),
@@ -1779,156 +1674,63 @@ std::vector<std::complex<double>> DrivenSubstructureModel::Flatten(Record &&r)
   return x;
 }
 
-std::vector<std::complex<double>>
-DrivenSubstructureModel::ModalPart::Coupling(std::size_t m, double omega) const
-{
-  const std::complex<double> iw(0.0, omega);
-  std::vector<std::complex<double>> u(uK[m].size());
-  for (std::size_t i = 0; i < u.size(); i++)
-  {
-    u[i] = uK[m][i] + iw * uC[m][i] - omega * omega * uM[m][i];
-  }
-  return u;
-}
-
-std::complex<double> DrivenSubstructureModel::ModalPart::Pole(std::size_t m,
-                                                              double omega) const
-{
-  return -1.0 / ((std::complex<double>(0.0, omega) - lambda[m]) * norm[m]);
-}
-
 void DrivenSubstructureModel::ModalPart::Add(const EnvironmentModes::Mode &mode,
                                              double omega, int num_sources,
                                              const SubstructureInterface &iface,
                                              MPI_Comm comm)
 {
-  MFEM_VERIFY(mode.uK.size() == static_cast<std::size_t>(iface.count) &&
+  MFEM_VERIFY(mode.u.size() == static_cast<std::size_t>(iface.count) &&
                   static_cast<int>(mode.pairings.size()) >= num_sources,
               "A mode's couplings or pairings do not match the environment!");
-  auto gather = [&](const std::vector<std::complex<double>> &rows)
-  {
-    std::vector<std::complex<double>> all(iface.size);
-    MPI_Allgatherv(rows.data(), iface.count, mpi::DataType<std::complex<double>>(),
-                   all.data(), iface.counts.data(), iface.offsets.data(),
-                   mpi::DataType<std::complex<double>>(), comm);
-    return all;
-  };
   lambda.push_back(mode.lambda);
-  norm.push_back(mode.norm);
-  uK.push_back(gather(mode.uK));
-  uC.push_back(gather(mode.uC));
-  uM.push_back(gather(mode.uM));
-  // The sources' pairings at omega are iω φᵀ b¹.
-  const std::complex<double> iw(0.0, omega);
+  u.push_back(mpi::Concatenate(comm, mode.u));
   for (int k = 0; k < num_sources; k++)
   {
-    src.push_back(mode.pairings[k] / iw);
+    src.push_back(mode.pairings[k] * mode.lambda / std::complex<double>(0.0, omega));
   }
   port.insert(port.end(), mode.pairings.begin() + num_sources, mode.pairings.end());
 }
 
-namespace
-{
-
-// x += the modal part at ω (of sign) of the parts of a record of this process: its share
-// [e0, e1) of the lower triangle of S_E, and, if g, g (nG x ne), h (nG x np) and c (np x
-// ne), column-major.
-void AddModalTerms(const DrivenSubstructureModel::ModalPart &modal, int nG, int ne, int np,
-                   double omega, double sign, long long e0, long long e1,
-                   std::complex<double> *S, std::complex<double> *g,
-                   std::complex<double> *h, std::complex<double> *c)
-{
-  const std::size_t nm = modal.Size();
-  std::vector<std::vector<std::complex<double>>> u(nm);
-  std::vector<std::complex<double>> f(nm);
-  for (std::size_t m = 0; m < nm; m++)
-  {
-    u[m] = modal.Coupling(m, omega);
-    f[m] = sign * modal.Pole(m, omega);
-  }
-  auto [a, b] = TriangleEntry(nG, e0);
-  for (long long e = e0; e < e1; e++)
-  {
-    std::complex<double> s = 0.0;
-    for (std::size_t m = 0; m < nm; m++)
-    {
-      s += f[m] * u[m][a] * u[m][b];
-    }
-    S[e - e0] += s;
-    if (++a == nG)
-    {
-      a = ++b;
-    }
-  }
-  if (!g)
-  {
-    return;
-  }
-  const std::complex<double> iw(0.0, omega);
-  for (std::size_t m = 0; m < nm; m++)
-  {
-    for (int k = 0; k < ne; k++)
-    {
-      const std::complex<double> fs = f[m] * iw * modal.src[m * ne + k];
-      for (int i = 0; i < nG; i++)
-      {
-        g[static_cast<std::size_t>(k) * nG + i] += fs * u[m][i];
-      }
-      for (int j = 0; j < np; j++)
-      {
-        c[static_cast<std::size_t>(k) * np + j] -= fs * modal.port[m * np + j];
-      }
-    }
-    for (int j = 0; j < np; j++)
-    {
-      const std::complex<double> fp = f[m] * modal.port[m * np + j];
-      for (int i = 0; i < nG; i++)
-      {
-        h[static_cast<std::size_t>(j) * nG + i] += fp * u[m][i];
-      }
-    }
-  }
-}
-
-}  // namespace
-
 void DrivenSubstructureModel::AddModalPart(double omega, double sign, Record &r,
                                            MPI_Comm comm) const
 {
-  if (modal.Size() == 0)
-  {
-    return;
-  }
   const int ne = static_cast<int>(excitations.size()), np = static_cast<int>(ports.size());
   const auto [e0, e1] = TriangleShare(nG, comm);
-  MFEM_VERIFY(r.S.size() == static_cast<std::size_t>(e1 - e0),
-              "A record's share of S_E is not that of this process!");
   const bool parts = !r.g.empty() || !r.h.empty() || !r.c.empty();
-  MFEM_VERIFY(!parts || (r.g.size() == static_cast<std::size_t>(nG) * ne &&
-                         r.h.size() == static_cast<std::size_t>(nG) * np &&
-                         r.c.size() == static_cast<std::size_t>(np) * ne),
+  MFEM_VERIFY(r.S.size() == static_cast<std::size_t>(e1 - e0) &&
+                  (!parts || (r.g.size() == static_cast<std::size_t>(nG) * ne &&
+                              r.h.size() == static_cast<std::size_t>(nG) * np &&
+                              r.c.size() == static_cast<std::size_t>(np) * ne)),
               "A record's parts do not match its model!");
-  AddModalTerms(modal, nG, ne, np, omega, sign, e0, e1, r.S.data(),
-                parts ? r.g.data() : nullptr, r.h.data(), r.c.data());
-}
-
-void DrivenSubstructureModel::AddModalPart(double omega, double sign,
-                                           std::vector<std::complex<double>> &x,
-                                           MPI_Comm comm) const
-{
-  if (modal.Size() == 0)
+  for (std::size_t m = 0; m < modal.Size(); m++)
   {
-    return;
+    const std::complex<double> f = sign * modal.Pole(m, omega);
+    const auto &u = modal.u[m];
+    const auto *src = modal.src.data() + m * ne, *port = modal.port.data() + m * np;
+    auto [a, b] = TriangleEntry(nG, e0);
+    for (auto &s : r.S)
+    {
+      s += f * u[a] * u[b];
+      if (++a == nG)
+      {
+        a = ++b;
+      }
+    }
+    // x (nG x n) += f u vᵀ.
+    auto add = [&](std::vector<std::complex<double>> &x, const std::complex<double> *v)
+    {
+      for (std::size_t q = 0; q < x.size(); q++)
+      {
+        x[q] += f * u[q % nG] * v[q / nG];
+      }
+    };
+    add(r.g, src);
+    add(r.h, port);
+    for (std::size_t q = 0; q < r.c.size(); q++)
+    {
+      r.c[q] -= f * port[q % np] * src[q / np];
+    }
   }
-  const int ne = static_cast<int>(excitations.size()), np = static_cast<int>(ports.size());
-  const auto [e0, e1] = TriangleShare(nG, comm);
-  const auto sz = PartSizes();
-  const std::size_t share = static_cast<std::size_t>(e1 - e0), rest = sz[1] + sz[2] + sz[3];
-  MFEM_VERIFY(x.size() == share || x.size() == share + rest,
-              "A flat record is not that of this process!");
-  std::complex<double> *g = (x.size() > share) ? x.data() + share : nullptr;
-  AddModalTerms(modal, nG, ne, np, omega, sign, e0, e1, x.data(), g,
-                g ? g + sz[1] : nullptr, g ? g + sz[1] + sz[2] : nullptr);
 }
 
 std::size_t DrivenSubstructureModel::RecordBytes() const
@@ -2096,18 +1898,13 @@ void DrivenSubstructureModel::AppendRecord(const std::string &path, const Record
 
 void DrivenSubstructureModel::WriteModes(const std::string &path) const
 {
-  // Each mode: λ, n, uK, uC and uM on Γ, its pairings with the sources and with the port
-  // functionals.
+  // Each mode: λ, u on Γ, its pairings with the sources and with the port functionals.
   const std::size_t ne = excitations.size(), np = ports.size();
   std::vector<std::complex<double>> x;
   for (std::size_t m = 0; m < modal.Size(); m++)
   {
     x.push_back(modal.lambda[m]);
-    x.push_back(modal.norm[m]);
-    for (const auto *u : {&modal.uK[m], &modal.uC[m], &modal.uM[m]})
-    {
-      x.insert(x.end(), u->begin(), u->end());
-    }
+    x.insert(x.end(), modal.u[m].begin(), modal.u[m].end());
     x.insert(x.end(), modal.src.begin() + m * ne, modal.src.begin() + (m + 1) * ne);
     x.insert(x.end(), modal.port.begin() + m * np, modal.port.begin() + (m + 1) * np);
   }
@@ -2248,7 +2045,7 @@ void DrivenSubstructureModel::ReadHeader(const std::string &path, MPI_Comm comm)
 bool DrivenSubstructureModel::SetModalPart(const std::vector<std::complex<double>> &x)
 {
   const std::size_t ne = excitations.size(), np = ports.size(),
-                    stride = 2 + 3 * static_cast<std::size_t>(nG) + ne + np;
+                    stride = 1 + static_cast<std::size_t>(nG) + ne + np;
   if (x.empty() || x.size() % stride != 0)
   {
     return false;
@@ -2257,12 +2054,8 @@ bool DrivenSubstructureModel::SetModalPart(const std::vector<std::complex<double
   {
     auto it = x.begin() + q;
     modal.lambda.push_back(*it++);
-    modal.norm.push_back(*it++);
-    for (auto *u : {&modal.uK, &modal.uC, &modal.uM})
-    {
-      u->emplace_back(it, it + nG);
-      it += nG;
-    }
+    modal.u.emplace_back(it, it + nG);
+    it += nG;
     modal.src.insert(modal.src.end(), it, it + ne);
     modal.port.insert(modal.port.end(), it + ne, it + ne + np);
   }

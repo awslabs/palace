@@ -17,6 +17,7 @@
 #include "linalg/mumpsschur.hpp"
 #include "linalg/nesteddissection.hpp"
 #include "linalg/schursolver.hpp"
+#include "utils/memoryreporting.hpp"
 
 namespace palace
 {
@@ -85,12 +86,15 @@ public:
   int SeparatorRows() const { return ns; }
   int NumLeaves() const { return num_leaves; }
   int NumAncestors() const { return static_cast<int>(nodes.size()); }
-  int LeafProcesses() const { return leaf_np[work_leaf]; }
+  const std::vector<int> &LeafProcesses() const { return leaf_ranks[work_leaf]; }
 
   // Sets the processes of each leaf from the next factorization on (replicated; at least
   // one each, all in all), as contiguous ranges in the order of the leaves' first
-  // processes.
-  void RebalanceLeaves(const std::vector<int> &processes);
+  // processes. That factorization analyzes the leaves there first, and leaves them on their
+  // processes if a node would then pass fraction of its memory: its processes' memory
+  // with MUMPS's estimates of their parts of the leaves' factorizations.
+  void RebalanceLeaves(const std::vector<int> &processes,
+                       double fraction = memory_reporting::kNodeMemoryFraction);
 
   // The processes of each leaf in proportion to its share of the work (the seconds of its
   // first factorization times its processes) or of the growth of the peak memory (bytes),
@@ -174,9 +178,13 @@ private:
   // The values of the leaf entries this process gives MUMPS, in order. Collective.
   std::vector<T> LeafValues() const;
 
-  // Makes the partial factorization of the leaf this process factors, in the tree's order
-  // of its interior. Collective.
-  void MakeLeaf();
+  // Makes the partial factorization of the leaf this process factors (or its analysis
+  // alone, without factor), in the tree's order of its interior. Collective.
+  void MakeLeaf(bool factor = true);
+
+  // Moves the leaves onto the processes of ranks (by leaf, ascending) and analyzes them
+  // there (see RebalanceLeaves). Collective.
+  void PlaceLeaves(std::vector<std::vector<int>> &&ranks);
 
   MPI_Comm comm, leaf_comm = MPI_COMM_NULL;
   int mb, nk, ns = 0, num_leaves = 1, levels = 0, leaf_depth = 0;
@@ -195,9 +203,11 @@ private:
 
   // The leaves, in the order of their first processes: node, parent (-1 for a tree of one
   // leaf), depth, interior rows, and processes (those of their rows at first, then
-  // contiguous ranges; pending, the count of the next factorization), and each node's leaf
-  // (-1 if internal). home_leaf holds this process's rows, work_leaf is the one it factors.
+  // contiguous ranges; pending, the count of the next factorization, within
+  // pending_fraction of the nodes' memory), and each node's leaf (-1 if internal).
+  // home_leaf holds this process's rows, work_leaf is the one it factors.
   std::vector<int> leaf_node, leaf_parent, leaf_depths, leaf_np, pending, leaf_of;
+  double pending_fraction = 0.0;
   std::vector<std::vector<int>> leaf_ranks;
   std::vector<long long> leaf_rows;
   int home_leaf = 0, work_leaf = 0, home_first = 0;

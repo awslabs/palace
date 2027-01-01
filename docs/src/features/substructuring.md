@@ -276,14 +276,17 @@ factors, and would take memory on every process in proportion to the whole envir
 `"Condensation": "Hierarchical"`, a sweep condenses the environment over the tree of that nested
 dissection instead (see [Solvers](#Solvers)): MUMPS condenses each leaf of the tree onto its
 boundary, and the separators above the leaves are eliminated densely, level by level on all the
-processes, so that no process analyzes the whole environment or holds arrays of its size. An
+processes, so that no process analyzes the whole environment or holds arrays of its size. After the
+first condensation, the leaves are rebalanced over the processes by the time each took, unless
+MUMPS's estimates of their factorizations there would take a node past 90% of its memory. An
 adaptive sweep discards the factors; an exact sweep keeps them, at about twice the memory, to expand
 the environment's field. With `"CompressionTol"` (0 by default, exact), the leaves are factored by
 MUMPS's block low-rank factorization within a hundredth of it, and the separators eliminated in
-block low-rank form within it, in less time and memory; an exact sweep, which keeps the factors,
-eliminates the separators densely. The S-parameters' error grows about in proportion to the
-tolerance, by a factor that depends on the problem (from about 20 to 2,500 on five chips at third
-order: 2e-8 to 2.5e-6 at 1e-9), so that one frequency is best checked against an exact condensation.
+block low-rank form within it, which takes less time but not less memory, and can make an adaptive
+sweep take more samples; an exact sweep, which keeps the factors, eliminates the separators densely.
+The S-parameters' error grows about in proportion to the tolerance, by a factor that depends on the
+problem (from about 20 to 2,500 on five chips at third order: 2e-8 to 2.5e-6 at 1e-9), so that one
+frequency is best checked against an exact condensation.
 The region is then solved against the condensed environment, factored once per frequency for all
 excitations. Lumped ports, impedance, absorbing and conductivity boundaries, and lossy materials may
 lie in the region, in the environment, or on both sides, and wave ports inside either side, away
@@ -366,14 +369,14 @@ environment's interior, with the interface, the region and the Dirichlet boundar
 band and a tenth of its width on either side (down to half its lowest frequency), of quality factor
 5 or more, found by eigenvalue solves to a ten-thousandth of `"AdaptiveTol"`, by shift-and-invert
 with the factors of condensations of the environment at shifts from below the band upward, kept for
-them (about twice the memory of a condensation). The condensations at the shifts are samples of the
-remainder, and count among the `"AdaptiveMaxSamples"` of `"Substructuring"`. Each mode's term of the
-condensed environment is ``-\bm{u}(\omega)\bm{u}(\omega)^T / ((i\omega - \lambda)\, n)``, with
-``\bm{u}`` its coupling to the interface and ``n`` its normalization, and likewise of the condensed
-sources and port values. A saved model holds the modes, which an online sweep adds back. The modes
-are those of environments with lumped ports, without wave ports or second-order absorbing
-boundaries, which would make them depend on the frequency: with those, the sampling is as without
-it, with a warning. It needs *Palace* built with SLEPc.
+them (about twice the memory of a condensation). The condensations at the shifts in the band are
+samples of the remainder, and count among the `"AdaptiveMaxSamples"` of `"Substructuring"`. Each
+mode's term of the condensed environment is ``-\bm{u}\bm{u}^T / (i\omega - \lambda)``, with
+``\bm{u}`` the coupling of the normalized mode to the interface at its pole ``\lambda``, and
+likewise of the condensed sources and port values. A saved model holds the modes, which an online
+sweep adds back. The modes are those of environments with lumped ports, without wave ports or
+second-order absorbing boundaries, which would make them depend on the frequency: with those, the
+sampling is as without it, with a warning. It needs *Palace* built with SLEPc.
 
 The samples are then to be exact (`"CompressionTol"` 0): near a sharp mode, a compressed sample is
 off by about the tolerance over the distance to the mode, which the mode held apart cannot cancel,

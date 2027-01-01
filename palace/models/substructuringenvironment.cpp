@@ -239,11 +239,15 @@ void SubstructuringSolver::Impl::EnsureEnv(bool condense)
   env_schur.reset();
   // At full rank: BLR at round-off would save little of the environment's factors, and its
   // clustering takes memory on every process in proportion to the whole environment.
+  SchurOptions options;
+  options.type = type;
+  options.ordering = iodata.solver.linear.sym_factorization;
+  options.spd = true;
+  options.grid = condense ? gamma_grid.get() : nullptr;
   env_schur = MakeSchurFactorization<double>(
-      type, iodata.solver.linear.sym_factorization, parent_fes.GetComm(), side.n_glob,
-      static_cast<int>(side.rows.size()),
+      parent_fes.GetComm(), side.n_glob, static_cast<int>(side.rows.size()),
       {std::move(side.irn), std::move(side.jcn), std::move(side.parts[0])}, gamma,
-      side.rows, true, false, condense ? gamma_grid.get() : nullptr, false, {}, 0.0);
+      side.rows, options);
   env_condenses = condense;
 }
 
