@@ -4160,8 +4160,9 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     releases the error estimator (its operators, their vectors and the projector's solver);
     the error indicators are kept. A batch that fills at the run's last field is served
     after that field's error indicator instead of before. The stored models' prepared 3D
-    walls are released at that stage's end instead of the batch's. No output changes; a run
-    without the route runs as before.
+    walls are released right after that stage's give-back of memory, before the section
+    pass, instead of at the batch's end. No output changes; a run without the route runs as
+    before.
 
 #### Bug Fixes
 
