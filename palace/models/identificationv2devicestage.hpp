@@ -116,6 +116,10 @@ struct DeviceStageResult
   // K2's own rows, and of them those answered on other ranks (SpreadOwnChainCuts; 0 where
   // they were read on the root: one rank, or a call that did not complete).
   std::int64_t own_rows = 0, own_rows_read = 0;
+  // The sha256 of the configuration's mesh file as the stage read it (MeshFileSha256; empty
+  // for a mesh made in memory): the one read of the file a pass makes for it, recorded in
+  // the station files and handed to the preflight.
+  std::string mesh_sha256;
 };
 void RunDeviceStage(const DeviceStageInput &in, DeviceStageResult &out);
 

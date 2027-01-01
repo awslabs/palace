@@ -1013,6 +1013,7 @@ std::string DeviceStageOnRoot(const IoData &iodata, const EdgeStageResult &stage
                                stage.gathered, extent_um, stage.R, stage.X);
         in.spread = spread;
         RunDeviceStage(in, r);
+        r.mesh_sha256 = facts.mesh_sha256;
         facts.n_conductors = r.metal.conductors.n_conductors;
         facts.check_findings = r.check.findings;
         auto list = DeviceListFiles(r.claims, r.homes, r.metal.conductors, r.device, k);
