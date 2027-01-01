@@ -230,6 +230,30 @@ void ChangeArchiveByte(const fs::path &store)
   std::ofstream(npz, std::ios::binary) << bytes;
 }
 
+// ONE BYTE IN THE MIDDLE OF THE SECTION'S ARCHIVE (not packed again): NPZ-SHA at its read.
+void ChangeSectionArchiveByte(const fs::path &store)
+{
+  const fs::path npz = store / SectionRow().name / "entry.npz";
+  std::string bytes = BytesIn(npz);
+  bytes[bytes.size() / 2] =
+      static_cast<char>(static_cast<std::uint8_t>(bytes[bytes.size() / 2]) ^ 1u);
+  std::ofstream(npz, std::ios::binary) << bytes;
+}
+
+// K1'S ARCHIVE DAMAGED AND PINNED AS OF RECORD (one byte in its middle, its member's CRC-32
+// not made again; entry.json's npz_sha256 and the index's pin of entry.json follow): the
+// hash passes it, a structural check (CRC) refuses it at the serving's full read.
+void DamageArchivePinned(const fs::path &store)
+{
+  const fs::path dir = store / K1Row().name;
+  const std::string old_npz = BytesIn(dir / "entry.npz"),
+                    old_json = BytesIn(dir / "entry.json");
+  ChangeArchiveByte(store);
+  Repin(dir / "entry.json", Sha256Hex(old_npz), Sha256Hex(BytesIn(dir / "entry.npz")));
+  Repin(store / "process-library.json", Sha256Hex(old_json),
+        Sha256Hex(BytesIn(dir / "entry.json")));
+}
+
 // THE STAGE AND THE SERVED BUILDS' RECORDS ON A SCRATCH COPY OF THE STORE (`dir`/store),
 // the library changed by `change` (none: an unchanged run) at `when`: kBeforeLoad, before
 // the seam's store read; kBeforeStage, after it and before the stage; kWhileHeld, at the
@@ -1056,4 +1080,115 @@ TEST_CASE_METHOD(
              ? (e != gone.held.entry.end() && e->second.list == "Sections" &&
                 e->second.key == section.key && e->second.build == section.name)
              : gone.held.entry.empty()));
+}
+
+TEST_CASE("IdentificationV2 fix3d stage THE TWO STAGE LINES BY KNOWN ANSWER: the stored "
+          "models' and the section pass's words from their counts, as before where no "
+          "build is refused by a hash check, with the hash refusals' sentence where one is",
+          "[identificationv2][Serial]")
+{
+  ChunkRounds rounds;
+  rounds.rounds = 4.0, rounds.load = {10.0, 20.0}, rounds.above = 1.0;
+  const std::string stored =
+      "the stored models (each placement by its candidates' builds, over the ranks; builds "
+      "held 3 summed over the ranks, 2 distinct; index rows held 5 summed over the ranks, "
+      "of "
+      "7 on the root; 1.500 GB given back after them, summed over the ranks; W; 4 rounds "
+      "of "
+      "the walk (by where the placements' cells are: the rounds' most triangles a rank's "
+      "cells receive, summed, 10, the most in all 20), 1 placements above a chunk, each a "
+      "round of its own)";
+  CHECK(StoredModelsStageLine(3.0, 2, 5.0, 7, 1.5e9, "W", rounds) == stored);
+  const std::string section = "the section pass (the runs over the ranks; sections held 2 "
+                              "summed over the ranks, 1 distinct; index rows held 2 summed "
+                              "over the ranks; 0.250 GB given back after them, summed over "
+                              "the ranks)";
+  CHECK(SectionPassStageLine(2.0, 1, 2.0, 0.25e9, HashRefusals{}) == section);
+  const std::string head = "; THE LIBRARY CHANGED UNDER THE RUN: builds refused at the "
+                           "serving by the store's hash checks, summed over the ranks, ";
+  const std::string tail = ": nothing of them served, their pieces served by the next "
+                           "candidate or raw";
+  rounds.refused_by_hash.holds = {0.0, 3.0}, rounds.refused_by_hash.unreadable = {0.0, 3.0};
+  rounds.refused_by_hash.builds[1] = {"3d/x"};
+  CHECK(StoredModelsStageLine(3.0, 2, 5.0, 7, 1.5e9, "W", rounds) ==
+        stored + head +
+            "JSON-SHA 0 holds of 0 builds (an entry.json other than the one the store read "
+            "checked before the solve), NPZ-SHA 3 holds of 1 build, 3 of the holds "
+            "UNREADABLE (the file not on disk or not readable), the first 3d/x (an archive "
+            "other than the one its entry.json pins: changed since it was written)" +
+            tail);
+  HashRefusals refused;
+  refused.holds = {4.0, 0.0}, refused.builds[0] = {"sections/b", "sections/a"};
+  CHECK(SectionPassStageLine(2.0, 1, 2.0, 0.25e9, refused) ==
+        section + head +
+            "JSON-SHA 4 holds of 2 builds, the first sections/a (an entry.json other than "
+            "the one the store read checked before the solve), NPZ-SHA 0 holds of 0 builds "
+            "(an archive other than the one its entry.json pins: changed since it was "
+            "written)" +
+            tail);
+}
+
+TEST_CASE_METHOD(
+    palace::test::PerRankTempDir,
+    "IdentificationV2 fix3d stage A SECTION'S ARCHIVE CHANGED BEFORE THE "
+    "SECTION PASS: one byte of it, refused at the pass's full read by NPZ-SHA, "
+    "counted by that name alike on every rank, no piece served by it, the 3D "
+    "builds' counts 0, no stop",
+    "[identificationv2][Serial][Parallel]")
+{
+  MPI_Comm comm = MPI_COMM_WORLD;
+  const auto c =
+      ServeChanged(temp_dir / "byte", ChangeSectionArchiveByte, ChangeAt::kBeforeStage);
+  std::array<double, 2> lo = c.sections.holds, hi = c.sections.holds;
+  Mpi::GlobalMin(2, lo.data(), comm);
+  Mpi::GlobalMax(2, hi.data(), comm);
+  CHECK(c.stop.empty());
+  CHECK(c.sections.holds[0] == 0.0);
+  CHECK(c.sections.holds[1] >= 1.0);
+  CHECK(c.sections.unreadable[1] == 0.0);
+  CHECK(c.sections.builds[1] == std::set<std::string>{SectionRow().name});
+  CHECK((lo == c.sections.holds && hi == c.sections.holds));
+  CHECK((c.refused.holds == std::array<double, 2>{0.0, 0.0}));
+  CHECK(c.section_served == 0);
+  CHECK((Mpi::Root(comm) ? c.stamp_records > 0 : c.stamp_records == 0));
+}
+
+TEST_CASE_METHOD(
+    palace::test::PerRankTempDir,
+    "IdentificationV2 fix3d stage A STRUCTURAL REFUSAL AT THE SERVING IS NO HASH "
+    "REFUSAL: K1's archive damaged and pinned as of record, held by the "
+    "serving's hold, refused by its CRC and counted 0 under both hash checks; "
+    "W2's archive changed (unpinned) beside it: NPZ-SHA 1, W2 named",
+    "[identificationv2][Serial][Parallel]")
+{
+  const auto store = temp_dir / "store";
+  fs::copy(StoreDir(), store, fs::copy_options::recursive);
+  StoreReadOptions options;
+  options.developer = true;
+  const auto rows = ReadStoreIndex(StoreDir(), options).rows;
+  const auto w2 = std::find_if(
+      rows.begin(), rows.end(), [](const StoreIndexRow &r)
+      { return r.family == "3D" && r.state == "BUILT" && r.name != K1Row().name; });
+  REQUIRE(w2 != rows.end());
+  HeldEntries alone, both;
+  DamageArchivePinned(store);
+  const StoreIndex index = ReadStoreIndex(store, options);
+  REQUIRE(!index.refusal);
+  HoldEntries(alone, store, index, {K1Row().name}, options);
+  const auto &k1 = alone.builds.at(K1Row().name);
+  REQUIRE(k1.refusal);
+  CHECK(k1.refusal->check == "CRC");
+  const HashRefusals none = HashRefusedBuilds(alone);
+  CHECK((none.holds == std::array<double, 2>{0.0, 0.0}));
+  CHECK((none.builds[0].empty() && none.builds[1].empty()));
+  CHECK(LibraryChangedWords(none).empty());
+  const fs::path npz = store / w2->name / "entry.npz";
+  std::string bytes = BytesIn(npz);
+  bytes[bytes.size() / 2] ^= 1;
+  std::ofstream(npz, std::ios::binary | std::ios::trunc) << bytes;
+  HoldEntries(both, store, index, {K1Row().name, w2->name}, options);
+  const HashRefusals one = HashRefusedBuilds(both);
+  CHECK((one.holds == std::array<double, 2>{0.0, 1.0}));
+  CHECK(one.builds[1] == std::set<std::string>{w2->name});
+  CHECK(both.builds.at(K1Row().name).refusal->check == "CRC");
 }

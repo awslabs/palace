@@ -640,6 +640,18 @@ ServeEnergies(mfem::ParMesh &mesh, const ServingRoute &route, const ServingPlan 
               std::span<const mfem::ParGridFunction *const> section_fields = {},
               const SectionIntegrand &integrand = {}, PlacingBooked *placing = nullptr);
 
+// THE TWO STAGE LINES OF ServeEnergies (log only), formed from their counts: the stored
+// models' (builds held summed over the ranks and distinct, index rows held summed and on
+// the root, the bytes given back, the chunks' words, the walk's rounds of `rounds`) and the
+// section pass's (sections held summed and distinct, index rows held, the bytes given
+// back); each ends with LibraryChangedWords of its hash refusals (none: nothing).
+std::string StoredModelsStageLine(double held, std::size_t distinct, double rows,
+                                  std::size_t index_rows, double given_bytes,
+                                  const std::string &chunk_words,
+                                  const ChunkRounds &rounds);
+std::string SectionPassStageLine(double held, std::size_t distinct, double rows,
+                                 double given_bytes, const HashRefusals &refused);
+
 // THE PLAN'S MEAN PLACEMENT (the Maxwell batch law's read, once a run): the stored
 // triangles of the plan's placements with a BUILT candidate (PlacementWork) over their
 // count, the same on every rank; 0 where none has one, or where the plan or the index

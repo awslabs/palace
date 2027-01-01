@@ -1002,6 +1002,33 @@ void PrintSectionPassParts(MPI_Comm comm, const std::array<double, 4> &seconds)
 
 }  // namespace
 
+std::string StoredModelsStageLine(double held, std::size_t distinct, double rows,
+                                  std::size_t index_rows, double given_bytes,
+                                  const std::string &chunk_words, const ChunkRounds &rounds)
+{
+  return fmt::format(
+      "the stored models (each placement by its candidates' builds, over the "
+      "ranks; builds held {:.0f} summed over the ranks, {} distinct; index rows "
+      "held {:.0f} summed over the ranks, of {} on the root; {:.3f} GB given "
+      "back after them, summed over the ranks; {}; {:.0f} rounds of the walk (by where the "
+      "placements' cells are: the rounds' most triangles a rank's cells receive, summed, "
+      "{:.0f}, the most in all {:.0f}), {:.0f} placements above a chunk, each a round "
+      "of its own){}",
+      held, distinct, rows, index_rows, given_bytes / 1e9, chunk_words, rounds.rounds,
+      rounds.load[0], rounds.load[1], rounds.above,
+      LibraryChangedWords(rounds.refused_by_hash));
+}
+
+std::string SectionPassStageLine(double held, std::size_t distinct, double rows,
+                                 double given_bytes, const HashRefusals &refused)
+{
+  return fmt::format(
+      "the section pass (the runs over the ranks; sections held {:.0f} summed "
+      "over the ranks, {} distinct; index rows held {:.0f} summed over the ranks; "
+      "{:.3f} GB given back after them, summed over the ranks){}",
+      held, distinct, rows, given_bytes / 1e9, LibraryChangedWords(refused));
+}
+
 ServedEnergies ServeEnergies(mfem::ParMesh &mesh, const ServingRoute &route,
                              const ServingPlan &plan, const StoreReadOptions &options,
                              std::span<const mfem::ParGridFunction *const> fields,
@@ -1197,17 +1224,8 @@ ServedEnergies ServeEnergies(mfem::ParMesh &mesh, const ServingRoute &route,
     error = std::string(e.what()) + "\n";
   }
   StopOnAnyRank(comm, error);
-  stage(fmt::format(
-      "the stored models (each placement by its candidates' builds, over the "
-      "ranks; builds held {:.0f} summed over the ranks, {} distinct; index rows "
-      "held {:.0f} summed over the ranks, of {} on the root; {:.3f} GB given "
-      "back after them, summed over the ranks; {}; {:.0f} rounds of the walk (by where the "
-      "placements' cells are: the rounds' most triangles a rank's cells receive, summed, "
-      "{:.0f}, the most in all {:.0f}), {:.0f} placements above a chunk, each a round "
-      "of its own){}",
-      held_3d, distinct.size(), rows_3d, index.rows.size(), given_3d / 1e9, chunk_words,
-      rounds.rounds, rounds.load[0], rounds.load[1], rounds.above,
-      LibraryChangedWords(rounds.refused_by_hash)));
+  stage(StoredModelsStageLine(held_3d, distinct.size(), rows_3d, index.rows.size(),
+                              given_3d, chunk_words, rounds));
   PrintStoredModelsParts(comm, rounds, parts);
   auto placement_contacts =
       PlacementContactCounts(served, parts, comm,
@@ -1427,12 +1445,8 @@ ServedEnergies ServeEnergies(mfem::ParMesh &mesh, const ServingRoute &route,
   apps = decltype(apps)();
   dealt = DealtStretches{}, stretches = std::vector<SectionStretch>();  // the rank's runs
   const double given_sections = GiveBackFreedMemory(comm);
-  stage(fmt::format(
-      "the section pass (the runs over the ranks; sections held {:.0f} summed "
-      "over the ranks, {} distinct; index rows held {:.0f} summed over the ranks; "
-      "{:.3f} GB given back after them, summed over the ranks){}",
-      held_sections, run_distinct.size(), rows_sections, given_sections / 1e9,
-      LibraryChangedWords(refused_sections)));
+  stage(SectionPassStageLine(held_sections, run_distinct.size(), rows_sections,
+                             given_sections, refused_sections));
   PrintSectionPassParts(comm, part_s);
   // THE CANONICAL GATHER; a fallback owner's runs at its fallback's parts only.
   ServedEnergies out;
