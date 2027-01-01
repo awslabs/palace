@@ -1375,6 +1375,21 @@ response of a Type) is refused instead: MODEL-MALFORMED, a run-time fallback lik
 It is counted on the coverage line, in `palace.json`'s `ByCause` and the per-record file; a
 designer who sees it reports it: it is a defect of the library's builders, not of his mesh.
 
+**A library that changes under the run.** Nothing stored is served from bytes that were not
+checked, and a changed library costs its builds, never the run after its solve. The store
+read before the solve checks each entry.json against the sha256 its index row pins; each
+full read of an archive at the serving (a stored model's, a section's) hashes the bytes it
+parses, read once, against the sha256 its entry.json pins, before any other check. A build
+refused there by a hash check, `JSON-SHA` (its entry.json is no longer the one checked
+before the solve) or `NPZ-SHA` (its archive is not the one its entry.json pins), serves
+nothing: its placements are raw by STAMP, its section pieces served by the next candidate or
+raw. The stage's line counts those builds by each check's name, summed over the processes,
+after the words `THE LIBRARY CHANGED UNDER THE RUN`, and a warning says it once a stage; an
+unchanged library prints neither. A served build's records (MA's numbers, its stored entry)
+come from the bytes the store read checked, never read again: a change after the stage read
+the build changes nothing of that run. The archive's hash costs about 1 s a GB a process
+(with the CPU's SHA-2 instructions; measured on an aarch64 Neoverse V1 core).
+
 **GROUP-UNMAPPED, for a designer.** A 3D owner reads GROUP-UNMAPPED when the stored model
 within t has a conductor group none of whose contacts, placed on the device, lies on a
 device conductor at least t + OveretchDepth from its edge: the model cannot tell which
