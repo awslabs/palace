@@ -565,4 +565,41 @@ TEST_CASE("IdentificationV2 placing: an entry's holder of negative thin energy r
   CHECK(owners::ExactSum(not_placed) <= constants.eps * targets[0].near_edge);
 }
 
+// AN ENTRY'S OWN LINE RANKS ITS HOLDERS BY THEIR ENERGY ON THE ENTRY, NOT BY THE TYPES' KEY
+// B: 8 owners, eps 1/8, the field's count 0; SA 1000 on owners 0 and 1 (the Types' line
+// keeps them alone), 40 on owner 2 and 8 on owner 3. The unboxed entry is held by owner 2
+// at 0.5 (the first of its holders by B), owner 3 at 8 and owner 4 at 0.25, its near-edge
+// energy 8.75 (bar 1.09375): its line keeps owner 3 alone (those left hold 0.75). Ranked by
+// B the line would keep owners 2 and 3.
+TEST_CASE("IdentificationV2 placing: an entry's own line ranks its holders by their energy "
+          "on the entry, not by the Types' key",
+          "[identificationv2][Serial]")
+{
+  const auto keys = Keys(8);
+  const std::vector<double> sa = {1000.0, 1000.0, 40.0, 8.0, 0.25, 0.5, 0.5, 0.5};
+  std::vector<PlacingColumn> targets(1);
+  targets[0].thin = {0.0, 0.0, 0.5, 8.0, 0.25, 0.0, 0.0, 0.0};
+  targets[0].holds = HeldWhereNotZero(targets[0].thin);
+  targets[0].near_edge = 8.75;
+  const PlacingConstants constants = {0.125, 32, 0};
+  const FieldPlacing f =
+      PlaceByEnergy(keys, OneType(sa, owners::ExactSum(sa) + 10.0), {}, targets, constants);
+  REQUIRE(f.whole == PlacedWhole::kNo);
+  CHECK(f.target_kept == std::vector<std::uint8_t>{0, 0, 0, 1, 0, 0, 0, 0});
+  CHECK(f.target_beyond_types == 1);
+  CHECK(f.kept == 3);
+  for (std::size_t o = 0; o < keys.size(); o++)
+  {
+    CAPTURE(o);
+    CHECK((f.state[o] == Placed::kKept) == (o == 0 || o == 1 || o == 3));
+  }
+  std::vector<double> left;
+  for (std::size_t o = 0; o < keys.size(); o++)
+  {
+    left.push_back((f.target_kept[o] == 0) ? targets[0].thin[o] : 0.0);
+  }
+  CHECK(owners::ExactSum(left) == 0.75);
+  CHECK(owners::ExactSum(left) <= constants.eps * targets[0].near_edge);
+}
+
 }  // namespace palace
