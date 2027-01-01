@@ -40,8 +40,7 @@ import sys
 
 WRAPPERS = ["SpreadKernel", "ChainReadingKernel", "StationCurvatureKernel",
             "Within3DPairsKernel", "StationSmpsKernel", "FoldSectionsKernel",
-            "UncertainCornersKernel", "Finders3DKernel", "OwnRowCutsKernel",
-            "NearTrianglesKernel"]
+            "UncertainCornersKernel", "Finders3DKernel", "OwnRowCutsKernel"]
 NO_CONTRACTION = "-ffp-contract=off"
 REASSOCIATING = ("-ffast-math", "-Ofast", "-funsafe-math-optimizations", "-fassociative-math")
 # The instructions that contraction forms or feeds: the floating-point multiplies, adds and

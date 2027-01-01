@@ -11,7 +11,6 @@
 #include <iterator>
 #include <limits>
 #include <numeric>
-#include <optional>
 #include <stdexcept>
 #include <string>
 #include <tuple>
@@ -401,273 +400,6 @@ OwnCuts SpreadOwnChainCuts(const RootSpread &spread, const std::vector<GammaPiec
   return out;
 }
 
-std::string NearTrianglesKernel(std::string_view item)
-{
-  SpreadReader in{item};
-  const auto kind = in.Get<NearKind>();
-  if (kind != NearKind::kNonCoplanar && kind != NearKind::kParallel)
-  {
-    throw std::runtime_error("identification v2 device stage: a near test of no kind");
-  }
-  const double tau = in.Get<double>(), r = in.Get<double>();
-  const auto tri = in.Vector<std::array<Point3, 3>>();
-  const auto box = in.Vector<std::array<Point3, 2>>();
-  const auto link = in.Vector<std::array<std::uint64_t, 4>>();  // begin, end, left, right
-  const auto pqn = in.Vector<std::array<Point3, 3>>();          // each piece's p, q, nz
-  ReadToEnd(in, "a near triangles' item");
-  // The part of the tree: a child after its cell (so that no walk returns), a cell's pieces
-  // within the item's.
-  PieceTree tree;
-  bool held = box.size() == link.size();
-  for (std::size_t c = 0; held && c < box.size(); c++)
-  {
-    const auto [begin, end, left, right] = link[c];
-    held = begin <= end && end <= pqn.size() &&
-           ((left == 0 && right == 0) ||
-            (left > c && right > c && left < box.size() && right < box.size()));
-    tree.cell.push_back({box[c][0], box[c][1], begin, end, left, right});
-  }
-  if (!held)
-  {
-    throw std::runtime_error("identification v2 device stage: a near triangles' item's "
-                             "tree does not hold together");
-  }
-  std::vector<GammaPiece> pieces(pqn.size());
-  for (std::size_t k = 0; k < pqn.size(); k++)
-  {
-    pieces[k].p = pqn[k][0], pieces[k].q = pqn[k][1], pieces[k].nz = pqn[k][2];
-    tree.id.push_back(k);
-  }
-  std::vector<std::uint8_t> near(tri.size(), 0);
-  for (std::size_t i = 0; i < tri.size(); i++)
-  {
-    near[i] = NearInTree(tri[i], kind, tau, r, tree, pieces) ? 1 : 0;
-  }
-  SpreadWriter out;
-  out.PutVector(near);
-  return std::move(out.out);
-}
-
-namespace
-{
-
-// A point's key in the Z order of the box [lo, hi]: each coordinate scaled to 21 bits
-// (three axes in a 64-bit key), a flat or non-finite one to 0, the bits interleaved from
-// the top.
-std::uint64_t ZOrderKey(const Point3 &x, const Point3 &lo, const Point3 &hi)
-{
-  constexpr double kTop = static_cast<double>((std::uint64_t(1) << 21) - 1);
-  std::array<std::uint64_t, 3> q{};
-  for (int a = 0; a < 3; a++)
-  {
-    const double f = (hi[a] > lo[a]) ? (x[a] - lo[a]) / (hi[a] - lo[a]) : 0.0;
-    q[a] =
-        std::isfinite(f) ? static_cast<std::uint64_t>(std::clamp(f, 0.0, 1.0) * kTop) : 0;
-  }
-  std::uint64_t key = 0;
-  for (int bit = 20; bit >= 0; bit--)
-  {
-    for (int a = 0; a < 3; a++)
-    {
-      key = (key << 1) | ((q[a] >> bit) & 1);
-    }
-  }
-  return key;
-}
-
-// The part of the tree that a group's walks can reach: every cell whose box meets `box`
-// (the union of the group's NearBox), with its box and its children, a child that does not
-// meet it standing as a leaf without pieces (no walk of the group enters it); the cells in
-// the order they are copied (a child after its cell), the pieces in their leaves' order.
-void PartOfTree(const PieceTree &tree, const std::vector<GammaPiece> &pieces,
-                const std::array<Point3, 2> &box,
-                std::vector<std::array<Point3, 2>> &cell_box,
-                std::vector<std::array<std::uint64_t, 4>> &link,
-                std::vector<std::array<Point3, 3>> &pqn)
-{
-  if (tree.cell.empty())
-  {
-    return;
-  }
-  const auto &[lo, hi] = box;
-  std::vector<std::array<std::size_t, 2>> todo = {{0, 0}};  // (the tree's cell, the part's)
-  cell_box.push_back({tree.cell[0].lo, tree.cell[0].hi}), link.push_back({0, 0, 0, 0});
-  while (!todo.empty())
-  {
-    const auto [c, at] = todo.back();
-    todo.pop_back();
-    const PieceTree::Cell &cell = tree.cell[c];
-    if (cell.lo[0] > hi[0] || cell.hi[0] < lo[0] || cell.lo[1] > hi[1] ||
-        cell.hi[1] < lo[1] || cell.lo[2] > hi[2] || cell.hi[2] < lo[2])
-    {
-      continue;
-    }
-    if (cell.left != 0)
-    {
-      const std::size_t l = cell_box.size();
-      for (const std::size_t child : {cell.left, cell.right})
-      {
-        cell_box.push_back({tree.cell[child].lo, tree.cell[child].hi}),
-            link.push_back({0, 0, 0, 0});
-      }
-      link[at][2] = l, link[at][3] = l + 1;
-      todo.push_back({cell.right, l + 1}), todo.push_back({cell.left, l});
-      continue;
-    }
-    link[at][0] = pqn.size();
-    for (std::size_t k = cell.begin; k < cell.end; k++)
-    {
-      const GammaPiece &g = pieces[tree.id[k]];
-      pqn.push_back({g.p, g.q, g.nz});
-    }
-    link[at][1] = pqn.size();
-  }
-}
-
-// The member triangles' flags of one list over the ranks (SpreadNearTester's form).
-std::vector<std::uint8_t> NearFlagsOverRanks(const RootSpread &spread, const NearQuery &q)
-{
-  const auto &node = *q.node;
-  const auto &tri = *q.tri;
-  if (q.member->size() != tri.size())
-  {
-    throw std::logic_error("identification v2 device stage: the members are not one a "
-                           "triangle");
-  }
-  std::vector<std::size_t> m;  // the members, grouped in place below
-  for (std::size_t s = 0; s < tri.size(); s++)
-  {
-    if ((*q.member)[s] >= 0)
-    {
-      m.push_back(s);
-    }
-  }
-  const auto ranks = static_cast<std::size_t>(std::max(1, spread.Size() - 1));
-  const std::size_t share = std::max<std::size_t>((m.size() + ranks - 1) / ranks, 1);
-  const auto first = [&](std::size_t s) -> const Point3 & { return node[tri[s][0]]; };
-  const auto triangle = [&](std::size_t s)
-  { return std::array<Point3, 3>{node[tri[s][0]], node[tri[s][1]], node[tri[s][2]]}; };
-  // The groups [b, e) of m: runs of a share in the Z order of the members' first vertices
-  // in their box (ZOrderKey), ties by triangle; one sort, no answer depends on the order.
-  if (!m.empty())
-  {
-    Point3 lo = first(m[0]), hi = lo;
-    for (const std::size_t s : m)
-    {
-      for (int a = 0; a < 3; a++)
-      {
-        lo[a] = std::min(lo[a], first(s)[a]), hi[a] = std::max(hi[a], first(s)[a]);
-      }
-    }
-    std::vector<std::pair<std::uint64_t, std::size_t>> key;
-    key.reserve(m.size());
-    for (const std::size_t s : m)
-    {
-      key.push_back({ZOrderKey(first(s), lo, hi), s});
-    }
-    std::sort(key.begin(), key.end());
-    for (std::size_t i = 0; i < m.size(); i++)
-    {
-      m[i] = key[i].second;
-    }
-  }
-  std::vector<std::array<std::size_t, 2>> groups;
-  for (std::size_t b = 0; b < m.size(); b += share)
-  {
-    groups.push_back({b, std::min(b + share, m.size())});
-  }
-  std::vector<std::uint8_t> flags(tri.size(), 0);
-  std::vector<std::string> items;
-  std::vector<std::size_t> at;  // the groups of `items`
-  std::size_t bytes = 0;
-  const auto call = [&]()
-  {
-    if (items.empty())
-    {
-      return;
-    }
-    SpreadCall c(spread, SpreadKind::kNearTriangles, items);
-    const std::vector<std::string> replies = c.Results();
-    for (std::size_t j = 0; j < at.size(); j++)
-    {
-      SpreadReader in{replies.at(j)};
-      const auto near = in.Vector<std::uint8_t>();
-      ReadToEnd(in, "a near triangles' reply");
-      const auto [b, e] = groups[at[j]];
-      if (near.size() != e - b)
-      {
-        throw std::runtime_error("identification v2 device stage: a near triangles' reply "
-                                 "is not one a triangle");
-      }
-      for (std::size_t i = b; i < e; i++)
-      {
-        if (near[i - b] > 1)
-        {
-          throw std::runtime_error(
-              "identification v2 device stage: a near flag not 0 or 1");
-        }
-        flags[m[i]] = near[i - b];
-      }
-    }
-    items.clear(), at.clear(), bytes = 0;
-  };
-  for (std::size_t g = 0; g < groups.size(); g++)
-  {
-    // The group's triangles and the union of their NearBox (each one's box inside it).
-    const auto [b, e] = groups[g];
-    std::vector<std::array<Point3, 3>> t;
-    std::array<Point3, 2> box = NearBox(triangle(m[b]), q.r);
-    for (std::size_t i = b; i < e; i++)
-    {
-      t.push_back(triangle(m[i]));
-      const auto [lo, hi] = NearBox(t.back(), q.r);
-      for (int a = 0; a < 3; a++)
-      {
-        box[0][a] = std::min(box[0][a], lo[a]), box[1][a] = std::max(box[1][a], hi[a]);
-      }
-    }
-    // The part of the tree that the walks of its triangles reach.
-    std::vector<std::array<Point3, 2>> cell_box;
-    std::vector<std::array<std::uint64_t, 4>> link;
-    std::vector<std::array<Point3, 3>> pqn;
-    PartOfTree(*q.tree, *q.pieces, box, cell_box, link, pqn);
-    SpreadWriter w;
-    w.Put(q.kind), w.Put(q.tau), w.Put(q.r);
-    w.PutVector(t), w.PutVector(cell_box), w.PutVector(link), w.PutVector(pqn);
-    bytes += w.out.size();
-    items.push_back(std::move(w.out));
-    at.push_back(g);
-    if (bytes >= kSpreadCallBytes)
-    {
-      call();
-    }
-  }
-  call();
-  return flags;
-}
-
-}  // namespace
-
-NearTester SpreadNearTester(const RootSpread &spread, NearSpreadCount &count)
-{
-  return [&spread, &count](const NearQuery &q) -> std::optional<std::vector<std::uint8_t>>
-  {
-    const auto members =
-        std::count_if(q.member->begin(), q.member->end(), [](int m) { return m >= 0; });
-    count.members += members;
-    try
-    {
-      std::vector<std::uint8_t> flags = NearFlagsOverRanks(spread, q);
-      count.read += (spread.Size() > 1) ? members : 0;  // one rank: the root answered
-      return flags;
-    }
-    catch (const std::exception &)
-    {
-      return std::nullopt;  // the list's own loop reads it on the root
-    }
-  };
-}
-
 namespace
 {
 
@@ -823,14 +555,7 @@ DeviceFront RunDeviceFront(const DeviceStageInput &in, DeviceStageResult &out)
   }
   Lap(f, out, "kept polylines");
   out.build = BuildEdgeItems(ec, chains, f.runs, out.metal);
-  // The member triangles' near tests over the ranks where there are several.
-  NearSpreadCount near;
-  const NearTester tester = (in.spread != nullptr && in.spread->Size() > 1)
-                                ? SpreadNearTester(*in.spread, near)
-                                : NearTester{};
-  AddFaceItems(out.build, ec, chains, out.metal, out.device, in.box, tau, r_o,
-               tester ? &tester : nullptr);
-  out.near_members += near.members, out.near_members_read += near.read;
+  AddFaceItems(out.build, ec, chains, out.metal, out.device, in.box, tau, r_o);
   Lap(f, out, "items");
   return f;
 }
@@ -925,13 +650,7 @@ void RunDeviceRest(const DeviceStageInput &in, DeviceStageResult &out, DeviceFro
   out.claims = ClaimSetOf(out.test);
   FillClaimReadings(out.claims, out.kept, in);
   Lap(front, out, "band, taper and claims");
-  NearSpreadCount near;
-  const NearTester tester = (in.spread != nullptr && in.spread->Size() > 1)
-                                ? SpreadNearTester(*in.spread, near)
-                                : NearTester{};
-  const FacingTriangles facing =
-      FacingFaces(ec, out.metal, pieces, tau, p.a_drive, tester ? &tester : nullptr);
-  out.near_members += near.members, out.near_members_read += near.read;
+  const FacingTriangles facing = FacingFaces(ec, out.metal, pieces, tau, p.a_drive);
   const SectionContents contents = ReadSectionContents(
       out.test, pieces, out.kept, n_metal, conductor, src, out.images, facing, p);
   out.homes = BuildSectionHomes(out.test, contents, out.kept, tau_id);
@@ -1208,9 +927,8 @@ std::string DeviceStageLines(const DeviceStageResult &r, double um_per_unit)
     out += fmt::format("{} {} {:.3f}", (i == 0) ? "" : ";", r.unit_seconds[i].first,
                        r.unit_seconds[i].second);
   }
-  out += fmt::format("; own rows {} ({} read on other ranks); near members {} ({} read on "
-                     "other ranks)\n",
-                     r.own_rows, r.own_rows_read, r.near_members, r.near_members_read);
+  out +=
+      fmt::format("; own rows {} ({} read on other ranks)\n", r.own_rows, r.own_rows_read);
   return out;
 }
 

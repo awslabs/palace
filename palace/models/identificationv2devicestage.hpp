@@ -107,10 +107,9 @@ struct DeviceStageResult
   double seconds = 0.0;
   // The seconds of each unit of the stage, in its order (P3B-R44 (1): the profile).
   std::vector<std::pair<std::string, double>> unit_seconds;
-  // The units read over the ranks (SpreadOwnChainCuts, SpreadNearTester): K2's own rows and
-  // the near tests' member triangles, and of them those answered on other ranks (0 where a
-  // unit was read on the root: one rank, or a call that did not complete).
-  std::int64_t own_rows = 0, own_rows_read = 0, near_members = 0, near_members_read = 0;
+  // K2's own rows, and of them those answered on other ranks (SpreadOwnChainCuts; 0 where
+  // they were read on the root: one rank, or a call that did not complete).
+  std::int64_t own_rows = 0, own_rows_read = 0;
 };
 void RunDeviceStage(const DeviceStageInput &in, DeviceStageResult &out);
 
@@ -124,19 +123,6 @@ OwnCuts SpreadOwnChainCuts(const RootSpread &spread, const std::vector<GammaPiec
                            const std::vector<KeptPolyline> &kept, const ItemBuild &build,
                            const PartIntervals &segment, double D, double tau_id,
                            std::int64_t &read);
-
-// THE NEAR TESTS OVER THE RANKS (a NearTester for AddFaceItems and FacingFaces): a list's
-// members in groups of at most a fair share ceil(members / answering ranks) in the Z
-// order of their first vertices (the grouping decides no answer), each item its triangles
-// and the part of the pieces' tree their walks reach (every cell meeting the union of their
-// NearBox); NearInTree of each by the kernel kNearTriangles on ranks 1 .. P - 1,
-// in calls as above; the flags placed by triangle. A call that does not complete: nothing
-// returned (the list's own loop reads it), counted in `members` only.
-struct NearSpreadCount
-{
-  std::int64_t members = 0, read = 0;
-};
-NearTester SpreadNearTester(const RootSpread &spread, NearSpreadCount &count);
 
 // THE FINDINGS' CLAIMS FLAGGED (P3B-R55 (2), R56; erratum E17), the stage's last step:
 // every claim a finding of the station check names carries STATION-CHECK (a later serving

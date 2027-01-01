@@ -1,13 +1,11 @@
 // Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
 // SPDX-License-Identifier: Apache-2.0
 
-// Identification v2, the device stage's units read over the ranks of the root's spread
-// (identificationv2devicestage.hpp): K2's own rows' cuts (SpreadOwnChainCuts) the same bits
-// as OwnChainCuts, and the member triangles' near tests (SpreadNearTester) the same flags
-// as AddFaceItems' and FacingFaces' own loops; each kernel refuses an item short or long; a
-// cell met at its box's face is read in a part of the tree; a chip's counts under the law
-// in bytes ([Long]). Hand-made inputs only. Run at 1, 2, 4 and 8 ranks: every rank opens
-// the spread; the root alone calls.
+// Identification v2, the device stage's claim sweep read over the ranks of the root's
+// spread (identificationv2devicestage.hpp): K2's own rows' cuts (SpreadOwnChainCuts) the
+// same bits as OwnChainCuts; the kernel refuses an item short or long; a chip's count of
+// own rows under the law in bytes ([Long]). Hand-made inputs only. Run at 1, 2, 4 and 8
+// ranks: every rank opens the spread; the root alone calls.
 
 #include <algorithm>
 #include <array>
@@ -155,67 +153,6 @@ bool SameCuts(const OwnCuts &a, const OwnCuts &b)
          a.changing_rows == b.changing_rows;
 }
 
-// The near tests' inputs by hand: chains of kept segments in the plane z = 0 (their sheet
-// normal nz = +z), and triangles about them: flat ones at heights in (tau, a_drive) over
-// the sheet (PARALLEL), tilted ones (NON-COPLANAR), some far, some not members; the MFACE
-// list the classification's triangles, the DFACE list its surface triangles (some metal).
-struct NearProblem
-{
-  EdgeClassification c;
-  ChainSet chains;
-  DeviceMetal metal;
-  KeptDevice device;
-};
-
-NearProblem MakeNearProblem(int chains, int n, int triangles, unsigned seed)
-{
-  NearProblem P;
-  std::mt19937_64 rng(seed);
-  std::uniform_real_distribution<double> unit(0.0, 1.0);
-  for (int c = 0; c < chains; c++)
-  {
-    EdgeChain chain;
-    chain.loop = false;
-    for (int k = 0; k < n; k++)
-    {
-      chain.node.push_back(static_cast<std::int64_t>(P.c.node.size()));
-      chain.kept.push_back(static_cast<std::size_t>(k));
-      chain.piece.push_back(static_cast<std::int64_t>(P.c.n_metal.size()));
-      P.c.node.push_back({0.5 * k + 0.01 * unit(rng), 3.0 * c + 0.2 * unit(rng), 0.0});
-      P.c.n_metal.push_back({0.0, 1.0, 0.0});
-    }
-    P.chains.chains.push_back(std::move(chain));
-  }
-  const double X = 0.5 * n, Y = 3.0 * chains;
-  for (int t = 0; t < 2 * triangles; t++)
-  {
-    const std::int64_t v = static_cast<std::int64_t>(P.c.node.size());
-    const double x = unit(rng) * X, y = unit(rng) * Y - 1.0, h = unit(rng) * 1.5 - 0.2;
-    const double tilt = (t % 3 == 0) ? 0.0 : (t % 3 == 1 ? 1e-9 : 0.6 * unit(rng));
-    const double d = 0.05 + 0.3 * unit(rng);
-    P.c.node.push_back({x, y, h});
-    P.c.node.push_back({x + d, y, h + tilt});
-    P.c.node.push_back({x, y + d, h});
-    auto &list = (t < triangles) ? P.c.triangle : P.c.surface_triangle;
-    list.push_back({v, v + 1, v + 2});
-  }
-  for (int t = 0; t < triangles; t++)
-  {
-    P.c.triangle_kind.push_back((t % 5 == 0) ? 0 : kKindMetal);
-    P.metal.metal_kind.push_back((t % 11 == 0) ? 0 : 1);
-    P.metal.exterior.push_back((t % 13 == 0) ? 1 : 0);
-    P.device.outer_class.push_back(kOuterNone);
-  }
-  // Some surface triangles are the classification's metal ones (not DFACE members).
-  for (int t = 0; t < triangles; t += 9)
-  {
-    P.c.surface_triangle[t] = P.c.triangle[t];
-  }
-  P.c.edge_tri_offsets = {0};
-  P.c.surface_edge_tri_offsets = {0};
-  return P;
-}
-
 }  // namespace
 
 TEST_CASE("IdentificationV2 device spread: the own rows' cuts over the ranks are "
@@ -308,183 +245,9 @@ TEST_CASE("IdentificationV2 device spread: the own rows' kernel is OwnRowCutsOf'
   CHECK_THROWS_AS(OwnRowCutsKernel(w.out + "x"), std::runtime_error);
 }
 
-TEST_CASE("IdentificationV2 device spread: the near tests over the ranks are FacingFaces' "
-          "and AddFaceItems' own loops",
-          "[identificationv2][Serial][Parallel]")
-{
-  MPI_Comm comm = Mpi::World();
-  RootSpread spread(comm);
-  if (Mpi::Root(comm))
-  {
-    for (const auto &[chains, n, triangles] :
-         {std::array<int, 3>{1, 6, 5}, std::array<int, 3>{3, 40, 900},
-          std::array<int, 3>{6, 25, 4000}})
-    {
-      const NearProblem P = MakeNearProblem(chains, n, triangles, 13);
-      const std::vector<GammaPiece> pieces = GammaPieces(P.c, P.chains);
-      NearSpreadCount count;
-      const NearTester tester = SpreadNearTester(spread, count);
-      const FacingTriangles a = FacingFaces(P.c, P.metal, pieces, 1e-3, 1.0),
-                            b = FacingFaces(P.c, P.metal, pieces, 1e-3, 1.0, &tester);
-      INFO("triangles " << triangles << ", facing " << a.tri.size() << ", members "
-                        << count.members);
-      CHECK(SameBits(a.tri, b.tri));
-      CHECK(SameBits(a.kind, b.kind));
-      CHECK(count.members > 0);
-      CHECK(count.read == (spread.Size() > 1 ? count.members : 0));
-      if (triangles > 100)
-      {
-        CHECK(a.tri.size() > 0);
-      }
-      ItemBuild x, y;
-      const std::array<double, 6> box{-50.0, 50.0, -50.0, 50.0, -50.0, 50.0};
-      AddFaceItems(x, P.c, P.chains, P.metal, P.device, box, 1e-3, 0.8);
-      NearSpreadCount items_count;
-      const NearTester items_tester = SpreadNearTester(spread, items_count);
-      AddFaceItems(y, P.c, P.chains, P.metal, P.device, box, 1e-3, 0.8, &items_tester);
-      CHECK(SameBits(x.items.kind, y.items.kind));
-      CHECK(SameBits(x.items.tri, y.items.tri));
-      CHECK(SameBits(x.items.tri_item, y.items.tri_item));
-      CHECK(SameBits(x.items.plane_p0, y.items.plane_p0));
-      CHECK(SameBits(x.items.plane_n, y.items.plane_n));
-      CHECK(SameBits(x.items.flags, y.items.flags));
-      CHECK(items_count.read == (spread.Size() > 1 ? items_count.members : 0));
-      if (triangles > 100)
-      {
-        CHECK(std::count(x.items.kind.begin(), x.items.kind.end(), kItemMFace) > 0);
-        CHECK(std::count(x.items.kind.begin(), x.items.kind.end(), kItemDFace) > 0);
-      }
-    }
-    // A query the spread cannot read (its members not one a triangle): nothing returned,
-    // the members counted, none read.
-    const NearProblem P = MakeNearProblem(1, 6, 5, 2);
-    const std::vector<GammaPiece> pieces = GammaPieces(P.c, P.chains);
-    const std::vector<int> short_members(P.c.triangle.size() - 1, 0);
-    NearSpreadCount count;
-    const NearTester tester = SpreadNearTester(spread, count);
-    const PieceTree tree;
-    CHECK_FALSE(tester({&P.c.node, &P.c.triangle, &short_members, &pieces, &tree,
-                        NearKind::kParallel, 1e-3, 1.0})
-                    .has_value());
-    CHECK(count.members == static_cast<std::int64_t>(short_members.size()));
-    CHECK(count.read == 0);
-  }
-  spread.Finish();
-}
-
-TEST_CASE("IdentificationV2 device spread: a facing triangle at the reach exactly is read "
-          "over the ranks as on the root",
-          "[identificationv2][Serial][Parallel]")
-{
-  MPI_Comm comm = Mpi::World();
-  RootSpread spread(comm);
-  if (Mpi::Root(comm))
-  {
-    // A chain piece at the height 0.5 over a metal triangle, a_drive = 0.5: the triangle's
-    // widened box meets the piece's leaf at its top face only, and the distance is 0.5.
-    EdgeClassification c;
-    c.node = {{0.0, 0.0, 0.5}, {1.0, 0.0, 0.5}, {0.0, 0.0, 0.0}, {1.0, 0.0, 0.0},
-              {0.0, 1.0, 0.0}, {5.0, 5.0, 0.0}, {6.0, 5.0, 0.0}, {5.0, 6.0, 0.0}};
-    c.n_metal = {{0.0, 1.0, 0.0}, {0.0, 1.0, 0.0}};
-    c.triangle = {{2, 3, 4}, {5, 6, 7}};
-    c.triangle_kind.assign(2, kKindMetal);
-    c.surface_triangle = {{5, 6, 7}};
-    ChainSet chains;
-    EdgeChain chain;
-    chain.node = {0, 1}, chain.kept = {0, 1}, chain.piece = {0, 1};
-    chains.chains.push_back(chain);
-    DeviceMetal metal;
-    metal.metal_kind.assign(2, 1);
-    metal.exterior.assign(2, 0);
-    const std::vector<GammaPiece> pieces = GammaPieces(c, chains);
-    REQUIRE(pieces.size() == 1);
-    NearSpreadCount count;
-    const NearTester tester = SpreadNearTester(spread, count);
-    const FacingTriangles a = FacingFaces(c, metal, pieces, 1e-3, 0.5),
-                          b = FacingFaces(c, metal, pieces, 1e-3, 0.5, &tester);
-    REQUIRE(a.tri.size() == 1);  // the triangle under the piece; not the far one
-    CHECK(SameBits(a.tri, b.tri));
-    CHECK(SameBits(a.kind, b.kind));
-    CHECK(count.members == 2);  // the two MFACE members (the DFACE one is metal)
-  }
-  spread.Finish();
-}
-
-TEST_CASE("IdentificationV2 device spread: a cell met at its box's face and a piece at the "
-          "reach are read in a part of the tree; the near kernel refuses a bad item",
-          "[identificationv2][Serial]")
-{
-  const std::array<Point3, 3> t = {Point3{0.0, 0.0, 0.0}, Point3{1.0, 0.0, 0.0},
-                                   Point3{0.0, 1.0, 0.0}};
-  const double r = 0.5, tau = 1e-3;
-  const auto [lo, hi] = NearBox(t, r);
-  CHECK(lo == Point3{-0.5, -0.5, -0.5});
-  CHECK(hi == Point3{1.5, 1.5, 0.5});
-  // A piece over the triangle at the height r exactly (its leaf's box meets the widened box
-  // at its top face only; its squared distance is r * r) and one an ulp above it.
-  GammaPiece at;
-  at.p = {0.0, 0.0, 0.5}, at.q = {1.0, 0.0, 0.5}, at.nz = {0.0, 0.0, 1.0};
-  GammaPiece above = at;
-  above.p[2] = above.q[2] = std::nextafter(0.5, 1.0);
-  const std::vector<GammaPiece> pieces = {above, at};
-  PieceTree both, far, stub;
-  both.cell = {{at.p, above.q, 0, 2, 1, 2},
-               {above.p, above.q, 0, 1, 0, 0},
-               {at.p, at.q, 1, 2, 0, 0}};
-  both.id = {0, 1};
-  far.cell = {{above.p, above.q, 0, 1, 0, 0}};
-  far.id = {0};
-  stub = both;
-  stub.cell[2].begin = stub.cell[2].end = 0;  // its leaf without pieces
-  for (const NearKind kind : {NearKind::kNonCoplanar, NearKind::kParallel})
-  {
-    CHECK(NearInTree(t, kind, tau, r, both, pieces));
-    CHECK_FALSE(NearInTree(t, kind, tau, r, far, pieces));
-    CHECK_FALSE(NearInTree(t, kind, tau, r, stub, pieces));
-  }
-  // Coplanar with the sheet: neither predicate holds (no vertex off the plane; the least
-  // height not above tau).
-  GammaPiece flat = at;
-  flat.p[2] = flat.q[2] = 0.0;
-  PieceTree one;
-  one.cell = {{flat.p, flat.q, 0, 1, 0, 0}};
-  one.id = {0};
-  CHECK_FALSE(NearInTree(t, NearKind::kNonCoplanar, tau, r, one, {flat}));
-  CHECK_FALSE(NearInTree(t, NearKind::kParallel, tau, r, one, {flat}));
-  // The kernel: its answers are NearInTree's; a kind, a link or a byte wrong stops.
-  using Link = std::array<std::uint64_t, 4>;
-  const auto item =
-      [&](NearKind kind, const Link &root, std::uint64_t end, const std::string &x)
-  {
-    SpreadWriter w;
-    w.Put(kind), w.Put(tau), w.Put(r);
-    w.PutVector(std::vector<std::array<Point3, 3>>{t, t});
-    w.PutVector(std::vector<std::array<Point3, 2>>{
-        {at.p, above.q}, {above.p, above.q}, {at.p, at.q}});
-    w.PutVector(std::vector<Link>{root, {0, 1, 0, 0}, {1, end, 0, 0}});
-    w.PutVector(std::vector<std::array<Point3, 3>>{{above.p, above.q, above.nz},
-                                                   {at.p, at.q, at.nz}});
-    return w.out + x;
-  };
-  const Link good{0, 0, 1, 2};
-  const std::string reply = NearTrianglesKernel(item(NearKind::kParallel, good, 2, ""));
-  SpreadReader in{reply};
-  CHECK(in.Vector<std::uint8_t>() == std::vector<std::uint8_t>{1, 1});
-  CHECK_THROWS_AS(NearTrianglesKernel(item(static_cast<NearKind>(7), good, 2, "")),
-                  std::runtime_error);
-  CHECK_THROWS_AS(NearTrianglesKernel(item(NearKind::kParallel, {0, 0, 0, 1}, 2, "")),
-                  std::runtime_error);  // a child before its cell: a walk that returns
-  CHECK_THROWS_AS(NearTrianglesKernel(item(NearKind::kParallel, {0, 0, 1, 3}, 2, "")),
-                  std::runtime_error);  // a child beyond the cells
-  CHECK_THROWS_AS(NearTrianglesKernel(item(NearKind::kParallel, good, 3, "")),
-                  std::runtime_error);  // a leaf beyond the pieces
-  CHECK_THROWS_AS(NearTrianglesKernel(item(NearKind::kParallel, good, 2, "x")),
-                  std::runtime_error);
-}
-
 TEST_CASE(
-    "IdentificationV2 device spread: a chip's counts of own rows and member triangles "
-    "read over the ranks in calls under the law in bytes",
+    "IdentificationV2 device spread: a chip's count of own rows read over the ranks in "
+    "calls under the law in bytes",
     "[identificationv2][Serial][Parallel][Long]")
 {
   MPI_Comm comm = Mpi::World();
@@ -503,19 +266,6 @@ TEST_CASE(
     CHECK(serial.own_rows > 600000);
     CHECK(SameCuts(dealt, serial));
     CHECK(read == (spread.Size() > 1 ? serial.own_rows : 0));
-    // Two million triangles a list (the chip's 7,370,428 members over its four lists):
-    // their items (72 B a triangle) take several calls.
-    const NearProblem Q = MakeNearProblem(40, 400, 2000000, 31);
-    const std::vector<GammaPiece> pieces = GammaPieces(Q.c, Q.chains);
-    NearSpreadCount count;
-    const NearTester tester = SpreadNearTester(spread, count);
-    const FacingTriangles a = FacingFaces(Q.c, Q.metal, pieces, 1e-3, 1.0),
-                          b = FacingFaces(Q.c, Q.metal, pieces, 1e-3, 1.0, &tester);
-    INFO("members " << count.members << ", facing " << a.tri.size());
-    CHECK(count.members * 72 > static_cast<std::int64_t>(kSpreadCallBytes));
-    CHECK(SameBits(a.tri, b.tri));
-    CHECK(SameBits(a.kind, b.kind));
-    CHECK(count.read == (spread.Size() > 1 ? count.members : 0));
   }
   spread.Finish();
 }

@@ -245,8 +245,6 @@ std::string SpreadKernel(SpreadKind kind, std::string_view item)
       return Finders3DKernel(item);
     case SpreadKind::kOwnRowCuts:
       return OwnRowCutsKernel(item);
-    case SpreadKind::kNearTriangles:
-      return NearTrianglesKernel(item);
     case SpreadKind::kEnd:
       break;
   }
