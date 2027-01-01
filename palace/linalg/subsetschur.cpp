@@ -165,6 +165,8 @@ SubsetSchurFactorization<T>::ReleaseSchurBlocks(const BlockCyclicGrid &target)
     fallback = std::make_unique<BlockCyclicGrid>(sub, target.Size(), 0, target.BlockSize());
   }
   const auto *from = sub_grid ? sub_grid.get() : fallback.get();
+  MFEM_VERIFY(!from || from->Size() == target.Size(),
+              "SubsetSchurFactorization: the grid is not of the Schur complement's size!");
   return ReleaseTrailing(
       comm, from, inner ? inner->ReleaseSchurBlocks(*from) : std::vector<T>{}, 0, target);
 }

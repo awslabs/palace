@@ -466,14 +466,16 @@ std::vector<E> Exchange(MPI_Comm comm, std::vector<std::vector<E>> out,
 {
   static_assert(std::is_trivially_copyable_v<E>);
   const int nranks = Mpi::Size(comm);
-  auto total = [comm](const std::vector<int> &c)
+  auto fits = [comm](std::size_t n)
   {
-    const auto n = std::accumulate(c.begin(), c.end(), std::int64_t(0));
-    bool fits = n <= std::numeric_limits<int>::max();
-    Mpi::GlobalAnd(1, &fits, comm);
-    MFEM_VERIFY(fits, "More than 2^31 entries to exchange on a process!");
-    return static_cast<std::size_t>(n);
+    bool ok = n <= static_cast<std::size_t>(std::numeric_limits<int>::max());
+    Mpi::GlobalAnd(1, &ok, comm);
+    MFEM_VERIFY(ok, "More than 2^31 entries to exchange on a process!");
+    return n;
   };
+  const std::size_t nsend = fits(std::accumulate(out.begin(), out.end(), std::size_t(0),
+                                                 [](std::size_t n, const std::vector<E> &o)
+                                                 { return n + o.size(); }));
   std::vector<int> scnt(nranks), rcnt(nranks);
   for (int q = 0; q < nranks; q++)
   {
@@ -481,13 +483,13 @@ std::vector<E> Exchange(MPI_Comm comm, std::vector<std::vector<E>> out,
   }
   MPI_Alltoall(scnt.data(), 1, MPI_INT, rcnt.data(), 1, MPI_INT, comm);
   std::vector<E> sbuf;
-  sbuf.reserve(total(scnt));
+  sbuf.reserve(nsend);
   for (auto &o : out)
   {
     sbuf.insert(sbuf.end(), o.begin(), o.end());
     std::vector<E>().swap(o);
   }
-  std::vector<E> in(total(rcnt));
+  std::vector<E> in(fits(std::accumulate(rcnt.begin(), rcnt.end(), std::size_t(0))));
   MPI_Datatype type;
   MPI_Type_contiguous(static_cast<int>(sizeof(E)), MPI_BYTE, &type);
   MPI_Type_commit(&type);
