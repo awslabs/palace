@@ -397,6 +397,8 @@ void ServeChunk(mfem::ParMesh &mesh, const std::vector<ServedPlacement> &block,
   }
   part(4);
   StopOnAnyRank(comm, error);
+  made.waits.at(1) +=  // the stop's wait (log only)
+      std::chrono::duration<double>(std::chrono::steady_clock::now() - lap).count();
   made.owned_most = std::max(made.owned_most, owned);
   made.received_most =
       std::max(made.received_most, ReceivedTriangles(walked, settings.walk.record_visits));
@@ -766,6 +768,7 @@ RoundsOfBlocks(mfem::ParMesh &mesh, const std::vector<ServedPlacement> &block,
   }
   made.stage[7] += since();  // the gathers, before the part's last collective
   StopOnAnyRank(comm, error);
+  made.waits.at(1) += since();  // the stop's wait (log only)
   made.rounds = static_cast<double>(R), made.load = {head[1], head[2]};
   made.receipts = {head[3], head[4]};
   made.unbounded = {head[5], head[6], head[7]}, made.above_node = head[8];
@@ -809,9 +812,11 @@ ServeStoredModels(mfem::ParMesh &mesh, std::vector<ServedPlacement> &block,
   }
   const double builds_read = since();  // before its part's last collective
   StopOnAnyRank(comm, error);
+  const double builds_stop = since();  // the stop's wait (log only)
   // THE RUN'S ROUNDS (ScheduleRounds: by where the applied placements' cells are).
   ChunkRounds made;
   made.stage[3] = builds_read;
+  made.waits[1] = builds_stop;
   made.high_water_before = high_water, made.lines = settings.walk.record_visits;
   made.budget = static_cast<double>(settings.triangle_budget);
   const auto chunks = RoundsOfBlocks(mesh, block, out, held, settings, made);
@@ -878,6 +883,7 @@ std::array<double, kStoredModelsRow> StoredModelsRow(const ChunkRounds &rounds, 
   at = std::copy(std::begin(walk), std::end(walk), at);
   at = std::copy(r.stage.begin(), r.stage.end(), at);
   *at = r.stage_seconds;
+  std::copy(r.waits.begin(), r.waits.end(), at + 1);
   return row;
 }
 
@@ -887,7 +893,8 @@ namespace
 // The walk's parts and the stage's other parts on the parts line (row entries from `a` on
 // of `w` a row): per part the most with its rank and the least; the walks' exchange rounds
 // (summed over its rounds, the most in one walk), floods and cells tested, the most a rank;
-// the seconds no part holds (the stage's own less its parts: the waits where parts end).
+// the named waits (kStoredModelsWaitNames); the seconds no part holds (the stage's own less
+// its parts and named waits: the other waits where parts end).
 std::string StoredModelsOtherPartsWords(std::span<const double> rows, std::size_t w,
                                         std::size_t a)
 {
@@ -940,11 +947,22 @@ std::string StoredModelsOtherPartsWords(std::span<const double> rows, std::size_
     {
       parts += rows[w * r + a + V + 4 + k];
     }
+    for (std::size_t k = 0; k < kStoredModelsWaitNames.size(); k++)
+    {
+      parts += rows[w * r + a + V + 4 + G + 1 + k];
+    }
     return rows[w * r + a + V + 4 + G] - parts;
   };
+  words += "; THE WAITS WHERE PARTS END:";
+  for (std::size_t k = 0; k < kStoredModelsWaitNames.size(); k++)
+  {
+    const auto [m, r, l] = spread(entry(a + V + 4 + G + 1 + k));
+    words += fmt::format("{} {} {:.2f} s at most (rank {}), {:.2f} s at least",
+                         (k > 0) ? ";" : "", kStoredModelsWaitNames[k], m, r, l);
+  }
   const auto [m, r, l] = spread(none);
-  words += fmt::format("; under no part (the waits where parts end) {:.2f} s at most (rank "
-                       "{}), {:.2f} s at least",
+  words += fmt::format("; under no part (the other waits where parts end) {:.2f} s at most "
+                       "(rank {}), {:.2f} s at least",
                        m, r, l);
   return words;
 }
@@ -957,8 +975,10 @@ std::string StoredModelsPartsWords(std::span<const double> rows, const ChunkRoun
   constexpr std::size_t W = kStoredModelsRow, S = kStoredModelsPartNames.size();
   constexpr std::size_t A = 1 + S + 10, V = kWalkPartNames.size(),
                         G = kStoredModelsStagePartNames.size();
-  static_assert(W == A + V + 4 + G + 1, "a parts row: its node, the seconds, ten numbers, "
-                                        "the walk's parts and four counts, the stage's");
+  static_assert(
+      W == A + V + 4 + G + 1 + kStoredModelsWaitNames.size(),
+      "a parts row: its node, the seconds, ten numbers, the walk's parts and four "
+      "counts, the stage's, its waits");
   const std::size_t P = rows.size() / W;
   const auto at = [&](std::size_t r, std::size_t k) { return rows[W * r + k]; };
   const auto spread = [&](std::size_t k)  // the most (the lowest rank at a tie), the least

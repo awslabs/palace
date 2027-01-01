@@ -2207,9 +2207,10 @@ TEST_CASE(
   // Log only. A block served at every rank count (placement p on rank p mod np): on every
   // rank each part is at least 0; the walk's parts sum to at most the walk's part (they lie
   // inside it); its counts are those of a walk (a rank's floods test at least one cell
-  // each); the stored models' own parts sum to at most the call's seconds (they lie inside
-  // it). Then two ranks' rows by known answer: each new part's most, its rank and least,
-  // and what no part holds.
+  // each); the stored models' own parts and its named waits (the stops', read after each
+  // stop; no line integral here) sum to at most the call's seconds (they lie inside it).
+  // Then two ranks' rows by known answer: each new part's most, its rank and least, the
+  // named waits, and what no part holds.
   HeldEntries all;
   const std::vector<ServedPlacement> placements = {
       Served(0, kOneGroup, all, kI, {0.0, 0.0}),
@@ -2247,6 +2248,13 @@ TEST_CASE(
     CHECK(s >= 0.0);
     own += s;
   }
+  for (const double s : r.waits)  // the named waits lie between the parts, inside the call
+  {
+    CHECK(s >= 0.0);
+    own += s;
+  }
+  CHECK(r.waits[0] == 0.0);
+  CHECK(r.waits[1] > 0.0);
   for (std::size_t k = 3; k <= 8; k++)  // ServeStoredModels' own parts of the stage
   {
     CHECK(r.stage[k] >= 0.0);
@@ -2268,7 +2276,8 @@ TEST_CASE(
   two[0].cells = 30.0, two[1].walk_rounds = 8.0, two[1].walk_rounds_most = 5.0;
   two[1].floods = 20.0, two[1].cells = 90.0;
   two[0].stage[3] = 0.5, two[1].stage[3] = 2.5, two[0].stage[10] = 1.0;
-  two[0].stage_seconds = 5.0, two[1].stage_seconds = 7.0;  // 0.5 and 0.5 under no part
+  two[0].stage_seconds = 5.75, two[1].stage_seconds = 8.25;  // 0.5 and 0.5 under no part
+  two[0].waits = {0.25, 0.5}, two[1].waits = {1.0, 0.25};
   std::vector<double> rows;
   for (int k = 0; k < 2; k++)
   {
@@ -2292,7 +2301,9 @@ TEST_CASE(
        "in) 0.00 s at most (rank 0), 0.00 s at least;",
        "the builds read (each placement's candidates) 2.50 s at most (rank 1), 0.50 s at "
        "least;",
-       "the records 1.00 s at most (rank 0), 0.00 s at least; under no part (the waits "
+       "the records 1.00 s at most (rank 0), 0.00 s at least; THE WAITS WHERE PARTS END: "
+       "the line integrals' waits 1.00 s at most (rank 1), 0.25 s at least; the stops' "
+       "waits 0.50 s at most (rank 0), 0.25 s at least; under no part (the other waits "
        "where parts end) 0.50 s at most (rank 0), 0.50 s at least;"})
   {
     CHECK(words.find(says) != std::string::npos);

@@ -319,6 +319,10 @@ inline constexpr std::array<const char *, 11> kStoredModelsStagePartNames = {
 inline constexpr std::array<bool, kStoredModelsStagePartNames.size()>
     kStoredModelsStagePartWaits = {true,  true, true, false, true, false,
                                    false, true, true, true,  false};
+// THE WAITS WHERE PARTS END, named (log only): the levelled line integrals' call's wall
+// less its own work, and each stop's (StopOnAnyRank after a part: read when it returns).
+inline constexpr std::array<const char *, 2> kStoredModelsWaitNames = {
+    "the line integrals' waits", "the stops' waits"};
 struct ChunkRounds
 {
   double rounds = 0.0, above = 0.0;
@@ -335,11 +339,12 @@ struct ChunkRounds
   // them): the walk's by kWalkPartNames summed over the rounds, its exchange rounds summed
   // and the most in one walk, the items flooded, the cells they tested; the stage outside
   // the rounds by kStoredModelsStagePartNames; the stage's own seconds (what no part holds:
-  // the waits where a part ends).
+  // the waits where a part ends); the waits named by kStoredModelsWaitNames.
   std::array<double, kWalkPartNames.size()> walk = {};
   double walk_rounds = 0.0, walk_rounds_most = 0.0, floods = 0.0, cells = 0.0;
   std::array<double, kStoredModelsStagePartNames.size()> stage = {};
   double stage_seconds = 0.0;
+  std::array<double, kStoredModelsWaitNames.size()> waits = {};
 };
 std::vector<PlacementServing>
 ServeStoredModels(mfem::ParMesh &mesh, std::vector<ServedPlacement> &block,
@@ -374,8 +379,9 @@ std::array<double, 2> RoundReceipts(std::span<const std::int64_t> round,
 void PrintStoredModelsParts(MPI_Comm comm, const ChunkRounds &rounds, std::size_t parts);
 // One rank's row of the parts line: its node, then the parts of `rounds` in their order
 // (seconds, owned_most to helped, the high water before and after; the walk's parts, its
-// rounds summed and most, floods and cells; the stage's other parts and its own seconds).
-inline constexpr std::size_t kStoredModelsRow = 42;
+// rounds summed and most, floods and cells; the stage's other parts and its own seconds;
+// the waits by kStoredModelsWaitNames).
+inline constexpr std::size_t kStoredModelsRow = 44;
 std::array<double, kStoredModelsRow> StoredModelsRow(const ChunkRounds &rounds, int node);
 // The words of the parts line from every rank's row (rank order): per part the most (its
 // rank) and the least; the line pieces; the schedule's receipts (the root's `rounds`); BY
