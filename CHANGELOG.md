@@ -3572,8 +3572,10 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     amplitudes, the walked pieces, the values' records sent and got, the pieces by item, the
     seeds, the knot edges, the dealt runs, the walk's and the locator's tables, what is still
     held when the values' exchange starts, and the processes' high water before and after
-    the pass. It is counted outside the pass's timed parts and reduced after the pass's last
-    collective; no value reads it. Every output is unchanged.
+    the pass. Its counts made inside the sections' application run within that part's
+    seconds (their cost is below what those seconds show); the others are made outside
+    the pass's timed parts, and it is reduced after the pass's last collective; no value
+    reads it. Every output is unchanged.
 
   - THE STORED MODELS' STAGE BY ITS PARTS (identification v2): after the stored models'
     stage line, one log line gives what its rounds' seconds are made of (each part's own
