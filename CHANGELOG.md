@@ -2130,7 +2130,8 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     while the stage holds it stopping the run at the served builds' second read, by name;
     and the driver end to end, electrostatic, eigenmode (a 20 nH lumped port) and driven (a
     50-ohm port at 5 GHz), every table against a kept reference
-    (`test/data/identificationv2/fix3d/expected-*/`, 175,714 B) at a bound per table read
+    (`test/data/identificationv2/fix3d/expected-*/`, 126,562 B; the fixture with them
+    11,868,456 B) at a bound per table read
     from eight runs of one binary. The plan case pins the mesh's triangles by attribute and
     its two conductors. No Palace code or output changes.
 

@@ -9,7 +9,7 @@ THE FORM (one served corner class and one served window class, within the bar): 
 (4 places) BUILT, the finger ends' window W1 (2 places) stored NOT-BUILT (its basis kept, its leg not run),
 and the straight section BUILT; the island's corner K2 (4 places) and the hole's curved section are not
 built (their keys absent: RAW, NO-MODEL). One index. `test/data/identificationv2/fix3d/`: 11,741,894 B (11.74 MB) with
-MANIFEST.tsv (the bar: 12 MB). The cases: `test/unit/test-identificationv2fix3d.cpp`.
+MANIFEST.tsv, and with the kept references `expected-*/` (126,562 B) 11,868,456 B (the bar: 12 MB). The cases: `test/unit/test-identificationv2fix3d.cpp`.
 
 THE DEVICE (`spec.txt`, synthetic, no chip data, um): a box 120 x 100, substrate 30 deep (11.45), vacuum 30
 high; the ground plane (attribute 5) to the box faces with a pocket 60 x 40, two ground fingers 4 x 6 from
