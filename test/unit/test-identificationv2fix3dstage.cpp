@@ -186,6 +186,18 @@ void ChangeBasisByte(const fs::path &store, bool repin)
   }
 }
 
+// ONE BYTE IN THE MIDDLE OF K1'S ARCHIVE, the archive not packed again: its member's CRC-32
+// refuses it too, but the archive's sha256 is read first (NPZ-SHA before any structural
+// check).
+void ChangeArchiveByte(const fs::path &store)
+{
+  const fs::path npz = store / K1Row().name / "entry.npz";
+  std::string bytes = BytesIn(npz);
+  bytes[bytes.size() / 2] =
+      static_cast<char>(static_cast<std::uint8_t>(bytes[bytes.size() / 2]) ^ 1u);
+  std::ofstream(npz, std::ios::binary) << bytes;
+}
+
 // THE STAGE AND THE SERVED BUILDS' RECORDS ON A SCRATCH COPY OF THE STORE (`dir`/store),
 // the library changed by `change` (none: an unchanged run) at `when`: kBeforeLoad, before
 // the seam's store read; kBeforeStage, after it and before the stage; kWhileHeld, at the
@@ -848,7 +860,11 @@ TEST_CASE_METHOD(
   CHECK(held.hash_words.empty());
   CHECK(held.records == pristine.records);
   CHECK(HeldBits(held.held) == HeldBits(pristine.held));
-  CHECK(held.held.entry.count(K1Row().name) == (Mpi::Root(comm) ? 1u : 0u));  // K1 answered
+  const StoreIndexRow k1 = K1Row();  // K1 answered on the root, its list and key of record
+  const auto e = held.held.entry.find(k1.name);
+  CHECK((Mpi::Root(comm) ? (e != held.held.entry.end() && e->second.list == "Entries3D" &&
+                            e->second.key == k1.key && e->second.build == k1.name)
+                         : held.held.entry.empty()));
 }
 
 TEST_CASE_METHOD(
@@ -894,4 +910,7 @@ TEST_CASE_METHOD(
       temp_dir / "changed", [](const fs::path &s) { ChangeBasisByte(s, false); },
       ChangeAt::kBeforeStage);
   CheckRefusedBy(changed, 1);
+  const auto caught =
+      ServeChanged(temp_dir / "caught", ChangeArchiveByte, ChangeAt::kBeforeStage);
+  CheckRefusedBy(caught, 1);  // the hash before the CRC that would also refuse it
 }
