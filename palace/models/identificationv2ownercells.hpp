@@ -291,6 +291,11 @@ public:
   // The bytes it holds (its entries' and its blocks' runs' capacities): a log line's count
   // (CutHoldersLine), read by no value.
   std::size_t HeldBytes() const;
+  // The segments its entries name, increasing and distinct.
+  std::vector<std::int32_t> Segments() const;
+  // Each entry's segment renumbered to its position in `kept` (strictly increasing: every
+  // order of two entries' segments kept); std::logic_error naming a segment not in `kept`.
+  void Renumber(std::span<const std::int32_t> kept);
 
 private:
   void Fill(std::span<const OwnerSegment> segments);

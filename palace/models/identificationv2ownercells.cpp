@@ -11,6 +11,7 @@
 #include <bit>
 #include <cmath>
 #include <cstdio>
+#include <functional>
 #include <iterator>
 #include <limits>
 #include <stdexcept>
@@ -765,6 +766,33 @@ std::size_t SegmentGrid::HeldBytes() const
 {
   return key.capacity() * sizeof(key[0]) + seg.capacity() * sizeof(seg[0]) +
          (only ? only->runs.capacity() * sizeof(CellBlocks::Run) : 0);
+}
+
+std::vector<std::int32_t> SegmentGrid::Segments() const
+{
+  std::vector<std::int32_t> out(seg.begin(), seg.end());
+  std::sort(out.begin(), out.end());
+  out.erase(std::unique(out.begin(), out.end()), out.end());
+  return out;
+}
+
+void SegmentGrid::Renumber(std::span<const std::int32_t> kept)
+{
+  if (std::adjacent_find(kept.begin(), kept.end(), std::greater_equal<>()) != kept.end())
+  {
+    throw std::logic_error("IDENTIFICATION v2 the candidate grid: kept segments not "
+                           "strictly increasing");
+  }
+  for (std::int32_t &i : seg)
+  {
+    const auto it = std::lower_bound(kept.begin(), kept.end(), i);
+    if (it == kept.end() || *it != i)
+    {
+      throw std::logic_error("IDENTIFICATION v2 the candidate grid: its segment " +
+                             std::to_string(i) + " is not among the kept ones");
+    }
+    i = static_cast<std::int32_t>(it - kept.begin());
+  }
 }
 
 namespace

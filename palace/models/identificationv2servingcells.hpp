@@ -38,7 +38,11 @@ namespace palace::identv2
 // element's box of its samples' points (the ledgers' own FromFace), the device pieces'
 // segments and sites of DevicePiecesOf(.., pieces_for) (AddDeviceKeyBlocks) and the
 // caller's `port_points`; block side CellBlocks::SideFor(R + delta, R). A key elsewhere
-// stops by name.
+// stops by name. With pieces_for set, geometry.g.segments keeps only the segments this
+// process's later queries read (the grid's entries' and the device cut's, with every other
+// segment of their owners), in increasing order, their numbers in the whole list in
+// geometry.segment_global (the grid's entries renumbered alike). The cut prints its stage
+// line and CutHoldersLine's.
 struct SurfaceCells
 {
   owners::BroadcastGeometry geometry;

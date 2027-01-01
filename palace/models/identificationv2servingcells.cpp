@@ -80,10 +80,12 @@ bool SectionCause(ServedBy by)
 }
 
 // The batch's candidate grid (SurfaceCells::grid): whole for pieces_for null; else over the
-// cell blocks of this process's keys (each a query Near(x, R + delta)).
+// cell blocks of this process's keys (each a query Near(x, R + delta)), `wanted` the device
+// cut's segments (AddDeviceKeyBlocks).
 owners::SegmentGrid BatchSegmentGrid(const SurfaceCells &cells,
                                      const mfem::ParMesh *pieces_for,
-                                     std::span<const Point3> port_points)
+                                     std::span<const Point3> port_points,
+                                     std::vector<std::uint8_t> &wanted)
 {
   const owners::OwnerGeometry &g = cells.geometry.g;
   if (pieces_for == nullptr)
@@ -129,12 +131,63 @@ owners::SegmentGrid BatchSegmentGrid(const SurfaceCells &cells,
     }
     blocks.Add(lo, hi, reach);
   }
-  AddDeviceKeyBlocks(g, *pieces_for, blocks);
+  wanted = AddDeviceKeyBlocks(g, *pieces_for, blocks);
   for (const Point3 &x : port_points)
   {
     blocks.Add(x, x, reach);
   }
   return owners::SegmentGrid(g.segments, g.R, std::move(blocks));
+}
+
+// THE SEGMENTS A PROCESS'S LATER QUERIES READ, the rest dropped: those its grid's entries
+// name and the device cut's `wanted`, closed by owner (each segment of an owner one of them
+// is on: CoverCuts cuts a cover at the nearest of all its owner's segments), in increasing
+// order, their numbers in segment_global and the grid's entries renumbered to their
+// positions: every list, order and tie of segments a key, piece or site reads is the
+// whole's; segment_scale the whole list's DeviceSegmentsScale in `dim` (the device cut's
+// scale).
+void KeepSegmentsOfReach(SurfaceCells &cells, const std::vector<std::uint8_t> &wanted,
+                         int dim)
+{
+  owners::OwnerGeometry &g = cells.geometry.g;
+  std::vector<std::uint8_t> kept_owner(cells.geometry.row.size(), 0);
+  if (wanted.size() != g.segments.size() || !cells.geometry.segment_global.empty() ||
+      g.segments.size() >
+          static_cast<std::size_t>(std::numeric_limits<std::int32_t>::max()))
+  {
+    throw std::logic_error("the device cut's segments are not the geometry's");
+  }
+  const auto owner = [&](std::size_t s) -> std::uint8_t &
+  {
+    const std::int32_t o = g.segments[s].owner;
+    if (o < 0 || static_cast<std::size_t>(o) >= kept_owner.size())
+    {
+      throw std::logic_error(fmt::format("segment {} of owner {}", s, o));
+    }
+    return kept_owner[static_cast<std::size_t>(o)];
+  };
+  for (const std::int32_t s : cells.grid.Segments())
+  {
+    owner(static_cast<std::size_t>(s)) = 1;
+  }
+  for (std::size_t s = 0; s < wanted.size(); s++)
+  {
+    owner(s) = (wanted[s] != 0) ? 1 : owner(s);
+  }
+  std::vector<owners::OwnerSegment> segments;
+  std::vector<std::int32_t> global;
+  for (std::size_t s = 0; s < g.segments.size(); s++)
+  {
+    if (owner(s) != 0)
+    {
+      segments.push_back(g.segments[s]), global.push_back(static_cast<std::int32_t>(s));
+    }
+  }
+  cells.grid.Renumber(global);
+  cells.geometry.segment_scale = DeviceSegmentsScale(g, dim);  // the whole list's
+  segments.shrink_to_fit(), global.shrink_to_fit();
+  g.segments = std::move(segments);
+  cells.geometry.segment_global = std::move(global);
 }
 
 }  // namespace
@@ -200,7 +253,12 @@ SurfaceCells CutSurfaceCells(MPI_Comm comm, const mfem::ParMesh &mesh,
     out.boundary_elements.shrink_to_fit(), out.result.samples.shrink_to_fit();
     out.result.frames.shrink_to_fit(), out.result.roots.shrink_to_fit();
     out.result.sample_off.shrink_to_fit(), out.result.frame_off.shrink_to_fit();
-    out.grid = BatchSegmentGrid(out, pieces_for, port_points);
+    std::vector<std::uint8_t> wanted;
+    out.grid = BatchSegmentGrid(out, pieces_for, port_points, wanted);
+    if (pieces_for != nullptr)  // a process's own grid: the segments it reads alone kept
+    {
+      KeepSegmentsOfReach(out, wanted, pieces_for->SpaceDimension());
+    }
   }
   catch (const std::exception &err)
   {

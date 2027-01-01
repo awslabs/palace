@@ -235,11 +235,15 @@ bool Reached(const cutcell::RulesReach &reach, const Point3 &a, const Point3 &b)
   return true;
 }
 
-// The reach a list is cut to for the rules on the mesh's local elements (DevicePiecesOf).
-cutcell::RulesReach DeviceReach(const owners::OwnerGeometry &g, const mfem::ParMesh &mesh)
+// The reach a list is cut to for the rules on the mesh's local elements (DevicePiecesOf);
+// `floor` (DeviceSegmentsScale of the whole list where g holds some of its segments; else
+// 1) joins the scale.
+cutcell::RulesReach DeviceReach(const owners::OwnerGeometry &g, const mfem::ParMesh &mesh,
+                                double floor)
 {
   const int dim = mesh.SpaceDimension();
-  double scale = 1.0;  // the segments' ends and the nodes (a site's point)
+  // the segments' ends and the nodes (a site's point)
+  double scale = std::max(DeviceSegmentsScale(g, dim), floor);
   const auto grow = [&](const Point3 &x)
   {
     for (int d = 0; d < dim; d++)
@@ -247,10 +251,6 @@ cutcell::RulesReach DeviceReach(const owners::OwnerGeometry &g, const mfem::ParM
       scale = std::max(scale, std::abs(x[d]));
     }
   };
-  for (const owners::OwnerSegment &s : g.segments)
-  {
-    grow(s.a), grow(s.b);
-  }
   for (const owners::KeptChain &chain : g.chains)
   {
     for (const Point3 &x : chain.x)
@@ -336,13 +336,14 @@ void CutToReach(const cutcell::RulesReach &reach, const owners::OwnerGeometry &g
 
 // THE DEVICE'S CUT (one function for the pieces and for the candidate grid's blocks): the
 // sites and the P4 segments wanted (1) for the cut-cell rules on cut_for's local elements;
-// none: every site and segment.
+// none: every site and segment. `floor`: DeviceReach's.
 struct DeviceCut
 {
   std::vector<DeviceSiteAt> sites;
   std::vector<std::uint8_t> wanted;
 };
-DeviceCut DeviceCutOf(const owners::OwnerGeometry &g, const mfem::ParMesh *cut_for)
+DeviceCut DeviceCutOf(const owners::OwnerGeometry &g, const mfem::ParMesh *cut_for,
+                      double floor)
 {
   // Per (chain, piece) its first and last P4 segment: the segments of the sites' pieces.
   std::map<std::pair<std::int32_t, std::int32_t>, std::array<std::size_t, 2>> of_piece;
@@ -365,7 +366,7 @@ DeviceCut DeviceCutOf(const owners::OwnerGeometry &g, const mfem::ParMesh *cut_f
   out.wanted.assign(g.segments.size(), 1);
   if (cut_for != nullptr)
   {
-    CutToReach(DeviceReach(g, *cut_for), g, out.sites, out.wanted);
+    CutToReach(DeviceReach(g, *cut_for, floor), g, out.sites, out.wanted);
   }
   return out;
 }
@@ -394,11 +395,16 @@ DevicePieces DevicePiecesOf(const owners::BroadcastGeometry &geometry,
     }
   }
   const auto chain_cuts = ChainCuts(g.chains, table, handover);
+  const std::vector<std::int32_t> &global = geometry.segment_global;  // none: the whole
+  if (!global.empty() && global.size() != g.segments.size())
+  {
+    DeviceDefect("the kept segments' numbers are not one a segment");
+  }
   std::vector<std::vector<double>> lambda(g.segments.size());
   CoverCuts(geometry, table, owner_row, to_um, lambda);
   DevicePieces out;
   out.radius = g.R, out.tie_tolerance = g.delta, out.cut_for = cut_for;
-  auto [sites, wanted] = DeviceCutOf(g, cut_for);
+  auto [sites, wanted] = DeviceCutOf(g, cut_for, geometry.segment_scale);
   std::vector<std::int64_t> first_piece(g.segments.size(), -1),
       last_piece(g.segments.size(), -1);
   for (std::size_t s = 0; s < g.segments.size(); s++)
@@ -425,7 +431,8 @@ DevicePieces DevicePiecesOf(const owners::BroadcastGeometry &geometry,
     for (std::size_t i = 0; i + 1 < lam.size(); i++)
     {
       DevicePiece &piece = out.pieces.emplace_back();
-      piece.segment = static_cast<std::int64_t>(s), piece.owner = seg.owner;
+      piece.segment = global.empty() ? static_cast<std::int64_t>(s) : global[s];
+      piece.owner = seg.owner;
       piece.first = Along(seg, lam[i]), piece.last = Along(seg, lam[i + 1]);
       piece.key = classify.Key(label, Along(seg, 0.5 * (lam[i] + lam[i + 1])));
     }
@@ -445,10 +452,11 @@ DevicePieces DevicePiecesOf(const owners::BroadcastGeometry &geometry,
   return out;
 }
 
-void AddDeviceKeyBlocks(const owners::OwnerGeometry &g, const mfem::ParMesh &cut_for,
-                        owners::CellBlocks &blocks)
+std::vector<std::uint8_t> AddDeviceKeyBlocks(const owners::OwnerGeometry &g,
+                                             const mfem::ParMesh &cut_for,
+                                             owners::CellBlocks &blocks)
 {
-  const DeviceCut cut = DeviceCutOf(g, &cut_for);
+  DeviceCut cut = DeviceCutOf(g, &cut_for, 1.0);
   const double reach = g.R + g.delta;  // the keys' query: Near(x, R + delta)
   for (std::size_t s = 0; s < g.segments.size(); s++)
   {
@@ -467,6 +475,23 @@ void AddDeviceKeyBlocks(const owners::OwnerGeometry &g, const mfem::ParMesh &cut
     const Point3 &x = g.chains[at.chain].x[at.node];
     blocks.Add(x, x, reach);
   }
+  return std::move(cut.wanted);
+}
+
+double DeviceSegmentsScale(const owners::OwnerGeometry &g, int dim)
+{
+  double scale = 1.0;
+  for (const owners::OwnerSegment &s : g.segments)
+  {
+    for (const Point3 *x : {&s.a, &s.b})
+    {
+      for (int d = 0; d < dim; d++)
+      {
+        scale = std::max(scale, std::abs((*x)[d]));
+      }
+    }
+  }
+  return scale;
 }
 
 std::string DevicePiecesKeptLine(MPI_Comm comm, const DevicePieces &pieces)

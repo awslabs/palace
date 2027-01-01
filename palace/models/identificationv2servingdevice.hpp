@@ -48,8 +48,8 @@ namespace palace::identv2
 // grid does not hold stops by name.
 struct DevicePiece
 {
-  std::int64_t segment = -1;
-  std::int32_t owner = -1;  // the segment's (P4's canonical index)
+  std::int64_t segment = -1;  // its P4 segment's number in the whole list
+  std::int32_t owner = -1;    // the segment's (P4's canonical index)
   Point3 first{}, last{};
   SampleKey key;
 };
@@ -81,9 +81,15 @@ std::string DevicePiecesKeptLine(MPI_Comm comm, const DevicePieces &pieces);
 // THE CELL BLOCKS OF THE DEVICE PIECES' KEYS on this process (its share of the batch's
 // candidate grid): the box of each P4 segment DevicePiecesOf(.., cut_for) keeps (its
 // pieces' key points lie on it) and each kept site's point, widened by R + delta (a key's
-// query), added to `blocks`: the same cut as the pieces' (one function).
-void AddDeviceKeyBlocks(const owners::OwnerGeometry &g, const mfem::ParMesh &cut_for,
-                        owners::CellBlocks &blocks);
+// query), added to `blocks`: the same cut as the pieces' (one function). Returned: per
+// segment of g whether DevicePiecesOf(.., cut_for) keeps it (1) or not (0).
+std::vector<std::uint8_t> AddDeviceKeyBlocks(const owners::OwnerGeometry &g,
+                                             const mfem::ParMesh &cut_for,
+                                             owners::CellBlocks &blocks);
+// The largest |coordinate| (the first `dim`) of g's segments' ends, 1 at least: the device
+// cut's scale's share of the segments (BroadcastGeometry::segment_scale holds the whole
+// list's where a process keeps some of its segments).
+double DeviceSegmentsScale(const owners::OwnerGeometry &g, int dim);
 
 // THE DEVICE CELLS OF FIELD PART f (W5b): the pieces as the cut-cell rule's segments, a
 // piece's slot by its class at f (Class): n + 1 + k where the class is a SERVED record k

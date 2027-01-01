@@ -3780,3 +3780,113 @@ TEST_CASE(
   Mpi::GlobalSum(1, &samples, world);
   CHECK(samples > 0.0);  // the case cuts samples somewhere
 }
+
+TEST_CASE("IdentificationV2 serving THE SEGMENTS OF A PROCESS'S REACH: the kept segments "
+          "key every sample and port point, and give every device piece and site, as the "
+          "whole list does",
+          "[identificationv2][Serial][Parallel]")
+{
+  // The cut with the pieces' mesh on every rank (its segments cut to its reach) against
+  // the cut with none (the whole list and grid on every rank): the same segments at their
+  // numbers, the same keys, pieces (their segments' numbers included) and sites, bit for
+  // bit; a renumbering that misses a segment stops by name.
+  const MPI_Comm world = MPI_COMM_WORLD;
+  const bool root = Mpi::Root(world);
+  int bottom = -1;
+  const auto mesh = CellsTetBox(world, bottom);
+  REQUIRE(bottom > 0);
+  auto entries = CellsEntries();
+  entries[0].attributes = entries[1].attributes = {bottom};
+  const auto in = CellsRoot();
+  const std::vector<Point3> ports = {{6.0, 0.25, 0.0}, {0.75, 0.25, 0.0}};
+  const SurfaceCells cut = CutSurfaceCells(world, *mesh, entries, 2, 1.0,
+                                           root ? &in : nullptr, mesh.get(), ports);
+  const SurfaceCells whole =
+      CutSurfaceCells(world, *mesh, entries, 2, 1.0, root ? &in : nullptr, nullptr, ports);
+  const auto &kept = cut.geometry.segment_global;
+  const auto &all_segments = whole.geometry.g.segments;
+  REQUIRE(kept.size() == cut.geometry.g.segments.size());
+  CHECK(std::adjacent_find(kept.begin(), kept.end(), std::greater_equal<>()) == kept.end());
+  CHECK(whole.geometry.segment_global.empty());
+  const auto bits = [](double a, double b)
+  { return std::bit_cast<std::uint64_t>(a) == std::bit_cast<std::uint64_t>(b); };
+  for (std::size_t s = 0; s < kept.size(); s++)
+  {
+    const OwnerSegment &a = cut.geometry.g.segments[s];
+    const OwnerSegment &b = all_segments.at(static_cast<std::size_t>(kept[s]));
+    bool same = bits(a.t0, b.t0) && bits(a.t1, b.t1) && a.chain == b.chain &&
+                a.piece == b.piece && a.owner == b.owner;
+    for (int d = 0; d < 3; d++)
+    {
+      same = same && bits(a.a[d], b.a[d]) && bits(a.b[d], b.b[d]);
+    }
+    CHECK(same);
+  }
+  CHECK(bits(cut.geometry.segment_scale,
+             DeviceSegmentsScale(whole.geometry.g, mesh->SpaceDimension())));
+  double fewest = static_cast<double>(kept.size());
+  Mpi::GlobalMin(1, &fewest, world);
+  if (Mpi::Size(world) >= 2)
+  {
+    CHECK(fewest < static_cast<double>(all_segments.size()));  // the cut acts somewhere
+  }
+  const HandOver h = CellsHandOver();
+  const RouteHandOver held(h);
+  CellClassTable t =
+      root ? CellClassTableOf(h, CellsStations(h), CellsPlan(), CellsServed(), 2)
+           : CellClassTable{};
+  BroadcastCellClassTable(world, t);
+  const std::vector<std::int64_t> owner_row = {1, 2, 3};
+  const CellClassifier mine(cut.geometry, cut.grid, t, held, owner_row, 1.0);
+  const CellClassifier all(whole.geometry, whole.grid, t, held, owner_row, 1.0);
+  const auto same = [](const SampleKey &a, const SampleKey &b)
+  {
+    return std::tie(a.fixed, a.owner, a.run, a.slot_unit, a.run_unit, a.in_cover, a.wedge,
+                    a.clipped) == std::tie(b.fixed, b.owner, b.run, b.slot_unit, b.run_unit,
+                                           b.in_cover, b.wedge, b.clipped);
+  };
+  const OwnerCellsResult &res = cut.result;
+  REQUIRE(res.samples.size() == whole.result.samples.size());
+  for (std::size_t k = 0; k + 1 < res.sample_off.size(); k++)
+  {
+    const auto f0 = static_cast<std::size_t>(res.frame_off[k]);
+    for (auto i = res.sample_off[k]; i < res.sample_off[k + 1]; i++)
+    {
+      const OwnedSample &q = res.samples[static_cast<std::size_t>(i)];
+      const Point3 x = FromFace(res.frames[f0 + static_cast<std::size_t>(q.triangle)], q.x);
+      CHECK(same(mine.Key(q.owner, x), all.Key(q.owner, x)));
+    }
+  }
+  for (const Point3 &x : ports)
+  {
+    const PointOwner a = OwnerOfPoint(cut.geometry.g, cut.grid, x),
+                     b = OwnerOfPoint(whole.geometry.g, whole.grid, x);
+    CHECK((a.owner == b.owner && bits(a.distance, b.distance)));
+    const std::int32_t label = SampleLabelOf(cut.geometry, a.owner);
+    CHECK(same(mine.Key(label, x), all.Key(label, x)));
+  }
+  const DevicePieces a =
+      DevicePiecesOf(cut.geometry, t, held, owner_row, mine, 1.0, mesh.get());
+  const DevicePieces b =
+      DevicePiecesOf(whole.geometry, t, held, owner_row, all, 1.0, mesh.get());
+  REQUIRE(a.pieces.size() == b.pieces.size());
+  REQUIRE(a.sites.size() == b.sites.size());
+  for (std::size_t i = 0; i < a.pieces.size(); i++)
+  {
+    CHECK((a.pieces[i].segment == b.pieces[i].segment &&
+           a.pieces[i].owner == b.pieces[i].owner &&
+           a.pieces[i].first == b.pieces[i].first && a.pieces[i].last == b.pieces[i].last &&
+           same(a.pieces[i].key, b.pieces[i].key)));
+  }
+  for (std::size_t i = 0; i < a.sites.size(); i++)
+  {
+    CHECK((a.sites[i].x == b.sites[i].x && a.sites[i].in == b.sites[i].in &&
+           a.sites[i].out == b.sites[i].out && same(a.sites[i].key, b.sites[i].key)));
+  }
+  SegmentGrid grid(all_segments, whole.geometry.g.R);
+  CHECK_THROWS_AS(grid.Renumber(std::vector<std::int32_t>{1, 0}), std::logic_error);
+  if (!grid.Segments().empty())
+  {
+    CHECK_THROWS_AS(grid.Renumber(std::vector<std::int32_t>{}), std::logic_error);
+  }
+}
