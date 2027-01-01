@@ -123,15 +123,15 @@ TEST_CASE("IdentificationV2 Maxwell run THE INPUTS: the density of each part in 
   }
   const std::vector<MaxwellSolvedField> fields = {{parts[0].get(), parts[1].get()},
                                                   {parts[2].get(), parts[3].get()}};
+  const LibraryProcess process =
+      Version4Process(request, iodata.units.GetMeshLengthRelativeScale());
   const MaxwellRunInputs inputs =
-      MaxwellRunInputsOf(iodata, request, materials, surf, pmesh, fields);
+      MaxwellRunInputsOf(iodata, request, materials, surf, pmesh, fields, process);
   const SolvedRun &run = inputs.run;
   CHECK(run.options.run == StoreRunKind::kMaxwell);
   CHECK(run.volt == volt);
   REQUIRE(run.entries.size() == 1);
   CHECK(run.entries[0].index == 1);
-  const LibraryProcess process =
-      Version4Process(request, iodata.units.GetMeshLengthRelativeScale());
   REQUIRE(process.profile);
   const PassRadius radius = PassRadiusOf(iodata, process);
   CHECK(run.settings.models.t_um == kMatchingToleranceR * radius.R_um);
@@ -727,8 +727,8 @@ TEST_CASE_METHOD(
     one_rank = std::max(one_rank, 1.0 / c0_min);
   }
   CHECK_THAT(one_rank, WithinRel(std::sqrt(11.45), 1.0e-12));
-  const MaxwellRunInputs inputs =
-      MaxwellRunInputsOf(iodata, request, mat_op, surf, pmesh, fields);
+  const MaxwellRunInputs inputs = MaxwellRunInputsOf(iodata, request, mat_op, surf, pmesh,
+                                                     fields, RouteProcess(*route));
   CHECK(inputs.refractive_max == one_rank);
   const MaxwellServing served =
       ServeMaxwellRun(iodata, request, mat_op, surf, pmesh, *route, fields, raw, types, {});

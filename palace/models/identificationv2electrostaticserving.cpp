@@ -83,18 +83,29 @@ double InterfaceDensityAt(mfem::Coefficient &coefficient, mfem::ParMesh &mesh,
   return electromagnetics::TimeAverageWeight(false) * coefficient.Eval(T, ip);
 }
 
+const LibraryProcess &RouteProcess(const ServingRoute &route)
+{
+  if (!route.process)
+  {
+    throw std::logic_error(
+        "identification v2 serving: a route without the process the store "
+        "read checked (RouteIdentification keeps it)");
+  }
+  return *route.process;
+}
+
 SolvedRun ElectrostaticSolvedRun(const IoData &iodata, const ResponseCorrection &request,
                                  LaplaceOperator &laplace_op,
                                  const MaterialOperator &mat_op,
-                                 const SurfacePostOperator &surf, std::span<const Vector> V)
+                                 const SurfacePostOperator &surf, std::span<const Vector> V,
+                                 const LibraryProcess &process)
 {
   SolvedRun run;
   run.entries = owners::OwnerCellsTargetsOf(iodata, request.target_interfaces);
   run.density_degree = owners::DensityDegree(iodata);
   run.um_per_unit = iodata.units.Dimensionalize<Units::ValueType::LENGTH>(1.0) * 1.0e6;
   run.nm_per_unit = 1000.0 * run.um_per_unit;
-  const PassRadius radius = PassRadiusOf(
-      iodata, Version4Process(request, iodata.units.GetMeshLengthRelativeScale()));
+  const PassRadius radius = PassRadiusOf(iodata, process);
   run.settings.models.t_um = kMatchingToleranceR * radius.R_um;
   run.settings.models.length_scale = 1.0 / run.um_per_unit;
   run.settings.models.walk.tau = kInFaceToleranceOverR * radius.R;
@@ -588,8 +599,9 @@ ServeElectrostaticRun(const IoData &iodata, const ResponseCorrection &request,
         "identification v2 serving: raw energies of {} sources for {} solved sources",
         raw.size(), V.size()));
   }
-  const SolvedRun run = ElectrostaticSolvedRun(iodata, request, laplace_op,
-                                               laplace_op.GetMaterialOp(), surf, V);
+  const SolvedRun run =
+      ElectrostaticSolvedRun(iodata, request, laplace_op, laplace_op.GetMaterialOp(), surf,
+                             V, RouteProcess(route));
   mfem::ParFiniteElementSpace &h1 = laplace_op.GetH1Space().Get();
   std::vector<std::unique_ptr<mfem::ParGridFunction>> potentials;
   std::vector<SolvedPart> parts;

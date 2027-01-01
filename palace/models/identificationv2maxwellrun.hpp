@@ -101,7 +101,8 @@ std::string MaxwellRouteRefusalAtLoad(const IoData &iodata,
 MaxwellRunInputs MaxwellRunInputsOf(const IoData &iodata, const ResponseCorrection &request,
                                     const MaterialOperator &mat_op,
                                     const SurfacePostOperator &surf, mfem::ParMesh &mesh,
-                                    std::span<const MaxwellSolvedField> fields);
+                                    std::span<const MaxwellSolvedField> fields,
+                                    const LibraryProcess &process);
 
 // THE FACES OF PORT-IN-CELL (QM9 (A); contract 5): the boundary attributes of the lumped
 // ports (every element's), the wave ports, the Floquet ports, the absorbing (Farfield)

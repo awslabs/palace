@@ -113,12 +113,19 @@ void WriteServedOwnersTable(const std::string &path, const ServedSolve &solve,
 // parts in order). A target entry asking for flux recovery, or a sample that does not map
 // into its boundary element, is a std::runtime_error of the density (told on every rank
 // by the ledgers). `laplace_op`, `mat_op`, `surf` and `V` (true dofs, Palace's units)
-// outlive every use of the density.
+// outlive every use of the density. `process`: the library's, as the route keeps it
+// (RouteProcess): the pass radius (R, R_um, hence t) is formed from it, no index read.
 SolvedRun ElectrostaticSolvedRun(const IoData &iodata, const ResponseCorrection &request,
                                  LaplaceOperator &laplace_op,
                                  const MaterialOperator &mat_op,
-                                 const SurfacePostOperator &surf,
-                                 std::span<const Vector> V);
+                                 const SurfacePostOperator &surf, std::span<const Vector> V,
+                                 const LibraryProcess &process);
+
+// THE PROCESS A RUN READS AFTER ITS SOLVE: the one the store read checked, kept with the
+// route (ServingRoute::process), never the index read again, so an index changed or
+// removed under the run moves none of it (the pass radius R and R_um, hence t; a Maxwell
+// run's metal thickness for its feet). std::logic_error: a route without it.
+const LibraryProcess &RouteProcess(const ServingRoute &route);
 
 // ONE SOURCE'S SOLVED PART: its potential in volts (the caller's, on the H1 space) and
 // its raw energies by the target entries: raw_total the field energy, raw_entry[e] the

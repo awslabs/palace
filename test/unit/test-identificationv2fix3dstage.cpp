@@ -35,6 +35,8 @@
 #include <catch2/matchers/catch_matchers_string.hpp>
 #include "fixtures.hpp"
 #include "identificationv2fix3dtesting.hpp"
+#include "models/identificationv2.hpp"
+#include "models/identificationv2electrostaticserving.hpp"
 #include "models/identificationv2servingplacing.hpp"
 #include "models/identificationv2servingplacingpass.hpp"
 #include "models/surfaceresponseidentification.hpp"
@@ -1223,4 +1225,46 @@ TEST_CASE_METHOD(palace::test::PerRankTempDir,
         "archive other than the one its entry.json pins: changed since it was written), 1 "
         "of them UNREADABLE (the file not on disk or not readable), the first 3d/a: their "
         "owners passed on to the next candidate in rank");
+}
+
+TEST_CASE_METHOD(
+    palace::test::PerRankTempDir,
+    "IdentificationV2 fix3d stage THE PASS RADIUS AFTER THE SOLVE FROM THE ROUTE'S "
+    "PROCESS: the index removed after the load, R and R_um (hence t) formed from "
+    "the process the route keeps equal the load's by their bits; the index read "
+    "again would give the radius of no library",
+    "[identificationv2][Serial][Parallel]")
+{
+  const auto store = temp_dir / "store";
+  fs::create_directories(temp_dir);
+  fs::copy(StoreDir(), store, fs::copy_options::recursive);
+  StoreReadOptions options;
+  options.developer = true;
+  const auto index = ReadStoreIndex(store, options);
+  REQUIRE(!index.refusal);
+  const LibraryProcess load =
+      ProcessOfStoreIndex(index.fields, 1.0);  // SeamOf's, the load's
+  Seam seam = SeamOf(MPI_COMM_WORLD, temp_dir / "world", store);
+  REQUIRE(fs::remove(store / "process-library.json"));  // between the load and the serving
+  const PassRadius kept = PassRadiusOf(seam.iodata, RouteProcess(*seam.route));
+  const PassRadius at_load = PassRadiusOf(seam.iodata, load);
+  Mpi::Print(MPI_COMM_WORLD,
+             "fix3d stage the run's radius after the solve: R {:.17g}, {:.17g} um\n",
+             kept.R, kept.R_um);
+  CHECK(std::bit_cast<std::uint64_t>(kept.R) == std::bit_cast<std::uint64_t>(at_load.R));
+  CHECK(std::bit_cast<std::uint64_t>(kept.R_um) ==
+        std::bit_cast<std::uint64_t>(at_load.R_um));
+  CHECK(at_load.R_um > 0.0);
+  const LibraryProcess &process = RouteProcess(*seam.route);
+  REQUIRE((process.profile && load.profile));
+  CHECK(
+      std::bit_cast<std::uint64_t>((*process.profile)[0]) ==
+      std::bit_cast<std::uint64_t>((*load.profile)[0]));  // the metal thickness (the feet)
+  // The fault the kept process removes: the index read again is refused, its process empty
+  // (no profile: a Maxwell run's stop; the radius of no library, which on this fixture is
+  // the library's own 1.9 um).
+  REQUIRE(ReadStoreIndex(store, options).refusal);
+  CHECK(!LibraryProcess{}.profile);
+  ServingRoute none;
+  CHECK_THROWS_AS(RouteProcess(none), std::logic_error);
 }
