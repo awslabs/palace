@@ -4,6 +4,8 @@
 #ifndef PALACE_LINALG_SCHUR_SOLVER_HPP
 #define PALACE_LINALG_SCHUR_SOLVER_HPP
 
+#include <algorithm>
+#include <complex>
 #include <type_traits>
 #include <vector>
 #include <mfem.hpp>
@@ -12,6 +14,39 @@
 
 namespace palace
 {
+
+// The entries of a vector of the solves on the host, and back.
+inline void HostGet(const mfem::Vector &x, std::vector<double> &out)
+{
+  const double *p = x.HostRead();
+  out.assign(p, p + x.Size());
+}
+
+inline void HostGet(const ComplexVector &x, std::vector<std::complex<double>> &out)
+{
+  const double *r = x.Real().HostRead(), *i = x.Imag().HostRead();
+  out.resize(x.Size());
+  for (int j = 0; j < x.Size(); j++)
+  {
+    out[j] = {r[j], i[j]};
+  }
+}
+
+inline void HostSet(mfem::Vector &x, const std::vector<double> &in)
+{
+  double *p = x.HostWrite();
+  std::copy(in.begin(), in.end(), p);
+}
+
+inline void HostSet(ComplexVector &x, const std::vector<std::complex<double>> &in)
+{
+  double *r = x.Real().HostWrite(), *i = x.Imag().HostWrite();
+  for (std::size_t j = 0; j < in.size(); j++)
+  {
+    r[j] = in[j].real();
+    i[j] = in[j].imag();
+  }
+}
 
 //
 // A sparse symmetric matrix A = [A_II, A_IS; A_SI, A_SS] factored for its Schur complement

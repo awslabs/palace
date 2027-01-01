@@ -122,6 +122,16 @@ struct GridEntry
   T v;
 };
 
+// The trailing block from row and column offset of a symmetric matrix on a grid (F, the
+// local part of this process, of which the lower triangle is referenced), to the processes
+// of a grid of its size: the local part there, both triangles. from is null on a process
+// outside its communicator, whose processes are the first of comm, or a part of them.
+// Collective on comm.
+template <typename T>
+std::vector<T> ReleaseTrailing(MPI_Comm comm, const BlockCyclicGrid *from,
+                               const std::vector<T> &F, int offset,
+                               const BlockCyclicGrid &to);
+
 // The BLACS context of the process grid of a BlockCyclicGrid while in scope (with
 // ScaLAPACK; without it, the grid is one process and there is none). Collective.
 class BlacsContext
