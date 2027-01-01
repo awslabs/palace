@@ -1277,6 +1277,10 @@ ServedEnergies ServeEnergies(mfem::ParMesh &mesh, const ServingRoute &route,
   std::vector<std::int64_t> fallback;  // (owner, part or -1: every part, its cause)
   try
   {
+    if (settings.models_given_back)  // after that give-back (a throw: stopped below)
+    {
+      settings.models_given_back();
+    }
     for (std::size_t i = 0; i < block.size(); i++)
     {
       const auto &s = served[i];
