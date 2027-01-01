@@ -227,6 +227,7 @@ ChangedRun ServeChanged(const fs::path &dir,
 {
   MPI_Comm comm = MPI_COMM_WORLD;
   const auto store = dir / "store";
+  fs::create_directories(dir);
   fs::copy(StoreDir(), store, fs::copy_options::recursive);
   const auto at = [&](ChangeAt w)
   {
