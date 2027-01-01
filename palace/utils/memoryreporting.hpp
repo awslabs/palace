@@ -42,6 +42,15 @@ MemoryStats ComputeNodeMemoryStats(std::string label, long local_value, MPI_Comm
 // memory, or less under the limit of a control group of this process (Linux).
 long GetNodeMemoryLimit();
 
+// The share of a node's memory a run takes at most: the environment's adaptive sampling
+// stops before a sample would take more, and a hierarchical condensation keeps its leaves
+// on their processes rather than rebalance them past it.
+inline constexpr double kNodeMemoryFraction = 0.9;
+
+// The fullest node's sum over its processes of bytes, as a share of the least memory limit
+// of the nodes (GetNodeMemoryLimit), or 0 when that is not known. Collective.
+double NodeMemoryShare(long bytes, MPI_Comm comm);
+
 // Whether on every node, the sum over its processes of their peak memory and extra bytes
 // more each is within fraction of the least memory limit of the nodes (GetNodeMemoryLimit),
 // which is true when it is not known. Collective.

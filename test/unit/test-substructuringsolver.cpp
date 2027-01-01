@@ -8729,7 +8729,8 @@ TEST_CASE("HierarchicalSchurSolver with its factors kept solves as MUMPS does",
   // over, and refactored; for K + M scaled, complex symmetric and real symmetric positive
   // definite, and K - sigma_d (1 - 0.01i) M, whose fronts take 2 x 2 pivots (blocks of 16),
   // also with the leaves in block low-rank form within 1e-14 (the fronts are dense); with
-  // leaves of one process, and of two, rebalanced onto other processes and refactored.
+  // leaves of one process, and of two, rebalanced onto other processes and refactored, and
+  // kept there by a rebalance that no node can hold.
   const int nx = GENERATE(4, 12), leaf_procs = GENERATE(1, 2);
   CAPTURE(nx, leaf_procs);
   auto pmesh = MakeSplitCube(nx);
@@ -8903,6 +8904,18 @@ TEST_CASE("HierarchicalSchurSolver with its factors kept solves as MUMPS does",
       }
       CHECK(engine.LeafProcesses() == ((Mpi::Rank(comm) < nl - 1) ? 1 : nranks - (nl - 1)));
       check("rebalanced");
+      engine.RebalanceLeaves(std::vector<int>(processes.rbegin(), processes.rend()), -1.0);
+      for (auto *f : {static_cast<SchurFactorization<T> *>(&engine),
+                      static_cast<SchurFactorization<T> *>(&mumps)})
+      {
+        for (auto &v : f->Values())
+        {
+          v *= T(2.0);
+        }
+        f->Refactor();
+      }
+      CHECK(engine.LeafProcesses() == ((Mpi::Rank(comm) < nl - 1) ? 1 : nranks - (nl - 1)));
+      check("kept on their processes");
     }
   };
   run(1.0, std::complex<double>(1.0, 0.1), false);
