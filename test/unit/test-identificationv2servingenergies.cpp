@@ -2003,4 +2003,52 @@ TEST_CASE("IdentificationV2 serving A READ CELL FORM WITHOUT ITS SUB-SLOT AT THE
   CHECK(told.find("the cell form holds no sub-slot 0") != std::string::npos);
 }
 
+TEST_CASE(
+    "IdentificationV2 serving THE SECTION PASS CONSUMES THE AMPLITUDES: no station the "
+    "walk formed keeps them; a read cell form's p + 1 stations carry its energy",
+    "[identificationv2][Serial][Parallel]")
+{
+  // The serving's own walk settings: at the section hook every station and field whose
+  // energies the walk formed keeps no amplitudes, and has a cell energy exactly where its
+  // build's cell form is read and it is a p + 1 station (set 0). The store's section holds
+  // no cell form, so here none has one; the walk's forming of it is the stations' cases'.
+  const auto s = SectionHomeRuns();
+  const std::vector<double> excitation = {1.0, 1.0};
+  const ServingRunSettings settings = {Settings(), 4, 1.9};
+  auto serial = DeviceBox(6);
+  mfem::ParMesh mesh(MPI_COMM_WORLD, serial);
+  DeviceFields fields(mesh);
+  std::array<double, 4> n = {};  // formed; with amplitudes; with a cell energy; read set 0
+  ServeEnergies(mesh, s.route, Mpi::Root(mesh.GetComm()) ? s.plan : ServingPlan(),
+                Options(), fields.pointers, excitation, settings, {}, excitation.size(),
+                [&](const SectionPass &pass)
+                {
+                  for (const auto &app : pass.applications)
+                  {
+                    const auto &at = pass.stations.at(app.stretch).stations;
+                    const auto b =
+                        pass.held.builds.find(pass.stretches.at(app.stretch).build);
+                    const bool read = b != pass.held.builds.end() &&
+                                      b->second.cell.state == CellState::kRead;
+                    for (std::size_t j = 0; j < app.stations.size(); j++)
+                    {
+                      for (const auto &x : app.stations[j].fields)
+                      {
+                        if (!x.energies.empty())
+                        {
+                          n[0] += 1.0, n[1] += x.amplitudes.empty() ? 0.0 : 1.0;
+                          n[2] += x.cell.has_value() ? 1.0 : 0.0;
+                          n[3] += (read && at.at(j).set == 0) ? 1.0 : 0.0;
+                        }
+                      }
+                    }
+                  }
+                });
+  Mpi::GlobalSum(4, n.data(), mesh.GetComm());
+  CAPTURE(n[0], n[1], n[2], n[3]);
+  CHECK(n[0] > 0.0);
+  CHECK(n[1] == 0.0);
+  CHECK(n[2] == n[3]);
+}
+
 }  // namespace palace::identv2
