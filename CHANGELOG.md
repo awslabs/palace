@@ -2123,16 +2123,17 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     places) at triangle budgets the stage's own argument sets, every served record equal to
     the bit across budgets and to one rank's serving; the key's pass by energy (every owner
     kept under the product's constants on this small device; under constants that let the
-    line act and a density that empties one placement's region, that placement read raw,
-    counted and estimated, the other seven equal to the bit); the section runs at every rank
+    line act and a density that empties one placement's region, that placement read raw and
+    counted, the other seven equal to the bit; with a second region emptied further, one
+    owner sampled and the estimate equal to its hand sum with its sign); the section runs at every rank
     count equal to the bit; the per-part block on two parts of distinct contact readings and
     records; the window stored NOT-BUILT read raw and counted, never a stop; a build re-made
     while the stage holds it stopping the run at the served builds' second read, by name;
     and the driver end to end, electrostatic, eigenmode (a 20 nH lumped port) and driven (a
     50-ohm port at 5 GHz), every table against a kept reference
     (`test/data/identificationv2/fix3d/expected-*/`, 126,562 B; the fixture with them
-    11,868,456 B) at a bound per table read
-    from eight runs of one binary. The plan case pins the mesh's triangles by attribute and
+    11,868,456 B) at a bound per table (in the Maxwell runs' and owners' tables, per column
+    class) read from eight runs of one binary. The plan case pins the mesh's triangles by attribute and
     its two conductors. No Palace code or output changes.
 
   - THE DEVICE-CUT BUILDERS' FOLLOW-UP (ruling P10BC-R70; lane idv2-p10f): THE PROBE OF A
