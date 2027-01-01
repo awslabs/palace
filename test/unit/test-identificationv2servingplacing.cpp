@@ -525,4 +525,44 @@ TEST_CASE("IdentificationV2 placing: the entries' lines of 3D owners alone, of o
   }
 }
 
+// AN ENTRY'S HOLDER OF NEGATIVE THIN ENERGY (a ledger's signed sums can leave an owner's
+// energy on a row below 0) ranks as 0 on the entry's own line. 8 owners, eps 1/8, the
+// field's count 0; SA 1000 on owners 0 and 1 (the Types' line keeps them alone). The
+// unboxed entry is held by owners 4 to 7 at 8, 3, 1.5 and -4, its near-edge energy 16 (bar
+// 2): its line keeps owners 4 and 5, those left hold 1.5 by their positive parts, and the
+// decision is that of owner 7 at 0. A line on the signed energies would keep owner 4 alone
+// (those left would sum to 0.5) and leave 4.5 of positive parts.
+TEST_CASE("IdentificationV2 placing: an entry's holder of negative thin energy ranks as 0 "
+          "on the entry's own line; those left hold at most eps N_e by positive parts",
+          "[identificationv2][Serial]")
+{
+  const auto keys = Keys(8);
+  const std::vector<double> sa = {1000.0, 1000.0, 0.5, 0.5, 8.0, 3.0, 1.5, -4.0};
+  const PlacingTypes types = OneType(sa, owners::ExactSum(sa) + 10.0);
+  std::vector<PlacingColumn> targets(1);
+  targets[0].thin = {0.0, 0.0, 0.0, 0.0, 8.0, 3.0, 1.5, -4.0};
+  targets[0].holds = HeldWhereNotZero(targets[0].thin);
+  targets[0].near_edge = 16.0;
+  std::vector<PlacingColumn> at_zero = targets;
+  at_zero[0].thin[7] = 0.0;  // owner 7 still holds the region
+  const PlacingConstants constants = {0.125, 32, 0};
+  const FieldPlacing f = PlaceByEnergy(keys, types, {}, targets, constants);
+  const FieldPlacing g = PlaceByEnergy(keys, types, {}, at_zero, constants);
+  REQUIRE(f.whole == PlacedWhole::kNo);
+  CHECK(f.target_kept == std::vector<std::uint8_t>{0, 0, 0, 0, 1, 1, 0, 0});
+  CHECK(f.target_beyond_types == 2);
+  CHECK(f.kept == 4);
+  CHECK((f.state == g.state && f.p == g.p && f.target_kept == g.target_kept));
+  std::vector<double> left, not_placed;
+  for (std::size_t o = 0; o < keys.size(); o++)
+  {
+    const double positive = std::max(targets[0].thin[o], 0.0);
+    left.push_back((f.target_kept[o] == 0) ? positive : 0.0);
+    not_placed.push_back((f.state[o] == Placed::kNot) ? positive : 0.0);
+  }
+  CHECK(owners::ExactSum(left) == 1.5);
+  CHECK(owners::ExactSum(left) <= constants.eps * targets[0].near_edge);
+  CHECK(owners::ExactSum(not_placed) <= constants.eps * targets[0].near_edge);
+}
+
 }  // namespace palace
