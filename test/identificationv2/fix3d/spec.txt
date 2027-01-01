@@ -1,0 +1,49 @@
+# Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
+# SPDX-License-Identifier: Apache-2.0
+# THE DEVICE FIX3D-A (synthetic; no chip data; lengths in um), read by
+# examples/surface_response_identification/synthetic_layouts.jl: a box 120 x 100 um, substrate
+# 30 deep, vacuum 30 high; the ground plane (attribute 5) to the box faces with a pocket 60 x 40,
+# two ground fingers 4 x 6 from its x walls and a round hole r 8 at (0, 36) (three arcs); the
+# island (attribute 9) 36 x 16 centred; a port face (attribute 20) 4 x 12 from the island's top
+# edge to the pocket wall; mesh size 2.0 at the metal, 10.0 far.
+layout fix3d-a
+box 60 50 30 30
+size 2.0 10.0
+polygon 5
+v -60 -50
+v 60 -50
+v 60 50
+v -60 50
+close
+hole
+v -30 -20
+v 30 -20
+v 30 -2
+v 24 -2
+v 24 2
+v 30 2
+v 30 20
+v -30 20
+v -30 2
+v -24 2
+v -24 -2
+v -30 -2
+close
+hole
+arc 8 36 0 36
+arc -4 42.9282032303 0 36
+arc -4 29.0717967697 0 36
+close
+polygon 9
+v -18 -8
+v 18 -8
+v 18 8
+v -18 8
+close
+port 20
+v -2 8
+v 2 8
+v 2 20
+v -2 20
+close
+end

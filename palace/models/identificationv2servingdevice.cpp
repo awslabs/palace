@@ -199,7 +199,7 @@ std::string DeviceCellRulesStage(MPI_Comm comm, std::size_t f,
 // The rules' build on every rank, or a stop told on every rank: cells cut for another mesh
 // than the space's (their pieces reach that mesh's elements only), or a refusal of the
 // build on any rank (a rank's list is its own share: its refusals are its own). The build
-// returns the held rules or, streamed, the energies of its integrands.
+// returns the streamed energies of its integrands.
 template <typename Build>
 auto DeviceCellRulesBy(const mfem::ParFiniteElementSpace &fespace, const DeviceCells &cells,
                        const Build &build)
@@ -660,45 +660,6 @@ std::vector<std::uint8_t> RecordsServedOf(MPI_Comm comm,
   return served;
 }
 
-cutcell::PartitionCellRules DeviceCellRules(const mfem::ParFiniteElementSpace &fespace,
-                                            const DeviceCells &cells, std::size_t f,
-                                            bool axisymmetric)
-{
-  const auto started = std::chrono::steady_clock::now();  // its stage line (WR-R34 (2))
-  auto rules =
-      DeviceCellRulesBy(fespace, cells,
-                        [&]
-                        {
-                          return cutcell::BuildPartitionCellRules(
-                              fespace, cells.segments, cells.radius, cells.tie_tolerance,
-                              cells.slots, axisymmetric, cells.scale);
-                        });
-  MPI_Comm comm = fespace.GetComm();
-  PrintServingStage(comm, DeviceCellRulesStage(comm, f, rules.work), started);
-  return rules;
-}
-
-cutcell::PartitionCellRules DeviceCellRules(const mfem::ParFiniteElementSpace &fespace,
-                                            const DeviceCells &cells, std::size_t f,
-                                            cutcell::PartitionCellRules &&held,
-                                            const DeviceCells &held_cells,
-                                            bool axisymmetric)
-{
-  const auto started = std::chrono::steady_clock::now();  // its stage line (WR-R34 (2))
-  auto rules =
-      DeviceCellRulesBy(fespace, cells,
-                        [&]
-                        {
-                          return cutcell::RebuildPartitionCellRules(
-                              fespace, cells.segments, cells.radius, cells.tie_tolerance,
-                              cells.slots, std::move(held), held_cells.segments,
-                              held_cells.slots, axisymmetric, cells.scale);
-                        });
-  MPI_Comm comm = fespace.GetComm();
-  PrintServingStage(comm, DeviceCellRulesStage(comm, f, rules.work), started);
-  return rules;
-}
-
 namespace
 {
 
@@ -763,51 +724,6 @@ void SetDeviceCellRecords(const std::vector<std::array<double, 2>> &e,
 }
 
 }  // namespace
-
-void DeviceCellEnergies(const mfem::ParFiniteElementSpace &fespace,
-                        const cutcell::CellIntegrand &q,
-                        const cutcell::Permittivity &epsilon, const DeviceCells &cells,
-                        double to_joule, std::size_t f, std::vector<ServedRecord> &records,
-                        bool axisymmetric)
-{
-  const auto rules = DeviceCellRules(fespace, cells, f, axisymmetric);
-  DeviceCellEnergies(rules, fespace, q, epsilon, cells.record, to_joule, f, records);
-}
-
-void DeviceCellEnergies(const cutcell::PartitionCellRules &rules,
-                        const mfem::ParFiniteElementSpace &fespace,
-                        const cutcell::CellIntegrand &q,
-                        const cutcell::Permittivity &epsilon,
-                        const std::vector<std::int64_t> &record, double to_joule,
-                        std::size_t f, std::vector<ServedRecord> &records,
-                        const cutcell::ReferenceValueTable *gradients)
-{
-  const auto started = std::chrono::steady_clock::now();  // its stage line (WR-R25 (A))
-  EnergyScaleOrThrow(to_joule);
-  MPI_Comm comm = fespace.GetComm();
-  StopOnAnyRank(comm, SlotRecordsRefusal(comm, record, rules.slots, f, records));
-  const std::size_t past_before = gradients ? gradients->PastCap() : 0;
-  const auto e = cutcell::ApplyPartitionCellRules(rules, fespace, q, epsilon);
-  // The rule points the integrand's table of gradients evaluated past its bound, summed
-  // over the ranks (each such point is evaluated as before: slower, not different).
-  auto past = static_cast<std::int64_t>(gradients ? gradients->PastCap() - past_before : 0);
-  if (gradients != nullptr)
-  {
-    Mpi::GlobalSum(1, &past, comm);
-  }
-  if (Mpi::Root(comm))
-  {
-    SetDeviceCellRecords(e, record, to_joule, records);
-  }
-  PrintServingStage(
-      comm,
-      (gradients != nullptr)
-          ? fmt::format("the device cells' energies, part {} (rule points past the kept "
-                        "gradients' bound: {})",
-                        f, past)
-          : fmt::format("the device cells' energies, part {}", f),
-      started);
-}
 
 StreamedDeviceCellCounts DeviceCellEnergiesStreamed(
     const mfem::ParFiniteElementSpace &fespace, std::span<const cutcell::CellIntegrand> q,

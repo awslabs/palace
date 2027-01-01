@@ -249,21 +249,29 @@ std::array<double, 6> MeshVertexBox(mfem::ParMesh &mesh, double length_scale);
 // of the walk, and THE CLIP BAR: a station whose wall no piece covers over more than
 // delta_out is CLIPPED); length_scale: um to the mesh's unit; t_um the matching tolerance
 // (um; the contact runs' readable bar 2 t, ContactReadable: rulings WR-R27, WM-R12).
+// consume_amplitudes: a station's amplitudes at a field are dropped once its energies are
+// formed; their one later reader, the run's cell form energy, reads the p + 1 stations
+// (set 0) of a build whose cell form is read (D-READ), whose term (OwnedCellEnergy over the
+// owned slot 0) is formed first.
 struct StationWalkSettings
 {
   double tau = 0.0, delta_out = 0.0, length_scale = 1.0, t_um = 0.0;
+  bool consume_amplitudes = false;
 };
 
 // ONE STATION AT ONE FIELD (design note 4.1, 7.4): the load b (one value a knot; emptied
 // once the K-vector is formed from it: Q3, ruling WR-R58), the
 // K-vector a = (alpha, beta) in the stored row order, the energies per interface type over
-// the owned slot 0 (J per 1-um slice). A STATION: CLIPPED when its uncovered wall length
+// the owned slot 0 (J per 1-um slice); `cell`, the cell form's energy over the owned slot 0
+// where it is formed in the walk (consume_amplitudes; the amplitudes then emptied). A
+// STATION: CLIPPED when its uncovered wall length
 // (um) exceeds the clip bar (ruling BR-R1 (2a) = P10BC-R15: left out of the sums, counted;
 // the fallback is commit p7-7's); per field its values.
 struct StationField
 {
   std::vector<double> load, amplitudes;
   std::vector<TypeEnergy> energies;
+  std::optional<double> cell;
 };
 struct StationRecord
 {
@@ -364,6 +372,18 @@ struct SectionIntegrand
       foot;
 };
 
+// THE HOLDERS MADE IN ONE APPLICATION OF THE SECTIONS (a memory count in bytes, log only:
+// no value, count or choice reads it), a rank's, each as its vectors' sizes at its
+// largest: the seeds and their records, the walked pieces with their cells' visits, the
+// values' exchange's records sent and got, the pieces by owned item, the walk's and the
+// locator's tables; `at_exchange`: the seeds, their records and the walked lists still held
+// (their capacities) when the values' exchange starts.
+struct SectionApplicationBytes
+{
+  double seeds = 0.0, walked = 0.0, sent = 0.0, got = 0.0, pieces = 0.0, tables = 0.0,
+         at_exchange = 0.0;
+};
+
 // THE SECTIONS AT THEIR STATIONS OF THIS RANK'S BLOCK (design note 7.3, 7.4, 19.6): per
 // stretch the owner rank holds (rank_of), each station's wall placed and cut into its
 // sub-segments, each group's reading points as probes 2 tau long along +e_z; each item
@@ -375,13 +395,14 @@ struct SectionIntegrand
 // item's pieces by (t0, t1) and assembles b in the fixed order: BIT-EQUAL at every rank
 // count and partition given the same field. `excitation`: per field its largest potential
 // (the group spread's bar). Scalar fields; with `integrand` any fields it reads
-// (`excitation` then unread: it may be empty). Collective.
+// (`excitation` then unread: it may be empty). `bytes`: its holders' bytes (log only;
+// null: not counted). Collective.
 std::vector<StretchApplication> ApplySectionsAtStations(
     mfem::ParMesh &mesh, const std::vector<SectionStretch> &stretches,
     std::span<const int> rank_of, const std::vector<StretchStations> &stations,
     const HeldEntries &held, std::span<const mfem::ParGridFunction *const> fields,
     std::span<const double> excitation, const StationWalkSettings &settings,
-    const SectionIntegrand &integrand = {});
+    const SectionIntegrand &integrand = {}, SectionApplicationBytes *bytes = nullptr);
 
 // THE BINARY64 DEVELOPER DUMP OF THE SECTIONS (design note 14, T18-a; ruling P7-R13; the 3D
 // form's OwnerDumpFiles, followed): one OwnerDumpRecord a served station and field (owner,
