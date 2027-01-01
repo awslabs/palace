@@ -4125,6 +4125,14 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     prints the slowest process's seconds in its own block of entry files with that process,
     the median block's seconds, the most file operations of one process and the root's own
     parse and checks of the entries.
+  - THE LAST FIELD BATCH OF A MAXWELL RUN ON A CLEAN BASE, AND THE PREPARED WALLS RELEASED
+    WITH THEIR STAGE (identification v2's route alone): before a driven or eigenmode run's
+    last batch of fields is served, and before an electrostatic run's serving, the driver
+    releases the error estimator (its operators, their vectors and the projector's solver);
+    the error indicators are kept. A batch that fills at the run's last field is served
+    after that field's error indicator instead of before. The stored models' prepared 3D
+    walls are released at that stage's end instead of the batch's. No output changes; a run
+    without the route runs as before.
 
 #### Bug Fixes
 

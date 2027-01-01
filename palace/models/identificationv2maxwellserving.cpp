@@ -1269,6 +1269,9 @@ ChunkConsumer MaxwellChunkConsumer(MaxwellServingState &state)
         state.conductors_at.emplace_back(all[k], all[k + 1]);
       }
       std::sort(state.conductors_at.begin(), state.conductors_at.end());
+      // THE STAGE'S END: no later round, nor the section pass, the ledgers or the rules,
+      // reads a prepared wall (they read the reads): released before the stage's give-back.
+      state.walls.clear();
       return;
     }
     if (!state.feet)

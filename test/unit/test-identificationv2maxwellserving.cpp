@@ -10,6 +10,7 @@
 #include <limits>
 #include <map>
 #include <memory>
+#include <set>
 #include <string>
 #include <vector>
 #include <fmt/format.h>
@@ -1378,6 +1379,76 @@ TEST_CASE("IdentificationV2 Maxwell serving ServeStoredModels AT TRIANGLE BUDGET
         CHECK(SameServing(out[k][i], out.back()[i]));
       }
     }
+  }
+}
+
+TEST_CASE("IdentificationV2 Maxwell serving THE PREPARED WALLS: held from round to round "
+          "of the stored models' stage, released at its last call",
+          "[identificationv2][Serial][Parallel]")
+{
+  // MaxwellChunkConsumer prepares a build's wall where a placement of it is first read and
+  // keeps it for the stage's later rounds (the two builds of the six central placements,
+  // read a placement a round at the budget 1, all at once unbounded); its last call
+  // releases them: nothing after the stage reads a wall.
+  MPI_Comm comm = MPI_COMM_WORLD;
+  const auto index = ReadStoreIndex(MaxwellStore(), MaxwellOptions());
+  const auto settings = MaxwellSettings();
+  HeldEntries held;
+  auto block =
+      Mpi::Root(comm) ? CentralPlacements(held, 6) : std::vector<ServedPlacement>();
+  const auto mesh = LevelBox(comm, false);
+  mfem::ND_FECollection nd(2, 3);
+  mfem::ParFiniteElementSpace space(mesh.get(), &nd);
+  mfem::ParGridFunction E(&space);
+  mfem::VectorFunctionCoefficient field(3, BoxField);
+  E.ProjectCoefficient(field);
+  const MaxwellFieldParts parts[1] = {{&E, nullptr}};
+  WalkMesh walk(*mesh);
+  const MaxwellFeet feet;  // these walls hold no R2.3 segment
+  for (const std::int64_t budget : {std::int64_t{1}, kServingTriangleBudget})
+  {
+    CAPTURE(budget);
+    auto block_copy = block;
+    auto held_copy = held;
+    MaxwellServingState state = {walk, parts, settings.walk.tau, &feet, {}, {}, {}};
+    state.t_um = settings.t_um;
+    ServingSettings s = settings;
+    s.triangle_budget = budget;
+    const ChunkConsumer serve = MaxwellChunkConsumer(state);
+    std::set<std::string> builds_read;  // this rank's: the walls the stage must hold
+    std::size_t most_held = 0, reading_calls = 0, last_calls = 0, held_at_last = 1;
+    const ChunkConsumer probe = [&](const WalkedChunk &chunk)
+    {
+      bool reads = false;
+      for (std::size_t p = 0; !chunk.last && p < chunk.placements.size(); p++)
+      {
+        if (chunk.walked.offsets.at(p) != chunk.walked.offsets.at(p + 1))
+        {
+          builds_read.insert(chunk.placements[p].build);
+          reads = true;
+        }
+      }
+      reading_calls += reads ? 1 : 0;
+      serve(chunk);
+      if (chunk.last)
+      {
+        last_calls++, held_at_last = state.walls.size();
+      }
+      most_held = std::max(most_held, state.walls.size());
+    };
+    const std::vector<const mfem::ParGridFunction *> none;
+    ChunkRounds rounds;
+    ServeStoredModels(*mesh, block_copy, held_copy, MaxwellStore(), index, MaxwellOptions(),
+                      none, {}, s, probe, &rounds);
+    CHECK(last_calls == 1);
+    CHECK(held_at_last == 0);  // released at the stage's last call
+    CHECK(state.walls.empty());
+    CHECK(most_held == builds_read.size());  // every wall read was held to the last round
+    double counts[2] = {static_cast<double>(builds_read.size()),
+                        static_cast<double>(reading_calls)};
+    Mpi::GlobalSum(2, counts, comm);
+    CHECK(counts[0] >= 2.0);                           // both builds read somewhere
+    CHECK(((budget == 1) ? counts[1] >= 2.0 : true));  // several reading rounds
   }
 }
 

@@ -255,6 +255,8 @@ struct MaxwellServingState
   std::span<const MaxwellFieldParts> fields;
   double tau = 0.0;
   const MaxwellFeet *feet = nullptr;
+  // The builds' prepared walls: held from round to round of the stored models' stage,
+  // released at its last call (MaxwellChunkConsumer): no later step reads a wall.
   MaxwellHeldWalls walls;
   std::vector<MaxwellPlacementRead> reads;
   std::vector<double> amax;
