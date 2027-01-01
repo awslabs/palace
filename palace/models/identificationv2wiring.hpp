@@ -267,10 +267,14 @@ struct Version4Run
   std::filesystem::path store;
   StoreRunKind run = StoreRunKind::kElectrostatic;
 };
-// The process of the configured Version-4 index (ProcessOfStoreIndex on P7's ReadStoreIndex
-// with the request's developer flag); a refused index gives no process (the load check has
-// refused it by name; the lookup's read refuses it again).
-LibraryProcess Version4Process(const ResponseCorrection &request, double length_scale);
+// The process of the configured Version-4 index AT THE LOAD (ProcessOfStoreIndex on P7's
+// ReadStoreIndex with the request's developer flag): the root reads the index once and
+// broadcasts its MatchingRadius and Fabrication as JSON text, so that the process is the
+// same on every process by construction. Collective. A read the root's reader refuses or
+// throws is a named stop on every process (mfem::ErrorException) before the solve, with
+// the index's path and the reader's words: no run goes on with an empty process.
+LibraryProcess Version4Process(const ResponseCorrection &request, double length_scale,
+                               MPI_Comm comm);
 
 // What the root keeps for the lookup once the seam's stages are released: the owners
 // handed, the stations handed (a4 (2)), P1's kept chains, a1's sheets per layer (a2's,

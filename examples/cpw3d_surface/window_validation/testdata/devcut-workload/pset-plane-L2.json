@@ -1,0 +1,63 @@
+{
+ "Version": 1,
+ "Name": "w0000-plane-L2",
+ "Box": {
+  "X": [
+   -24.53,
+   8.38
+  ],
+  "Y": [
+   -8.38,
+   24.53
+  ]
+ },
+ "Process": {
+  "MetalThickness": 0.1,
+  "Overetch": 0.05
+ },
+ "Planes": [
+  {
+   "Name": "L1",
+   "SurfaceZ": 0.0,
+   "Facing": "up",
+   "SubstrateThickness": 8.38,
+   "Polygons": []
+  },
+  {
+   "Name": "L2",
+   "SurfaceZ": 4.8,
+   "Facing": "down",
+   "SubstrateThickness": 8.38,
+   "Polygons": [
+    {
+     "Conductor": "ground",
+     "Outer": [
+      [
+       -24.53,
+       -8.38
+      ],
+      [
+       -8.0,
+       -8.38
+      ],
+      [
+       -8.0,
+       24.53
+      ],
+      [
+       -24.53,
+       24.53
+      ]
+     ],
+     "Holes": []
+    }
+   ]
+  }
+ ],
+ "Vacuum": {
+  "Below": 0.0,
+  "Above": 0.0
+ },
+ "MatchingRadius": 1.9,
+ "Terminals": []
+}

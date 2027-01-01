@@ -66,14 +66,6 @@ double WalkEnd(const UnrolledChain &c, std::int64_t first, std::int64_t last,
   return (sgn > 0) ? std::min(at, lim) : std::max(at, lim);
 }
 
-// Whether segment part of ItemSet is OWN to the piece (K2): a LINE / BENT part (its kept
-// arclength ends finite) of the piece's own chain.
-bool IsOwnPart(const GammaPiece &piece, const ItemBuild &build, std::int64_t part)
-{
-  return std::isfinite(build.seg_u0[part]) &&
-         build.item_chain[build.items.seg_item[part]] == piece.chain;
-}
-
 // K2's presence of the own segment part at the piece-local position loc of the piece.
 bool OwnPresentAt(const GammaPiece &piece, const KeptPolyline &kept, const ItemBuild &build,
                   std::int64_t part, double loc, double D, double tau_id)
@@ -300,6 +292,14 @@ void JoinLoopEnds(ClaimSweep &w, const std::vector<KeptPolyline> &kept)
 
 }  // namespace
 
+// Whether segment part of ItemSet is OWN to the piece (K2): a LINE / BENT part (its kept
+// arclength ends finite) of the piece's own chain.
+bool IsOwnPart(const GammaPiece &piece, const ItemBuild &build, std::int64_t part)
+{
+  return std::isfinite(build.seg_u0[part]) &&
+         build.item_chain[build.items.seg_item[part]] == piece.chain;
+}
+
 std::array<double, 2> LocalExtent(const KeptPolyline &kept, double s, double D)
 {
   const std::int64_t n = static_cast<std::int64_t>(kept.x.size());
@@ -398,6 +398,47 @@ bool OwnPartPresent(const KeptPolyline &kept, double s, const Point3 &x, const P
   return best < D - tau_id;
 }
 
+OwnRowCuts OwnRowCutsOf(const GammaPiece &pc, const KeptPolyline &kp, const OwnRowPart &own,
+                        double row_lo, double row_hi, double D, double tau_id)
+{
+  OwnRowCuts out;
+  const auto present = [&](double loc)
+  {
+    return OwnPartPresent(kp, pc.t0 + loc, Along(pc.p, loc, pc.u), own.a, own.b, own.u0,
+                          own.u1, D, tau_id);
+  };
+  const double lo = std::clamp(row_lo, 0.0, pc.L), hi = std::clamp(row_hi, 0.0, pc.L);
+  const auto n =
+      std::max<std::int64_t>(
+          static_cast<std::int64_t>(std::ceil(((hi - lo) - tau_id) / (D / 16.0))), 1) +
+      1;
+  const auto at = [&](std::int64_t i)
+  { return lo + (static_cast<double>(i) / static_cast<double>(n - 1)) * (hi - lo); };
+  bool prev = present(at(0));
+  for (std::int64_t i = 1; i < n; i++)
+  {
+    const bool cur = present(at(i));
+    if (cur != prev)
+    {
+      // The change bisected to round-off: the bracket [a, b] keeps prev at a.
+      double a = at(i - 1), b = at(i);
+      for (int k = 0; k < 200; k++)
+      {
+        const double m = 0.5 * (a + b);
+        if (!(m > a && m < b))
+        {
+          break;
+        }
+        (present(m) == prev) ? a = m : b = m;
+      }
+      out.s.push_back(0.5 * (a + b));
+      out.changed = true;
+    }
+    prev = cur;
+  }
+  return out;
+}
+
 OwnCuts OwnChainCuts(const std::vector<GammaPiece> &pieces,
                      const std::vector<KeptPolyline> &kept, const ItemBuild &build,
                      const PartIntervals &segment, double D, double tau_id)
@@ -412,41 +453,16 @@ OwnCuts OwnChainCuts(const std::vector<GammaPiece> &pieces,
       continue;
     }
     out.own_rows++;
-    const KeptPolyline &kp = kept[pc.chain];
-    const auto present = [&](double loc)
-    { return OwnPresentAt(pc, kp, build, part, loc, D, tau_id); };
-    const double lo = std::clamp(segment.lo[r], 0.0, pc.L),
-                 hi = std::clamp(segment.hi[r], 0.0, pc.L);
-    const auto n =
-        std::max<std::int64_t>(
-            static_cast<std::int64_t>(std::ceil(((hi - lo) - tau_id) / (D / 16.0))), 1) +
-        1;
-    const auto at = [&](std::int64_t i)
-    { return lo + (static_cast<double>(i) / static_cast<double>(n - 1)) * (hi - lo); };
-    bool changed = false, prev = present(at(0));
-    for (std::int64_t i = 1; i < n; i++)
+    const OwnRowCuts row = OwnRowCutsOf(pc, kept[pc.chain],
+                                        {build.items.seg_a[part], build.items.seg_b[part],
+                                         build.seg_u0[part], build.seg_u1[part]},
+                                        segment.lo[r], segment.hi[r], D, tau_id);
+    for (const double s : row.s)
     {
-      const bool cur = present(at(i));
-      if (cur != prev)
-      {
-        // The change bisected to round-off: the bracket [a, b] keeps prev at a.
-        double a = at(i - 1), b = at(i);
-        for (int k = 0; k < 200; k++)
-        {
-          const double m = 0.5 * (a + b);
-          if (!(m > a && m < b))
-          {
-            break;
-          }
-          (present(m) == prev) ? a = m : b = m;
-        }
-        out.piece.push_back(segment.piece[r]);
-        out.s.push_back(0.5 * (a + b));
-        changed = true;
-      }
-      prev = cur;
+      out.piece.push_back(segment.piece[r]);
+      out.s.push_back(s);
     }
-    out.changing_rows += changed;
+    out.changing_rows += row.changed;
   }
   return out;
 }
@@ -586,10 +602,12 @@ ClaimSweep SweepClaims(const std::vector<GammaPiece> &pieces,
                        const std::vector<std::vector<ChainRun>> &runs,
                        const ItemBuild &build, const ContextIntervals &intervals,
                        const ImageSet &images, const ImageFilter &filter, double D,
-                       double tau_id)
+                       double tau_id, const OwnCuts *own_cuts)
 {
   ClaimSweep w;
-  const OwnCuts own = OwnChainCuts(pieces, kept, build, intervals.segment, D, tau_id);
+  const OwnCuts own = (own_cuts != nullptr)
+                          ? *own_cuts
+                          : OwnChainCuts(pieces, kept, build, intervals.segment, D, tau_id);
   w.own_rows = own.own_rows;
   w.own_changing_rows = own.changing_rows;
   w.own_cuts = static_cast<std::int64_t>(own.piece.size());

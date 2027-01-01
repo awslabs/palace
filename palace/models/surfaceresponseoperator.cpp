@@ -15068,7 +15068,7 @@ ResponseCorrectionData BuildAutomaticResponseData3D(
         identv2::ReadVersion4LoadCheckOnEveryRank(request, 1.0, mesh.GetComm());
     CheckSubstratePermittivity(v4_check.library, iodata, request, mesh, v4_targets);
     const identv2::LibraryProcess v4_process =
-        identv2::Version4Process(request, coordinate_scale);
+        identv2::Version4Process(request, coordinate_scale, mesh.GetComm());
     // The held route goes to the caller that serves after the solve .
     auto route = identv2::RouteIdentification(request, iodata, mesh, v4_process, &v4);
     if (serving != nullptr)

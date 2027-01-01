@@ -234,7 +234,6 @@ TEST_CASE_METHOD(palace::test::PerRankTempDir,
 {
   StoreReadOptions options;
   options.developer = true;
-  options.check_npz_sha256 = true;
   const auto index = ReadStoreIndex(StoreDir(), options);
   REQUIRE(!index.refusal);
   CHECK(index.fields.at("ModeCount") == kModeCount);

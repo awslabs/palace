@@ -112,7 +112,8 @@ class BuildLibrary(unittest.TestCase):
         self.assertEqual((rc, out[-1].split()[:3]), (0, ["PLAN", "OK", mdir]))
         with open(os.path.join(mdir, "build-list.tsv")) as f:
             rows = [r.rstrip("\n").split("\t") for r in f]
-        parent = out[-1].split("entry=")[1]
+        parent, said = out[-1].split("entry=")[1].split(" EST-MIN ")
+        self.assertEqual(said, "UPPER: the fill not asked (--fill)")                  # est_min: the upper minutes
         self.assertEqual((len(rows), rows[0][0], rows[0][15], rows[0][11]), (1, "m-thick-r", parent, "0"))
         self.assertEqual(run(["plan", "--model", mdir, "--problem", prob, "--prefix", "m"])[0], 2)
         plan, legs = os.path.join(self.tmp, "plan-row.json"), os.path.join(self.tmp, "legs.json")

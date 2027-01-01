@@ -1332,6 +1332,11 @@ ChunkConsumer MaxwellChunkConsumer(MaxwellServingState &state)
   };
 }
 
+std::function<void()> MaxwellWallsRelease(MaxwellServingState &state)
+{
+  return [&state]() noexcept { state.walls.clear(); };
+}
+
 std::map<std::int64_t, std::int64_t>
 MaxwellRowsOfRuns(const ServingPlan &plan, const ServingRoute &route, MPI_Comm comm)
 {
@@ -1420,6 +1425,7 @@ MaxwellServedEnergies ServeMaxwellEnergies(mfem::ParMesh &mesh, const ServingRou
   MaxwellSectionState sections;
   sections.t_um = settings.models.t_um;  // the readable contacts' 2 t (WM-R12 (1))
   state.t_um = settings.models.t_um;     // and the 3D walls' (WM-R13)
+  settings.models_given_back = MaxwellWallsRelease(state);
   MaxwellServedEnergies out;
   const auto row_of_run = MaxwellRowsOfRuns(plan, route, mesh.GetComm());  // F4, MINOR-D
   out.walls =

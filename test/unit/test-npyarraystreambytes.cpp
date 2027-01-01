@@ -9,6 +9,7 @@
 #include <cstdint>
 #include <fstream>
 #include <iterator>
+#include <stdexcept>
 #include <string>
 #include <vector>
 #include <catch2/catch_test_macros.hpp>
@@ -82,6 +83,54 @@ TEST_CASE_METHOD(palace::test::PerRankTempDir,
   }
   CHECK(cases == 80);
   CHECK(different == 0);
+}
+
+// ReadNpzMembers in its two steps (the store read's archive hashed from the bytes it
+// parses): ReadNpzBytes gives the file's bytes, NpzMembersOfBytes of them ReadNpzMembers'
+// members; a path that cannot be opened is told as ReadNpzMembers tells it.
+TEST_CASE_METHOD(
+    palace::test::PerRankTempDir,
+    "NpyArray ReadNpzMembers in two steps: the file's bytes, then their members",
+    "[npyarray][Serial]")
+{
+  const fs::path file = temp_dir / "two.npz";
+  const std::string archive =
+      npy::FormatNpzFiles({{"a", Bytes(7, 3u)}, {"b", Bytes(70000, 5u)}});
+  Write(file, archive);
+  const std::string bytes = npy::ReadNpzBytes(file);
+  CHECK(bytes == archive);
+  const auto whole = npy::ReadNpzMembers(file);
+  const auto steps = npy::NpzMembersOfBytes(bytes, file);
+  REQUIRE(whole.size() == 2);
+  REQUIRE(steps.size() == whole.size());
+  for (std::size_t i = 0; i < whole.size(); i++)
+  {
+    CHECK(steps[i].name == whole[i].name);
+    CHECK(steps[i].method == whole[i].method);
+    CHECK((steps[i].unpacked && steps[i].intact) == (whole[i].unpacked && whole[i].intact));
+    CHECK(steps[i].file == whole[i].file);
+  }
+  CHECK(whole[1].file == Bytes(70000, 5u));
+  std::string told[2];
+  const fs::path none = temp_dir / "none.npz";
+  try
+  {
+    npy::ReadNpzMembers(none);
+  }
+  catch (const std::runtime_error &e)
+  {
+    told[0] = e.what();
+  }
+  try
+  {
+    npy::ReadNpzBytes(none);
+  }
+  catch (const std::runtime_error &e)
+  {
+    told[1] = e.what();
+  }
+  CHECK(!told[0].empty());
+  CHECK(told[1] == told[0]);
 }
 
 }  // namespace palace

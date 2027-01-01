@@ -25,6 +25,31 @@ from .join import CAVITY_MARK, FRONT_FLAG, SEED_FLAG
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 WINDOW_MESHER = os.path.normpath(os.path.join(HERE, "..", "..", "cpw3d_surface", "window_validation"))
+# THE WORKER FROM ITS COMPILED IMAGE (mesher_image.jl: the package DevcutMeshWorker of WINDOW_MESHER's project, mesher.jl
+# compiled with its workload): its MESHER_IMAGE line names each file of the image and its sha256 then; one that differs from
+# the file on disk, or another Julia, is refused by name (MESHER-IMAGE-STALE); no such line: MESHER-IMAGE-ABSENT
+MESHER_LAUNCHER = os.path.join(HERE, "mesher_image.jl")
+EXAMPLES = os.path.normpath(os.path.join(HERE, "..", ".."))
+
+
+class MesherImageRefused(RuntimeError):
+    pass
+
+
+def check_image(line):
+    """the worker's MESHER_IMAGE LINE against the files on disk (paths under EXAMPLES): None, or MesherImageRefused."""
+    if not line:
+        raise MesherImageRefused("MESHER-IMAGE-ABSENT: the worker printed no MESHER_IMAGE line")
+    words = dict(w.split("=", 1) for w in line.split()[1:])
+    if words.pop("julia", None) != words.pop("now", ""):
+        raise MesherImageRefused("MESHER-IMAGE-STALE: the image's Julia is not this process's (%s)" % line[:200])
+    for f, h in sorted(words.items()):
+        p = os.path.join(EXAMPLES, f)
+        now = hashlib.sha256(open(p, "rb").read()).hexdigest() if os.path.isfile(p) else "absent"
+        if now != h:
+            raise MesherImageRefused("MESHER-IMAGE-STALE: %s: the image's sha256 %s, the file's %s" % (f, h[:16], now[:16]))
+    if not words:
+        raise MesherImageRefused("MESHER-IMAGE-STALE: the image names no file")
 # THE WINDOW MESHER'S OWN COLUMN LAW AT A CHAIN NODE (structured_band.jl; the builders pass no fan_turn_angle_deg), read by
 # devcut.window.first_row_nodes (BF-R22 (2)); not the cut's numbers: test_wall_row_retry reads them from the mesher's source
 MESHER_FAN_TURN_DEG = 90.0  # DEFAULT_FAN_TURN_ANGLE_DEG
@@ -117,8 +142,8 @@ class Worker:
     def start(self):
         env = dict(os.environ, **SINGLE_THREAD)
         env.pop("LD_LIBRARY_PATH", None)  # the pinned Gmsh's library path is the join's only
-        self.done, self.want, self.gmsh, self.seen = threading.Event(), "READY", {}, False
-        self.p = subprocess.Popen(["julia", "--project=" + WINDOW_MESHER, os.path.join(HERE, "mesher.jl")],
+        self.done, self.want, self.gmsh, self.seen, self.image_line = threading.Event(), "READY", {}, False, None
+        self.p = subprocess.Popen(["julia", "--project=" + WINDOW_MESHER, MESHER_LAUNCHER],
                                   stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
                                   bufsize=1, env=env)
         threading.Thread(target=self._read, args=(self.p, self.done), daemon=True).start()
@@ -126,7 +151,8 @@ class Worker:
             raise RuntimeError("the mesh worker did not start (log: %s)" % getattr(self.log, "name", "?"))
         try:
             records.check_gmsh(self.gmsh.get("GMSH_VERSION"))  # P10BC-R24: another Gmsh is refused by name
-        except records.GmshRefused:
+            check_image(self.image_line)  # a stale compiled image is refused by name
+        except (records.GmshRefused, MesherImageRefused):
             self.stop()
             raise
 
@@ -138,6 +164,8 @@ class Worker:
             k, _, v = line.rstrip("\n").partition(" ")
             if k in ("GMSH_LIB", "GMSH_LIBPATH", "GMSH_VERSION", "GMSH_JLL"):
                 self.gmsh[k] = v
+            if k == "MESHER_IMAGE":
+                self.image_line = line.rstrip("\n")
             if done is self.done and self.want and line.strip() == self.want:
                 self.seen = True
                 done.set()

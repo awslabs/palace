@@ -468,6 +468,14 @@ std::string ModelMalformed(const StoredBuild &build)
   return {};
 }
 
+// THE TABLES' WORD OF A PLACEMENT LEFT RAW BECAUSE THE SERVING REFUSED ITS BUILD BY A HASH
+// CHECK (kHashChecks): the refusing check's own name, a word of its own for a library that
+// changed under the run (JSON-SHA, NPZ-SHA); STAMP keeps its meaning alone.
+bool HashRefusalWord(const std::string &word)
+{
+  return word == kHashChecks[0] || word == kHashChecks[1];
+}
+
 }  // namespace
 
 void TakeStoredModel(ServedPlacement &sp, HeldEntries &held, const fs::path &store,
@@ -501,7 +509,9 @@ void TakeStoredModel(ServedPlacement &sp, HeldEntries &held, const fs::path &sto
       out.by = ServedBy::kSectionUnanchored, out.word = kNoSharedGroupWord;
       return;
     }
-    out.by = ServedBy::kRaw, out.word = (!built && not_built) ? "NOT-BUILT" : "STAMP";
+    const auto hash = std::find_if(w.begin(), w.end(), HashRefusalWord);
+    out.by = ServedBy::kRaw;
+    out.word = (hash != w.end()) ? *hash : (!built && not_built) ? "NOT-BUILT" : "STAMP";
     return;
   }
   const ServedCandidate &c = sp.candidates[static_cast<std::size_t>(sp.taken)];
@@ -869,6 +879,14 @@ ServeStoredModels(mfem::ParMesh &mesh, std::vector<ServedPlacement> &block,
     const auto &members = (static_cast<std::size_t>(k) < chunks.size()) ? chunks[k] : none;
     ServeChunk(mesh, block, members, held, fields, excitation, settings, consumer, out,
                made);
+  }
+  // THE LIBRARY CHANGED UNDER THE RUN: the builds held refused by a hash check, counted on
+  // every rank and said once (a warning; the stage's summary line names them too).
+  made.refused_by_hash = HashRefusedBuilds(held);
+  SumHashRefusals(made.refused_by_hash, comm);
+  if (const auto words = LibraryChangedWords(made.refused_by_hash); !words.empty())
+  {
+    Mpi::Warning(comm, "identification v2, the stored models{}", words);
   }
   if (consumer)  // THE LAST CALL (WR-R7): every rank, the whole block's records
   {

@@ -50,6 +50,11 @@ struct ServingRoute
   std::unique_ptr<WiringRoot> root;
   std::unique_ptr<owners::OwnerCellsRootInput> cells_input;
   CheckedEntries checked;
+  // The process the load read (Version4Process: the root's one read of the index,
+  // broadcast, so the same on every process; a refused read stopped the run by name before
+  // the solve; null in a route made without one): a run reads it after the solve, never
+  // the index again.
+  std::shared_ptr<const LibraryProcess> process;
 };
 
 // HOW A PIECE OF THE NEAR-EDGE REGION IS SERVED (contract 3, 4; WR-R2 Q3: the sections on a

@@ -2156,9 +2156,9 @@ namespace
 // Two builds' rules bit for bit: the same elements in order, each with its rule order, its
 // slots' indices, both levels' points and weights, and its near segments by value (their
 // indices are each list's own).
-bool SameRules(const cutcell::PartitionCellRules &a,
+bool SameRules(const cutcell::testing::HeldPartitionCellRules &a,
                const std::vector<cutcell::Segment> &sa,
-               const cutcell::PartitionCellRules &b,
+               const cutcell::testing::HeldPartitionCellRules &b,
                const std::vector<cutcell::Segment> &sb)
 {
   const auto bits = [](double x) { return std::bit_cast<std::uint64_t>(x); };
@@ -3541,6 +3541,107 @@ TEST_CASE("IdentificationV2 serving THE POTENTIALS' DEVICE CELLS HOLD ONE BLOCK 
   }
 }
 
+TEST_CASE("IdentificationV2 serving THE DEVICE CELLS' RECORD OF SEVERAL SLOTS: its sums "
+          "take the slots' energies in the slots' order, bit for bit the held form's",
+          "[identificationv2][Serial][Parallel]")
+{
+  // Tetrahedra of [0, 1]^2 x [0, 0.5] (order 2) cut by six short lines of segments, a slot
+  // each (radius 0.05); four potentials on the space, each a part whose six slots serve ONE
+  // record. A record's numbers are sums of six slot energies of unlike bits: the streamed
+  // records (DeviceCellEnergiesStreamed, the serving's) are bit for bit the held form's
+  // (identv2::testing::DeviceCellEnergies), whose sums are the slots' energies in the
+  // slots' order; and for at least one part the same sums in the reverse order differ in a
+  // bit (the case's power: records summed in another order fail it).
+  const MPI_Comm world = Mpi::World();
+  const bool root = Mpi::Root(world);
+  const auto bits = [](double x) { return std::bit_cast<std::uint64_t>(x); };
+  auto serial =
+      mfem::Mesh::MakeCartesian3D(8, 8, 4, mfem::Element::TETRAHEDRON, 1.0, 1.0, 0.5);
+  mfem::ParMesh mesh(world, serial);
+  mfem::H1_FECollection fec(2, 3);
+  mfem::ParFiniteElementSpace S(&mesh, &fec);
+  const cutcell::Permittivity eps = [](int, mfem::DenseMatrix &e)
+  {
+    e.SetSize(3);
+    e = 0.0;
+    e(0, 0) = 2.0, e(1, 1) = 3.0, e(2, 2) = 5.0;
+  };
+  DeviceCells c;
+  for (int line = 0; line < 6; line++)
+  {
+    for (int k = 0; k < 3 + line % 2; k++)
+    {
+      c.segments.push_back({line,
+                            {0.1 + 0.07 * k + 0.013 * line, 0.08 + 0.15 * line, 0.26},
+                            {0.07, 0.01 * (line % 3), 0.0}});
+    }
+  }
+  c.slots = {0, 1, 2, 3, 4, 5};
+  c.radius = 0.05, c.tie_tolerance = 1e-12;
+  ShareDeviceCellSlots(world, c);
+  constexpr std::size_t parts = 4;
+  std::vector<std::unique_ptr<mfem::ParGridFunction>> phi;
+  std::vector<cutcell::CellIntegrand> q;
+  std::vector<std::vector<std::int64_t>> record;
+  std::vector<ServedRecord> mine;
+  for (std::size_t f = 0; f < parts; f++)
+  {
+    phi.push_back(std::make_unique<mfem::ParGridFunction>(&S));
+    mfem::FunctionCoefficient g(
+        [f](const mfem::Vector &x)
+        { return std::sin(x(0) + 0.3 * f) * x(1) + f * x(2) * x(0); });
+    phi.back()->ProjectCoefficient(g);
+    q.push_back(cutcell::testing::PotentialDensity(*phi.back()));
+    // The six slots' one record: part f's.
+    record.emplace_back(c.slots.size(), static_cast<std::int64_t>(f));
+    if (root)
+    {
+      ServedRecord &r = mine.emplace_back();
+      r.record.field.field = static_cast<std::int32_t>(f);
+      r.cell_word = kCellReadWord;
+    }
+  }
+  // The held form a part at a time (an integrand of its own), each part's slots' energies
+  // beside it; then the serving's one stream of the four parts.
+  const auto held = identv2::testing::DeviceCellRules(S, c, 0);
+  std::vector<ServedRecord> reference = mine, streamed = mine;
+  std::vector<std::vector<std::array<double, 2>>> e;
+  for (std::size_t f = 0; f < parts; f++)
+  {
+    const auto qf = cutcell::testing::PotentialDensity(*phi[f]);
+    identv2::testing::DeviceCellEnergies(held, S, qf, eps, record[f], 3.0, f, reference);
+    e.push_back(cutcell::testing::ApplyPartitionCellRules(held, S, qf, eps));
+  }
+  DeviceCellEnergiesStreamed(S, q, eps, c, record, 3.0, 0, streamed);
+  int order_shows = 0;
+  for (std::size_t f = 0; f < parts; f++)
+  {
+    INFO("part " << f);
+    REQUIRE(e[f].size() == c.slots.size());
+    std::array<double, 2> forward{}, reverse{};
+    for (std::size_t i = 0; i < e[f].size(); i++)
+    {
+      const std::size_t j = e[f].size() - 1 - i;
+      forward[0] += e[f][i][0], forward[1] += e[f][i][1];
+      reverse[0] += e[f][j][0], reverse[1] += e[f][j][1];
+    }
+    const double device = 3.0 * forward[1], bar = 3.0 * std::abs(forward[1] - forward[0]);
+    order_shows += (bits(device) != bits(3.0 * reverse[1]) ||
+                    bits(bar) != bits(3.0 * std::abs(reverse[1] - reverse[0])));
+    if (root)
+    {
+      const auto &a = reference[f].record, &b = streamed[f].record;
+      CHECK((reference[f].cell_device_evaluated && streamed[f].cell_device_evaluated));
+      CHECK(a.cell_device > 0.0);
+      CHECK((bits(a.cell_device) == bits(device) && bits(a.cell_bar) == bits(bar)));
+      CHECK((bits(b.cell_device) == bits(a.cell_device) &&
+             bits(b.cell_bar) == bits(a.cell_bar) &&
+             bits(b.cell_device_d) == bits(a.cell_device_d)));
+    }
+  }
+  CHECK(order_shows > 0);
+}
+
 TEST_CASE("IdentificationV2 serving THE ROOT'S PER-PART WEDGES AND CONTACT COUNTS of the "
           "serving's run: each of three parts its own",
           "[identificationv2][Serial]")
@@ -3633,4 +3734,457 @@ TEST_CASE("IdentificationV2 serving THE ROOT'S PER-PART WEDGES AND CONTACT COUNT
   ServedSolve elsewhere;  // another rank's: no part results
   identv2::internal::SetPartsWedgesAndContacts(false, parts, device, served, elsewhere);
   CHECK(elsewhere.parts.empty());
+}
+
+namespace
+{
+
+// The box of THE BATCH'S CANDIDATE GRID (tetrahedra: the rules' reach needs simplices),
+// `ny` unit cells high, shifted by (-1, -1, 0); `bottom`: the attribute of its z = 0 face.
+std::unique_ptr<mfem::ParMesh> CellsTetBox(MPI_Comm comm, int &bottom, int ny = 2)
+{
+  mfem::Mesh serial = mfem::Mesh::MakeCartesian3D(14, ny, 1, mfem::Element::TETRAHEDRON,
+                                                  14.0, static_cast<double>(ny), 1.0);
+  for (int v = 0; v < serial.GetNV(); v++)
+  {
+    serial.GetVertex(v)[0] -= 1.0, serial.GetVertex(v)[1] -= 1.0;
+  }
+  bottom = -1;
+  mfem::Array<int> vertices;
+  for (int be = 0; be < serial.GetNBE(); be++)
+  {
+    serial.GetBdrElementVertices(be, vertices);
+    bool z0 = true;
+    for (const int v : vertices)
+    {
+      z0 = z0 && serial.GetVertex(v)[2] == 0.0;
+    }
+    bottom = z0 ? serial.GetBdrAttribute(be) : bottom;
+  }
+  return std::make_unique<mfem::ParMesh>(comm, serial);
+}
+
+// A holders' line's numbers: per holder its (least, most, in all); the words up to "only):"
+// are the line's own.
+std::map<std::string, std::array<double, 3>> HoldersOf(const std::string &line)
+{
+  std::map<std::string, std::array<double, 3>> out;
+  std::string rest = line.substr(line.find("only):") + 6);
+  for (std::size_t at = 0; at < rest.size();)
+  {
+    const std::size_t end = std::min(rest.find(';', at), rest.size());
+    const std::string part = rest.substr(at, end - at);
+    const std::size_t s2 = part.rfind(" / "), s1 = part.rfind(" / ", s2 - 1);
+    const std::size_t name_end = part.rfind(' ', s1 - 1);
+    out[part.substr(1, name_end - 1)] = {
+        std::stod(part.substr(name_end + 1, s1 - name_end)),
+        std::stod(part.substr(s1 + 3, s2 - s1 - 3)), std::stod(part.substr(s2 + 3))};
+    at = end + 1;
+  }
+  return out;
+}
+
+// A rank's value's least, most and sum over the ranks.
+std::array<double, 3> OverRanks(MPI_Comm comm, double x)
+{
+  std::array<double, 3> v = {x, x, x};
+  Mpi::GlobalMin(1, &v[0], comm);
+  Mpi::GlobalMax(1, &v[1], comm);
+  Mpi::GlobalSum(1, &v[2], comm);
+  return v;
+}
+
+}  // namespace
+
+TEST_CASE("IdentificationV2 serving THE HOLDERS' LINES: the same words on every rank; a "
+          "holder's least, most and sum over the ranks of its own bytes",
+          "[identificationv2][Serial][Parallel]")
+{
+  const MPI_Comm world = MPI_COMM_WORLD;
+  const bool root = Mpi::Root(world);
+  int bottom = -1;
+  const auto mesh = CellsTetBox(world, bottom);
+  REQUIRE(bottom > 0);
+  auto entries = CellsEntries();
+  entries[0].attributes = entries[1].attributes = {bottom};
+  const auto in = CellsRoot();
+  const SurfaceCells cells = CutSurfaceCells(
+      world, *mesh, entries, 2, 1.0, root ? &in : nullptr, root ? nullptr : mesh.get());
+  const HandOver h = CellsHandOver();
+  const RouteHandOver held(h);
+  CellClassTable t =
+      root ? CellClassTableOf(h, CellsStations(h), CellsPlan(), CellsServed(), 2)
+           : CellClassTable{};
+  BroadcastCellClassTable(world, t);
+  const std::vector<std::int64_t> owner_row = {1, 2, 3};
+  const CellClassifier classify(cells.geometry, cells.grid, t, held, owner_row, 1.0);
+  const std::vector<double> term(7, 1.0);
+  for (const std::string &line : {CutHoldersLine(world, cells),
+                                  LedgerHoldersLine(world, classify, LedgerKeys{}, term)})
+  {
+    int n = static_cast<int>(line.size());
+    MPI_Bcast(&n, 1, MPI_INT, 0, world);
+    std::string roots(static_cast<std::size_t>(n), ' ');
+    std::copy_n(line.begin(), std::min<std::size_t>(line.size(), roots.size()),
+                roots.begin());
+    MPI_Bcast(roots.data(), n, MPI_CHAR, 0, world);
+    CHECK(roots == line);
+    for (const auto &[name, v] : HoldersOf(line))
+    {
+      CHECK((v[0] >= 0.0 && v[0] <= v[1] && v[1] <= v[2]));
+    }
+  }
+  const auto cut = HoldersOf(CutHoldersLine(world, cells));
+  REQUIRE(cut.size() == 8);
+  CHECK(cut.at("the owner geometry's segments") ==
+        OverRanks(world, static_cast<double>(cells.geometry.g.segments.capacity() *
+                                             sizeof(OwnerSegment))));
+  CHECK(cut.at("the samples") ==
+        OverRanks(world, static_cast<double>(cells.result.samples.capacity() *
+                                             sizeof(OwnedSample))));
+  CHECK(cut.at("the candidate grid") ==
+        OverRanks(world, static_cast<double>(cells.grid.HeldBytes())));
+  const auto ledgers = HoldersOf(LedgerHoldersLine(world, classify, LedgerKeys{}, term));
+  REQUIRE(ledgers.size() == 6);
+  CHECK(ledgers.at("the keyed samples") == std::array<double, 3>{0.0, 0.0, 0.0});
+  CHECK(ledgers.at("the terms") ==
+        OverRanks(world, 8.0 * static_cast<double>(term.capacity())));
+  CHECK(ledgers.at("its record columns") ==
+        OverRanks(world, static_cast<double>(
+                             t.owner_record_by.capacity() + 8 * t.owner_record.capacity() +
+                             8 * t.run_record.capacity() + t.run_served.capacity())));
+}
+
+TEST_CASE(
+    "IdentificationV2 serving THE CUT'S LISTS AT THEIR OWN SIZE: the samples, frames, "
+    "roots, offsets and boundary elements hold no spare capacity",
+    "[identificationv2][Serial][Parallel]")
+{
+  const MPI_Comm world = MPI_COMM_WORLD;
+  const bool root = Mpi::Root(world);
+  int bottom = -1;
+  const auto mesh = CellsTetBox(world, bottom);
+  REQUIRE(bottom > 0);
+  auto entries = CellsEntries();
+  entries[0].attributes = entries[1].attributes = {bottom};
+  const auto in = CellsRoot();
+  const SurfaceCells cells = CutSurfaceCells(
+      world, *mesh, entries, 2, 1.0, root ? &in : nullptr, root ? nullptr : mesh.get());
+  const OwnerCellsResult &res = cells.result;
+  CHECK(res.samples.capacity() == res.samples.size());
+  CHECK(res.frames.capacity() == res.frames.size());
+  CHECK(res.roots.capacity() == res.roots.size());
+  CHECK(res.sample_off.capacity() == res.sample_off.size());
+  CHECK(res.frame_off.capacity() == res.frame_off.size());
+  CHECK(cells.boundary_elements.capacity() == cells.boundary_elements.size());
+  double samples = static_cast<double>(res.samples.size());
+  Mpi::GlobalSum(1, &samples, world);
+  CHECK(samples > 0.0);  // the case cuts samples somewhere
+}
+
+TEST_CASE("IdentificationV2 serving THE SEGMENTS OF A PROCESS'S REACH: the kept segments "
+          "key every sample and port point, and give every device piece and site, as the "
+          "whole list does",
+          "[identificationv2][Serial][Parallel]")
+{
+  // The cut with the pieces' mesh on every rank (its segments cut to its reach) against
+  // the cut with none (the whole list and grid on every rank): the same segments at their
+  // numbers, the same keys, pieces (their segments' numbers included) and sites, bit for
+  // bit; a renumbering that misses a segment stops by name.
+  const MPI_Comm world = MPI_COMM_WORLD;
+  const bool root = Mpi::Root(world);
+  int bottom = -1;
+  const auto mesh = CellsTetBox(world, bottom);
+  REQUIRE(bottom > 0);
+  auto entries = CellsEntries();
+  entries[0].attributes = entries[1].attributes = {bottom};
+  const auto in = CellsRoot();
+  const std::vector<Point3> ports = {{6.0, 0.25, 0.0}};  // one: each end's would reach all
+  const SurfaceCells cut = CutSurfaceCells(world, *mesh, entries, 2, 1.0,
+                                           root ? &in : nullptr, mesh.get(), ports);
+  const SurfaceCells whole =
+      CutSurfaceCells(world, *mesh, entries, 2, 1.0, root ? &in : nullptr, nullptr, ports);
+  const auto &kept = cut.geometry.segment_global;
+  const auto &all_segments = whole.geometry.g.segments;
+  REQUIRE(kept.size() == cut.geometry.g.segments.size());
+  CHECK(std::adjacent_find(kept.begin(), kept.end(), std::greater_equal<>()) == kept.end());
+  CHECK(whole.geometry.segment_global.empty());
+  const auto bits = [](double a, double b)
+  { return std::bit_cast<std::uint64_t>(a) == std::bit_cast<std::uint64_t>(b); };
+  for (std::size_t s = 0; s < kept.size(); s++)
+  {
+    const OwnerSegment &a = cut.geometry.g.segments[s];
+    const OwnerSegment &b = all_segments.at(static_cast<std::size_t>(kept[s]));
+    bool same = bits(a.t0, b.t0) && bits(a.t1, b.t1) && a.chain == b.chain &&
+                a.piece == b.piece && a.owner == b.owner;
+    for (int d = 0; d < 3; d++)
+    {
+      same = same && bits(a.a[d], b.a[d]) && bits(a.b[d], b.b[d]);
+    }
+    CHECK(same);
+  }
+  CHECK(bits(cut.geometry.segment_scale,
+             DeviceSegmentsScale(whole.geometry.g, mesh->SpaceDimension())));
+  double fewest = static_cast<double>(kept.size()), shifted = 0.0;
+  for (std::size_t s = 0; s < kept.size(); s++)
+  {
+    shifted = (static_cast<std::size_t>(kept[s]) != s) ? 1.0 : shifted;
+  }
+  Mpi::GlobalMin(1, &fewest, world);
+  Mpi::GlobalMax(1, &shifted, world);
+  if (Mpi::Size(world) >= 4)  // the cut acts somewhere, and renumbers a segment somewhere
+  {                           // (at 2 processes each reaches every segment of this box)
+    CHECK(fewest < static_cast<double>(all_segments.size()));
+    CHECK(shifted == 1.0);
+  }
+  const HandOver h = CellsHandOver();
+  const RouteHandOver held(h);
+  CellClassTable t =
+      root ? CellClassTableOf(h, CellsStations(h), CellsPlan(), CellsServed(), 2)
+           : CellClassTable{};
+  BroadcastCellClassTable(world, t);
+  const std::vector<std::int64_t> owner_row = {1, 2, 3};
+  const CellClassifier mine(cut.geometry, cut.grid, t, held, owner_row, 1.0);
+  const CellClassifier all(whole.geometry, whole.grid, t, held, owner_row, 1.0);
+  const auto same = [](const SampleKey &a, const SampleKey &b)
+  {
+    return std::tie(a.fixed, a.owner, a.run, a.slot_unit, a.run_unit, a.in_cover, a.wedge,
+                    a.clipped) == std::tie(b.fixed, b.owner, b.run, b.slot_unit, b.run_unit,
+                                           b.in_cover, b.wedge, b.clipped);
+  };
+  const OwnerCellsResult &res = cut.result;
+  REQUIRE(res.samples.size() == whole.result.samples.size());
+  for (std::size_t k = 0; k + 1 < res.sample_off.size(); k++)
+  {
+    const auto f0 = static_cast<std::size_t>(res.frame_off[k]);
+    for (auto i = res.sample_off[k]; i < res.sample_off[k + 1]; i++)
+    {
+      const OwnedSample &q = res.samples[static_cast<std::size_t>(i)];
+      const Point3 x = FromFace(res.frames[f0 + static_cast<std::size_t>(q.triangle)], q.x);
+      CHECK(same(mine.Key(q.owner, x), all.Key(q.owner, x)));
+    }
+  }
+  for (const Point3 &x : ports)
+  {
+    const PointOwner a = OwnerOfPoint(cut.geometry.g, cut.grid, x),
+                     b = OwnerOfPoint(whole.geometry.g, whole.grid, x);
+    CHECK((a.owner == b.owner && bits(a.distance, b.distance)));
+    const std::int32_t label = SampleLabelOf(cut.geometry, a.owner);
+    CHECK(same(mine.Key(label, x), all.Key(label, x)));
+  }
+  const DevicePieces a =
+      DevicePiecesOf(cut.geometry, t, held, owner_row, mine, 1.0, mesh.get());
+  const DevicePieces b =
+      DevicePiecesOf(whole.geometry, t, held, owner_row, all, 1.0, mesh.get());
+  REQUIRE(a.pieces.size() == b.pieces.size());
+  REQUIRE(a.sites.size() == b.sites.size());
+  for (std::size_t i = 0; i < a.pieces.size(); i++)
+  {
+    CHECK((a.pieces[i].segment == b.pieces[i].segment &&
+           a.pieces[i].owner == b.pieces[i].owner &&
+           a.pieces[i].first == b.pieces[i].first && a.pieces[i].last == b.pieces[i].last &&
+           same(a.pieces[i].key, b.pieces[i].key)));
+  }
+  for (std::size_t i = 0; i < a.sites.size(); i++)
+  {
+    CHECK((a.sites[i].x == b.sites[i].x && a.sites[i].in == b.sites[i].in &&
+           a.sites[i].out == b.sites[i].out && same(a.sites[i].key, b.sites[i].key)));
+  }
+  SegmentGrid grid(all_segments, whole.geometry.g.R);
+  CHECK_THROWS_AS(grid.Renumber(std::vector<std::int32_t>{1, 0}), std::logic_error);
+  if (!grid.Segments().empty())
+  {
+    CHECK_THROWS_AS(grid.Renumber(std::vector<std::int32_t>{}), std::logic_error);
+  }
+}
+
+TEST_CASE(
+    "IdentificationV2 serving THE CUT'S SAMPLES RELEASED after the last ledger: their "
+    "lists freed, the rest kept, and a ledger of released cells stopped on every rank",
+    "[identificationv2][Serial][Parallel]")
+{
+  const MPI_Comm world = MPI_COMM_WORLD;
+  const bool root = Mpi::Root(world);
+  int bottom = -1;
+  const auto mesh = CellsTetBox(world, bottom);
+  REQUIRE(bottom > 0);
+  auto entries = CellsEntries();
+  entries[0].attributes = entries[1].attributes = {bottom};
+  const auto in = CellsRoot();
+  SurfaceCells cells = CutSurfaceCells(world, *mesh, entries, 2, 1.0, root ? &in : nullptr,
+                                       root ? nullptr : mesh.get());
+  const HandOver h = CellsHandOver();
+  const RouteHandOver held(h);
+  CellClassTable t =
+      root ? CellClassTableOf(h, CellsStations(h), CellsPlan(), CellsServed(), 2)
+           : CellClassTable{};
+  BroadcastCellClassTable(world, t);
+  const std::vector<std::int64_t> owner_row = {1, 2, 3};
+  const CellClassifier classify(cells.geometry, cells.grid, t, held, owner_row, 1.0);
+  const SurfaceDensity density = [](std::int32_t, std::size_t, int, const Point3 &)
+  { return 1.0; };
+  const auto before = ServingCellLedgers(world, cells, classify, 1, density);
+  const std::size_t elements = cells.boundary_elements.size();
+  const std::size_t segments = cells.geometry.g.segments.size();
+  ReleaseCutSamples(cells);
+  const OwnerCellsResult &res = cells.result;
+  CHECK(cells.samples_released);
+  CHECK((res.samples.capacity() == 0 && res.frames.capacity() == 0 &&
+         res.roots.capacity() == 0 && res.sample_off.capacity() == 0 &&
+         res.frame_off.capacity() == 0));
+  CHECK(cells.boundary_elements.size() == elements);
+  CHECK(cells.geometry.g.segments.size() == segments);
+  CHECK(cells.entries.size() == entries.size());
+  CHECK_THROWS(ServingCellLedgers(world, cells, classify, 1, density));
+  CHECK(before.size() == 1);
+}
+
+TEST_CASE(
+    "IdentificationV2 serving THE OWNER CLOSURE: a cover end nearest a segment beyond "
+    "a process's grid is cut there, as the whole list cuts it",
+    "[identificationv2][Serial][Parallel]")
+{
+  // h 0 (P5 row 1) gets a second span: chain 1 along y = 5 from x = 1 to 11.5 (one long
+  // segment s'); its cover's ends (2, 0) and (3, 0) lie on its chain-0 segment s* ([2, 4]
+  // at y = 0) and project inside s'. A process whose grid never meets s* (its elements near
+  // y = 5 or x > 6) keeps s* by the owner closure alone; without it the ends are cut on s',
+  // and the device pieces and cells differ from the whole list's with no stop.
+  const MPI_Comm world = MPI_COMM_WORLD;
+  const bool root = Mpi::Root(world);
+  int bottom = -1;
+  const auto mesh = CellsTetBox(world, bottom, 8);
+  REQUIRE(bottom > 0);
+  auto entries = CellsEntries();
+  entries[0].attributes = entries[1].attributes = {bottom};
+  auto in = CellsRoot();
+  KeptChain far;
+  far.x = {{1.0, 5.0, 0.0}, {11.5, 5.0, 0.0}};
+  far.xi = {0.0, 10.5};
+  far.length = 10.5;
+  far.n_metal = {{0.0, 1.0, 0.0}};
+  in.chains.push_back(far);
+  in.owners[1].spans.push_back({1, 0.0, 10.5});
+  const SurfaceCells cut =
+      CutSurfaceCells(world, *mesh, entries, 2, 1.0, root ? &in : nullptr, mesh.get());
+  const SurfaceCells whole =
+      CutSurfaceCells(world, *mesh, entries, 2, 1.0, root ? &in : nullptr, nullptr);
+  const auto &kept = cut.geometry.segment_global;
+  std::int64_t star = -1;  // s*: h 0's chain-0 segment [2, 4]
+  for (std::size_t s = 0; s < whole.geometry.g.segments.size(); s++)
+  {
+    const OwnerSegment &q = whole.geometry.g.segments[s];
+    star =
+        (q.chain == 0 && q.t0 == 2.0 && q.t1 == 4.0) ? static_cast<std::int64_t>(s) : star;
+  }
+  REQUIRE(star >= 0);
+  bool in_grid = false, in_kept = false;
+  for (const std::int32_t k : cut.grid.Segments())
+  {
+    in_grid = in_grid || (!kept.empty() && kept.at(static_cast<std::size_t>(k)) == star);
+  }
+  for (const std::int32_t k : kept)
+  {
+    in_kept = in_kept || k == star;
+  }
+  double closure_only = (!kept.empty() && in_kept && !in_grid) ? 1.0 : 0.0,
+         beyond_grid = (!kept.empty() && !in_grid) ? 1.0 : 0.0;
+  Mpi::GlobalMax(1, &closure_only, world);
+  Mpi::GlobalMax(1, &beyond_grid, world);
+  const HandOver h = CellsHandOver();
+  const RouteHandOver held(h);
+  CellClassTable t =
+      root ? CellClassTableOf(h, CellsStations(h), CellsPlan(), CellsServed(), 2)
+           : CellClassTable{};
+  BroadcastCellClassTable(world, t);
+  const std::vector<std::int64_t> owner_row = {1, 2, 3};
+  const CellClassifier mine(cut.geometry, cut.grid, t, held, owner_row, 1.0);
+  const CellClassifier all(whole.geometry, whole.grid, t, held, owner_row, 1.0);
+  const DevicePieces a =
+      DevicePiecesOf(cut.geometry, t, held, owner_row, mine, 1.0, mesh.get());
+  const DevicePieces b =
+      DevicePiecesOf(whole.geometry, t, held, owner_row, all, 1.0, mesh.get());
+  bool same_pieces = a.pieces.size() == b.pieces.size() && a.sites.size() == b.sites.size();
+  for (std::size_t i = 0; same_pieces && i < a.pieces.size(); i++)
+  {
+    same_pieces = a.pieces[i].segment == b.pieces[i].segment &&
+                  a.pieces[i].first == b.pieces[i].first &&
+                  a.pieces[i].last == b.pieces[i].last;
+  }
+  const std::vector<std::uint8_t> served(9, 1);
+  const DeviceCells ca = DeviceCellsAt(a, mine, t, served, 0),
+                    cb = DeviceCellsAt(b, all, t, served, 0);
+  bool same_cells = ca.segments.size() == cb.segments.size();
+  for (std::size_t i = 0; same_cells && i < ca.segments.size(); i++)
+  {
+    same_cells = ca.segments[i].slot == cb.segments[i].slot &&
+                 ca.segments[i].first == cb.segments[i].first &&
+                 ca.segments[i].direction == cb.segments[i].direction;
+  }
+  CHECK(same_pieces);
+  CHECK(same_cells);
+  if (Mpi::Size(world) >= 4)  // the power: some process holds s* by the closure alone (at 2
+  {                           // and 3 processes every process's grid meets s*)
+    CHECK(closure_only == 1.0);
+    CHECK(beyond_grid == 1.0);
+  }
+}
+
+TEST_CASE(
+    "IdentificationV2 serving A KEPT LIST ASKED FOR ANOTHER MESH: the device pieces of "
+    "segments kept for one mesh stop by name for another mesh or for none",
+    "[identificationv2][Serial][Parallel]")
+{
+  // The cut with the pieces' mesh on every rank records that mesh: its device pieces for
+  // that mesh are formed; for another mesh (a second copy of the box) or for none they stop
+  // by name wherever segments were kept, and the drivers' stop tells every rank; the whole
+  // list's pieces are formed for any mesh.
+  const MPI_Comm world = MPI_COMM_WORLD;
+  const bool root = Mpi::Root(world);
+  int bottom = -1, other_bottom = -1;
+  const auto mesh = CellsTetBox(world, bottom);
+  const auto other = CellsTetBox(world, other_bottom);
+  REQUIRE(bottom > 0);
+  auto entries = CellsEntries();
+  entries[0].attributes = entries[1].attributes = {bottom};
+  const auto in = CellsRoot();
+  const SurfaceCells cut =
+      CutSurfaceCells(world, *mesh, entries, 2, 1.0, root ? &in : nullptr, mesh.get());
+  const SurfaceCells whole =
+      CutSurfaceCells(world, *mesh, entries, 2, 1.0, root ? &in : nullptr, nullptr);
+  CHECK(cut.geometry.segments_cut_for == mesh.get());
+  CHECK(whole.geometry.segments_cut_for == nullptr);
+  const HandOver h = CellsHandOver();
+  const RouteHandOver held(h);
+  CellClassTable t =
+      root ? CellClassTableOf(h, CellsStations(h), CellsPlan(), CellsServed(), 2)
+           : CellClassTable{};
+  BroadcastCellClassTable(world, t);
+  const std::vector<std::int64_t> owner_row = {1, 2, 3};
+  const CellClassifier mine(cut.geometry, cut.grid, t, held, owner_row, 1.0);
+  const CellClassifier all(whole.geometry, whole.grid, t, held, owner_row, 1.0);
+  const auto stop = [&](const SurfaceCells &c, const CellClassifier &classify,
+                        const mfem::ParMesh *cut_for) -> std::string
+  {
+    try
+    {
+      DevicePiecesOf(c.geometry, t, held, owner_row, classify, 1.0, cut_for);
+    }
+    catch (const std::exception &e)
+    {
+      return e.what();
+    }
+    return {};
+  };
+  const bool kept = !cut.geometry.segment_global.empty();
+  const std::string name = "the kept segments were cut for another mesh";
+  CHECK(stop(cut, mine, mesh.get()).empty());
+  CHECK((stop(cut, mine, other.get()).find(name) != std::string::npos) == kept);
+  const std::string for_none = stop(cut, mine, nullptr);
+  CHECK((for_none.find(name) != std::string::npos) == kept);
+  CHECK(stop(whole, all, other.get()).empty());
+  CHECK(stop(whole, all, nullptr).empty());
+  double kept_somewhere = kept ? 1.0 : 0.0;
+  Mpi::GlobalMax(1, &kept_somewhere, world);
+  CHECK(kept_somewhere == 1.0);
+  CHECK_THROWS_AS(StopOnAnyRank(world, for_none), std::runtime_error);
 }

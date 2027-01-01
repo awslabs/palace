@@ -28,6 +28,7 @@
 # prints "DONE DIR TAG". At start it prints "GMSH_LIB <dir>", "GMSH_LIBPATH <paths>", "GMSH_VERSION <api>" and
 # "GMSH_JLL <version>": the ONE pinned Gmsh (window_validation's Project.toml), whose Python module devcut.join uses.
 #     julia --project=<examples/cpw3d_surface/window_validation> mesher.jl
+# (devcut.mesh starts the same worker compiled once: mesher_image.jl, the package DevcutMeshWorker of that project)
 const M = joinpath(@__DIR__, "..", "..", "cpw3d_surface", "window_validation")
 include(joinpath(M, "PolygonWindowMesh.jl"))
 using .PolygonWindowMesh
@@ -190,18 +191,10 @@ function gmsh_library()
     return lib, jll.LIBPATH[], Gmsh.gmsh.GMSH_API_VERSION, pkgversion(jll)
 end
 
-println("MESHER ", M)
-let (lib, path, version, jll_version) = gmsh_library()
-    println("GMSH_LIB ", lib)
-    println("GMSH_LIBPATH ", path)
-    println("GMSH_VERSION ", version)
-    println("GMSH_JLL ", jll_version)
-end
-println("READY")
-flush(stdout)
-for line in eachline(stdin)
+"""ONE JOB of the worker: its LINE (the tokens above); a line of another count is ignored (nothing written)."""
+function run_job(line)
     parts = split(strip(line))
-    length(parts) in 8:19 || continue  # NL-R7: 11th the row law, 12th the vertex ladder's r; 13th the gap field; 14th zmax; 15th cap; 16th wall end; 17th far form; 18th cure ends; 19th the cure's fold r
+    length(parts) in 8:19 || return nothing  # tokens 11-19: the row law, the vertex ladder's r, the gap field, zmax, cap, the wall end, the far form, the cure's ends, the cure's fold r
     d, tag = parts[1], parts[2]
     r, t, lcf, lcfar, vcz = parse.(Float64, parts[3:7])
     b11 = parse(Int, parts[8]) == 1
@@ -324,4 +317,26 @@ for line in eachline(stdin)
     open(io -> JSON.print(io, rec, 1), joinpath(d, "mesh-$(tag).json"), "w")
     println("DONE $(d) $(tag)")
     flush(stdout)
+end
+
+"""THE WORKER: its start lines (MESHER, the pinned Gmsh's, and MESHER_IMAGE when it runs from the compiled image, the
+module DevcutMeshWorker), READY, then one job a line of stdin."""
+function serve()
+    println("MESHER ", M)
+    let (lib, path, version, jll_version) = gmsh_library()
+        println("GMSH_LIB ", lib)
+        println("GMSH_LIBPATH ", path)
+        println("GMSH_VERSION ", version)
+        println("GMSH_JLL ", jll_version)
+    end
+    isdefined(@__MODULE__, :image_line) && println(image_line())
+    println("READY")
+    flush(stdout)
+    for line in eachline(stdin)
+        run_job(line)
+    end
+end
+
+if abspath(PROGRAM_FILE) == @__FILE__  # run as a script: the fresh process that compiles it all
+    serve()
 end

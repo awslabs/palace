@@ -8,13 +8,14 @@ steps, one step a call, every step's record in the model directory (the guide: t
     python -m devcut.build_library configure --model DIR --problem P.json [--run-dir RUN] [--run-mesh-dir MESHDIR]
     python -m devcut.build_library traces    --model DIR
     python -m devcut.build_library plan      --model DIR --problem P.json --prefix NAME [--form NONE] [--supersedes NAME]
-                                             [--node-table FILE]
+                                             [--node-table FILE] [--fill]
     python -m devcut.build_library entry     --problem P.json --plan-row ROW --legs LEGS --basis B --target T
     python -m devcut.build_library recheck   --model DIR
     python -m devcut.build_library table     DIR [DIR ...] [--out MODELS.tsv]
     python -m devcut.build_library samples   --plan-dir D --device [LABEL=]DEVICE.npz [...] [--solver X] [--workers W]
                                              (devcut.samples)
-    python -m devcut.build_library prepare   --plan-dir D --rank K --model-dir M --run-dir S [--solver X]  (devcut.prepare)
+    python -m devcut.build_library prepare   --plan-dir D --rank K --model-dir M --run-dir S [--solver X] [--fill]
+                                                                                   (devcut.prepare)
     python -m devcut.build_library index-template --out F [--test]                     (devcut.index_template)
 
 Each step prints one line '<STEP> <word> <model> <detail>' (the device step, of the plan phase, then keys.stepend's
@@ -314,7 +315,8 @@ def step_traces(a):
 def step_plan(a):
     """the build list of the model's legs for the job driver (devcut.buildlist: its 20 columns (19 the forced class, 20 the
     sample word), one row a leg, coarse level first) with the entry's parent name (I1: 3d/<key>/<recipe>/<profile stamp>/<limit
-    form>; the serial is the driver's)."""
+    form>; the serial is the driver's); est_min the upper minutes, or under --fill the fill where the legs are those it was
+    measured on (buildlist.fill_rows): the line's detail ends 'EST-MIN FILL: <why>' or 'EST-MIN UPPER: <why>'."""
     out = os.path.join(a.model, "build-list.tsv")
     refuse_existing(out, "a build list")
     pe = entry.read_problem(a.problem, a.test)
@@ -333,8 +335,9 @@ def step_plan(a):
     from limit import forms
     if a.form not in forms.FORMS or n not in forms.LEVEL_COUNTS[a.form] or (n == 1 and a.form != "NONE"):
         raise StepRefused("form %s with %d levels: one level is NONE, two or three a form limit/ offers" % (a.form, n))
+    rows, said = buildlist.fill_rows(rows, a.fill)       # est_min: the upper minutes, or the fill where asked and measured
     buildlist.write(out, rows)
-    return "PLAN", "OK", a.model, "legs=%d entry=%s" % (len(rows), parent)
+    return "PLAN", "OK", a.model, "legs=%d entry=%s EST-MIN %s" % (len(rows), parent, said)
 
 
 def count_check_planned(a, mdir, solver="MUMPS"):
@@ -538,6 +541,10 @@ def parser():
                                             "check of the legs' (a difference: SOLVER)")
     sub.choices["plan"].add_argument("--form", default="NONE", help="the limit form (one level: NONE)")
     sub.choices["plan"].add_argument("--supersedes", default=None)
+    sub.choices["plan"].add_argument("--fill", action="store_true",
+                                     help="est_min the fill (devcut.buildlist.FILL_LAW) where the legs' solver, recipe and "
+                                          "node class are those it was measured on (default: the upper minutes); only "
+                                          "with a harness whose re-make of a cut leg is limited by the leg's own limit")
     sub.choices["plan"].add_argument("--node-table", default=None, type=os.path.abspath,
                                      help="a JSON node table (devcut.buildlist.NODE_TABLE's form; default: that table, a "
                                           "copy of the run harness's; the rebuild passes the harness's table)")
