@@ -91,9 +91,19 @@ struct NodeHeadroom
          available = 0.0;
   long ranks = 1;
 };
+// THE PROCESSES' NODES (one map a serving): rank r's node node[r] (the ranks that share
+// its memory, MPI_COMM_TYPE_SHARED, named by its lowest rank) and its place index[r] among
+// them in rank order, on every rank.
+struct NodeMap
+{
+  std::vector<int> node, index;
+};
+// The map of `comm`. Collective (a split, a MIN on it, an Allgather of two ints a rank).
+NodeMap NodeMapOf(MPI_Comm comm);
 // `own`: this rank's own reading in bytes {total, available, resident} (a test's entry
-// point; null: read here).
-NodeHeadroom GetNodeHeadroom(MPI_Comm comm, const std::array<double, 3> *own = nullptr);
+// point; null: read here). `nodes`: the ranks' nodes (null: read here).
+NodeHeadroom GetNodeHeadroom(MPI_Comm comm, const std::array<double, 3> *own = nullptr,
+                             const NodeMap *nodes = nullptr);
 // One node's memory in bytes as GetNodeHeadroom combines it: the total and available one
 // of its ranks read (0: not read), its ranks' resident memory summed and their number.
 struct NodeMemory
@@ -152,6 +162,7 @@ struct ServingSettings
   double length_scale = 1.0;
   WalkSettings walk;
   std::int64_t triangle_budget = kServingTriangleBudget;
+  int node = -1;  // this rank's node (NodeMap; -1: read where it is needed)
 };
 
 // ONE APPLIED PLACEMENT AT ONE FIELD PART: the group potentials (V_ref first; CONDUCTORS:
@@ -375,8 +386,9 @@ std::array<double, 2> RoundReceipts(std::span<const std::int64_t> round,
 // row (StoredModelsRow of ServeStoredModels' `rounds`, its node the ranks that share its
 // memory, MPI_COMM_TYPE_SHARED, named by its lowest rank) gathered on the root, there
 // StoredModelsPartsWords printed. `parts`: the batch's field parts (a stored triangle's
-// bytes by the walls' law).
-void PrintStoredModelsParts(MPI_Comm comm, const ChunkRounds &rounds, std::size_t parts);
+// bytes by the walls' law). `node`: this rank's node (-1: read here).
+void PrintStoredModelsParts(MPI_Comm comm, const ChunkRounds &rounds, std::size_t parts,
+                            int node = -1);
 // One rank's row of the parts line: its node, then the parts of `rounds` in their order
 // (seconds, owned_most to helped, the high water before and after; the walk's parts, its
 // rounds summed and most, floods and cells; the stage's other parts and its own seconds;
@@ -521,12 +533,13 @@ std::string DealtRunsNotDealt(const DealtStretches &dealt,
 // THE SERVING RUN'S SETTINGS (W3d): the stored models' (t, um to the mesh's unit, the
 // walk, the chunk), the device field's order (the stations' Gauss order) and R (um): the
 // stretches' work (StretchWork), the stations' tau kInFaceToleranceOverR R and clip bar
-// kDeltaOutOverR R.
+// kDeltaOutOverR R. `nodes`: the ranks' nodes (null: NodeMapOf the mesh's ranks).
 struct ServingRunSettings
 {
   ServingSettings models;
   int order = 1;
   double R_um = 0.0;
+  const NodeMap *nodes = nullptr;
 };
 
 // ONE RUN OF THE SECTION PASS: the run, its owner (-1: a section home's), its cause (a 3D

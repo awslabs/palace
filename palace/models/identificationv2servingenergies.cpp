@@ -105,16 +105,33 @@ std::array<double, 2> ReadNodeMemory()
 
 }  // namespace
 
-NodeHeadroom GetNodeHeadroom(MPI_Comm comm, const std::array<double, 3> *own)
+NodeHeadroom GetNodeHeadroom(MPI_Comm comm, const std::array<double, 3> *own,
+                             const NodeMap *nodes)
 {
   const auto [total, available] =
       own ? std::array<double, 2>{(*own)[0], (*own)[1]} : ReadNodeMemory();
-  MPI_Comm node;  // a node's ranks (the processes that share its memory)
-  MPI_Comm_split_type(comm, MPI_COMM_TYPE_SHARED, 0, MPI_INFO_NULL, &node);
   double sums[2] = {
       own ? (*own)[2] : static_cast<double>(memory_reporting::GetCurrentMemory()), 1.0};
-  Mpi::GlobalSum(2, sums, node);
-  MPI_Comm_free(&node);
+  if (nodes != nullptr)  // the node's sums from the map (whole bytes: exact in any order)
+  {
+    const std::size_t P = nodes->node.size();
+    std::vector<double> resident(P);
+    MPI_Allgather(&sums[0], 1, MPI_DOUBLE, resident.data(), 1, MPI_DOUBLE, comm);
+    const int mine = nodes->node.at(static_cast<std::size_t>(Mpi::Rank(comm)));
+    sums[0] = 0.0, sums[1] = 0.0;
+    for (std::size_t r = 0; r < P; r++)
+    {
+      sums[0] += (nodes->node[r] == mine) ? resident[r] : 0.0;
+      sums[1] += (nodes->node[r] == mine) ? 1.0 : 0.0;
+    }
+  }
+  else
+  {
+    MPI_Comm node;  // a node's ranks (the processes that share its memory)
+    MPI_Comm_split_type(comm, MPI_COMM_TYPE_SHARED, 0, MPI_INFO_NULL, &node);
+    Mpi::GlobalSum(2, sums, node);
+    MPI_Comm_free(&node);
+  }
   const NodeMemory reading = {total, available, sums[0], static_cast<long>(sums[1])};
   const NodeHeadroom mine = NodeHeadroomOf({&reading, 1});
   double least[4] = {mine.bytes, mine.total, mine.available, mine.resident_least};
@@ -122,6 +139,25 @@ NodeHeadroom GetNodeHeadroom(MPI_Comm comm, const std::array<double, 3> *own)
   Mpi::GlobalMin(4, least, comm);
   Mpi::GlobalMax(2, most, comm);
   return {least[0], least[1], most[0], least[3], least[2], static_cast<long>(most[1])};
+}
+
+NodeMap NodeMapOf(MPI_Comm comm)
+{
+  const int P = Mpi::Size(comm);
+  std::array<int, 2> mine = {Mpi::Rank(comm), 0};
+  MPI_Comm shared;
+  MPI_Comm_split_type(comm, MPI_COMM_TYPE_SHARED, mine[0], MPI_INFO_NULL, &shared);
+  mine[1] = Mpi::Rank(shared);
+  Mpi::GlobalMin(1, &mine[0], shared);
+  MPI_Comm_free(&shared);
+  std::vector<int> all(2 * static_cast<std::size_t>(P));
+  MPI_Allgather(mine.data(), 2, MPI_INT, all.data(), 2, MPI_INT, comm);
+  NodeMap map;
+  for (std::size_t r = 0; r < static_cast<std::size_t>(P); r++)
+  {
+    map.node.push_back(all[2 * r]), map.index.push_back(all[2 * r + 1]);
+  }
+  return map;
 }
 
 NodeHeadroom NodeHeadroomOf(std::span<const NodeMemory> nodes)
@@ -694,7 +730,8 @@ RoundsOfBlocks(mfem::ParMesh &mesh, const std::vector<ServedPlacement> &block,
   int count = static_cast<int>(mine.size());
   std::vector<int> counts(root ? P : 0), at(root ? P + 1 : 0, 0);
   MPI_Gather(&count, 1, MPI_INT, counts.data(), 1, MPI_INT, 0, comm);
-  const int node = NodeOfRank(comm);  // each rank's node on the root (the receipts)
+  const int node =  // each rank's node on the root (the receipts)
+      (settings.node >= 0) ? settings.node : NodeOfRank(comm);
   std::vector<int> nodes(root ? P : 0);
   MPI_Gather(&node, 1, MPI_INT, nodes.data(), 1, MPI_INT, 0, comm);
   for (int r = 0; r < P && root; r++)
@@ -1085,9 +1122,10 @@ std::string StoredModelsPartsWords(std::span<const double> rows, const ChunkRoun
   return words;
 }
 
-void PrintStoredModelsParts(MPI_Comm comm, const ChunkRounds &rounds, std::size_t parts)
+void PrintStoredModelsParts(MPI_Comm comm, const ChunkRounds &rounds, std::size_t parts,
+                            int node)
 {
-  const auto row = StoredModelsRow(rounds, NodeOfRank(comm));
+  const auto row = StoredModelsRow(rounds, (node >= 0) ? node : NodeOfRank(comm));
   const bool root = Mpi::Root(comm);
   constexpr int W = static_cast<int>(kStoredModelsRow);
   std::vector<double> rows(
