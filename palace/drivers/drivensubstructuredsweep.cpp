@@ -632,7 +632,12 @@ void DrivenSubstructuredSweep::FindModes(std::vector<std::pair<double, Record>> 
     {
       const double q_mode =
           std::abs(found[q].lambda) / (2.0 * std::abs(found[q].lambda.real()));
-      if (f[q] > done * (1.0 + tol) && f[q] >= lo && f[q] <= upto && q_mode >= kModeMinQ)
+      // EXPERIMENT, not for commit: "STRUMPACKCompressionTol": 0.5 also holds the sharp
+      // modes that the first shift finds below the window.
+      const bool below = (k == 0 && iodata.solver.linear.strumpack_lr_tol == 0.5 &&
+                          f[q] > 0.0 && f[q] < lo);
+      if ((below || (f[q] > done * (1.0 + tol) && f[q] >= lo)) && f[q] <= upto &&
+          q_mode >= kModeMinQ)
       {
         model.modal.Add(found[q], shift, ne, ds->GetInterface(), comm);
         kept++;
