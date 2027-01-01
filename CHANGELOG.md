@@ -3602,6 +3602,22 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
 
 #### Performance Improvements
 
+  - THE SECTION PASS HOLDS EACH THING ONCE AND GIVES IT BACK AT ITS LAST READ
+    (identification v2): a walked piece's record is held once, where the values' exchange
+    returns it (the pieces by owned item are an index into it, read in the same order); the
+    seeds, their records and the walked lists are given back at their last read, before the
+    values' exchange; a section station's amplitudes are emptied once its cell form's
+    energy, their one later reader, is formed in the walk. A log line after the pass's parts
+    gives its holders' bytes, each summed over the processes and the most one process holds:
+    the sections' heavy members and their residue, the applications and of them the
+    amplitudes, the walked pieces, the values' records sent and got, the pieces by item, the
+    seeds, the knot edges, the dealt runs, the walk's and the locator's tables, what is still
+    held when the values' exchange starts, and the processes' high water before and after
+    the pass. Its counts made inside the sections' application run within that part's
+    seconds (their cost is below what those seconds show); the others are made outside
+    the pass's timed parts, and it is reduced after the pass's last collective; no value
+    reads it. Every output is unchanged.
+
   - THE STORED MODELS' STAGE BY ITS PARTS (identification v2): after the stored models'
     stage line, one log line gives what its rounds' seconds are made of (each part's own
     seconds: the most, with its process, and the least; the parts whose seconds include a
