@@ -2464,9 +2464,8 @@
       ],
       "properties": {
         "Index": {
-          "type": "integer",
-          "description": "Index of this prescribed-potential excitation, used in postprocessing output columns.",
-          "exclusiveMinimum": 0
+          "$ref": "#/$defs/SourceIndex",
+          "description": "Index of this prescribed-potential excitation, used in postprocessing output columns."
         },
         "Attributes": {
           "$ref": "#/$defs/Attributes",

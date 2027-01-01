@@ -1280,8 +1280,11 @@ TEST_CASE("Config refuses a plane wave with the surface-response keys", "[config
                   {"Thickness", 1.0e-9},
                   {"Permittivity", 4.0}};
     entry.update(dielectric_keys);
-    json plane_wave = {
-        {"Index", 1}, {"Attributes", {2}}, {"Direction", "+Z"}, {"Polarization", "+X"}};
+    json plane_wave = {{"Index", 1},
+                       {"Attributes", {2}},
+                       {"Direction", "+Z"},
+                       {"Polarization", "+X"},
+                       {"Excitation", 1}};
     return json{
         {"Problem", {{"Type", type}, {"Output", "test_output"}}},
         {"Model", {{"Mesh", "test.msh"}}},
@@ -2144,6 +2147,8 @@ TEST_CASE("Config electrostatic response correction", "[config][Serial]")
   }
   translational_maxwell["Solver"]["SurfaceResponseCorrection"]["CorrectionMode"] = "Both";
   translational_maxwell["Solver"]["SurfaceResponseCorrection"]["Developer"] = true;
+  translational_maxwell["Solver"]["Linear"]["DivFreeMaxIts"] =
+      0;  // no corrected projection
   translational_maxwell["Solver"]["SurfaceResponseCorrection"]
                        ["TranslationalDomainCorrection"] = "FixedTrace";
   CHECK_NOTHROW(IoData(translational_maxwell, false));
@@ -2507,7 +2512,8 @@ TEST_CASE("Config Index pools of the schema", "[config][Serial]")
       {"Postprocessing/Dielectric",
        {{"Attributes", {9}}, {"Thickness", 1.0}, {"Permittivity", 1.0}}},
       {"Postprocessing/Impedance", {{"VoltageAttributes", {10}}}},
-      {"Postprocessing/Voltage", {{"VoltageAttributes", {11}}}}};
+      {"Postprocessing/Voltage", {{"VoltageAttributes", {11}}}},
+      {"PrescribedPotential", {{"Attributes", {12}}, {"DataFile", "trace.csv"}}}};
   for (const auto &[section, pool] : pools)
   {
     INFO("Boundaries section with an \"Index\" without an entry in this test: " << section);
