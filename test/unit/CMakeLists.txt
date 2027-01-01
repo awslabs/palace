@@ -169,6 +169,7 @@ add_executable(unit-tests
   ${CMAKE_CURRENT_SOURCE_DIR}/test-identificationv2fix3dstage.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/test-identificationv2fix3drun.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/test-identificationv2fix3dmaxwell.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/test-identificationv2devicespread.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/test-initialguess.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/test-interfaceownership.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/test-interfaceregion.cpp

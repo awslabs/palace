@@ -819,7 +819,7 @@ TEST_CASE_METHOD(
       RouteIdentification(seam, iodata, pmesh, {1.9 / 3.8, 1.9, profile, "um"}, &mx_run);
   REQUIRE(route);
   const double volt = iodata.units.Dimensionalize<Units::ValueType::VOLTAGE>(1.0);
-  const auto serve = [&](std::size_t cap, const std::string &tag)
+  const auto serve = [&](std::size_t cap, const std::string &tag, bool word_last = false)
   {
     SurfaceParticipationTable table((temp_dir / (tag + "-table.csv")).string(), "Driven", 2,
                                     BuiltInParticipationVerdictBars(), true);
@@ -858,7 +858,7 @@ TEST_CASE_METHOD(
         *parts[p] = (p == 0) ? E.Real() : E.Imag();
         *parts[p] *= volt;
       }
-      batch.Add(std::move(parts), raw);
+      batch.Add(std::move(parts), raw, word_last && F + 1 == 17);
       after.push_back(batch.Served());
       CHECK((cap != 16 || F != 15 || batch.Served() == 16));  // the cap's >= (MU1)
     }
@@ -909,6 +909,25 @@ TEST_CASE_METHOD(
     CHECK(after[F] == (F + 1) / k * k);
   }
   CHECK(after.size() == 17);
+  // THE RUN'S LAST FIELD (Add's last_field: the drivers' word after their last solve): a
+  // batch that fills at it waits for Finish; one that fills earlier is served at its field
+  // as without the word. At the cap 17 the last field fills the batch, at 16 it stays below
+  // the cap (the first sixteen served at the sixteenth field), at 1 the batches fill before
+  // it and at it. Every file equal (below).
+  const std::vector<std::size_t> caps_last = {17, 16, 1};
+  for (const std::size_t cap : caps_last)
+  {
+    CAPTURE(cap);
+    std::vector<std::size_t> last;
+    test::CaptureStdout([&] { last = serve(cap, "last" + std::to_string(cap), true); });
+    REQUIRE(last.size() == 17);
+    for (std::size_t F = 0; F + 1 < last.size(); F++)
+    {
+      CAPTURE(F);
+      CHECK(last[F] == (F + 1) / cap * cap);  // mid-sweep: as without the word
+    }
+    CHECK(last.back() == 16 / cap * cap);  // the last field's batch: not served at its Add
+  }
   if (!Mpi::Root(Mpi::World()))
   {
     return;
@@ -925,6 +944,10 @@ TEST_CASE_METHOD(
     CHECK(!text("one-" + file).empty());
     CHECK(text("one-" + file) == text("sixteen-" + file));
     CHECK(text("one-" + file) == text("law-" + file));
+    for (const std::size_t cap : caps_last)
+    {
+      CHECK(text("one-" + file) == text("last" + std::to_string(cap) + "-" + file));
+    }
   }
 }
 
@@ -1477,11 +1500,13 @@ TEST_CASE("IdentificationV2 Maxwell run THE DRIVEN SWEEPS' CHOICE: a Linear swee
   {
     std::vector<std::pair<int, bool>> points;  // source, corrected
     std::vector<double> frequencies;
+    std::vector<char> last_fields;  // the word Add was handed, a corrected point
     void Add(std::array<std::unique_ptr<mfem::ParGridFunction>, 2>,
-             const MaxwellFieldRaw &raw)
+             const MaxwellFieldRaw &raw, bool last_field)
     {
       points.emplace_back(raw.energies.source, true);
       frequencies.push_back(raw.frequency);
+      last_fields.push_back(last_field ? 1 : 0);
     }
     void AddNotCorrected(const MaxwellFieldRaw &raw)
     {
@@ -1504,13 +1529,18 @@ TEST_CASE("IdentificationV2 Maxwell run THE DRIVEN SWEEPS' CHOICE: a Linear swee
   for (std::size_t omega_i = 0; omega_i < samples.size(); omega_i++)
   {
     const Cached cached{4.0, {{1, {1.0 + omega_i, 0.01}}}};
-    const bool corrected = AddDrivenSweepPoint(
-        batch, request, omegas, units, omega_i, cached, 2.0 + omega_i, 1,
-        [&]
-        {
-          parts_made++;
-          return std::array<std::unique_ptr<mfem::ParGridFunction>, 2>{};
-        });
+    const auto make = [&]
+    {
+      parts_made++;
+      return std::array<std::unique_ptr<mfem::ParGridFunction>, 2>{};
+    };
+    // The last point by the uniform sweep's word; the others by the default (the adaptive
+    // sweep's call: false).
+    const bool corrected = (omega_i + 1 < samples.size())
+                               ? AddDrivenSweepPoint(batch, request, omegas, units, omega_i,
+                                                     cached, 2.0 + omega_i, 1, make)
+                               : AddDrivenSweepPoint(batch, request, omegas, units, omega_i,
+                                                     cached, 2.0 + omega_i, 1, make, true);
     if (corrected)
     {
       corrected_sources.push_back(static_cast<int>(omega_i) + 1);
@@ -1522,6 +1552,7 @@ TEST_CASE("IdentificationV2 Maxwell run THE DRIVEN SWEEPS' CHOICE: a Linear swee
       {1, true}, {2, false}, {3, false}, {4, true}, {5, true}};
   CHECK(batch.points == expected);
   CHECK(batch.frequencies == std::vector<double>{2.0, 3.0, 4.0, 5.0, 6.0});
+  CHECK(batch.last_fields == std::vector<char>{0, 0, 1});  // points 1, 4 (default), 5
 }
 
 // A point handed another sample's index stops by name on every rank and adds nothing: the
@@ -1567,7 +1598,8 @@ TEST_CASE("IdentificationV2 Maxwell run THE DRIVEN SWEEPS' CHOICE: a point hande
   struct Counter
   {
     int added = 0;
-    void Add(std::array<std::unique_ptr<mfem::ParGridFunction>, 2>, const MaxwellFieldRaw &)
+    void Add(std::array<std::unique_ptr<mfem::ParGridFunction>, 2>, const MaxwellFieldRaw &,
+             bool)
     {
       added++;
     }

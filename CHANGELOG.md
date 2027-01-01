@@ -4171,6 +4171,22 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     gives the same finders, so no output changes; where a batch cannot be read the root
     computes it as before. The wiring's 3D lookup line counts the owners and readings whose
     finders were read on other processes.
+  - THE LAST FIELD BATCH OF A MAXWELL RUN ON A CLEAN BASE, AND THE PREPARED WALLS RELEASED
+    WITH THEIR STAGE (identification v2's route alone): before a driven or eigenmode run's
+    last batch of fields is served, and before an electrostatic run's serving, the driver
+    releases the error estimator (its operators, their vectors and the projector's solver);
+    the error indicators are kept. A batch that fills at the run's last field is served
+    after that field's error indicator instead of before. The stored models' prepared 3D
+    walls are released right after that stage's give-back of memory, before the section
+    pass, instead of at the batch's end. No output changes; a run without the route runs as
+    before.
+  - THE DEVICE STAGE'S CLAIM SWEEP READ OVER THE PROCESSES: with more than one process the
+    claim sweep's own rows (a chain's own segment's presence along each row, every change
+    bisected) are read on the processes other than the root, a chain's rows in pieces of
+    at most a fair share with its kept polyline. The same routine on the same numbers gives
+    the same cuts, so no output changes; a call that cannot be read is read on the root as
+    before. The device stage's units line counts the own rows and those read on other
+    processes.
 
 #### Bug Fixes
 

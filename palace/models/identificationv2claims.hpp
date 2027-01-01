@@ -30,6 +30,10 @@ namespace palace::identv2
 // its end. Returns {a, b}, each at least 0 (a loop shorter than the window: a + b = L).
 std::array<double, 2> LocalExtent(const KeptPolyline &kept, double s, double D);
 
+// Whether segment part of ItemSet is OWN to the piece (K2): a LINE / BENT part (its kept
+// arclength ends finite) of the piece's own chain.
+bool IsOwnPart(const GammaPiece &piece, const ItemBuild &build, std::int64_t part);
+
 // K2'S PRESENCE (base 13 _own_presence [claims.py:124-166]): whether the own part [A, B]
 // (a LINE / BENT segment of the chain, kept arclength u0 at A and u1 at B) counts at the
 // chain's point x of kept arclength s: its remainder outside W(s) (and on a loop outside
@@ -55,6 +59,23 @@ struct OwnCuts
 OwnCuts OwnChainCuts(const std::vector<GammaPiece> &pieces,
                      const std::vector<KeptPolyline> &kept, const ItemBuild &build,
                      const PartIntervals &segment, double D, double tau_id);
+
+// ONE OWN ROW OF K2'S CUTS (OwnChainCuts' row, which calls it): the own part [A, B] with
+// its kept arclengths u0, u1, the row's [lo, hi] (clamped to the piece here), the piece and
+// its chain's kept polyline; the cuts' piece-local s in the row's order and whether the
+// presence changes at all. A pure function of its arguments.
+struct OwnRowPart
+{
+  Point3 a, b;
+  double u0 = 0.0, u1 = 0.0;
+};
+struct OwnRowCuts
+{
+  std::vector<double> s;
+  bool changed = false;
+};
+OwnRowCuts OwnRowCutsOf(const GammaPiece &pc, const KeptPolyline &kp, const OwnRowPart &own,
+                        double row_lo, double row_hi, double D, double tau_id);
 
 // THE SWEEP OF K4 (note 8.4; base 13 sweep, _assemble [claims.py:41-99, 292-358]): every
 // Gamma piece cut at its ends, at the ends of K3's segment and triangle rows and of K5's
@@ -87,12 +108,14 @@ struct ClaimSweep
   // more than tau_id from base 13's (note 14.2 P10).
   std::int64_t sliver_runs = 0, sliver_splits = 0, sliver_splits_moved = 0;
 };
+// own_cuts: K2's cuts when the caller made them (as OwnChainCuts makes them); null: made
+// here.
 ClaimSweep SweepClaims(const std::vector<GammaPiece> &pieces,
                        const std::vector<KeptPolyline> &kept,
                        const std::vector<std::vector<ChainRun>> &runs,
                        const ItemBuild &build, const ContextIntervals &intervals,
                        const ImageSet &images, const ImageFilter &filter, double D,
-                       double tau_id);
+                       double tau_id, const OwnCuts *own_cuts = nullptr);
 
 // THE SLIVERS OF K4 (note 8.6; base 13 _sliver_sources and _assemble's rebuild
 // [claims.py:239-289, 306-332]; P3B-R7), on the sweep's sub-intervals before its claims: a
