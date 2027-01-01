@@ -412,32 +412,36 @@ std::string NearTrianglesKernel(std::string_view item)
   const double tau = in.Get<double>(), r = in.Get<double>();
   const auto tri = in.Vector<std::array<Point3, 3>>();
   const auto box = in.Vector<std::array<Point3, 2>>();
-  const auto count = in.Vector<std::uint64_t>();
-  const auto pqn = in.Vector<std::array<Point3, 3>>();  // each piece's p, q, nz
+  const auto link = in.Vector<std::array<std::uint64_t, 4>>();  // begin, end, left, right
+  const auto pqn = in.Vector<std::array<Point3, 3>>();          // each piece's p, q, nz
   ReadToEnd(in, "a near triangles' item");
-  std::vector<NearLeaf> leaves;
-  std::size_t begin = 0;
-  bool held = box.size() == count.size();
-  for (std::size_t j = 0; held && j < box.size(); j++)
+  // The part of the tree: a child after its cell (so that no walk returns), a cell's pieces
+  // within the item's.
+  PieceTree tree;
+  bool held = box.size() == link.size();
+  for (std::size_t c = 0; held && c < box.size(); c++)
   {
-    held = count[j] <= pqn.size() - begin;
-    leaves.push_back({box[j][0], box[j][1], begin, begin + (held ? count[j] : 0)});
-    begin += held ? count[j] : 0;
+    const auto [begin, end, left, right] = link[c];
+    held = begin <= end && end <= pqn.size() &&
+           ((left == 0 && right == 0) ||
+            (left > c && right > c && left < box.size() && right < box.size()));
+    tree.cell.push_back({box[c][0], box[c][1], begin, end, left, right});
   }
-  if (!held || begin != pqn.size())
+  if (!held)
   {
     throw std::runtime_error("identification v2 device stage: a near triangles' item's "
-                             "leaves do not hold its pieces");
+                             "tree does not hold together");
   }
   std::vector<GammaPiece> pieces(pqn.size());
   for (std::size_t k = 0; k < pqn.size(); k++)
   {
     pieces[k].p = pqn[k][0], pieces[k].q = pqn[k][1], pieces[k].nz = pqn[k][2];
+    tree.id.push_back(k);
   }
   std::vector<std::uint8_t> near(tri.size(), 0);
   for (std::size_t i = 0; i < tri.size(); i++)
   {
-    near[i] = NearAmongLeaves(tri[i], kind, tau, r, leaves, pieces) ? 1 : 0;
+    near[i] = NearInTree(tri[i], kind, tau, r, tree, pieces) ? 1 : 0;
   }
   SpreadWriter out;
   out.PutVector(near);
@@ -446,6 +450,55 @@ std::string NearTrianglesKernel(std::string_view item)
 
 namespace
 {
+
+// The part of the tree that a group's walks can reach: every cell whose box meets `box`
+// (the union of the group's NearBox), with its box and its children, a child that does not
+// meet it standing as a leaf without pieces (no walk of the group enters it); the cells in
+// the order they are copied (a child after its cell), the pieces in their leaves' order.
+void PartOfTree(const PieceTree &tree, const std::vector<GammaPiece> &pieces,
+                const std::array<Point3, 2> &box,
+                std::vector<std::array<Point3, 2>> &cell_box,
+                std::vector<std::array<std::uint64_t, 4>> &link,
+                std::vector<std::array<Point3, 3>> &pqn)
+{
+  if (tree.cell.empty())
+  {
+    return;
+  }
+  const auto &[lo, hi] = box;
+  std::vector<std::array<std::size_t, 2>> todo = {{0, 0}};  // (the tree's cell, the part's)
+  cell_box.push_back({tree.cell[0].lo, tree.cell[0].hi}), link.push_back({0, 0, 0, 0});
+  while (!todo.empty())
+  {
+    const auto [c, at] = todo.back();
+    todo.pop_back();
+    const PieceTree::Cell &cell = tree.cell[c];
+    if (cell.lo[0] > hi[0] || cell.hi[0] < lo[0] || cell.lo[1] > hi[1] ||
+        cell.hi[1] < lo[1] || cell.lo[2] > hi[2] || cell.hi[2] < lo[2])
+    {
+      continue;
+    }
+    if (cell.left != 0)
+    {
+      const std::size_t l = cell_box.size();
+      for (const std::size_t child : {cell.left, cell.right})
+      {
+        cell_box.push_back({tree.cell[child].lo, tree.cell[child].hi}),
+            link.push_back({0, 0, 0, 0});
+      }
+      link[at][2] = l, link[at][3] = l + 1;
+      todo.push_back({cell.right, l + 1}), todo.push_back({cell.left, l});
+      continue;
+    }
+    link[at][0] = pqn.size();
+    for (std::size_t k = cell.begin; k < cell.end; k++)
+    {
+      const GammaPiece &g = pieces[tree.id[k]];
+      pqn.push_back({g.p, g.q, g.nz});
+    }
+    link[at][1] = pqn.size();
+  }
+}
 
 // The member triangles' flags of one list over the ranks (SpreadNearTester's form).
 std::vector<std::uint8_t> NearFlagsOverRanks(const RootSpread &spread, const NearQuery &q)
@@ -559,24 +612,14 @@ std::vector<std::uint8_t> NearFlagsOverRanks(const RootSpread &spread, const Nea
         box[0][a] = std::min(box[0][a], lo[a]), box[1][a] = std::max(box[1][a], hi[a]);
       }
     }
-    // Every leaf the tree reaches for one of them: its box meets that triangle's NearBox.
-    std::vector<std::array<Point3, 2>> leaf_box;
-    std::vector<std::uint64_t> count;
+    // The part of the tree that the walks of its triangles reach.
+    std::vector<std::array<Point3, 2>> cell_box;
+    std::vector<std::array<std::uint64_t, 4>> link;
     std::vector<std::array<Point3, 3>> pqn;
-    for (const std::size_t c : LeavesMeeting(*q.tree, box[0], box[1]))
-    {
-      const PieceTree::Cell &cell = q.tree->cell[c];
-      leaf_box.push_back({cell.lo, cell.hi});
-      count.push_back(cell.end - cell.begin);
-      for (std::size_t k = cell.begin; k < cell.end; k++)
-      {
-        const GammaPiece &piece = (*q.pieces)[q.tree->id[k]];
-        pqn.push_back({piece.p, piece.q, piece.nz});
-      }
-    }
+    PartOfTree(*q.tree, *q.pieces, box, cell_box, link, pqn);
     SpreadWriter w;
     w.Put(q.kind), w.Put(q.tau), w.Put(q.r);
-    w.PutVector(t), w.PutVector(leaf_box), w.PutVector(count), w.PutVector(pqn);
+    w.PutVector(t), w.PutVector(cell_box), w.PutVector(link), w.PutVector(pqn);
     bytes += w.out.size();
     items.push_back(std::move(w.out));
     at.push_back(g);

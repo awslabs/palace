@@ -5,9 +5,9 @@
 // (identificationv2devicestage.hpp): K2's own rows' cuts (SpreadOwnChainCuts) the same bits
 // as OwnChainCuts, and the member triangles' near tests (SpreadNearTester) the same flags
 // as AddFaceItems' and FacingFaces' own loops; each kernel refuses an item short or long; a
-// leaf met at its box's face is read; a chip's counts under the law in bytes ([Long]).
-// Hand-made inputs only. Run at 1, 2, 4 and 8 ranks: every rank opens the spread; the root
-// alone calls.
+// cell met at its box's face is read in a part of the tree; a chip's counts under the law
+// in bytes ([Long]). Hand-made inputs only. Run at 1, 2, 4 and 8 ranks: every rank opens
+// the spread; the root alone calls.
 
 #include <algorithm>
 #include <array>
@@ -372,8 +372,46 @@ TEST_CASE("IdentificationV2 device spread: the near tests over the ranks are Fac
   spread.Finish();
 }
 
-TEST_CASE("IdentificationV2 device spread: a leaf met at its box's face and a piece at the "
-          "reach are read; the near kernel refuses a bad item",
+TEST_CASE("IdentificationV2 device spread: a facing triangle at the reach exactly is read "
+          "over the ranks as on the root",
+          "[identificationv2][Serial][Parallel]")
+{
+  MPI_Comm comm = Mpi::World();
+  RootSpread spread(comm);
+  if (Mpi::Root(comm))
+  {
+    // A chain piece at the height 0.5 over a metal triangle, a_drive = 0.5: the triangle's
+    // widened box meets the piece's leaf at its top face only, and the distance is 0.5.
+    EdgeClassification c;
+    c.node = {{0.0, 0.0, 0.5}, {1.0, 0.0, 0.5}, {0.0, 0.0, 0.0}, {1.0, 0.0, 0.0},
+              {0.0, 1.0, 0.0}, {5.0, 5.0, 0.0}, {6.0, 5.0, 0.0}, {5.0, 6.0, 0.0}};
+    c.n_metal = {{0.0, 1.0, 0.0}, {0.0, 1.0, 0.0}};
+    c.triangle = {{2, 3, 4}, {5, 6, 7}};
+    c.triangle_kind.assign(2, kKindMetal);
+    c.surface_triangle = {{5, 6, 7}};
+    ChainSet chains;
+    EdgeChain chain;
+    chain.node = {0, 1}, chain.kept = {0, 1}, chain.piece = {0, 1};
+    chains.chains.push_back(chain);
+    DeviceMetal metal;
+    metal.metal_kind.assign(2, 1);
+    metal.exterior.assign(2, 0);
+    const std::vector<GammaPiece> pieces = GammaPieces(c, chains);
+    REQUIRE(pieces.size() == 1);
+    NearSpreadCount count;
+    const NearTester tester = SpreadNearTester(spread, count);
+    const FacingTriangles a = FacingFaces(c, metal, pieces, 1e-3, 0.5),
+                          b = FacingFaces(c, metal, pieces, 1e-3, 0.5, &tester);
+    REQUIRE(a.tri.size() == 1);  // the triangle under the piece; not the far one
+    CHECK(SameBits(a.tri, b.tri));
+    CHECK(SameBits(a.kind, b.kind));
+    CHECK(count.members == 2);  // the two MFACE members (the DFACE one is metal)
+  }
+  spread.Finish();
+}
+
+TEST_CASE("IdentificationV2 device spread: a cell met at its box's face and a piece at the "
+          "reach are read in a part of the tree; the near kernel refuses a bad item",
           "[identificationv2][Serial]")
 {
   const std::array<Point3, 3> t = {Point3{0.0, 0.0, 0.0}, Point3{1.0, 0.0, 0.0},
@@ -382,52 +420,65 @@ TEST_CASE("IdentificationV2 device spread: a leaf met at its box's face and a pi
   const auto [lo, hi] = NearBox(t, r);
   CHECK(lo == Point3{-0.5, -0.5, -0.5});
   CHECK(hi == Point3{1.5, 1.5, 0.5});
-  // A piece over the triangle at the height r exactly: its leaf's box meets the widened box
-  // at its top face only, and its squared distance is r * r.
+  // A piece over the triangle at the height r exactly (its leaf's box meets the widened box
+  // at its top face only; its squared distance is r * r) and one an ulp above it.
   GammaPiece at;
   at.p = {0.0, 0.0, 0.5}, at.q = {1.0, 0.0, 0.5}, at.nz = {0.0, 0.0, 1.0};
   GammaPiece above = at;
   above.p[2] = above.q[2] = std::nextafter(0.5, 1.0);
   const std::vector<GammaPiece> pieces = {above, at};
-  const std::vector<NearLeaf> both = {{above.p, above.q, 0, 1}, {at.p, at.q, 1, 2}},
-                              far = {{above.p, above.q, 0, 1}};
+  PieceTree both, far, stub;
+  both.cell = {{at.p, above.q, 0, 2, 1, 2},
+               {above.p, above.q, 0, 1, 0, 0},
+               {at.p, at.q, 1, 2, 0, 0}};
+  both.id = {0, 1};
+  far.cell = {{above.p, above.q, 0, 1, 0, 0}};
+  far.id = {0};
+  stub = both;
+  stub.cell[2].begin = stub.cell[2].end = 0;  // its leaf without pieces
   for (const NearKind kind : {NearKind::kNonCoplanar, NearKind::kParallel})
   {
-    CHECK(NearAmongLeaves(t, kind, tau, r, both, pieces));
-    CHECK_FALSE(NearAmongLeaves(t, kind, tau, r, far, pieces));
-    // The leaf's box is what is tested: the piece beyond the box is not read.
-    const std::vector<NearLeaf> wrong_box = {{above.p, above.q, 1, 2}};
-    CHECK_FALSE(NearAmongLeaves(t, kind, tau, r, wrong_box, pieces));
+    CHECK(NearInTree(t, kind, tau, r, both, pieces));
+    CHECK_FALSE(NearInTree(t, kind, tau, r, far, pieces));
+    CHECK_FALSE(NearInTree(t, kind, tau, r, stub, pieces));
   }
-  // Coplanar with the sheet: NON-COPLANAR does not hold, PARALLEL does not either (the
-  // least height is not above tau).
+  // Coplanar with the sheet: neither predicate holds (no vertex off the plane; the least
+  // height not above tau).
   GammaPiece flat = at;
   flat.p[2] = flat.q[2] = 0.0;
-  const std::vector<NearLeaf> one = {{flat.p, flat.q, 0, 1}};
-  CHECK_FALSE(NearAmongLeaves(t, NearKind::kNonCoplanar, tau, r, one, {&flat, 1}));
-  CHECK_FALSE(NearAmongLeaves(t, NearKind::kParallel, tau, r, one, {&flat, 1}));
-  // The kernel: its answers are NearAmongLeaves'; a kind, a count or a byte wrong stops.
-  const auto item = [&](NearKind kind, std::uint64_t n_first, const std::string &tail)
+  PieceTree one;
+  one.cell = {{flat.p, flat.q, 0, 1, 0, 0}};
+  one.id = {0};
+  CHECK_FALSE(NearInTree(t, NearKind::kNonCoplanar, tau, r, one, {flat}));
+  CHECK_FALSE(NearInTree(t, NearKind::kParallel, tau, r, one, {flat}));
+  // The kernel: its answers are NearInTree's; a kind, a link or a byte wrong stops.
+  using Link = std::array<std::uint64_t, 4>;
+  const auto item =
+      [&](NearKind kind, const Link &root, std::uint64_t end, const std::string &x)
   {
     SpreadWriter w;
     w.Put(kind), w.Put(tau), w.Put(r);
     w.PutVector(std::vector<std::array<Point3, 3>>{t, t});
-    w.PutVector(std::vector<std::array<Point3, 2>>{{above.p, above.q}, {at.p, at.q}});
-    w.PutVector(std::vector<std::uint64_t>{n_first, 1});
+    w.PutVector(std::vector<std::array<Point3, 2>>{
+        {at.p, above.q}, {above.p, above.q}, {at.p, at.q}});
+    w.PutVector(std::vector<Link>{root, {0, 1, 0, 0}, {1, end, 0, 0}});
     w.PutVector(std::vector<std::array<Point3, 3>>{{above.p, above.q, above.nz},
                                                    {at.p, at.q, at.nz}});
-    return w.out + tail;
+    return w.out + x;
   };
-  const std::string reply = NearTrianglesKernel(item(NearKind::kParallel, 1, ""));
+  const Link good{0, 0, 1, 2};
+  const std::string reply = NearTrianglesKernel(item(NearKind::kParallel, good, 2, ""));
   SpreadReader in{reply};
   CHECK(in.Vector<std::uint8_t>() == std::vector<std::uint8_t>{1, 1});
-  CHECK_THROWS_AS(NearTrianglesKernel(item(static_cast<NearKind>(7), 1, "")),
+  CHECK_THROWS_AS(NearTrianglesKernel(item(static_cast<NearKind>(7), good, 2, "")),
                   std::runtime_error);
-  CHECK_THROWS_AS(NearTrianglesKernel(item(NearKind::kParallel, 2, "")),
-                  std::runtime_error);
-  CHECK_THROWS_AS(NearTrianglesKernel(item(NearKind::kParallel, 1, "x")),
-                  std::runtime_error);
-  CHECK_THROWS_AS(NearTrianglesKernel(item(NearKind::kParallel, ~std::uint64_t(0), "")),
+  CHECK_THROWS_AS(NearTrianglesKernel(item(NearKind::kParallel, {0, 0, 0, 1}, 2, "")),
+                  std::runtime_error);  // a child before its cell: a walk that returns
+  CHECK_THROWS_AS(NearTrianglesKernel(item(NearKind::kParallel, {0, 0, 1, 3}, 2, "")),
+                  std::runtime_error);  // a child beyond the cells
+  CHECK_THROWS_AS(NearTrianglesKernel(item(NearKind::kParallel, good, 3, "")),
+                  std::runtime_error);  // a leaf beyond the pieces
+  CHECK_THROWS_AS(NearTrianglesKernel(item(NearKind::kParallel, good, 2, "x")),
                   std::runtime_error);
 }
 
@@ -440,18 +491,21 @@ TEST_CASE(
   RootSpread spread(comm);
   if (Mpi::Root(comm))
   {
-    // 584 chains of 239 kept nodes (a chip's 139,591 kept nodes), two rows a piece.
-    const OwnProblem P = MakeOwnProblem(584, 239, 2, 0.6, 29);
+    // The second chip's counts: 584 chains of 239 kept nodes (its 139,591 kept nodes),
+    // seven rows a piece (about its 707,368 own rows).
+    const OwnProblem P = MakeOwnProblem(584, 239, 7, 0.6, 29);
     const OwnCuts serial =
         OwnChainCuts(P.pieces, P.kept, P.build, P.segment, P.D, P.tau_id);
     std::int64_t read = -1;
     const OwnCuts dealt = SpreadOwnChainCuts(spread, P.pieces, P.kept, P.build, P.segment,
                                              P.D, P.tau_id, read);
     INFO("own rows " << serial.own_rows << ", cuts " << serial.s.size());
+    CHECK(serial.own_rows > 600000);
     CHECK(SameCuts(dealt, serial));
     CHECK(read == (spread.Size() > 1 ? serial.own_rows : 0));
-    // A million triangles a list: their items (72 B a triangle) take more than one call.
-    const NearProblem Q = MakeNearProblem(40, 400, 1000000, 31);
+    // Two million triangles a list (the chip's 7,370,428 members over its four lists):
+    // their items (72 B a triangle) take several calls.
+    const NearProblem Q = MakeNearProblem(40, 400, 2000000, 31);
     const std::vector<GammaPiece> pieces = GammaPieces(Q.c, Q.chains);
     NearSpreadCount count;
     const NearTester tester = SpreadNearTester(spread, count);
