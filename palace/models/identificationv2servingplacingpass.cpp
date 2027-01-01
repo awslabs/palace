@@ -120,6 +120,13 @@ std::string DecisionLine(const BatchPlacing &b, std::size_t F)
       f.target_beyond_types);
 }
 
+// n as the words print it: rounded DOWN to one decimal, so that a row below the gate never
+// reads as 25.0.
+double PrintedEffectiveSampled(const PlacingEstimate &estimate)
+{
+  return std::floor(10.0 * PlacingEffectiveSampled(estimate)) / 10.0;
+}
+
 }  // namespace
 
 PlacingSettings PlacingSettingsOf(const ResponseCorrection &request)
@@ -346,7 +353,7 @@ std::string PlacingEstimateLine(const FieldPlacingSummary &summary, std::size_t 
                  ? fmt::format(" {} 0 (no owner not placed on it)", kServedTypeNames[T])
                  : fmt::format(" {} not estimated by the sample ({:.1f} effective sampled "
                                "owners; thin {:.3e} not placed, no bound of the loss)",
-                               kServedTypeNames[T], PlacingEffectiveSampled(x),
+                               kServedTypeNames[T], PrintedEffectiveSampled(x),
                                summary.thin_not_placed[T] / std::abs(corrected[T]));
     }
   }
@@ -409,7 +416,7 @@ std::string PlacingRowInformation(const PlacingEstimate &estimate, double thin,
         "3D models not placed: not estimated by the sample ({:.1f} effective "
         "sampled owners on this row; an estimate needs {:g}); thin {}{} not "
         "placed (the loss is its correction; not bounded by it)",
-        PlacingEffectiveSampled(estimate), kPlacingCochranCount, share, of_near_edge);
+        PrintedEffectiveSampled(estimate), kPlacingCochranCount, share, of_near_edge);
   }
   const double w = kPlacingIntervalMultiple * estimate.s;
   return (value != 0.0)

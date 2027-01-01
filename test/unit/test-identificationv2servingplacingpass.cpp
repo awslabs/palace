@@ -153,9 +153,10 @@ TEST_CASE("IdentificationV2 placing pass: the estimate of a field by known answe
          j["Entries"][2]["EstimatedBySample"] == false &&
          j["Entries"][0]["Spread"].is_null()));
   CHECK(!j.contains("BatchPlaced"));  // no number of the batch in a file
+  // n = 0.98 prints rounded down: 0.9.
   CHECK(
       PlacingRowInformation(s.entry[0], 0.5, true, 2.0) ==
-      "3D models not placed: not estimated by the sample (1.0 effective sampled owners on "
+      "3D models not placed: not estimated by the sample (0.9 effective sampled owners on "
       "this row; an estimate needs 25); thin 2.50e-01 of the row's energy and 1.25e-01 of "
       "its near-edge energy not placed (the loss is its correction; not bounded by it)");
   CHECK(PlacingRowInformation(s.entry[2], 0.0, false, 2.0) ==
@@ -525,6 +526,11 @@ TEST_CASE(
   CHECK(PlacingRowCaseOf(PlacingEstimate{-5.0, 1.0}, true) == PlacingRowCase::kEstimated);
   CHECK(PlacingRowCaseOf(PlacingEstimate{std::nextafter(5.0, 0.0), 1.0}, true) ==
         PlacingRowCase::kNotEstimated);
+  // n PRINTED ROUNDED DOWN: the row one ulp below the gate reads 24.9, never 25.0.
+  CHECK(
+      PlacingRowInformation(PlacingEstimate{std::nextafter(5.0, 0.0), 1.0}, 0.5, true, 1.0)
+          .find("(24.9 effective sampled owners on this row; an estimate needs 25)") !=
+      std::string::npos);
   CHECK(kPlacingCochranCount == 25.0);
   // MIXED SIGNS: D = 0 on many terms: n = 0, not estimated (no interval around 0 +- 5 s).
   std::vector<double> mixed(60, 1.0);

@@ -115,10 +115,11 @@ double PlacingEffectiveSampled(const PlacingEstimate &estimate);
 // A row's information sentence (surface-participation.csv) where the rule acted, by its
 // case: none on the row; the estimate of what the owners not placed would have added to the
 // row's corrected energy `value` (J), D +- kPlacingIntervalMultiple s as shares of it (in J
-// where it is 0); or not estimated, with n and the thin energy not placed `thin` as a share
-// of the row's energy and of its near-edge energy (estimate.near_edge; left out where it is
-// 0). The row's participation over the energy-consistent total also moves by that total's
-// own share, which no sentence estimates.
+// where it is 0); or not estimated, with n (rounded down to one decimal) and the thin
+// energy not placed `thin` as a share of the row's energy and of its near-edge energy
+// (estimate.near_edge; left out where it is 0). The row's participation over the
+// energy-consistent total also moves by that total's own share, which no sentence
+// estimates.
 std::string PlacingRowInformation(const PlacingEstimate &estimate, double thin,
                                   bool holds_not_placed, double value);
 // THE FIELD'S BLOCK in palace.json (V2Serving's field or source "Placing"; J): Owners3D,

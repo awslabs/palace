@@ -3905,7 +3905,8 @@ reading, whatever its thin energy: a region of thin energy 0 can still be served
 often is): its energy loses exactly 0 (`EstimatedBySample` false, `Estimate` and `Spread`
 0); THE ESTIMATE D ± 5 s where at least 25 effective owners were drawn on the row
 (`EstimatedBySample` true; an estimate that can miss, not a bound); else NOT
-ESTIMATED BY THE SAMPLE: it prints n, its thin energy not placed as a share of the row's
+ESTIMATED BY THE SAMPLE: it prints n (rounded down to one decimal), its thin energy not
+placed as a share of the row's
 energy and of its own near-edge energy (the rule holds the latter at most 1e-4), and that
 this is no bound of the loss, which is that thin energy's correction (larger or smaller
 than it); `EstimatedBySample` false, `Estimate` and `Spread` null, so that no pair can be
