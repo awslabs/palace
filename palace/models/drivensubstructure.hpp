@@ -4,6 +4,7 @@
 #ifndef PALACE_MODELS_DRIVEN_SUBSTRUCTURE_HPP
 #define PALACE_MODELS_DRIVEN_SUBSTRUCTURE_HPP
 
+#include <algorithm>
 #include <array>
 #include <complex>
 #include <functional>
@@ -16,6 +17,7 @@
 #include <mfem.hpp>
 #include "fem/substructure.hpp"
 #include "fem/substructuremesh.hpp"
+#include "fem/substructuremodel.hpp"
 #include "linalg/blockcyclic.hpp"
 #include "linalg/denseldlt.hpp"
 #include "linalg/nesteddissection.hpp"
@@ -155,10 +157,26 @@ std::string LimitedRegions(const std::vector<double> &limited, double unit);
 //
 struct DrivenSubstructureModel
 {
-  static constexpr int kVersion = 14;  // of the model (a new header record leaves it)
+  static constexpr int kVersion = 16;  // of the model (a new header record leaves it)
   // Of a model with a modal part, whose records are remainders, which a version that does
   // not know it would take for the whole condensation.
-  static constexpr int kModalVersion = 15;
+  static constexpr int kModalVersion = 17;
+  // The versions before real records (see AppendRecord), which hold complex ones only and
+  // are read as well.
+  static constexpr int kComplexVersion = 14, kComplexModalVersion = 15;
+  // Of a model whose records hold S_E in block low-rank form (see AppendRecord), and of one
+  // with a modal part too, which a version that does not know that form cannot read.
+  static constexpr int kCompressedVersion = 18, kCompressedModalVersion = 19;
+  // A real record holds the imaginary part of S_E as U diag(lambda) U^T, to
+  // kRealRecordTol ‖S_E‖₂, when its rank is at most MaxImaginaryRank(nG): nG /
+  // kRealRecordRankDivisor, and kMaxRealRecordRank, which bounds the work of finding it
+  // (see LowRankImaginaryPart).
+  static constexpr double kRealRecordTol = 1.0e-14;
+  static constexpr int kRealRecordRankDivisor = 8, kMaxRealRecordRank = 512;
+  static int MaxImaginaryRank(int n)
+  {
+    return std::min(n / kRealRecordRankDivisor, kMaxRealRecordRank);
+  }
   static constexpr int kSourceFp = 7;  // see DrivenSubstructure::SourceFingerprint
   // Relative tolerance of the comparisons of the environment with that of a saved model:
   // its fingerprint and element moments are sums over elements, which the partition changes
@@ -185,6 +203,13 @@ struct DrivenSubstructureModel
   // The regions where the samples limit the model (see SampleAccuracy): the lowest and
   // highest frequency of each, then the least error of its samples.
   std::vector<double> limited;
+
+  // The block low-rank form of the records' S_E (see substructuring::ClusterRecord): its
+  // tolerance relative to the 2-norm of each (0 for none) and the clusters of the
+  // interface's points.
+  substructuring::ClusterRecord compression;
+  // Set the compression of the records, from the signatures for a positive tol.
+  void SetCompression(double tol);
 
   // The modes of the environment held on Γ that the records exclude (see EnvironmentModes),
   // which makes them remainders: S_E(ω) = R_S(ω) - Σ_m u_m u_mᵀ / (iω - λ_m), g and h
@@ -236,7 +261,8 @@ struct DrivenSubstructureModel
   // records of a new file (substructuring::InterfaceRecords: nG, sig_w, the signatures and
   // length_scale), the header and the record of the environment, in a new file or appended
   // (superseding the previous ones), and the records of the frequencies, which rank 0
-  // writes, S from the shares of the processes in chunks.
+  // writes, S from the shares of the processes in chunks (in block low-rank form for a
+  // positive compression.tol).
   void WriteHeader(const std::string &path, bool create = true) const;
   // The records of the modal part and of its window, appended once they are known (the
   // header's version then marks the records as remainders).
@@ -250,15 +276,27 @@ struct DrivenSubstructureModel
   // Number of complete records of frequencies in the file.
   int NumRecords(const std::string &path) const;
 
-  // The positions in a model file of the payloads of its records, in order, each checked to
-  // be of RecordBytes() (on every process). Collective.
-  std::vector<long long> RecordPositions(const std::string &path, MPI_Comm comm) const;
+  // The records of the frequencies in a model file, in order: the position of the payload
+  // of each, the rank of the imaginary part of a real one (-1 for a complex one), whether
+  // it is in block low-rank form and then the ranks of its blocks in order (see
+  // BlrSymmetric), and the positions after S_E of the imaginary part of a real one (-1 for
+  // a complex one) and of g, h and c, each checked to be of its size (on every process).
+  // Collective.
+  struct RecordLayout
+  {
+    long long pos;
+    int rank;
+    bool compressed;
+    std::vector<int> block_ranks;
+    long long imag, tail;
+  };
+  std::vector<RecordLayout> RecordLayouts(const std::string &path, MPI_Comm comm) const;
   // The file cut to the header and its first n records (for a restarted sweep).
   void TruncateRecords(const std::string &path, int n) const;
 
   // Whether a saved header is that of this model: the same interface (and so partition),
   // environment (its fingerprint and record), sources (to source_tol, see SameSource),
-  // ports, boundaries and frequencies.
+  // ports, boundaries, frequencies and compression of the records.
   bool SameHeader(const DrivenSubstructureModel &saved, double source_tol) const;
 
   // Whether fingerprints agree, to a relative tolerance: the environment's (two counts,
@@ -284,12 +322,27 @@ struct DrivenSubstructureModel
   static bool Passive(const std::complex<double> *share, int n, double tol,
                       const BlockCyclicGrid &grid);
 
-private:
+  // The bytes of a complex record, and of a real one with an imaginary part of rank r: the
+  // real part of S_E by the columns of its lower triangle, r, the r eigenvalues and the
+  // nG x r factor of its imaginary part, then g, h and c.
   std::size_t RecordBytes() const;
+  std::size_t RealRecordBytes(int r) const;
+  // The bytes of a record in block low-rank form, real (with an imaginary part of rank r)
+  // or complex (r < 0), whose blocks have those ranks: their number, their ranks, the
+  // blocks in order, then for a real one r, the eigenvalues and the factor, then g, h and
+  // c.
+  std::size_t CompressedRecordBytes(const std::vector<int> &block_ranks, int r) const;
 
+private:
   // The modal part from the entries of its record (see WriteModes), false for entries
   // which are not those of one.
   bool SetModalPart(const std::vector<std::complex<double>> &x);
+
+  // The bytes of the parts of a record after S_E (or its real part): the imaginary part of
+  // a real one of rank r (r, the r eigenvalues and the nG x r factor; none for r < 0), and
+  // that part with g, h and c.
+  std::size_t ImaginaryBytes(int r) const;
+  std::size_t TailBytes(int r) const;
 
   // What a saved model and saved modes share (see ReadHeader and ReadModes): the
   // fingerprints, excitations, ports, interface and modal part, failing by

@@ -6,11 +6,13 @@
 
 #include <cstdint>
 #include <functional>
+#include <memory>
 #include <optional>
 #include <ostream>
 #include <string>
 #include <vector>
 #include <mpi.h>
+#include "linalg/blrsymmetric.hpp"
 
 namespace palace
 {
@@ -125,6 +127,60 @@ struct InterfaceRecords
   // none). Collective.
   static double ReadLength(const std::string &path, MPI_Comm comm);
 };
+
+// The record of a model whose interface operators (symmetric, |Γ| x |Γ|) are in block
+// low-rank form (see BlrSymmetric), each within tol times its 2-norm, on the clusters of
+// the points of the interface's DOFs: BLKC [tol, then int32: the number of clusters, their
+// offsets and the permutation].
+struct ClusterRecord
+{
+  static constexpr std::uint32_t kTag = ModelFile::Tag("BLKC");
+  // The most points of a cluster: a sixteenth of the interface, within kMinLeaf and
+  // kMaxLeaf.
+  static constexpr int kMinLeaf = 64, kMaxLeaf = 1024;
+  double tol = 0.0;
+  PointClusters clusters;
+
+  // The clusters of the points of the signatures of an interface (n x width, see
+  // SignaturePoints), none unless tol > 0.
+  static ClusterRecord Make(double tol, const std::vector<double> &signatures, int width);
+
+  // The blocks of a matrix on the clusters over the processes of comm.
+  std::shared_ptr<const BlrLayout> Layout(MPI_Comm comm) const;
+
+  // Append it to a model file (see ModelFile::Append), and read it from the records of a
+  // file: false if it is missing or not of an interface of n DOFs. Collective.
+  void Append(const std::string &path, MPI_Comm comm) const;
+  bool Read(const std::string &path, const ModelFile &file, int n, MPI_Comm comm);
+};
+
+// A record of an interface operator in block low-rank form on the clusters of the model's
+// ClusterRecord: the number of its blocks (int64), their ranks (int32), the blocks in
+// order (see BlrSymmetric::Block), then the tail the kind of model adds; the bytes before
+// the tail, for entries of scalar_bytes.
+std::size_t CompressedBytes(const PointClusters &clusters, const std::vector<int> &ranks,
+                            std::size_t scalar_bytes);
+
+// Append the record of B to a model file: the processes' blocks reach rank 0 in rank order,
+// which writes the tail of tail_bytes after them. Collective.
+template <typename T>
+void AppendCompressed(const std::string &path, std::uint32_t tag, const BlrSymmetric<T> &B,
+                      long long tail_bytes = 0,
+                      const std::function<void(std::ostream &)> &tail = {});
+
+// The ranks of the blocks of a record of a model file, read on rank 0: absent if they are
+// not those of the clusters' blocks or cannot be read. Collective.
+std::optional<std::vector<int>> ReadCompressedRanks(const std::string &path,
+                                                    const ModelFile::Record &r,
+                                                    const PointClusters &clusters,
+                                                    MPI_Comm comm);
+
+// The blocks of this process of the record at byte pos of a model file, whose blocks have
+// those ranks: each process reads its own, which follow one another. Collective.
+template <typename T>
+BlrSymmetric<T> ReadCompressedBlocks(const std::string &path, long long pos,
+                                     std::shared_ptr<const BlrLayout> layout,
+                                     const std::vector<int> &ranks);
 
 }  // namespace palace::substructuring
 

@@ -2233,6 +2233,10 @@ SubstructuringData::SubstructuringData(const json &substructuring)
   compression_tol = substructuring.value("CompressionTol", compression_tol);
   MFEM_VERIFY(compression_tol >= 0.0,
               "config[\"Substructuring\"][\"CompressionTol\"] must be non-negative!");
+  model_compression_tol =
+      substructuring.value("ModelCompressionTol", model_compression_tol);
+  MFEM_VERIFY(model_compression_tol >= 0.0,
+              "config[\"Substructuring\"][\"ModelCompressionTol\"] must be non-negative!");
   adaptive_max_samples = substructuring.value("AdaptiveMaxSamples", adaptive_max_samples);
   MFEM_VERIFY(adaptive_max_samples > 0,
               "config[\"Substructuring\"][\"AdaptiveMaxSamples\"] must be positive!");

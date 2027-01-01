@@ -16,8 +16,18 @@
 #include "utils/communication.hpp"
 #include "utils/iodata.hpp"
 
+extern "C"
+{
+  void zgemm_(const char *, const char *, const int *, const int *, const int *,
+              const std::complex<double> *, const std::complex<double> *, const int *,
+              const std::complex<double> *, const int *, const std::complex<double> *,
+              std::complex<double> *, const int *);
+}
+
 namespace palace
 {
+
+using namespace std::complex_literals;
 
 EnvironmentOperator::EnvironmentOperator(const IoData &iodata, SpaceOperator &space_op,
                                          int grid_procs)
@@ -169,9 +179,19 @@ EnvironmentOperator::EnvironmentOperator(const IoData &iodata, SpaceOperator &sp
               "model, in their indices or attributes!");
   if (!sampled)
   {
-    record_pos = model.RecordPositions(model_path, comm);
-    MFEM_VERIFY(record_pos.size() >= model.omega.size(),
+    record_layout = model.RecordLayouts(model_path, comm);
+    MFEM_VERIFY(record_layout.size() >= model.omega.size(),
                 "Truncated substructuring model \"" << model_path << "\"!");
+  }
+
+  // Records in block low-rank form: as saved, or compressed with "ModelCompressionTol".
+  if (model.compression.tol == 0.0 && sub.model_compression_tol > 0.0)
+  {
+    model.SetCompression(sub.model_compression_tol);
+  }
+  if (model.compression.tol > 0.0)
+  {
+    blr = model.compression.Layout(comm);
   }
 
   // The frequencies of the sweep: anywhere between the samples of a rational model, or at
@@ -192,6 +212,26 @@ EnvironmentOperator::EnvironmentOperator(const IoData &iodata, SpaceOperator &sp
     {
       records.push_back(sampled ? Distribute(record(j), false)
                                 : ReadRecord(static_cast<int>(j), false));
+    }
+    const auto real = std::ranges::count_if(records, [](const Rows &r) { return r.real; });
+    Mpi::Print(
+        " Rational substructuring model: {:d} samples from {:.3e} to {:.3e} GHz ({:d} "
+        "of them real)\n",
+        model.omega.size(), lo * unit_GHz, hi * unit_GHz, real);
+    if (blr)
+    {
+      long long held = 0;
+      for (const auto &r : records)
+      {
+        held += static_cast<long long>(r.real ? r.Br.Entries() : r.Bc.Entries());
+      }
+      Mpi::GlobalSum(1, &held, comm);
+      Mpi::Print(
+          " Records in block low-rank form within {:.1e} of their 2-norm: {:.1f}% of "
+          "the entries of their lower triangles\n",
+          model.compression.tol,
+          100.0 * static_cast<double>(held) /
+              (static_cast<double>(TriangleSize(nG)) * records.size()));
     }
     // The modes as records: their couplings on the current interface (dual vectors, as g
     // and h), with the sources and the port functionals.
@@ -222,8 +262,6 @@ EnvironmentOperator::EnvironmentOperator(const IoData &iodata, SpaceOperator &sp
         r.h.push_back(scaled(modal.port[m * np + j]));
       }
     }
-    Mpi::Print(" Rational substructuring model: {:d} samples from {:.3e} to {:.3e} GHz\n",
-               model.omega.size(), lo * unit_GHz, hi * unit_GHz);
     if (!sampled && !model.converged)
     {
       Mpi::Warning("The saved rational substructuring model did not converge (its sampling "
@@ -320,8 +358,54 @@ EnvironmentOperator::Distribute(std::vector<std::complex<double>> &&x, bool on_g
   Rows rows = DistributeVectors(root ? x.data() + m : nullptr);
   x.resize(m);
   x.shrink_to_fit();
-  rows.S = on_grid ? ToGrid(x) : std::move(x);
+  if (on_grid)
+  {
+    rows.S = ToGrid(x);
+    return rows;
+  }
+  // A record of a rational model, held real when its imaginary part is of low rank, as a
+  // saved model holds it.
+  const double norm = TriangleNorm(comm, nG, x);
+  auto low =
+      LowRankImaginaryPart(comm, nG, x, norm, DrivenSubstructureModel::kRealRecordTol,
+                           DrivenSubstructureModel::MaxImaginaryRank(nG));
+  if (!low)
+  {
+    rows.S = std::move(x);
+    if (blr)
+    {
+      Compress(rows, norm);
+    }
+    return rows;
+  }
+  rows.real = true;
+  rows.Sr.resize(m);
+  for (std::size_t q = 0; q < m; q++)
+  {
+    rows.Sr[q] = x[q].real();
+  }
+  x = {};
+  SetImaginaryPart(rows, std::move(low->lambda), std::move(low->U));
+  if (blr)
+  {
+    Compress(rows, norm);
+  }
   return rows;
+}
+
+void EnvironmentOperator::Compress(Rows &rows, double norm) const
+{
+  const double thr = model.compression.tol * norm;
+  if (rows.real)
+  {
+    rows.Br = BlrSymmetric<double>(blr, rows.Sr, thr);
+    rows.Sr = {};
+  }
+  else
+  {
+    rows.Bc = BlrSymmetric<std::complex<double>>(blr, rows.S, thr);
+    rows.S = {};
+  }
 }
 
 std::vector<std::complex<double>>
@@ -341,27 +425,96 @@ EnvironmentOperator::ToGrid(const std::vector<std::complex<double>> &share) cons
 
 EnvironmentOperator::Rows EnvironmentOperator::ReadRecord(int j, bool on_grid) const
 {
-  // The parts after S_E, small, on root.
+  // On root, the imaginary part of a real record and the parts after S_E, at their places
+  // (RecordLayouts); S_E by the shares or blocks of the processes, or onto the grid.
+  using C = std::complex<double>;
   const auto sz = model.PartSizes();
-  const long long pos = record_pos[j];
-  std::vector<std::complex<double>> tail;
+  const auto &layout = record_layout[j];
+  const long long pos = layout.pos;
+  const int rank = layout.rank;
+  std::vector<C> tail;
+  std::vector<double> lambda, U;
   if (root)
   {
     tail.resize(sz[1] + sz[2] + sz[3]);
     std::ifstream f(model_path, std::ios::binary);
-    f.seekg(pos + static_cast<long long>(sz[0] * sizeof(std::complex<double>)));
+    if (rank >= 0)
+    {
+      lambda.resize(rank);
+      U.resize(static_cast<std::size_t>(rank) * nG);
+      f.seekg(layout.imag + static_cast<long long>(sizeof(double)));
+      f.read(reinterpret_cast<char *>(lambda.data()),
+             static_cast<std::streamsize>(sizeof(double) * lambda.size()));
+      f.read(reinterpret_cast<char *>(U.data()),
+             static_cast<std::streamsize>(sizeof(double) * U.size()));
+    }
+    f.seekg(layout.tail);
     f.read(reinterpret_cast<char *>(tail.data()),
-           static_cast<std::streamsize>(tail.size() * sizeof(std::complex<double>)));
+           static_cast<std::streamsize>(tail.size() * sizeof(C)));
     MFEM_VERIFY(f, "Truncated substructuring model \"" << model_path << "\"!");
   }
   Rows rows = DistributeVectors(root ? tail.data() : nullptr);
-  rows.S = on_grid ? ReadSchur(pos) : ReadShare(pos);
+  if (layout.compressed)
+  {
+    if (rank >= 0)
+    {
+      rows.real = true;
+      SetImaginaryPart(rows, std::move(lambda), std::move(U));
+      rows.Br = substructuring::ReadCompressedBlocks<double>(model_path, pos, blr,
+                                                             layout.block_ranks);
+    }
+    else
+    {
+      rows.Bc =
+          substructuring::ReadCompressedBlocks<C>(model_path, pos, blr, layout.block_ranks);
+    }
+    if (!on_grid)
+    {
+      return rows;
+    }
+    // S_E on the grid: the blocks, then the imaginary part of a real record.
+    std::vector<C> S;
+    CompressedToGrid({1.0}, {&rows}, S);
+    AddImaginaryParts({1.0}, {&rows}, S);
+    rows.S = std::move(S);
+    rows.real = false;
+    rows.Br = {};
+    rows.Bc = {};
+    rows.lambda = rows.U = rows.U_rows = rows.U_cols = {};
+    return rows;
+  }
+  if (rank < 0)
+  {
+    rows.S = on_grid ? ReadSchur<C>(pos) : ReadShare<C>(pos);
+    if (!on_grid && blr)
+    {
+      Compress(rows, TriangleNorm(comm, nG, rows.S));
+    }
+    return rows;
+  }
+  rows.real = true;
+  SetImaginaryPart(rows, std::move(lambda), std::move(U));
+  if (!on_grid)
+  {
+    rows.Sr = ReadShare<double>(pos);
+    if (blr)
+    {
+      Compress(rows, TriangleNorm(comm, nG, rows.Sr));
+    }
+    return rows;
+  }
+  // S_E on the grid: its real part, then its imaginary part.
+  const auto re = ReadSchur<double>(pos);
+  rows.S.assign(re.begin(), re.end());
+  AddImaginaryParts({1.0}, {&rows}, rows.S);
+  rows.real = false;
+  rows.lambda = rows.U = rows.U_rows = rows.U_cols = {};
   return rows;
 }
 
-std::vector<std::complex<double>> EnvironmentOperator::ReadShare(long long pos) const
+template <typename T>
+std::vector<T> EnvironmentOperator::ReadShare(long long pos) const
 {
-  using T = std::complex<double>;
   const auto range = TriangleShare(nG, comm);
   std::vector<T> S(static_cast<std::size_t>(range[1] - range[0]));
   std::ifstream f(model_path, std::ios::binary);
@@ -374,12 +527,12 @@ std::vector<std::complex<double>> EnvironmentOperator::ReadShare(long long pos) 
   return S;
 }
 
-std::vector<std::complex<double>> EnvironmentOperator::ReadSchur(long long pos) const
+template <typename T>
+std::vector<T> EnvironmentOperator::ReadSchur(long long pos) const
 {
   // Each process reads its share of the lower triangle (see TriangleShare), whose entries
   // go to the entries of S_cur = M^-T S M^-1 on the grid they add to.
-  using T = std::complex<double>;
-  std::vector<T> local(grid->LocalSize(), 0.0);
+  std::vector<T> local(grid->LocalSize(), T(0.0));
   std::ifstream f(model_path, std::ios::binary);
   bool ok = f.good();
   RedistributeTriangle<T>(
@@ -396,6 +549,160 @@ std::vector<std::complex<double>> EnvironmentOperator::ReadSchur(long long pos) 
   Mpi::GlobalMin(1, &all, comm);
   MFEM_VERIFY(all, "Truncated substructuring model \"" << model_path << "\"!");
   return local;
+}
+
+void EnvironmentOperator::SetImaginaryPart(Rows &rows, std::vector<double> &&lambda,
+                                           std::vector<double> &&U) const
+{
+  // U_cur = C U with C = M^-T, as ToGrid maps S, on the rows of the grid's rows and
+  // columns of this process, from U on root kColumns columns at a time.
+  constexpr int kColumns = 16;
+  int r = static_cast<int>(lambda.size());
+  Mpi::Broadcast(1, &r, 0, comm);
+  lambda.resize(r);
+  Mpi::Broadcast(r, lambda.data(), 0, comm);
+  rows.U_rows.assign(grid_rows.size() * r, 0.0);
+  rows.U_cols.assign(grid_cols.size() * r, 0.0);
+  std::vector<double> Uc;
+  auto add_rows = [&](const std::vector<int> &dofs, int c0, int w, std::vector<double> &X)
+  {
+    const std::size_t L = dofs.size();
+    for (std::size_t l = 0; l < L; l++)
+    {
+      for (const auto &[a, coef] : gamma_map.rows[dofs[l]])
+      {
+        for (int c = 0; c < w; c++)
+        {
+          X[l + (c0 + c) * L] += coef * Uc[a + static_cast<std::size_t>(c) * nG];
+        }
+      }
+    }
+  };
+  for (int c0 = 0; c0 < r; c0 += kColumns)
+  {
+    const int w = std::min(kColumns, r - c0);
+    Uc.resize(static_cast<std::size_t>(w) * nG);
+    if (root)
+    {
+      std::copy_n(U.data() + static_cast<std::size_t>(c0) * nG, Uc.size(), Uc.data());
+    }
+    Mpi::BroadcastLarge(static_cast<std::int64_t>(Uc.size()), Uc.data(), 0, comm);
+    add_rows(grid_rows, c0, w, rows.U_rows);
+    add_rows(grid_cols, c0, w, rows.U_cols);
+  }
+  rows.lambda = std::move(lambda);
+  rows.U = root ? std::move(U) : std::vector<double>{};
+}
+
+void EnvironmentOperator::AddImaginaryParts(const std::vector<std::complex<double>> &a,
+                                            const std::vector<const Rows *> &recs,
+                                            std::vector<std::complex<double>> &C) const
+{
+  // Products of the rows of the factors, each column scaled by a_k i lambda_kc, with those
+  // of the columns, kColumns columns at a time.
+  using Cx = std::complex<double>;
+  constexpr int kColumns = 256;
+  const int Lr = static_cast<int>(grid_rows.size()),
+            Lc = static_cast<int>(grid_cols.size());
+  int R = 0;
+  for (const auto *rec : recs)
+  {
+    R += rec->real ? static_cast<int>(rec->lambda.size()) : 0;
+  }
+  if (R == 0 || Lr == 0 || Lc == 0)
+  {
+    return;
+  }
+  const int width = std::min(R, kColumns);
+  std::vector<Cx> A(static_cast<std::size_t>(Lr) * width),
+      B(static_cast<std::size_t>(Lc) * width);
+  int w = 0;
+  for (std::size_t k = 0; k < recs.size(); k++)
+  {
+    const auto &rec = *recs[k];
+    const int r = rec.real ? static_cast<int>(rec.lambda.size()) : 0;
+    for (int c = 0; c < r; c++)
+    {
+      const Cx coef = a[k] * 1i * rec.lambda[c];
+      for (int l = 0; l < Lr; l++)
+      {
+        A[l + static_cast<std::size_t>(w) * Lr] = coef * rec.U_rows[l + c * Lr];
+      }
+      for (int l = 0; l < Lc; l++)
+      {
+        B[l + static_cast<std::size_t>(w) * Lc] = rec.U_cols[l + c * Lc];
+      }
+      if (++w == width)
+      {
+        AddGridProduct(A, B, w, C);
+        w = 0;
+      }
+    }
+  }
+  if (w > 0)
+  {
+    AddGridProduct(A, B, w, C);
+  }
+}
+
+void EnvironmentOperator::AddGridProduct(const std::vector<std::complex<double>> &A,
+                                         const std::vector<std::complex<double>> &B, int k,
+                                         std::vector<std::complex<double>> &C) const
+{
+  const int Lr = static_cast<int>(grid_rows.size()),
+            Lc = static_cast<int>(grid_cols.size());
+  if (k == 0 || Lr == 0 || Lc == 0)
+  {
+    return;
+  }
+  const std::complex<double> one = 1.0;
+  const int lld = static_cast<int>(grid->LeadingDim());
+  zgemm_("N", "T", &Lr, &Lc, &k, &one, A.data(), &Lr, B.data(), &Lc, &one, C.data(), &lld);
+}
+
+void EnvironmentOperator::AddModalGrid(double omega,
+                                       std::vector<std::complex<double>> &C) const
+{
+  // Σ_m f_m u_m u_mᵀ, f_m the coefficient of mode m's pole, as AddModalPart adds by the
+  // shares.
+  using Cx = std::complex<double>;
+  const int k = static_cast<int>(modal_u.size()), Lr = static_cast<int>(grid_rows.size()),
+            Lc = static_cast<int>(grid_cols.size());
+  std::vector<Cx> A(static_cast<std::size_t>(Lr) * k), B(static_cast<std::size_t>(Lc) * k);
+  for (int m = 0; m < k; m++)
+  {
+    const Cx f = model.modal.Pole(m, omega);
+    const auto &u = modal_u[m];
+    for (int l = 0; l < Lr; l++)
+    {
+      A[l + static_cast<std::size_t>(m) * Lr] = f * u[grid_rows[l]];
+    }
+    for (int l = 0; l < Lc; l++)
+    {
+      B[l + static_cast<std::size_t>(m) * Lc] = u[grid_cols[l]];
+    }
+  }
+  AddGridProduct(A, B, k, C);
+}
+
+void EnvironmentOperator::CompressedToGrid(const std::vector<std::complex<double>> &a,
+                                           const std::vector<const Rows *> &recs,
+                                           std::vector<std::complex<double>> &C) const
+{
+  // Each block combined on its process, then its entries, mapped onto the current
+  // interface, to the processes holding the entries they add to (as ToGrid maps).
+  C.assign(grid->LocalSize(), 0.0);
+  blr->ToTarget<std::complex<double>>(
+      [&](long long b, std::vector<std::complex<double>> &D)
+      {
+        for (std::size_t k = 0; k < recs.size(); k++)
+        {
+          recs[k]->real ? recs[k]->Br.AddBlock(b, a[k], D)
+                        : recs[k]->Bc.AddBlock(b, a[k], D);
+        }
+      },
+      saved_to_current, [this](int g, int h) { return grid->Owner(g, h); },
+      [this](int g, int h) { return grid->LocalIndex(g, h); }, C);
 }
 
 EnvironmentOperator::Rows
@@ -482,12 +789,11 @@ template <typename Records, typename Part>
 std::vector<std::complex<double>> Combine(const std::vector<std::complex<double>> &a,
                                           const Records &records, Part part)
 {
-  // (A mode's record has no share of S_E, which AddModalPart adds.)
   std::vector<std::complex<double>> x(part(records[0]).size(), 0.0);
   for (std::size_t k = 0; k < records.size(); k++)
   {
     const auto &y = part(records[k]);
-    for (std::size_t q = 0; q < y.size(); q++)
+    for (std::size_t q = 0; q < x.size(); q++)
     {
       x[q] += a[k] * y[q];
     }
@@ -511,11 +817,36 @@ void EnvironmentOperator::Prepare(double omega)
   }
   else
   {
+    // S_E(ω) on the grid: the samples' records combined by their blocks or shares (the
+    // modes' records have none), then the modal part and the real records' imaginary
+    // parts.
     const auto a = Coefficients(omega);
-    DrivenSubstructureModel::Record sum;
-    sum.S = Combine(a, records, [](const Rows &r) -> const auto & { return r.S; });
-    model.AddModalPart(omega, 1.0, sum, comm);
-    cur.S = ToGrid(sum.S);
+    std::vector<const Rows *> recs;
+    for (std::size_t k = 0; k < model.omega.size(); k++)
+    {
+      recs.push_back(&records[k]);
+    }
+    if (blr)
+    {
+      CompressedToGrid(a, recs, cur.S);
+    }
+    else
+    {
+      const auto range = TriangleShare(nG, comm);
+      std::vector<std::complex<double>> S(static_cast<std::size_t>(range[1] - range[0]),
+                                          0.0);
+      for (std::size_t k = 0; k < recs.size(); k++)
+      {
+        const Rows &r = *recs[k];
+        for (std::size_t q = 0; q < S.size(); q++)
+        {
+          S[q] += a[k] * (r.real ? std::complex<double>(r.Sr[q]) : r.S[q]);
+        }
+      }
+      cur.S = ToGrid(S);
+    }
+    AddModalGrid(omega, cur.S);
+    AddImaginaryParts(a, recs, cur.S);
     cur.g.resize(ne);
     for (int e = 0; e < ne; e++)
     {
@@ -615,12 +946,44 @@ EnvironmentOperator::Product(const std::vector<std::complex<double>> &S,
   return y;
 }
 
-template <typename T, typename Entry>
-std::vector<T> EnvironmentOperator::ShareProduct(const std::vector<std::complex<double>> &S,
-                                                 const std::vector<T> &x, Entry entry) const
+template <typename T, typename V, typename Entry>
+std::vector<T> EnvironmentOperator::ShareProduct(const std::vector<V> &S,
+                                                 const std::vector<T> &x, Entry entry,
+                                                 const Rows *imag, T coef) const
 {
-  // S_cur = C S C^T with C = M^-T (saved_to_current): x in the saved basis, its products
-  // with the entries of the share and their transposes, summed, and back on Γ.
+  // The products with the entries of the share and their transposes.
+  return SavedProduct(
+      x,
+      [&](const std::vector<T> &xs, std::vector<T> &ys)
+      {
+        if (S.empty())
+        {
+          return;
+        }
+        auto [a, b] = TriangleEntry(nG, TriangleShare(nG, comm)[0]);
+        for (const auto &s : S)
+        {
+          const T v = entry(s);
+          ys[a] += v * xs[b];
+          if (a != b)
+          {
+            ys[b] += v * xs[a];
+          }
+          if (++a == nG)
+          {
+            a = ++b;
+          }
+        }
+      },
+      imag, coef);
+}
+
+template <typename T, typename Local>
+std::vector<T> EnvironmentOperator::SavedProduct(const std::vector<T> &x, Local local,
+                                                 const Rows *imag, T coef) const
+{
+  // S_cur = C S C^T with C = M^-T (saved_to_current): x in the saved basis, the products
+  // of the processes, summed, and back on Γ.
   std::vector<T> xs(nG, T(0.0)), ys(nG, T(0.0)), y(nG, T(0.0));
   for (int a = 0; a < nG; a++)
   {
@@ -629,20 +992,22 @@ std::vector<T> EnvironmentOperator::ShareProduct(const std::vector<std::complex<
       xs[a] += c * x[g];
     }
   }
-  if (!S.empty())
+  local(xs, ys);
+  if (imag && root)
   {
-    auto [a, b] = TriangleEntry(nG, TriangleShare(nG, comm)[0]);
-    for (const auto &s : S)
+    // ys += coef U diag(lambda) U^T xs.
+    for (std::size_t c = 0; c < imag->lambda.size(); c++)
     {
-      const T v = entry(s);
-      ys[a] += v * xs[b];
-      if (a != b)
+      const double *u = imag->U.data() + c * nG;
+      T ux = T(0.0);
+      for (int i = 0; i < nG; i++)
       {
-        ys[b] += v * xs[a];
+        ux += u[i] * xs[i];
       }
-      if (++a == nG)
+      ux *= coef * imag->lambda[c];
+      for (int i = 0; i < nG; i++)
       {
-        a = ++b;
+        ys[i] += ux * u[i];
       }
     }
   }
@@ -671,9 +1036,23 @@ void EnvironmentOperator::RecordAddMult(std::size_t k, const ComplexVector &x,
     AddInterfaceValues(ModalProduct(k, AllInterfaceValues(x)), y);
     return;
   }
-  AddInterfaceValues(ShareProduct(records[k].S, AllInterfaceValues(x),
-                                  [](std::complex<double> s) { return s; }),
-                     y);
+  const auto &r = records[k];
+  using C = std::complex<double>;
+  if (blr)
+  {
+    auto product = [](const auto &B)
+    { return [&B](const std::vector<C> &xs, std::vector<C> &ys) { B.AddMult(xs, ys); }; };
+    AddInterfaceValues(r.real
+                           ? SavedProduct(AllInterfaceValues(x), product(r.Br), &r, C(1i))
+                           : SavedProduct(AllInterfaceValues(x), product(r.Bc)),
+                       y);
+    return;
+  }
+  AddInterfaceValues(
+      r.real ? ShareProduct(
+                   r.Sr, AllInterfaceValues(x), [](double s) { return C(s); }, &r, C(1i))
+             : ShareProduct(r.S, AllInterfaceValues(x), [](C s) { return s; }),
+      y);
 }
 
 void EnvironmentOperator::AddInterfaceValues(const std::vector<std::complex<double>> &yG,
@@ -730,8 +1109,39 @@ void EnvironmentOperator::RecordAddMultPart(std::size_t k, bool imag, const Vect
   }
   else
   {
-    yG = ShareProduct(records[k].S, AllInterfaceValues(x), [imag](std::complex<double> s)
-                      { return imag ? s.imag() : s.real(); });
+    // For a real record, its real part alone, or its imaginary part alone.
+    const auto &r = records[k];
+    using C = std::complex<double>;
+    if (r.real && imag)
+    {
+      yG = SavedProduct(AllInterfaceValues(x), [](const auto &, auto &) {}, &r, 1.0);
+    }
+    else if (blr && r.real)
+    {
+      yG = SavedProduct(AllInterfaceValues(x),
+                        [&r](const std::vector<double> &xs, std::vector<double> &ys)
+                        { r.Br.AddMult(xs, ys); });
+    }
+    else if (blr)
+    {
+      const auto xr = AllInterfaceValues(x);
+      const auto yc = SavedProduct(std::vector<C>(xr.begin(), xr.end()),
+                                   [&r](const std::vector<C> &xs, std::vector<C> &ys)
+                                   { r.Bc.AddMult(xs, ys); });
+      for (const auto &v : yc)
+      {
+        yG.push_back(imag ? v.imag() : v.real());
+      }
+    }
+    else if (r.real)
+    {
+      yG = ShareProduct(r.Sr, AllInterfaceValues(x), [](double s) { return s; });
+    }
+    else
+    {
+      yG = ShareProduct(r.S, AllInterfaceValues(x), [imag](std::complex<double> s)
+                        { return imag ? s.imag() : s.real(); });
+    }
   }
   const int off = iface.offset;
   double *py = y.HostReadWrite();

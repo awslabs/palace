@@ -2230,14 +2230,67 @@ palace::test::CustomCheck TestAbsorbingReflection(int order, double atol_lin)
   };
 }
 
+// After the setup, the static model in postpro/<name> is of the version of compressed
+// models, holds the records blocks in block low-rank form (with blocks of low rank, if
+// low_rank: the operators of small cases are held dense) and the records exact by their
+// lower triangles, and no operator in both forms.
+std::function<void(const std::filesystem::path &)>
+CompressedStaticModel(const std::string &name, const std::vector<std::uint32_t> &blocks,
+                      const std::vector<std::uint32_t> &exact, bool low_rank)
+{
+  return [=](const std::filesystem::path &dir)
+  {
+    if (!palace::Mpi::Root(palace::Mpi::World()))
+    {
+      return;
+    }
+    using palace::substructuring::ModelFile;
+    const auto path = (dir / "postpro" / name / "environment.model").string();
+    const auto file = ModelFile::Read(path, MPI_COMM_SELF);
+    const auto *head = file.Find(ModelFile::Tag("HEAD"));
+    REQUIRE(head);
+    int version = 0;
+    std::ifstream(path, std::ios::binary)
+        .seekg(head->pos)
+        .read(reinterpret_cast<char *>(&version), sizeof(int));
+    CHECK(version == 12);
+    palace::substructuring::InterfaceRecords iface;
+    REQUIRE(iface.Read(path, file, MPI_COMM_SELF));
+    palace::substructuring::ClusterRecord cr;
+    REQUIRE(cr.Read(path, file, iface.n, MPI_COMM_SELF));
+    // Each operator by its lower triangle or in block low-rank form, not both.
+    for (const auto &[t, b] : {std::pair{ModelFile::Tag("SENV"), ModelFile::Tag("SENB")},
+                               std::pair{ModelFile::Tag("SKEN"), ModelFile::Tag("SKEB")},
+                               std::pair{ModelFile::Tag("SKIN"), ModelFile::Tag("SKIB")}})
+    {
+      CHECK_FALSE((file.Find(t) && file.Find(b)));
+    }
+    for (const auto tag : exact)
+    {
+      CHECK(file.Find(tag));
+    }
+    for (const auto tag : blocks)
+    {
+      const auto *r = file.Find(tag);
+      REQUIRE(r);
+      const auto ranks =
+          palace::substructuring::ReadCompressedRanks(path, *r, cr.clusters, MPI_COMM_SELF);
+      REQUIRE(ranks);
+      CHECK((std::ranges::count_if(*ranks, [](int k) { return k >= 0; }) > 0) == low_rank);
+    }
+  };
+}
+
 // An online run on the mesh of the region written by an offline run in the same staging
 // directory: the reference diff at the case tolerances, then the outputs of the offline run
-// (in postpro/<offline>) reproduced to rounding.
+// (in postpro/<offline>) reproduced to rounding (rtol), or to the tolerance of a model's
+// compression.
 palace::test::CustomCheck TestOfflineRunReproduced(const std::string &offline,
-                                                   palace::test::RegressionOptions opts)
+                                                   palace::test::RegressionOptions opts,
+                                                   double rtol = 1.0e-10)
 {
-  return [offline, opts](palace::Table &actual, palace::Table &reference,
-                         const std::filesystem::path &actual_path)
+  return [offline, opts, rtol](palace::Table &actual, palace::Table &reference,
+                               const std::filesystem::path &actual_path)
   {
     palace::test::CompareCSVFiles(actual, reference, opts);
     palace::TableWithCSVFile offline_file(
@@ -2245,7 +2298,7 @@ palace::test::CustomCheck TestOfflineRunReproduced(const std::string &offline,
             .string(),
         /*load_existing_file=*/true);
     palace::test::RegressionOptions rounding = opts;
-    rounding.rtol = 1.0e-10;
+    rounding.rtol = rtol;
     rounding.atol = 0.0;
     palace::test::CompareCSVFiles(actual, offline_file.table, rounding);
   };
@@ -2896,6 +2949,25 @@ TEST_CASE("substructuring_electrostatic_region", "[Serial][Parallel][GPU][Regres
                                   opts);
 }
 
+// substructuring_electrostatic_region against a model with S_E in block low-rank form,
+// read onto the grid from its blocks.
+TEST_CASE("substructuring_electrostatic_region_compressed",
+          "[Serial][Parallel][Regression]")
+{
+  palace::test::RegressionOptions opts;
+  opts.rtol = 1.0e-6;
+  opts.atol = 1.0e-19;
+  opts.paraview_fields = false;
+  opts.stage = "online_region_compressed";
+  opts.setup_config = "electrostatic_compressed.json";
+  opts.custom_checks["terminal-C.csv"] = TestOfflineRunReproduced("base", opts, 1.0e-8);
+  using palace::substructuring::ModelFile;
+  opts.after_setup = CompressedStaticModel("base", {ModelFile::Tag("SENB")}, {}, false);
+  palace::test::RunRegressionCase("substructuring_electrostatic",
+                                  "electrostatic_online_region.json", "online_region",
+                                  opts);
+}
+
 // Region-condensed (substructuring) magnetostatic solve on the mirror-split
 // double-circular- hole slab: the environment (right hole, attr 2) is condensed to a DtN
 // operator and the region (left hole, attr 1) is solved against it for each flux-loop
@@ -3053,6 +3125,29 @@ TEST_CASE("substructuring_magnetostatic_two_films_online", "[Serial][Parallel][R
                                   opts);
 }
 
+// substructuring_magnetostatic_two_films_online against a model with its energy operators
+// S^K and S^Kin in block low-rank form (version 12), some of their blocks of low rank, and
+// S_E exact.
+TEST_CASE("substructuring_magnetostatic_two_films_online_compressed",
+          "[Serial][Parallel][Regression]")
+{
+  palace::test::RegressionOptions opts;
+  opts.rtol = 1.0e-5;
+  opts.atol = 1.0e-19;
+  opts.paraview_fields = false;  // Solver.Magnetostatic.Save = 0
+  opts.stage = "two_films_online_compressed";
+  opts.setup_config = "magnetostatic_two_films_compressed.json";
+  opts.custom_checks["terminal-M.csv"] =
+      TestOfflineRunReproduced("two_films", opts, 1.0e-8);
+  using palace::substructuring::ModelFile;
+  opts.after_setup =
+      CompressedStaticModel("two_films", {ModelFile::Tag("SKEB"), ModelFile::Tag("SKIB")},
+                            {ModelFile::Tag("SENV")}, true);
+  palace::test::RunRegressionCase("substructuring_magnetostatic",
+                                  "magnetostatic_two_films_online.json", "two_films_online",
+                                  opts);
+}
+
 // The same with the fields of both excitations saved: that of the flux loop of the
 // environment, whose excitation is the model's, has its own drive.
 TEST_CASE("substructuring_magnetostatic_two_films_fields", "[Serial][Parallel][Regression]")
@@ -3188,6 +3283,28 @@ TEST_CASE("substructuring_magnetostatic_two_sided_region",
   opts.paraview_fields = false;  // Solver.Magnetostatic.Save = 0
   opts.setup_config = "magnetostatic_two_sided.json";
   opts.custom_checks["terminal-M.csv"] = TestOfflineRunReproduced("two_sided", opts);
+  palace::test::RunRegressionCase("substructuring_magnetostatic",
+                                  "magnetostatic_two_sided_online_region.json",
+                                  "two_sided_online_region", opts);
+}
+
+// substructuring_magnetostatic_two_sided_region against a model with its operators in
+// block low-rank form, on clusters of the points of the two-sided interface (the split
+// DOFs' signatures with their side moments).
+TEST_CASE("substructuring_magnetostatic_two_sided_region_compressed",
+          "[Serial][Parallel][Regression]")
+{
+  palace::test::RegressionOptions opts;
+  opts.rtol = 1.0e-5;
+  opts.atol = 1.0e-19;
+  opts.paraview_fields = false;  // Solver.Magnetostatic.Save = 0
+  opts.stage = "two_sided_online_region_compressed";
+  opts.setup_config = "magnetostatic_two_sided_compressed.json";
+  opts.custom_checks["terminal-M.csv"] =
+      TestOfflineRunReproduced("two_sided", opts, 1.0e-8);
+  using palace::substructuring::ModelFile;
+  opts.after_setup = CompressedStaticModel("two_sided", {ModelFile::Tag("SKEB")},
+                                           {ModelFile::Tag("SENV")}, false);
   palace::test::RunRegressionCase("substructuring_magnetostatic",
                                   "magnetostatic_two_sided_online_region.json",
                                   "two_sided_online_region", opts);
@@ -3373,7 +3490,7 @@ TEST_CASE("substructuring_driven_offline_restart", "[Serial][Parallel][Regressio
   opts.linear_solver_policy = force_default_solver;
   opts.paraview_fields = false;
   opts.setup_config = "driven_offline.json";
-  const std::complex<double> sentinel(12345.0, -678.0);
+  const double sentinel = 12345.0;
   opts.after_setup = [&](const fs::path &dir)
   {
     if (!palace::Mpi::Root(palace::Mpi::World()))
@@ -3425,7 +3542,7 @@ TEST_CASE("substructuring_driven_offline_restart", "[Serial][Parallel][Regressio
     std::vector<ModelFile::Record> records;
     for (const auto &r : ModelFile::Read(model.string(), MPI_COMM_SELF).records)
     {
-      if (r.tag == ModelFile::Tag("DREC"))
+      if (r.tag == ModelFile::Tag("DREC") || r.tag == ModelFile::Tag("DRRL"))
       {
         records.push_back(r);
       }
@@ -3456,7 +3573,7 @@ TEST_CASE("substructuring_driven_offline_restart", "[Serial][Parallel][Regressio
       const auto y = palace::test::ReadDrivenRecord(ref, full, j);
       if (j == 0)
       {
-        CHECK(x[0] == sentinel);
+        CHECK(x[0].real() == sentinel);
         x[0] = y[0];
       }
       double diff = 0.0, scale = 0.0;
@@ -3507,7 +3624,8 @@ TEST_CASE("substructuring_driven_online_flux", "[Serial][Parallel][Regression]")
 // greedily for a rational model of its condensed data, and an online sweep at frequencies
 // between the samples solves the redesigned region of substructuring_driven_online against
 // it. The references are a regular simulation of the redesigned configuration, in the
-// online run's columns.
+// online run's columns. The environment is lossless but for its lumped ports, so that the
+// model's records are real, their imaginary parts of low rank.
 TEST_CASE("substructuring_driven_adaptive", "[Serial][Parallel][Regression]")
 {
   palace::test::RegressionOptions opts;
@@ -3516,6 +3634,23 @@ TEST_CASE("substructuring_driven_adaptive", "[Serial][Parallel][Regression]")
   opts.linear_solver_policy = force_default_solver;
   opts.paraview_fields = false;
   opts.setup_config = "driven_offline_adaptive.json";
+  opts.after_setup = [](const std::filesystem::path &dir)
+  {
+    if (!palace::Mpi::Root(palace::Mpi::World()))
+    {
+      return;
+    }
+    const auto path = (dir / "postpro" / "offline_adaptive" / "environment.model").string();
+    palace::DrivenSubstructureModel m;
+    m.ReadHeader(path, MPI_COMM_SELF);
+    const auto layouts = m.RecordLayouts(path, MPI_COMM_SELF);
+    REQUIRE(!layouts.empty());
+    for (const auto &layout : layouts)
+    {
+      CHECK(layout.rank >= 0);
+      CHECK(m.RealRecordBytes(layout.rank) <= 0.6 * m.RecordBytes());
+    }
+  };
   palace::test::RunRegressionCase("substructuring_driven", "driven_online_adaptive.json",
                                   "online_adaptive", opts);
 }
@@ -3536,6 +3671,97 @@ TEST_CASE("substructuring_driven_adaptive_online", "[Serial][Parallel][GPU][Regr
                                   "online_reduced", opts);
 }
 
+// substructuring_driven_adaptive with the records of the model in block low-rank form
+// ("ModelCompressionTol"), as the offline run holds its samples and saves them, and the
+// online run reads them: the online run against the same references.
+TEST_CASE("substructuring_driven_adaptive_compressed", "[Serial][Parallel][Regression]")
+{
+  palace::test::RegressionOptions opts;
+  opts.rtol = 1.0e-6;
+  opts.atol = 1.0e-22;
+  opts.linear_solver_policy = force_default_solver;
+  opts.paraview_fields = false;
+  opts.stage = "online_adaptive_compressed";
+  opts.setup_config = "driven_offline_adaptive_compressed.json";
+  opts.after_setup = [](const std::filesystem::path &dir)
+  {
+    if (!palace::Mpi::Root(palace::Mpi::World()))
+    {
+      return;
+    }
+    const auto path = (dir / "postpro" / "offline_adaptive" / "environment.model").string();
+    palace::DrivenSubstructureModel m;
+    m.ReadHeader(path, MPI_COMM_SELF);
+    CHECK(m.compression.tol == 1.0e-8);
+    const auto layouts = m.RecordLayouts(path, MPI_COMM_SELF);
+    REQUIRE(!layouts.empty());
+    long long low_rank = 0;
+    for (const auto &layout : layouts)
+    {
+      REQUIRE(layout.compressed);
+      CHECK(layout.rank >= 0);
+      CHECK(m.CompressedRecordBytes(layout.block_ranks, layout.rank) <
+            m.RealRecordBytes(layout.rank));
+      low_rank += std::ranges::count_if(layout.block_ranks, [](int r) { return r >= 0; });
+    }
+    CHECK(low_rank > 0);
+  };
+  palace::test::RunRegressionCase("substructuring_driven", "driven_online_adaptive.json",
+                                  "online_adaptive", opts);
+}
+
+// substructuring_driven_adaptive_online against the model of
+// substructuring_driven_adaptive_compressed: the reduced model's terms from the records'
+// blocks.
+TEST_CASE("substructuring_driven_adaptive_online_compressed",
+          "[Serial][Parallel][Regression]")
+{
+  palace::test::RegressionOptions opts;
+  // The reduced model from records within 1e-8 of the exact ones puts the small real parts
+  // of the ports' couplings up to about 1e-6 off the exact references (2.6e-7 to 1.4e-6,
+  // as the compilers round).
+  opts.rtol = 1.0e-5;
+  opts.atol = 1.0e-22;
+  opts.linear_solver_policy = force_default_solver;
+  opts.paraview_fields = false;
+  opts.stage = "online_reduced_compressed";
+  opts.setup_config = "driven_offline_adaptive_compressed.json";
+  palace::test::RunRegressionCase("substructuring_driven", "driven_online_reduced.json",
+                                  "online_reduced", opts);
+}
+
+// substructuring_driven_adaptive with the online run holding the records of the model,
+// saved without compression, in block low-rank form: against the same references.
+TEST_CASE("substructuring_driven_adaptive_compressed_online",
+          "[Serial][Parallel][Regression]")
+{
+  palace::test::RegressionOptions opts;
+  opts.rtol = 1.0e-6;
+  opts.atol = 1.0e-22;
+  opts.linear_solver_policy = force_default_solver;
+  opts.paraview_fields = false;
+  opts.stage = "online_adaptive_compressed_online";
+  opts.setup_config = "driven_offline_adaptive.json";
+  palace::test::RunRegressionCase("substructuring_driven",
+                                  "driven_online_adaptive_compressed.json",
+                                  "online_adaptive", opts);
+}
+
+// substructuring_driven_online against an exact model whose records are in block low-rank
+// form, each read onto the grid at its frequency: against the same references.
+TEST_CASE("substructuring_driven_online_compressed", "[Serial][Parallel][Regression]")
+{
+  palace::test::RegressionOptions opts;
+  opts.rtol = 1.0e-6;
+  opts.atol = 1.0e-22;
+  opts.linear_solver_policy = force_default_solver;
+  opts.paraview_fields = false;
+  opts.stage = "online_compressed";
+  opts.setup_config = "driven_offline_compressed.json";
+  palace::test::RunRegressionCase("substructuring_driven", "driven_online.json", "online",
+                                  opts);
+}
+
 #if defined(PALACE_WITH_SLEPC)
 
 // substructuring_driven_adaptive_online with the environment's modes held apart from its
@@ -3550,6 +3776,25 @@ TEST_CASE("substructuring_driven_adaptive_online_modes", "[Serial][Parallel][Reg
   opts.paraview_fields = false;
   opts.stage = "online_reduced_modes";
   opts.setup_config = "driven_offline_adaptive_modes.json";
+  palace::test::RunRegressionCase("substructuring_driven", "driven_online_reduced.json",
+                                  "online_reduced", opts);
+}
+
+// substructuring_driven_adaptive_online_modes with the records of the model in block
+// low-rank form: S_E(ω) on the grid from their blocks, with the modal part added there.
+TEST_CASE("substructuring_driven_adaptive_online_modes_compressed",
+          "[Serial][Parallel][Regression]")
+{
+  palace::test::RegressionOptions opts;
+  // The reduced model from records within 1e-8 of the exact ones puts the small real parts
+  // of the ports' couplings up to about 1e-6 off the exact references (2.6e-7 to 1.4e-6,
+  // as the compilers round).
+  opts.rtol = 1.0e-5;
+  opts.atol = 1.0e-22;
+  opts.linear_solver_policy = force_default_solver;
+  opts.paraview_fields = false;
+  opts.stage = "online_reduced_modes_compressed";
+  opts.setup_config = "driven_offline_adaptive_modes_compressed.json";
   palace::test::RunRegressionCase("substructuring_driven", "driven_online_reduced.json",
                                   "online_reduced", opts);
 }
@@ -3705,6 +3950,22 @@ TEST_CASE("substructuring_driven_box_adaptive_modes", "[Serial][Parallel][Regres
   opts.paraview_fields = false;
   palace::test::RunRegressionCase("substructuring_driven_box", "driven_adaptive_modes.json",
                                   "adaptive_modes", opts);
+}
+
+// The same, the sweep's samples of the environment held in block low-rank form: against
+// the same references.
+TEST_CASE("substructuring_driven_box_adaptive_modes_compressed",
+          "[Serial][Parallel][Regression]")
+{
+  palace::test::RegressionOptions opts;
+  opts.rtol = 1.0e-6;
+  opts.atol = 1.0e-22;
+  opts.linear_solver_policy = force_default_solver;
+  opts.paraview_fields = false;
+  opts.stage = "adaptive_modes_compressed";
+  palace::test::RunRegressionCase("substructuring_driven_box",
+                                  "driven_adaptive_modes_compressed.json", "adaptive_modes",
+                                  opts);
 }
 
 // The same, the environment's modes found and saved by one run (EnvironmentModesOnly), and

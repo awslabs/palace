@@ -3961,6 +3961,7 @@ TEST_CASE_METHOD(palace::test::SharedTempDir,
   // and incomplete without it.
   m.modal.lambda = {{-0.1, 2.0}};
   m.modal.u = {{{1.0, 0.0}, {0.0, 1.0}}};
+  const auto modal = m.modal;
   m.WriteHeader(path);
   m.WriteModes(path);
   saved.ReadHeader(path, Mpi::World());
@@ -4020,14 +4021,32 @@ TEST_CASE_METHOD(palace::test::SharedTempDir,
   }
   CHECK_THROWS_WITH(saved.ReadHeader(path, Mpi::World()),
                     ContainsSubstring("is incomplete"));
-  m.WriteHeader(path);
+  // The versions before real records, whose records are complex, are read as well; a later
+  // one is rejected.
+  auto set_version = [&](int version)
   {
     const auto pos = payload(header);
     std::fstream f(path, std::ios::binary | std::ios::in | std::ios::out);
-    const int version = DrivenSubstructureModel::kModalVersion + 1;
     f.seekp(pos);
     f.write(reinterpret_cast<const char *>(&version), sizeof(int));
+  };
+  for (const bool with_modes : {false, true})
+  {
+    auto old = m;
+    old.modal = with_modes ? modal : decltype(modal){};
+    old.WriteHeader(path);
+    if (with_modes)
+    {
+      old.WriteModes(path);
+    }
+    set_version(with_modes ? DrivenSubstructureModel::kComplexModalVersion
+                           : DrivenSubstructureModel::kComplexVersion);
+    CAPTURE(with_modes);
+    saved.ReadHeader(path, Mpi::World());
+    CHECK(saved.modal.lambda == old.modal.lambda);
   }
+  m.WriteHeader(path);
+  set_version(DrivenSubstructureModel::kCompressedModalVersion + 1);
   CHECK_THROWS_WITH(saved.ReadHeader(path, Mpi::World()),
                     ContainsSubstring("written by another version"));
   std::ofstream(path, std::ios::binary) << "not a model";
@@ -4132,8 +4151,8 @@ TEST_CASE_METHOD(palace::test::SharedTempDir,
   CHECK(test::ReadDrivenRecord(m, path, 1) == flat(4.0));
 
   // The model of another sweep does not continue: other frequencies, interface, boundaries,
-  // ports, environment (beyond the rounding of its moments) or sources (beyond their
-  // tolerance).
+  // ports, environment (beyond the rounding of its moments), sources (beyond their
+  // tolerance) or block low-rank form.
   auto other = m;
   other.environment.bdr_attributes = {3};
   CHECK_FALSE(other.SameHeader(saved, 1.0e-10));
@@ -4158,6 +4177,9 @@ TEST_CASE_METHOD(palace::test::SharedTempDir,
   other.exc_fp[6] *= 1.0 + 1.0e-6;
   CHECK_FALSE(other.SameHeader(saved, 1.0e-10));
   CHECK(other.SameHeader(saved, 1.0e-4));
+  other = m;
+  other.compression.tol = 1.0e-8;
+  CHECK_FALSE(other.SameHeader(saved, 1.0e-10));
 }
 
 #if defined(MFEM_USE_SUPERLU) || defined(MFEM_USE_STRUMPACK)
@@ -4458,11 +4480,11 @@ std::filesystem::path DrivenModel(const std::filesystem::path &dir)
   return dir / "postpro_Offline" / "environment.model";
 }
 
-// A driven sweep of the substructuring_driven mesh (Γ the plane x = 0.5, the sheet 8 at
-// z = 0.5 crossing it, lumped port 1 in the region and 2 in the environment, each its own
-// excitation), run in process. Collective.
-void RunDrivenSheetSquare(const std::filesystem::path &dir, const std::string &mode,
-                          const std::function<void(json &)> &edit = {})
+// The configuration of a driven sweep of the substructuring_driven mesh (Γ the plane x =
+// 0.5, the sheet 8 at z = 0.5 crossing it, lumped port 1 in the region and 2 in the
+// environment, each its own excitation).
+json DrivenSheetSquareConfig(const std::filesystem::path &dir, const std::string &mode,
+                             const std::function<void(json &)> &edit = {})
 {
   const auto mesh = std::filesystem::path(PALACE_TEST_DATA_DIR) / "regression" / "input" /
                     "substructuring_magnetostatic" / "mesh" / "sheet_square.msh";
@@ -4500,7 +4522,14 @@ void RunDrivenSheetSquare(const std::filesystem::path &dir, const std::string &m
   {
     edit(config);
   }
-  IoData iodata(config, false);
+  return config;
+}
+
+// The sweep of DrivenSheetSquareConfig, run in process. Collective.
+void RunDrivenSheetSquare(const std::filesystem::path &dir, const std::string &mode,
+                          const std::function<void(json &)> &edit = {})
+{
+  IoData iodata(DrivenSheetSquareConfig(dir, mode, edit), false);
   MPI_Comm comm = Mpi::World();
   MakeOutputFolder(iodata, comm);
   BlockTimer::Reset();
@@ -4866,20 +4895,99 @@ TEST_CASE_METHOD(palace::test::SharedTempDir,
 }
 
 TEST_CASE_METHOD(palace::test::SharedTempDir,
+                 "Driven substructuring records multiply as their real and imaginary parts",
+                 "[substructure][Serial][Parallel]")
+{
+  // The records of a rational model of the sheet's environment, as terms of a reduced
+  // model: the product of each with a real vector is that of its real part plus i times
+  // that of its imaginary part, the records real (the environment lossless but for its
+  // lumped port) or complex (lossy), held by their shares or in block low-rank form (saved
+  // so offline, or so held online from a model saved without).
+  const bool lossy = GENERATE(false, true);
+  const int compressed = GENERATE(0, 1, 2);
+  auto edit = [=](json &config, bool online)
+  {
+    config["Solver"]["Driven"] = {{"MinFreq", 1000.0},
+                                  {"MaxFreq", 3000.0},
+                                  {"FreqStep", 250.0},
+                                  {"AdaptiveTol", 1.0e-8}};
+    if (lossy)
+    {
+      config["Domains"]["Materials"][1]["LossTan"] = 1.0e-3;
+    }
+    if (compressed == (online ? 2 : 1))
+    {
+      config["Solver"]["Substructuring"]["ModelCompressionTol"] = 1.0e-8;
+    }
+  };
+  RunDrivenSheetSquare(temp_dir, "Offline", [&](json &config) { edit(config, false); });
+  if (Mpi::Root(Mpi::World()))
+  {
+    DrivenSubstructureModel m;
+    m.ReadHeader(DrivenModel(temp_dir).string(), MPI_COMM_SELF);
+    for (const auto &layout :
+         m.RecordLayouts(DrivenModel(temp_dir).string(), MPI_COMM_SELF))
+    {
+      CHECK((layout.rank >= 0) == !lossy);
+      CHECK(layout.compressed == (compressed == 1));
+    }
+  }
+  OnlineRegion region(DrivenSheetSquareConfig(temp_dir, "Online",
+                                              [&](json &config) { edit(config, true); }));
+  const auto &env = *region.env;
+  REQUIRE(env.NumRecords() > 0);
+  MPI_Comm comm = Mpi::World();
+  const ComplexVector u = RandomField(*region.space_op, 1);
+  const int n = u.Size();
+  ComplexVector x(n), y(n);
+  x.UseDevice(true);
+  y.UseDevice(true);
+  x.Real() = u.Real();
+  x.Imag() = 0.0;
+  Vector yr(n), yi(n);
+  yr.UseDevice(true);
+  yi.UseDevice(true);
+  for (std::size_t k = 0; k < env.NumRecords(); k++)
+  {
+    y = 0.0;
+    yr = 0.0;
+    yi = 0.0;
+    env.RecordAddMult(k, x, y);
+    env.RecordAddMultPart(k, false, u.Real(), yr);
+    env.RecordAddMultPart(k, true, u.Real(), yi);
+    const double norm = linalg::Norml2(comm, y);
+    CHECK(norm > 0.0);
+    yr -= y.Real();
+    yi -= y.Imag();
+    CHECK(linalg::Norml2(comm, yr) <= 1.0e-12 * norm);
+    CHECK(linalg::Norml2(comm, yi) <= 1.0e-12 * norm);
+  }
+}
+
+TEST_CASE_METHOD(palace::test::SharedTempDir,
                  "Driven substructuring records of a rational model apply as their sum",
                  "[substructure][Serial][Parallel]")
 {
   // The records of a rational model, held by the shares of the processes of the lower
-  // triangles of their S_E as recorded, apply as S_E(ω) of their combination, which is
-  // formed on the grid on the current interface: Σ_k c_k(ω) S_k x = S_E(ω) x, also for the
-  // real and imaginary parts of the records with a real x. On the mesh of the region, and
-  // on the full mesh with its vertices and elements numbered in reverse, so that the
+  // triangles of their S_E as recorded or in block low-rank form (saved so offline, or so
+  // held online from a model saved without), apply as S_E(ω) of their combination, which
+  // is formed on the grid on the current interface: Σ_k c_k(ω) S_k x = S_E(ω) x, also for
+  // the real and imaginary parts of the records with a real x. On the mesh of the region,
+  // and on the full mesh with its vertices and elements numbered in reverse, so that the
   // interface DOFs are numbered and oriented unlike the model's.
-  auto edit = [](json &config) { EnvironmentPort(config); };
-  RunDrivenBox(temp_dir, "Offline", edit);
+  const int compressed = GENERATE(0, 1, 2);
+  auto edit = [compressed](json &config, bool online)
+  {
+    EnvironmentPort(config);
+    if (compressed == (online ? 2 : 1))
+    {
+      config["Solver"]["Substructuring"]["ModelCompressionTol"] = 1.0e-8;
+    }
+  };
+  RunDrivenBox(temp_dir, "Offline", [&](json &c) { edit(c, false); });
   const bool region_mesh = GENERATE(false, true);
-  CAPTURE(region_mesh);
-  json config = DrivenBoxConfig(temp_dir, "Online", edit);
+  CAPTURE(compressed, region_mesh);
+  json config = DrivenBoxConfig(temp_dir, "Online", [&](json &c) { edit(c, true); });
   if (region_mesh)
   {
     config["Model"]["Mesh"] = RegionMeshPath(DrivenModel(temp_dir).string());
@@ -7339,6 +7447,31 @@ TEST_CASE_METHOD(palace::test::SharedTempDir,
   {
     CAPTURE(omega);
     compare(online, omega);
+  }
+
+  // Online with the records held in block low-rank form (see "ModelCompressionTol"): S_E on
+  // the grid, from their blocks with the modal part, is the sum of the records' products,
+  // the modes' among them.
+  online_config["Solver"]["Substructuring"]["ModelCompressionTol"] = 1.0e-8;
+  IoData blr_io(online_config, false);
+  auto blr_mesh = mesh_of();
+  SpaceOperator blr_op(blr_io, blr_mesh);
+  EnvironmentOperator blr(blr_io, blr_op);
+  REQUIRE(blr.NumRecords() == model->NumRecords());
+  for (const double omega : blr_io.solver.driven.sample_f)
+  {
+    CAPTURE(omega);
+    const auto [y, b] = compare(blr, omega);
+    const auto a = blr.Coefficients(omega);
+    ComplexVector z(nt), t(nt);
+    z = 0.0;
+    for (std::size_t k = 0; k < a.size(); k++)
+    {
+      t = 0.0;
+      blr.RecordAddMult(k, x, t);
+      z.AXPY(a[k], t);
+    }
+    CHECK(rel(z, y) < 1.0e-10);
   }
 }
 #endif

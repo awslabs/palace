@@ -18,6 +18,7 @@
 #include <random>
 #include <sstream>
 #include <string>
+#include <tuple>
 #include <type_traits>
 #include <vector>
 #include <mfem.hpp>
@@ -966,6 +967,224 @@ TEST_CASE("Saved lower triangles are redistributed onto rows and process grids",
   CheckTriangleRedistribution<std::complex<double>>(n, mapped);
 }
 
+TEST_CASE("The imaginary part of a lower triangle of low rank is found from its shares",
+          "[substructure][Serial][Parallel]")
+{
+  // S = A + i B, A real symmetric of norm about 1, and B of rank 7 (orthonormal columns V)
+  // whose eigenvalues reach below tol ‖S‖₂, of rank 80 (beyond a first range of 64), zero,
+  // or of full rank, or S zero; each process its share.
+  MPI_Comm comm = Mpi::World();
+  const auto row = GENERATE(table<int, std::string>({{1, "low rank"},
+                                                     {40, "low rank"},
+                                                     {201, "low rank"},
+                                                     {201, "high rank"},
+                                                     {1, "zero"},
+                                                     {40, "zero"},
+                                                     {201, "zero"},
+                                                     {1, "full rank"},
+                                                     {40, "full rank"},
+                                                     {201, "full rank"},
+                                                     {40, "null"}}));
+  const int n = std::get<0>(row);
+  const std::string kind = std::get<1>(row);
+  CAPTURE(n, kind);
+  constexpr double tol = 1.0e-14;
+  std::vector<double> mu;
+  if (kind == "low rank")
+  {
+    mu = {1.0e-3, -2.0e-5, 1.0e-7, -3.0e-9, 1.0e-11, 1.0e-13, 1.0e-16};
+  }
+  else if (kind == "high rank")
+  {
+    for (int c = 0; c < 80; c++)
+    {
+      mu.push_back(((c % 2) ? -1.0e-3 : 1.0e-3) * std::pow(0.9, c));
+    }
+  }
+  std::mt19937_64 gen(42);
+  std::normal_distribution<double> normal;
+  auto symmetric = [&](double scale)
+  {
+    std::vector<double> X(static_cast<std::size_t>(n) * n);
+    for (int j = 0; j < n; j++)
+    {
+      for (int i = j; i < n; i++)
+      {
+        X[i + j * n] = X[j + i * n] = scale * normal(gen) / std::sqrt(n);
+      }
+    }
+    return X;
+  };
+  const auto A = (kind == "null") ? std::vector<double>(static_cast<std::size_t>(n) * n)
+                                  : symmetric(1.0);
+  std::vector<double> B(static_cast<std::size_t>(n) * n, 0.0);
+  int expected = 0;
+  if (!mu.empty())
+  {
+    // Orthonormal V by Gram-Schmidt of normal vectors.
+    const int r = std::min<int>(n, static_cast<int>(mu.size()));
+    std::vector<std::vector<double>> V;
+    while (static_cast<int>(V.size()) < r)
+    {
+      std::vector<double> v(n);
+      for (auto &x : v)
+      {
+        x = normal(gen);
+      }
+      for (int pass = 0; pass < 2; pass++)
+      {
+        for (const auto &u : V)
+        {
+          const double d = std::inner_product(u.begin(), u.end(), v.begin(), 0.0);
+          for (int i = 0; i < n; i++)
+          {
+            v[i] -= d * u[i];
+          }
+        }
+      }
+      const double nv = std::sqrt(std::inner_product(v.begin(), v.end(), v.begin(), 0.0));
+      for (auto &x : v)
+      {
+        x /= nv;
+      }
+      V.push_back(v);
+    }
+    for (int c = 0; c < r; c++)
+    {
+      expected += (std::abs(mu[c]) > 1.0e-14);
+      for (int j = 0; j < n; j++)
+      {
+        for (int i = 0; i < n; i++)
+        {
+          B[i + j * n] += mu[c] * V[c][i] * V[c][j];
+        }
+      }
+    }
+  }
+  else if (kind == "full rank")
+  {
+    B = symmetric(1.0e-2);
+  }
+  const auto range = TriangleShare(n, comm);
+  auto [a, b] = TriangleEntry(n, range[0]);
+  std::vector<std::complex<double>> share;
+  for (long long e = range[0]; e < range[1]; e++)
+  {
+    share.emplace_back(A[a + b * n], B[a + b * n]);
+    if (++a == n)
+    {
+      a = ++b;
+    }
+  }
+  const double norm = TriangleNorm(comm, n, share);
+  CHECK((norm > 0.0) == (kind != "null"));
+  const int max_rank = (n == 1) ? 1 : (n == 201 && kind != "low rank") ? 100 : 10;
+  const auto part = LowRankImaginaryPart(comm, n, share, norm, tol, max_rank);
+  if (kind == "full rank" && n > max_rank)
+  {
+    CHECK(!part);
+    return;
+  }
+  if (!mu.empty())
+  {
+    // A bound below the rank refuses it.
+    CHECK(!LowRankImaginaryPart(comm, n, share, norm, tol, expected - 1));
+  }
+  REQUIRE(part);
+  if (kind == "zero" || kind == "null")
+  {
+    CHECK(part->Rank() == 0);
+  }
+  if (!mu.empty())
+  {
+    CHECK(part->Rank() == expected);
+  }
+  // The eigenvalues the same on every process, and on rank 0 U Λ U^T reproduces B to the
+  // tolerance, with orthonormal columns.
+  const int r = part->Rank();
+  double sum = std::accumulate(part->lambda.begin(), part->lambda.end(), 0.0), lo = sum,
+         hi = sum;
+  int r_lo = r, r_hi = r;
+  Mpi::GlobalMin(1, &lo, comm);
+  Mpi::GlobalMax(1, &hi, comm);
+  Mpi::GlobalMin(1, &r_lo, comm);
+  Mpi::GlobalMax(1, &r_hi, comm);
+  CHECK(lo == hi);
+  CHECK(r_lo == r_hi);
+  if (!Mpi::Root(comm))
+  {
+    CHECK(part->U.empty());
+    return;
+  }
+  REQUIRE(part->U.size() == static_cast<std::size_t>(n) * r);
+  double err = 0.0, orth = 0.0;
+  for (int j = 0; j < n; j++)
+  {
+    for (int i = 0; i < n; i++)
+    {
+      double x = 0.0;
+      for (int c = 0; c < r; c++)
+      {
+        x += part->U[i + c * n] * part->lambda[c] * part->U[j + c * n];
+      }
+      err = std::max(err, std::abs(x - B[i + j * n]));
+    }
+  }
+  for (int c = 0; c < r; c++)
+  {
+    for (int d = 0; d < r; d++)
+    {
+      double x = 0.0;
+      for (int i = 0; i < n; i++)
+      {
+        x += part->U[i + c * n] * part->U[i + d * n];
+      }
+      orth = std::max(orth, std::abs(x - (c == d)));
+    }
+  }
+  CHECK(err <= 10.0 * tol * norm);
+  CHECK(orth <= 1.0e-12);
+}
+
+TEST_CASE("The 2-norm of a lower triangle from its shares",
+          "[substructure][Serial][Parallel]")
+{
+  // A diagonal matrix of entries d_i (complex, or their real parts), whose 2-norm is the
+  // largest |d_i|, which the estimate approaches from below.
+  MPI_Comm comm = Mpi::World();
+  const int n = 37;
+  std::vector<std::complex<double>> d(n);
+  for (int i = 0; i < n; i++)
+  {
+    d[i] = {std::cos(0.7 * i), std::sin(1.3 * i) + 0.1 * i};
+  }
+  const auto range = TriangleShare(n, comm);
+  auto [a, b] = TriangleEntry(n, range[0]);
+  std::vector<std::complex<double>> share;
+  std::vector<double> share_r;
+  for (long long e = range[0]; e < range[1]; e++)
+  {
+    share.push_back((a == b) ? d[a] : 0.0);
+    share_r.push_back(share.back().real());
+    if (++a == n)
+    {
+      a = ++b;
+    }
+  }
+  double max_c = 0.0, max_r = 0.0;
+  for (const auto &v : d)
+  {
+    max_c = std::max(max_c, std::abs(v));
+    max_r = std::max(max_r, std::abs(v.real()));
+  }
+  for (const auto &[norm, max] : {std::pair{TriangleNorm(comm, n, share), max_c},
+                                  std::pair{TriangleNorm(comm, n, share_r), max_r}})
+  {
+    CHECK(norm <= max * (1.0 + 1.0e-12));
+    CHECK(norm >= 0.98 * max);
+  }
+}
+
 TEST_CASE("The parts of a model record pass through rank 0 in chunks",
           "[substructure][Serial][Parallel]")
 {
@@ -1631,6 +1850,189 @@ TEST_CASE_METHOD(palace::test::SharedTempDir, "Records of a substructuring model
   }
   Mpi::Barrier(comm);
   CHECK(ModelFile::Read(path, comm).version == -1);
+}
+
+TEST_CASE_METHOD(palace::test::SharedTempDir,
+                 "Interface operators of a substructuring model in block low-rank form",
+                 "[substructure][Serial][Parallel]")
+{
+  // A real and a complex operator on the clusters of an interface's points, compressed and
+  // written with the cluster record (the real one with a tail after its blocks), are read
+  // back by the blocks of each process as written, and by one process whole within the
+  // threshold of their entries; the cluster record is refused for another interface.
+  using substructuring::ClusterRecord;
+  using substructuring::ModelFile;
+  using cplx = std::complex<double>;
+  MPI_Comm comm = Mpi::World();
+  const bool root = Mpi::Root(comm);
+  const std::string path = (temp_dir / "compressed.model").string();
+  const int n = 300;
+  std::vector<double> sig(3 * n);
+  for (int k = 0; k < n; k++)
+  {
+    for (int d = 0; d < 3; d++)
+    {
+      const double u = std::sin(12.9898 * k + 78.233 * d + 1.0) * 43758.5453;
+      sig[3 * k + d] = ((d == 0) ? 16.0 : 1.0) * (u - std::floor(u));
+    }
+  }
+  const auto cr = ClusterRecord::Make(1.0e-8, sig, 3);
+  REQUIRE(cr.clusters.Size() > 1);
+  const auto layout = cr.Layout(comm);
+  auto entry = [&](int a, int b)
+  {
+    double r2 = 0.0;
+    for (int d = 0; d < 3; d++)
+    {
+      r2 += (sig[3 * a + d] - sig[3 * b + d]) * (sig[3 * a + d] - sig[3 * b + d]);
+    }
+    return std::exp(-std::sqrt(r2)) + ((a == b) ? 1.0 : 0.0);
+  };
+  const auto range = TriangleShare(n, comm);
+  std::vector<double> share_r;
+  std::vector<cplx> share_z;
+  {
+    auto [a, b] = TriangleEntry(n, range[0]);
+    for (long long e = range[0]; e < range[1]; e++)
+    {
+      share_r.push_back(entry(static_cast<int>(a), static_cast<int>(b)));
+      share_z.push_back(cplx(1.0, 0.3) * share_r.back());
+      if (++a == n)
+      {
+        a = ++b;
+      }
+    }
+  }
+  const double thr = 1.0e-8 * TriangleNorm(comm, n, share_r);
+  const BlrSymmetric<double> R(layout, share_r, thr);
+  const BlrSymmetric<cplx> Z(layout, share_z, thr);
+  const auto A = ModelFile::Tag("AAAA"), B = ModelFile::Tag("BBBB");
+  const std::vector<double> tail = {1.0, 2.0, 3.0};
+  ModelFile::Create(path, comm);
+  cr.Append(path, comm);
+  substructuring::AppendCompressed(
+      path, A, R, static_cast<long long>(sizeof(double) * tail.size()),
+      [&](std::ostream &f)
+      {
+        f.write(reinterpret_cast<const char *>(tail.data()), sizeof(double) * tail.size());
+      });
+  substructuring::AppendCompressed(path, B, Z);
+  const auto file = ModelFile::Read(path, comm);
+  ClusterRecord read;
+  REQUIRE(read.Read(path, file, n, comm));
+  CHECK(read.tol == 1.0e-8);
+  CHECK(read.clusters.perm == cr.clusters.perm);
+  CHECK(read.clusters.offset == cr.clusters.offset);
+  CHECK_FALSE(ClusterRecord().Read(path, file, n + 1, comm));
+
+  // Records of 4 points that are not clusters of them, a point twice or offsets out of
+  // order, are refused; those that are, read.
+  for (const auto &c :
+       {std::tuple{std::vector<int>{0, 2, 4}, std::vector<int>{0, 1, 1, 3}, false},
+        std::tuple{std::vector<int>{0, 3, 1, 4}, std::vector<int>{0, 1, 2, 3}, false},
+        std::tuple{std::vector<int>{0, 2, 4}, std::vector<int>{3, 1, 0, 2}, true}})
+  {
+    const auto &off = std::get<0>(c), &perm = std::get<1>(c);
+    const bool valid = std::get<2>(c);
+    const std::string bad = (temp_dir / "clusters.model").string();
+    const double t = 1.0e-8;
+    const int nc = static_cast<int>(off.size()) - 1;
+    ModelFile::Create(bad, comm);
+    ModelFile::Append(bad, comm, ClusterRecord::kTag,
+                      static_cast<long long>(sizeof(double) +
+                                             sizeof(int) * (1 + off.size() + perm.size())),
+                      [&](std::ostream &f)
+                      {
+                        f.write(reinterpret_cast<const char *>(&t), sizeof(double));
+                        f.write(reinterpret_cast<const char *>(&nc), sizeof(int));
+                        f.write(reinterpret_cast<const char *>(off.data()),
+                                static_cast<std::streamsize>(sizeof(int) * off.size()));
+                        f.write(reinterpret_cast<const char *>(perm.data()),
+                                static_cast<std::streamsize>(sizeof(int) * perm.size()));
+                      });
+    CHECK(ClusterRecord().Read(bad, ModelFile::Read(bad, comm), 4, comm) == valid);
+  }
+
+  // An interface without DOFs: no clusters, and a record without blocks.
+  {
+    const std::string empty = (temp_dir / "empty.model").string();
+    const auto ce = ClusterRecord::Make(1.0e-8, {}, 3);
+    CHECK(ce.clusters.Size() == 0);
+    ModelFile::Create(empty, comm);
+    ce.Append(empty, comm);
+    substructuring::AppendCompressed(empty, A,
+                                     BlrSymmetric<double>(ce.Layout(comm), {}, 0.0));
+    const auto fe = ModelFile::Read(empty, comm);
+    ClusterRecord re;
+    REQUIRE(re.Read(empty, fe, 0, comm));
+    const auto ranks =
+        substructuring::ReadCompressedRanks(empty, *fe.Find(A), re.clusters, comm);
+    REQUIRE(ranks);
+    CHECK(ranks->empty());
+    CHECK(fe.Find(A)->size == static_cast<long long>(substructuring::CompressedBytes(
+                                  re.clusters, *ranks, sizeof(double))));
+  }
+
+  // The ranks on every process.
+  const auto ranks_r =
+      substructuring::ReadCompressedRanks(path, *file.Find(A), read.clusters, comm);
+  const auto ranks_z =
+      substructuring::ReadCompressedRanks(path, *file.Find(B), read.clusters, comm);
+  REQUIRE(ranks_r);
+  REQUIRE(ranks_z);
+  const auto &rr = *ranks_r, &rz = *ranks_z;
+  REQUIRE(static_cast<long long>(rr.size()) == layout->NumBlocks());
+  REQUIRE(static_cast<long long>(rz.size()) == layout->NumBlocks());
+  CHECK(std::ranges::count_if(rr, [](int r) { return r >= 0; }) > 0);
+  CHECK(file.Find(A)->size ==
+        static_cast<long long>(
+            substructuring::CompressedBytes(read.clusters, rr, sizeof(double)) +
+            sizeof(double) * tail.size()));
+  CHECK(file.Find(B)->size == static_cast<long long>(substructuring::CompressedBytes(
+                                  read.clusters, rz, sizeof(cplx))));
+
+  // The blocks of each process as written, and the tail after them.
+  const auto R2 =
+      substructuring::ReadCompressedBlocks<double>(path, file.Find(A)->pos, layout, rr);
+  const auto Z2 =
+      substructuring::ReadCompressedBlocks<cplx>(path, file.Find(B)->pos, layout, rz);
+  REQUIRE(R2.Blocks().size() == R.Blocks().size());
+  REQUIRE(Z2.Blocks().size() == Z.Blocks().size());
+  for (std::size_t k = 0; k < R.Blocks().size(); k++)
+  {
+    CHECK(R2.Blocks()[k].rank == R.Blocks()[k].rank);
+    CHECK(R2.Blocks()[k].data == R.Blocks()[k].data);
+    CHECK(Z2.Blocks()[k].rank == Z.Blocks()[k].rank);
+    CHECK(Z2.Blocks()[k].data == Z.Blocks()[k].data);
+  }
+  if (root)
+  {
+    std::vector<double> t(tail.size());
+    std::ifstream f(path, std::ios::binary);
+    f.seekg(file.Find(A)->pos + static_cast<long long>(substructuring::CompressedBytes(
+                                    read.clusters, rr, sizeof(double))));
+    f.read(reinterpret_cast<char *>(t.data()), sizeof(double) * t.size());
+    CHECK(t == tail);
+
+    // On one process, all the blocks: the operator within the threshold.
+    const auto serial = read.Layout(MPI_COMM_SELF);
+    const auto Rs =
+        substructuring::ReadCompressedBlocks<double>(path, file.Find(A)->pos, serial, rr);
+    std::vector<double> y(static_cast<std::size_t>(n) * n, 0.0);
+    serial->ToTarget<double>([&](long long b, std::vector<double> &D)
+                             { Rs.AddBlock(b, 1.0, D); }, {}, [](int, int) { return 0; },
+                             [n](int g, int h)
+                             { return g + static_cast<std::size_t>(n) * h; }, y);
+    double err = 0.0;
+    for (int b = 0; b < n; b++)
+    {
+      for (int a = 0; a < n; a++)
+      {
+        err = std::max(err, std::abs(y[a + static_cast<std::size_t>(n) * b] - entry(a, b)));
+      }
+    }
+    CHECK(err <= thr);
+  }
 }
 
 }  // namespace palace

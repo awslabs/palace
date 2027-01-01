@@ -47,12 +47,30 @@ void SubstructuringSolver::Impl::AppendRecord(
   ModelFile::Append(path, parent_fes.GetComm(), tag, size, write);
 }
 
-void SubstructuringSolver::Impl::AppendTriangle(const std::string &path, std::uint32_t tag,
-                                                const std::vector<double> &local) const
+void SubstructuringSolver::Impl::AppendTriangle(
+    const std::string &path, std::uint32_t tag, const std::vector<double> &local,
+    const substructuring::ClusterRecord &compression) const
 {
   MPI_Comm comm = parent_fes.GetComm();
   const int nG = iface.size;
   const std::vector<double> share = ShareFromGrid(*gamma_grid, local);
+  if (compression.tol > 0.0 && !(magnetostatic && tag == kSETag))
+  {
+    const BlrSymmetric<double> B(compression.Layout(comm), share,
+                                 compression.tol * TriangleNorm(comm, nG, share));
+    substructuring::AppendCompressed(path, CompressedTag(tag), B);
+    long long held = static_cast<long long>(B.Entries());
+    Mpi::GlobalSum(1, &held, comm);
+    Mpi::Print(" {} in block low-rank form within {:.1e} of its 2-norm: {:.1f}% of the "
+               "entries of its lower triangle\n",
+               (tag == kSETag)     ? "S_E"
+               : (tag == kSKenTag) ? "S^K"
+                                   : "S^Kin",
+               compression.tol,
+               100.0 * static_cast<double>(held) /
+                   static_cast<double>(std::max<long long>(TriangleSize(nG), 1)));
+    return;
+  }
   const std::vector<long long> size = TriangleShareSizes(nG, comm);
   ModelFile::Append(
       path, comm, tag, static_cast<long long>(sizeof(double)) * TriangleSize(nG),
@@ -68,8 +86,16 @@ void SubstructuringSolver::Impl::AppendTriangle(const std::string &path, std::ui
       [&]() { ToRoot<double>(comm, share, size, kIoChunk, {}); });
 }
 
+const substructuring::ModelFile::Record *
+SubstructuringSolver::Impl::FindOperator(const ModelFile &file, std::uint32_t tag,
+                                         bool compressed)
+{
+  const auto *r = compressed ? file.Find(CompressedTag(tag)) : nullptr;
+  return r ? r : file.Find(tag);
+}
+
 std::vector<double> SubstructuringSolver::Impl::ReadTriangle(const std::string &path,
-                                                             std::streamoff pos,
+                                                             const ModelFile::Record &r,
                                                              const SignatureMap &map) const
 {
   MPI_Comm comm = parent_fes.GetComm();
@@ -84,13 +110,32 @@ std::vector<double> SubstructuringSolver::Impl::ReadTriangle(const std::string &
   }
   const BlockCyclicGrid &grid = *gamma_grid;
   std::vector<double> local(grid.LocalSize(), 0.0);
+  if (r.tag == kSECompressedTag || r.tag == kSKenCompressedTag ||
+      r.tag == kSKinCompressedTag)
+  {
+    // The ranks of the blocks, checked against the record, then the blocks of each
+    // process onto the grid.
+    const auto &cl = saved.compression.clusters;
+    const auto ranks = substructuring::ReadCompressedRanks(path, r, cl, comm);
+    MFEM_VERIFY(ranks && static_cast<long long>(substructuring::CompressedBytes(
+                             cl, *ranks, sizeof(double))) == r.size,
+                "Reading the substructuring model \"" << path << "\" failed!");
+    const auto layout = saved.compression.Layout(comm);
+    const auto B =
+        substructuring::ReadCompressedBlocks<double>(path, r.pos, layout, *ranks);
+    layout->ToTarget<double>([&](long long b, std::vector<double> &D)
+                             { B.AddBlock(b, 1.0, D); }, to,
+                             [&](int g, int h) { return grid.Owner(g, h); },
+                             [&](int g, int h) { return grid.LocalIndex(g, h); }, local);
+    return local;
+  }
   std::ifstream f(path, std::ios::binary);
   bool ok = f.good();
   RedistributeTriangle<double>(
       comm, nG,
       [&](long long e, long long m, double *x)
       {
-        f.seekg(pos + static_cast<std::streamoff>(sizeof(double)) * e);
+        f.seekg(r.pos + static_cast<std::streamoff>(sizeof(double)) * e);
         f.read(reinterpret_cast<char *>(x),
                static_cast<std::streamsize>(sizeof(double) * m));
         ok = ok && f.good();
@@ -157,7 +202,7 @@ SubstructuringSolver::Impl::ReadSavedHead(const std::string &path, MPI_Comm comm
   }
   if (h.version != static_cast<int>(ModelFile::kVersion))
   {
-    h.version = kModelVersion + 1;
+    h.version = kCompressedModelVersion + 1;
     return h;
   }
   // The payload of the record tag, if it has n values of type T.
@@ -186,14 +231,16 @@ SubstructuringSolver::Impl::ReadSavedHead(const std::string &path, MPI_Comm comm
   h.order = head[1];
   h.nG = head[2];
   h.sig_type = head[3];
-  if (h.version != kModelVersion)
+  if (h.version != kModelVersion && h.version != kCompressedModelVersion)
   {
     return h;
   }
-  // A complete model holds its signatures, S_E, environment fingerprint and record.
+  // A complete model holds its signatures, S_E (in block low-rank form on its clusters, at
+  // kCompressedModelVersion), environment fingerprint and record.
+  const bool compressed = h.version == kCompressedModelVersion;
   const int w = SignatureFileWidth(h.sig_type);
   const long long nG = h.nG;
-  const auto *S = h.file.Find(kSETag);
+  const auto *S = FindOperator(h.file, kSETag, compressed);
   const auto *fp = h.file.Find(kEnvFpTag);
   const auto *env = h.file.Find(kEnvRecordTag);
   const auto environment =
@@ -201,15 +248,18 @@ SubstructuringSolver::Impl::ReadSavedHead(const std::string &path, MPI_Comm comm
           : std::nullopt;
   substructuring::InterfaceRecords records;
   if (h.file.incomplete || w == 0 || nG < 0 || !S ||
-      S->size != static_cast<long long>(sizeof(double)) * TriangleSize(nG) || !fp ||
-      fp->size != static_cast<long long>(sizeof(double)) * kEnvFpSize || !environment ||
-      !records.Read(path, h.file, comm) || records.n != nG || records.width != w)
+      (compressed && !h.compression.Read(path, h.file, static_cast<int>(nG), comm)) ||
+      (S->tag == kSETag &&
+       S->size != static_cast<long long>(sizeof(double)) * TriangleSize(nG)) ||
+      !fp || fp->size != static_cast<long long>(sizeof(double)) * kEnvFpSize ||
+      !environment || !records.Read(path, h.file, comm) || records.n != nG ||
+      records.width != w)
   {
     return h;
   }
   h.sig = std::move(records.signatures);
   h.width = w;
-  h.S_pos = S->pos;
+  h.S = *S;
   h.environment = *environment;
   values(kEpsTag, 1, &h.regularization);
   h.sheet_sides.resize(6);
@@ -661,10 +711,12 @@ void SubstructuringSolver::Impl::LoadSections(const std::string &path,
   }
   for (const auto tag : {kSKenTag, kSKinTag})
   {
-    if (const auto *r = file.Find(tag))
+    const auto *r = FindOperator(file, tag, saved.compression.tol > 0.0);
+    if (r)
     {
-      complete(r->size == static_cast<long long>(sizeof(double)) * TriangleSize(nG));
-      (tag == kSKenTag ? SK_grid : SKin_grid) = ReadTriangle(path, r->pos, map);
+      complete(r->tag != tag ||
+               r->size == static_cast<long long>(sizeof(double)) * TriangleSize(nG));
+      (tag == kSKenTag ? SK_grid : SKin_grid) = ReadTriangle(path, *r, map);
       (tag == kSKenTag ? have_sk : have_skin) = true;
     }
   }
@@ -743,7 +795,7 @@ void SubstructuringSolver::Impl::LoadModel(const std::string &model_path, int si
   const SignatureMap &map = *matched;
   {
     BlockTimer bt_io(Timer::IO);
-    S_grid = ReadTriangle(model_path, saved.S_pos, map);
+    S_grid = ReadTriangle(model_path, saved.S, map);
   }
   {
     // The records after S_E (fingerprint, S^K, modes).
@@ -766,15 +818,22 @@ void SubstructuringSolver::Impl::SaveModel(const std::string &model_path, int si
   const int sig_type = magnetostatic ? ((sig_w == 13) ? 3 : 2) : 1;
   const std::vector<double> sig =
       InterfaceSignatures(sig_w);  // collective: all ranks participate
+  const double tol = iodata.solver.substructuring->model_compression_tol;
+  const auto compression = substructuring::ClusterRecord::Make(tol, sig, sig_w);
   {
     BlockTimer bt_io(Timer::IO);
     ModelFile::Create(model_path, parent_fes.GetComm());
-    const int head[4] = {kModelVersion, iodata.solver.order, nG, sig_type};
+    const int head[4] = {(tol > 0.0) ? kCompressedModelVersion : kModelVersion,
+                         iodata.solver.order, nG, sig_type};
     AppendRecord(model_path, kHeadTag, sizeof(head), [&](std::ostream &f)
                  { f.write(reinterpret_cast<const char *>(head), sizeof(head)); });
     substructuring::InterfaceRecords{nG, sig_w, sig, iodata.model.Lc}.Append(
         model_path, parent_fes.GetComm());
-    AppendTriangle(model_path, kSETag, S_grid);  // collective
+    if (tol > 0.0)
+    {
+      compression.Append(model_path, parent_fes.GetComm());
+    }
+    AppendTriangle(model_path, kSETag, S_grid, compression);  // collective
   }
   AppendEnvFingerprint(model_path);  // collective
   WriteRegionMesh(model_path);
@@ -789,10 +848,10 @@ void SubstructuringSolver::Impl::SaveModel(const std::string &model_path, int si
   if (have_sk)
   {
     BlockTimer bt_io(Timer::IO);
-    AppendTriangle(model_path, kSKenTag, SK_grid);  // collective
+    AppendTriangle(model_path, kSKenTag, SK_grid, compression);  // collective
     if (have_skin)
     {
-      AppendTriangle(model_path, kSKinTag, SKin_grid);
+      AppendTriangle(model_path, kSKinTag, SKin_grid, compression);
     }
   }
   if (modes_ready)
