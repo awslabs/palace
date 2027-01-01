@@ -82,6 +82,10 @@ struct StoreIndex
   double matching_radius = 0.0;  // R, um
   std::vector<StoreIndexRow> rows;
   std::map<std::string, StoreRefusal> key_refusals;  // by key
+  // A rank's index (IndexRowsOfNames'): the names it asked that the store read checked and
+  // this index no longer lists (the index re-written under the run without their rows):
+  // held refused by JSON-SHA, not LISTING (HoldOne, ServeCandidates).
+  std::set<std::string> checked_unlisted;
 };
 
 // The kind of run that reads the store: NO-SHARED-GROUP refuses an entry for a Maxwell run
@@ -95,15 +99,15 @@ enum class StoreRunKind : std::uint8_t
 };
 
 // developer: the run's "Developer": true, without which a TEST library is refused by name
-// (TEST-LIBRARY, SCH-R16). check_npz_sha256: entry.json's npz_sha256 checked against the
-// archive (NPZ-SHA, page F5 (1): the product checks it only under a developer option).
+// (TEST-LIBRARY). The archive's sha256 (entry.json's npz_sha256, NPZ-SHA) is checked at
+// every read of the archive, from the bytes it parses (page F5 (1)).
 // json_only: THE JSON-ONLY READ of a build (ruling P6-R24 (a); the lookup's key data at
 // load): the page's R1, R2, R10 and R11 alone, no archive opened (has_arrays false; its
-// archive's checks R3 to R9 run at the build's full read, which may still refuse it).
+// archive's checks, its sha256 and R3 to R9, run at the build's full read, which may still
+// refuse it).
 struct StoreReadOptions
 {
   bool developer = false;
-  bool check_npz_sha256 = false;
   bool json_only = false;
   StoreRunKind run = StoreRunKind::kElectrostatic;
 };
@@ -222,16 +226,27 @@ StoredBuild ReadStoredBuild(const fs::path &store, const StoreIndex &index,
 // the entry_json_sha256 its row pins (its entry.json checked against it at the read, R2),
 // the box parent that entry.json names in box_of ("" where box_of is null) and, for the
 // builds the section pass may hold, the entry's files as the read had them: what
-// IndexRowsOfNames answers from, so that no rank opens an entry.json for it.
+// IndexRowsOfNames answers from, so that no rank opens an entry.json for it; and what the
+// served builds' records read, for every build (3D and section): its row's family and key
+// and the part of its entry.json's `convergence` MaRecordOf reads (RecordsConvergence: JSON
+// text; ReadServedBuildRecords answers every served build from them on the root, reading
+// no index and no file after the solve).
 struct CheckedEntry
 {
   std::string sha256, parent;
   std::optional<EntryFiles> files;
+  std::string family, key;
+  std::optional<std::string> convergence;
 };
 using CheckedEntries = std::map<std::string, CheckedEntry>;
 
 // An unrefused build of the store read as its checked entry (no files).
 CheckedEntry CheckedEntryOf(const StoredBuild &build);
+// The part of a convergence record (null, or the store read's checked form) the served
+// builds' records read (MaRecordOf: r_bar, types.MA's b_conv and r), as JSON text: parsed
+// again, the same numbers to the bit and, where one is missing or of another type, the
+// same refusal; the rest dropped (a section's record is ~2 KB as JSON, ~0.1 KB so).
+std::string RecordsConvergence(const nlohmann::json &convergence);
 
 // Keep in `checked` the files of each build of `names` it holds: taken out of `read` (the
 // store read's, SpreadEntryFiles) where it has them, else read now (ReadEntryFiles, by the
@@ -389,7 +404,9 @@ enum class CheckedFilesSent : std::uint8_t
 // build of those names from it exactly as from the whole index. A listed name whose rows
 // pin other bytes than `checked` (the root's) holds (the library changed during the run) is
 // sent without files and parent, its rows with an empty sha256 that no bytes hash to: it
-// is held refused (JSON-SHA), as a changed entry.json is. Collective; a failed read or
+// is held refused (JSON-SHA), as a changed entry.json is. A name `checked` holds that the
+// index no longer lists (the index re-written under the run) is sent by its name alone
+// (StoreIndex::checked_unlisted): held refused (JSON-SHA) too. Collective; a failed read or
 // parse is thrown after the collectives (on the rank that met it: the caller tells it on
 // every rank; the other ranks get no rows from a failed root), as is (on the root) a listed
 // name `checked` does not hold, or without files where `files` asks them with kHeld (a
@@ -413,11 +430,12 @@ std::vector<std::int64_t> PlacementWork(const fs::path &store, const StoreIndex 
 // THE ENTRIES A RANK HOLDS (design note 19.3, way (a)): every build its block's placements
 // use, read once by ReadStoredBuild and kept for the run. HoldEntries makes the held set
 // exactly `names` (reads the missing, drops the others): a new block assignment
-// re-distributes by it. A name the index does not list is held refused (LISTING). `reads`
-// counts the builds read. With `files` (IndexRowsOfNames'), a listed name is read from its
-// files there and opens no entry.json (none there: a defect, std::logic_error). A name
-// whose rows pin an empty sha256 (IndexRowsOfNames' changed build) is held refused
-// (JSON-SHA), never read.
+// re-distributes by it. A name the index does not list is held refused (LISTING; JSON-SHA,
+// words 'not listed in the index at the serving's read', where the store read checked it:
+// StoreIndex::checked_unlisted). `reads` counts the builds read. With `files`
+// (IndexRowsOfNames'), a listed name is read from its files there and opens no entry.json
+// (none there: a defect, std::logic_error). A name whose rows pin an empty sha256
+// (IndexRowsOfNames' changed build) is held refused (JSON-SHA), never read.
 struct HeldEntries
 {
   std::map<std::string, StoredBuild> builds;
@@ -426,6 +444,41 @@ struct HeldEntries
 void HoldEntries(HeldEntries &held, const fs::path &store, const StoreIndex &index,
                  const std::vector<std::string> &names, const StoreReadOptions &options,
                  const std::map<std::string, EntryFiles> *files = nullptr);
+
+// THE STORE'S TWO HASH CHECKS: a build refused by one at the serving is
+// not the build of record: JSON-SHA, its entry.json other than the bytes the store read
+// checked before the solve (the library changed under the run); NPZ-SHA, its archive other
+// than the one its entry.json pins (changed since it was written). A file the check cannot
+// read (not on disk, or not readable) is refused by that check too, its refusal's words
+// beginning kUnreadableWord (UnreadableRefusal): the bytes of record are not there.
+// HashRefusedBuilds: this rank's held builds refused by each, in kHashChecks' order, of
+// them the unreadable, and their names; SumHashRefusals sums the holds over the ranks and,
+// where one is above 0, joins the names (collective; the same on every rank).
+// LibraryChangedWords: a stage line's words for the sums (the holds, the distinct builds,
+// the first by name), empty where both holds are 0 (an unchanged library's line is as
+// before).
+inline constexpr std::array<const char *, 2> kHashChecks = {"JSON-SHA", "NPZ-SHA"};
+inline constexpr const char *kUnreadableWord = "UNREADABLE";
+bool UnreadableRefusal(const StoreRefusal &refusal);
+struct HashRefusals
+{
+  std::array<double, 2> holds = {0.0, 0.0};       // by check: the builds held refused
+  std::array<double, 2> unreadable = {0.0, 0.0};  // of them, those whose file was not read
+  std::array<std::set<std::string>, 2> builds;    // the builds refused, by name
+};
+HashRefusals HashRefusedBuilds(const HeldEntries &held);
+void SumHashRefusals(HashRefusals &refused, MPI_Comm comm);
+std::string LibraryChangedWords(const HashRefusals &refused);
+// The lookup's line's words for the candidates' contacts refused at their archive's read by
+// NPZ-SHA (`refused`'s second check: the entries, of them the unreadable, their names; the
+// root's), empty where none is (an unchanged library's line is as before).
+std::string ContactsChangedWords(const HashRefusals &refused);
+// THE LOOKUP'S COUNT OF ONE CANDIDATE'S CONTACTS (WireLookup's contacts function, on the
+// root; ContactsChangedWords says it): contacts refused by the archive's hash (NPZ-SHA)
+// count one in `refused`'s second check (of it the unreadable) with the build's `name`;
+// any other contacts count nothing.
+void CountContactsRefusal(HashRefusals &refused, const SheetContacts &contacts,
+                          const std::string &name);
 
 // B's form of a frame (O, M): O two floats without -0.0, M two rows of two floats, each
 // entry canonical (C3), |M M^T - I| <= 1e-12 entrywise; R1 of problem.frames, and package
@@ -466,7 +519,9 @@ int SectionStationSz(int member_substrate_side);
 // built for a box (I4: never offered; ruling P7-R45), a 3D wall, whose reading pair
 // composes a frame; a candidate passed over adds its word to `passed_over`: LISTING (not
 // listed), its row's state (NOT-BUILT, WALL), FAMILY, SERVED, its refusal's check, BOX,
-// READING. Every candidate read is held (read once, kept). None serves: `build` empty,
+// READING. Every candidate read is held (read once, kept); where `index` is refused (the
+// serving's read of it), every candidate is held refused (JSON-SHA, UNREADABLE: HoldOne).
+// None serves: `build` empty,
 // `fallback` NOT-BUILT where no candidate's row is BUILT and one is NOT-BUILT, else STAMP
 // (the page's 'none passes'). Not collective.
 void ServeCandidates(std::vector<Placement> &block, HeldEntries &held,

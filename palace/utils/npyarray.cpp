@@ -446,9 +446,18 @@ std::map<std::string, NpyArray> ReadNpz(const fs::path &path)
 
 std::vector<NpzMember> ReadNpzMembers(const fs::path &path)
 {
+  return NpzMembersOfBytes(ReadNpzBytes(path), path);
+}
+
+std::string ReadNpzBytes(const fs::path &path)
+{
   std::ifstream in(path, std::ios::binary);
   NPY_VERIFY(in, "NumPy .npz: cannot open " << path << "!");
-  const std::string file = StreamBytes(in, path);
+  return StreamBytes(in, path);
+}
+
+std::vector<NpzMember> NpzMembersOfBytes(const std::string &file, const fs::path &path)
+{
   const auto end = file.rfind("PK\x05\x06");
   NPY_VERIFY(end != std::string::npos && end + 22 <= file.size(),
              "NumPy .npz: " << path << " has no ZIP end record!");

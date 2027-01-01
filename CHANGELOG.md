@@ -4216,6 +4216,32 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
 
 #### Bug Fixes
 
+  - A STORED BUILD THAT CHANGED UNDER A RUN (identification v2): never served from bytes that
+    were not checked, never a stop after the solve. Each read of a stored archive (a
+    candidate's contacts at the lookup, a 3D build's full read at the stored models' stage, a
+    section's at the section pass) hashes the bytes it parses, read once, against the sha256
+    its entry.json pins, before any other check: a mismatch, or an archive that cannot be
+    read, refuses the build (NPZ-SHA); the developer option that alone asked for that check
+    is removed. A 3D build's entry.json read at the serving is compared with the pin the
+    store read checked right after the read, before any parse (JSON-SHA, as where it cannot
+    be read, the serving cannot read the index or the index no longer lists it). A build so
+    refused serves nothing: its placements go to their next candidate or raw by a word of
+    their own in every table, the refusing check's name (JSON-SHA or NPZ-SHA; STAMP keeps its
+    meaning alone), its section pieces likewise; the stage's line counts such builds
+    by each check's name (the holds summed over the processes, the distinct builds, the
+    unreadable, the first by name) after the words THE LIBRARY CHANGED, and a warning says it
+    once a stage; the lookup's line says its own refusals (none of it for an unchanged
+    library). The served builds' records (MA's numbers, the stored entry's list and key; 3D
+    builds and sections alike) come from the store read's checked entries on the root (about
+    6.7 MB for 2,121 3D builds and 22,545 sections), no index and no file read for them after
+    the solve: an entry.json re-made, or the index removed, while the stage holds the builds
+    no longer stops the run after its solve, and the records are the unchanged run's. Every
+    output is unchanged for a library that does not change; the records' stage line counts
+    the builds answered from the checked entries. A run takes t, R and a Maxwell run's metal
+    thickness from the process the load read (the root's one read of the index, broadcast;
+    an index that cannot be read or parsed there stops the run by name before the solve),
+    never from the index read again: a Maxwell run no longer re-reads the index a batch.
+
   - THE CUT'S CURE AT A JOINT (the far recipe `p10b-recipe-13` / `-14`, its definition amended:
     every owned end inside a metal curve is a station, but an end whose station would fold the
     band's first row at its curve's end point is recorded unmatched): an owned stretch's end at

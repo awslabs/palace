@@ -62,7 +62,7 @@ ServedEnergies ServedBy3d(const std::vector<std::string> &builds)
 }  // namespace
 
 TEST_CASE(
-    "IdentificationV2 serving THE SERVED BUILDS' RECORDS READ OVER THE RANKS: the "
+    "IdentificationV2 serving THE SERVED BUILDS' RECORDS FROM THE CHECKED ENTRIES: the "
     "root's own reads to the bit, a build held is not read again, another store stops",
     "[identificationv2][Serial][Parallel]")
 {
@@ -114,7 +114,7 @@ TEST_CASE(
   other.store = StoreDir() / "another";
   CHECK_THROWS_AS(ReadServedBuildRecords(MPI_COMM_WORLD, other, options, all, held),
                   std::runtime_error);
-  // A served build the index does not list: a stop on every rank, whichever rank reads it.
+  // A served build the checked entries lack: a stop on every rank.
   ServedBuildRecords fresh;
   CHECK_THROWS_AS(ReadServedBuildRecords(MPI_COMM_WORLD, route, options,
                                          ServedBy3d({kBuilds[0], "3d/none"}), fresh),
@@ -180,10 +180,10 @@ TEST_CASE(
 }
 
 // THE RECORDS FROM THE CHECKED BYTES: after the store read the library changes on the disk
-// (the first section build's entry.json other bytes, the second's index row another
-// sha256); the records read then are the unchanged run's (a build the route keeps the
-// checked files of is described from them); read from the disk instead (no files kept),
-// the changed entry is refused at its second read: a stop on every rank.
+// (the first section build's entry.json re-made with other MA numbers, the second's index
+// row another sha256); the records read then are the unchanged run's, with the checked
+// files dropped too and the second's entry.json removed (every served build answered from
+// its checked entry: nothing read after the solve).
 TEST_CASE_METHOD(
     palace::test::PerRankTempDir,
     "IdentificationV2 serving THE SERVED BUILDS' RECORDS FROM THE CHECKED BYTES: a library "
@@ -211,7 +211,14 @@ TEST_CASE_METHOD(
   route.checked = StoreReadCheckedEntries(route.store, options);  // the store read
   ServedBuildRecords unchanged, changed;
   ReadServedBuildRecords(MPI_COMM_WORLD, route, options, served, unchanged);
-  std::ofstream(route.store / builds[0] / "entry.json", std::ios::app) << "\n";
+  // The first build's entry.json re-made, parseable, with other MA numbers: a record read
+  // from the disk would differ.
+  const fs::path first = route.store / builds[0] / "entry.json";
+  auto entry = nlohmann::json::parse(std::ifstream(first));
+  entry.at("convergence")["r_bar"] = 0.5;
+  entry.at("convergence")["types"]["MA"]["b_conv"] = 0.25;
+  entry.at("convergence")["types"]["MA"]["r"] = 0.5;
+  std::ofstream(first, std::ios::trunc) << entry.dump(1);
   const fs::path index_file = route.store / "process-library.json";
   auto index = nlohmann::json::parse(std::ifstream(index_file));
   for (auto &row : index.at("Sections"))
@@ -238,27 +245,30 @@ TEST_CASE_METHOD(
   {
     c.files.reset();
   }
-  ServedBuildRecords disk;
-  std::string stop;
-  try
+  REQUIRE(fs::remove(route.store / builds[1] / "entry.json"));
+  ServedBuildRecords disk;  // no files kept either: nothing read, the same records
+  ReadServedBuildRecords(MPI_COMM_WORLD, route, options, served, disk);
+  REQUIRE(disk.ma.size() == unchanged.ma.size());
+  for (const auto &[name, m] : unchanged.ma)
   {
-    ReadServedBuildRecords(MPI_COMM_WORLD, route, options, served, disk);
+    CAPTURE(name);
+    const auto &d = disk.ma.at(name);
+    REQUIRE((m.has_value() && d.has_value()));
+    CHECK((d->b_conv == m->b_conv && d->r == m->r && d->r_bar == m->r_bar));
+    const auto &e = disk.entry.at(name), &u = unchanged.entry.at(name);
+    CHECK((e.list == u.list && e.key == u.key && e.build == u.build));
   }
-  catch (const std::runtime_error &e)
-  {
-    stop = e.what();
-  }
-  CHECK(stop.find("refused at its second read") != std::string::npos);
 }
 
-// A STOP NAMED ON EVERY RANK (StopOnAnyRank): the second build's entry cannot be read (a
-// copy of the store, its entry.json no JSON); build i is read by rank i mod P, so from 2
-// ranks on rank 1 alone meets it. Every rank stops with the build's name, the ranks that
-// read nothing among them.
+// A STOP NAMED ON EVERY RANK (StopOnAnyRank): the second build's entry cannot be read any
+// more (a copy of the store, its entry.json no JSON): its records come from the checked
+// entry, no stop. A served build the checked entries lack is met on the root alone; every
+// rank stops with that build's name, the ranks that met nothing among them.
 TEST_CASE_METHOD(
     palace::test::SharedTempDir,
-    "IdentificationV2 serving A STOP NAMED ON EVERY RANK: an entry that cannot "
-    "be read by the rank it is dealt to stops every rank with its build's name",
+    "IdentificationV2 serving A STOP NAMED ON EVERY RANK: an entry that cannot be read "
+    "after the store read stops nothing; a served build the checked entries lack stops "
+    "every rank with its build's name",
     "[identificationv2][Serial][Parallel]")
 {
   const fs::path store = temp_dir / "store";
@@ -272,12 +282,30 @@ TEST_CASE_METHOD(
   options.developer = true;
   ServingRoute route;
   route.store = store;
-  // The store read before the solve read the entry whole (it changed after it). A 3D build
-  // keeps no files in the route (the runs name section builds alone): read from the disk.
+  // The store read before the solve read the entry whole (it changed after it). With the
+  // records it kept (its key and convergence), the changed entry is never read again: no
+  // stop, every build answered on the root. A route whose checked entries keep no records
+  // (a defect: every served build passed the store read) stops every rank, naming the
+  // first build met: below.
   route.checked = StoreReadCheckedEntries(StoreDir(), options);
+  {
+    ServedBuildRecords kept;
+    std::string none;
+    try
+    {
+      ReadServedBuildRecords(MPI_COMM_WORLD, route, options, ServedBy3d(kBuilds), kept);
+    }
+    catch (const std::runtime_error &e)
+    {
+      none = e.what();
+    }
+    CHECK(none.empty());
+    CHECK(kept.ma.size() == (Mpi::Root(MPI_COMM_WORLD) ? kBuilds.size() : 0u));
+  }
   for (auto &[name, c] : route.checked)
   {
     c.files.reset();
+    c.convergence.reset();
   }
   ServedBuildRecords held;
   std::string stop;
@@ -290,10 +318,10 @@ TEST_CASE_METHOD(
     stop = e.what();
   }
   CAPTURE(Mpi::Rank(MPI_COMM_WORLD), stop);
-  CHECK(stop.find("a served build's entry is refused at its second read: " + kBuilds[1]) !=
+  CHECK(stop.find("a served build has no checked entry of the store read: " + kBuilds[0]) !=
         std::string::npos);
-  CHECK(stop.find(kBuilds[0]) == std::string::npos);  // the builds read are not named
-  CHECK(stop.find("second read") == stop.rfind("second read"));  // one text, every rank
+  CHECK(stop.find(kBuilds[1]) == std::string::npos);  // the first met alone
+  CHECK(stop.find("no checked entry") == stop.rfind("no checked entry"));  // one text
   // A defect raised on every rank: the root holds every rank's text as gathered, every
   // other rank the lowest rank's alone (a message bounded by one text at any rank count).
   const int rank = Mpi::Rank(MPI_COMM_WORLD), P = Mpi::Size(MPI_COMM_WORLD);
@@ -309,4 +337,96 @@ TEST_CASE_METHOD(
   CAPTURE(rank, each);
   CHECK(std::count(each.begin(), each.end(), ';') == (rank == 0 ? P : 1));
   CHECK(each.find("the defect of rank 0;") != std::string::npos);
+}
+
+// A 3D BUILD'S MA RECORD FROM THE STORE READ'S CHECKED ENTRY: the convergence record the
+// store read kept of a 3D build is the one its records answer (every number to the bit),
+// with its row's list and key; a build whose kept record is null has none. The test store's
+// 3D entries hold no record: one is set in the kept entry, the disk's untouched.
+TEST_CASE(
+    "IdentificationV2 serving THE MA RECORD OF A 3D BUILD FROM ITS CHECKED ENTRY: the "
+    "numbers the store read kept, with the build's list and key of record",
+    "[identificationv2][Serial][Parallel]")
+{
+  StoreReadOptions options;
+  options.developer = true;
+  ServingRoute route;
+  route.store = StoreDir();
+  route.checked = StoreReadCheckedEntries(StoreDir(), options);
+  const double b_conv = 0.015625, r = 0.1 / 3.0, r_bar = 0.7;
+  auto &kept = route.checked.at(kBuilds[1]);
+  REQUIRE(kept.convergence);
+  CHECK(*kept.convergence == "null");  // the store's own: no record
+  *kept.convergence = nlohmann::json{{"eps_conv", 0.02},
+                                     {"r_bar", r_bar},
+                                     {"types", {{"MA", {{"b_conv", b_conv}, {"r", r}}}}}}
+                          .dump();
+  ServedBuildRecords held;
+  ReadServedBuildRecords(MPI_COMM_WORLD, route, options, ServedBy3d(kBuilds), held);
+  if (Mpi::Root(MPI_COMM_WORLD))
+  {
+    REQUIRE(held.ma.size() == kBuilds.size());
+    const auto &m = held.ma.at(kBuilds[1]);
+    REQUIRE(m);
+    CHECK((m->b_conv == b_conv && m->r == r && m->r_bar == r_bar));
+    CHECK(!held.ma.at(kBuilds[0]));
+    CHECK(held.entry.at(kBuilds[1]).list == "Entries3D");
+    CHECK(held.entry.at(kBuilds[1]).key == kept.key);
+    CHECK(!kept.key.empty());
+  }
+  else
+  {
+    CHECK(held.ma.empty());
+  }
+}
+
+// THE RECORDS' PART OF A CONVERGENCE RECORD (RecordsConvergence, what the store read keeps
+// of every build for its records): a section's whole record (types of five members each)
+// kept as r_bar and types.MA's b_conv and r: MaRecordOf reads the same numbers; a record
+// without MA's r, with an MA that is no object, or without MA is refused by the same words
+// as the whole record; null stays null.
+TEST_CASE("IdentificationV2 serving THE RECORDS' PART OF A CONVERGENCE RECORD: the same MA "
+          "numbers, the same refusals, a part of the bytes",
+          "[identificationv2][Serial]")
+{
+  const auto whole = nlohmann::json::parse(
+      R"({"eps_conv": 0.01, "r_bar": 0.8, "types": {"MA": {"b_conv": 0.015251539094568656,
+      "delta": 0.0058004439054752865, "graded": false, "r": 0.7244704261131515, "verdict":
+      "NOT-CONVERGED"}, "MS": {"b_conv": 0.00017603821619695498, "delta":
+      0.00010483731647927627, "graded": true, "r": 0.6267481347329618, "verdict": "PASS"}}})");
+  const std::string kept = RecordsConvergence(whole);
+  CHECK(nlohmann::json::parse(kept) ==
+        nlohmann::json{
+            {"r_bar", 0.8},
+            {"types",
+             {{"MA", {{"b_conv", 0.015251539094568656}, {"r", 0.7244704261131515}}}}}});
+  CHECK(2 * kept.size() < whole.dump().size());
+  const auto a = MaRecordOf(nlohmann::json{{"convergence", whole}});
+  const auto b = MaRecordOf(nlohmann::json{{"convergence", nlohmann::json::parse(kept)}});
+  REQUIRE((a && b));
+  CHECK((a->b_conv == b->b_conv && a->r == b->r && a->r_bar == b->r_bar));
+  CHECK(RecordsConvergence(nlohmann::json()) == "null");
+  CHECK(!MaRecordOf(nlohmann::json{{"convergence", nlohmann::json::parse("null")}}));
+  const auto refusal = [](const nlohmann::json &c)
+  {
+    try
+    {
+      MaRecordOf(nlohmann::json{{"convergence", c}});
+    }
+    catch (const std::runtime_error &e)
+    {
+      return std::string(e.what());
+    }
+    return std::string();
+  };
+  auto no_r = whole, a_number = whole, no_ma = whole;
+  no_r["types"]["MA"].erase("r");
+  a_number["types"]["MA"] = 1.5;
+  no_ma["types"].erase("MA");
+  for (const auto &bad : {no_r, a_number, no_ma})
+  {
+    CAPTURE(bad.dump());
+    CHECK(!refusal(bad).empty());
+    CHECK(refusal(nlohmann::json::parse(RecordsConvergence(bad))) == refusal(bad));
+  }
 }
