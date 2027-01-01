@@ -498,6 +498,7 @@ TEST_CASE("IdentificationV2 Maxwell serving A MAXWELL RUN THROUGH THE SERVING'S 
     CHECK(std::abs(b - std::sqrt(5.0) * a) <= 1e-12 * b);
   }
   CHECK((mx.scales[0].scale > 0.0 && state.amax[0] > 0.0));  // the 3D reads read the field
+  CHECK(state.walls.empty());  // released after the stored models' give-back (its hook)
   if (!root)
   {
     CHECK(mx.served.records.empty());
