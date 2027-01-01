@@ -2075,7 +2075,7 @@ TEST_CASE(
   // The section pass in the Maxwell form (its fields given apart, an integrand): a piece's
   // values are the field's own, a station's group potentials 0. A first pass reads the
   // highest process that evaluates a piece, reads a station and forms a station's feet
-  // (no extra segment); then a stop is planted there, in a piece's values (before the
+  // (no extra segment); then a stop is raised there, in a piece's values (before the
   // values' exchange, the walk's last collective step), in a station's reading (after it)
   // and in the owner's items (a station's feet, before the walk's first collective step):
   // every process stops by the serving's name with that process's words, and the section
@@ -2089,7 +2089,7 @@ TEST_CASE(
   DeviceFields fields(mesh);
   const int rank = Mpi::Rank(comm);
   std::array<int, 3> at = {-1, -1, -1};  // evaluated a piece; read a station; its feet
-  int planted = 0, where = -1;  // 1: a piece's values, 2: a station's reading, 3: its feet
+  int raised = 0, where = -1;  // 1: a piece's values, 2: a station's reading, 3: its feet
   int hooked = 0;               // the section hook was called on this process
   SectionIntegrand integrand;
   integrand.piece = [&](const mfem::ParGridFunction *field, int cell,
@@ -2098,7 +2098,7 @@ TEST_CASE(
                         std::span<double> values)
   {
     at[0] = rank;
-    if (planted == 1 && rank == where)
+    if (raised == 1 && rank == where)
     {
       throw std::runtime_error("a piece's values refused here");
     }
@@ -2112,7 +2112,7 @@ TEST_CASE(
                           std::vector<std::vector<PieceValues>> &, GroupPotentials &groups)
   {
     at[1] = rank;
-    if (planted == 2 && rank == where)
+    if (raised == 2 && rank == where)
     {
       throw std::runtime_error("a station's reading refused here");
     }
@@ -2122,7 +2122,7 @@ TEST_CASE(
   integrand.feet = [&](std::size_t, std::size_t, const StoredBuild &, std::uint8_t)
   {  // the owner's items: no extra segment
     at[2] = rank;
-    if (planted == 3 && rank == where)
+    if (raised == 3 && rank == where)
     {
       throw std::runtime_error("a station's feet refused here");
     }
@@ -2149,18 +2149,18 @@ TEST_CASE(
   Mpi::GlobalMax(1, &hooked, comm);
   CHECK(hooked == 1);
   Mpi::GlobalMax(3, at.data(), comm);
-  const std::array<int, 3> highest = at;  // `at` is written again by the planted passes
+  const std::array<int, 3> highest = at;  // `at` is written again by the raising passes
   REQUIRE((highest[0] >= 0 && highest[1] >= 0 && highest[2] >= 0));
   const std::array<std::string, 3> words = {"a piece's values refused here",
                                             "a station's reading refused here",
                                             "a station's feet refused here"};
-  for (planted = 1; planted <= 3; planted++)
+  for (raised = 1; raised <= 3; raised++)
   {
-    where = highest[planted - 1];
-    CAPTURE(planted, where);
+    where = highest[raised - 1];
+    CAPTURE(raised, where);
     CHECK(serve() == "IDENTIFICATION v2 STOP in the serving: the sections at their "
                      "stations: " +
-                         words[planted - 1] + "\n");
+                         words[raised - 1] + "\n");
     Mpi::GlobalMax(1, &hooked, comm);
     CHECK(hooked == 0);  // stopped before the section hook, on every process
   }
