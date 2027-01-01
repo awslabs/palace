@@ -3550,6 +3550,24 @@ TEST_CASE("substructuring_driven_adaptive_online_modes", "[Serial][Parallel][Reg
   opts.paraview_fields = false;
   opts.stage = "online_reduced_modes";
   opts.setup_config = "driven_offline_adaptive_modes.json";
+  // The condensation at the modes' shift below the band is not a sample of the rational
+  // model, which made its number of samples depend on rounding: they all lie in the band.
+  opts.after_setup = [](const std::filesystem::path &dir)
+  {
+    if (!palace::Mpi::Root(palace::Mpi::World()))
+    {
+      return;
+    }
+    palace::DrivenSubstructureModel m;
+    m.ReadHeader((dir / "postpro" / "offline_adaptive" / "environment.model").string(),
+                 MPI_COMM_SELF);
+    REQUIRE(m.modal.band_hi > 0.0);
+    for (const double omega : m.omega)
+    {
+      CHECK(omega >= m.modal.band_lo * (1.0 - 1.0e-12));
+      CHECK(omega <= m.modal.band_hi * (1.0 + 1.0e-12));
+    }
+  };
   palace::test::RunRegressionCase("substructuring_driven", "driven_online_reduced.json",
                                   "online_reduced", opts);
 }
