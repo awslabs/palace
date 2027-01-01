@@ -515,10 +515,10 @@ void EnvironmentOperator::Prepare(double omega)
   else
   {
     const auto a = Coefficients(omega);
-    DrivenSubstructureModel::Record r;
-    r.S = Combine(a, records, [](const Rows &r) -> const auto & { return r.S; });
-    model.AddModalPart(omega, 1.0, r, comm);
-    cur.S = ToGrid(r.S);
+    DrivenSubstructureModel::Record sum;
+    sum.S = Combine(a, records, [](const Rows &r) -> const auto & { return r.S; });
+    model.AddModalPart(omega, 1.0, sum, comm);
+    cur.S = ToGrid(sum.S);
     cur.g.resize(ne);
     for (int e = 0; e < ne; e++)
     {
