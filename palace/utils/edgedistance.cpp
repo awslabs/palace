@@ -172,6 +172,73 @@ double EdgeDistanceTree::DistanceSquared(const mfem::Vector &point) const
   return Nearest(point).distance_squared;
 }
 
+bool EdgeDistanceTree::AnyWithinSquared(int node_index, const mfem::Vector &point,
+                                        double tolerance_squared, double bound) const
+{
+  const Node &node = nodes[node_index];
+  if (DistanceSquaredToBox(point, node) > bound)
+  {
+    return false;
+  }
+  if (node.IsStub())
+  {
+    return true;
+  }
+  if (node.IsLeaf())
+  {
+    for (std::size_t i = node.begin; i < node.end; i++)
+    {
+      if (DistanceSquaredToSegment(point, segments[indices[i]]) <= tolerance_squared)
+      {
+        return true;
+      }
+    }
+    return false;
+  }
+  return AnyWithinSquared(node.left, point, tolerance_squared, bound) ||
+         AnyWithinSquared(node.right, point, tolerance_squared, bound);
+}
+
+// THE PASS-OVER IS EXACT. A segment (a, b) of a node's box [m, M], the point p, u = 2^-53,
+// E_d the extent on axis d of the box holding p and the root box (sum E_d^2 = D^2), g_d
+// the gap of p from [m_d, M_d]. The exact value of the computed delta's expression,
+// p_d - (a_d + t (b_d - a_d)) with the computed t in [0, 1], is at least g_d in size (the
+// point a + t (b - a) lies in the box); its roundings (each operation rounds at most once)
+// move it by at most (4 u + u^2) E_d, so delta_d^2 >= g_d^2 - (8 u + 2 u^2) E_d^2 and the
+// computed squared distance is at least sum g_d^2 - (11 u + 2 u^2) D^2, while the box's
+// computed distance is at most (1 + u)^5 sum g_d^2: a segment's computed squared distance
+// is at least its node's less 16.02 u D^2. A node farther than the computed
+// t^2 + 2^-40 D^2 (rounded down by at most 6.02 u of itself) thus holds only segments
+// above t^2 when t^2 <= D^2 (2^-40 D^2 = 8192 u D^2 against 17.02 u D^2), D^2 in
+// [2^-900, 2^900] (no overflow; an underflow's error is far below the margin). A point with
+// no segment at most t^2 outside such nodes has every segment above t^2, so today's
+// search, a minimum over segments it visits, is above t^2 too; any other point is
+// answered by today's search itself. A part (a trimmed tree) passes over no node: a stub
+// beyond the bound would be passed over where its search stops by name, so there today's
+// search answers every point. The proof needs a leaf segment's squared distance in the
+// pass-over to be the search's to the bit: both call DistanceSquaredToSegment, one function
+// (compiled out of line and called from both; an inlined copy with other contractions
+// could round otherwise).
+bool EdgeDistanceTree::WithinSquared(const mfem::Vector &point,
+                                     double tolerance_squared) const
+{
+  double diagonal_squared = 0.0;
+  for (int d = 0; d < point.Size(); d++)
+  {
+    const double extent =
+        std::max(nodes[0].max[d], point[d]) - std::min(nodes[0].min[d], point[d]);
+    diagonal_squared += extent * extent;
+  }
+  if (!IsTrimmed() && tolerance_squared <= diagonal_squared &&
+      diagonal_squared >= 0x1p-900 && diagonal_squared <= 0x1p+900 &&
+      !AnyWithinSquared(0, point, tolerance_squared,
+                        tolerance_squared + part_reach_absolute * diagonal_squared))
+  {
+    return false;
+  }
+  return DistanceSquared(point) <= tolerance_squared;
+}
+
 EdgeDistanceTree::NearestResult EdgeDistanceTree::Nearest(const mfem::Vector &point) const
 {
   return Search(0, point, {mfem::infinity(), global_size});

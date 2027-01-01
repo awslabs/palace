@@ -48,8 +48,8 @@ std::vector<owners::OwnerKey> KeyRecordsOf(const ServingRoute &route,
 }
 
 // ONE FIELD'S DECISION from its key ledger, on the root: the columns of the boxed entries
-// (their boxes) and of the unboxed (the target entries' own lines, counted only); per entry
-// the thin energy of the owners not placed.
+// (their boxes) and of the unboxed (the target entries' own lines); per entry the thin
+// energy of the owners not placed.
 void DecideField(const owners::CellLedger &ledger,
                  std::span<const owners::TargetEntry> entries,
                  std::span<const owners::OwnerKey> keys, const PlacingConstants &constants,
@@ -99,11 +99,10 @@ std::string DecisionLine(const BatchPlacing &b, std::size_t F)
   }
   const auto share = [&](std::size_t T)
   { return (b.near_edge[F][T] > 0.0) ? f.thin_not_placed[T] / b.near_edge[F][T] : 0.0; };
-  std::int64_t target_line = 0, target_not_placed = 0;
-  for (std::size_t o = 0; o < f.target_kept.size(); o++)
+  std::int64_t target_line = 0;
+  for (const std::uint8_t kept : f.target_kept)
   {
-    target_line += f.target_kept[o];
-    target_not_placed += (f.target_kept[o] && f.state[o] == Placed::kNot) ? 1 : 0;
+    target_line += kept;
   }
   return fmt::format(
       "Identification v2 stored models by the solved field: field {}: {} 3D owners: kept "
@@ -111,12 +110,12 @@ std::string DecisionLine(const BatchPlacing &b, std::size_t F)
       "share "
       "of the Type's near-edge energy: SA {:.3e} MS {:.3e} MA {:.3e}; the line's margin: "
       "the last kept key {:.9e}, the first left {:.9e}; the sample's nearest decision |u - "
-      "p| {:.3e}; the target entries' own lines would keep {} owners, {} of them not "
-      "placed\n",
+      "p| {:.3e}; the target entries' own lines keep {} owners, {} of them beyond the "
+      "Types' and the boxes' lines\n",
       F, f.state.size(), f.kept, f.sampled,
       static_cast<std::int64_t>(f.state.size()) - f.kept, f.not_placed, share(0), share(1),
       share(2), f.line_last_key, f.line_first_key, f.sample_margin, target_line,
-      target_not_placed);
+      f.target_beyond_types);
 }
 
 }  // namespace

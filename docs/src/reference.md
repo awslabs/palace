@@ -3854,8 +3854,13 @@ as follows). After the solve and before any stored 3D model is
 placed, each field (each source of an electrostatic run) reads its own solved field over
 the whole region of every owner the plan gives a stored model (a 3D owner). It keeps the
 largest owners by their share of the thin near-edge energy, summed over the types, until
-those left out hold at most 1e-4 of each type's near-edge energy and of each box's; of
-those left out it places a sample drawn with probability proportional to that share (one
+those left out hold at most 1e-4 of each type's near-edge energy and of each box's; it
+also keeps, for each target row (each unboxed target entry), the owners holding most of
+that row's own thin near-edge energy until those left out hold at most 1e-4 of it, so that
+a small feature's row is covered as a total is (the bound is on the thin energy left out,
+not on the correction the full serving would have given it). Of the owners the types' and
+the boxes' lines leave out it places a sample drawn with probability proportional to that
+share (an owner a row's line keeps is placed whatever its draw; one
 sampled owner stands for 32 expected ones, a probability of at least 1/128; the draw a
 fixed hash of the owner's geometry, the same at any rank count). An owner neither kept nor
 sampled is not placed at that field: its region reads raw under `NOT-PLACED-LOW-ENERGY`,

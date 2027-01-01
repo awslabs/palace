@@ -9,6 +9,7 @@
 #include <limits>
 #include <numeric>
 #include <stdexcept>
+#include <utility>
 
 namespace palace::identv2
 {
@@ -98,6 +99,21 @@ void ColumnLine(const PlacingColumn &column, std::span<const owners::OwnerKey> k
   }
 }
 
+// THE KEPT SET'S SECOND STEP: each unboxed target entry's own line (ColumnLine at eps of
+// the entry's own near-edge energy; no count of owners), one an owner: 1 where a line keeps
+// the owner.
+std::vector<std::uint8_t> TargetEntriesLines(std::span<const PlacingColumn> targets,
+                                             std::span<const owners::OwnerKey> keys,
+                                             double eps)
+{
+  std::vector<std::uint8_t> keep(keys.size(), 0);
+  for (const PlacingColumn &target : targets)
+  {
+    ColumnLine(target, keys, eps, 0, keep);
+  }
+  return keep;
+}
+
 }  // namespace
 
 std::uint64_t PlacingHash(const owners::OwnerKey &key)
@@ -183,7 +199,8 @@ FieldPlacing PlaceByEnergy(std::span<const owners::OwnerKey> keys,
                                                                  : PlacedWhole::kCannotRank;
     return out;
   }
-  // THE LINES: the Types' (by B), then each box's own; an owner is kept when one keeps it.
+  // THE KEPT SET in two steps: (1) the Types' line (by B), then each box's own; (2) each
+  // target entry's own line (TargetEntriesLines). An owner is kept when a line keeps it.
   std::vector<std::size_t> order(n);
   std::iota(order.begin(), order.end(), std::size_t(0));
   std::sort(order.begin(), order.end(), [&](std::size_t x, std::size_t y)
@@ -200,7 +217,9 @@ FieldPlacing PlaceByEnergy(std::span<const owners::OwnerKey> keys,
   {
     ColumnLine(box, keys, constants.eps, constants.count, keep);
   }
-  // THE SAMPLE of the owners not kept: each owner's draw is its own (its hash, its p).
+  std::vector<std::uint8_t> by_entries = TargetEntriesLines(targets, keys, constants.eps);
+  // THE SAMPLE of the owners not kept: each owner's draw is its own (its hash, its p), p
+  // formed over the owners step (1) leaves, so that step (2) only adds kept owners.
   std::vector<double> rest;
   for (std::size_t o = 0; o < n; o++)
   {
@@ -212,11 +231,11 @@ FieldPlacing PlaceByEnergy(std::span<const owners::OwnerKey> keys,
   const double rest_sum = owners::ExactSum(rest);
   const double scale = static_cast<double>(rest.size()) / static_cast<double>(constants.m);
   const double p_floor = 1.0 / (kPlacingFloorDivisor * static_cast<double>(constants.m));
-  out.kept = static_cast<std::int64_t>(n - rest.size());
   for (std::size_t o = 0; o < n; o++)
   {
-    if (keep[o])
+    if (keep[o] || by_entries[o])
     {
+      out.target_beyond_types += (!keep[o]) ? 1 : 0;
       continue;
     }
     const double p =
@@ -232,6 +251,11 @@ FieldPlacing PlaceByEnergy(std::span<const owners::OwnerKey> keys,
     out.p[o] = p;
     out.state[o] = take ? Placed::kSampled : Placed::kNot;
     (take ? out.sampled : out.not_placed)++;
+  }
+  out.kept = static_cast<std::int64_t>(n) - out.sampled - out.not_placed;
+  if (!targets.empty())
+  {
+    out.target_kept = std::move(by_entries);
   }
   // THE THIN ENERGY NOT PLACED, a Type and a box, and whether an owner not placed holds the
   // Type's region.
@@ -259,15 +283,6 @@ FieldPlacing PlaceByEnergy(std::span<const owners::OwnerKey> keys,
       }
     }
     out.box_thin_not_placed[i] = owners::ExactSum(column);
-  }
-  // THE TARGET ENTRIES' OWN LINES (counted only; no count of owners).
-  if (!targets.empty())
-  {
-    out.target_kept.assign(n, 0);
-    for (const PlacingColumn &target : targets)
-    {
-      ColumnLine(target, keys, constants.eps, 0, out.target_kept);
-    }
   }
   return out;
 }

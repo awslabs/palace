@@ -31,7 +31,8 @@ ENTRY_VERSION = 2   # the page's F6: THE ONE DEFAULT entry_version of a build, r
 # the cell arrays); version 1 only by a command's explicit --entry-version 1 (a test's, a fixture's)
 RECIPE_VERSION_V2 = "p10b-recipe-12"  # I1: a version-2 build's recipe (p10b-recipe-11 + the legs' CellMatrix key and F8's arrays)
 # THE FAR RECIPE: p10b-recipe-11 with (A) THE CUT'S CURE (a column boundary of the own plane's thick mesh at each end of
-# every owned stretch) and (B) THE FAR FORMS (the far-mesh law, the faced sheet alone coarsened, today's far mesh: one a
+# every owned stretch, but none for an end whose column would fold the band's first row at its curve's end point: that
+# end is recorded unmatched, far_law.jl cure_cuts) and (B) THE FAR FORMS (the far-mesh law, the faced sheet alone coarsened, today's far mesh: one a
 # cut, far_form by FAR_FORM_TABLE). Only a plan that names it builds it (samples.json "recipe": recipe_of_plan); -11 /
 # -12 stay the default and re-make every stored model to the byte.
 RECIPE_VERSION_FAR = "p10b-recipe-13"

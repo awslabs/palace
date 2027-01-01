@@ -38,26 +38,42 @@ inline CellIntegrand PotentialDensity(const mfem::ParGridFunction &phi)
                ReferenceValueTable::Gradients(kCellIntegrandTableBytes)));
 }
 
+// THE HELD RULES OF ONE PARTITION (no run holds them): the build's every element in
+// element order, what the build was given (the mesh, the counts of the wanted slots and
+// of the segments, the revolution measure, the radius and the tie tolerance) and its work.
+struct HeldPartitionCellRules
+{
+  using Element = PartitionCellRules::Element;
+  const mfem::ParMesh *mesh = nullptr;
+  std::size_t slots = 0, segments = 0;
+  bool axisymmetric = false;
+  double radius = 0.0, tie_tolerance = 0.0;
+  std::vector<Element> elements;
+  PartitionWork work;
+};
+
 // THE HELD RULES: the build's every element kept, in element order (its work the build's).
-inline PartitionCellRules
+inline HeldPartitionCellRules
 BuildPartitionCellRules(const mfem::ParFiniteElementSpace &fespace,
                         const std::vector<Segment> &segments, double radius,
                         double tie_tolerance, const std::vector<int> &slots,
                         bool axisymmetric = false, std::array<double, 3> whole_scale = {})
 {
-  std::vector<PartitionCellRules::Element> elements;
-  const internal::ElementSink keep = [&elements](PartitionCellRules::Element &&element)
-  { elements.push_back(std::move(element)); };
-  PartitionCellRules rules = internal::BuildPartitionCellRulesInto(
+  HeldPartitionCellRules rules;
+  const internal::ElementSink keep = [&rules](PartitionCellRules::Element &&element)
+  { rules.elements.push_back(std::move(element)); };
+  rules.work = internal::BuildPartitionCellRulesInto(
       fespace, segments, radius, tie_tolerance, slots, axisymmetric, whole_scale, keep);
-  rules.elements = std::move(elements);
+  rules.mesh = fespace.GetParMesh(), rules.slots = slots.size();
+  rules.segments = segments.size(), rules.axisymmetric = axisymmetric;
+  rules.radius = radius, rules.tie_tolerance = tie_tolerance;
   return rules;
 }
 
 // THE HELD RULES' ENERGIES: 1/2 INTEGRAL over each wanted slot's cell of q ([slot][level]),
 // the elements' energies added in element order, summed over the processes (collective).
 inline std::vector<std::array<double, 2>>
-ApplyPartitionCellRules(const PartitionCellRules &rules,
+ApplyPartitionCellRules(const HeldPartitionCellRules &rules,
                         const mfem::ParFiniteElementSpace &fespace, const CellIntegrand &q,
                         const Permittivity &epsilon)
 {
@@ -152,7 +168,7 @@ namespace palace::identv2::testing
 {
 
 // THE DEVICE CELLS' HELD RULES of part f: the held build of its cells (no stage line).
-inline cutcell::PartitionCellRules
+inline cutcell::testing::HeldPartitionCellRules
 DeviceCellRules(const mfem::ParFiniteElementSpace &fespace, const DeviceCells &cells,
                 std::size_t, bool axisymmetric = false)
 {
@@ -165,7 +181,7 @@ DeviceCellRules(const mfem::ParFiniteElementSpace &fespace, const DeviceCells &c
 // cell_device = to_joule SUM over k's slots of level 3, cell_bar = to_joule |SUM level 3 -
 // SUM level 2|, cell_device_d = cell_device where its cell word is D-READ, else 0, and
 // cell_device_evaluated = true (the serving's records' arithmetic; no refusal checked).
-inline void DeviceCellEnergies(const cutcell::PartitionCellRules &rules,
+inline void DeviceCellEnergies(const cutcell::testing::HeldPartitionCellRules &rules,
                                const mfem::ParFiniteElementSpace &fespace,
                                const cutcell::CellIntegrand &q,
                                const cutcell::Permittivity &epsilon,

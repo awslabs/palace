@@ -989,6 +989,14 @@ public:
     }
   }
 
+  // This rank's tables' bytes as their vectors' sizes (a memory count, log only).
+  double HeldBytes() const
+  {
+    const auto b = [](const auto &v)
+    { return static_cast<double>(v.size() * sizeof(v[0])); };
+    return b(element_boxes) + b(indices) + b(nodes);
+  }
+
   // The largest extent of a local element bounding box along any axis.
   double MaxElementExtent() const
   {
@@ -1159,6 +1167,13 @@ public:
   // every point.
   static constexpr double kCellsOff = -1.0;
   static constexpr double kCellLengthFromMesh = 0.0;
+  // This rank's tables' bytes as their vectors' sizes (a memory count, log only).
+  double HeldBytes() const
+  {
+    return local.HeldBytes() +
+           static_cast<double>((global_routing.size() + rank_cells.size()) *
+                               sizeof(double));
+  }
 
 private:
   static constexpr int routing_box_count = 8;

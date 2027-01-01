@@ -425,6 +425,98 @@ SpreadDecisions3D(const LibraryLookup &lookup, std::span<const LookupOwner3D> ow
   return decisions;
 }
 
+std::string Finders3DKernel(std::string_view item)
+{
+  SpreadReader in{item};
+  const Problem3D p = UnpackProblem3D(in);
+  if (in.at != in.in.size())
+  {
+    throw std::runtime_error("identification v2 lookup: an owner's packed problem holds "
+                             "bytes past its members");
+  }
+  if (const auto failed = CheckProblem3D(p); !failed.empty())
+  {
+    throw std::runtime_error("identification v2 lookup: an owner's finders: " + failed);
+  }
+  SpreadWriter w;
+  w.Put<std::uint64_t>(p.readings.size());
+  for (std::size_t im = 0; im < p.readings.size(); im++)
+  {
+    const Finder3D f = FinderNumbers3D(p, static_cast<int>(im));
+    w.PutVector(f.V), w.PutVector(f.Psi), w.PutVector(f.Oc);
+  }
+  return std::move(w.out);
+}
+
+Finders3D ReadFinders3D(const LibraryLookup &lookup, std::span<const LookupOwner3D> owners,
+                        std::size_t lo, const RootSpread &spread)
+{
+  Finders3D f;
+  f.lo = f.hi = lo;
+  std::vector<std::string> items;
+  std::vector<std::size_t> at;  // the searched owners' places in the batch
+  try
+  {
+    for (; f.hi < owners.size() && f.item_bytes < kSpreadCallBytes &&
+           f.readings * kFinderReplyBytes < kSpreadCallBytes;
+         f.hi++)
+    {
+      f.stop.emplace_back();
+      try
+      {
+        if (!lookup.Searches3D(owners[f.hi]))
+        {
+          continue;
+        }
+      }
+      catch (...)
+      {
+        f.stop.back() = std::current_exception();  // raised at the owner's turn
+        continue;
+      }
+      SpreadWriter w;
+      PackProblem3D(w, owners[f.hi].problem);
+      f.item_bytes += w.out.size(), f.readings += owners[f.hi].problem.readings.size();
+      items.push_back(std::move(w.out)), at.push_back(f.hi - lo);
+    }
+    f.of.resize(f.hi - lo);
+    std::vector<std::string> replies =
+        SpreadCall(spread, SpreadKind::kFinders3D, items).Results();
+    items = {};
+    for (std::size_t i = 0; i < replies.size(); i++)
+    {
+      const auto &readings = owners[lo + at[i]].problem.readings;
+      SpreadReader in{replies[i]};
+      if (in.Get<std::uint64_t>() != readings.size())
+      {
+        throw std::runtime_error("identification v2 lookup: a reply holds another count of "
+                                 "finders than its owner's readings");
+      }
+      auto &of = f.of[at[i]];
+      of.resize(readings.size());
+      for (Finder3D &x : of)
+      {
+        x.V = in.Vector<double>(), x.Psi = in.Vector<double>();
+        x.Oc = in.Vector<std::int8_t>();
+      }
+      if (in.at != in.in.size())
+      {
+        throw std::runtime_error("identification v2 lookup: a reply holds bytes past its "
+                                 "owner's finders");
+      }
+      f.reply_bytes += replies[i].size();
+      std::string().swap(replies[i]);
+    }
+    f.owners = at.size(), f.read = true;
+  }
+  catch (const std::exception &)
+  {
+    f.read = false, f.stop.clear(), f.of.clear();  // the owners searched on the root
+    f.hi = std::max(f.hi, std::min(lo + 1, owners.size()));
+  }
+  return f;
+}
+
 HandOver LookupRun(LibraryLookup &lookup, StoreRunKind run,
                    const std::vector<LookupOwner3D> &owners, const OwnerSpans &spans,
                    const PlaneMetalFunction &metal, const LookupStations &stations,
@@ -449,18 +541,49 @@ struct Round3D
   std::vector<std::exception_ptr> stop;
 };
 
-// The round from owner lo: owners listed until their pairs fill kSpreadCallBytes.
+}  // namespace
+
+std::vector<LibraryLookup::Pair3D> PairsOf(const LibraryLookup &lookup,
+                                           const LookupOwner3D &owner, std::size_t o,
+                                           Finders3D &finders)
+{
+  if (!finders.read || o < finders.lo || o >= finders.hi)
+  {
+    return lookup.Pairs3D(owner);
+  }
+  if (const std::exception_ptr &stop = finders.stop[o - finders.lo])
+  {
+    std::rethrow_exception(stop);
+  }
+  const std::vector<Finder3D> of = std::move(finders.of[o - finders.lo]);
+  return of.empty() ? std::vector<LibraryLookup::Pair3D>{} : lookup.Pairs3D(owner, of);
+}
+
+namespace
+{
+
+// The round from owner lo: owners listed until their pairs fill kSpreadCallBytes; with
+// more than one rank, the next batch of finders read where an owner is past `finders`.
 Round3D DecideRound3D(const LibraryLookup &lookup, const std::vector<LookupOwner3D> &owners,
-                      std::size_t lo, const RootSpread &spread)
+                      std::size_t lo, const RootSpread &spread, Finders3D &finders,
+                      FindersRead3D *finders_read)
 {
   Round3D r;
   r.lo = r.hi = lo;
   for (std::size_t listed = 0; r.hi < owners.size() && listed < kSpreadCallBytes; r.hi++)
   {
+    if (spread.Size() > 1 && r.hi >= finders.hi)
+    {
+      finders = ReadFinders3D(lookup, owners, r.hi, spread);
+      if (finders.read && finders_read)
+      {
+        finders_read->owners += finders.owners, finders_read->readings += finders.readings;
+      }
+    }
     r.pairs.emplace_back(), r.stop.emplace_back();
     try
     {
-      r.pairs.back() = lookup.Pairs3D(owners[r.hi]);
+      r.pairs.back() = PairsOf(lookup, owners[r.hi], r.hi, finders);
     }
     catch (...)
     {
@@ -487,7 +610,8 @@ HandOver LookupRun(LibraryLookup &lookup, StoreRunKind run,
                    const std::vector<LookupOwner3D> &owners, const OwnerSpans &spans,
                    const PlaneMetalFunction &metal, const LookupStations &stations,
                    std::span<const owners::KeptChain> chains, StationAnswers given,
-                   double *find3d_seconds, const RootSpread *spread)
+                   double *find3d_seconds, const RootSpread *spread,
+                   FindersRead3D *finders_read)
 {
   HandOver h;
   h.run = run;
@@ -497,13 +621,14 @@ HandOver LookupRun(LibraryLookup &lookup, StoreRunKind run,
   std::vector<LookupAnswer> found(owners.size());
   std::set<std::int32_t> tier3;  // the claim-kind-1 stretches of the tier-3 owners
   h.wedge_off.assign(1, 0);
-  Round3D round;  // with the spread: the owners' pairs and decisions, a round at a time
+  Round3D round;      // with the spread: the owners' pairs and answers, a round at a time
+  Finders3D finders;  // with more than one rank: the owners' finders, a batch at a time
   for (std::size_t o = 0; o < owners.size(); o++)
   {
     const auto started = std::chrono::steady_clock::now();
     if (spread && o == round.hi)
     {
-      round = DecideRound3D(lookup, owners, o, *spread);
+      round = DecideRound3D(lookup, owners, o, *spread, finders, finders_read);
     }
     try
     {

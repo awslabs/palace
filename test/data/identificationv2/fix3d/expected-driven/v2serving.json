@@ -1,0 +1,154 @@
+{
+ "FeetBeyondThickness": 0.0,
+ "FeetOffMetal": 0.0,
+ "Fields": [
+  {
+   "BoundaryWedges": 0,
+   "ConsistentTotal": 9.705260348599574e-13,
+   "CoveredShare": 0.9661468237576033,
+   "DriveOwners": 0,
+   "Excitation": 1,
+   "Frequency": 5.0,
+   "MA": {
+    "Beyond": 0.0,
+    "Graded": 1.2393295907976218e-18,
+    "LargestBConv": 0.01732150286792032,
+    "MeanBConv": 0.01732150286792032,
+    "Ungraded": 7.743630615673967e-20
+   },
+   "PiecesWithoutD": {
+    "D-REFUSED CELL": 4
+   },
+   "PortInCell": 2.0,
+   "RawTotal": 9.722482831463486e-13,
+   "Reading": {
+    "Amax3D": 20.0008191753836,
+    "ConductorsWithinBar": 0.0,
+    "ContactBlindGroupsSections": 0.0,
+    "ContactConductors3D": 0.0,
+    "ContactConductorsSections": 0.0,
+    "ContactLargestPassing": 1.7765722051690275e-16,
+    "ContactSliver3D": 0.0,
+    "ContactSliverSections": 0.0,
+    "ContactSmallestRefused": null,
+    "ContactUnreadPlacements3D": 8.0,
+    "ContactUnreadPlacesSections": 0.0,
+    "ContactUnreadRows3D": 96.0,
+    "ContactUnreadRunsSections": 0.0,
+    "LargestImaginaryShare": 3.999453241019569e-11,
+    "LargestLoopResidual3D": 2.9716308661490913e-05,
+    "LargestMisclosureOwnSections": 9.899550493384114e-06,
+    "LargestReadingOwn": 3.079978133500064e-05,
+    "Scale": 20.0008191753836,
+    "SectionsAmax": 0.0,
+    "ServedShareReadingOwnBeyondBar": {
+     "MA": 0.0,
+     "MS": 0.0,
+     "SA": 0.0
+    },
+    "kR": 0.0006737294227724521
+   },
+   "Source": 1,
+   "Types": {
+    "MA": {
+     "ByCause": {
+      "3D models": 7.743630615673967e-20,
+      "CONDUCTORS": 0.0,
+      "DRIVE": 0.0,
+      "MODEL-MALFORMED": 0.0,
+      "NOT-BUILT": 0.0,
+      "SLOTS": 0.0,
+      "UNANCHORED": 0.0,
+      "raw": 5.985844388160205e-19,
+      "section owners": 1.2393295907976218e-18
+     },
+     "Corrected": 2.1175884099066407e-17,
+     "L5": 3.81227091356731e-16,
+     "NearEdge": 1.915350335770382e-18,
+     "Raw": 4.041538469961587e-18,
+     "RawByWord": {
+      "NO-MODEL": 5.292513330072346e-19,
+      "NOT-BUILT": 6.933310580878597e-20
+     },
+     "RowsResidual": 0.0
+    },
+    "MS": {
+     "ByCause": {
+      "3D models": 7.38988134724076e-18,
+      "CONDUCTORS": 0.0,
+      "DRIVE": 0.0,
+      "MODEL-MALFORMED": 0.0,
+      "NOT-BUILT": 0.0,
+      "SLOTS": 0.0,
+      "UNANCHORED": 0.0,
+      "raw": 6.465273604933987e-17,
+      "section owners": 1.325113802620962e-16
+     },
+     "Corrected": 9.61955247095601e-16,
+     "L5": 0.0,
+     "NearEdge": 2.0455399765867682e-16,
+     "Raw": 4.153591243261769e-16,
+     "RawByWord": {
+      "NO-MODEL": 6.076518898356143e-17,
+      "NOT-BUILT": 3.887547065778441e-18
+     },
+     "RowsResidual": 0.0
+    },
+    "SA": {
+     "ByCause": {
+      "3D models": 3.0209032230426917e-18,
+      "CONDUCTORS": 0.0,
+      "DRIVE": 0.0,
+      "MODEL-MALFORMED": 0.0,
+      "NOT-BUILT": 0.0,
+      "SLOTS": 0.0,
+      "UNANCHORED": 0.0,
+      "raw": 8.564276067604796e-17,
+      "section owners": 1.0150620274089441e-16
+     },
+     "Corrected": 4.95897368208387e-16,
+     "L5": 3.249528130031596e-16,
+     "NearEdge": 1.9016986663998506e-16,
+     "Raw": 3.034520989103353e-16,
+     "RawByWord": {
+      "NO-MODEL": 6.663620918050422e-17,
+      "NOT-BUILT": 1.9006551495543728e-17
+     },
+     "RowsResidual": 0.0
+    }
+   }
+  }
+ ],
+ "MaLibraryConvergenceBar": 0.02,
+ "PortFacePoints": 120.0,
+ "Records": 18,
+ "Resolution": {
+  "MaxChangePerDoublingPercent": {
+   "Basis": "measured on six electrostatic adaptive ladders of the reference route",
+   "Value": 1.0
+  },
+  "MaxWallsRatio": {
+   "Basis": "rule",
+   "Value": 0.95
+  },
+  "MinUnknownsRatio": {
+   "Basis": "rule",
+   "Value": 1.2
+  },
+  "RouteDigest": "48f0a76247365a31cb57814b61ab78efc2917a8d58106c7dca029f8f5526d2cc",
+  "ServedSetBound": "derived, no constant: where the served set changed, the changed pieces' own records (|served| + |thin| of the Type: the owner records entering or leaving; the held runs of both levels, a run of two pieces of places or more by its pieces, overlapping a piece that entered or left, longer than ServedSetEndToleranceR; a piece's served part the whole station sums of the sub-intervals it overlaps, its thin the run's by that share, the changed pieces of one run at most the run's whole weight) over the row's |U| a doubling, added to the move against MaxChangePerDoublingPercent",
+  "ServedSetEndToleranceR": {
+   "Basis": "rule",
+   "Value": 1e-06
+  },
+  "Tag": "INTERIM",
+  "Test": "settled under adaptive refinement (working definition D1w; both columns)",
+  "WallsQuantile": {
+   "Basis": "rule",
+   "Value": 0.9
+  }
+ },
+ "SamplesOutsideElementByDesign": 19832.0,
+ "SamplesUnconvergedAcceptedByImage": 0.0,
+ "Words": "Identification v2: p corrected is over the energy-consistent total E_cons and the column 'p corrected over the raw total' over E_raw; a row reads RESOLVED-INTERIM (CHECK) only when settled under adaptive rounds (the settled test, interim; its constants measured on electrostatic runs); the surface participations alone are corrected: the frequencies, the quality factors of the ports, the ports' energy participations, surface-Q.csv's p and Q and a synthesized circuit's interface matrices are the thin run's"
+}
