@@ -28,8 +28,9 @@ namespace
 // up to a power of ten. The readings, eigenmode: domain-E 2.4e-7; eig (Re f) 4.3e-11;
 // error-indicators 5.1e-8; port-EPR 4.4e-9 (by modulus: the eigenvector's sign is free);
 // surface-Q-edge 1.7e-10; surface-Q 8.1e-11; surface-participation 5.7e-10; the serving's
-// record 1.6e-7; port-I and
-// port-V free (the eigenvector's phase). Driven: domain-E 3.9e-5 (E_mag, a small part of
+// record 1.6e-7; port-I and port-V 2.2e-9 (mode 2 at 4 ranks) in the parts that carry the
+// mode, Re V and Im I, with their sign; their other parts free (round-off of a lossless
+// mode: about 1e-13 V and 1e-16 A). Driven: domain-E 3.9e-5 (E_mag, a small part of
 // the field); error-indicators 4.8e-6; port-I, port-S (its phase), port-V 1.9e-7;
 // surface-Q-edge 1.2e-8; surface-Q 2.5e-9; surface-participation 2.9e-9; the serving's
 // record 3.5e-7.
@@ -58,19 +59,28 @@ const std::map<std::string, double> kWallColumnBounds = {
     {"misclosure / scale", 1.0e-3},
     {"misclosure / own wall scale", 1.0e-3},
     {"foot paths' difference / wall scale", 1.0e-3}};
+// THE EIGENMODE'S FREE CELLS: the round-off cells and the port's round-off parts.
+const std::set<std::string> kEigenFreeCells = []
+{
+  auto cells = kRoundOffCells;
+  cells.insert({"Im{V[1]} (V)", "Re{I[1]} (A)"});
+  return cells;
+}();
 const KeptRules kEigenRules = {{{"domain-E.csv", 1.0e-5},
                                 {"eig.csv", 1.0e-9},
                                 {"error-indicators.csv", 1.0e-6},
                                 {"port-EPR.csv", 1.0e-7},
+                                {"port-I.csv", 1.0e-7},
+                                {"port-V.csv", 1.0e-7},
                                 {"surface-Q-edge.csv", 1.0e-8},
                                 {"surface-Q.csv", 1.0e-9},
                                 {"surface-participation.csv", 1.0e-8},
                                 {"surface-response-maxwell-runs.csv", 1.0e-7},
                                 {"surface-response-owners.csv", 1.0e-7},
                                 {"v2serving.json", 1.0e-5}},
-                               kRoundOffCells,
+                               kEigenFreeCells,
                                {"p[1]"},
-                               {"port-I.csv", "port-V.csv"},
+                               {},
                                {{"surface-response-maxwell-runs.csv", kWallColumnBounds},
                                 {"surface-response-owners.csv", kWallColumnBounds}}};
 const KeptRules kDrivenRules = {{{"domain-E.csv", 1.0e-3},
