@@ -764,7 +764,9 @@ void DrivenSubstructuredSweep::SampleEnvironment()
   // Only the shifts in the band: a sample below it makes the number of samples erratic.
   for (auto &[omega, rec] : shifts)
   {
-    if (omega >= w_lo && omega <= w_hi)
+    // EXPERIMENT, not for commit: "STRUMPACKCompressionType": "HSS" keeps every shift.
+    if ((omega >= w_lo && omega <= w_hi) ||
+        iodata.solver.linear.strumpack_compression_type == SparseCompression::HSS)
     {
       add(omega, std::move(rec));
       errors.push_back(std::numeric_limits<double>::infinity());
