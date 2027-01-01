@@ -213,7 +213,9 @@ bool EdgeDistanceTree::AnyWithinSquared(int node_index, const mfem::Vector &poin
 // [2^-900, 2^900] (no overflow; an underflow's error is far below the margin). A point with
 // no segment at most t^2 outside such nodes has every segment above t^2, so today's
 // search, a minimum over segments it visits, is above t^2 too; any other point is
-// answered by today's search itself.
+// answered by today's search itself. A part (a trimmed tree) passes over no node: a stub
+// beyond the bound would be passed over where its search stops by name, so there today's
+// search answers every point.
 bool EdgeDistanceTree::WithinSquared(const mfem::Vector &point,
                                      double tolerance_squared) const
 {
@@ -224,8 +226,8 @@ bool EdgeDistanceTree::WithinSquared(const mfem::Vector &point,
         std::max(nodes[0].max[d], point[d]) - std::min(nodes[0].min[d], point[d]);
     diagonal_squared += extent * extent;
   }
-  if (tolerance_squared <= diagonal_squared && diagonal_squared >= 0x1p-900 &&
-      diagonal_squared <= 0x1p+900 &&
+  if (!IsTrimmed() && tolerance_squared <= diagonal_squared &&
+      diagonal_squared >= 0x1p-900 && diagonal_squared <= 0x1p+900 &&
       !AnyWithinSquared(0, point, tolerance_squared,
                         tolerance_squared + part_reach_absolute * diagonal_squared))
   {

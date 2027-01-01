@@ -4,12 +4,16 @@
 // The edge-distance tree's tolerance test (EdgeDistanceTree::WithinSquared, the metal
 // perimeter's coincidence test): it answers exactly DistanceSquared(point) <= t^2 for every
 // point and tolerance, far points passed over by the box bound, points at the tolerance to
-// the last bits, a tolerance above the tree's diagonal, and on a trimmed tree.
+// the last bits, a tolerance above the tree's diagonal, NaN and infinite inputs, the ends
+// of the bound's range, and on a trimmed tree (a far point stops as DistanceSquared does).
 
 #include <array>
 #include <cmath>
 #include <cstddef>
+#include <exception>
+#include <limits>
 #include <random>
+#include <string>
 #include <vector>
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/matchers/catch_matchers_string.hpp>
@@ -107,6 +111,21 @@ std::size_t Differences(const EdgeDistanceTree &tree,
   return differences;
 }
 
+// The words a call stops with, or "" where it answers.
+template <typename Call>
+std::string StopWords(Call &&call)
+{
+  try
+  {
+    call();
+  }
+  catch (const std::exception &error)
+  {
+    return error.what();
+  }
+  return "";
+}
+
 }  // namespace
 
 TEST_CASE("EdgeDistanceTreeWithinSquaredAnswersAsDistanceSquared", "[edgedistance][Serial]")
@@ -126,7 +145,7 @@ TEST_CASE("EdgeDistanceTreeWithinSquaredAnswersAsDistanceSquared", "[edgedistanc
 TEST_CASE("EdgeDistanceTreeWithinSquaredOnATrimmedTree", "[edgedistance][Serial]")
 {
   // A rank's part (a trimmed tree with stubs): for the points of its box every answer is
-  // the whole tree's; a stub is never passed over by the bound, so today's search answers.
+  // the whole tree's; a part passes over no node, so today's search answers.
   const auto segments = ChipLikeSegments(23);
   const EdgeDistanceTree whole(segments);
   const EdgeDistanceTree::QueryBox box{{0.2, 0.3, 0.0}, {0.25, 0.34, 0.01}};
@@ -149,8 +168,7 @@ TEST_CASE("EdgeDistanceTreeWithinSquaredOnATrimmedTree", "[edgedistance][Serial]
   CHECK(within > 0);
   CHECK(within < 60000);
   // A point on a segment the part did not keep: the part cannot answer it, and stops by
-  // name, as DistanceSquared does: a stub met by the pass-over is never read as a node
-  // without a segment within the tolerance.
+  // name, as DistanceSquared does.
   using Catch::Matchers::ContainsSubstring;
   std::size_t k = 0;
   while (k < segments.size() && edgedistance::testing::KeptSegment(*part, k) != nullptr)
@@ -166,6 +184,46 @@ TEST_CASE("EdgeDistanceTreeWithinSquaredOnATrimmedTree", "[edgedistance][Serial]
   const auto none = whole.Trimmed({}, {}, 2, "no part");
   CHECK_THROWS_WITH(none->WithinSquared(point, 1.0e-12),
                     ContainsSubstring("(rank 2, the tree of no part"));
+}
+
+TEST_CASE("EdgeDistanceTreeWithinSquaredOnAPartFarPoint", "[edgedistance][Serial]")
+{
+  // A part's points far from its box, beyond the bound from every stub: where
+  // DistanceSquared stops by name (its search enters a stub), WithinSquared stops with the
+  // same words at every tolerance (a stub is not passed over as a node without a segment
+  // within it); the points of the part's box are answered as DistanceSquared(point) <= t^2.
+  const auto segments = ChipLikeSegments(29);
+  const EdgeDistanceTree whole(segments);
+  const EdgeDistanceTree::QueryBox box{{0.6, 0.1, 0.0}, {0.64, 0.13, 0.01}};
+  const auto part = whole.Trimmed({box}, {whole.TrimReachSquared(box)}, 3, "a far part");
+  std::mt19937 rng(7);
+  std::uniform_real_distribution<double> unit(0.0, 1.0);
+  std::size_t stops = 0, answered = 0, differences = 0;
+  for (int i = 0; i < 4000; i++)
+  {
+    const auto point =
+        (i % 2 == 0) ? At(3.0 * unit(rng) - 1.0, 3.0 * unit(rng) - 1.0, 0.02 * unit(rng))
+                     : At(0.6 + 0.04 * unit(rng), 0.1 + 0.03 * unit(rng), 0.01 * unit(rng));
+    double distance_squared = 0.0;
+    const std::string expected =
+        StopWords([&] { distance_squared = part->DistanceSquared(point); });
+    for (const double t : {1.0e-12, 1.0e-4, 0.02})
+    {
+      bool within = false;
+      const std::string words =
+          StopWords([&] { within = part->WithinSquared(point, t * t); });
+      differences += (words != expected);
+      differences += (expected.empty() && within != (distance_squared <= t * t));
+    }
+    stops += !expected.empty();
+    answered += expected.empty();
+  }
+  CHECK(stops > 0);
+  CHECK(answered >= 2000);
+  CHECK(differences == 0);
+  CHECK_THAT(StopWords([&] { (void)part->WithinSquared(At(5.0, 5.0, 5.0), 1.0e-12); }),
+             Catch::Matchers::ContainsSubstring(
+                 "left the nodes this rank kept (rank 3, the tree of a far part"));
 }
 
 TEST_CASE("EdgeDistanceTreeWithinSquaredKeepsASegmentBelowItsBox", "[edgedistance][Serial]")
