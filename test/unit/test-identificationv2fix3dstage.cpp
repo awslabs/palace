@@ -517,14 +517,18 @@ TEST_CASE_METHOD(palace::test::PerRankTempDir,
   CHECK(std::isnan(two.parts[0].contacts.spread_smallest_refused));
   CHECK(two.parts[1].contacts.spread_smallest_refused > kRoundOffBar);
   std::map<int, std::map<std::string, int>> words;  // the records by part and word
+  std::map<int, int> conductor_placements;          // the placements' CONDUCTORS by part
   for (const auto &r : two.records)
   {
     words[r.record.field.field][r.record.word]++;
+    conductor_placements[r.record.field.field] +=
+        (r.run < 0 && r.record.word == "CONDUCTORS") ? 1 : 0;
   }
   Mpi::Print(comm, "fix3d stage records by part and word: {}\n",
              nlohmann::json(words).dump());
   CHECK(words[0].count("CONDUCTORS") == 0);
-  CHECK(words[1].count("CONDUCTORS") == 1);
+  CHECK(words[1]["CONDUCTORS"] == 8);
+  CHECK(conductor_placements[1] == 8);  // K1's and W2's eight placements, every one
   CHECK(words[0] != words[1]);
 }
 
