@@ -11,6 +11,7 @@
 // stop after the solve pinned, its cure owed).
 
 #include <algorithm>
+#include <cmath>
 #include <cstdint>
 #include <filesystem>
 #include <functional>
@@ -19,6 +20,7 @@
 #include <string>
 #include <utility>
 #include <vector>
+#include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/matchers/catch_matchers_string.hpp>
 #include "fixtures.hpp"
@@ -349,6 +351,17 @@ double CornerLow(std::int32_t, std::size_t, int, const Point3 &x)
   return (x[0] > 20.0 && x[0] < 60.0 && x[1] > 12.0 && x[1] < 50.0) ? 1.0e-9 : 1.0;
 }
 
+// CornerLow, and 1e-18 over (20, 60) x (-50, -12) um, the region of the same class's
+// placement at the pocket's corner (30, -20): the line leaves out two owners, the second's
+// key about 1e-9 of the first's, so that at m = 4 the first is drawn with p = 2 / m of its
+// key's share (1/2 to 1e-9; its hash 0.31 of 2^64: SAMPLED) and the second at the floor
+// 1 / (4 m) (not placed unless its hash is below 1/16 of 2^64).
+double CornersLow(std::int32_t e, std::size_t f, int be, const Point3 &x)
+{
+  const bool low = x[0] > 20.0 && x[0] < 60.0 && x[1] > -50.0 && x[1] < -12.0;
+  return low ? 1.0e-18 : CornerLow(e, f, be, x);
+}
+
 }  // namespace
 
 TEST_CASE_METHOD(
@@ -359,7 +372,9 @@ TEST_CASE_METHOD(
     "the line acts and a density under which the pocket's corner at (30, 20) "
     "holds almost none of its Types' energy, that placement is not placed "
     "(raw, counted, its estimate printed) and K1's and W2's other seven "
-    "records are All's to the bit",
+    "records are All's to the bit; with the pocket's corner at (30, -20) lower "
+    "still, that corner is not placed and the first is sampled: the estimate is "
+    "formed and equals its hand sum with its sign",
     "[identificationv2][Serial][Parallel]")
 {
   MPI_Comm comm = MPI_COMM_WORLD;
@@ -378,6 +393,9 @@ TEST_CASE_METHOD(
   PlacingSettings acting = product;      // the line acts at any count (1); the one owner
   acting.constants = {1.0e-4, 1024, 1};  // it leaves out is sampled with p = 1 / 1024
   const auto acted = ServeRun(seam, {0.0}, acting, low);
+  PlacingSettings sampling = product;   // two owners left out, drawn with p 1/2 and 1/16
+  sampling.constants = {1.0e-4, 4, 1};  // (CornersLow)
+  const auto two_low = ServeRun(seam, {0.0}, sampling, CornersLow);
   Mpi::Print(comm,
              "fix3d stage key's pass: the density read {:d} times, {:d} of them low\n",
              calls, low_calls);
@@ -401,6 +419,7 @@ TEST_CASE_METHOD(
   CHECK(!line.empty());
   REQUIRE(acted.records.size() == all.records.size());
   int same = 0, not_placed = 0;
+  std::size_t corner = all.records.size();  // the record of the corner at (30, 20)
   for (std::size_t k = 0; k < all.records.size(); k++)
   {
     const auto &A = all.records[k], &B = acted.records[k];
@@ -415,7 +434,7 @@ TEST_CASE_METHOD(
     }
     else
     {
-      not_placed++;
+      not_placed++, corner = k;
       CHECK(B.record.by == ServedBy::kRaw);
       CHECK(B.record.word == kNotPlacedWord);
       CHECK(B.record.served == std::array<double, kServedTypes>{});  // raw: none served,
@@ -427,6 +446,34 @@ TEST_CASE_METHOD(
   const auto &by_word = acted.parts[0].totals.raw_by_word;
   CHECK(by_word.count(kNotPlacedWord) == 1);  // counted in the coverage line
   CHECK(all.parts[0].totals.raw_by_word.count(kNotPlacedWord) == 0);
+  // ONE SAMPLED OWNER: the corner at (30, 20) drawn with p = 1/2, placed as All's; the
+  // estimate of a Type it holds is (1 - p) / p (served - thin) of its record
+  // (EstimateNotPlaced; RecordGainsOf), here its gain itself, and s its gain times sqrt 2;
+  // 0 at a Type it does not hold.
+  REQUIRE(corner < all.records.size());
+  REQUIRE(two_low.parts.size() == 1);
+  REQUIRE(two_low.records.size() == all.records.size());
+  const auto &drawn = two_low.parts[0].placing;
+  CHECK(drawn.acted);
+  CHECK(drawn.sampled == 1);
+  CHECK(drawn.not_placed == 1);
+  const ServedRecord &S = two_low.records[corner];
+  CHECK(RecordBits(std::span<const ServedRecord>(&S, 1)) ==
+        RecordBits(std::span<const ServedRecord>(&all.records[corner], 1)));
+  for (std::size_t T = 0; T < kServedTypes; T++)
+  {
+    const double gain = S.holds[T] ? S.record.served[T] - S.record.thin[T] : 0.0;
+    const PlacingEstimate &x = drawn.type[T];
+    Mpi::Print(comm,
+               "fix3d stage key's pass, one owner sampled: Type {:d}: D {:+.6e} s {:.6e}, "
+               "the hand sum {:+.6e}\n",
+               T, x.D, x.s, gain);
+    CHECK(x.D == Catch::Approx(gain).epsilon(1.0e-6));
+    CHECK((x.D > 0.0) == (gain > 0.0));
+    CHECK(x.s == Catch::Approx(std::sqrt(2.0) * std::abs(gain)).epsilon(1.0e-6));
+  }
+  CHECK(std::any_of(drawn.type.begin(), drawn.type.end(),
+                    [](const PlacingEstimate &x) { return x.D != 0.0; }));
 }
 
 TEST_CASE_METHOD(palace::test::PerRankTempDir,
