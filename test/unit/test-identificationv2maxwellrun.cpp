@@ -124,7 +124,7 @@ TEST_CASE("IdentificationV2 Maxwell run THE INPUTS: the density of each part in 
   const std::vector<MaxwellSolvedField> fields = {{parts[0].get(), parts[1].get()},
                                                   {parts[2].get(), parts[3].get()}};
   const LibraryProcess process =
-      Version4Process(request, iodata.units.GetMeshLengthRelativeScale());
+      Version4Process(request, iodata.units.GetMeshLengthRelativeScale(), pmesh.GetComm());
   const MaxwellRunInputs inputs =
       MaxwellRunInputsOf(iodata, request, materials, surf, pmesh, fields, process);
   const SolvedRun &run = inputs.run;

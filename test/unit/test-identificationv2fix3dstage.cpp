@@ -1268,3 +1268,85 @@ TEST_CASE_METHOD(
   ServingRoute none;
   CHECK_THROWS_AS(RouteProcess(none), std::logic_error);
 }
+
+namespace
+{
+
+// A process by its bits: R, R_um, the unit, then each stated number with its presence.
+std::string ProcessBits(const LibraryProcess &p)
+{
+  const auto bits = [](double v)
+  { return fmt::format(" {:x}", std::bit_cast<std::uint64_t>(v)); };
+  std::string s = bits(p.R) + bits(p.R_um) + " " + p.length_unit;
+  s += p.profile ? " profile" : " no-profile";
+  for (const double v : p.profile.value_or(std::array<double, 5>{}))
+  {
+    s += bits(v);
+  }
+  s += p.layers ? " layers" : " no-layers";
+  for (const auto &layer : p.layers.value_or(std::array<std::array<double, 2>, 3>{}))
+  {
+    s += bits(layer[0]) + bits(layer[1]);
+  }
+  return s + (p.substrate_permittivity ? bits(*p.substrate_permittivity) : " no-substrate");
+}
+
+}  // namespace
+
+TEST_CASE_METHOD(palace::test::PerRankTempDir,
+                 "IdentificationV2 fix3d stage THE LOAD'S PROCESS READ ONCE ON THE ROOT: "
+                 "the other processes open no index (theirs removed), the process the "
+                 "root's read broadcasts equals the index's by its bits on every process; "
+                 "the root's index half-written or removed: every process stops by name "
+                 "before the solve, with the index's path",
+                 "[identificationv2][Serial][Parallel]")
+{
+  MPI_Comm comm = MPI_COMM_WORLD;
+  const bool root = Mpi::Root(comm);
+  const auto store = temp_dir / "store";
+  fs::create_directories(temp_dir);
+  fs::copy(StoreDir(), store, fs::copy_options::recursive);
+  const auto path = store / "process-library.json";
+  StoreReadOptions options;
+  options.developer = true;
+  const auto index = ReadStoreIndex(StoreDir(), options);
+  REQUIRE(!index.refusal);
+  const LibraryProcess of_index = ProcessOfStoreIndex(index.fields, 1.0);
+  const nlohmann::json sent = {{"MatchingRadius", index.fields["MatchingRadius"]},
+                               {"Fabrication", index.fields["Fabrication"]}};
+  Mpi::Print(comm, "fix3d stage the load's process: {:d} bytes of text broadcast\n",
+             sent.dump().size());
+  config::ElectrostaticSolverData::ResponseCorrectionData request;
+  request.library = path.string();
+  request.developer = true;
+  if (!root)
+  {
+    REQUIRE(fs::remove(path));  // read by the root alone
+  }
+  const LibraryProcess read = Version4Process(request, 1.0, comm);
+  CHECK(ProcessBits(read) == ProcessBits(of_index));
+  CHECK((read.R_um > 0.0 && read.profile && read.layers && read.substrate_permittivity));
+  const auto stops = [&]()
+  {
+    CHECK_THROWS_WITH(
+        Version4Process(request, 1.0, comm),
+        Catch::Matchers::ContainsSubstring("IDENTIFICATION v2 STOP at the load: the "
+                                           "Version-4 index " +
+                                           path.string()) &&
+            Catch::Matchers::ContainsSubstring("could not be read or parsed for the "
+                                               "library's process (") &&
+            Catch::Matchers::ContainsSubstring("ends the run before the solve"));
+  };
+  const std::string bytes = BytesIn(StoreDir() / "process-library.json");
+  if (root)
+  {
+    std::ofstream(path, std::ios::binary | std::ios::trunc)
+        << bytes.substr(0, bytes.size() / 2);
+  }
+  stops();  // half-written on the root
+  if (root)
+  {
+    REQUIRE(fs::remove(path));
+  }
+  stops();  // removed on the root
+}

@@ -1077,13 +1077,42 @@ std::string WiringLine(const HandedOwners &handed, const HandedStations &station
       stations.limit.empty() ? "" : stations.limit + "\n");
 }
 
-LibraryProcess Version4Process(const ResponseCorrection &request, double length_scale)
+LibraryProcess Version4Process(const ResponseCorrection &request, double length_scale,
+                               MPI_Comm comm)
 {
-  StoreReadOptions options;
-  options.developer = request.developer;
-  const StoreIndex index =
-      ReadStoreIndex(std::filesystem::path(request.library).parent_path(), options);
-  return index.refusal ? LibraryProcess{} : ProcessOfStoreIndex(index.fields, length_scale);
+  // The root's one read: its refusal's words, or the index's MatchingRadius and Fabrication
+  // (the process's fields) as JSON text; both broadcast, the process formed from the text.
+  std::vector<std::string> read = {"", ""};
+  try
+  {
+    StoreReadOptions options;
+    options.developer = request.developer;
+    const std::filesystem::path store =
+        std::filesystem::path(request.library).parent_path();
+    const StoreIndex index =
+        Mpi::Root(comm) ? ReadStoreIndex(store, options) : StoreIndex{};
+    nlohmann::json fields = nlohmann::json::object();
+    for (const char *key : {"MatchingRadius", "Fabrication"})
+    {
+      if (!index.refusal && index.fields.contains(key))
+      {
+        fields[key] = index.fields[key];
+      }
+    }
+    read = {index.refusal ? index.refusal->check + ": " + index.refusal->what : "",
+            fields.dump()};
+  }
+  catch (const std::exception &e)
+  {
+    read[0] = e.what();
+  }
+  read = BroadcastNames(comm, read);
+  MFEM_VERIFY(read[0].empty(), "IDENTIFICATION v2 STOP at the load: the Version-4 index "
+                                   << request.library
+                                   << " could not be read or parsed for the library's "
+                                   << "process (" << read[0] << "); a named stop of "
+                                   << "version 2 ends the run before the solve.");
+  return ProcessOfStoreIndex(nlohmann::json::parse(read[1]), length_scale);
 }
 
 WiringRoot WiringRootOf(const EdgeClassification &classification, const ChainSet &chains,
