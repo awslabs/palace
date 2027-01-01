@@ -613,12 +613,17 @@ double SectionContactDeparture(std::span<const ContactRun> runs,
   return ContactRunDeparture(runs, std::span(&phi, 1), std::span(&V, 1), drive);
 }
 
-std::vector<StretchApplication> ApplySectionsAtStations(
+namespace
+{
+
+// ApplySectionsAtStations' walk; `walked` is set once the values' exchange, its last
+// collective step, has returned.
+std::vector<StretchApplication> SectionsAtStationsWalked(
     mfem::ParMesh &mesh, const std::vector<SectionStretch> &stretches,
     std::span<const int> rank_of, const std::vector<StretchStations> &stations,
     const HeldEntries &held, std::span<const mfem::ParGridFunction *const> fields,
     std::span<const double> excitation, const StationWalkSettings &settings,
-    const SectionIntegrand &integrand, SectionApplicationBytes *bytes)
+    const SectionIntegrand &integrand, SectionApplicationBytes *bytes, bool &walked)
 {
   MPI_Comm comm = mesh.GetComm();
   const int size = Mpi::Size(comm), rank = Mpi::Rank(comm);
@@ -847,9 +852,10 @@ std::vector<StretchApplication> ApplySectionsAtStations(
         sizeof(item.pieces[0]) * item.pieces.capacity());
   }
   const auto from = Exchange(std::move(to), comm);
+  walked = true;
   if (!failed.empty())
   {
-    throw std::runtime_error(failed);  // after the last collective step: told by the caller
+    throw SectionWalkStop(failed);  // after the last collective step: told by the caller
   }
   for (const auto &r : from)
   {
@@ -1157,6 +1163,35 @@ std::vector<StretchApplication> ApplySectionsAtStations(
     }
   }
   return apps;
+}
+
+}  // namespace
+
+std::vector<StretchApplication> ApplySectionsAtStations(
+    mfem::ParMesh &mesh, const std::vector<SectionStretch> &stretches,
+    std::span<const int> rank_of, const std::vector<StretchStations> &stations,
+    const HeldEntries &held, std::span<const mfem::ParGridFunction *const> fields,
+    std::span<const double> excitation, const StationWalkSettings &settings,
+    const SectionIntegrand &integrand, SectionApplicationBytes *bytes)
+{
+  bool walked = false;
+  try
+  {
+    return SectionsAtStationsWalked(mesh, stretches, rank_of, stations, held, fields,
+                                    excitation, settings, integrand, bytes, walked);
+  }
+  catch (const SectionWalkStop &)
+  {
+    throw;
+  }
+  catch (const std::exception &e)
+  {
+    if (!walked)
+    {
+      throw;  // raised inside a collective step or before the walk: as it comes
+    }
+    throw SectionWalkStop(StopWords(e));  // the assembly's, after the last collective step
+  }
 }
 
 std::map<std::string, std::string>

@@ -11,6 +11,7 @@
 #include <map>
 #include <optional>
 #include <span>
+#include <stdexcept>
 #include <string>
 #include <vector>
 
@@ -384,6 +385,13 @@ struct SectionApplicationBytes
          at_exchange = 0.0;
 };
 
+// THE WALK'S CARRIED STOP: what ApplySectionsAtStations throws, after the walk's last
+// collective step, for a stop this rank raised in a step of its own.
+struct SectionWalkStop : std::runtime_error
+{
+  using std::runtime_error::runtime_error;
+};
+
 // THE SECTIONS AT THEIR STATIONS OF THIS RANK'S BLOCK (design note 7.3, 7.4, 19.6): per
 // stretch the owner rank holds (rank_of), each station's wall placed and cut into its
 // sub-segments, each group's reading points as probes 2 tau long along +e_z; each item
@@ -398,7 +406,9 @@ struct SectionApplicationBytes
 // (`excitation` then unread: it may be empty). `bytes`: its holders' bytes (log only;
 // null: not counted). Collective. A stop this rank raises in it (its items, floods, pieces'
 // values or assembly) leaves it on this rank only, after the values' exchange, its last
-// collective step, which it still takes part in: the caller tells it on every rank.
+// collective step, which it still takes part in, as a SectionWalkStop: the caller tells it
+// on every rank. Any other exception (one raised inside a collective step) leaves as it
+// comes.
 std::vector<StretchApplication> ApplySectionsAtStations(
     mfem::ParMesh &mesh, const std::vector<SectionStretch> &stretches,
     std::span<const int> rank_of, const std::vector<StretchStations> &stations,

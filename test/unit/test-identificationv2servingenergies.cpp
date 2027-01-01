@@ -2133,6 +2133,50 @@ TEST_CASE(
 }
 
 TEST_CASE(
+    "IdentificationV2 serving A THROW INSIDE ONE OF THE WALK'S COLLECTIVE STEPS leaves "
+    "the serving as it comes, never as the walk's carried stop",
+    "[identificationv2][Serial][Parallel]")
+{
+  // The device box in hexahedra: the walk's mesh tables (a collective step) refuse a cell
+  // that is not a tetrahedron on each process, after their box reductions. That exception
+  // is no stop the walk carried: it leaves the serving with its own words, not the
+  // serving's stop (which would send one process to tell it while another waited inside
+  // the step).
+  const auto s = SectionHomeRuns();
+  const std::vector<double> excitation = {1.0, 1.0};
+  const ServingRunSettings settings = {Settings(), 4, 1.9};
+  auto serial =
+      mfem::Mesh::MakeCartesian3D(6, 6, 6, mfem::Element::HEXAHEDRON, 60.0, 60.0, 60.0);
+  for (int v = 0; v < serial.GetNV(); v++)
+  {
+    double *x = serial.GetVertex(v);
+    x[0] -= 30.0, x[1] -= 30.0, x[2] -= 30.0;
+  }
+  mfem::ParMesh mesh(MPI_COMM_WORLD, serial);
+  DeviceFields fields(mesh);
+  std::string told;
+  bool stop = false;
+  try
+  {
+    ServeEnergies(mesh, s.route, Mpi::Root(mesh.GetComm()) ? s.plan : ServingPlan(),
+                  Options(), fields.pointers, excitation, settings, {}, excitation.size());
+  }
+  catch (const SectionWalkStop &e)
+  {
+    told = e.what(), stop = true;
+  }
+  catch (const std::exception &e)
+  {
+    told = e.what();
+  }
+  CAPTURE(told);
+  CHECK(!stop);
+  CHECK(told.find("The ruled projection form walks tetrahedral cells only!") !=
+        std::string::npos);
+  CHECK(told.find("IDENTIFICATION v2 STOP") == std::string::npos);
+}
+
+TEST_CASE(
     "IdentificationV2 serving THE DEAL SPREAD BY NODE: the ranks in the order (place in "
     "its node, node) by known answer; one node is the identity; a map that does not "
     "name each rank once stops",

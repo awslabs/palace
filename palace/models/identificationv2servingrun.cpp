@@ -1599,7 +1599,7 @@ ServedEnergies ServeEnergies(mfem::ParMesh &mesh, const ServingRoute &route,
         mesh, stretches, run_rank, stations, sections, own ? section_fields : fields,
         own ? std::span<const double>{} : excitation, walk, integrand, &passing);
   }
-  catch (const std::exception &e)
+  catch (const SectionWalkStop &e)  // any other exception leaves as it comes
   {
     error = "the sections at their stations: " + std::string(e.what()) + "\n";
   }
