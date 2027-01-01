@@ -1,0 +1,36 @@
+{
+ "Planes": [
+  {
+   "Name": "L1",
+   "Attributes": [
+    100
+   ],
+   "Gap": [
+    200
+   ]
+  },
+  {
+   "Name": "L2",
+   "Attributes": [
+    101
+   ],
+   "Gap": [
+    201
+   ]
+  }
+ ],
+ "Bump": [
+  300
+ ],
+ "Exterior": [
+  400
+ ],
+ "Volumes": {
+  "Substrate": [
+   1,
+   2
+  ],
+  "Vacuum": 3
+ },
+ "TerminalAttributeBase": 1000
+}
