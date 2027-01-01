@@ -4107,7 +4107,7 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     rows in pieces of at most a fair share with its kept polyline, and so are the near
     tests of the member triangles of the face items and of the facing planes (a triangle
     within reach of a kept segment of a chain), in groups of at most a fair share with
-    the leaves of the pieces' tree that their boxes meet. The same routines on the same
+    the part of the pieces' tree that their walks reach. The same routines on the same
     numbers give the same cuts and flags, so no output changes; a call that cannot be
     read is read on the root as before. The device stage's units line counts the own rows
     and the member triangles, and those read on other processes.
