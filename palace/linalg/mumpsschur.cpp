@@ -34,7 +34,7 @@ MumpsSchurSolverT<T>::MumpsSchurSolverT(
     MPI_Comm comm, HYPRE_BigInt n_glob, int n_loc, Coo &&A,
     const std::vector<HYPRE_BigInt> &schur_vars, double blr_tol, bool refactor, bool spd,
     std::vector<int> rows, SymbolicFactorization ordering, int block, int grid_rows,
-    int grid_cols, bool discard, std::vector<MUMPS_INT> perm_in, bool print)
+    int grid_cols, bool discard, std::vector<MUMPS_INT> perm_in, bool print, bool factor)
   : comm(comm), refactor(refactor), spd(spd), discard(discard), print(print),
     ordering(ordering), n_glob(n_glob), n_loc(n_loc),
     n_schur(static_cast<int>(schur_vars.size())), nprow(grid_rows), npcol(grid_cols),
@@ -46,11 +46,11 @@ MumpsSchurSolverT<T>::MumpsSchurSolverT(
   MPI_Allreduce(&mine, &parent, 1, MPI_INT, MPI_MAX, comm);
   MFEM_VERIFY(!parent || static_cast<int>(this->rows.size()) == n_loc,
               "MumpsSchurSolver: wrong number of parent rows!");
-  Init(schur_vars);
+  Init(schur_vars, factor);
 }
 
 template <typename T>
-void MumpsSchurSolverT<T>::Init(const std::vector<HYPRE_BigInt> &schur_vars)
+void MumpsSchurSolverT<T>::Init(const std::vector<HYPRE_BigInt> &schur_vars, bool factor)
 {
   MPI_Comm_rank(comm, &rank);
   int nranks;
@@ -187,7 +187,10 @@ void MumpsSchurSolverT<T>::Init(const std::vector<HYPRE_BigInt> &schur_vars)
   {
     id.schur_lld = std::max<MUMPS_INT>(1, id.schur_mloc);
   }
-  Factor();
+  if (factor)
+  {
+    Factor();
+  }
 }
 
 template <typename T>

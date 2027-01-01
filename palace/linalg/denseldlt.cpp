@@ -194,6 +194,85 @@ void MultiplyDiagonal(const T *d, const T *e, int k, T *x, std::size_t row, std:
   }
 }
 
+// The step of a front's elimination on the block [k0, k0 + kb) of V, on its process column:
+// the process of its diagonal block factors it (LAPACK's ?sytrf_rk) and sends its factors
+// (kb x kb, D's subdiagonal after them) and interchanges (with the status last) along the
+// column, whose processes leave L21 = A21 P L^-T D^-1 on their rows below the block, from
+// local row rk. message, on every process of the row's size, takes D's diagonal and
+// subdiagonal, the interchanges if kept, and L21, to be sent along the process rows.
+template <typename T>
+void FactorBlock(const BlockCyclicGrid &grid, MPI_Comm column, std::vector<T> &F, int k0,
+                 int kb, int rk, bool kept, std::vector<T> &factors,
+                 std::vector<int> &pivots, std::vector<T> &message)
+{
+  constexpr bool real = std::is_same_v<T, double>;
+  const int mb = grid.BlockSize(), ld = grid.LeadingDim(), rows = grid.LocalRows() - rk,
+            prow = (k0 / mb) % grid.NumProcessRows(), head = (kept ? 3 : 2) * kb;
+  const T one(1.0);
+  factors.resize(static_cast<std::size_t>(mb) * mb + mb);
+  pivots.resize(mb + 1);
+  T *fe = factors.data() + static_cast<std::size_t>(kb) * kb;
+  if (grid.MyRow() == prow)
+  {
+    T *a11 = F.data() + grid.LocalIndex(k0, k0);
+    std::vector<T> work(static_cast<std::size_t>(mb) * 64);
+    const int lwork = static_cast<int>(work.size());
+    if constexpr (real)
+    {
+      dsytrf_rk_("L", &kb, a11, &ld, fe, pivots.data(), work.data(), &lwork, &pivots[kb]);
+    }
+    else
+    {
+      zsytrf_rk_("L", &kb, a11, &ld, fe, pivots.data(), work.data(), &lwork, &pivots[kb]);
+    }
+    for (int j = 0; j < kb; j++)
+    {
+      std::copy_n(a11 + static_cast<std::size_t>(j) * ld, kb,
+                  factors.data() + static_cast<std::size_t>(j) * kb);
+    }
+  }
+  MPI_Bcast(factors.data(), static_cast<int>(sizeof(T)) * (kb * kb + kb), MPI_BYTE, prow,
+            column);
+  MPI_Bcast(pivots.data(), kb + 1, MPI_INT, prow, column);
+  if (rows > 0)
+  {
+    T *a21 = F.data() + rk + grid.LocalIndex(0, k0);
+    for (int j = 0; j < kb; j++)
+    {
+      const int q = std::abs(pivots[j]) - 1;
+      if (q != j)
+      {
+        std::swap_ranges(a21 + static_cast<std::size_t>(j) * ld,
+                         a21 + static_cast<std::size_t>(j) * ld + rows,
+                         a21 + static_cast<std::size_t>(q) * ld);
+      }
+    }
+    if constexpr (real)
+    {
+      dtrsm_("R", "L", "T", "U", &rows, &kb, &one, factors.data(), &kb, a21, &ld);
+    }
+    else
+    {
+      ztrsm_("R", "L", "T", "U", &rows, &kb, &one, factors.data(), &kb, a21, &ld);
+    }
+    SolveDiagonal(factors.data(), kb, fe, kb, a21, ld, rows);
+    for (int j = 0; j < kb; j++)
+    {
+      std::copy_n(a21 + static_cast<std::size_t>(j) * ld, rows,
+                  message.data() + head + static_cast<std::size_t>(rows) * j);
+    }
+  }
+  for (int j = 0; j < kb; j++)
+  {
+    message[j] = factors[static_cast<std::size_t>(j) * kb + j];
+    message[kb + j] = fe[j];
+    if (kept)
+    {
+      message[2 * kb + j] = T(static_cast<double>(pivots[j]));
+    }
+  }
+}
+
 }  // namespace
 
 namespace
@@ -456,15 +535,13 @@ long double FrontMadds(int nv, int nb, int mb)
 }
 
 template <typename T>
-double EliminateFront(const BlockCyclicGrid &grid, std::vector<T> &F, int nv, int nb,
-                      FrontSeconds *seconds, LdltFactors<T> *kept)
+void EliminateFront(const BlockCyclicGrid &grid, std::vector<T> &F, int nv, int nb,
+                    LdltFactors<T> *kept)
 {
-  constexpr bool real = std::is_same_v<T, double>;
   const int n = nv + nb, mb = grid.BlockSize(), pw = kPanelBlocks * mb,
             ld = grid.LeadingDim();
   const int nprow = grid.NumProcessRows(), npcol = grid.NumProcessCols(),
             myrow = grid.MyRow(), mycol = grid.MyCol();
-  const T one(1.0);
   int info = 0;
   // The processes of this process's column, by their process rows, and of its row, by
   // their process columns.
@@ -503,7 +580,6 @@ double EliminateFront(const BlockCyclicGrid &grid, std::vector<T> &F, int nv, in
       }
     }
   }
-  FrontSeconds stages;
   if (kept)
   {
     kept->d.assign(n, T(0.0));
@@ -525,17 +601,8 @@ double EliminateFront(const BlockCyclicGrid &grid, std::vector<T> &F, int nv, in
     // A block's factors (L and D, D's subdiagonal after them) and its interchanges, with
     // its status; a block's D and L21 along a process row; and L21 D on the rows of a block
     // of the panel's columns.
-    std::vector<T> factors(static_cast<std::size_t>(mb) * mb + mb),
-        work(static_cast<std::size_t>(mb) * 64), message, panel;
-    std::vector<int> pivots(mb + 1), next(nprow);
-    const int lwork = static_cast<int>(work.size());
-    double t = MPI_Wtime();
-    auto stage = [&t](double &s)
-    {
-      const double now = MPI_Wtime();
-      s += now - t;
-      t = now;
-    };
+    std::vector<T> factors, message, panel;
+    std::vector<int> pivots, next(nprow);
     // A panel [c0, c1): its L21 on this process's rows (A, ma rows from local row r0) and
     // D's diagonal and subdiagonal; then L21 D on the rows of this process column's columns
     // after the panel, gathered along the column (B, a row for each of the panel's
@@ -580,74 +647,10 @@ double EliminateFront(const BlockCyclicGrid &grid, std::vector<T> &F, int nv, in
                        static_cast<std::size_t>(rows) * kb);
         if (mycol == pcol)
         {
-          // The block's factors, from its process to those of its column.
-          T *fe = factors.data() + static_cast<std::size_t>(kb) * kb;
-          if (myrow == prow)
-          {
-            T *a11 = F.data() + grid.LocalIndex(k0, k0);
-            int status = 0;
-            if constexpr (real)
-            {
-              dsytrf_rk_("L", &kb, a11, &ld, fe, pivots.data(), work.data(), &lwork,
-                         &status);
-            }
-            else
-            {
-              zsytrf_rk_("L", &kb, a11, &ld, fe, pivots.data(), work.data(), &lwork,
-                         &status);
-            }
-            pivots[kb] = status;
-            for (int j = 0; j < kb; j++)
-            {
-              std::copy_n(a11 + static_cast<std::size_t>(j) * ld, kb,
-                          factors.data() + static_cast<std::size_t>(j) * kb);
-            }
-          }
-          MPI_Bcast(factors.data(), static_cast<int>(sizeof(T)) * (kb * kb + kb), MPI_BYTE,
-                    prow, column);
-          MPI_Bcast(pivots.data(), kb + 1, MPI_INT, prow, column);
+          FactorBlock(grid, column, F, k0, kb, rk, kept != nullptr, factors, pivots,
+                      message);
           info = (info == 0) ? pivots[kb] : info;
-          // This process's rows below the block: its interchanges, A21 P L^-T, then
-          // L21 = A21 P L^-T D^-1 in place, and with D for its process row.
-          if (rows > 0)
-          {
-            T *a21 = F.data() + rk + static_cast<std::size_t>(ld) * cols_before(k0);
-            for (int j = 0; j < kb; j++)
-            {
-              const int q = std::abs(pivots[j]) - 1;
-              if (q != j)
-              {
-                std::swap_ranges(a21 + static_cast<std::size_t>(j) * ld,
-                                 a21 + static_cast<std::size_t>(j) * ld + rows,
-                                 a21 + static_cast<std::size_t>(q) * ld);
-              }
-            }
-            if constexpr (real)
-            {
-              dtrsm_("R", "L", "T", "U", &rows, &kb, &one, factors.data(), &kb, a21, &ld);
-            }
-            else
-            {
-              ztrsm_("R", "L", "T", "U", &rows, &kb, &one, factors.data(), &kb, a21, &ld);
-            }
-            SolveDiagonal(factors.data(), kb, fe, kb, a21, ld, rows);
-            for (int j = 0; j < kb; j++)
-            {
-              std::copy_n(a21 + static_cast<std::size_t>(j) * ld, rows,
-                          message.data() + head + static_cast<std::size_t>(rows) * j);
-            }
-          }
-          for (int j = 0; j < kb; j++)
-          {
-            message[j] = factors[static_cast<std::size_t>(j) * kb + j];
-            message[kb + j] = fe[j];
-            if (kept)
-            {
-              message[2 * kb + j] = T(static_cast<double>(pivots[j]));
-            }
-          }
         }
-        stage(stages.blocks);
         // The block's D and L21 along this process row, into the panel's.
         MPI_Bcast(message.data(), static_cast<int>(message.size()), type, pcol, row);
         std::copy_n(message.data(), kb, dk);
@@ -677,7 +680,6 @@ double EliminateFront(const BlockCyclicGrid &grid, std::vector<T> &F, int nv, in
             }
           }
         }
-        stage(stages.exchanges);
         // Each block of the panel's columns after the block, on and below its diagonal, by
         // its process column, with L21 D on its rows from the process row that holds them.
         for (int j0 = k1; j0 < c1; j0 += mb)
@@ -698,15 +700,12 @@ double EliminateFront(const BlockCyclicGrid &grid, std::vector<T> &F, int nv, in
             }
             MultiplyDiagonal(dk, ek, kb, panel.data(), 1, kj, kj);
           }
-          stage(stages.panels);
           MPI_Bcast(panel.data(), kj * kb, type, pr, column);
-          stage(stages.exchanges);
           if (mloc > rj)
           {
             Gemm("T", mloc - rj, kj, kb, ak + (rj - rk), ma, panel.data(), kj,
                  F.data() + rj + static_cast<std::size_t>(ld) * cols_before(j0), ld);
           }
-          stage(stages.panels);
         }
       }
     };
@@ -747,7 +746,6 @@ double EliminateFront(const BlockCyclicGrid &grid, std::vector<T> &F, int nv, in
       }
       const int total = P.displs.back() + P.counts.back();
       P.gathered.resize(total);
-      stage(stages.rest);
       if (!through_nodes)
       {
         MPI_Iallgatherv(P.mine.data(), P.counts[myrow], type, P.gathered.data(),
@@ -790,7 +788,6 @@ double EliminateFront(const BlockCyclicGrid &grid, std::vector<T> &F, int nv, in
           P.stage = 2;
         }
       }
-      stage(stages.exchanges);
     };
 
     // The gather's progress: its next stage started where the one before has ended, and
@@ -845,7 +842,6 @@ double EliminateFront(const BlockCyclicGrid &grid, std::vector<T> &F, int nv, in
     auto finish_gather = [&](Panel &P)
     {
       progress(P, true);
-      stage(stages.exchanges);
       const int cb = cols_before(P.c1);
       P.B.resize(static_cast<std::size_t>(nloc - cb) * P.width);
       next = P.displs;
@@ -856,7 +852,6 @@ double EliminateFront(const BlockCyclicGrid &grid, std::vector<T> &F, int nv, in
                     P.B.data() + static_cast<std::size_t>(l - cb) * P.width);
         next[pr] += P.width;
       }
-      stage(stages.rest);
     };
 
     // The update by the panel of this process's columns [lb, le) after it, on and below
@@ -880,7 +875,6 @@ double EliminateFront(const BlockCyclicGrid &grid, std::vector<T> &F, int nv, in
           progress(*gathering, false);
         }
       }
-      stage(stages.rest);
     };
 
     // Each panel updates the next one's columns first, which is then factored and its
@@ -910,42 +904,31 @@ double EliminateFront(const BlockCyclicGrid &grid, std::vector<T> &F, int nv, in
       MPI_Comm_free(c);
     }
   }
-  if (seconds)
-  {
-    *seconds = stages;
-  }
   info = Failure(info, grid.GetComm());
   MFEM_VERIFY(info == 0, (kept ? "Dense LDL^T factorization failed (info = "
                                : "HierarchicalSchurSolver: the elimination of a separator "
                                  "failed (info = ")
                              << info << ")!");
-  return (real ? 2.0 : 8.0) * static_cast<double>(FrontMadds(nv, nb, mb));
 }
 
-template double EliminateFront(const BlockCyclicGrid &, std::vector<double> &, int, int,
-                               FrontSeconds *, LdltFactors<double> *);
-template double EliminateFront(const BlockCyclicGrid &, std::vector<std::complex<double>> &,
-                               int, int, FrontSeconds *,
-                               LdltFactors<std::complex<double>> *);
+template void EliminateFront(const BlockCyclicGrid &, std::vector<double> &, int, int,
+                             LdltFactors<double> *);
+template void EliminateFront(const BlockCyclicGrid &, std::vector<std::complex<double>> &,
+                             int, int, LdltFactors<std::complex<double>> *);
 
 template <typename T>
-double EliminateFrontBlr(const BlockCyclicGrid &grid, std::vector<T> &F, int nv, int nb,
-                         int nborder, double tol, FrontSeconds *seconds, BlrStats *stats)
+void EliminateFrontBlr(const BlockCyclicGrid &grid, std::vector<T> &F, int nv, int nb,
+                       int nborder, double tol, BlrStats *stats)
 {
-  constexpr bool real = std::is_same_v<T, double>;
-  constexpr double madd = real ? 2.0 : 8.0;
   const int n = nv + nb, b = grid.BlockSize(), ld = grid.LeadingDim();
   const int nprow = grid.NumProcessRows(), npcol = grid.NumProcessCols(),
             myrow = grid.MyRow(), mycol = grid.MyCol();
   const int nblocks = (n + b - 1) / b, border0 = n - nborder;
   const T one(1.0), zero(0.0), minus(-1.0);
   int info = 0;
-  double flops = 0.0;
   MPI_Comm column, row;
   MPI_Comm_split(grid.GetComm(), grid.InGrid() ? mycol : MPI_UNDEFINED, myrow, &column);
   MPI_Comm_split(grid.GetComm(), grid.InGrid() ? myrow : MPI_UNDEFINED, mycol, &row);
-  FrontSeconds stages;
-  BlrStats st;
   if (nv > 0 && grid.InGrid())
   {
     MPI_Datatype type;
@@ -969,18 +952,8 @@ double EliminateFrontBlr(const BlockCyclicGrid &grid, std::vector<T> &F, int nv,
       row0 = std::max(g * b, k1);
       return std::max(0, std::min((g + 1) * b, n) - row0);
     };
-    std::vector<T> factors(static_cast<std::size_t>(b) * b + b),
-        work(static_cast<std::size_t>(b) * 64), message, d, e, U, S, mine_t, row_t, col_t,
-        M, N;
-    std::vector<int> pivots(b + 1), ranks, cnt, dsp, tcnt, tdsp;
-    const int lwork = static_cast<int>(work.size());
-    double t = MPI_Wtime();
-    auto stage = [&t](double &s)
-    {
-      const double now = MPI_Wtime();
-      s += now - t;
-      t = now;
-    };
+    std::vector<T> factors, message, d, e, U, S, mine_t, row_t, col_t, M, N;
+    std::vector<int> pivots, ranks, cnt, dsp, tcnt, tdsp;
     // The payload of a tile: U then S (or S alone, dense).
     auto size_of = [](int rows, int rank, int kb) -> std::size_t
     {
@@ -989,81 +962,22 @@ double EliminateFrontBlr(const BlockCyclicGrid &grid, std::vector<T> &F, int nv,
     };
     for (int k = 0; k * b < nv; k++)
     {
-      const int k0 = k * b, kb = std::min(b, nv - k0), k1 = k0 + kb, prow = k % nprow,
-                pcol = k % npcol, rk = rows_before(k1), rows = mloc - rk;
+      const int k0 = k * b, kb = std::min(b, nv - k0), k1 = k0 + kb, pcol = k % npcol,
+                rk = rows_before(k1), rows = mloc - rk;
       message.resize(2 * static_cast<std::size_t>(kb) +
                      static_cast<std::size_t>(rows) * kb);
       // 1. The block's factors, from its process along its process column, whose processes
       // solve their rows below it: L21 = A21 P L^-T D^-1, with D.
       if (mycol == pcol)
       {
-        T *fe = factors.data() + static_cast<std::size_t>(kb) * kb;
-        if (myrow == prow)
-        {
-          T *a11 = F.data() + grid.LocalIndex(k0, k0);
-          int status = 0;
-          if constexpr (real)
-          {
-            dsytrf_rk_("L", &kb, a11, &ld, fe, pivots.data(), work.data(), &lwork, &status);
-          }
-          else
-          {
-            zsytrf_rk_("L", &kb, a11, &ld, fe, pivots.data(), work.data(), &lwork, &status);
-          }
-          pivots[kb] = status;
-          for (int j = 0; j < kb; j++)
-          {
-            std::copy_n(a11 + static_cast<std::size_t>(j) * ld, kb,
-                        factors.data() + static_cast<std::size_t>(j) * kb);
-          }
-          flops += madd * kb * kb * kb / 6.0;
-        }
-        MPI_Bcast(factors.data(), static_cast<int>(sizeof(T)) * (kb * kb + kb), MPI_BYTE,
-                  prow, column);
-        MPI_Bcast(pivots.data(), kb + 1, MPI_INT, prow, column);
+        FactorBlock(grid, column, F, k0, kb, rk, false, factors, pivots, message);
         info = (info == 0) ? pivots[kb] : info;
-        if (rows > 0)
-        {
-          T *a21 = F.data() + rk + static_cast<std::size_t>(ld) * cols_before(k0);
-          for (int j = 0; j < kb; j++)
-          {
-            const int q = std::abs(pivots[j]) - 1;
-            if (q != j)
-            {
-              std::swap_ranges(a21 + static_cast<std::size_t>(j) * ld,
-                               a21 + static_cast<std::size_t>(j) * ld + rows,
-                               a21 + static_cast<std::size_t>(q) * ld);
-            }
-          }
-          if constexpr (real)
-          {
-            dtrsm_("R", "L", "T", "U", &rows, &kb, &one, factors.data(), &kb, a21, &ld);
-          }
-          else
-          {
-            ztrsm_("R", "L", "T", "U", &rows, &kb, &one, factors.data(), &kb, a21, &ld);
-          }
-          SolveDiagonal(factors.data(), kb, fe, kb, a21, ld, rows);
-          flops += madd * rows * kb * kb / 2.0;
-          for (int j = 0; j < kb; j++)
-          {
-            std::copy_n(a21 + static_cast<std::size_t>(j) * ld, rows,
-                        message.data() + 2 * kb + static_cast<std::size_t>(rows) * j);
-          }
-        }
-        for (int j = 0; j < kb; j++)
-        {
-          message[j] = factors[static_cast<std::size_t>(j) * kb + j];
-          message[kb + j] = fe[j];
-        }
       }
-      stage(stages.blocks);
       // 2. D and the row's L21 (rows x kb, column-major) along each process row.
       MPI_Bcast(message.data(), static_cast<int>(message.size()), type, pcol, row);
       d.assign(message.begin(), message.begin() + kb);
       e.assign(message.begin() + kb, message.begin() + 2 * kb);
       const T *L21 = message.data() + 2 * kb;
-      stage(stages.exchanges);
       // 3. The scale: the panel's largest entry of L21 outside the rows that border the
       // system, over the processes of a column (each holds its process row's rows).
       double scale = 0.0;
@@ -1107,34 +1021,26 @@ double EliminateFrontBlr(const BlockCyclicGrid &grid, std::vector<T> &F, int nv,
                            static_cast<std::uint64_t>(k) * nblocks + tl.g, U, S);
         }
         ranks.push_back(r);
-        const int third = std::min(2, 3 * k0 / nv);
         if (r > 0)
         {
           mine_t.insert(mine_t.end(), U.begin(), U.end());
           mine_t.insert(mine_t.end(), S.begin(), S.end());
-          st.compressed++;
-          st.rank_sum += r;
-          st.compressed_by[third]++;
-          st.rank_by[third] += r;
         }
         else if (r < 0)
         {
-          st.dense_by[third]++;
           for (int j = 0; j < kb; j++)
           {
             mine_t.insert(mine_t.end(), a + static_cast<std::size_t>(rows) * j,
                           a + static_cast<std::size_t>(rows) * j + tl.rows);
           }
-          st.dense++;
         }
-        else
+        if (stats)
         {
-          st.dropped++;
+          stats->tiles[(r > 0) ? 0 : ((r < 0) ? 1 : 2)]++;
+          stats->entries[0] += static_cast<double>(size_of(tl.rows, r, kb));
+          stats->entries[1] += static_cast<double>(tl.rows) * kb;
         }
-        st.dense_entries += static_cast<double>(tl.rows) * kb;
-        st.stored_entries += static_cast<double>(size_of(tl.rows, r, kb));
       }
-      stage(stages.panels);
       // 5. The row's compressed tiles to all its processes: their ranks, then their
       // factors.
       {
@@ -1255,7 +1161,6 @@ double EliminateFrontBlr(const BlockCyclicGrid &grid, std::vector<T> &F, int nv,
         std::sort(cols.begin(), cols.end(),
                   [](const Tile &x, const Tile &y) { return x.g < y.g; });
       }
-      stage(stages.exchanges);
       // 7. The rest's lower triangle, by pairs of a row tile I and a column tile J of this
       // process, gI >= gJ: C_IJ -= U_I (S_I (S_J D)^T) U_J^T, a dense factor the identity.
       for (const Tile &tj : cols)
@@ -1279,21 +1184,18 @@ double EliminateFrontBlr(const BlockCyclicGrid &grid, std::vector<T> &F, int nv,
           // M = S_I (S_J D)^T, ri x rj.
           M.resize(static_cast<std::size_t>(ri) * rj);
           Gemm("N", "T", ri, rj, kb, one, si, ri, sj, rj, zero, M.data(), ri);
-          flops += madd * ri * rj * kb;
           // N = U_I M (or M, I dense), ni x rj.
           const T *Nn = M.data();
           if (ti.rank > 0)
           {
             N.resize(static_cast<std::size_t>(ni) * rj);
             Gemm("N", "N", ni, rj, ri, one, ui, ni, M.data(), ri, zero, N.data(), ni);
-            flops += madd * ni * rj * ri;
             Nn = N.data();
           }
           // C -= N U_J^T (or N, J dense).
           if (tj.rank > 0)
           {
             Gemm("N", "T", ni, nj, rj, minus, Nn, ni, uj, nj, one, C, ld);
-            flops += madd * ni * nj * rj;
           }
           else
           {
@@ -1308,7 +1210,6 @@ double EliminateFrontBlr(const BlockCyclicGrid &grid, std::vector<T> &F, int nv,
           }
         }
       }
-      stage(stages.rest);
     }
     MPI_Type_free(&type);
   }
@@ -1319,147 +1220,17 @@ double EliminateFrontBlr(const BlockCyclicGrid &grid, std::vector<T> &F, int nv,
       MPI_Comm_free(c);
     }
   }
-  if (seconds)
-  {
-    *seconds = stages;
-  }
-  if (stats)
-  {
-    *stats = st;
-  }
   info = Failure(info, grid.GetComm());
   MFEM_VERIFY(info == 0,
               "HierarchicalSchurSolver: the elimination of a separator failed (info = "
                   << info << ")!");
-  return flops;
 }
 
-template double EliminateFrontBlr(const BlockCyclicGrid &, std::vector<double> &, int, int,
-                                  int, double, FrontSeconds *, BlrStats *);
-template double EliminateFrontBlr(const BlockCyclicGrid &,
-                                  std::vector<std::complex<double>> &, int, int, int,
-                                  double, FrontSeconds *, BlrStats *);
-
-template <typename T>
-DenseLdltFactorization<T>::DenseLdltFactorization(const BlockCyclicGrid &grid)
-  : grid(grid), blacs(grid)
-{
-}
-
-template <typename T>
-void DenseLdltFactorization<T>::Factor(std::vector<T> &A)
-{
-  MFEM_VERIFY(A.size() == grid.LocalSize(), "Wrong size of a block cyclic matrix!");
-  factors = &A;
-  EliminateFront(grid, A, grid.Size(), 0, nullptr, &kept);
-}
-
-template <typename T>
-void DenseLdltFactorization<T>::Solve(std::vector<T> &b, int nb) const
-{
-  constexpr bool real = std::is_same_v<T, double>;
-  const int n = grid.Size();
-  if (n == 0 || nb == 0)
-  {
-    return;
-  }
-  // The right-hand sides go to the first column of the grid, which holds the rows of B
-  // (one block column), and the solutions back to rank 0.
-  const bool first_col = grid.InGrid() && grid.MyCol() == 0;
-  const int mloc = grid.LocalRows(), lld = grid.LeadingDim();
-  std::vector<T> B = grid.ScatterToFirstColumn(b, nb);
-  // The interchanges, within a block, and D's blocks, of rows of a block: on its process
-  // row. P^T B in their order, and P X in reverse.
-  auto interchange = [&](int il)
-  {
-    const int g = grid.GlobalRow(il), s = kept.partner[g];
-    if (s != g)
-    {
-      for (int k = 0; k < nb; k++)
-      {
-        std::swap(B[il + static_cast<std::size_t>(lld) * k],
-                  B[il + (s - g) + static_cast<std::size_t>(lld) * k]);
-      }
-    }
-  };
-  auto unit_lower = [&](const char *trans)
-  {
-    const T one(1.0);
-#if defined(PALACE_WITH_SCALAPACK)
-    if (grid.InGrid())
-    {
-      const int mb = grid.BlockSize(), izero = 0, ione = 1, ctxt = blacs.Context();
-      int info = 0;
-      std::array<int, 9> desc{}, descb{};
-      descinit_(desc.data(), &n, &n, &mb, &mb, &izero, &izero, &ctxt, &lld, &info);
-      descinit_(descb.data(), &n, &nb, &mb, &nb, &izero, &izero, &ctxt, &lld, &info);
-      if constexpr (real)
-      {
-        pdtrsm_("L", "L", trans, "U", &n, &nb, &one, factors->data(), &ione, &ione,
-                desc.data(), B.data(), &ione, &ione, descb.data());
-      }
-      else
-      {
-        pztrsm_("L", "L", trans, "U", &n, &nb, &one, factors->data(), &ione, &ione,
-                desc.data(), B.data(), &ione, &ione, descb.data());
-      }
-    }
-#else
-    if (!grid.InGrid())
-    {
-      return;
-    }
-    if constexpr (real)
-    {
-      dtrsm_("L", "L", trans, "U", &n, &nb, &one, factors->data(), &n, B.data(), &n);
-    }
-    else
-    {
-      ztrsm_("L", "L", trans, "U", &n, &nb, &one, factors->data(), &n, B.data(), &n);
-    }
-#endif
-  };
-  if (first_col)
-  {
-    for (int il = 0; il < mloc; il++)
-    {
-      interchange(il);
-    }
-  }
-  unit_lower("N");
-  if (first_col)
-  {
-    for (int il = 0; il < mloc; il++)
-    {
-      const int g = grid.GlobalRow(il);
-      for (int k = 0; k < nb; k++)
-      {
-        T *x = B.data() + il + static_cast<std::size_t>(lld) * k;
-        if (kept.e[g] != T(0.0))
-        {
-          const T a = kept.d[g], c = kept.e[g], d = kept.d[g + 1], det = a * d - c * c,
-                  x0 = x[0];
-          x[0] = (d * x0 - c * x[1]) / det;
-          x[1] = (a * x[1] - c * x0) / det;
-        }
-        else
-        {
-          x[0] /= kept.d[g];
-        }
-      }
-      il += (kept.e[g] != T(0.0)) ? 1 : 0;
-    }
-  }
-  unit_lower("T");
-  if (first_col)
-  {
-    for (int il = mloc - 1; il >= 0; il--)
-    {
-      interchange(il);
-    }
-  }
-  grid.GatherFromFirstColumn(B, nb, b);
-}
+template void EliminateFrontBlr(const BlockCyclicGrid &, std::vector<double> &, int, int,
+                                int, double, BlrStats *);
+template void EliminateFrontBlr(const BlockCyclicGrid &,
+                                std::vector<std::complex<double>> &, int, int, int, double,
+                                BlrStats *);
 
 namespace
 {
@@ -1686,6 +1457,28 @@ template void FrontBackward(const BlockCyclicGrid &,
                             const std::vector<std::complex<double>> &, int, int,
                             const LdltFactors<std::complex<double>> &,
                             std::vector<std::complex<double>> &, int);
+
+template <typename T>
+void DenseLdltFactorization<T>::Factor(std::vector<T> &A)
+{
+  MFEM_VERIFY(A.size() == grid.LocalSize(), "Wrong size of a block cyclic matrix!");
+  factors = &A;
+  EliminateFront(grid, A, grid.Size(), 0, &kept);
+}
+
+template <typename T>
+void DenseLdltFactorization<T>::Solve(std::vector<T> &b, int nb) const
+{
+  const int n = grid.Size();
+  if (n == 0 || nb == 0)
+  {
+    return;
+  }
+  std::vector<T> B = grid.ScatterToFirstColumn(b, nb);
+  FrontForward(grid, *factors, n, 0, kept, B, nb);
+  FrontBackward(grid, *factors, n, 0, kept, B, nb);
+  grid.GatherFromFirstColumn(B, nb, b);
+}
 
 template class DenseLdltFactorization<double>;
 template class DenseLdltFactorization<std::complex<double>>;
