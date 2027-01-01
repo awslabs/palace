@@ -33,6 +33,7 @@
 #include "fixtures.hpp"
 #include "models/identificationv2.hpp"
 #include "models/identificationv2electrostaticserving.hpp"
+#include "models/identificationv2elementimage.hpp"
 #include "models/identificationv2field.hpp"
 #include "models/identificationv2library.hpp"
 #include "models/identificationv2maxwellrun.hpp"
@@ -769,6 +770,11 @@ TEST_CASE_METHOD(
     "at the cap 1, 16 and the byte law's, every file byte for byte",
     "[identificationv2][Serial][Parallel]")
 {
+  // The process-wide counts of the samples accepted by their image start at zero: another
+  // case's direct calls (InterfaceDensityAt) leave theirs, which the first serving here
+  // would write into its meta.json.
+  nlohmann::json reset;
+  NoteSamplesAcceptedByImage(Mpi::World(), reset);
   const auto dir = std::filesystem::path(PALACE_TEST_DATA_DIR) / "identificationv2";
   const nlohmann::json config =
       nlohmann::json::parse(std::ifstream(dir / "metal" / "M1" / "config.json"));
