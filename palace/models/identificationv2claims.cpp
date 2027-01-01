@@ -66,14 +66,6 @@ double WalkEnd(const UnrolledChain &c, std::int64_t first, std::int64_t last,
   return (sgn > 0) ? std::min(at, lim) : std::max(at, lim);
 }
 
-// Whether segment part of ItemSet is OWN to the piece (K2): a LINE / BENT part (its kept
-// arclength ends finite) of the piece's own chain.
-bool IsOwnPart(const GammaPiece &piece, const ItemBuild &build, std::int64_t part)
-{
-  return std::isfinite(build.seg_u0[part]) &&
-         build.item_chain[build.items.seg_item[part]] == piece.chain;
-}
-
 // K2's presence of the own segment part at the piece-local position loc of the piece.
 bool OwnPresentAt(const GammaPiece &piece, const KeptPolyline &kept, const ItemBuild &build,
                   std::int64_t part, double loc, double D, double tau_id)
@@ -299,6 +291,14 @@ void JoinLoopEnds(ClaimSweep &w, const std::vector<KeptPolyline> &kept)
 }
 
 }  // namespace
+
+// Whether segment part of ItemSet is OWN to the piece (K2): a LINE / BENT part (its kept
+// arclength ends finite) of the piece's own chain.
+bool IsOwnPart(const GammaPiece &piece, const ItemBuild &build, std::int64_t part)
+{
+  return std::isfinite(build.seg_u0[part]) &&
+         build.item_chain[build.items.seg_item[part]] == piece.chain;
+}
 
 std::array<double, 2> LocalExtent(const KeptPolyline &kept, double s, double D)
 {

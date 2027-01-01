@@ -30,6 +30,10 @@ namespace palace::identv2
 // its end. Returns {a, b}, each at least 0 (a loop shorter than the window: a + b = L).
 std::array<double, 2> LocalExtent(const KeptPolyline &kept, double s, double D);
 
+// Whether segment part of ItemSet is OWN to the piece (K2): a LINE / BENT part (its kept
+// arclength ends finite) of the piece's own chain.
+bool IsOwnPart(const GammaPiece &piece, const ItemBuild &build, std::int64_t part);
+
 // K2'S PRESENCE (base 13 _own_presence [claims.py:124-166]): whether the own part [A, B]
 // (a LINE / BENT segment of the chain, kept arclength u0 at A and u1 at B) counts at the
 // chain's point x of kept arclength s: its remainder outside W(s) (and on a loop outside
