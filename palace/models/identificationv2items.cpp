@@ -726,6 +726,16 @@ bool NearAmongLeaves(const std::array<Point3, 3> &t, NearKind kind, double tau, 
   return false;
 }
 
+bool NearInTree(const std::array<Point3, 3> &t, NearKind kind, double tau, double r,
+                const PieceTree &tree, const std::vector<GammaPiece> &pieces)
+{
+  return (kind == NearKind::kParallel)
+             ? AnyPieceNear(t, pieces, tree, r,
+                            [&](const GammaPiece &g) { return ParallelSheet(t, g, tau); })
+             : AnyPieceNear(t, pieces, tree, r, [&](const GammaPiece &g)
+                            { return NonCoplanarSheet(t, g, tau); });
+}
+
 KeptPolyline KeptPolylineOf(const EdgeClassification &classification,
                             const EdgeChain &chain)
 {

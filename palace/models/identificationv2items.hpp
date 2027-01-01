@@ -200,6 +200,14 @@ struct NearLeaf
 };
 bool NearAmongLeaves(const std::array<Point3, 3> &t, NearKind kind, double tau, double r,
                      std::span<const NearLeaf> leaves, std::span<const GammaPiece> pieces);
+// t's test in a tree of pieces (AnyPieceNear with the test's predicate): true when a piece
+// of a leaf the tree reaches for t (every cell on its way meeting NearBox(t, r)) holds the
+// predicate and lies within r of t. On a part of a tree that keeps every cell meeting a box
+// that holds NearBox(t, r), with its box and its children (a child that does not meet that
+// box may stand as a leaf without pieces), it is the whole tree's answer: the same cells
+// are reached in the same order and the same tests decide each of their pieces.
+bool NearInTree(const std::array<Point3, 3> &t, NearKind kind, double tau, double r,
+                const PieceTree &tree, const std::vector<GammaPiece> &pieces);
 // What a NearTester is given: a list's triangles (node, tri), its members (member >= 0),
 // the pieces, their tree, the test; it returns one flag a triangle (1: a near member).
 struct NearQuery
