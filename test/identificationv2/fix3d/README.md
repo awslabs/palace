@@ -33,7 +33,7 @@ BUILT 3D entry's V (161 rows, a column a wall node) and the section's stamped le
 | name (every entry's name and stamps: the test recipe's mark) | `test-fixture-1` (3D `-v2`; sections `test-fixture-1-sec-v2`) | p10b-recipe-13 / -14 | |
 | corner levels; limit form | r alone; NONE | cr2 (r, r / 2); THEORY | no accuracy is claimed |
 | check sample, far check, element-order legs, count check | none (the prepare steps alone, no samples step) | sampled | no accuracy is claimed |
-| 3D legs' Solver.Order | 2 | 4 | the legs solved on a desktop |
+| 3D legs' Solver.Order | 2 | 4 | the legs kept small (4 cores) |
 | base row (r, t) | (0.04, 1.0) um | (0.01, 0.25) um | the walls' size (the bar) |
 | wall bound `WALL_DZ_MAX_R` | 4 R | 1 R | the walls' size (the bar) |
 | mode count K | 160 | 160 | the product's one count (kModeCount) |
@@ -74,8 +74,8 @@ index's rows are a COPY, in `make_fixture.py step_index`, of the row the job dri
 (the harness's `sprrun/build.py`); the driver's check of a build's records directory is not run (the fixture keeps no
 records). INTERIM: the one writer is to move into the builders. The legs are the job driver's form made by the generator:
 each leg in `legs/<model>/<leg>/fetched` with `inputs.json` in the harness's form beside it and
-`postpro/palace_config_resolved.json` (paladin's name of the product's `config_resolved.json`). On the cloud
-desktop the whole command ran in one slot of 4 cores and 8 GB.
+`postpro/palace_config_resolved.json` (paladin's name of the product's `config_resolved.json`). The whole
+command ran on 4 cores within 8 GB.
 
 THE STEPS (the first make, seconds wall; MB: the step's process, its largest child): mesh 3.0 (26, 417); template 0.4;
 preflight 2.6 at 2 ranks (children 41); plan 1.1 (85); device 0.5 (93); model K1 75.7, W2 71.1, W1 69.6 at
