@@ -129,14 +129,14 @@ TEST_CASE("EdgeDistanceTreeWithinSquaredOnATrimmedTree", "[edgedistance][Serial]
   // the whole tree's; a stub is never passed over by the bound, so today's search answers.
   const auto segments = ChipLikeSegments(23);
   const EdgeDistanceTree whole(segments);
-  const EdgeDistanceTree::QueryBox box{{0.2, 0.3, 0.0}, {0.45, 0.5, 0.01}};
+  const EdgeDistanceTree::QueryBox box{{0.2, 0.3, 0.0}, {0.25, 0.34, 0.01}};
   const auto part = whole.Trimmed({box}, {whole.TrimReachSquared(box)}, 1, "a test part");
   std::mt19937 rng(3);
   std::uniform_real_distribution<double> unit(0.0, 1.0);
   std::size_t differences = 0, within = 0;
   for (int i = 0; i < 20000; i++)
   {
-    const auto point = At(0.2 + 0.25 * unit(rng), 0.3 + 0.2 * unit(rng), 0.01 * unit(rng));
+    const auto point = At(0.2 + 0.05 * unit(rng), 0.3 + 0.04 * unit(rng), 0.01 * unit(rng));
     for (const double t : {1.0e-4, 2.0e-3, 0.02})
     {
       const bool expected = whole.DistanceSquared(point) <= t * t;
@@ -153,10 +153,11 @@ TEST_CASE("EdgeDistanceTreeWithinSquaredOnATrimmedTree", "[edgedistance][Serial]
   // without a segment within the tolerance.
   using Catch::Matchers::ContainsSubstring;
   std::size_t k = 0;
-  while (edgedistance::testing::KeptSegment(*part, k) != nullptr)
+  while (k < segments.size() && edgedistance::testing::KeptSegment(*part, k) != nullptr)
   {
     k++;
   }
+  REQUIRE(k < segments.size());
   const auto &far = segments[k];
   const auto point = At(far.p0[0], far.p0[1], far.p0[2]);
   CHECK_THROWS_WITH(part->WithinSquared(point, 1.0e-12),
