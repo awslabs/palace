@@ -9,6 +9,7 @@
 #include <limits>
 #include <map>
 #include <memory>
+#include <set>
 #include <string>
 #include <string_view>
 #include <tuple>
@@ -2354,73 +2355,44 @@ TEST_CASE(
 }
 
 TEST_CASE("IdentificationV2 serving THE DEAL UNDER A FORGED NODE MAP: block b on the b-th "
-          "process of the map's order, every output as under one node",
+          "process of the map's order; the serving's own map deals each block once",
           "[identificationv2][Serial][Parallel]")
 {
-  // Three applied placements served twice: under one forged node (the processes' own
-  // order) and under a forged map whose order moves blocks (two nodes by halves; at two
-  // processes one node with its places reversed). The process that serves a placement (its
-  // chunk's consumer) is the map's order at the placement's block; the records are equal.
-  HeldEntries all;
-  ServingPlan plan;
-  plan.placements = {Served(0, kOneGroup, all, kI, {0.0, 0.0}),
-                     Served(1, kThreeGroups, all, kTurn, {5.0, -3.0}),
-                     Served(2, kOneGroup, all, kMirror, {-4.0, 6.0}, 1.5)};
-  ServingRoute route;
-  route.store = EnergiesStore();
-  route.checked = StoreReadCheckedEntries(EnergiesStore(), Options());
-  for (std::int64_t o = 0; o < 3; o++)
+  // DealBlocksByNode, the serving's deal, by known answer under forged maps: one node (the
+  // identity); two nodes of two in blocks; four nodes of two; a node of three and one of
+  // two; blocks dealt again (each its process); a block beyond the processes and a map
+  // that names a process twice stop. Then the map the serving reads (NodeMapOf): the
+  // blocks 0 .. P - 1 land on P distinct processes, the same on every process.
+  using V = std::vector<int>;
+  const auto map = [](V node, V index)
+  { return NodeMap{std::move(node), std::move(index)}; };
+  CHECK(DealBlocksByNode(V{0, 1, 2, 3}, map({0, 0, 0, 0}, {0, 1, 2, 3})) == V{0, 1, 2, 3});
+  CHECK(DealBlocksByNode(V{0, 1, 2, 3}, map({0, 0, 2, 2}, {0, 1, 0, 1})) == V{0, 2, 1, 3});
+  CHECK(DealBlocksByNode(V{3, 3, 1, 0, 2, 1}, map({0, 0, 2, 2}, {0, 1, 0, 1})) ==
+        V{3, 3, 2, 0, 1, 2});
+  CHECK(DealBlocksByNode(V{0, 1, 2, 3, 4, 5, 6, 7},
+                         map({0, 0, 2, 2, 4, 4, 6, 6}, {0, 1, 0, 1, 0, 1, 0, 1})) ==
+        V{0, 2, 4, 6, 1, 3, 5, 7});
+  CHECK(DealBlocksByNode(V{4, 2, 0}, map({0, 0, 0, 3, 3}, {0, 1, 2, 0, 1})) == V{2, 1, 0});
+  CHECK(DealBlocksByNode(V{}, map({0, 0}, {0, 1})).empty());
+  CHECK_THROWS_AS(DealBlocksByNode(V{0, 4}, map({0, 0, 2, 2}, {0, 1, 0, 1})),
+                  std::out_of_range);
+  CHECK_THROWS_AS(DealBlocksByNode(V{0}, map({0, 0, 2, 2}, {0, 1, 0, 0})),
+                  std::runtime_error);
+  MPI_Comm comm = MPI_COMM_WORLD;
+  const int P = Mpi::Size(comm);
+  V blocks(static_cast<std::size_t>(P));
+  for (int b = 0; b < P; b++)
   {
-    route.owner_row.push_back(100 + o);
+    blocks[static_cast<std::size_t>(b)] = b;
   }
-  auto serial = DeviceBox(6);
-  mfem::ParMesh mesh(MPI_COMM_WORLD, serial);
-  MPI_Comm comm = mesh.GetComm();
-  const int P = Mpi::Size(comm), rank = Mpi::Rank(comm);
-  DeviceFields fields(mesh);
-  const std::vector<double> excitation = {1.0, 1.0};
-  NodeMap one, moved;
-  const int h = (P + 1) / 2;
-  for (int r = 0; r < P; r++)
-  {
-    one.node.push_back(0), one.index.push_back(r);
-    moved.node.push_back((P == 2) ? 0 : ((r < h) ? 0 : h));
-    moved.index.push_back((P == 2) ? 1 - r : r - moved.node.back());
-  }
-  const auto serve = [&](const NodeMap &map, std::array<int, 3> &on)
-  {
-    ServingRunSettings settings = {Settings(), 4, 1.9, &map};
-    on = {0, 0, 0};  // per placement: its serving process + 1
-    const auto consumer = [&](const WalkedChunk &chunk)
-    {
-      for (const auto &p : chunk.placements)
-      {
-        on.at(static_cast<std::size_t>(p.owner)) = rank + 1;
-      }
-    };
-    auto served =
-        ServeEnergies(mesh, route, Mpi::Root(comm) ? plan : ServingPlan(), Options(),
-                      fields.pointers, excitation, settings, consumer, excitation.size());
-    Mpi::GlobalMax(3, on.data(), comm);
-    return served;
-  };
-  std::array<int, 3> on_one = {}, on_moved = {};
-  const auto a = serve(one, on_one), b = serve(moved, on_moved);
-  const auto order = RanksByNodeOrder(moved.node, moved.index);
-  int shifted = 0;
-  for (std::size_t o = 0; o < 3; o++)
-  {
-    CAPTURE(o, on_one[o], on_moved[o]);
-    REQUIRE(on_one[o] > 0);
-    CHECK(on_moved[o] == order.at(static_cast<std::size_t>(on_one[o] - 1)) + 1);
-    shifted += (on_moved[o] != on_one[o]) ? 1 : 0;
-  }
-  CHECK((P == 1 || shifted > 0));
-  REQUIRE(a.records.size() == b.records.size());
-  for (std::size_t k = 0; k < a.records.size(); k++)
-  {
-    CHECK(a.records[k].units == b.records[k].units);
-  }
+  const auto dealt = DealBlocksByNode(blocks, NodeMapOf(comm));
+  CHECK(std::set<int>(dealt.begin(), dealt.end()) ==
+        std::set<int>(blocks.begin(), blocks.end()));
+  V most = dealt, least = dealt;
+  Mpi::GlobalMax(P, most.data(), comm);
+  Mpi::GlobalMin(P, least.data(), comm);
+  CHECK(most == least);
 }
 
 }  // namespace palace::identv2

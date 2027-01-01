@@ -999,6 +999,18 @@ std::vector<int> RanksByNodeOrder(std::span<const int> node, std::span<const int
   return order;
 }
 
+std::vector<int> DealBlocksByNode(std::span<const int> rank_of, const NodeMap &nodes)
+{
+  const auto by_node = RanksByNodeOrder(nodes.node, nodes.index);
+  std::vector<int> dealt;
+  dealt.reserve(rank_of.size());
+  for (const int b : rank_of)
+  {
+    dealt.push_back(by_node.at(static_cast<std::size_t>(b)));
+  }
+  return dealt;
+}
+
 namespace
 {
 
@@ -1273,22 +1285,16 @@ ServedEnergies ServeEnergies(mfem::ParMesh &mesh, const ServingRoute &route,
   stage_part(0);
   auto rank_of = EntryBlocks(PlacementWork(route.store, index, work_list, comm),
                              FirstCandidateRows(index, first, comm), P);
-  std::vector<int> by_node;  // THE DEAL SPREAD BY NODE: block b to its b-th rank
-  const NodeMap nodes =
-      settings.nodes ? *settings.nodes : NodeMapOf(comm);  // one a serving
-  try
+  const NodeMap nodes = NodeMapOf(comm);  // one a serving
+  try  // THE DEAL SPREAD BY NODE: block b to its b-th rank
   {
-    by_node = RanksByNodeOrder(nodes.node, nodes.index);
+    rank_of = DealBlocksByNode(rank_of, nodes);
   }
   catch (const std::exception &e)
   {
     error = std::string(e.what()) + "\n";
   }
   StopOnAnyRank(comm, error);
-  for (auto &r : rank_of)
-  {
-    r = by_node.at(static_cast<std::size_t>(r));
-  }
   auto block = ScatterPlacements(to_place, rank_of, comm);
   if (placing)  // this rank's booked flags, in its block's order
   {

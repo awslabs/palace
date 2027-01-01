@@ -536,13 +536,12 @@ std::string DealtRunsNotDealt(const DealtStretches &dealt,
 // THE SERVING RUN'S SETTINGS (W3d): the stored models' (t, um to the mesh's unit, the
 // walk, the chunk), the device field's order (the stations' Gauss order) and R (um): the
 // stretches' work (StretchWork), the stations' tau kInFaceToleranceOverR R and clip bar
-// kDeltaOutOverR R. `nodes`: the ranks' nodes (null: NodeMapOf the mesh's ranks).
+// kDeltaOutOverR R.
 struct ServingRunSettings
 {
   ServingSettings models;
   int order = 1;
   double R_um = 0.0;
-  const NodeMap *nodes = nullptr;
   // Called on every rank right after the stored models' give-back, before the section
   // pass (empty: nothing); no collective; a throw stops every rank with its words.
   std::function<void()> models_given_back;
@@ -626,6 +625,10 @@ void SubIntervalEndsOf(const StretchApplication &app, const StretchStations &at,
 // it, so that the first blocks lie on every node. One node: the identity. Throws
 // std::runtime_error unless the two lists are one pair a rank, each pair named once.
 std::vector<int> RanksByNodeOrder(std::span<const int> node, std::span<const int> index);
+// The deal spread by node applied to the placements' blocks: each `rank_of` entry (a block
+// b) becomes the b-th rank of RanksByNodeOrder(nodes.node, nodes.index). No collective;
+// throws as RanksByNodeOrder does, or std::out_of_range for a block beyond the ranks.
+std::vector<int> DealBlocksByNode(std::span<const int> rank_of, const NodeMap &nodes);
 
 // THE SERVING OF A RUN (contract 1 S8, 3; W3d), every field part at once ({f, 0}): the
 // root's plan placements to their ranks by their first candidate and work (PlacementWork,
