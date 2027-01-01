@@ -41,16 +41,51 @@ void BroadcastArray(std::vector<T> &v, MPI_Comm comm)
   Mpi::BroadcastLarge(n, v.data(), 0, comm);
 }
 
+// A vector's bytes: its capacity times its element's size.
+template <typename T>
+double VectorBytes(const std::vector<T> &v)
+{
+  return static_cast<double>(v.capacity() * sizeof(T));
+}
+
+// A holders' line: each (name, this rank's bytes) as the least, the most and the sum over
+// the ranks (integers below 2^53: exact in any order). Collective; the same words on every
+// rank.
+std::string HoldersLine(MPI_Comm comm, const std::string &what,
+                        const std::vector<std::pair<std::string, double>> &parts)
+{
+  const auto n = static_cast<int>(parts.size());
+  std::vector<double> least, most, all;
+  for (const auto &part : parts)
+  {
+    least.push_back(part.second), most.push_back(part.second), all.push_back(part.second);
+  }
+  Mpi::GlobalMin(n, least.data(), comm);
+  Mpi::GlobalMax(n, most.data(), comm);
+  Mpi::GlobalSum(n, all.data(), comm);
+  std::string line = "Identification v2 serving, " + what +
+                     " (bytes a rank: the least / the most / in all over the ranks; a log "
+                     "line only):";
+  for (std::size_t i = 0; i < parts.size(); i++)
+  {
+    line += fmt::format("{} {} {:.0f} / {:.0f} / {:.0f}", (i == 0) ? "" : ";",
+                        parts[i].first, least[i], most[i], all[i]);
+  }
+  return line;
+}
+
 bool SectionCause(ServedBy by)
 {
   return by != ServedBy::kStoredModel && by != ServedBy::kRaw;
 }
 
 // The batch's candidate grid (SurfaceCells::grid): whole for pieces_for null; else over the
-// cell blocks of this process's keys (each a query Near(x, R + delta)).
+// cell blocks of this process's keys (each a query Near(x, R + delta)), `wanted` the device
+// cut's segments (AddDeviceKeyBlocks).
 owners::SegmentGrid BatchSegmentGrid(const SurfaceCells &cells,
                                      const mfem::ParMesh *pieces_for,
-                                     std::span<const Point3> port_points)
+                                     std::span<const Point3> port_points,
+                                     std::vector<std::uint8_t> &wanted)
 {
   const owners::OwnerGeometry &g = cells.geometry.g;
   if (pieces_for == nullptr)
@@ -96,12 +131,66 @@ owners::SegmentGrid BatchSegmentGrid(const SurfaceCells &cells,
     }
     blocks.Add(lo, hi, reach);
   }
-  AddDeviceKeyBlocks(g, *pieces_for, blocks);
+  wanted = AddDeviceKeyBlocks(g, *pieces_for, blocks);
   for (const Point3 &x : port_points)
   {
     blocks.Add(x, x, reach);
   }
   return owners::SegmentGrid(g.segments, g.R, std::move(blocks));
+}
+
+// THE SEGMENTS A PROCESS'S LATER QUERIES READ, the rest dropped: those its grid's entries
+// name and the device cut's `wanted`, closed by owner (each segment of an owner one of them
+// is on: CoverCuts cuts a cover at the nearest of all its owner's segments), in increasing
+// order, their numbers in segment_global and the grid's entries renumbered to their
+// positions: every list, order and tie of segments a key, piece or site reads is the
+// whole's; segment_scale the whole list's DeviceSegmentsScale in `dim` (the device cut's
+// scale).
+void KeepSegmentsOfReach(SurfaceCells &cells, const std::vector<std::uint8_t> &wanted,
+                         int dim)
+{
+  owners::OwnerGeometry &g = cells.geometry.g;
+  std::vector<std::uint8_t> kept_owner(cells.geometry.row.size(), 0);
+  if (wanted.size() != g.segments.size() || !cells.geometry.segment_global.empty() ||
+      g.segments.size() >
+          static_cast<std::size_t>(std::numeric_limits<std::int32_t>::max()))
+  {
+    throw std::logic_error("the device cut's segments are not the geometry's");
+  }
+  const auto owner = [&](std::size_t s) -> std::uint8_t &
+  {
+    const std::int32_t o = g.segments[s].owner;
+    if (o < 0 || static_cast<std::size_t>(o) >= kept_owner.size())
+    {
+      throw std::logic_error(fmt::format("segment {} of owner {}", s, o));
+    }
+    return kept_owner[static_cast<std::size_t>(o)];
+  };
+  for (const std::int32_t s : cells.grid.Segments())
+  {
+    owner(static_cast<std::size_t>(s)) = 1;
+  }
+  // Implied by the grid's loop, said as the set is defined: AddDeviceKeyBlocks adds each
+  // wanted segment's box, widened by R + delta, to the blocks the grid holds, so every
+  // wanted segment has an entry there.
+  for (std::size_t s = 0; s < wanted.size(); s++)
+  {
+    owner(s) = (wanted[s] != 0) ? 1 : owner(s);
+  }
+  std::vector<owners::OwnerSegment> segments;
+  std::vector<std::int32_t> global;
+  for (std::size_t s = 0; s < g.segments.size(); s++)
+  {
+    if (owner(s) != 0)
+    {
+      segments.push_back(g.segments[s]), global.push_back(static_cast<std::int32_t>(s));
+    }
+  }
+  cells.grid.Renumber(global);
+  cells.geometry.segment_scale = DeviceSegmentsScale(g, dim);  // the whole list's
+  segments.shrink_to_fit(), global.shrink_to_fit();
+  g.segments = std::move(segments);
+  cells.geometry.segment_global = std::move(global);
 }
 
 }  // namespace
@@ -162,7 +251,18 @@ SurfaceCells CutSurfaceCells(MPI_Comm comm, const mfem::ParMesh &mesh,
   }
   try  // the batch's one candidate grid, formed with the cut
   {
-    out.grid = BatchSegmentGrid(out, pieces_for, port_points);
+    // The cut's lists held to the last ledger at their own size (appended with no reserve):
+    // their spare capacity freed, not a value moved.
+    out.boundary_elements.shrink_to_fit(), out.result.samples.shrink_to_fit();
+    out.result.frames.shrink_to_fit(), out.result.roots.shrink_to_fit();
+    out.result.sample_off.shrink_to_fit(), out.result.frame_off.shrink_to_fit();
+    std::vector<std::uint8_t> wanted;
+    out.grid = BatchSegmentGrid(out, pieces_for, port_points, wanted);
+    if (pieces_for != nullptr)  // a process's own grid: the segments it reads alone kept
+    {
+      KeepSegmentsOfReach(out, wanted, pieces_for->SpaceDimension());
+      out.geometry.segments_cut_for = pieces_for;
+    }
   }
   catch (const std::exception &err)
   {
@@ -170,7 +270,41 @@ SurfaceCells CutSurfaceCells(MPI_Comm comm, const mfem::ParMesh &mesh,
   }
   StopOnAnyRank(comm, local_error);
   PrintServingStage(comm, "the surface cells cut", started);
+  Mpi::Print(comm, "{}\n", CutHoldersLine(comm, out));
   return out;
+}
+
+std::string CutHoldersLine(MPI_Comm comm, const SurfaceCells &cells)
+{
+  const owners::OwnerGeometry &g = cells.geometry.g;
+  double chains = VectorBytes(g.chains);
+  for (const owners::KeptChain &c : g.chains)
+  {
+    chains += VectorBytes(c.x) + VectorBytes(c.xi) + VectorBytes(c.n_metal);
+  }
+  const owners::BroadcastGeometry &b = cells.geometry;
+  const owners::OwnerCellsResult &res = cells.result;
+  return HoldersLine(
+      comm, "the surface cells cut's holders",
+      {{"the owner geometry's segments", VectorBytes(g.segments)},
+       {"its chains", chains},
+       {"its keys", VectorBytes(g.keys)},
+       {"its owner rows", VectorBytes(b.row) + VectorBytes(b.tier) + VectorBytes(b.raw)},
+       {"the samples", VectorBytes(res.samples)},
+       {"their frames, roots and offsets",
+        VectorBytes(res.frames) + VectorBytes(res.roots) + VectorBytes(res.sample_off) +
+            VectorBytes(res.frame_off)},
+       {"the boundary elements", VectorBytes(cells.boundary_elements)},
+       {"the candidate grid", static_cast<double>(cells.grid.HeldBytes())}});
+}
+
+void ReleaseCutSamples(SurfaceCells &cells)
+{
+  owners::OwnerCellsResult &res = cells.result;
+  decltype(res.samples)().swap(res.samples), decltype(res.frames)().swap(res.frames);
+  decltype(res.roots)().swap(res.roots), decltype(res.sample_off)().swap(res.sample_off);
+  decltype(res.frame_off)().swap(res.frame_off);
+  cells.samples_released = true;
 }
 
 namespace
@@ -728,6 +862,31 @@ std::int64_t RunCells::First(double s) const
   return -1;
 }
 
+std::size_t RunCells::HeldBytes() const
+{
+  return sizeof(double) * (lo.capacity() + hi.capacity()) + closed.capacity() +
+         sizeof(std::int32_t) * (off.capacity() + at.capacity());
+}
+
+std::array<std::size_t, 2> CellClassifier::HeldBytes() const
+{
+  constexpr std::size_t node = 4 * sizeof(void *);  // a map node's colour and three links
+  std::size_t maps =
+      owner_of_row.size() * (node + sizeof(decltype(owner_of_row)::value_type));
+  for (const auto &[chain, runs] : home_runs)
+  {
+    maps += node + sizeof(decltype(home_runs)::value_type) +
+            sizeof(std::int64_t) * runs.capacity();
+  }
+  std::size_t lists = 0;
+  for (const auto &[name, list] : run_lists)
+  {
+    lists += node + sizeof(decltype(run_lists)::value_type) +
+             sizeof(std::int64_t) * list.run.capacity() + list.cells.HeldBytes();
+  }
+  return {maps, lists};
+}
+
 std::int64_t CellClassifier::RunHolding(std::span<const std::int64_t> runs,
                                         const owners::Foot &foot, std::int64_t list) const
 {
@@ -1067,6 +1226,10 @@ ServingCellLedgers(MPI_Comm comm, const SurfaceCells &cells, const CellClassifie
   try  // each sample's key once, whatever the part (none: kept from the call that formed
        // them)
   {
+    if (cells.samples_released)
+    {
+      throw std::logic_error("the cut's samples were released after the last ledger");
+    }
     if (keyed_before && (kept.table != &classify.Table() || kept.cells != &cells))
     {
       throw std::logic_error("the kept keys were formed on another class table or cut");
@@ -1157,6 +1320,8 @@ ServingCellLedgers(MPI_Comm comm, const SurfaceCells &cells, const CellClassifie
   const int e_area = kept.e_area;
   std::vector<owners::CellLedger> out;
   std::vector<double> own_term;  // the terms of a part no caller keeps
+  // The terms of the call's last part (the holders' line's).
+  const std::vector<double> *last_term = &own_term;
   if (terms != nullptr && terms->size() < parts)
   {
     terms->resize(parts);
@@ -1167,6 +1332,7 @@ ServingCellLedgers(MPI_Comm comm, const SurfaceCells &cells, const CellClassifie
     const bool read = part != nullptr && part->formed;
     const auto part_index = static_cast<std::int64_t>(first_part + f);  // the caller's part
     std::vector<double> &term = (part != nullptr) ? part->term : own_term;  // booked there
+    last_term = &term;
     double largest = 0.0;
     try
     {
@@ -1258,7 +1424,33 @@ ServingCellLedgers(MPI_Comm comm, const SurfaceCells &cells, const CellClassifie
     out.push_back(owners::ReduceLedger(comm, local));
   }
   PrintServingStage(comm, "the cells' ledgers", started);
+  if (!keyed_before)  // the call that formed the keys: on every rank alike
+  {
+    Mpi::Print(comm, "{}\n", LedgerHoldersLine(comm, classify, kept, *last_term));
+  }
   return out;
+}
+
+std::string LedgerHoldersLine(MPI_Comm comm, const CellClassifier &classify,
+                              const LedgerKeys &keys, const std::vector<double> &term)
+{
+  const CellClassTable &t = classify.Table();
+  const double records = VectorBytes(t.owner_record_by) + VectorBytes(t.owner_record) +
+                         VectorBytes(t.run_record) + VectorBytes(t.run_served);
+  const double constants =
+      VectorBytes(t.owner_by) + VectorBytes(t.owner_cover) + VectorBytes(t.run_raw_off) +
+      VectorBytes(t.run_end_off) + VectorBytes(t.run_chain) + VectorBytes(t.run_closed) +
+      VectorBytes(t.run_raw) + VectorBytes(t.run_end) + VectorBytes(t.run_s) +
+      VectorBytes(t.covers) + VectorBytes(t.run_word);  // the covers' and words' own not
+  const auto [maps, lists] = classify.HeldBytes();
+  return HoldersLine(
+      comm, "the cells' ledgers' holders",
+      {{"the class table's constants", constants},
+       {"its record columns", records},
+       {"the classifier's maps", static_cast<double>(maps)},
+       {"its kept run lists", static_cast<double>(lists)},
+       {"the keyed samples", VectorBytes(keys.keyed) + VectorBytes(keys.box_shares)},
+       {"the terms", VectorBytes(term)}});
 }
 
 }  // namespace palace::identv2
