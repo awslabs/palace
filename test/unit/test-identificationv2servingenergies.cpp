@@ -2305,8 +2305,9 @@ TEST_CASE(
   Mpi::GlobalSum(2, counts.data(), mesh.GetComm());
   CHECK(counts[0] > 0.0);
   CHECK(counts[1] > 0.0);
-  // The walk's parts against its own wall: the block's applied placements walked again in
-  // one call on every process; its parts sum to at most its seconds, read after them.
+  // The walk's parts against the call's seconds on the case's own clock: the block's
+  // applied placements walked again in one call on every process; its parts sum to at most
+  // them.
   std::vector<Placement> chunk;
   for (std::size_t i = 0; i < block.size(); i++)
   {
@@ -2319,14 +2320,17 @@ TEST_CASE(
   }
   const auto located = LocatePlacedWalls(mesh, chunk, held, Settings().length_scale,
                                          Settings().walk.delta_out);
+  const auto called = std::chrono::steady_clock::now();
   const auto walked = WalkPlacedWalls(mesh, chunk, held, located, Settings().walk);
+  const double walk_call =
+      std::chrono::duration<double>(std::chrono::steady_clock::now() - called).count();
   double parts = 0.0;
   for (const double s : walked.seconds)
   {
     CHECK(s >= 0.0);
     parts += s;
   }
-  CHECK(parts <= walked.wall);
+  CHECK(parts <= walk_call);
   // Two ranks' rows: rank 1 the slower walk's tables and the longer builds read.
   std::array<ChunkRounds, 2> two;
   two[0].seconds = {1.0, 2.0}, two[1].seconds = {1.0, 3.0};

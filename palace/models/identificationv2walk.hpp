@@ -253,10 +253,9 @@ struct WalkedWalls
   std::vector<HeldPoint> held_points;
   std::vector<WalkVisit> visits;
   // THE WALK'S PARTS (log only: no value, count or choice reads them): this rank's seconds
-  // by kWalkPartNames, its exchange rounds, the items it flooded, the cells they tested;
-  // the call's own seconds, read after its parts.
+  // by kWalkPartNames, its exchange rounds, the items it flooded, the cells they tested.
   std::array<double, 5> seconds = {};
-  double exchange_rounds = 0.0, floods = 0.0, cells = 0.0, wall = 0.0;
+  double exchange_rounds = 0.0, floods = 0.0, cells = 0.0;
 };
 inline constexpr std::array<const char *, 5> kWalkPartNames = {
     "its mesh tables and walker made", "its starts located", "its floods",

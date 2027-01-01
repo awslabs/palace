@@ -1148,7 +1148,6 @@ WalkedWalls WalkPlacedWalls(mfem::ParMesh &mesh, const std::vector<Placement> &b
                       walked.seconds[2] - walked.seconds[3];
   walked.exchange_rounds = walker.rounds, walked.floods = walker.floods;
   walked.cells = walker.cells;
-  walked.wall = since(begun);
   return walked;
 }
 
