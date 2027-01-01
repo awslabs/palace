@@ -1653,12 +1653,7 @@ WiredLookup WireLookup(MPI_Comm comm, const ResponseCorrection &request,
   HashRefusals contacts_refused;  // the root's: contacts refused by NPZ-SHA (the line's)
   const auto noted = [&](SheetContacts c, const std::string &name)
   {
-    if (c.refusal && c.refusal->check == kHashChecks[1])
-    {
-      contacts_refused.holds[1] += 1.0;
-      contacts_refused.unreadable[1] += UnreadableRefusal(*c.refusal) ? 1.0 : 0.0;
-      contacts_refused.builds[1].insert(name);
-    }
+    CountContactsRefusal(contacts_refused, c, name);
     return c;
   };
   const ContactsFunction contacts = [&](const LibraryEntry &e) -> SheetContacts
