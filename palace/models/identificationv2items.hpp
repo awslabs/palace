@@ -185,21 +185,6 @@ bool NonCoplanarSheet(const std::array<Point3, 3> &t, const GammaPiece &g, doubl
 bool ParallelSheet(const std::array<Point3, 3> &t, const GammaPiece &g, double tau);
 // t's box widened by r: {min - r, max + r} on each axis.
 std::array<Point3, 2> NearBox(const std::array<Point3, 3> &t, double r);
-// The leaves of the tree whose box meets the closed box [lo, hi], in the tree's order.
-std::vector<std::size_t> LeavesMeeting(const PieceTree &tree, const Point3 &lo,
-                                       const Point3 &hi);
-// t's test over given leaves (each its box and its pieces [begin, end) of `pieces`, as the
-// tree holds them): true when a leaf whose box meets NearBox(t, r) has a piece that holds
-// the predicate and lies within r of t. Over the leaves that meet a box holding NearBox(t,
-// r) it is the tree's own answer: a leaf the tree reaches is one whose box meets (a cell's
-// box holds its children's), and the same tests decide each of its pieces.
-struct NearLeaf
-{
-  Point3 lo, hi;
-  std::size_t begin = 0, end = 0;
-};
-bool NearAmongLeaves(const std::array<Point3, 3> &t, NearKind kind, double tau, double r,
-                     std::span<const NearLeaf> leaves, std::span<const GammaPiece> pieces);
 // t's test in a tree of pieces (AnyPieceNear with the test's predicate): true when a piece
 // of a leaf the tree reaches for t (every cell on its way meeting NearBox(t, r)) holds the
 // predicate and lies within r of t. On a part of a tree that keeps every cell meeting a box

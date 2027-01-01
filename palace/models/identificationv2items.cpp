@@ -672,60 +672,6 @@ std::array<std::vector<int>, 2> FaceMembers(const EdgeClassification &c,
 }
 }  // namespace
 
-std::vector<std::size_t> LeavesMeeting(const PieceTree &tree, const Point3 &lo,
-                                       const Point3 &hi)
-{
-  std::vector<std::size_t> out, stack;
-  if (!tree.cell.empty())
-  {
-    stack.push_back(0);
-  }
-  while (!stack.empty())
-  {
-    const PieceTree::Cell &c = tree.cell[stack.back()];
-    const std::size_t at = stack.back();
-    stack.pop_back();
-    if (c.lo[0] > hi[0] || c.hi[0] < lo[0] || c.lo[1] > hi[1] || c.hi[1] < lo[1] ||
-        c.lo[2] > hi[2] || c.hi[2] < lo[2])
-    {
-      continue;
-    }
-    if (c.left != 0)
-    {
-      stack.push_back(c.right);
-      stack.push_back(c.left);
-      continue;
-    }
-    out.push_back(at);
-  }
-  return out;
-}
-
-bool NearAmongLeaves(const std::array<Point3, 3> &t, NearKind kind, double tau, double r,
-                     std::span<const NearLeaf> leaves, std::span<const GammaPiece> pieces)
-{
-  const auto [lo, hi] = NearBox(t, r);
-  for (const NearLeaf &c : leaves)
-  {
-    if (c.lo[0] > hi[0] || c.hi[0] < lo[0] || c.lo[1] > hi[1] || c.hi[1] < lo[1] ||
-        c.lo[2] > hi[2] || c.hi[2] < lo[2])
-    {
-      continue;
-    }
-    for (std::size_t k = c.begin; k < c.end; k++)
-    {
-      const GammaPiece &g = pieces[k];
-      const bool holds = (kind == NearKind::kParallel) ? ParallelSheet(t, g, tau)
-                                                       : NonCoplanarSheet(t, g, tau);
-      if (holds && SegmentTriangle2(g.p, g.q, t) <= r * r)
-      {
-        return true;
-      }
-    }
-  }
-  return false;
-}
-
 bool NearInTree(const std::array<Point3, 3> &t, NearKind kind, double tau, double r,
                 const PieceTree &tree, const std::vector<GammaPiece> &pieces)
 {
