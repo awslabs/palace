@@ -3602,6 +3602,20 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
 
 #### Performance Improvements
 
+  - THE STORED MODELS' STAGE: ITS PARTS LINE NAMES THE WALK'S PARTS AND THE STAGE OUTSIDE
+    ITS ROUNDS, AND ITS BLOCKS ARE SPREAD BY NODE (identification v2): the parts line gives
+    the walk's parts summed over the rounds (its mesh tables and walker, its starts, its
+    floods, its exchange rounds, the rest) with its exchange rounds, the items flooded and
+    the cells they tested, then the stage outside its rounds (the index read and the
+    placements listed, the deal, the index rows and the headroom, the builds read, the
+    centres located, the schedule and the schedule without the node bound, the schedule's
+    gathers, the last call, the give-back, the records) and the seconds no part holds; each
+    part the most, with its process, and the least; no value reads them. The stored models'
+    blocks, formed in the store index's order, go to the processes in the order (place in
+    its node, node), so that the first builds' blocks no longer all lie on the first node;
+    with one node the order is the processes' own. Each block, its chunk and its rounds are
+    as before; every output is unchanged.
+
   - THE SECTION PASS HOLDS EACH THING ONCE AND GIVES IT BACK AT ITS LAST READ
     (identification v2): a walked piece's record is held once, where the values' exchange
     returns it (the pieces by owned item are an index into it, read in the same order); the
@@ -4143,6 +4157,15 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     parse and checks of the entries.
 
 #### Bug Fixes
+
+  - A STOP ONE PROCESS RAISES IN THE SECTION PASS'S WALK (identification v2) stopped that
+    process alone and left the others waiting: a stop in a step that a process makes on its
+    own before the values' exchange (its items, a flood, a piece's values) is now carried to
+    just after that exchange, the process still taking its part in every collective step; a
+    stop after it, in the stations' assembly, leaves the walk as it comes. The serving then
+    stops every process by name ("the sections at their stations: ...") before the section
+    hook reads a value. A stop inside one of the walk's own collective steps is not covered.
+    Every output is unchanged.
 
   - THE CUT'S CURE AT A JOINT (the far recipe `p10b-recipe-13` / `-14`, its definition amended:
     every owned end inside a metal curve is a station, but an end whose station would fold the
