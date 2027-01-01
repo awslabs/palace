@@ -78,9 +78,8 @@ struct SchurOptions
   // With MUMPS, the rows ordered by a parallel nested dissection of their partition over
   // the processes (see NestedDissection), or with hierarchical condensed over its tree (see
   // HierarchicalSchurSolverT): rows of the true DOFs of space, in leaves of at most
-  // leaf_rows rows (0: for the hierarchical condensation, about 3 million elements of the
-  // attributes on at most about 128 processes, see Dissect; otherwise
-  // kNestedDissectionLeafRows).
+  // leaf_rows rows (0: Dissect's default for the hierarchical condensation, by the elements
+  // of the attributes and the processes, otherwise kNestedDissectionLeafRows).
   bool nested_dissection = false, hierarchical = false;
   const mfem::ParFiniteElementSpace *space = nullptr;
   std::vector<int> attributes;
