@@ -3831,8 +3831,8 @@ TEST_CASE("IdentificationV2 serving THE SEGMENTS OF A PROCESS'S REACH: the kept 
   }
   Mpi::GlobalMin(1, &fewest, world);
   Mpi::GlobalMax(1, &shifted, world);
-  if (Mpi::Size(world) >= 2)  // the cut acts somewhere, and renumbers a segment somewhere
-  {
+  if (Mpi::Size(world) >= 4)  // the cut acts somewhere, and renumbers a segment somewhere
+  {                           // (at 2 processes each reaches every segment of this box)
     CHECK(fewest < static_cast<double>(all_segments.size()));
     CHECK(shifted == 1.0);
   }
