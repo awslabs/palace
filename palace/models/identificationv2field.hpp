@@ -95,8 +95,8 @@ enum class StoreRunKind : std::uint8_t
 };
 
 // developer: the run's "Developer": true, without which a TEST library is refused by name
-// (TEST-LIBRARY, SCH-R16). The archive's sha256 (entry.json's npz_sha256, NPZ-SHA) is
-// checked at every full read, from the bytes it parses (page F5 (1)).
+// (TEST-LIBRARY). The archive's sha256 (entry.json's npz_sha256, NPZ-SHA) is checked at
+// every read of the archive, from the bytes it parses (page F5 (1)).
 // json_only: THE JSON-ONLY READ of a build (ruling P6-R24 (a); the lookup's key data at
 // load): the page's R1, R2, R10 and R11 alone, no archive opened (has_arrays false; its
 // archive's checks, its sha256 and R3 to R9, run at the build's full read, which may still
