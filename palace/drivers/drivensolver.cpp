@@ -501,8 +501,7 @@ ErrorIndicator DrivenSolver::SweepUniform(SpaceOperator &space_op) const
                            space_op.GetNDSpace().GetParMesh(), *v2_route,
                            *surface_participation, v2_record);
         }
-        // A point "CorrectedFrequencies" does not name hands its raw energies alone. The
-        // run's last field (the solver released: no solve follows) waits for Finish.
+        // A point "CorrectedFrequencies" does not name hands its raw energies alone.
         identv2::AddDrivenSweepPoint(
             *v2_batch, *iodata.solver.surface_response_correction,
             iodata.solver.driven.sample_f, iodata.units, omega_i,
@@ -540,9 +539,7 @@ ErrorIndicator DrivenSolver::SweepUniform(SpaceOperator &space_op) const
   }
   if (v2_route)  // the held fields' last batch, or the word of none (M2 MAJOR-2, m7)
   {
-    // What the solves left and no later step reads goes before that batch: the error
-    // estimator, its operators and their vectors (the indicators are in `indicator`).
-    estimator_held.reset();
+    estimator_held.reset();  // the solves' remains no later step reads go first
     if (!v2_batch)
     {
       v2_batch.emplace(iodata, *iodata.solver.surface_response_correction,

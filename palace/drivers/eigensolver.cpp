@@ -1790,9 +1790,7 @@ EigenSolver::Solve(const std::vector<std::unique_ptr<Mesh>> &mesh) const
   // and palace.json's SurfaceResponse.V2Serving.
   if (v2_route)
   {
-    // What the solves left and no later step reads goes before that batch: the error
-    // estimator, its operators and their vectors (the indicators are in `indicator`).
-    estimator_held.reset();
+    estimator_held.reset();  // the solves' remains no later step reads go first
     if (v2_batch)
     {
       v2_batch->Finish();
