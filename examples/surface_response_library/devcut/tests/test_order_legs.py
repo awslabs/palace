@@ -65,10 +65,10 @@ class TheLegs(unittest.TestCase):
         self.assertEqual(est("STRUMPACK", 163, 30e6, 5, S)[:3], est("MUMPS", 163, 30e6, 5, T)[:3])               # the same row
         self.assertEqual(est("MUMPS", 163, 45e6, 5, T), (None, "SIZE", None, None, None))                  # no node count
         self.assertEqual(est("MUMPS", 163, 60e6, 3, T), (None, "SIZE", None, None, None))                  # no measurement leg
-        self.assertEqual(est("MUMPS", 163, 30e6, 5, T)[3:], (round(buildlist.leg_minutes("MUMPS", 163, 30e6, 3) * 1.15, 1),
+        self.assertEqual(est("MUMPS", 163, 30e6, 5, T)[3:], (round(buildlist.leg_minutes("MUMPS", 163, 30e6, 3) * 1.15, 2),
                                                             max(30, math.ceil(3 * buildlist.leg_minutes("MUMPS", 163, 30e6, 3) * 1.15))))
         self.assertEqual(est("MUMPS", 163, 5e6, 3, T)[3], buildlist.estimate("MUMPS", 163, 5e6, T)[3])    # Order 3: the law
-        self.assertEqual(est("MUMPS", 163, 5e6, 4, T)[3], round(buildlist.leg_minutes("MUMPS", 163, 5e6, 1) * 1.15, 1))
+        self.assertEqual(est("MUMPS", 163, 5e6, 4, T)[3], round(buildlist.leg_minutes("MUMPS", 163, 5e6, 1) * 1.15, 2))
 
     def test_the_order_5_row_admits_no_leg_above_the_sizes_measured_legs_held(self):
         """P10BC-R117 MINOR-6, R130: one node to 9,513,466 unknowns, two to 24,460,933, three to 31,871,244 (the largest

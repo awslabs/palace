@@ -245,6 +245,18 @@ configuration. This directory holds the Python package `devcut/`:
     iterations); elsewhere one more application. The recipe version does not move (a stored number
     moves only where one application leaves more: within 1e-9 of the table's largest entry);
     `constants()` records `linear_tol_3d`. Sections keep their own 1e-12.
+    THE TWO NUMBERS OF A LEG: `est_min` (column 10) is THE FILL, the minutes by which the run harness
+    fills a job (`fill_minutes`, `FILL_LAW`: the median of the ended library build's 4,371 legs as the
+    harness reads them, k N^p x a sources' term x a node and an order factor, fitted by
+    `devcut.leglaw`); `limit_min` (column 4) stays the upper law's (`leg_minutes`, x 3, at least 30
+    min), unchanged. Re-planned by the harness's own rule on that build's measured walls the fill makes
+    466 jobs where 1,127 ran, none past its limit. The fill is its recipe's and image's (FGMRES, the
+    block solve: older legs ran 2.1 to 4.2 times it); a build's records keep it in
+    `plan_row.legs[].list_est_min` (and the harness's class-scaled `est_min`): a planning number, in no
+    key or recorded hash. A later build re-makes the table from its own legs by
+    `python3 -m devcut.leglaw LEGS.tsv` (columns `ranks_per_node nodes unknowns sources order wall_s
+    reader_factor`); a change of `FILL_LAW` in the code adopts it. MUMPS has no row: its fill is the
+    upper minutes.
   - `build_library.py` (P10b-2): THE COMMAND, one step a call (below).
 
 THE JULIA ENVIRONMENT (once, in a fresh clone or extract, before any build or test that meshes):

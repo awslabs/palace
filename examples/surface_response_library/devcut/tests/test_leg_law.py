@@ -1,6 +1,6 @@
 # Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
 # SPDX-License-Identifier: Apache-2.0
-"""THE PLAN'S ESTIMATE OF A LEG'S WALL IS AN UPPER ESTIMATE (devcut.buildlist.leg_minutes and the three estimates that use it):
+"""THE PLAN'S UPPER LAW OF A LEG'S WALL IS AN UPPER ESTIMATE (devcut.buildlist.leg_minutes, the basis of every leg's limit):
 on every measured leg of the table of record of today's images (rebuild-price tables/legs-v3.tsv, sha256-16 3175c19158287a0b;
 PRICE-TABLE version 3.1; copied here as numbers) the estimate is at or above the measured wall and at most 1.6 times it; on a
 smaller instance class the run harness multiplies the plan's minutes and limit by its class factor (its classes.py ratios,
@@ -57,15 +57,18 @@ LEGS = [  # (leg, solver, ranks, nodes, wall s, unknowns, sources, kind)
 
 
 def planned(solver, unknowns, sources, kind):
-    """(nodes, est_min, limit_min) of the plan step for a leg of that kind on its solver's node table."""
+    """(nodes, the UPPER minutes (leg_minutes x the order's ORDER_TIME_FACTOR: the basis of the leg's limit; the list's est_min
+    is the fill, test_fill_law), limit_min) of the plan step for a leg of that kind on its solver's node table."""
     T = buildlist.NODE_TABLES[solver]
+    order = {"order3": 3, "order5": 5, "level3": 4}.get(kind)
     if kind == "count":
         r = buildlist.count_check_estimate(solver, sources, unknowns, T)
-    elif kind in ("order3", "order5", "level3"):
-        r = buildlist.order_leg_estimate(solver, sources, unknowns, {"order3": 3, "order5": 5, "level3": 4}[kind], T)
+    elif order:
+        r = buildlist.order_leg_estimate(solver, sources, unknowns, order, T)
     else:
         r = buildlist.estimate(solver, sources, unknowns, T)
-    return (r[0],) + r[3:]
+    upper = buildlist.leg_minutes(solver, sources, unknowns, r[0]) * (buildlist.ORDER_TIME_FACTOR[order] if order else 1.0)
+    return (r[0], round(upper, 1), r[4])
 
 
 class LegLaw(unittest.TestCase):
@@ -90,8 +93,8 @@ class LegLaw(unittest.TestCase):
     def test_the_limit_keeps_its_meaning(self):
         for n, s in ((2e6, 162), (12e6, 163), (30e6, 163)):
             nodes, _, _, minutes, limit = buildlist.estimate("MUMPS", s, n)
-            m = buildlist.leg_minutes("MUMPS", s, n, nodes)
-            self.assertEqual((minutes, limit), (round(m, 1), max(buildlist.LIMIT_FLOOR_MIN,
+            m = buildlist.leg_minutes("MUMPS", s, n, nodes)   # MUMPS has no FILL_LAW row: its fill is the upper minutes
+            self.assertEqual((minutes, limit), (round(m, 2), max(buildlist.LIMIT_FLOOR_MIN,
                                                                   math.ceil(buildlist.LIMIT_FACTOR * m))))
 
     def test_the_law_and_its_factors(self):

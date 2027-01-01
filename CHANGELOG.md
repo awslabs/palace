@@ -4162,6 +4162,15 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     gives the same finders, so no output changes; where a batch cannot be read the root
     computes it as before. The wiring's 3D lookup line counts the owners and readings whose
     finders were read on other processes.
+  - A LIBRARY BUILD'S JOBS SIZED BY THE MEASURED LEG (the surface-response library's builders,
+    `examples/surface_response_library/devcut/`; examples only): the build list's `est_min`
+    (column 10), by which the run harness fills a job, is now the legs' median, `FILL_LAW` (k N^p x
+    a sources' term x a node and an order factor, fitted on the 4,371 legs of the ended library
+    build by the new `devcut.leglaw`), given to 0.01 min; it was the upper law, 4.3 times the
+    measured leg. `limit_min` (column 4) keeps the upper law's value. Re-planned by the harness's
+    own rule on that build's measured walls: 466 jobs where 1,127 ran, none past its limit. A
+    build's records hold the new value in `plan_row.legs[].list_est_min` and `est_min` (a planning
+    number; in no key or recorded hash); MUMPS legs (no measured leg) keep the upper minutes.
 
 #### Bug Fixes
 

@@ -75,7 +75,7 @@ class CountSample(unittest.TestCase):
         self.assertTrue(buildlist.leg_nodes(14950313)[0] == 1)       # the table's own row would still say one node
         nodes, word, peak, minutes, limit = buildlist.count_check_estimate("MUMPS", 323, 8132362)
         self.assertEqual((nodes, word, peak), (1, "COUNT-CHECK-ROW", 650.6))
-        self.assertEqual(minutes, round(buildlist.leg_minutes("MUMPS", 323, 8132362, 1), 1))   # the leg law, one node
+        self.assertEqual(minutes, round(buildlist.fill_minutes("MUMPS", 323, 8132362, 1), 2))   # the fill, one node
         with self.assertRaises(ValueError) as e:
             buildlist.count_check_estimate("MUMPS", 323, 14950313)
         self.assertTrue(str(e.exception).startswith("SIZE"))
