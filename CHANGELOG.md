@@ -4141,6 +4141,17 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     prints the slowest process's seconds in its own block of entry files with that process,
     the median block's seconds, the most file operations of one process and the root's own
     parse and checks of the entries.
+  - A LONG CHAIN'S STATIONS READ IN PIECES OVER THE PROCESSES: the device stage's station
+    curvature reads a chain that holds more than a fair share of all the stations (their
+    count over the processes) in pieces of consecutive stations, each with the chain's
+    reading, as many as the share asks, each piece's item held like any other item of the
+    spread (one call at a time); a chain whose section density has a weight of 2^960
+    or more in magnitude is read whole. A chain's reading answers each point from that point
+    alone, so the stations' kR and kap are those of before: no output changes. Where the
+    processes outnumber a long chain's share, the stage no longer waits for that chain's
+    whole reading on one process. A line of the stage tells the chains cut, the items and
+    the calls, and how many times every chain was read again one by one after a call that
+    did not complete.
 
 #### Bug Fixes
 
