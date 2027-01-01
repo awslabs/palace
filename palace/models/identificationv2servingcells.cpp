@@ -195,6 +195,11 @@ SurfaceCells CutSurfaceCells(MPI_Comm comm, const mfem::ParMesh &mesh,
   }
   try  // the batch's one candidate grid, formed with the cut
   {
+    // The cut's lists held to the last ledger at their own size (appended with no reserve):
+    // their spare capacity freed, not a value moved.
+    out.boundary_elements.shrink_to_fit(), out.result.samples.shrink_to_fit();
+    out.result.frames.shrink_to_fit(), out.result.roots.shrink_to_fit();
+    out.result.sample_off.shrink_to_fit(), out.result.frame_off.shrink_to_fit();
     out.grid = BatchSegmentGrid(out, pieces_for, port_points);
   }
   catch (const std::exception &err)

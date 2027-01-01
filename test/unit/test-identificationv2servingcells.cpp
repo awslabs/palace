@@ -3753,3 +3753,30 @@ TEST_CASE("IdentificationV2 serving THE HOLDERS' LINES: the same words on every 
                              t.owner_record_by.capacity() + 8 * t.owner_record.capacity() +
                              8 * t.run_record.capacity() + t.run_served.capacity())));
 }
+
+TEST_CASE(
+    "IdentificationV2 serving THE CUT'S LISTS AT THEIR OWN SIZE: the samples, frames, "
+    "roots, offsets and boundary elements hold no spare capacity",
+    "[identificationv2][Serial][Parallel]")
+{
+  const MPI_Comm world = MPI_COMM_WORLD;
+  const bool root = Mpi::Root(world);
+  int bottom = -1;
+  const auto mesh = CellsTetBox(world, bottom);
+  REQUIRE(bottom > 0);
+  auto entries = CellsEntries();
+  entries[0].attributes = entries[1].attributes = {bottom};
+  const auto in = CellsRoot();
+  const SurfaceCells cells = CutSurfaceCells(
+      world, *mesh, entries, 2, 1.0, root ? &in : nullptr, root ? nullptr : mesh.get());
+  const OwnerCellsResult &res = cells.result;
+  CHECK(res.samples.capacity() == res.samples.size());
+  CHECK(res.frames.capacity() == res.frames.size());
+  CHECK(res.roots.capacity() == res.roots.size());
+  CHECK(res.sample_off.capacity() == res.sample_off.size());
+  CHECK(res.frame_off.capacity() == res.frame_off.size());
+  CHECK(cells.boundary_elements.capacity() == cells.boundary_elements.size());
+  double samples = static_cast<double>(res.samples.size());
+  Mpi::GlobalSum(1, &samples, world);
+  CHECK(samples > 0.0);  // the case cuts samples somewhere
+}
