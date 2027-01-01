@@ -168,7 +168,10 @@ else
         echo The master node of this job is `hostname`
         echo The working directory is `echo $WORK_DIR`
         echo This job runs on the following nodes: && cat $NODE_FILE
-        MPIRUN="$MPIRUN --hostfile $NODE_FILE"
+        if [[ "${LAUNCHER##*/}" != "srun" ]]; then
+            # srun has no --hostfile option, it runs on the nodes of the job
+            MPIRUN="$MPIRUN --hostfile $NODE_FILE"
+        fi
 
         # Distributed execution
         echo ">> $MPIRUN $PALACE $CONFIG"

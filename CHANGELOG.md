@@ -438,6 +438,8 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
   - Fixed `config["Solver"]["Linear"]["DropSmallEntries"]` on GPUs, where the sparse direct
     solver got a corrupted matrix. With cuDSS, the simulation crashed in the factorization.
     [PR 1333](https://github.com/awslabs/palace/pull/1333).
+  - Fixed `palace -launcher srun` in Slurm jobs, which failed because the script passed the
+    `--hostfile` option of `mpirun` to `srun`.
 
 #### Documentation
 
