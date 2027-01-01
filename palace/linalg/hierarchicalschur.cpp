@@ -894,6 +894,13 @@ void HierarchicalSchurSolverT<T>::Factor(bool first)
                    100.0 * share);
         PlaceLeaves(std::move(before), false);
       }
+      else  // EXPERIMENT, not for commit: the estimate of an accepted rebalance.
+      {
+        Mpi::Print(comm,
+                   " Hierarchical condensation: the leaves rebalanced, a node takes about "
+                   "{:.1f}% of its memory by MUMPS's estimate\n",
+                   100.0 * share);
+      }
       if (leaf)
       {
         leaf->Factor();
