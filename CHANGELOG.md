@@ -3618,6 +3618,15 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     the pass's timed parts, and it is reduced after the pass's last collective; no value
     reads it. Every output is unchanged.
 
+  - THE SURFACE POST SET-UP'S METAL PERIMETER FASTER ON THE ROOT: the weld of the gathered
+    metal faces' points looks up the cells of its tolerance grid in a hashed map (the same
+    cells, lists, search order and answers as the ordered map before), and the perimeter's
+    coincidence test against the dielectric interfaces', ports' and truncation surfaces'
+    support trees passes over every node whose box lies farther than the tolerance plus a
+    bound on the roundings (2^-40 of the squared diagonal), running the nearest search only
+    where a segment within the tolerance remains. Both are the root's serial work on a chip
+    mesh while the other processes wait. No output or log line changes.
+
   - THE STORED MODELS' STAGE BY ITS PARTS (identification v2): after the stored models'
     stage line, one log line gives what its rounds' seconds are made of (each part's own
     seconds: the most, with its process, and the least; the parts whose seconds include a

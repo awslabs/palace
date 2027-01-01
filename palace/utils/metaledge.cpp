@@ -42,7 +42,7 @@ bool IsCoincident(const mesh::BoundaryEdgeSegment &segment, const EdgeDistanceTr
     {
       point[d] = (1.0 - t) * segment.p0[d] + t * segment.p1[d];
     }
-    if (tree.DistanceSquared(point) > tolerance_squared)
+    if (!tree.WithinSquared(point, tolerance_squared))
     {
       return false;
     }
@@ -576,6 +576,96 @@ void StopEveryRankIfAny(MPI_Comm comm, const std::string &step,
                            std::string(texts.begin(), texts.end()));
 }
 
+PerimeterPointWeld::PerimeterPointWeld(const Point &grid_origin, double grid_tolerance,
+                                       std::size_t expected_cells)
+  : origin(grid_origin), tolerance(grid_tolerance)
+{
+  cells.reserve(expected_cells);
+}
+
+std::size_t PerimeterPointWeld::KeyHash::operator()(const Key &key) const
+{
+  // Fibonacci hashing of the three cell indices, each folded in by an xor: the multiplier
+  // is 2^64 divided by the golden ratio, rounded to an odd integer (Knuth), which spreads
+  // an index over the high bits; the xorshift by 29 (about half of the 64 bits) brings them
+  // down to the low bits the table's buckets read. The speed of the lookups only: any
+  // values give the same answers.
+  constexpr std::uint64_t fibonacci_multiplier = 0x9E3779B97F4A7C15ull;
+  constexpr int xorshift = 29;
+  std::uint64_t h = 0;
+  for (const long long int k : key)
+  {
+    h = (h ^ static_cast<std::uint64_t>(k)) * fibonacci_multiplier;
+    h ^= h >> xorshift;
+  }
+  return static_cast<std::size_t>(h);
+}
+
+PerimeterPointWeld::Key PerimeterPointWeld::Cell(const Point &point) const
+{
+  Key key;
+  for (int d = 0; d < 3; d++)
+  {
+    key[d] = std::llround((point[d] - origin[d]) / tolerance);
+  }
+  return key;
+}
+
+std::size_t PerimeterPointWeld::Canonical(std::vector<Point> &points, const Point &point)
+{
+  const Key key = Cell(point);
+  for (long long int dx = -1; dx <= 1; dx++)
+  {
+    for (long long int dy = -1; dy <= 1; dy++)
+    {
+      for (long long int dz = -1; dz <= 1; dz++)
+      {
+        const auto cell = cells.find({key[0] + dx, key[1] + dy, key[2] + dz});
+        if (cell == cells.end())
+        {
+          continue;
+        }
+        for (const std::size_t candidate : cell->second)
+        {
+          double distance_squared = 0.0;
+          for (int d = 0; d < 3; d++)
+          {
+            const double delta = points[candidate][d] - point[d];
+            distance_squared += delta * delta;
+          }
+          if (distance_squared <= tolerance * tolerance)
+          {
+            // Representative = the lexicographically smallest copy merged into the point
+            // (a function of the set of copies, not of their gathered order; the cell of
+            // the representative moves by at most one, within the search).
+            if (point < points[candidate])
+            {
+              points[candidate] = point;
+            }
+            return candidate;
+          }
+        }
+      }
+    }
+  }
+  points.push_back(point);
+  cells[key].push_back(points.size() - 1);
+  return points.size() - 1;
+}
+
+void PerimeterPointWeld::Renumber(const std::vector<std::size_t> &new_index)
+{
+  for (auto &[cell, members] : cells)
+  {
+    (void)cell;
+    for (auto &member : members)
+    {
+      member = new_index[member];
+    }
+    std::sort(members.begin(), members.end());
+  }
+}
+
 MetalEdgeGeometry ExtractMetalEdgeGeometry(const mfem::ParMesh &mesh,
                                            const config::BoundaryData &boundaries,
                                            MetalSurfaceExtraction surface)
@@ -1102,57 +1192,11 @@ MetalEdgeGeometry ExtractMetalEdgeGeometry(const mfem::ParMesh &mesh,
     // lexicographically smallest copy; the numbering is fixed afterwards by sorting the
     // distinct points.
     std::vector<Point> canonical_points;
-    std::map<PointKey, std::vector<std::size_t>> point_cells;
-    auto GetPointKey = [&](const Point &point)
-    {
-      PointKey key;
-      for (int d = 0; d < 3; d++)
-      {
-        key[d] = std::llround((point[d] - bbmin[d]) / coordinate_tolerance);
-      }
-      return key;
-    };
+    PerimeterPointWeld weld({bbmin[0], bbmin[1], bbmin[2]}, coordinate_tolerance,
+                            gathered.size());
+    auto GetPointKey = [&](const Point &point) { return weld.Cell(point); };
     auto CanonicalPoint = [&](const Point &point) -> std::size_t
-    {
-      const PointKey key = GetPointKey(point);
-      for (long long int dx = -1; dx <= 1; dx++)
-      {
-        for (long long int dy = -1; dy <= 1; dy++)
-        {
-          for (long long int dz = -1; dz <= 1; dz++)
-          {
-            const auto cell = point_cells.find({key[0] + dx, key[1] + dy, key[2] + dz});
-            if (cell == point_cells.end())
-            {
-              continue;
-            }
-            for (const std::size_t candidate : cell->second)
-            {
-              double distance_squared = 0.0;
-              for (int d = 0; d < 3; d++)
-              {
-                const double delta = canonical_points[candidate][d] - point[d];
-                distance_squared += delta * delta;
-              }
-              if (distance_squared <= coordinate_tolerance * coordinate_tolerance)
-              {
-                // Representative = the lexicographically smallest copy merged into the
-                // point (a function of the set of copies, not of their gathered order; the
-                // cell of the representative moves by at most one, within the search).
-                if (point < canonical_points[candidate])
-                {
-                  canonical_points[candidate] = point;
-                }
-                return candidate;
-              }
-            }
-          }
-        }
-      }
-      canonical_points.push_back(point);
-      point_cells[key].push_back(canonical_points.size() - 1);
-      return canonical_points.size() - 1;
-    };
+    { return weld.Canonical(canonical_points, point); };
 
     // Deduplicate coincident faces (crack copies, duplicate boundary elements of one
     // attribute): a face is identified by the set of its canonical vertices.
@@ -1240,15 +1284,7 @@ MetalEdgeGeometry ExtractMetalEdgeGeometry(const mfem::ParMesh &mesh,
         sorted_points[rank_of_point] = canonical_points[order[rank_of_point]];
       }
       canonical_points = std::move(sorted_points);
-      for (auto &[cell, members] : point_cells)
-      {
-        (void)cell;
-        for (auto &member : members)
-        {
-          member = new_index[member];
-        }
-        std::sort(members.begin(), members.end());
-      }
+      weld.Renumber(new_index);
       // Faces in the order of their sorted canonical vertex sets (then loop, attribute,
       // sides): the face numbering, the metal components and the face incidence order of
       // every segment follow the point numbering.
