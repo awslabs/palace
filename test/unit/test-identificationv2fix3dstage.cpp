@@ -1192,3 +1192,32 @@ TEST_CASE_METHOD(
   CHECK(one.builds[1] == std::set<std::string>{w2->name});
   CHECK(both.builds.at(K1Row().name).refusal->check == "CRC");
 }
+
+TEST_CASE_METHOD(palace::test::PerRankTempDir,
+                 "IdentificationV2 fix3d stage AN ARCHIVE CHANGED BEFORE THE LOOKUP: one "
+                 "byte of K1's archive that keeps its structure, before the load: the "
+                 "lookup's contacts read refuses it by NPZ-SHA (its line's words by known "
+                 "answer), K1 is no candidate: held nowhere at the serving, nothing of it "
+                 "served, no stop",
+                 "[identificationv2][Serial][Parallel]")
+{
+  MPI_Comm comm = MPI_COMM_WORLD;
+  const auto c = ServeChanged(
+      temp_dir / "lookup", [](const fs::path &s) { ChangeBasisByte(s, false); },
+      ChangeAt::kBeforeLoad);
+  const auto pristine = ServeChanged(temp_dir / "pristine", {}, ChangeAt::kBeforeLoad);
+  double held = c.k1_held;
+  Mpi::GlobalSum(1, &held, comm);
+  CHECK(c.stop.empty());
+  CHECK(held == 0.0);
+  CHECK((c.refused.holds == std::array<double, 2>{0.0, 0.0}));
+  CHECK((Mpi::Root(comm) ? c.records != pristine.records : true));
+  HashRefusals refused;
+  CHECK(ContactsChangedWords(refused).empty());
+  refused.holds[1] = 2.0, refused.unreadable[1] = 1.0, refused.builds[1] = {"3d/b", "3d/a"};
+  CHECK(ContactsChangedWords(refused) ==
+        "; THE LIBRARY CHANGED: the contacts' read refused 2 3D entries by NPZ-SHA (an "
+        "archive other than the one its entry.json pins: changed since it was written), 1 "
+        "of them UNREADABLE (the file not on disk or not readable), the first 3d/a: their "
+        "owners passed on to the next candidate in rank");
+}

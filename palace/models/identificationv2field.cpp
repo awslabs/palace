@@ -589,20 +589,7 @@ std::map<std::string, npy::NpyArray> ReadMembers(const std::vector<npy::NpzMembe
 // next: ZIP (a damaged archive), CRC, DEFLATED, MEMBER-MISSING, MEMBER-EXTRA (a repeated
 // name too), NPY-FORMAT (NPY format 1.0 and its header), DTYPE, ORDER; then the arrays
 // (their data's size: NPY-FORMAT). `names`: the members the entry must hold, by array name.
-// ArchiveBytes reads the file once (ZIP where it cannot be read); ArchiveOfBytes checks
-// those bytes (a read hashed against its pin takes them from PinnedArchiveBytes: NPZ-SHA).
-std::string ArchiveBytes(const fs::path &path)
-{
-  try
-  {
-    return npy::ReadNpzBytes(path);
-  }
-  catch (const std::exception &e)
-  {
-    Refuse("ZIP", std::string(e.what()).substr(0, 160));
-  }
-}
-
+// ArchiveOfBytes checks the bytes PinnedArchiveBytes read and hashed (NPZ-SHA) first.
 std::map<std::string, npy::NpyArray> ArchiveOfBytes(std::string bytes, const fs::path &path,
                                                     const std::vector<std::string> &names)
 {
@@ -631,14 +618,6 @@ std::map<std::string, npy::NpyArray> ArchiveOfBytes(std::string bytes, const fs:
     }
   }
   return ReadMembers(members, names);
-}
-
-// R3 from the file, unhashed (the contacts' read of a candidate before the solve: its full
-// read at the serving hashes it).
-std::map<std::string, npy::NpyArray> ReadArchive(const fs::path &path,
-                                                 const std::vector<std::string> &names)
-{
-  return ArchiveOfBytes(ArchiveBytes(path), path, names);
 }
 
 // F2: the exact member set of an entry by array name (a NOT-BUILT or WALL build: the basis
@@ -2039,7 +2018,10 @@ SheetContacts ReadSheetContacts(const fs::path &store, const StoredBuild &build)
       Refuse("FIELD-TYPE", build.row.name + ": no 3D archive to read contacts from");
     }
     const auto names = MemberNames(e);
-    const auto A = ReadArchive(store / build.row.name / "entry.npz", names);  // R3
+    const fs::path npz = store / build.row.name / "entry.npz";
+    // Hashed as at its full read (NPZ-SHA before any check): the lookup places no candidate
+    // by an archive other than the one its entry.json pins.
+    const auto A = ArchiveOfBytes(PinnedArchiveBytes(npz, e, build.row.name), npz, names);
     CheckShapes(e, A, names);
     const auto a = TypedArrays(e, A);
     CheckZeroAndFrame(e, a);  // R4
@@ -3038,6 +3020,26 @@ std::string LibraryChangedWords(const HashRefusals &refused)
       "other than the one its entry.json pins: changed since it was written): "
       "nothing of them served, their pieces served by the next candidate or raw",
       clause(0), clause(1));
+}
+
+std::string ContactsChangedWords(const HashRefusals &refused)
+{
+  if (refused.holds[1] == 0.0)
+  {
+    return {};
+  }
+  const auto &b = refused.builds[1];
+  return fmt::format(
+      "; THE LIBRARY CHANGED: the contacts' read refused {:.0f} 3D entr{} by {} (an "
+      "archive "
+      "other than the one its entry.json pins: changed since it was written){}{}: their "
+      "owners passed on to the next candidate in rank",
+      refused.holds[1], (refused.holds[1] == 1.0) ? "y" : "ies", kHashChecks[1],
+      (refused.unreadable[1] > 0.0)
+          ? fmt::format(", {:.0f} of them {} (the file not on disk or not readable)",
+                        refused.unreadable[1], kUnreadableWord)
+          : std::string(),
+      b.empty() ? std::string() : ", the first " + *b.begin());
 }
 
 std::optional<PlacedFrame> ComposePlacedFrame(const Placement &placement,

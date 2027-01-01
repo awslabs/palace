@@ -462,6 +462,10 @@ struct HashRefusals
 HashRefusals HashRefusedBuilds(const HeldEntries &held);
 void SumHashRefusals(HashRefusals &refused, MPI_Comm comm);
 std::string LibraryChangedWords(const HashRefusals &refused);
+// The lookup's line's words for the candidates' contacts refused at their archive's read by
+// NPZ-SHA (`refused`'s second check: the entries, of them the unreadable, their names; the
+// root's), empty where none is (an unchanged library's line is as before).
+std::string ContactsChangedWords(const HashRefusals &refused);
 
 // B's form of a frame (O, M): O two floats without -0.0, M two rows of two floats, each
 // entry canonical (C3), |M M^T - I| <= 1e-12 entrywise; R1 of problem.frames, and package
