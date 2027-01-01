@@ -23,11 +23,13 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       test: ${{ steps.filter.outputs.test }}
+      cuda: ${{ steps.filter.outputs.cuda }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: dorny/paths-filter@ceb8a2b8f2d89434be7ff52d3de7ec3738c5cc9d # v4.0.3
         id: filter
         with:
+          # cuda is a subset of test, since the CUDA job runs the steps of the other job.
           filters: |
             test:
               - 'palace/**'
@@ -37,6 +39,14 @@ jobs:
               - 'examples/**'
               - 'test/unit/**'
               - 'test/data/**'
+              - '.github/workflows/build-and-test-linux.yml'
+            cuda:
+              - 'CMakeLists.txt'
+              - 'cmake/**'
+              - 'extern/**'
+              - 'palace/CMakeLists.txt'
+              - 'palace/cmake/**'
+              - 'test/unit/CMakeLists.txt'
               - '.github/workflows/build-and-test-linux.yml'
 
   build-and-test-linux:
@@ -108,7 +118,7 @@ jobs:
       ${{ matrix.arch != 'x86' && 'ubuntu-22.04-arm' ||
       github.repository == 'awslabs/palace' && 'palace_ubuntu-latest_16-core' ||
       'ubuntu-26.04' }}
-    env:
+    env: &linux-env
       # Open MPI gives one slot per physical core; the test rank counts come from nproc,
       # which counts hardware threads. Open MPI 4 reads the OMPI_MCA_ setting and Open MPI 5
       # (Ubuntu 26.04) the PRTE_MCA_ one.
@@ -119,11 +129,21 @@ jobs:
       # onto the same cores, and each rank's OpenMP threads share its core.
       OMPI_MCA_hwloc_base_binding_policy: none
       PRTE_MCA_hwloc_default_binding_policy: none
-    steps:
+    steps: &linux-steps
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         if: needs.filter.outputs.test == 'true'
         with:
           submodules: 'recursive'
+      # A self-hosted runner starts the periodic APT jobs when it boots, and they hold the
+      # dpkg lock. Stopping them can interrupt an upgrade, which dpkg then completes (as in
+      # .github/actions/setup-runner).
+      - name: Stop periodic APT jobs
+        if: needs.filter.outputs.test == 'true' && runner.environment == 'self-hosted'
+        run: |
+          sudo systemctl stop apt-daily.timer apt-daily-upgrade.timer || true
+          sudo systemctl stop apt-daily.service apt-daily-upgrade.service unattended-upgrades.service || true
+          echo 'DPkg::Lock::Timeout "600";' | sudo tee /etc/apt/apt.conf.d/99-lock-timeout
+          sudo dpkg --configure -a || true
       - name: Update package lists
         if: needs.filter.outputs.test == 'true'
         run: |
@@ -275,6 +295,22 @@ jobs:
           sudo ./arm-performance-libraries*/arm-performance-libraries*.sh -a -f -i /opt/arm
           echo "ARMPL_DIR=/opt/arm/armpl_24.10_gcc" >> $GITHUB_ENV
 
+      # The CUDA toolkit of the image of the GPU runners, and cuDSS, at the versions of the
+      # Spack builds (.github/actions/palace-ci).
+      - name: Configure CUDA and cuDSS
+        if: needs.filter.outputs.test == 'true' && matrix.with-cuda
+        run: |
+          CUDA_PREFIX=/usr/local/cuda-13.5
+          "$CUDA_PREFIX/bin/nvcc" --version
+          echo "$CUDA_PREFIX/bin" >> $GITHUB_PATH
+
+          CUDSS=libcudss-linux-x86_64-0.8.0.10_cuda13-archive
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/$CUDSS.tar.xz" \
+            https://developer.download.nvidia.com/compute/cudss/redist/libcudss/linux-x86_64/$CUDSS.tar.xz
+          echo "ba18f5fd80dcbbe905d158caac5b3061d848442bb5abd477b5f296b4257a4937  $RUNNER_TEMP/$CUDSS.tar.xz" | sha256sum -c
+          tar -xf "$RUNNER_TEMP/$CUDSS.tar.xz" -C "$RUNNER_TEMP"
+          echo "CUDSS_DIR=$RUNNER_TEMP/$CUDSS" >> $GITHUB_ENV
+
       - name: Test MPI installation
         if: needs.filter.outputs.test == 'true'
         run: |
@@ -405,6 +441,7 @@ jobs:
           [[ "${{ matrix.with-coverage }}" == 'true' ]] && WITH_COVERAGE='ON' || WITH_COVERAGE='OFF'
           [[ "${{ matrix.with-butterflypack }}" == 'true' ]] && WITH_BUTTERFLYPACK='ON' || WITH_BUTTERFLYPACK='OFF'
           [[ "${{ matrix.with-enzyme }}" == 'true' ]] && WITH_ENZYME='ON' || WITH_ENZYME='OFF'
+          [[ "${{ matrix.with-cuda }}" == 'true' ]] && WITH_CUDA='ON' || WITH_CUDA='OFF'
           if [[ "$WITH_ENZYME" == 'ON' ]]; then
             LLVM_CMAKE_DIR=$(llvm-config --cmakedir)
           else
@@ -446,6 +483,9 @@ jobs:
             -DPALACE_WITH_MUMPS=$WITH_MUMPS \
             -DPALACE_WITH_SLEPC=$WITH_SLEPC \
             -DPALACE_WITH_ARPACK=$WITH_ARPACK \
+            -DPALACE_WITH_CUDA=$WITH_CUDA \
+            -DPALACE_WITH_CUDSS=$WITH_CUDA \
+            -DCUDSS_DIR="$CUDSS_DIR" \
             -DPALACE_MFEM_USE_EXCEPTIONS=ON \
             -DPALACE_BUILD_WITH_SANITIZERS=$WITH_SANITIZERS \
             -DPALACE_BUILD_WITH_COVERAGE=$WITH_COVERAGE \
@@ -465,11 +505,12 @@ jobs:
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: palace-build/extern/*-patches
-          key: patches-${{ runner.os }}-${{ hashFiles('palace-build/extern/*-patches/*') }}-${{ github.run_id }}-${{ github.run_attempt }}-${{ strategy.job-index }}
+          key: patches-${{ runner.os }}-${{ hashFiles('palace-build/extern/*-patches/*') }}-${{ github.run_id }}-${{ github.run_attempt }}-${{ github.job }}-${{ strategy.job-index }}
 
+      # The GPU cases run one at a time, for about 15 minutes in total.
       - name: Run unit tests
         if: needs.filter.outputs.test == 'true'
-        timeout-minutes: ${{ github.repository == 'awslabs/palace' && 15 || 60 }}
+        timeout-minutes: ${{ matrix.with-cuda && 30 || github.repository == 'awslabs/palace' && 15 || 60 }}
         run: |
           # Configure environment
           if [[ "${{ matrix.compiler }}" == 'intel' ]] || \
@@ -519,9 +560,10 @@ jobs:
           use_oidc: ${{ !(github.event_name == 'pull_request' && github.event.pull_request.head.repo.fork) }}
           fail_ci_if_error: false
 
-      # The coverage entry skips regression: its plain twin runs the same suite.
+      # The coverage entry skips regression: its plain twin runs the same suite. The CUDA
+      # entry skips it too: the Spack GPU jobs run the suite.
       - name: Run regression tests
-        if: needs.filter.outputs.test == 'true' && !matrix.with-sanitizers && !matrix.with-coverage
+        if: needs.filter.outputs.test == 'true' && !matrix.with-sanitizers && !matrix.with-coverage && !matrix.with-cuda
         # CTest owns per-case scheduling for the [Regression] cases (label
         # "regression"). The configured MPI rank count and PROCESSORS property
         # reserve matching ctest slots so -j can fan out safely.
@@ -566,3 +608,29 @@ jobs:
         with:
           path: ~/.julia
           key: ${{ steps.julia-cache.outputs.cache-primary-key }}-${{ hashFiles('examples/Manifest.toml') }}-${{ github.run_id }}
+
+  # The CUDA build, with cuDSS, runs on the GPU runner, which only awslabs/palace has, and only
+  # for changes to the build system: the Spack GPU jobs build and test Palace with CUDA for all
+  # changes.
+  build-and-test-linux-cuda:
+    needs: filter
+    if: github.repository == 'awslabs/palace' && needs.filter.outputs.cuda == 'true'
+    permissions:
+      contents: read
+    strategy:
+      matrix:
+        include:
+        - arch: gpu
+          compiler: gcc
+          mpi: openmpi
+          math-libs: openblas
+          build-shared: shared
+          with-64bit-int: int32
+          with-openmp: serial
+          with-eigensolver: slepc
+          with-solver: superlu
+          with-cuda: true
+    runs-on: [self-hosted, gpu]
+    timeout-minutes: 90
+    env: *linux-env
+    steps: *linux-steps
