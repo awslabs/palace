@@ -6547,6 +6547,11 @@ TEST_CASE("DrivenSubstructure condenses the environment exactly",
         space_op, std::vector<int>{1}, std::vector<int>{2}, type,
         SymbolicFactorization::DEFAULT, true, false, EnvironmentCondensation::HIERARCHICAL,
         1);
+    // The two over the tree share its nested dissection (see SchurOptions::order): the
+    // second condensed takes the first's.
+    auto order = std::make_shared<NestedDissectionOrder>();
+    hierarchical->ShareOrder(order);
+    expanding->ShareOrder(order);
   }
   if (type == LinearSolver::STRUMPACK)
   {
@@ -6682,7 +6687,9 @@ TEST_CASE("DrivenSubstructure condenses the environment exactly",
     {
       check_same(*ordered, omega, share, red, pairings, exact_tol);
       check_same(*hierarchical, omega, share, red, pairings, exact_tol);
-      check_same(*expanding, omega, share, red, pairings, exact_tol);
+      const auto out = CaptureStdout(
+          [&]() { check_same(*expanding, omega, share, red, pairings, exact_tol); });
+      CHECK_THAT(out, !ContainsSubstring("Nested dissection"));
       CHECK(ordered->RealEnvironment() == twin->RealEnvironment());
       CHECK(expanding->RealEnvironment() == twin->RealEnvironment());
       CHECK(hierarchical->RealEnvironment() == !lossy);
