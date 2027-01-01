@@ -347,11 +347,11 @@ NestedDissection(MPI_Comm comm, int n_loc, const std::vector<int> &irn,
     {
       ask[owner(j)].push_back(j);
     }
-    std::vector<int> cnt;
-    const auto asked = mpi::Exchange(comm, std::move(ask), &cnt);
+    std::vector<int> nasked;
+    const auto asked = mpi::Exchange(comm, std::move(ask), &nasked);
     for (std::size_t q = 0, k = 0; k < asked.size(); q++)
     {
-      for (int m = 0; m < cnt[q]; m++, k++)
+      for (int m = 0; m < nasked[q]; m++, k++)
       {
         tell[q].push_back(group_of(static_cast<int>(asked[k] - r0)));
       }

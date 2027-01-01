@@ -538,12 +538,10 @@ template <typename T>
 void EliminateFront(const BlockCyclicGrid &grid, std::vector<T> &F, int nv, int nb,
                     LdltFactors<T> *kept)
 {
-  constexpr bool real = std::is_same_v<T, double>;
   const int n = nv + nb, mb = grid.BlockSize(), pw = kPanelBlocks * mb,
             ld = grid.LeadingDim();
   const int nprow = grid.NumProcessRows(), npcol = grid.NumProcessCols(),
             myrow = grid.MyRow(), mycol = grid.MyCol();
-  const T one(1.0);
   int info = 0;
   // The processes of this process's column, by their process rows, and of its row, by
   // their process columns.
@@ -964,8 +962,8 @@ void EliminateFrontBlr(const BlockCyclicGrid &grid, std::vector<T> &F, int nv, i
     };
     for (int k = 0; k * b < nv; k++)
     {
-      const int k0 = k * b, kb = std::min(b, nv - k0), k1 = k0 + kb, prow = k % nprow,
-                pcol = k % npcol, rk = rows_before(k1), rows = mloc - rk;
+      const int k0 = k * b, kb = std::min(b, nv - k0), k1 = k0 + kb, pcol = k % npcol,
+                rk = rows_before(k1), rows = mloc - rk;
       message.resize(2 * static_cast<std::size_t>(kb) +
                      static_cast<std::size_t>(rows) * kb);
       // 1. The block's factors, from its process along its process column, whose processes
