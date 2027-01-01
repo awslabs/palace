@@ -858,12 +858,16 @@ void CheckRefusedBy(const ChangedRun &c, std::size_t k, bool unreadable = false)
   }
   CHECK(c.stamp_records == (Mpi::Root(comm) ? 4u : 0u));
   const std::string said = LibraryChangedWords(c.refused);
-  CHECK_THAT(
-      said,
-      Catch::Matchers::ContainsSubstring("THE LIBRARY CHANGED UNDER THE RUN") &&
-          Catch::Matchers::ContainsSubstring(
-              fmt::format("{} {:.0f}", kHashChecks[k], held)) &&
-          Catch::Matchers::ContainsSubstring(fmt::format("{} 0 (", kHashChecks[1 - k])));
+  const std::set<std::string> k1 = {K1Row().name};
+  CHECK(c.refused.builds[k] == k1);  // one build, named alike on every rank
+  CHECK(c.refused.builds[1 - k].empty());
+  CHECK_THAT(said,
+             Catch::Matchers::ContainsSubstring("THE LIBRARY CHANGED UNDER THE RUN") &&
+                 Catch::Matchers::ContainsSubstring(
+                     fmt::format("{} {:.0f} holds of 1 build", kHashChecks[k], held)) &&
+                 Catch::Matchers::ContainsSubstring(", the first " + K1Row().name + " (") &&
+                 Catch::Matchers::ContainsSubstring(
+                     fmt::format("{} 0 holds of 0 builds (", kHashChecks[1 - k])));
   CHECK((said.find(kUnreadableWord) != std::string::npos) == unreadable);
 }
 
@@ -974,6 +978,7 @@ TEST_CASE_METHOD(
   CHECK(section.sections.holds[0] == 0.0);
   CHECK(section.sections.holds[1] >= 1.0);
   CHECK(section.sections.unreadable[1] == section.sections.holds[1]);
+  CHECK(section.sections.builds[1] == std::set<std::string>{SectionRow().name});
   CHECK((lo == section.sections.holds && hi == section.sections.holds));
   CHECK((section.refused.holds == std::array<double, 2>{0.0, 0.0}));  // the 3D builds
   CHECK(section.section_served == 0);

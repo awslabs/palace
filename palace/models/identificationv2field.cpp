@@ -2917,6 +2917,10 @@ HashRefusals HashRefusedBuilds(const HeldEntries &held)
       const bool by = build.refusal && build.refusal->check == kHashChecks[k];
       refused.holds[k] += by ? 1.0 : 0.0;
       refused.unreadable[k] += (by && UnreadableRefusal(*build.refusal)) ? 1.0 : 0.0;
+      if (by)
+      {
+        refused.builds[k].insert(name);
+      }
     }
   }
   return refused;
@@ -2928,6 +2932,33 @@ void SumHashRefusals(HashRefusals &refused, MPI_Comm comm)
                              refused.unreadable[1]};
   Mpi::GlobalSum(4, n.data(), comm);
   refused.holds = {n[0], n[1]}, refused.unreadable = {n[2], n[3]};
+  if (n[0] == 0.0 && n[1] == 0.0)
+  {
+    return;  // an unchanged library: no names to join, no collective more
+  }
+  std::vector<char>
+      mine;  // this rank's refused builds, a line each: the check's index, name
+  for (std::size_t k = 0; k < refused.builds.size(); k++)
+  {
+    for (const auto &name : refused.builds[k])
+    {
+      mine.push_back(static_cast<char>('0' + k));
+      mine.insert(mine.end(), name.begin(), name.end());
+      mine.push_back('\n');
+    }
+  }
+  std::vector<char> all = Mpi::GatherLarge(mine, 0, comm);
+  auto size = static_cast<std::int64_t>(all.size());
+  Mpi::Broadcast(1, &size, 0, comm);
+  all.resize(static_cast<std::size_t>(size));
+  Mpi::BroadcastLarge(size, all.data(), 0, comm);
+  refused.builds = {};
+  for (auto at = all.begin(); at != all.end();)
+  {
+    const auto end = std::find(at, all.end(), '\n');
+    refused.builds.at(static_cast<std::size_t>(*at - '0')).emplace(at + 1, end);
+    at = (end == all.end()) ? end : end + 1;
+  }
 }
 
 std::string LibraryChangedWords(const HashRefusals &refused)
@@ -2936,21 +2967,25 @@ std::string LibraryChangedWords(const HashRefusals &refused)
   {
     return {};
   }
-  const auto unread = [&](std::size_t k)
+  const auto clause = [&](std::size_t k)
   {
-    return (refused.unreadable[k] == 0.0)
-               ? std::string()
-               : fmt::format(", {:.0f} of them {} (the file not on disk or not readable)",
-                             refused.unreadable[k], kUnreadableWord);
+    const auto &b = refused.builds[k];
+    std::string s = fmt::format("{} {:.0f} holds of {} build{}", kHashChecks[k],
+                                refused.holds[k], b.size(), (b.size() == 1) ? "" : "s");
+    if (refused.unreadable[k] > 0.0)
+    {
+      s += fmt::format(", {:.0f} of the holds {} (the file not on disk or not readable)",
+                       refused.unreadable[k], kUnreadableWord);
+    }
+    return b.empty() ? s : s + ", the first " + *b.begin();
   };
   return fmt::format(
       "; THE LIBRARY CHANGED UNDER THE RUN: builds refused at the serving by "
-      "the store's hash checks, summed over the ranks, {} {:.0f}{} (an entry.json "
-      "other than the one the store read checked before the solve), {} {:.0f}{} "
-      "(an archive other than the one its entry.json pins): nothing of them "
-      "served, their pieces served by the next candidate or raw",
-      kHashChecks[0], refused.holds[0], unread(0), kHashChecks[1], refused.holds[1],
-      unread(1));
+      "the store's hash checks, summed over the ranks, {} (an entry.json other "
+      "than the one the store read checked before the solve), {} (an archive "
+      "other than the one its entry.json pins: changed since it was written): "
+      "nothing of them served, their pieces served by the next candidate or raw",
+      clause(0), clause(1));
 }
 
 std::optional<PlacedFrame> ComposePlacedFrame(const Placement &placement,

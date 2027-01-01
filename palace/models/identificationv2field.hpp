@@ -439,10 +439,12 @@ void HoldEntries(HeldEntries &held, const fs::path &store, const StoreIndex &ind
 // than the one its entry.json pins (changed since it was written). A file the check cannot
 // read (not on disk, or not readable) is refused by that check too, its refusal's words
 // beginning kUnreadableWord (UnreadableRefusal): the bytes of record are not there.
-// HashRefusedBuilds: this rank's held builds refused by each, in kHashChecks' order, and of
-// them the unreadable; SumHashRefusals sums them over the ranks (collective).
-// LibraryChangedWords: a stage line's words for the sums, empty where both holds are 0 (an
-// unchanged library's line is as before).
+// HashRefusedBuilds: this rank's held builds refused by each, in kHashChecks' order, of
+// them the unreadable, and their names; SumHashRefusals sums the holds over the ranks and,
+// where one is above 0, joins the names (collective; the same on every rank).
+// LibraryChangedWords: a stage line's words for the sums (the holds, the distinct builds,
+// the first by name), empty where both holds are 0 (an unchanged library's line is as
+// before).
 inline constexpr std::array<const char *, 2> kHashChecks = {"JSON-SHA", "NPZ-SHA"};
 inline constexpr const char *kUnreadableWord = "UNREADABLE";
 bool UnreadableRefusal(const StoreRefusal &refusal);
@@ -450,6 +452,7 @@ struct HashRefusals
 {
   std::array<double, 2> holds = {0.0, 0.0};       // by check: the builds held refused
   std::array<double, 2> unreadable = {0.0, 0.0};  // of them, those whose file was not read
+  std::array<std::set<std::string>, 2> builds;    // the builds refused, by name
 };
 HashRefusals HashRefusedBuilds(const HeldEntries &held);
 void SumHashRefusals(HashRefusals &refused, MPI_Comm comm);
