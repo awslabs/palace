@@ -78,16 +78,22 @@ struct KeptIndex
   std::vector<std::int32_t> sub_chain, sub_seg;
   std::vector<Cell> cell;
   std::vector<std::int64_t> id;  // the triangles in the cells' order
-  // THE METAL BY LAYER: after the tree over every kept triangle (cell 0, id[0, n)), one
-  // tree per layer over that layer's metal triangles (metal_kind set), built by the same
-  // rule, its cells and ids appended after the whole tree's; metal_layer holds those layers
-  // in increasing order and metal_root[i] the root cell of metal_layer[i]'s tree.
+  // THE METAL BY LAYER, apart from the tree above: one tree per layer over that layer's
+  // metal triangles (metal_kind set), built by the same rule, in cells and ids of its own:
+  // metal_cell and metal_id hold the layers' trees one after another (each metal triangle
+  // once), metal_layer the layers in increasing order, metal_root[i] the root cell in
+  // metal_cell of metal_layer[i]'s tree.
+  std::vector<Cell> metal_cell;
+  std::vector<std::int64_t> metal_id;
   std::vector<std::int32_t> metal_layer;
   std::vector<std::size_t> metal_root;
   // Calls f(triangle) for every triangle of every leaf whose box meets the closed box, in
   // the tree whose root cell is root (0: the tree over every kept triangle).
   template <typename F>
   void Visit(const Point3 &lo, const Point3 &hi, F &&f, std::size_t root = 0) const;
+  // The same in layer metal_layer[i]'s metal tree.
+  template <typename F>
+  void VisitMetal(std::size_t i, const Point3 &lo, const Point3 &hi, F &&f) const;
 };
 
 KeptIndex BuildKeptIndex(const EdgeClassification &classification, const ChainSet &chains,
@@ -112,18 +118,23 @@ bool PlanMeetsBox(const std::array<double, 2> *p, int n, const MetalInBoxQuery &
 bool OuterFaceNear(const KeptIndex &index, const KeptDevice &device, const Point3 &X,
                    double a, std::uint8_t cls);
 
+// THE ONE TRAVERSAL of the index's trees (the tree over every kept triangle and each
+// layer's metal tree alike, given its cells and ids): f(triangle) for every triangle of
+// every leaf whose box meets the closed box, from the root cell.
 template <typename F>
-void KeptIndex::Visit(const Point3 &lo, const Point3 &hi, F &&f, std::size_t root) const
+void VisitCells(const std::vector<KeptIndex::Cell> &cell,
+                const std::vector<std::int64_t> &id, std::size_t root, const Point3 &lo,
+                const Point3 &hi, F &&f)
 {
   std::array<std::size_t, 256> stack;
   std::size_t depth = 0;
-  if (root < cell.size())
+  if (!cell.empty())
   {
     stack[depth++] = root;
   }
   while (depth > 0)
   {
-    const Cell &c = cell[stack[--depth]];
+    const KeptIndex::Cell &c = cell[stack[--depth]];
     if (c.lo[0] > hi[0] || c.hi[0] < lo[0] || c.lo[1] > hi[1] || c.hi[1] < lo[1] ||
         c.lo[2] > hi[2] || c.hi[2] < lo[2])
     {
@@ -140,6 +151,18 @@ void KeptIndex::Visit(const Point3 &lo, const Point3 &hi, F &&f, std::size_t roo
     stack[depth++] = c.left;
     stack[depth++] = c.right;
   }
+}
+
+template <typename F>
+void KeptIndex::Visit(const Point3 &lo, const Point3 &hi, F &&f, std::size_t root) const
+{
+  VisitCells(cell, id, root, lo, hi, f);
+}
+
+template <typename F>
+void KeptIndex::VisitMetal(std::size_t i, const Point3 &lo, const Point3 &hi, F &&f) const
+{
+  VisitCells(metal_cell, metal_id, metal_root[i], lo, hi, f);
 }
 
 }  // namespace palace::identv2
