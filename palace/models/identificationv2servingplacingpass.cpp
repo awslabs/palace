@@ -67,6 +67,7 @@ void DecideField(const owners::CellLedger &ledger,
   out.every_entry_boxed.push_back(targets.empty() && !boxes.empty() ? 1 : 0);
   auto &thin = out.entry_thin_not_placed.emplace_back();
   auto &holds = out.entry_holds_not_placed.emplace_back();
+  auto &near_edge = out.entry_near_edge.emplace_back();
   std::size_t b = 0, t = 0;
   for (std::size_t e = 0; e < entries.size(); e++)
   {
@@ -80,6 +81,7 @@ void DecideField(const owners::CellLedger &ledger,
     }
     thin.push_back(owners::ExactSum(terms));
     holds.push_back(held ? 1 : 0);
+    near_edge.push_back(c.near_edge);
   }
 }
 
@@ -306,6 +308,15 @@ FieldPlacingSummary PlacingSummaryOf(const BatchPlacing &placing, std::size_t F,
   const std::vector<PlacingEstimate> e = EstimateNotPlaced(f, delta, C);
   std::copy_n(e.begin(), kServedTypes, out.type.begin());
   out.entry.assign(e.begin() + kServedTypes, e.end());
+  // The near-edge energy each row's statement reads its thin energy not placed against.
+  for (std::size_t T = 0; T < kServedTypes; T++)
+  {
+    out.type[T].near_edge = out.near_edge[T];
+  }
+  for (std::size_t j = 0; j < out.entry.size(); j++)
+  {
+    out.entry[j].near_edge = placing.entry_near_edge.at(F).at(j);
+  }
   return out;
 }
 
@@ -326,13 +337,16 @@ std::string PlacingEstimateLine(const FieldPlacingSummary &summary, std::size_t 
     if (summary.near_edge[T] > 0.0 && corrected[T] != 0.0)
     {
       const PlacingEstimate &x = summary.type[T];
-      out += PlacingEstimated(x, summary.holds_not_placed[T])
+      const PlacingRowCase c = PlacingRowCaseOf(x, summary.holds_not_placed[T]);
+      out += (c == PlacingRowCase::kEstimated)
                  ? fmt::format(" {} {:+.3e} +- {:.3e}", kServedTypeNames[T],
                                x.D / corrected[T],
                                kPlacingIntervalMultiple * x.s / std::abs(corrected[T]))
-                 : fmt::format(" {} not estimated by the sample (thin {:.3e} not placed, "
-                               "no bound of the loss)",
-                               kServedTypeNames[T],
+             : (c == PlacingRowCase::kNoneOnRow)
+                 ? fmt::format(" {} 0 (no owner not placed on it)", kServedTypeNames[T])
+                 : fmt::format(" {} not estimated by the sample ({:.1f} effective sampled "
+                               "owners; thin {:.3e} not placed, no bound of the loss)",
+                               kServedTypeNames[T], PlacingEffectiveSampled(x),
                                summary.thin_not_placed[T] / std::abs(corrected[T]));
     }
   }
@@ -340,36 +354,61 @@ std::string PlacingEstimateLine(const FieldPlacingSummary &summary, std::size_t 
   for (std::size_t e = 0; e < summary.entry.size(); e++)
   {
     rows_not_estimated +=
-        PlacingEstimated(summary.entry[e], summary.entry_holds_not_placed.at(e) != 0) ? 0
-                                                                                      : 1;
+        (PlacingRowCaseOf(summary.entry[e], summary.entry_holds_not_placed.at(e) != 0) ==
+         PlacingRowCase::kNotEstimated)
+            ? 1
+            : 0;
   }
-  return out + fmt::format("; target rows not estimated by the sample (no sampled owner on "
-                           "them): {} of {}\n",
-                           rows_not_estimated, summary.entry.size());
+  return out + fmt::format("; target rows not estimated by the sample (fewer than {:g} "
+                           "effective sampled owners on them): {} of {}\n",
+                           kPlacingCochranCount, rows_not_estimated, summary.entry.size());
 }
 
-bool PlacingEstimated(const PlacingEstimate &estimate, bool holds_not_placed)
+double PlacingEffectiveSampled(const PlacingEstimate &estimate)
 {
-  return !(holds_not_placed && estimate.s == 0.0);
+  const double r = (estimate.s > 0.0) ? estimate.D / estimate.s : 0.0;
+  return r * r;  // at most the sampled owners with a term: (SUM t)^2 <= k SUM t^2 <= k s^2
+}
+
+PlacingRowCase PlacingRowCaseOf(const PlacingEstimate &estimate, bool holds_not_placed)
+{
+  if (!holds_not_placed)
+  {
+    return PlacingRowCase::kNoneOnRow;
+  }
+  // THE GATE, Cochran's rule (Sampling Techniques, 1977: n > 25 G1^2, skewness <= 1/5).
+  // DERIVED: D - M = SUM delta (I / p - 1), each term of skewness (1 - 2p) / sqrt(p (1 -
+  // p)), so q equal terms give D's (1 - 2p) / sqrt(qp (1 - p)) <= 1/5 iff qp (1 - p) >= 25
+  // (1 - 2p)^2, which n = k (1 - p) >= 25 implies (k the drawn, about qp).
+  return (PlacingEffectiveSampled(estimate) >= kPlacingCochranCount)
+             ? PlacingRowCase::kEstimated
+             : PlacingRowCase::kNotEstimated;
 }
 
 std::string PlacingRowInformation(const PlacingEstimate &estimate, double thin,
                                   bool holds_not_placed, double value)
 {
-  const double w = kPlacingIntervalMultiple * estimate.s;
-  if (!PlacingEstimated(estimate, holds_not_placed))
+  const PlacingRowCase c = PlacingRowCaseOf(estimate, holds_not_placed);
+  if (c == PlacingRowCase::kNoneOnRow)
   {
-    return (value != 0.0)
-               ? fmt::format("3D models not placed: not estimated by the sample (no "
-                             "sampled owner on this row); thin {:.2e} of the "
-                             "row's energy not placed (the loss is its correction; "
-                             "not bounded by it)",
-                             thin / std::abs(value))
-               : fmt::format("3D models not placed: not estimated by the sample (no "
-                             "sampled owner on this row); thin {:.2e} J not placed "
-                             "(the loss is its correction; not bounded by it)",
-                             thin);
+    return "3D models not placed: none on this row";
   }
+  if (c == PlacingRowCase::kNotEstimated)
+  {
+    const std::string share =
+        (value != 0.0) ? fmt::format("{:.2e} of the row's energy", thin / std::abs(value))
+                       : fmt::format("{:.2e} J", thin);
+    const std::string of_near_edge =
+        (estimate.near_edge > 0.0)
+            ? fmt::format(" and {:.2e} of its near-edge energy", thin / estimate.near_edge)
+            : std::string();
+    return fmt::format(
+        "3D models not placed: not estimated by the sample ({:.1f} effective "
+        "sampled owners on this row; an estimate needs {:g}); thin {}{} not "
+        "placed (the loss is its correction; not bounded by it)",
+        PlacingEffectiveSampled(estimate), kPlacingCochranCount, share, of_near_edge);
+  }
+  const double w = kPlacingIntervalMultiple * estimate.s;
   return (value != 0.0)
              ? fmt::format("3D models not placed: estimate {:+.2e} +- {:.2e} of the row's "
                            "energy",
@@ -383,16 +422,22 @@ nlohmann::json PlacingJson(const FieldPlacingSummary &summary,
                            const std::array<double, kServedTypes> &corrected,
                            const V2Rows &rows)
 {
-  // A row's estimate (null where it is not estimated by the sample) and its thin share.
+  // A row's estimate by its case (PlacingRowCaseOf) and its thin share.
   const auto row =
       [](nlohmann::json &j, const PlacingEstimate &x, double thin, bool holds, double value)
   {
-    const bool estimated = PlacingEstimated(x, holds);
-    j["ThinNotPlaced"] = thin, j["EstimatedBySample"] = estimated;
+    const PlacingRowCase c = PlacingRowCaseOf(x, holds);
+    const auto number = [&](double v)
+    {
+      return (c == PlacingRowCase::kEstimated)   ? nlohmann::json(v)
+             : (c == PlacingRowCase::kNoneOnRow) ? nlohmann::json(0.0)
+                                                 : nlohmann::json(nullptr);
+    };
+    j["ThinNotPlaced"] = thin, j["EstimatedBySample"] = (c == PlacingRowCase::kEstimated);
     j["ThinNotPlacedShare"] =
         (value != 0.0) ? nlohmann::json(thin / std::abs(value)) : nullptr;
-    j["Estimate"] = estimated ? nlohmann::json(x.D) : nullptr;
-    j["Spread"] = estimated ? nlohmann::json(x.s) : nullptr;
+    j["Estimate"] = number(x.D);
+    j["Spread"] = number(x.s);
   };
   nlohmann::json j;
   j["Owners3D"] = summary.owners, j["Kept"] = summary.kept;

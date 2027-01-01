@@ -161,6 +161,7 @@ TEST_CASE("IdentificationV2 placing: the estimate D and its spread s by hand",
   CHECK(est[0].s == std::sqrt(50.0));
   CHECK(est[1].D == 1.5);
   CHECK(est[1].s == std::sqrt(3.0));
+  CHECK((est[0].near_edge == 0.0 && est[1].near_edge == 0.0));  // the summary sets it
   CHECK_THROWS_AS(EstimateNotPlaced(placing, delta, 3), std::invalid_argument);
   CHECK(kPlacingIntervalMultiple == 5.0);
 }

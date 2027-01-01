@@ -49,6 +49,7 @@ struct BatchPlacing
   std::vector<std::array<double, kServedTypes>> near_edge;        // N_T a field
   std::vector<std::vector<double>> entry_thin_not_placed;         // a field, an entry
   std::vector<std::vector<std::uint8_t>> entry_holds_not_placed;  // the same: one held
+  std::vector<std::vector<double>> entry_near_edge;  // the same: N_e (a boxed entry: N_b)
   std::vector<std::uint8_t> every_entry_boxed;  // a field: no Type ranks (no unboxed entry)
   PlacingBooked booked;
 };
@@ -84,31 +85,47 @@ FieldPlacingSummary PlacingSummaryOf(const BatchPlacing &placing, std::size_t F,
                                      std::span<const ServedRecord> records,
                                      const V2Rows &rows);
 // The field's estimate line: per Type D +- kPlacingIntervalMultiple s, each a share of the
-// Type's corrected total, or that it is not estimated by the sample (PlacingEstimated); and
-// the count of target rows not estimated by the sample (empty where the rule did not act).
+// Type's corrected total, or its other case (PlacingRowCaseOf); and the count of target
+// rows not estimated by the sample (empty where the rule did not act).
 std::string PlacingEstimateLine(const FieldPlacingSummary &summary, std::size_t F,
                                 const std::array<double, kServedTypes> &corrected);
-// A row (a Type's total, a target entry) where an owner not placed holds the row's region
-// (`holds_not_placed`: energy or area not 0 in the key's ledger, whatever its thin energy)
-// while no sampled owner has a term on it (s = 0) is NOT ESTIMATED BY THE SAMPLE: its D = 0
-// would read as nothing lost. It prints no estimate, only that and the thin energy not
-// placed, an exact number of the run and no bound of the loss (that energy's correction).
-bool PlacingEstimated(const PlacingEstimate &estimate, bool holds_not_placed);
-// A row's information sentence (surface-participation.csv) where the rule acted: the
-// estimate of what the owners not placed would have added to the row's corrected energy
-// `value` (J), D +- kPlacingIntervalMultiple s as shares of it (in J where it is 0); where
-// the row is not estimated by the sample, that and its thin energy not placed `thin` as a
-// share of the row's energy. The row's participation over the energy-consistent total
-// also moves by that total's own share, which no sentence estimates.
+// THE ROW'S CASE (a Type's total, a target entry; the one decision the words, the log line
+// and palace.json read): kNoneOnRow where no owner not placed holds the row's region
+// (`holds_not_placed`: energy or area not 0 in the key's ledger, whatever its thin energy):
+// its energy loses exactly 0; kEstimated where the sample carries the estimate, n = (D /
+// s)^2
+// >= kPlacingCochranCount (PlacingEffectiveSampled); kNotEstimated otherwise (no estimate;
+// the thin energy not placed, exact, is no bound of the loss: that energy's correction).
+enum class PlacingRowCase : std::uint8_t
+{
+  kNoneOnRow = 1,
+  kEstimated = 2,
+  kNotEstimated = 3
+};
+// Cochran's rule (Sampling Techniques, 1977): n > 25 G1^2 (the estimator's skewness at most
+// 1/5), as PlacingRowCaseOf derives it for the sample's draw.
+inline constexpr double kPlacingCochranCount = 25.0;
+PlacingRowCase PlacingRowCaseOf(const PlacingEstimate &estimate, bool holds_not_placed);
+// n = (D / s)^2, the effective number of sampled owners on the row (Kish's: k (1 - p) for k
+// equal terms drawn at p); 0 where s = 0.
+double PlacingEffectiveSampled(const PlacingEstimate &estimate);
+// A row's information sentence (surface-participation.csv) where the rule acted, by its
+// case: none on the row; the estimate of what the owners not placed would have added to the
+// row's corrected energy `value` (J), D +- kPlacingIntervalMultiple s as shares of it (in J
+// where it is 0); or not estimated, with n and the thin energy not placed `thin` as a share
+// of the row's energy and of its near-edge energy (estimate.near_edge; left out where it is
+// 0). The row's participation over the energy-consistent total also moves by that total's
+// own share, which no sentence estimates.
 std::string PlacingRowInformation(const PlacingEstimate &estimate, double thin,
                                   bool holds_not_placed, double value);
 // THE FIELD'S BLOCK in palace.json (V2Serving's field or source "Placing"; J): Owners3D,
 // Kept, Sampled, NotPlaced; per Type NearEdge, ThinNotPlaced, Estimate, Spread (s); per
 // target entry its index ("Entry", Palace's), ThinNotPlaced, Estimate, Spread; for each
 // row EstimatedBySample and ThinNotPlacedShare (of the Type's `corrected` total, of the
-// entry's corrected value in `rows`; null where it is 0), Estimate and Spread null where
-// it is not estimated by the sample. No number of the batch (the union placed is on the
-// batch's log line alone).
+// entry's corrected value in `rows`; null where it is 0); EstimatedBySample, Estimate and
+// Spread by the row's case: kEstimated true, D, s; kNoneOnRow false, 0, 0 (exact);
+// kNotEstimated false, null, null (no pair to read as an interval). No number of the batch
+// (the union placed is on the batch's log line alone).
 nlohmann::json PlacingJson(const FieldPlacingSummary &summary,
                            std::span<const owners::TargetEntry> entries,
                            const std::array<double, kServedTypes> &corrected,
