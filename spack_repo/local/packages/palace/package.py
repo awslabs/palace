@@ -471,8 +471,14 @@ class Palace(CMakePackage, CudaPackage, ROCmPackage):
     depends_on("metis+int64", when="+int64")
     depends_on("metis~int64", when="~int64")
 
-    # As of version 5.1.0, the PETSc fork of METIS provides a better mesh
-    # partitioning.
+    # Palace finds PT-Scotch with the CMake package that only its CMake build installs.
+    depends_on("scotch@7.0.18:+mpi build_system=cmake", when="@0.21:")
+    depends_on("scotch+shared", when="@0.21:+shared")
+    depends_on("scotch~shared", when="@0.21:~shared")
+    depends_on("scotch+int64", when="@0.21:")
+
+    # The PETSc fork of METIS, as in the superbuild. Up to version 0.20, Palace also
+    # partitioned meshes with it, better than with METIS.
     depends_on("metis+petsc_patches+gkrand")
     depends_on("parmetis+petsc_patches", when="@:0.19")
     depends_on("parmetis+petsc_patches", when="+parmetis")

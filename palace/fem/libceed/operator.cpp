@@ -865,14 +865,25 @@ PackComplexOperator(std::unique_ptr<palace::Operator> &Ar,
     PalaceCeedCall(ceed, CeedOperatorCompositeGetNumSub(op, &count[part]));
     PalaceCeedCall(ceed, CeedOperatorCompositeGetSubList(op, &children[part]));
   }
+  // The packed kernels take symmetric QData. A leaf has it if it is its own transpose:
+  // every leaf of a SymmetricOperator, and those shared with the transposed composite
+  // otherwise (see BilinearForm::PartialAssemble).
   std::vector<std::unique_ptr<PackedLeaf>> fields[2];
   std::vector<bool> matched[2];
   for (int part = 0; part < 2; part++)
   {
+    const auto &op = part == 0 ? *real : *imag;
+    CeedInt count_t;
+    CeedOperator *children_t;
+    PalaceCeedCall(ceed, CeedOperatorCompositeGetNumSub(op.Transpose(0), &count_t));
+    PalaceCeedCall(ceed, CeedOperatorCompositeGetSubList(op.Transpose(0), &children_t));
     matched[part].resize(count[part], false);
     for (CeedInt j = 0; j < count[part]; j++)
     {
-      fields[part].push_back(InspectPackedLeaf(ceed, children[part][j], size));
+      const bool symmetric = typeid(op) == typeid(SymmetricOperator) ||
+                             (j < count_t && children_t[j] == children[part][j]);
+      fields[part].push_back(symmetric ? InspectPackedLeaf(ceed, children[part][j], size)
+                                       : nullptr);
     }
   }
   // A FiniteElementSpace caches basis/restriction handles per context and geometry.
@@ -999,7 +1010,8 @@ PackComplexOperator(std::unique_ptr<palace::Operator> &Ar,
 
 // Construction fixes the child pairing and clones active basis/restriction data.
 // Ownership transfer requires finalized operators whose structure and outer scaling
-// stay unchanged; values in the shared passive QData vectors may still be updated.
+// stay unchanged; values in the shared passive QData vectors may still be updated, if their
+// tensors stay symmetric.
 // A rejected packing attempt leaves ownership intact for the ordinary wrapper.
 std::unique_ptr<ComplexWrapperOperator>
 CreateComplexOperator(std::unique_ptr<palace::Operator> &&Ar,

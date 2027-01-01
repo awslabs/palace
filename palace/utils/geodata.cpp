@@ -29,6 +29,7 @@
 #include "utils/nodalfields.hpp"
 #include "utils/omp.hpp"
 #include "utils/outputdir.hpp"
+#include "utils/partition.hpp"
 #include "utils/prettyprint.hpp"
 #include "utils/timer.hpp"
 #include "utils/units.hpp"
@@ -97,11 +98,9 @@ int AddInterfaceBdrElements(IoData &, std::unique_ptr<mfem::Mesh> &,
                             std::unordered_map<int, int> &, MPI_Comm comm,
                             mesh::NodalFields * = nullptr);
 
-// Generate element-based mesh partitioning, using either a provided file or METIS. An
-// invalid file sets the error, if given (and returns nullptr), and otherwise aborts.
-std::unique_ptr<int[]> GetMeshPartitioning(const mfem::Mesh &, int,
-                                           const std::string & = "", bool = true,
-                                           std::string * = nullptr);
+// Read an element-based mesh partitioning from a file. An invalid file sets the error.
+mfem::Array<int> ReadMeshPartitioning(const mfem::Mesh &, int, const std::string &,
+                                      std::string &);
 
 // Given a serial mesh on the root processor and element partitioning, create a parallel
 // mesh over the given communicator. The serial mesh is destroyed when no longer needed.
@@ -546,8 +545,7 @@ std::unique_ptr<mfem::ParMesh> Partition(IoData &iodata, std::unique_ptr<mfem::M
   if (auto nc_file = std::move(iodata.nc_mesh_file))
   {
     pmesh = PartitionNCMeshFile(comm, *nc_file, std::move(smesh),
-                                iodata.units.GetMeshLengthRelativeScale(),
-                                refinement.maximum_imbalance);
+                                iodata.units.GetMeshLengthRelativeScale());
     nc_file.reset();
     if (pmesh)
     {
@@ -573,18 +571,25 @@ std::unique_ptr<mfem::ParMesh> Partition(IoData &iodata, std::unique_ptr<mfem::M
     fields->Broadcast(comm);
   }
 
-  // Generate partitioning from the serial mesh on loading ranks. An invalid partitioning
-  // file fails on all processes, since the others wait for their part of the mesh.
+  // Partition the serial mesh of the root (other nodes can have copies), or read its
+  // partitioning. An invalid partitioning file fails on all processes, since the others
+  // wait for their part of the mesh.
   const int size = Mpi::Size(comm);
-  std::unique_ptr<int[]> partitioning;
+  mfem::Array<int> partitioning;
   std::string part_error;
-  if (smesh)
+  if (!pmesh && iodata.model.partitioning.empty())
   {
-    partitioning =
-        GetMeshPartitioning(*smesh, size, iodata.model.partitioning, true, &part_error);
+    partitioning = GetMeshPartitioning(comm, Mpi::Root(comm) ? smesh.get() : nullptr);
+    Mpi::Print("Finished partitioning mesh into {:d} subdomain{}\n", size,
+               (size > 1) ? "s" : "");
   }
-  if (!iodata.model.partitioning.empty())
+  else if (!pmesh)
   {
+    if (Mpi::Root(comm))
+    {
+      partitioning =
+          ReadMeshPartitioning(*smesh, size, iodata.model.partitioning, part_error);
+    }
     bool valid = part_error.empty();
     Mpi::GlobalAnd(1, &valid, comm);
     MFEM_VERIFY(valid, "Invalid mesh partitioning file \""
@@ -599,7 +604,7 @@ std::unique_ptr<mfem::ParMesh> Partition(IoData &iodata, std::unique_ptr<mfem::M
     // The design velocities are taken off the serial mesh, and reassigned at their
     // positions on the nodal space of the parallel mesh.
     const auto record = fields ? fields->TakeRecord() : NodalFields::Record{};
-    pmesh = std::make_unique<mfem::ParMesh>(comm, *smesh, partitioning.get());
+    pmesh = std::make_unique<mfem::ParMesh>(comm, *smesh, partitioning.GetData());
     smesh.reset();
     // Match the stream constructor's refinement marking and attribute lists.
     pmesh->Finalize(/*refine=*/true, /*fix_orientation=*/false);
@@ -615,7 +620,8 @@ std::unique_ptr<mfem::ParMesh> Partition(IoData &iodata, std::unique_ptr<mfem::M
   }
   else if (!pmesh && use_mesh_partitioner)
   {
-    pmesh = DistributeMesh(comm, smesh, partitioning.get(), iodata.problem.output, fields);
+    pmesh =
+        DistributeMesh(comm, smesh, partitioning.GetData(), iodata.problem.output, fields);
   }
   else if (!pmesh)
   {
@@ -626,11 +632,15 @@ std::unique_ptr<mfem::ParMesh> Partition(IoData &iodata, std::unique_ptr<mfem::M
     MPI_Comm_split_type(comm, MPI_COMM_TYPE_SHARED, Mpi::Rank(comm), MPI_INFO_NULL,
                         &node_comm);
     constexpr bool generate_edges = false, refine = true, fix_orientation = false;
+    int ne = partitioning.Size();  // Only the root has the partitioning
+    Mpi::Broadcast(1, &ne, 0, comm);
+    partitioning.SetSize(ne);
+    Mpi::Broadcast(ne, partitioning.GetData(), 0, comm);
     std::vector<double> part_fields;
     if (fields)
     {
       part_fields =
-          ScatterNodeParts(comm, node_comm, smesh.get(), partitioning.get(), *fields);
+          ScatterNodeParts(comm, node_comm, smesh.get(), partitioning.GetData(), *fields);
     }
     std::string so;
     std::int64_t slen = 0;
@@ -663,13 +673,8 @@ std::unique_ptr<mfem::ParMesh> Partition(IoData &iodata, std::unique_ptr<mfem::M
     {
       smesh->EnsureNCMesh(true);
     }
-    if (!partitioning)
-    {
-      partitioning = std::make_unique<int[]>(smesh->GetNE());
-    }
-    Mpi::Broadcast(smesh->GetNE(), partitioning.get(), 0, node_comm);
     MPI_Comm_free(&node_comm);
-    pmesh = std::make_unique<mfem::ParMesh>(comm, *smesh, partitioning.get());
+    pmesh = std::make_unique<mfem::ParMesh>(comm, *smesh, partitioning.GetData());
     if (fields)
     {
       fields->SetPart(*pmesh, part_fields);
@@ -3052,19 +3057,6 @@ double GetVolume(const mfem::ParMesh &mesh, const mfem::Array<int> &marker)
   return GetMeasure(mesh, marker, false);
 }
 
-std::unique_ptr<mfem::ParMesh> DistributeSerialMesh(MPI_Comm comm,
-                                                    std::unique_ptr<mfem::Mesh> &smesh)
-{
-  // Generate METIS partitioning on root and distribute using the MeshPartitioner pipeline,
-  // which correctly handles shared entity topology and edge orientations.
-  std::unique_ptr<int[]> partitioning;
-  if (Mpi::Root(comm))
-  {
-    partitioning = GetMeshPartitioning(*smesh, Mpi::Size(comm), "", false);
-  }
-  return DistributeMesh(comm, smesh, partitioning.get());
-}
-
 namespace
 {
 
@@ -3171,13 +3163,14 @@ double RebalanceMesh(const IoData &iodata, std::unique_ptr<mfem::ParMesh> &mesh,
   MPI_Comm comm = mesh->GetComm();
 
   // If there is more than one processor, may perform rebalancing: a nonconforming mesh
-  // before it is saved, with whole refinement-tree roots, so that the save need not move
-  // them.
+  // before it is saved, so that each process prints about as many elements.
   const double ratio = GetImbalanceRatio(*mesh);
   const double tol = iodata.model.refinement.maximum_imbalance;
   if (ratio > tol && mesh->Nonconforming())
   {
-    RebalanceRootAligned(*mesh, tol);
+    const auto partitioning = GetMeshPartitioning(comm, mesh.get());
+    BlockTimer bt1(Timer::REDISTRIBUTION);
+    mesh->Rebalance(partitioning);
     if (fields)
     {
       fields->Update();
@@ -6179,22 +6172,9 @@ int AddInterfaceBdrElements(IoData &iodata, std::unique_ptr<mfem::Mesh> &orig_me
   return 1;  // Success
 }
 
-std::unique_ptr<int[]> GetMeshPartitioning(const mfem::Mesh &mesh, int size,
-                                           const std::string &part_file, bool print,
-                                           std::string *error)
+mfem::Array<int> ReadMeshPartitioning(const mfem::Mesh &mesh, int size,
+                                      const std::string &part_file, std::string &error)
 {
-  if (part_file.length() == 0)
-  {
-    const int part_method = 1;
-    std::unique_ptr<int[]> partitioning(
-        const_cast<mfem::Mesh &>(mesh).GeneratePartitioning(size, part_method));
-    if (print)
-    {
-      Mpi::Print("Finished partitioning mesh into {:d} subdomain{}\n", size,
-                 (size > 1) ? "s" : "");
-    }
-    return partitioning;
-  }
   // User can optionally specify a mesh partitioning file as generated from the MFEM
   // mesh-explorer miniapp, for example. It has the format:
   //
@@ -6206,10 +6186,8 @@ std::unique_ptr<int[]> GetMeshPartitioning(const mfem::Mesh &mesh, int size,
   //
   auto Invalid = [&](const std::string &why)
   {
-    MFEM_VERIFY(error,
-                "Invalid mesh partitioning file \"" << part_file << "\" (" << why << ")!");
-    *error = why;
-    return std::unique_ptr<int[]>();
+    error = why;
+    return mfem::Array<int>();
   };
   std::ifstream part_ifs(part_file);
   if (!part_ifs.is_open())
@@ -6229,7 +6207,7 @@ std::unique_ptr<int[]> GetMeshPartitioning(const mfem::Mesh &mesh, int size,
   {
     return Invalid(fmt::format("{:d} processors, not {:d}", np, size));
   }
-  auto partitioning = std::make_unique<int[]>(mesh.GetNE());
+  mfem::Array<int> partitioning(mesh.GetNE());
   for (int i = 0; i < mesh.GetNE(); i++)
   {
     if (!(part_ifs >> partitioning[i]) || partitioning[i] < 0 || partitioning[i] >= size)
@@ -6237,11 +6215,8 @@ std::unique_ptr<int[]> GetMeshPartitioning(const mfem::Mesh &mesh, int size,
       return Invalid(fmt::format("element {:d} has no part in [0, {:d})", i, size));
     }
   }
-  if (print)
-  {
-    Mpi::Print("Read mesh partitioning into {:d} subdomain{} from disk\n", size,
-               (size > 1) ? "s" : "");
-  }
+  Mpi::Print("Read mesh partitioning into {:d} subdomain{} from disk\n", size,
+             (size > 1) ? "s" : "");
   return partitioning;
 }
 
@@ -6407,8 +6382,7 @@ std::vector<double> ScatterNodeParts(MPI_Comm comm, MPI_Comm node_comm,
 void RebalanceConformalMesh(std::unique_ptr<mfem::ParMesh> &pmesh,
                             mesh::NodalFields *fields)
 {
-  // Write the parallel mesh to a stream as a serial mesh, then read back in and partition
-  // using METIS.
+  // Write the parallel mesh to a stream as a serial mesh, then read back in and partition.
   MPI_Comm comm = pmesh->GetComm();
   constexpr bool generate_edges = false, generate_bdr = false, refine = true,
                  fix_orientation = false;
@@ -6449,12 +6423,8 @@ void RebalanceConformalMesh(std::unique_ptr<mfem::ParMesh> &pmesh,
   }
 
   // (Re)-construct the parallel mesh.
-  std::unique_ptr<int[]> partitioning;
-  if (Mpi::Root(comm))
-  {
-    partitioning = GetMeshPartitioning(*smesh, Mpi::Size(comm), "", false);
-  }
-  pmesh = DistributeMesh(comm, smesh, partitioning.get(), "", fields);
+  const auto partitioning = mesh::GetMeshPartitioning(comm, smesh.get());
+  pmesh = DistributeMesh(comm, smesh, partitioning.GetData(), "", fields);
 }
 
 void RegionRefine(const config::RefinementData &refinement, mfem::Mesh &mesh,

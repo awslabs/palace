@@ -33,6 +33,8 @@ public:
     INIT = 0,
     MPI_STARTUP,           // MPI initialization, including waiting for all processes
     MESH_PREPROCESS,       // Preprocessing mesh
+    PARTITION,             // Partitioning new and adapted meshes
+    REDISTRIBUTION,        // Moving mesh elements to their new processes
     CONSTRUCT,             // Space and operator construction
     WAVE_PORT,             // Wave port solver
     WAVE_PORT_SOLVE,       // Reduced/exact port eigenproblem
@@ -68,6 +70,8 @@ public:
       "Initialization",
       "  MPI Startup",
       "  Mesh Preprocessing",
+      "Mesh Partition",
+      "Mesh Redistribution",
       "Operator Construction",
       "  Wave Ports",
       "    Eigenproblem",

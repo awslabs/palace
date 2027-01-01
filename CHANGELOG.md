@@ -211,6 +211,17 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     GPU memory instead of 29.4 GiB. Results change at the level of the linear solver
     tolerance. SchemaVer 7-1-1
     [PR 1333](https://github.com/awslabs/palace/pull/1333).
+  - The packed complex libCEED operators, which driven and eigenmode simulations with losses
+    use on CPUs, read only the six independent entries of the symmetric material tensors.
+    This takes 1% to 3% off the run time of large models.
+    [PR 1399](https://github.com/awslabs/palace/pull/1399).
+  - PT-Scotch, instead of METIS, partitions new meshes, and also adapted meshes when they are
+    rebalanced or read by a restart: first into the nodes of the computer, then into the
+    processes of each node. The processes of an adapted nonconforming mesh share fewer faces
+    than before, above all between nodes, so the solvers communicate less. Results can
+    change slightly, since refinement can mark different elements. The elapsed time report
+    has new rows for the partition of the mesh and for moving its elements.
+    [PR 1130](https://github.com/awslabs/palace/pull/1130).
 
 #### Bug Fixes
 
@@ -499,6 +510,8 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     ([catchorg/Catch2#3239](https://github.com/catchorg/Catch2/issues/3239)), so that the
     unit tests on MFEM's debug device and on GPUs failed.
     [PR 1383](https://github.com/awslabs/palace/pull/1383).
+  - *Palace* now requires PT-Scotch, which the superbuild builds and the Spack package takes
+    as `scotch+mpi`. [PR 1130](https://github.com/awslabs/palace/pull/1130).
 
 ## [0.20.0] - 2026-11-23
 
