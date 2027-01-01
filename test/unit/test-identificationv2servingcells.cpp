@@ -2156,9 +2156,9 @@ namespace
 // Two builds' rules bit for bit: the same elements in order, each with its rule order, its
 // slots' indices, both levels' points and weights, and its near segments by value (their
 // indices are each list's own).
-bool SameRules(const cutcell::PartitionCellRules &a,
+bool SameRules(const cutcell::testing::HeldPartitionCellRules &a,
                const std::vector<cutcell::Segment> &sa,
-               const cutcell::PartitionCellRules &b,
+               const cutcell::testing::HeldPartitionCellRules &b,
                const std::vector<cutcell::Segment> &sb)
 {
   const auto bits = [](double x) { return std::bit_cast<std::uint64_t>(x); };

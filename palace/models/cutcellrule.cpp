@@ -2123,11 +2123,13 @@ namespace internal
 {
 
 // The build's one loop (its documentation: cutcellrule.hpp): each element's rules moved to
-// the sink in element order; the rules returned hold no element, their work the build's.
-PartitionCellRules BuildPartitionCellRulesInto(
-    const mfem::ParFiniteElementSpace &fespace, const std::vector<Segment> &segments,
-    double radius, double tie_tolerance, const std::vector<int> &slots, bool axisymmetric,
-    std::array<double, 3> whole_scale, const ElementSink &sink)
+// the sink in element order; returned: the build's work.
+PartitionWork BuildPartitionCellRulesInto(const mfem::ParFiniteElementSpace &fespace,
+                                          const std::vector<Segment> &segments,
+                                          double radius, double tie_tolerance,
+                                          const std::vector<int> &slots, bool axisymmetric,
+                                          std::array<double, 3> whole_scale,
+                                          const ElementSink &sink)
 {
   std::map<int, std::size_t> wanted;
   if (!(radius > 0.0) || !std::isfinite(radius))
@@ -2188,10 +2190,7 @@ PartitionCellRules BuildPartitionCellRulesInto(
     }
   }
   const SegmentBins bins(segments, taken, dim, 2.0 * radius);
-  PartitionCellRules out;
-  out.mesh = &mesh, out.slots = slots.size(), out.axisymmetric = axisymmetric;
-  out.segments = segments.size(), out.radius = radius, out.tie_tolerance = tie_tolerance;
-  PartitionWork &local = out.work;
+  PartitionWork local;
   std::vector<ElementRules> rules;
   std::vector<int> owned_slots;
   const auto started = std::chrono::steady_clock::now();
@@ -2248,7 +2247,7 @@ PartitionCellRules BuildPartitionCellRulesInto(
   }
   local.seconds =
       std::chrono::duration<double>(std::chrono::steady_clock::now() - started).count();
-  return out;
+  return local;
 }
 
 }  // namespace internal
@@ -2409,8 +2408,7 @@ StreamedCellEnergies StreamInBlocks(const mfem::ParFiniteElementSpace &fespace,
     }
   };
   out.work = internal::BuildPartitionCellRulesInto(fespace, segments, radius, tie_tolerance,
-                                                   slots, axisymmetric, whole_scale, sink)
-                 .work;
+                                                   slots, axisymmetric, whole_scale, sink);
   for (const double s : out.energy_seconds)
   {
     out.work.seconds -= s;  // the build's own (the energies of the blocks closed in it)
