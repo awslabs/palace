@@ -4,6 +4,7 @@
 #ifndef PALACE_MODELS_IDENTIFICATION_V2_SERVING_CELLS_HPP
 #define PALACE_MODELS_IDENTIFICATION_V2_SERVING_CELLS_HPP
 
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <functional>
@@ -52,6 +53,13 @@ SurfaceCells CutSurfaceCells(MPI_Comm comm, const mfem::ParMesh &mesh,
                              const owners::OwnerCellsRootInput *root_input,
                              const mfem::ParMesh *pieces_for,
                              std::span<const Point3> port_points = {});
+// THE CUT'S HOLDERS (a log line only; collective; the same words on every rank; read by no
+// value, count or choice): a rank's bytes of each holder of `cells`, the least, the most
+// and the sum over the ranks: the owner geometry's segments, chains, keys and owner rows,
+// the samples, their frames, roots and offsets, the boundary elements and the candidate
+// grid. A vector's bytes are its capacity times its element's size (a nested vector's own
+// added).
+std::string CutHoldersLine(MPI_Comm comm, const SurfaceCells &cells);
 
 // THE CLASS TABLE (W4b): made on the root from the hand-over, the handed stations, the plan
 // and the served records (ServeEnergies' root result), the same on every rank after
@@ -159,6 +167,8 @@ public:
   std::int64_t Walk(double s) const;
   std::int64_t First(double s) const;
   bool Walked() const { return walk; }
+  // The bytes its vectors hold (their capacities): a log line's count, read by no value.
+  std::size_t HeldBytes() const;
 
 private:
   std::size_t Cell(double x) const;  // x - start >= 0 (an open chain), x in [0, length)
@@ -206,6 +216,10 @@ public:
   std::int64_t Unit(const SampleKey &key, std::size_t f) const;
   const owners::SegmentGrid &Grid() const { return grid; }
   const CellClassTable &Table() const { return table; }
+  // The bytes its maps hold (a node as its value and four pointer-sized words: the
+  // allocator's own not counted) and those of its kept run lists: LedgerHoldersLine's
+  // counts, read by no value.
+  std::array<std::size_t, 2> HeldBytes() const;
 
 private:
   // `list` names the runs for their cells: -1 the home runs of the foot's chain, else the
@@ -318,6 +332,13 @@ ServingCellLedgers(MPI_Comm comm, const SurfaceCells &cells, const CellClassifie
                    std::size_t parts, const SurfaceDensity &density,
                    const DensityPart &density_part = {}, LedgerKeys *keys = nullptr,
                    LedgerTerms *terms = nullptr, std::size_t first_part = 0);
+// THE LEDGERS' HOLDERS (as CutHoldersLine; ServingCellLedgers prints it where it forms the
+// keys): a rank's bytes of the class table's constants (the covers' and the words' own
+// contents not counted) and of its record columns, the classifier's maps and kept run lists
+// (CellClassifier::HeldBytes), the keyed samples and their box shares, and `term` (the
+// terms of the call's last part).
+std::string LedgerHoldersLine(MPI_Comm comm, const CellClassifier &classify,
+                              const LedgerKeys &keys, const std::vector<double> &term);
 // The ledgers' slot of THE TYPE'S WHOLE (WR-R37): 2 n + t for n target entries and an
 // entry's type t (TargetEntry::type, InterfaceDielectric as an integer); std::logic_error
 // for a type that is not one.

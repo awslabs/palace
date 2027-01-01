@@ -41,6 +41,39 @@ void BroadcastArray(std::vector<T> &v, MPI_Comm comm)
   Mpi::BroadcastLarge(n, v.data(), 0, comm);
 }
 
+// A vector's bytes: its capacity times its element's size.
+template <typename T>
+double VectorBytes(const std::vector<T> &v)
+{
+  return static_cast<double>(v.capacity() * sizeof(T));
+}
+
+// A holders' line: each (name, this rank's bytes) as the least, the most and the sum over
+// the ranks (integers below 2^53: exact in any order). Collective; the same words on every
+// rank.
+std::string HoldersLine(MPI_Comm comm, const std::string &what,
+                        const std::vector<std::pair<std::string, double>> &parts)
+{
+  const auto n = static_cast<int>(parts.size());
+  std::vector<double> least, most, all;
+  for (const auto &part : parts)
+  {
+    least.push_back(part.second), most.push_back(part.second), all.push_back(part.second);
+  }
+  Mpi::GlobalMin(n, least.data(), comm);
+  Mpi::GlobalMax(n, most.data(), comm);
+  Mpi::GlobalSum(n, all.data(), comm);
+  std::string line = "Identification v2 serving, " + what +
+                     " (bytes a rank: the least / the most / in all over the ranks; a log "
+                     "line only):";
+  for (std::size_t i = 0; i < parts.size(); i++)
+  {
+    line += fmt::format("{} {} {:.0f} / {:.0f} / {:.0f}", (i == 0) ? "" : ";",
+                        parts[i].first, least[i], most[i], all[i]);
+  }
+  return line;
+}
+
 bool SectionCause(ServedBy by)
 {
   return by != ServedBy::kStoredModel && by != ServedBy::kRaw;
@@ -170,7 +203,32 @@ SurfaceCells CutSurfaceCells(MPI_Comm comm, const mfem::ParMesh &mesh,
   }
   StopOnAnyRank(comm, local_error);
   PrintServingStage(comm, "the surface cells cut", started);
+  Mpi::Print(comm, "{}\n", CutHoldersLine(comm, out));
   return out;
+}
+
+std::string CutHoldersLine(MPI_Comm comm, const SurfaceCells &cells)
+{
+  const owners::OwnerGeometry &g = cells.geometry.g;
+  double chains = VectorBytes(g.chains);
+  for (const owners::KeptChain &c : g.chains)
+  {
+    chains += VectorBytes(c.x) + VectorBytes(c.xi) + VectorBytes(c.n_metal);
+  }
+  const owners::BroadcastGeometry &b = cells.geometry;
+  const owners::OwnerCellsResult &res = cells.result;
+  return HoldersLine(
+      comm, "the surface cells cut's holders",
+      {{"the owner geometry's segments", VectorBytes(g.segments)},
+       {"its chains", chains},
+       {"its keys", VectorBytes(g.keys)},
+       {"its owner rows", VectorBytes(b.row) + VectorBytes(b.tier) + VectorBytes(b.raw)},
+       {"the samples", VectorBytes(res.samples)},
+       {"their frames, roots and offsets",
+        VectorBytes(res.frames) + VectorBytes(res.roots) + VectorBytes(res.sample_off) +
+            VectorBytes(res.frame_off)},
+       {"the boundary elements", VectorBytes(cells.boundary_elements)},
+       {"the candidate grid", static_cast<double>(cells.grid.HeldBytes())}});
 }
 
 namespace
@@ -728,6 +786,31 @@ std::int64_t RunCells::First(double s) const
   return -1;
 }
 
+std::size_t RunCells::HeldBytes() const
+{
+  return sizeof(double) * (lo.capacity() + hi.capacity()) + closed.capacity() +
+         sizeof(std::int32_t) * (off.capacity() + at.capacity());
+}
+
+std::array<std::size_t, 2> CellClassifier::HeldBytes() const
+{
+  constexpr std::size_t node = 4 * sizeof(void *);  // a map node's colour and three links
+  std::size_t maps =
+      owner_of_row.size() * (node + sizeof(decltype(owner_of_row)::value_type));
+  for (const auto &[chain, runs] : home_runs)
+  {
+    maps += node + sizeof(decltype(home_runs)::value_type) +
+            sizeof(std::int64_t) * runs.capacity();
+  }
+  std::size_t lists = 0;
+  for (const auto &[name, list] : run_lists)
+  {
+    lists += node + sizeof(decltype(run_lists)::value_type) +
+             sizeof(std::int64_t) * list.run.capacity() + list.cells.HeldBytes();
+  }
+  return {maps, lists};
+}
+
 std::int64_t CellClassifier::RunHolding(std::span<const std::int64_t> runs,
                                         const owners::Foot &foot, std::int64_t list) const
 {
@@ -1157,6 +1240,8 @@ ServingCellLedgers(MPI_Comm comm, const SurfaceCells &cells, const CellClassifie
   const int e_area = kept.e_area;
   std::vector<owners::CellLedger> out;
   std::vector<double> own_term;  // the terms of a part no caller keeps
+  // The terms of the call's last part (the holders' line's).
+  const std::vector<double> *last_term = &own_term;
   if (terms != nullptr && terms->size() < parts)
   {
     terms->resize(parts);
@@ -1167,6 +1252,7 @@ ServingCellLedgers(MPI_Comm comm, const SurfaceCells &cells, const CellClassifie
     const bool read = part != nullptr && part->formed;
     const auto part_index = static_cast<std::int64_t>(first_part + f);  // the caller's part
     std::vector<double> &term = (part != nullptr) ? part->term : own_term;  // booked there
+    last_term = &term;
     double largest = 0.0;
     try
     {
@@ -1258,7 +1344,33 @@ ServingCellLedgers(MPI_Comm comm, const SurfaceCells &cells, const CellClassifie
     out.push_back(owners::ReduceLedger(comm, local));
   }
   PrintServingStage(comm, "the cells' ledgers", started);
+  if (!keyed_before)  // the call that formed the keys: on every rank alike
+  {
+    Mpi::Print(comm, "{}\n", LedgerHoldersLine(comm, classify, kept, *last_term));
+  }
   return out;
+}
+
+std::string LedgerHoldersLine(MPI_Comm comm, const CellClassifier &classify,
+                              const LedgerKeys &keys, const std::vector<double> &term)
+{
+  const CellClassTable &t = classify.Table();
+  const double records = VectorBytes(t.owner_record_by) + VectorBytes(t.owner_record) +
+                         VectorBytes(t.run_record) + VectorBytes(t.run_served);
+  const double constants =
+      VectorBytes(t.owner_by) + VectorBytes(t.owner_cover) + VectorBytes(t.run_raw_off) +
+      VectorBytes(t.run_end_off) + VectorBytes(t.run_chain) + VectorBytes(t.run_closed) +
+      VectorBytes(t.run_raw) + VectorBytes(t.run_end) + VectorBytes(t.run_s) +
+      VectorBytes(t.covers) + VectorBytes(t.run_word);  // the covers' and words' own not
+  const auto [maps, lists] = classify.HeldBytes();
+  return HoldersLine(
+      comm, "the cells' ledgers' holders",
+      {{"the class table's constants", constants},
+       {"its record columns", records},
+       {"the classifier's maps", static_cast<double>(maps)},
+       {"its kept run lists", static_cast<double>(lists)},
+       {"the keyed samples", VectorBytes(keys.keyed) + VectorBytes(keys.box_shares)},
+       {"the terms", VectorBytes(term)}});
 }
 
 }  // namespace palace::identv2

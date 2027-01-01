@@ -288,6 +288,9 @@ public:
   // Whether the cell of point v is one Near(x, radius) reads (its own arithmetic): a point
   // whose cell it does not read lies beyond radius of x in some coordinate (P4-R45).
   bool Reads(const Point3 &x, double radius, const Point3 &v) const;
+  // The bytes it holds (its entries' and its blocks' runs' capacities): a log line's count
+  // (CutHoldersLine), read by no value.
+  std::size_t HeldBytes() const;
 
 private:
   void Fill(std::span<const OwnerSegment> segments);

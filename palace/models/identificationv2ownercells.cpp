@@ -761,6 +761,12 @@ std::vector<std::int32_t> SegmentGrid::Near(const Point3 &x, double radius) cons
   return found;
 }
 
+std::size_t SegmentGrid::HeldBytes() const
+{
+  return key.capacity() * sizeof(key[0]) + seg.capacity() * sizeof(seg[0]) +
+         (only ? only->runs.capacity() * sizeof(CellBlocks::Run) : 0);
+}
+
 namespace
 {
 

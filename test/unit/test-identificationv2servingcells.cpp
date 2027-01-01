@@ -3634,3 +3634,122 @@ TEST_CASE("IdentificationV2 serving THE ROOT'S PER-PART WEDGES AND CONTACT COUNT
   identv2::internal::SetPartsWedgesAndContacts(false, parts, device, served, elsewhere);
   CHECK(elsewhere.parts.empty());
 }
+
+namespace
+{
+
+// The box of THE BATCH'S CANDIDATE GRID (tetrahedra: the rules' reach needs simplices),
+// shifted by (-1, -1, 0); `bottom`: the attribute of its z = 0 face.
+std::unique_ptr<mfem::ParMesh> CellsTetBox(MPI_Comm comm, int &bottom)
+{
+  mfem::Mesh serial =
+      mfem::Mesh::MakeCartesian3D(14, 2, 1, mfem::Element::TETRAHEDRON, 14.0, 2.0, 1.0);
+  for (int v = 0; v < serial.GetNV(); v++)
+  {
+    serial.GetVertex(v)[0] -= 1.0, serial.GetVertex(v)[1] -= 1.0;
+  }
+  bottom = -1;
+  mfem::Array<int> vertices;
+  for (int be = 0; be < serial.GetNBE(); be++)
+  {
+    serial.GetBdrElementVertices(be, vertices);
+    bool z0 = true;
+    for (const int v : vertices)
+    {
+      z0 = z0 && serial.GetVertex(v)[2] == 0.0;
+    }
+    bottom = z0 ? serial.GetBdrAttribute(be) : bottom;
+  }
+  return std::make_unique<mfem::ParMesh>(comm, serial);
+}
+
+// A holders' line's numbers: per holder its (least, most, in all); the words up to "only):"
+// are the line's own.
+std::map<std::string, std::array<double, 3>> HoldersOf(const std::string &line)
+{
+  std::map<std::string, std::array<double, 3>> out;
+  std::string rest = line.substr(line.find("only):") + 6);
+  for (std::size_t at = 0; at < rest.size();)
+  {
+    const std::size_t end = std::min(rest.find(';', at), rest.size());
+    const std::string part = rest.substr(at, end - at);
+    const std::size_t s2 = part.rfind(" / "), s1 = part.rfind(" / ", s2 - 1);
+    const std::size_t name_end = part.rfind(' ', s1 - 1);
+    out[part.substr(1, name_end - 1)] = {
+        std::stod(part.substr(name_end + 1, s1 - name_end)),
+        std::stod(part.substr(s1 + 3, s2 - s1 - 3)), std::stod(part.substr(s2 + 3))};
+    at = end + 1;
+  }
+  return out;
+}
+
+// A rank's value's least, most and sum over the ranks.
+std::array<double, 3> OverRanks(MPI_Comm comm, double x)
+{
+  std::array<double, 3> v = {x, x, x};
+  Mpi::GlobalMin(1, &v[0], comm);
+  Mpi::GlobalMax(1, &v[1], comm);
+  Mpi::GlobalSum(1, &v[2], comm);
+  return v;
+}
+
+}  // namespace
+
+TEST_CASE("IdentificationV2 serving THE HOLDERS' LINES: the same words on every rank; a "
+          "holder's least, most and sum over the ranks of its own bytes",
+          "[identificationv2][Serial][Parallel]")
+{
+  const MPI_Comm world = MPI_COMM_WORLD;
+  const bool root = Mpi::Root(world);
+  int bottom = -1;
+  const auto mesh = CellsTetBox(world, bottom);
+  REQUIRE(bottom > 0);
+  auto entries = CellsEntries();
+  entries[0].attributes = entries[1].attributes = {bottom};
+  const auto in = CellsRoot();
+  const SurfaceCells cells = CutSurfaceCells(
+      world, *mesh, entries, 2, 1.0, root ? &in : nullptr, root ? nullptr : mesh.get());
+  const HandOver h = CellsHandOver();
+  const RouteHandOver held(h);
+  CellClassTable t =
+      root ? CellClassTableOf(h, CellsStations(h), CellsPlan(), CellsServed(), 2)
+           : CellClassTable{};
+  BroadcastCellClassTable(world, t);
+  const std::vector<std::int64_t> owner_row = {1, 2, 3};
+  const CellClassifier classify(cells.geometry, cells.grid, t, held, owner_row, 1.0);
+  const std::vector<double> term(7, 1.0);
+  for (const std::string &line : {CutHoldersLine(world, cells),
+                                  LedgerHoldersLine(world, classify, LedgerKeys{}, term)})
+  {
+    int n = static_cast<int>(line.size());
+    MPI_Bcast(&n, 1, MPI_INT, 0, world);
+    std::string roots(static_cast<std::size_t>(n), ' ');
+    std::copy_n(line.begin(), std::min<std::size_t>(line.size(), roots.size()),
+                roots.begin());
+    MPI_Bcast(roots.data(), n, MPI_CHAR, 0, world);
+    CHECK(roots == line);
+    for (const auto &[name, v] : HoldersOf(line))
+    {
+      CHECK((v[0] >= 0.0 && v[0] <= v[1] && v[1] <= v[2]));
+    }
+  }
+  const auto cut = HoldersOf(CutHoldersLine(world, cells));
+  REQUIRE(cut.size() == 8);
+  CHECK(cut.at("the owner geometry's segments") ==
+        OverRanks(world, static_cast<double>(cells.geometry.g.segments.capacity() *
+                                             sizeof(OwnerSegment))));
+  CHECK(cut.at("the samples") ==
+        OverRanks(world, static_cast<double>(cells.result.samples.capacity() *
+                                             sizeof(OwnedSample))));
+  CHECK(cut.at("the candidate grid") ==
+        OverRanks(world, static_cast<double>(cells.grid.HeldBytes())));
+  const auto ledgers = HoldersOf(LedgerHoldersLine(world, classify, LedgerKeys{}, term));
+  REQUIRE(ledgers.size() == 6);
+  CHECK(ledgers.at("the keyed samples") == std::array<double, 3>{0.0, 0.0, 0.0});
+  CHECK(ledgers.at("the terms") ==
+        OverRanks(world, 8.0 * static_cast<double>(term.capacity())));
+  CHECK(ledgers.at("its record columns") ==
+        OverRanks(world, static_cast<double>(
+                             t.owner_record_by.capacity() + 8 * t.owner_record.capacity() +
+                             8 * t.run_record.capacity() + t.run_served.capacity())));
+}
