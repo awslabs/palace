@@ -427,6 +427,17 @@ void HoldEntries(HeldEntries &held, const fs::path &store, const StoreIndex &ind
                  const std::vector<std::string> &names, const StoreReadOptions &options,
                  const std::map<std::string, EntryFiles> *files = nullptr);
 
+// THE STORE'S TWO HASH CHECKS (ruling CCP-R87): a build refused by one at the serving is
+// not the build of record: JSON-SHA, its entry.json other than the bytes the store read
+// checked before the solve (the library changed under the run); NPZ-SHA, its archive other
+// than the one its entry.json pins (changed since it was written). HashRefusedBuilds: this
+// rank's held builds refused by each, in kHashChecks' order. LibraryChangedWords: a stage
+// line's words for those counts summed over the ranks, empty where both are 0 (an unchanged
+// library's line is as before).
+inline constexpr std::array<const char *, 2> kHashChecks = {"JSON-SHA", "NPZ-SHA"};
+std::array<double, 2> HashRefusedBuilds(const HeldEntries &held);
+std::string LibraryChangedWords(const std::array<double, 2> &refused);
+
 // B's form of a frame (O, M): O two floats without -0.0, M two rows of two floats, each
 // entry canonical (C3), |M M^T - I| <= 1e-12 entrywise; R1 of problem.frames, and package
 // P6's library read of a 3D entry's frame (review 1 of lane P6b, MINOR-3).

@@ -2873,6 +2873,34 @@ void HoldEntries(HeldEntries &held, const fs::path &store, const StoreIndex &ind
   }
 }
 
+std::array<double, 2> HashRefusedBuilds(const HeldEntries &held)
+{
+  std::array<double, 2> refused = {0.0, 0.0};
+  for (const auto &[name, build] : held.builds)
+  {
+    for (std::size_t k = 0; k < kHashChecks.size(); k++)
+    {
+      refused[k] += (build.refusal && build.refusal->check == kHashChecks[k]) ? 1.0 : 0.0;
+    }
+  }
+  return refused;
+}
+
+std::string LibraryChangedWords(const std::array<double, 2> &refused)
+{
+  if (refused[0] == 0.0 && refused[1] == 0.0)
+  {
+    return {};
+  }
+  return fmt::format(
+      "; THE LIBRARY CHANGED UNDER THE RUN: builds refused at the serving by "
+      "the store's hash checks, summed over the ranks, {} {:.0f} (an entry.json "
+      "other than the one the store read checked before the solve), {} {:.0f} "
+      "(an archive other than the one its entry.json pins): nothing of them "
+      "served, their pieces served by the next candidate or raw",
+      kHashChecks[0], refused[0], kHashChecks[1], refused[1]);
+}
+
 std::optional<PlacedFrame> ComposePlacedFrame(const Placement &placement,
                                               const std::array<std::int64_t, 2> &reading,
                                               const StoredBuild &build)

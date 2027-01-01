@@ -313,6 +313,9 @@ struct ChunkRounds
   std::array<double, 2> receipts = {0.0, 0.0};
   std::array<double, 3> unbounded = {0.0, 0.0, 0.0};
   double above_node = 0.0;
+  // The builds held refused at the serving by each hash check (kHashChecks' order; summed
+  // over the ranks: HashRefusedBuilds): the stage's line says them (LibraryChangedWords).
+  std::array<double, 2> refused_by_hash = {0.0, 0.0};
 };
 std::vector<PlacementServing>
 ServeStoredModels(mfem::ParMesh &mesh, std::vector<ServedPlacement> &block,

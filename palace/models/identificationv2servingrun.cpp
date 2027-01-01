@@ -1204,9 +1204,10 @@ ServedEnergies ServeEnergies(mfem::ParMesh &mesh, const ServingRoute &route,
       "back after them, summed over the ranks; {}; {:.0f} rounds of the walk (by where the "
       "placements' cells are: the rounds' most triangles a rank's cells receive, summed, "
       "{:.0f}, the most in all {:.0f}), {:.0f} placements above a chunk, each a round "
-      "of its own)",
+      "of its own){}",
       held_3d, distinct.size(), rows_3d, index.rows.size(), given_3d / 1e9, chunk_words,
-      rounds.rounds, rounds.load[0], rounds.load[1], rounds.above));
+      rounds.rounds, rounds.load[0], rounds.load[1], rounds.above,
+      LibraryChangedWords(rounds.refused_by_hash)));
   PrintStoredModelsParts(comm, rounds, parts);
   auto placement_contacts =
       PlacementContactCounts(served, parts, comm,
@@ -1310,6 +1311,7 @@ ServedEnergies ServeEnergies(mfem::ParMesh &mesh, const ServingRoute &route,
   StoreIndex section_rows;  // M2: the index rows of those builds (collective), their files
   std::map<std::string, EntryFiles> section_files;  // the root's (no entry.json opened)
   double rows_sections = 0.0;
+  std::array<double, 2> refused_sections = {0.0, 0.0};  // by each hash check (CCP-R87)
   try
   {
     section_rows = IndexRowsOfNames(index, route.checked, {names.begin(), names.end()},
@@ -1317,6 +1319,7 @@ ServedEnergies ServeEnergies(mfem::ParMesh &mesh, const ServingRoute &route,
     rows_sections = static_cast<double>(section_rows.rows.size());
     HoldEntries(sections, route.store, section_rows, {names.begin(), names.end()}, options,
                 &section_files);
+    refused_sections = HashRefusedBuilds(sections);
     section_files.clear();
     for (std::size_t i = 0; i < local.size(); i++)
     {
@@ -1365,6 +1368,11 @@ ServedEnergies ServeEnergies(mfem::ParMesh &mesh, const ServingRoute &route,
   auto held_sections = static_cast<double>(sections.builds.size());  // M1's count
   Mpi::GlobalSum(1, &held_sections, comm);
   Mpi::GlobalSum(1, &rows_sections, comm);
+  Mpi::GlobalSum(2, refused_sections.data(), comm);
+  if (const auto words = LibraryChangedWords(refused_sections); !words.empty())
+  {
+    Mpi::Warning(comm, "identification v2, the section pass{}", words);
+  }
   part_lap = std::chrono::steady_clock::now();
   const StationWalkSettings walk = {kInFaceToleranceOverR * R * ls, kDeltaOutOverR * R * ls,
                                     ls, settings.models.t_um};
@@ -1422,8 +1430,9 @@ ServedEnergies ServeEnergies(mfem::ParMesh &mesh, const ServingRoute &route,
   stage(fmt::format(
       "the section pass (the runs over the ranks; sections held {:.0f} summed "
       "over the ranks, {} distinct; index rows held {:.0f} summed over the ranks; "
-      "{:.3f} GB given back after them, summed over the ranks)",
-      held_sections, run_distinct.size(), rows_sections, given_sections / 1e9));
+      "{:.3f} GB given back after them, summed over the ranks){}",
+      held_sections, run_distinct.size(), rows_sections, given_sections / 1e9,
+      LibraryChangedWords(refused_sections)));
   PrintSectionPassParts(comm, part_s);
   // THE CANONICAL GATHER; a fallback owner's runs at its fallback's parts only.
   ServedEnergies out;

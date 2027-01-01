@@ -423,6 +423,12 @@ std::string ModelMalformed(const StoredBuild &build)
   return {};
 }
 
+// THE TABLES' WORD OF A PLACEMENT LEFT RAW BECAUSE THE SERVING REFUSED ITS BUILD BY A HASH
+// CHECK (kHashChecks; ruling CCP-R87: a designer-visible word is the user's to choose; the
+// stage's line names the check): the existing word for both, on this one line.
+const std::map<std::string, std::string> kHashRefusalTableWord = {
+    {kHashChecks[0], "STAMP"}, {kHashChecks[1], "STAMP"}};
+
 }  // namespace
 
 void TakeStoredModel(ServedPlacement &sp, HeldEntries &held, const fs::path &store,
@@ -456,7 +462,12 @@ void TakeStoredModel(ServedPlacement &sp, HeldEntries &held, const fs::path &sto
       out.by = ServedBy::kSectionUnanchored, out.word = kNoSharedGroupWord;
       return;
     }
-    out.by = ServedBy::kRaw, out.word = (!built && not_built) ? "NOT-BUILT" : "STAMP";
+    const auto hash = std::find_if(w.begin(), w.end(), [](const std::string &x)
+                                   { return kHashRefusalTableWord.contains(x); });
+    out.by = ServedBy::kRaw;
+    out.word = (hash != w.end())       ? kHashRefusalTableWord.at(*hash)
+               : (!built && not_built) ? "NOT-BUILT"
+                                       : "STAMP";
     return;
   }
   const ServedCandidate &c = sp.candidates[static_cast<std::size_t>(sp.taken)];
@@ -780,8 +791,17 @@ ServeStoredModels(mfem::ParMesh &mesh, std::vector<ServedPlacement> &block,
     error = std::string(e.what()) + "\n";
   }
   StopOnAnyRank(comm, error);
+  // THE LIBRARY CHANGED UNDER THE RUN (ruling CCP-R87): the builds refused by a hash check,
+  // counted on every rank and said once (a warning; the stage's line names them too).
+  std::array<double, 2> refused_by_hash = HashRefusedBuilds(held);
+  Mpi::GlobalSum(2, refused_by_hash.data(), comm);
+  if (const auto words = LibraryChangedWords(refused_by_hash); !words.empty())
+  {
+    Mpi::Warning(comm, "identification v2, the stored models{}", words);
+  }
   // THE RUN'S ROUNDS (ScheduleRounds: by where the applied placements' cells are).
   ChunkRounds made;
+  made.refused_by_hash = refused_by_hash;
   made.high_water_before = high_water, made.lines = settings.walk.record_visits;
   made.budget = static_cast<double>(settings.triangle_budget);
   const auto chunks = RoundsOfBlocks(mesh, block, out, held, settings, made);
