@@ -78,9 +78,16 @@ struct KeptIndex
   std::vector<std::int32_t> sub_chain, sub_seg;
   std::vector<Cell> cell;
   std::vector<std::int64_t> id;  // the triangles in the cells' order
-  // Calls f(triangle) for every triangle of every leaf whose box meets the closed box.
+  // THE METAL BY LAYER: after the tree over every kept triangle (cell 0, id[0, n)), one
+  // tree per layer over that layer's metal triangles (metal_kind set), built by the same
+  // rule, its cells and ids appended after the whole tree's; metal_layer holds those layers
+  // in increasing order and metal_root[i] the root cell of metal_layer[i]'s tree.
+  std::vector<std::int32_t> metal_layer;
+  std::vector<std::size_t> metal_root;
+  // Calls f(triangle) for every triangle of every leaf whose box meets the closed box, in
+  // the tree whose root cell is root (0: the tree over every kept triangle).
   template <typename F>
-  void Visit(const Point3 &lo, const Point3 &hi, F &&f) const;
+  void Visit(const Point3 &lo, const Point3 &hi, F &&f, std::size_t root = 0) const;
 };
 
 KeptIndex BuildKeptIndex(const EdgeClassification &classification, const ChainSet &chains,
@@ -106,13 +113,13 @@ bool OuterFaceNear(const KeptIndex &index, const KeptDevice &device, const Point
                    double a, std::uint8_t cls);
 
 template <typename F>
-void KeptIndex::Visit(const Point3 &lo, const Point3 &hi, F &&f) const
+void KeptIndex::Visit(const Point3 &lo, const Point3 &hi, F &&f, std::size_t root) const
 {
   std::array<std::size_t, 256> stack;
   std::size_t depth = 0;
-  if (!cell.empty())
+  if (root < cell.size())
   {
-    stack[depth++] = 0;
+    stack[depth++] = root;
   }
   while (depth > 0)
   {
