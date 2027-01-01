@@ -330,7 +330,7 @@ std::string PlacingEstimateLine(const FieldPlacingSummary &summary, std::size_t 
   std::string out = fmt::format(
       "Identification v2 stored models by the solved field: field {}: what the owners not "
       "placed would have added, D +- {:g} s as a share of the corrected total (an estimate "
-      "by the sample, not a proved bound):",
+      "by the sample, not a bound):",
       F, kPlacingIntervalMultiple);
   for (std::size_t T = 0; T < kServedTypes; T++)
   {

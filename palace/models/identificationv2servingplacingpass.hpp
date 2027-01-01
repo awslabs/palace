@@ -92,10 +92,11 @@ std::string PlacingEstimateLine(const FieldPlacingSummary &summary, std::size_t 
 // THE ROW'S CASE (a Type's total, a target entry; the one decision the words, the log line
 // and palace.json read): kNoneOnRow where no owner not placed holds the row's region
 // (`holds_not_placed`: energy or area not 0 in the key's ledger, whatever its thin energy):
-// its energy loses exactly 0; kEstimated where the sample carries the estimate, n = (D /
-// s)^2
-// >= kPlacingCochranCount (PlacingEffectiveSampled); kNotEstimated otherwise (no estimate;
-// the thin energy not placed, exact, is no bound of the loss: that energy's correction).
+// its energy loses exactly 0; kEstimated where at least kPlacingCochranCount effective
+// owners were drawn on the row (PlacingEffectiveSampled): an estimate, not a bound, which
+// can miss where an owner not drawn carries a large share of the loss; kNotEstimated
+// otherwise (no estimate; the thin energy not placed, exact, is no bound of the loss: that
+// energy's correction).
 enum class PlacingRowCase : std::uint8_t
 {
   kNoneOnRow = 1,

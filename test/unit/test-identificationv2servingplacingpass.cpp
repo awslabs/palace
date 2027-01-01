@@ -411,14 +411,14 @@ TEST_CASE(
 }
 
 TEST_CASE("IdentificationV2 placing pass: a row's three cases by known answer: none on it, "
-          "the estimate where the sample carries it, else not estimated (thin energy 0 or "
-          "not)",
+          "the estimate where 25 effective owners were drawn, else not estimated (thin "
+          "energy 0 or not)",
           "[identificationv2][Serial]")
 {
   // SA: thin 0.2 J not placed, no sampled owner on it (s = 0): not estimated; MS: nothing
   // not placed: none on it (exact 0); MA: an owner not placed holds its region at thin
   // energy 0 (served all the same), s = 0: not estimated, never '0 +- 0'. Entry 0: thin
-  // 0.03 J, s = 0, N_e 0.3; entry 1: D 1, s 0.1 (n = 100: carried).
+  // 0.03 J, s = 0, N_e 0.3; entry 1: D 1, s 0.1 (n = 100: estimated).
   FieldPlacingSummary h;
   h.acted = true, h.owners = 4096, h.kept = 4000, h.sampled = 3, h.not_placed = 93;
   h.near_edge = {10.0, 10.0, 1.0}, h.thin_not_placed = {0.2, 0.0, 0.0};
@@ -521,7 +521,7 @@ TEST_CASE(
         PlacingRowCase::kNotEstimated);
   CHECK(PlacingRowCaseOf(drawn(std::vector<double>(26, 2.0)), true) ==
         PlacingRowCase::kEstimated);
-  // THE BOUNDARY: n = 25 exactly is carried, one ulp below is not.
+  // THE BOUNDARY: n = 25 exactly is estimated, one ulp below is not.
   CHECK(PlacingRowCaseOf(PlacingEstimate{5.0, 1.0}, true) == PlacingRowCase::kEstimated);
   CHECK(PlacingRowCaseOf(PlacingEstimate{-5.0, 1.0}, true) == PlacingRowCase::kEstimated);
   CHECK(PlacingRowCaseOf(PlacingEstimate{std::nextafter(5.0, 0.0), 1.0}, true) ==
@@ -536,7 +536,7 @@ TEST_CASE(
   const PlacingEstimate cancel = drawn(mixed);
   CHECK((cancel.D == 0.0 && cancel.s > 0.0));
   CHECK(PlacingRowCaseOf(cancel, true) == PlacingRowCase::kNotEstimated);
-  // NOT A NUMBER: never carried.
+  // NOT A NUMBER: never estimated.
   CHECK(PlacingRowCaseOf(PlacingEstimate{std::nan(""), 1.0}, true) ==
         PlacingRowCase::kNotEstimated);
   CHECK(PlacingRowCaseOf(PlacingEstimate{1.0, std::nan("")}, true) ==

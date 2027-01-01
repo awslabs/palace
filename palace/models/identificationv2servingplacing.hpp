@@ -165,15 +165,17 @@ FieldPlacing PlaceByEnergy(std::span<const owners::OwnerKey> keys,
 // under Poisson sampling: D is unbiased and s^2 is an unbiased estimate of its variance).
 // `delta`: `columns` an owner (owner o's column c at o * columns + c), what the full route
 // books for the owner into the total minus the owner's thin energy in it; read for the
-// sampled owners only. The run prints D +- kPlacingIntervalMultiple s where the sample
-// carries it (PlacingRowCaseOf: at least kPlacingCochranCount effective sampled owners).
+// sampled owners only. The run prints D +- kPlacingIntervalMultiple s only where at least
+// kPlacingCochranCount effective owners were drawn on the row (PlacingRowCaseOf): an
+// estimate, not a bound, which can miss where an owner not drawn carries a large share of
+// the loss.
 // Were s the true spread, Chebyshev's inequality would put the missing part within 5 of
 // them of D with a probability of at least 1 - 1/25 = 96 % whatever the owners' terms; s is
 // estimated from the same sampled owners, so the interval's reliability is measured, not
 // proved (every total inside it on two full chips; 87 to 98 % on small test windows over
 // 1,000 redrawn samples; weaker on few sampled owners, whose expected number is about the
-// owners left out over m, not floored by `count`; on a full chip's rows one sampled term
-// printed +- almost nothing where the row lost 667 to 44,900 times D: hence the gate).
+// owners left out over m, not floored by `count`; one sampled term at p makes D +- 5 s
+// about [-4 D, 6 D] whatever the row lost: hence the gate).
 inline constexpr double kPlacingIntervalMultiple = 5.0;
 // `near_edge`: the row's own near-edge energy (J; the Type's N_T, the entry's N_e, the
 // box's N_b), which the row's statement reads its thin energy not placed against;

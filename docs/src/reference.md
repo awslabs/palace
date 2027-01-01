@@ -3878,13 +3878,15 @@ weaker where few owners are sampled; the expected sample is about the number of 
 line leaves out over 32, whatever the number of 3D owners. One draw serves every field (the
 hash reads the owner alone), so the fields' estimates are not independent: summing over
 fields (modes, frequencies, sources), add their spreads s, not in quadrature. THE ESTIMATE
-IS PRINTED ONLY WHERE THE SAMPLE CARRIES IT: n = (D/s)² ≥ 25, n the effective number of
-sampled owners on the row (the number of equally weighted owners that would give the
-estimate the same relative spread: 1 where a single owner was drawn, however many the row
-holds). The 25 is Cochran's rule for an interval from an estimated variance (n > 25 G₁²:
+IS PRINTED ONLY WHERE AT LEAST 25 EFFECTIVE OWNERS WERE DRAWN ON THE ROW: n = (D/s)² ≥ 25,
+n the effective number of sampled owners on the row (the number of equally weighted owners
+that would give the estimate the same relative spread: 1 where a single owner was drawn,
+however many the row holds). IT IS AN ESTIMATE, NOT A BOUND: it can miss where an owner
+that was not drawn carries a large share of the loss, which no count of the drawn owners
+can see. The 25 is Cochran's rule for an interval from an estimated variance (n > 25 G₁²:
 the estimator's skewness at most 1/5), read for the sample's draw: an owner drawn at
-probability p weighs 1/p, and with one such term D ± 5 s is [-4 D, 6 D] whatever the row
-lost (on a full chip, rows that lost 667 to 44,900 times D). In
+probability p weighs 1/p, and with one such term D ± 5 s is about [-4 D, 6 D] whatever the
+row lost. In
 `palace.json` as
 `Placing` of the field or source (`Owners3D`, `Kept`, `Sampled`, `NotPlaced`; per type
 `NearEdge`, `ThinNotPlaced`, `Estimate`, `Spread`; per target entry `Entry`, `Boxed`,
@@ -3901,7 +3903,8 @@ alone. EACH ROW (a type's total, a target row) READS ONE OF THREE CASES: NONE ON
 where no owner not placed holds the row's region (energy or area in the field's own
 reading, whatever its thin energy: a region of thin energy 0 can still be served, as MA's
 often is): its energy loses exactly 0 (`EstimatedBySample` false, `Estimate` and `Spread`
-0); THE ESTIMATE D ± 5 s where the sample carries it (`EstimatedBySample` true); else NOT
+0); THE ESTIMATE D ± 5 s where at least 25 effective owners were drawn on the row
+(`EstimatedBySample` true; an estimate that can miss, not a bound); else NOT
 ESTIMATED BY THE SAMPLE: it prints n, its thin energy not placed as a share of the row's
 energy and of its own near-edge energy (the rule holds the latter at most 1e-4), and that
 this is no bound of the loss, which is that thin energy's correction (larger or smaller
