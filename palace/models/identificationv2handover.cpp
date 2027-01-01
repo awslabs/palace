@@ -541,8 +541,8 @@ struct Round3D
   std::vector<std::exception_ptr> stop;
 };
 
-// Owner o's pairs: by Pairs3D with its finders where the batch holding it was read, else
-// by Pairs3D on the root; its finders freed as taken.
+}  // namespace
+
 std::vector<LibraryLookup::Pair3D> PairsOf(const LibraryLookup &lookup,
                                            const LookupOwner3D &owner, std::size_t o,
                                            Finders3D &finders)
@@ -558,6 +558,9 @@ std::vector<LibraryLookup::Pair3D> PairsOf(const LibraryLookup &lookup,
   const std::vector<Finder3D> of = std::move(finders.of[o - finders.lo]);
   return of.empty() ? std::vector<LibraryLookup::Pair3D>{} : lookup.Pairs3D(owner, of);
 }
+
+namespace
+{
 
 // The round from owner lo: owners listed until their pairs fill kSpreadCallBytes; with
 // more than one rank, the next batch of finders read where an owner is past `finders`.

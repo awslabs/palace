@@ -360,6 +360,12 @@ struct Finders3D
 Finders3D ReadFinders3D(const LibraryLookup &lookup, std::span<const LookupOwner3D> owners,
                         std::size_t lo, const RootSpread &spread);
 
+// Owner o's pairs: by Pairs3D with its finders where `finders` was read and holds o (its
+// Searches3D exception raised), else by Pairs3D on the root; its finders freed as taken.
+std::vector<LibraryLookup::Pair3D> PairsOf(const LibraryLookup &lookup,
+                                           const LookupOwner3D &owner, std::size_t o,
+                                           Finders3D &finders);
+
 // The kernel of SpreadKind::kFinders3D: one owner's packed problem (PackProblem3D) to the
 // count of its readings and each reading's finder (V, Psi, Oc); a problem that fails its
 // check (CheckProblem3D) is refused.

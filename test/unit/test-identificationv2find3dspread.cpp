@@ -535,12 +535,32 @@ TEST_CASE("IdentificationV2 find3d spread: the owners' finders read over the ran
     CHECK_THROWS_AS(Finders3DKernel(bad.out), std::runtime_error);
     CHECK_THROWS_AS(spread.Run(SpreadKind::kFinders3D, {w.out, bad.out}), SpreadFailure);
     // A batch whose call cannot be made (another call's replies owed): not read, its extent
-    // kept, so that its owners are searched on the root once each.
+    // kept, so that its owners are searched on the root once each: Pairs3D's pairs and
+    // stops (PairsOf), for every owner of its extent.
     const std::vector<std::string> other = {w.out};
     SpreadCall open(spread, SpreadKind::kFinders3D, other);
-    const Finders3D f = ReadFinders3D(lookup, Owners(40), 0, spread);
+    const std::vector<LookupOwner3D> owners = Owners(40);
+    Finders3D f = ReadFinders3D(lookup, owners, 0, spread);
     CHECK((!f.read && f.hi == 40 && f.of.empty() && f.stop.empty()));
     CHECK(open.Results() == std::vector<std::string>{reply});
+    std::size_t paired = 0;
+    for (std::size_t o = f.lo; o < f.hi; o++)
+    {
+      INFO("owner " << o);
+      std::vector<LibraryLookup::Pair3D> pairs;
+      try
+      {
+        pairs = lookup.Pairs3D(owners[o]);
+      }
+      catch (const LookupInputError &)
+      {
+        CHECK_THROWS_AS(PairsOf(lookup, owners[o], o, f), LookupInputError);
+        continue;
+      }
+      CHECK(SamePairs(PairsOf(lookup, owners[o], o, f), pairs));
+      paired += !pairs.empty();
+    }
+    CHECK(paired > 0);  // owners with pairs among them
   }
   spread.Finish();
 }
