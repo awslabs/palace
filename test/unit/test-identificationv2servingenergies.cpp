@@ -2117,12 +2117,13 @@ TEST_CASE(
   };
   REQUIRE(serve().empty());
   Mpi::GlobalMax(2, at.data(), comm);
-  REQUIRE((at[0] >= 0 && at[1] >= 0));
+  const std::array<int, 2> highest = at;  // `at` is written again by the planted passes
+  REQUIRE((highest[0] >= 0 && highest[1] >= 0));
   const std::array<std::string, 2> words = {"a piece's values refused here",
                                             "a station's reading refused here"};
   for (planted = 1; planted <= 2; planted++)
   {
-    where = at[planted - 1];
+    where = highest[planted - 1];
     CAPTURE(planted, where);
     CHECK(serve() == "IDENTIFICATION v2 STOP in the serving: the sections at their "
                      "stations: " +
