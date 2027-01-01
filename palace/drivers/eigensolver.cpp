@@ -1016,10 +1016,10 @@ EigenSolver::Solve(const std::vector<std::unique_ptr<Mesh>> &mesh) const
       }
     }
   }
-  const bool stage_eigenvectors = post_op.WillWriteFields();
-  // Field output can construct large libCEED visualization operators. Only in that case,
-  // stage the converged eigenvectors in host memory so the eigensolver and matrices can
-  // release their device allocations before postprocessing.
+  const bool stage_eigenvectors =
+      post_op.WillWriteFields() || mfem::Device::Allows(mfem::Backend::DEVICE_MASK);
+  // On GPU or with field output, stage the converged eigenvectors in host memory so the
+  // eigensolver and matrices can be released before postprocessing.
   std::vector<std::vector<std::complex<double>>> eigenvectors;
   if (stage_eigenvectors)
   {
