@@ -17,6 +17,7 @@
 #include "linalg/mumpsschur.hpp"
 #include "linalg/nesteddissection.hpp"
 #include "linalg/schursolver.hpp"
+#include "utils/memoryreporting.hpp"
 
 namespace palace
 {
@@ -90,8 +91,11 @@ public:
 
   // Sets the processes of each leaf from the next factorization on (replicated; at least
   // one each, all in all), as contiguous ranges in the order of the leaves' first
-  // processes.
-  void RebalanceLeaves(const std::vector<int> &processes);
+  // processes, if every node then holds them within fraction of its memory: its processes'
+  // memory with MUMPS's estimates of their leaves' factorizations, from the leaves'
+  // analyses on their new processes. Else they stay on their processes.
+  void RebalanceLeaves(const std::vector<int> &processes,
+                       double fraction = memory_reporting::kNodeMemoryFraction);
 
   // The processes of each leaf in proportion to its share of the work (the seconds of its
   // first factorization times its processes) or of the growth of the peak memory (bytes),
@@ -175,9 +179,13 @@ private:
   // The values of the leaf entries this process gives MUMPS, in order. Collective.
   std::vector<T> LeafValues() const;
 
-  // Makes the partial factorization of the leaf this process factors, in the tree's order
-  // of its interior. Collective.
-  void MakeLeaf();
+  // Makes the partial factorization of the leaf this process factors (or its analysis
+  // alone, without factor), in the tree's order of its interior. Collective.
+  void MakeLeaf(bool factor = true);
+
+  // Moves the leaves onto processes (see RebalanceLeaves) and makes them there, without
+  // factor their analyses alone. Collective.
+  void PlaceLeaves(std::vector<int> &&processes, bool factor);
 
   MPI_Comm comm, leaf_comm = MPI_COMM_NULL;
   int mb, nk, ns = 0, num_leaves = 1, levels = 0, leaf_depth = 0;
@@ -198,9 +206,11 @@ private:
 
   // The leaves, in the order of their first processes: node, parent (-1 for a tree of one
   // leaf), depth, interior rows, and processes (those of their rows at first, then
-  // contiguous ranges; pending, the count of the next factorization), and each node's leaf
-  // (-1 if internal). home_leaf holds this process's rows, work_leaf is the one it factors.
+  // contiguous ranges; pending, the count of the next factorization, within
+  // pending_fraction of the nodes' memory), and each node's leaf (-1 if internal).
+  // home_leaf holds this process's rows, work_leaf is the one it factors.
   std::vector<int> leaf_node, leaf_parent, leaf_depths, leaf_np, pending, leaf_of;
+  double pending_fraction = 0.0;
   std::vector<std::vector<int>> leaf_ranks;
   std::vector<long long> leaf_rows;
   int home_leaf = 0, work_leaf = 0, home_first = 0;
@@ -305,13 +315,6 @@ using ComplexHierarchicalSchurSolver = HierarchicalSchurSolverT<std::complex<dou
 
 #endif
 
-// The trailing block from row and column offset of a symmetric matrix on a grid (F, the
-// local part of this process, of which the lower triangle is referenced), to the processes
-// of a grid of its size: the local part there, both triangles. Collective on comm.
-template <typename T>
-std::vector<T> ReleaseTrailing(MPI_Comm comm, const BlockCyclicGrid &from,
-                               const std::vector<T> &F, int offset,
-                               const BlockCyclicGrid &to);
 
 // The Schur complement onto B of a symmetric [V, B] of nv + nb rows (F, the local part,
 // taken, its lower triangle referenced), V eliminated as a front: the local part on the

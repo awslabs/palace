@@ -8841,10 +8841,9 @@ void CheckEliminateLeadingBlr()
     BlrStats st;
     const auto S = target.GatherToRoot(
         EliminateLeadingBlr(grid, std::move(F), nv, nborder, tol, target, &st));
-    long long counts[3] = {st.compressed, st.dense, st.dropped};
-    double entries[2] = {st.stored_entries, st.dense_entries};
-    Mpi::GlobalSum(3, counts, comm);
-    Mpi::GlobalSum(2, entries, comm);
+    auto &[counts, entries] = st;
+    Mpi::GlobalSum(3, counts.data(), comm);
+    Mpi::GlobalSum(2, entries.data(), comm);
     stored.push_back(static_cast<long long>(entries[0]));
     // The errors and scales of the bulk and of all of S.
     double err[4] = {0.0, 0.0, 0.0, 0.0};
@@ -9052,7 +9051,8 @@ TEST_CASE("HierarchicalSchurSolver with its factors kept solves as MUMPS does",
   // over, and refactored; for K + M scaled, complex symmetric and real symmetric positive
   // definite, and K - sigma_d (1 - 0.01i) M, whose fronts take 2 x 2 pivots (blocks of 16),
   // also with the leaves in block low-rank form within 1e-14 (the fronts are dense); with
-  // leaves of one process, and of two, rebalanced onto other processes and refactored.
+  // leaves of one process, and of two, rebalanced onto other processes and refactored, and
+  // kept there by a rebalance that no node can hold.
   const int nx = GENERATE(4, 12), leaf_procs = GENERATE(1, 2);
   CAPTURE(nx, leaf_procs);
   auto pmesh = MakeSplitCube(nx);
@@ -9226,6 +9226,18 @@ TEST_CASE("HierarchicalSchurSolver with its factors kept solves as MUMPS does",
       }
       CHECK(engine.LeafProcesses() == ((Mpi::Rank(comm) < nl - 1) ? 1 : nranks - (nl - 1)));
       check("rebalanced");
+      engine.RebalanceLeaves(std::vector<int>(processes.rbegin(), processes.rend()), -1.0);
+      for (auto *f : {static_cast<SchurFactorization<T> *>(&engine),
+                      static_cast<SchurFactorization<T> *>(&mumps)})
+      {
+        for (auto &v : f->Values())
+        {
+          v *= T(2.0);
+        }
+        f->Refactor();
+      }
+      CHECK(engine.LeafProcesses() == ((Mpi::Rank(comm) < nl - 1) ? 1 : nranks - (nl - 1)));
+      check("kept on their processes");
     }
   };
   run(1.0, std::complex<double>(1.0, 0.1), false);
@@ -9385,7 +9397,7 @@ TEST_CASE("HierarchicalSchurSolver near a resonance of a leaf", "[substructure][
 }
 
 TEST_CASE("HierarchicalSchurSolver near a resonance of a separator",
-          "[substructure][Parallel]")
+          "[substructure][Parallel][Regression]")
 {
   // K - sigma M on the split cube (H1, order 2), with a face as the Schur variables and
   // leaves of one process; sigma at the smallest eigenvalue of the interior pencil of the
@@ -9394,7 +9406,8 @@ TEST_CASE("HierarchicalSchurSolver near a resonance of a separator",
   // complement onto it, is then near singular, and its elimination pivots within blocks of
   // the grid's block size (see EliminateFront); the leaves below it, and the environment as
   // a whole, are not resonant there, so MUMPS's Schur complement of the same entries is the
-  // reference. From 3 processes, where the tree has nodes below the root.
+  // reference. From 3 processes, where the tree has nodes below the root (a regression
+  // case, so that CI runs it on more than the 2 processes of its unit tests).
   auto pmesh = MakeSplitCube(8);
   mfem::H1_FECollection fec(2, 3);
   mfem::ParFiniteElementSpace fes(pmesh.get(), &fec);

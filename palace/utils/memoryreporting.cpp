@@ -149,13 +149,17 @@ long GetNodeMemoryLimit()
   return limit;
 }
 
-bool NodeMemoryAllows(long extra, double fraction, MPI_Comm comm)
+double NodeMemoryShare(long bytes, MPI_Comm comm)
 {
-  const auto use = ComputeNodeMemoryStats("", GetPeakMemory() + extra, comm);
+  const auto use = ComputeNodeMemoryStats("", bytes, comm);
   long limit = GetNodeMemoryLimit();
   Mpi::GlobalMin(1, &limit, comm);
-  return limit <= 0 ||
-         static_cast<double>(use.max) <= fraction * static_cast<double>(limit);
+  return (limit > 0) ? static_cast<double>(use.max) / static_cast<double>(limit) : 0.0;
+}
+
+bool NodeMemoryAllows(long extra, double fraction, MPI_Comm comm)
+{
+  return NodeMemoryShare(GetPeakMemory() + extra, comm) <= fraction;
 }
 
 std::string FormatBytes(double bytes)
