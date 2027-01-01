@@ -125,15 +125,18 @@ struct ServedBuildRecords
   std::map<std::string, std::optional<MaRecord>> ma;
   std::map<std::string, StoredEntryName> entry;
 };
-// THE SERVED BUILDS NOT YET HELD READ OVER THE RANKS (collective): the builds of the served
-// records of `served` absent from `held` (the root's list in the order met), the i-th read
-// JSON-only by rank i mod the ranks (ReadStoredBuild, MaRecordOf; the index on the root
-// alone, a rank's rows by IndexRowsOfNames); a build the route keeps the checked files of
-// (the section pass served it from them) read from them, opening no entry.json, whatever
-// its row says now; the answers kept on the root with each
-// build's index list and key. A held store other than route.store, a build not in the
-// index or refused at its read, an answer naming no listed build or a listed build left
-// unanswered: std::logic_error on every rank. Its stage line.
+// THE SERVED BUILDS NOT YET HELD (collective): the builds of the served records of `served`
+// absent from `held` (the root's list in the order met). A 3D build the route's checked
+// entries hold is answered on the root from them (its MA record by MaRecordOf of the
+// convergence and the key the store read checked before the solve: no file is read for it,
+// so a library changed under the run changes nothing of it; ruling CCP-R87). The others,
+// the i-th read JSON-only by rank i mod the ranks (ReadStoredBuild, MaRecordOf; the index
+// on the root alone, a rank's rows by IndexRowsOfNames); a build the route keeps the
+// checked files of (the section pass served it from them) read from them, opening no
+// entry.json, whatever its row says now; the answers kept on the root with each build's
+// index list and key. A held store other than route.store, a build not in the index or
+// refused at its read, an answer naming no listed build or a listed build left unanswered:
+// std::logic_error on every rank. Its stage line.
 void ReadServedBuildRecords(MPI_Comm comm, const ServingRoute &route,
                             const StoreReadOptions &options, const ServedEnergies &served,
                             ServedBuildRecords &held);

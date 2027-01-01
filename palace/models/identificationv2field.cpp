@@ -1952,7 +1952,18 @@ CheckedEntry CheckedEntryOf(const StoredBuild &build)
   const json &e = build.entry;
   const json &b = (e.is_object() && e.contains("box_of")) ? e.at("box_of") : json();
   const bool named = b.is_object() && b.contains("parent") && b.at("parent").is_string();
-  return {build.row.entry_json_sha256, named ? b.at("parent").get<std::string>() : "", {}};
+  CheckedEntry checked{build.row.entry_json_sha256,
+                       named ? b.at("parent").get<std::string>() : "",
+                       {},
+                       {},
+                       {}};
+  if (build.row.family == "3D")  // what its records read, from the bytes checked (G2)
+  {
+    checked.key = build.row.key;
+    checked.convergence =
+        (e.is_object() && e.contains("convergence")) ? e.at("convergence") : json();
+  }
+  return checked;
 }
 
 void KeepEntryFiles(CheckedEntries &checked, const fs::path &store,

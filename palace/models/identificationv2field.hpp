@@ -222,11 +222,17 @@ StoredBuild ReadStoredBuild(const fs::path &store, const StoreIndex &index,
 // the entry_json_sha256 its row pins (its entry.json checked against it at the read, R2),
 // the box parent that entry.json names in box_of ("" where box_of is null) and, for the
 // builds the section pass may hold, the entry's files as the read had them: what
-// IndexRowsOfNames answers from, so that no rank opens an entry.json for it.
+// IndexRowsOfNames answers from, so that no rank opens an entry.json for it; for a 3D
+// build, its row's key and its entry.json's `convergence` (what the served builds' records
+// read: ReadServedBuildRecords answers a 3D build from them on the root, reading no file
+// after the solve; ruling CCP-R87 (G2)); nullopt for a section (its records read its
+// files).
 struct CheckedEntry
 {
   std::string sha256, parent;
   std::optional<EntryFiles> files;
+  std::string key;
+  std::optional<nlohmann::json> convergence;
 };
 using CheckedEntries = std::map<std::string, CheckedEntry>;
 

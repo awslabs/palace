@@ -171,6 +171,7 @@ void ReadServedBuildRecords(MPI_Comm comm, const ServingRoute &route,
   const auto rank = static_cast<std::size_t>(Mpi::Rank(comm));
   const std::string site = "the consistent total and MA's numbers: ";
   std::vector<std::string> names;  // the served builds not yet held, in the order met
+  std::size_t answered = 0;        // of them, the 3D builds answered on the root (G2)
   std::string local_error, bytes;
   try
   {
@@ -194,10 +195,22 @@ void ReadServedBuildRecords(MPI_Comm comm, const ServingRoute &route,
       const ServedRecord &record = served.records[k];
       const std::string &name =
           RecordServed(record.record) ? ServedBuildOf(record, served) : std::string();
-      if (!name.empty() && held.ma.count(name) == 0 && seen.insert(name).second)
+      if (name.empty() || held.ma.count(name) > 0 || !seen.insert(name).second)
       {
-        names.push_back(name), bytes += name, bytes += '\n';
+        continue;
       }
+      // A 3D BUILD from its checked entry, on the root (ruling CCP-R87, G2): what the store
+      // read checked before the solve, from which the stage served it: no file read now.
+      const auto c = route.checked.find(name);
+      if (c != route.checked.end() && c->second.convergence)
+      {
+        held.ma.emplace(
+            name, MaRecordOf(nlohmann::json{{"convergence", *c->second.convergence}}));
+        held.entry[name] = {"Entries3D", c->second.key, name};
+        answered++;
+        continue;
+      }
+      names.push_back(name), bytes += name, bytes += '\n';
     }
   }
   catch (const std::exception &e)
@@ -317,8 +330,9 @@ void ReadServedBuildRecords(MPI_Comm comm, const ServingRoute &route,
   StopOnAnyRank(comm, local_error);
   PrintServingStage(comm,
                     fmt::format("the served builds' records (MA's and the stored entries'; "
-                                "{} read over the ranks, {} held for the run)",
-                                names.size(), held.ma.size()),
+                                "{} read over the ranks, {} from the store read's checked "
+                                "entries, {} held for the run)",
+                                names.size(), answered, held.ma.size()),
                     started);
 }
 
