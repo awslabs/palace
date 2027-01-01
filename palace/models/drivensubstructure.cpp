@@ -766,6 +766,7 @@ void DrivenSubstructure::Factor(Side &side, double omega, int ny,
     options.space = &space_op.GetNDSpace().Get();
     options.attributes = env.attrs;
     options.leaf_rows = leaf_rows;
+    options.order = order;
     options.border = ny;
     if (side.real)
     {
@@ -805,6 +806,7 @@ MPI_Comm DrivenSubstructure::GetComm() const
 void DrivenSubstructure::Condense(double omega, int ny, const VectorFunction &vector)
 {
   MFEM_VERIFY(!online, "An online substructure has no environment to condense!");
+  env_omega = omega;
   if (!env.schur && !env.schur_real)
   {
     // The pattern first, so that the assembled operators are released before the
@@ -884,6 +886,31 @@ ComplexVector Masked(const ComplexVector &b, const std::vector<char> &mask,
 }
 
 }  // namespace
+
+std::vector<EnvironmentModes::Mode>
+DrivenSubstructure::Modes(double omega, const EnvironmentModes::Options &opts,
+                          const EnvironmentModes::VectorFunction &vector, int num_vectors,
+                          EnvironmentModes::Statistics *stats)
+{
+  MFEM_VERIFY(!online && (env.schur || env.schur_real) && expand,
+              "The environment's modes need its factors, kept with expand!");
+  MFEM_VERIFY(omega == env_omega, "The environment's modes need its factorization at "
+                                  "their shift, that of its last condensation!");
+  const EnvironmentModes::InteriorSolve solve =
+      [this](const ComplexVector &x, ComplexVector &y)
+  {
+    if (env.real)
+    {
+      SolveRealEnvironment(x, {}, y);
+    }
+    else
+    {
+      env.schur->SolveInternal({&x}, {&y});
+    }
+  };
+  return EnvironmentModes::Solve(space_op, iface, solve, omega, opts, vector, num_vectors,
+                                 stats);
+}
 
 void DrivenSubstructure::ExpandEnvironment(const ComplexVector &b, ComplexVector &E)
 {
@@ -1246,6 +1273,8 @@ constexpr std::uint32_t kHeaderTag = ModelFile::Tag("DHED"),
                         kWeightsTag = ModelFile::Tag("DWGT"),
                         kSamplingTag = ModelFile::Tag("DSMP"),
                         kLimitedTag = ModelFile::Tag("DLIM"),
+                        kModesTag = ModelFile::Tag("DMDU"),
+                        kModesWindowTag = ModelFile::Tag("DMWN"),
                         kEnvRecordTag = substructuring::kEnvironmentRecordTag,
                         kRecordTag = ModelFile::Tag("DREC");
 
@@ -1639,6 +1668,65 @@ std::vector<std::complex<double>> DrivenSubstructureModel::Flatten(Record &&r)
   return x;
 }
 
+void DrivenSubstructureModel::ModalPart::Add(const EnvironmentModes::Mode &mode,
+                                             double omega, int num_sources,
+                                             const SubstructureInterface &iface,
+                                             MPI_Comm comm)
+{
+  MFEM_VERIFY(mode.u.size() == static_cast<std::size_t>(iface.count) &&
+                  static_cast<int>(mode.pairings.size()) >= num_sources,
+              "A mode's couplings or pairings do not match the environment!");
+  lambda.push_back(mode.lambda);
+  u.push_back(mpi::Concatenate(comm, mode.u));
+  for (int k = 0; k < num_sources; k++)
+  {
+    src.push_back(mode.pairings[k] * mode.lambda / std::complex<double>(0.0, omega));
+  }
+  port.insert(port.end(), mode.pairings.begin() + num_sources, mode.pairings.end());
+}
+
+void DrivenSubstructureModel::AddModalPart(double omega, double sign, Record &r,
+                                           MPI_Comm comm) const
+{
+  const int ne = static_cast<int>(excitations.size()), np = static_cast<int>(ports.size());
+  const auto [e0, e1] = TriangleShare(nG, comm);
+  const bool parts = !r.g.empty() || !r.h.empty() || !r.c.empty();
+  MFEM_VERIFY(r.S.size() == static_cast<std::size_t>(e1 - e0) &&
+                  (!parts || (r.g.size() == static_cast<std::size_t>(nG) * ne &&
+                              r.h.size() == static_cast<std::size_t>(nG) * np &&
+                              r.c.size() == static_cast<std::size_t>(np) * ne)),
+              "A record's parts do not match its model!");
+  for (std::size_t m = 0; m < modal.Size(); m++)
+  {
+    const std::complex<double> f = sign * modal.Pole(m, omega);
+    const auto &u = modal.u[m];
+    const auto *src = modal.src.data() + m * ne, *port = modal.port.data() + m * np;
+    auto [a, b] = TriangleEntry(nG, e0);
+    for (auto &s : r.S)
+    {
+      s += f * u[a] * u[b];
+      if (++a == nG)
+      {
+        a = ++b;
+      }
+    }
+    // x (nG x n) += f u vᵀ.
+    auto add = [&](std::vector<std::complex<double>> &x, const std::complex<double> *v)
+    {
+      for (std::size_t q = 0; q < x.size(); q++)
+      {
+        x[q] += f * u[q % nG] * v[q / nG];
+      }
+    };
+    add(r.g, src);
+    add(r.h, port);
+    for (std::size_t q = 0; q < r.c.size(); q++)
+    {
+      r.c[q] -= f * port[q % np] * src[q / np];
+    }
+  }
+}
+
 std::size_t DrivenSubstructureModel::RecordBytes() const
 {
   const auto sz = PartSizes();
@@ -1663,7 +1751,8 @@ void DrivenSubstructureModel::WriteHeader(const std::string &path, bool create) 
   {
     centers.insert(centers.end(), c.begin(), c.end());
   }
-  AppendArray(path, kHeaderTag, std::vector<int>{kVersion});
+  AppendArray(path, kHeaderTag,
+              std::vector<int>{(modal.Size() > 0) ? kModalVersion : kVersion});
   AppendArray(path, kCentersTag, centers);
   AppendArray(path, kEnvFpTag, env_fp);
   AppendArray(path, kExcitationsTag, excitations);
@@ -1706,37 +1795,55 @@ void DrivenSubstructureModel::AppendRecord(const std::string &path, const Record
       [&]() { ToRoot<T>(comm, r.S, size, kTriangleChunk, {}); });
 }
 
-void DrivenSubstructureModel::ReadHeader(const std::string &path, MPI_Comm comm)
+void DrivenSubstructureModel::WriteModes(const std::string &path) const
 {
-  const auto file = ModelFile::Read(path, comm);
-  MFEM_VERIFY(file.version > 0, "Cannot read the driven substructuring model \""
-                                    << path
-                                    << "\" (run offline first, without \"ModelFile\")!");
-  auto incomplete = [&](bool ok)
+  // Each mode: λ, u on Γ, its pairings with the sources and with the port functionals.
+  const std::size_t ne = excitations.size(), np = ports.size();
+  std::vector<std::complex<double>> x;
+  for (std::size_t m = 0; m < modal.Size(); m++)
   {
-    MFEM_VERIFY(ok, "The saved substructuring model \""
-                        << path
-                        << "\" is incomplete: rerun offline (without \"ModelFile\")!");
-  };
-  // The entries of the last record with the tag (a whole number of them).
+    x.push_back(modal.lambda[m]);
+    x.insert(x.end(), modal.u[m].begin(), modal.u[m].end());
+    x.insert(x.end(), modal.src.begin() + m * ne, modal.src.begin() + (m + 1) * ne);
+    x.insert(x.end(), modal.port.begin() + m * np, modal.port.begin() + (m + 1) * np);
+  }
+  AppendArray(path, kModesTag, x);
+  AppendArray(path, kModesWindowTag,
+              std::vector<double>{modal.lo, modal.hi, modal.band_lo, modal.band_hi,
+                                  modal.reach, modal.tol});
+}
+
+namespace
+{
+
+// The entries of the last record of a tag (a whole number of them), with incomplete(false)
+// for a missing or partial one. Collective.
+template <typename V>
+void ReadTag(const ModelFile &file, const std::string &path, MPI_Comm comm,
+             std::uint32_t tag, V &v, const std::function<void(bool)> &incomplete)
+{
+  using T = typename V::value_type;
+  const auto *r = file.Find(tag);
+  incomplete(r && r->size % static_cast<long long>(sizeof(T)) == 0);
+  const std::vector<char> p = ModelFile::ReadPayload(path, *r, comm);
+  incomplete(p.size() == static_cast<std::size_t>(r->size));
+  v.resize(p.size() / sizeof(T));
+  std::memcpy(v.data(), p.data(), p.size());
+}
+
+}  // namespace
+
+void DrivenSubstructureModel::ReadShared(const ModelFile &file, const std::string &path,
+                                         MPI_Comm comm,
+                                         const std::function<void(bool)> &incomplete,
+                                         const std::function<void(bool)> &version)
+{
   auto read = [&](std::uint32_t tag, auto &v)
-  {
-    using T = typename std::decay_t<decltype(v)>::value_type;
-    const auto *r = file.Find(tag);
-    incomplete(r && r->size % static_cast<long long>(sizeof(T)) == 0);
-    const std::vector<char> p = ModelFile::ReadPayload(path, *r, comm);
-    incomplete(p.size() == static_cast<std::size_t>(r->size));
-    v.resize(p.size() / sizeof(T));
-    std::memcpy(v.data(), p.data(), p.size());
-  };
+  { ReadTag(file, path, comm, tag, v, incomplete); };
   std::vector<int> head;
   read(kHeaderTag, head);
-  MFEM_VERIFY(head.size() == 1 && head[0] == kVersion,
-              "The saved substructuring model \""
-                  << path
-                  << "\" was written by another version of Palace: rerun offline (without "
-                     "\"ModelFile\")!");
-  std::vector<double> centers, sampling;
+  version(head.size() == 1 && (head[0] == kVersion || head[0] == kModalVersion));
+  std::vector<double> centers;
   read(kCentersTag, centers);
   incomplete(centers.size() == 9);
   for (int k = 0; k < 3; k++)
@@ -1749,6 +1856,58 @@ void DrivenSubstructureModel::ReadHeader(const std::string &path, MPI_Comm comm)
   incomplete(exc_fp.size() == kSourceFp * excitations.size());
   read(kPortsTag, ports);
   read(kPortAttributesTag, port_attributes);
+  InterfaceRecords iface;
+  incomplete(iface.Read(path, file, comm));
+  nG = iface.n;
+  sig_w = iface.width;
+  signatures = std::move(iface.signatures);
+  length_scale = iface.length;
+  // The modal part of a model of the modal version, which its records exclude, and the
+  // window of the search of a run with "EnvironmentModes", even one that found no mode.
+  modal = {};
+  if (head[0] == kModalVersion)
+  {
+    std::vector<std::complex<double>> x;
+    read(kModesTag, x);
+    incomplete(SetModalPart(x));
+  }
+  if (file.Find(kModesWindowTag))
+  {
+    std::vector<double> w;
+    read(kModesWindowTag, w);
+    incomplete(w.size() == 6);
+    modal.lo = w[0];
+    modal.hi = w[1];
+    modal.band_lo = w[2];
+    modal.band_hi = w[3];
+    modal.reach = w[4];
+    modal.tol = w[5];
+  }
+}
+
+void DrivenSubstructureModel::ReadHeader(const std::string &path, MPI_Comm comm)
+{
+  const auto file = ModelFile::Read(path, comm);
+  MFEM_VERIFY(file.version > 0, "Cannot read the driven substructuring model \""
+                                    << path
+                                    << "\" (run offline first, without \"ModelFile\")!");
+  auto incomplete = [&](bool ok)
+  {
+    MFEM_VERIFY(ok, "The saved substructuring model \""
+                        << path
+                        << "\" is incomplete: rerun offline (without \"ModelFile\")!");
+  };
+  ReadShared(file, path, comm, incomplete,
+             [&](bool ok)
+             {
+               MFEM_VERIFY(ok, "The saved substructuring model \""
+                                   << path
+                                   << "\" was written by another version of Palace: rerun "
+                                      "offline (without \"ModelFile\")!");
+             });
+  auto read = [&](std::uint32_t tag, auto &v)
+  { ReadTag(file, path, comm, tag, v, incomplete); };
+  std::vector<double> sampling;
   read(kFrequenciesTag, omega);
   read(kWeightsTag, weights);
   incomplete(!omega.empty() && (weights.empty() || weights.size() == omega.size()));
@@ -1764,18 +1923,62 @@ void DrivenSubstructureModel::ReadHeader(const std::string &path, MPI_Comm comm)
   {
     read(kLimitedTag, limited);
   }
-  InterfaceRecords iface;
-  incomplete(iface.Read(path, file, comm));
-  nG = iface.n;
-  sig_w = iface.width;
-  signatures = std::move(iface.signatures);
-  length_scale = iface.length;
   const auto *e = file.Find(kEnvRecordTag);
   incomplete(e);
   const auto record =
       EnvironmentRecord::Deserialize(ModelFile::ReadPayload(path, *e, comm));
   incomplete(record.has_value());
   environment = *record;
+}
+
+bool DrivenSubstructureModel::SetModalPart(const std::vector<std::complex<double>> &x)
+{
+  const std::size_t ne = excitations.size(), np = ports.size(),
+                    stride = 1 + static_cast<std::size_t>(nG) + ne + np;
+  if (x.empty() || x.size() % stride != 0)
+  {
+    return false;
+  }
+  for (std::size_t q = 0; q < x.size(); q += stride)
+  {
+    auto it = x.begin() + q;
+    modal.lambda.push_back(*it++);
+    modal.u.emplace_back(it, it + nG);
+    it += nG;
+    modal.src.insert(modal.src.end(), it, it + ne);
+    modal.port.insert(modal.port.end(), it + ne, it + ne + np);
+  }
+  return true;
+}
+
+void DrivenSubstructureModel::ReadModes(const std::string &path, MPI_Comm comm)
+{
+  const auto file = ModelFile::Read(path, comm);
+  MFEM_VERIFY(file.version > 0,
+              "Cannot read the environment's modes \""
+                  << path
+                  << "\" (save them first, with "
+                     "config[\"Solver\"][\"Substructuring\"][\"EnvironmentModesOnly\"])!");
+  auto incomplete = [&](bool ok)
+  {
+    MFEM_VERIFY(ok,
+                "The saved environment's modes \""
+                    << path
+                    << "\" are incomplete: save them again, with "
+                       "config[\"Solver\"][\"Substructuring\"][\"EnvironmentModesOnly\"]!");
+  };
+  ReadShared(file, path, comm, incomplete,
+             [&](bool ok)
+             {
+               MFEM_VERIFY(ok, "The saved environment's modes \""
+                                   << path
+                                   << "\" were written by another version of Palace: save "
+                                      "them again, with "
+                                      "config[\"Solver\"][\"Substructuring\"]["
+                                      "\"EnvironmentModesOnly\"]!");
+             });
+  // A model whose search found no mode has no modal part, but its window.
+  incomplete(file.Find(kModesWindowTag) != nullptr);
 }
 
 int DrivenSubstructureModel::NumRecords(const std::string &path) const

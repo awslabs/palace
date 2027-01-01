@@ -7,6 +7,7 @@
 #include <cstddef>
 #include <fstream>
 #include <numbers>
+#include <numeric>
 #include <fmt/format.h>
 #include <fmt/ranges.h>
 #include "linalg/lowertriangle.hpp"
@@ -178,6 +179,7 @@ EnvironmentOperator::EnvironmentOperator(const IoData &iodata, SpaceOperator &sp
   const auto &omega_sample = iodata.solver.driven.sample_f;
   if (!model.weights.empty())
   {
+    // The band the sampling checked, from its first sample to its last.
     const auto [lo, hi] = std::ranges::minmax(model.omega);
     for (double omega : omega_sample)
     {
@@ -190,6 +192,35 @@ EnvironmentOperator::EnvironmentOperator(const IoData &iodata, SpaceOperator &sp
     {
       records.push_back(sampled ? Distribute(record(j), false)
                                 : ReadRecord(static_cast<int>(j), false));
+    }
+    // The modes as records: their couplings on the current interface (dual vectors, as g
+    // and h), with the sources and the port functionals.
+    const auto &modal = model.modal;
+    for (std::size_t m = 0; m < modal.Size(); m++)
+    {
+      const auto &u = modal_u.emplace_back(gamma_map.DualRows(modal.u[m], 1));
+      auto scaled = [&](std::complex<double> c)
+      {
+        std::vector<std::complex<double>> x(gamma_local.size());
+        for (std::size_t a = 0; a < x.size(); a++)
+        {
+          x[a] = c * u[iface.offset + a];
+        }
+        return x;
+      };
+      Rows &r = records.emplace_back();
+      for (int e = 0; e < ne; e++)
+      {
+        r.g.push_back(scaled(modal.src[m * ne + e]));
+        for (int j = 0; j < np; j++)
+        {
+          r.c.push_back(-modal.src[m * ne + e] * modal.port[m * np + j]);
+        }
+      }
+      for (int j = 0; j < np; j++)
+      {
+        r.h.push_back(scaled(modal.port[m * np + j]));
+      }
     }
     Mpi::Print(" Rational substructuring model: {:d} samples from {:.3e} to {:.3e} GHz\n",
                model.omega.size(), lo * unit_GHz, hi * unit_GHz);
@@ -421,7 +452,26 @@ EnvironmentOperator::DistributeVectors(const std::complex<double> *tail) const
 
 std::vector<std::complex<double>> EnvironmentOperator::Coefficients(double omega) const
 {
-  return BarycentricInterpolant::Coefficients(model.omega, model.weights, omega);
+  auto a = BarycentricInterpolant::Coefficients(model.omega, model.weights, omega);
+  for (std::size_t m = 0; m < modal_u.size(); m++)
+  {
+    a.push_back(model.modal.Pole(m, omega));
+  }
+  return a;
+}
+
+template <typename T>
+std::vector<std::complex<double>>
+EnvironmentOperator::ModalProduct(std::size_t k, const std::vector<T> &x) const
+{
+  const auto &u = modal_u[k - model.omega.size()];
+  const auto d = std::inner_product(u.begin(), u.end(), x.begin(), std::complex<double>());
+  auto y = u;
+  for (auto &v : y)
+  {
+    v *= d;
+  }
+  return y;
 }
 
 namespace
@@ -432,11 +482,12 @@ template <typename Records, typename Part>
 std::vector<std::complex<double>> Combine(const std::vector<std::complex<double>> &a,
                                           const Records &records, Part part)
 {
+  // (A mode's record has no share of S_E, which AddModalPart adds.)
   std::vector<std::complex<double>> x(part(records[0]).size(), 0.0);
   for (std::size_t k = 0; k < records.size(); k++)
   {
     const auto &y = part(records[k]);
-    for (std::size_t q = 0; q < x.size(); q++)
+    for (std::size_t q = 0; q < y.size(); q++)
     {
       x[q] += a[k] * y[q];
     }
@@ -461,7 +512,10 @@ void EnvironmentOperator::Prepare(double omega)
   else
   {
     const auto a = Coefficients(omega);
-    cur.S = ToGrid(Combine(a, records, [](const Rows &r) -> const auto & { return r.S; }));
+    DrivenSubstructureModel::Record sum;
+    sum.S = Combine(a, records, [](const Rows &r) -> const auto & { return r.S; });
+    model.AddModalPart(omega, 1.0, sum, comm);
+    cur.S = ToGrid(sum.S);
     cur.g.resize(ne);
     for (int e = 0; e < ne; e++)
     {
@@ -612,6 +666,11 @@ void EnvironmentOperator::AddMult(double omega, const ComplexVector &x, ComplexV
 void EnvironmentOperator::RecordAddMult(std::size_t k, const ComplexVector &x,
                                         ComplexVector &y) const
 {
+  if (k >= model.omega.size())
+  {
+    AddInterfaceValues(ModalProduct(k, AllInterfaceValues(x)), y);
+    return;
+  }
   AddInterfaceValues(ShareProduct(records[k].S, AllInterfaceValues(x),
                                   [](std::complex<double> s) { return s; }),
                      y);
@@ -661,9 +720,19 @@ bool EnvironmentOperator::AddExcitation(int excitation_idx, double omega,
 void EnvironmentOperator::RecordAddMultPart(std::size_t k, bool imag, const Vector &x,
                                             Vector &y) const
 {
-  const auto yG =
-      ShareProduct(records[k].S, AllInterfaceValues(x),
-                   [imag](std::complex<double> s) { return imag ? s.imag() : s.real(); });
+  std::vector<double> yG;
+  if (k >= model.omega.size())
+  {
+    for (const auto &v : ModalProduct(k, AllInterfaceValues(x)))
+    {
+      yG.push_back(imag ? v.imag() : v.real());
+    }
+  }
+  else
+  {
+    yG = ShareProduct(records[k].S, AllInterfaceValues(x), [imag](std::complex<double> s)
+                      { return imag ? s.imag() : s.real(); });
+  }
   const int off = iface.offset;
   double *py = y.HostReadWrite();
   for (std::size_t a = 0; a < gamma_local.size(); a++)

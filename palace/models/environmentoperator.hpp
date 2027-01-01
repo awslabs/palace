@@ -4,7 +4,6 @@
 #ifndef PALACE_MODELS_ENVIRONMENT_OPERATOR_HPP
 #define PALACE_MODELS_ENVIRONMENT_OPERATOR_HPP
 
-#include <array>
 #include <complex>
 #include <functional>
 #include <limits>
@@ -134,7 +133,8 @@ public:
 
   // A rational model: its number of records, their coefficients c_k(ω), y += R_Γᵀ S_k R_Γ x
   // for record k, and v = R_Γᵀ g_k of an excitation (false if it has no sources in the
-  // environment).
+  // environment). The modes of a modal part (see DrivenSubstructureModel::ModalPart) are
+  // the last records, of S_k = u uᵀ and of the coefficients of their poles.
   std::size_t NumRecords() const { return records.size(); }
   std::vector<std::complex<double>> Coefficients(double omega) const;
   void RecordAddMult(std::size_t k, const ComplexVector &x, ComplexVector &y) const;
@@ -189,8 +189,15 @@ private:
     std::vector<std::complex<double>> c;
   };
 
-  // The records of a rational model, and the terms at ω: S_E and g at omega_cur, c and h at
-  // omega_fun.
+  // The couplings u of the modal part's modes on the current interface, all of Γ on every
+  // process, and u (uᵀ x) of the mode of record k for x on all of Γ.
+  std::vector<std::vector<std::complex<double>>> modal_u;
+  template <typename T>
+  std::vector<std::complex<double>> ModalProduct(std::size_t k,
+                                                 const std::vector<T> &x) const;
+
+  // The records of a rational model (its samples, then one for each mode, of g, h and c),
+  // and the terms at ω: S_E and g at omega_cur, c and h at omega_fun.
   std::vector<Rows> records;
   double omega_cur = std::numeric_limits<double>::quiet_NaN();
   double omega_fun = std::numeric_limits<double>::quiet_NaN();

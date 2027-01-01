@@ -243,6 +243,21 @@ TEST_CASE("Config Substructuring", "[config][Serial]")
     solver["Substructuring"]["AdaptiveMaxSamples"] = 0;
     CHECK_THROWS(config::SolverData(solver));
     solver["Substructuring"].erase("AdaptiveMaxSamples");
+    // The environment's modes apart from its rational model, on request, and found by one
+    // run and read by another.
+    CHECK_FALSE(config::SolverData(solver).substructuring->environment_modes);
+    solver["Substructuring"]["EnvironmentModes"] = true;
+    CHECK(config::SolverData(solver).substructuring->environment_modes);
+    solver["Substructuring"].erase("EnvironmentModes");
+    CHECK_FALSE(config::SolverData(solver).substructuring->environment_modes_only);
+    CHECK(config::SolverData(solver).substructuring->environment_modes_file.empty());
+    solver["Substructuring"]["EnvironmentModesOnly"] = true;
+    solver["Substructuring"]["EnvironmentModesFile"] = "modes/environment.model";
+    CHECK(config::SolverData(solver).substructuring->environment_modes_only);
+    CHECK(config::SolverData(solver).substructuring->environment_modes_file ==
+          "modes/environment.model");
+    solver["Substructuring"].erase("EnvironmentModesOnly");
+    solver["Substructuring"].erase("EnvironmentModesFile");
   }
 
   SECTION("Hierarchical condensation is for driven sweeps, with MUMPS")
@@ -292,6 +307,64 @@ TEST_CASE("Config Substructuring", "[config][Serial]")
     CHECK_THROWS_WITH(IoData(config, false), ContainsSubstring("driven simulations only"));
 #else
     CHECK_THROWS_WITH(IoData(config, false), ContainsSubstring("built without"));
+#endif
+  }
+
+  SECTION("The environment's modes found by one run are read by another")
+  {
+    json config = {{"Problem", {{"Type", "Driven"}, {"Output", "test_output"}}},
+                   {"Model", {{"Mesh", "test.msh"}}},
+                   {"Domains", {{"Materials", {{{"Attributes", {1, 2}}}}}}},
+                   {"Boundaries", json::object()},
+                   {"Solver",
+                    {{"Driven",
+                      {{"MinFreq", 1.0},
+                       {"MaxFreq", 2.0},
+                       {"FreqStep", 0.25},
+                       {"AdaptiveTol", 1.0e-6}}},
+                     {"Substructuring",
+                      {{"Region", {{"Attributes", {1}}}},
+                       {"Environment", {{"Attributes", {2}}}},
+                       {"EnvironmentModes", true}}}}}};
+    using Catch::Matchers::ContainsSubstring;
+#if defined(MFEM_USE_MUMPS) || defined(MFEM_USE_STRUMPACK)
+    auto &sub = config["Solver"]["Substructuring"];
+    sub["EnvironmentModesOnly"] = true;
+    CHECK_NOTHROW(IoData(config, false));
+    // For an offline adaptive sweep.
+    config["Solver"]["Driven"].erase("AdaptiveTol");
+    CHECK_THROWS_WITH(IoData(config, false),
+                      ContainsSubstring("for an offline adaptive driven sweep"));
+    config["Solver"]["Driven"]["AdaptiveTol"] = 1.0e-6;
+    // Saved in the model.
+    sub["SaveModel"] = false;
+    CHECK_THROWS_WITH(IoData(config, false),
+                      ContainsSubstring("set \"Solver.Substructuring.SaveModel\""));
+    sub.erase("SaveModel");
+    // Saved, or read: not both.
+    sub["EnvironmentModesFile"] = "modes/environment.model";
+    CHECK_THROWS_WITH(IoData(config, false), ContainsSubstring("not both"));
+    sub.erase("EnvironmentModesOnly");
+    CHECK_NOTHROW(IoData(config, false));
+    // Not from the model this run saves, which it would replace before reading the modes.
+    sub["EnvironmentModesFile"] = "test_output/./environment.model";
+    CHECK_THROWS_WITH(IoData(config, false),
+                      ContainsSubstring("is the model this run saves"));
+    sub["SaveModel"] = false;
+    CHECK_NOTHROW(IoData(config, false));
+    sub.erase("SaveModel");
+    sub["EnvironmentModesFile"] = "modes/environment.model";
+    // Of the environment's modes.
+    sub["EnvironmentModes"] = false;
+    CHECK_THROWS_WITH(IoData(config, false),
+                      ContainsSubstring("set \"Solver.Substructuring.EnvironmentModes\""));
+    sub.erase("EnvironmentModesFile");
+    sub["EnvironmentModesOnly"] = true;
+    CHECK_THROWS_WITH(IoData(config, false),
+                      ContainsSubstring("set \"Solver.Substructuring.EnvironmentModes\""));
+#else
+    // Offline, the environment is condensed by MUMPS or STRUMPACK.
+    CHECK_THROWS_WITH(IoData(config, false), ContainsSubstring("with MUMPS or STRUMPACK"));
 #endif
   }
 
@@ -3947,9 +4020,15 @@ TEST_CASE("ConcretizeDefaults", "[config][Serial]")
           iodata1.solver.substructuring->compression_tol);
     CHECK(iodata2.solver.substructuring->adaptive_max_samples ==
           iodata1.solver.substructuring->adaptive_max_samples);
+    CHECK(iodata2.solver.substructuring->environment_modes ==
+          iodata1.solver.substructuring->environment_modes);
+    CHECK(iodata2.solver.substructuring->environment_modes_only ==
+          iodata1.solver.substructuring->environment_modes_only);
 
-    auto sub_gaps = SchemaCoverageGaps("/properties/Solver/properties/Substructuring",
-                                       config["Solver"]["Substructuring"]);
+    // A file of the environment's modes is absent by default, as the model's.
+    auto sub_gaps =
+        SchemaCoverageGaps("/properties/Solver/properties/Substructuring",
+                           config["Solver"]["Substructuring"], {"EnvironmentModesFile"});
     INFO("Solver.Substructuring missing keys: " << json(sub_gaps).dump());
     CHECK(sub_gaps.empty());
   }

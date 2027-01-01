@@ -97,6 +97,10 @@ protected:
   PetscScalar sigma;
   bool sinvert, region;
 
+  // Whether the eigenvalues are sought nearest the target in magnitude, which keeps a
+  // quality factor region (see SetMinQualityFactor) for an imaginary shift only.
+  bool magnitude = false;
+
   // Storage for computed residual norms and eigenvector normalizations.
   std::unique_ptr<PetscReal[]> res, xscale;
 
@@ -120,13 +124,18 @@ protected:
   // Boolean to handle SetFromOptions calls.
   mutable bool cl_custom;
 
-  // Minimum quality factor of the search (see SetMinQualityFactor), and whether the region
-  // of the current solve restricts it.
-  double q_min;
+  // Minimum quality factor of the search and the bottom of its region (see
+  // SetMinQualityFactor), and whether the region of the current solve restricts it.
+  double q_min, q_bottom = 0.0;
   bool q_region;
 
-  // Whether the next solve is warm-started, and whether the convergence test of the
-  // warm-started solves with the quality factor region is installed.
+  // The quality factor below which Ritz values converge at the tolerance times loose_ratio
+  // (see SetLooseQualityFactor).
+  double q_loose = 0.0, loose_ratio = 1.0;
+
+  // Whether the next solve is warm-started, and whether a convergence test of its own is
+  // installed (that of the warm-started solves with the quality factor region, or that of
+  // SetLooseQualityFactor).
   bool warm_start, first_restart_test;
 
   // Customize object with command line options set.
@@ -182,7 +191,21 @@ public:
   // Configure the basis vectors object associated with the eigenvalue solver.
   void SetOrthogonalization(bool mgs, bool cgs2);
 
-  void SetMinQualityFactor(double q) override { q_min = q; }
+  void SetMinQualityFactor(double q, double bottom = 0.0) override
+  {
+    q_min = q;
+    q_bottom = bottom;
+  }
+
+  void SetLooseQualityFactor(double q, double ratio) override
+  {
+    q_loose = q;
+    loose_ratio = ratio;
+  }
+
+  // The factor of the error estimate of a Ritz value λ (scaled) for the convergence test:
+  // 1 / loose_ratio below the quality factor q_loose, else 1 (see SetLooseQualityFactor).
+  PetscReal LooseErrorFactor(PetscScalar lambda) const;
 
   void SetWarmStart(bool warm) override { warm_start = warm; }
 
