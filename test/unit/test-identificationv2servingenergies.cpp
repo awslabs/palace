@@ -1925,4 +1925,82 @@ TEST_CASE("IdentificationV2 serving THE KEPT TERMS' SLACK: the fields that keep 
   CHECK(last == 3);
 }
 
+namespace
+{
+
+// The section pass alone through ServeEnergies: the store's section build on two section
+// home's runs (no placement); the route's store read as the serving reads it.
+struct SectionHomeRoute
+{
+  ServingRoute route;
+  ServingPlan plan;
+  std::string section;
+};
+
+SectionHomeRoute SectionHomeRuns()
+{
+  SectionHomeRoute s;
+  const auto index = ReadStoreIndex(EnergiesStore(), Options());
+  const auto row = std::find_if(index.rows.begin(), index.rows.end(), [](const auto &r)
+                                { return r.family == "SECTION" && r.state == "BUILT"; });
+  REQUIRE(row != index.rows.end());
+  s.section = row->name;
+  HeldEntries held;
+  HoldEntries(held, EnergiesStore(), index, {s.section}, Options());
+  const int side = held.builds.at(s.section).entry.at("substrate_side").get<int>();
+  s.plan.stretches = {RunAlong(0, -1, ServedBy::kSectionOwner, s.section, 0.0, side),
+                      RunAlong(1, -1, ServedBy::kSectionOwner, s.section, 5.0, side)};
+  s.route.store = EnergiesStore();
+  s.route.checked = StoreReadCheckedEntries(EnergiesStore(), Options());
+  return s;
+}
+
+}  // namespace
+
+TEST_CASE("IdentificationV2 serving A READ CELL FORM WITHOUT ITS SUB-SLOT AT THE RECORDS: "
+          "a run's cell energy refused stops every rank by name",
+          "[identificationv2][Serial][Parallel]")
+{
+  // The store's section holds no cell form: the walk forms no cell energy and drops the
+  // amplitudes. The section hook, after the walk and before the records, gives the pass's
+  // held section (the serving's own object) a read cell form with no sub-slot: a run's cell
+  // energy, over stations the walk formed none for, is then refused by OwnedCellEnergy, and
+  // the serving stops on every rank by its name with that refusal's text.
+  const auto s = SectionHomeRuns();
+  const std::vector<double> excitation = {1.0, 1.0};
+  const ServingRunSettings settings = {Settings(), 4, 1.9};
+  auto serial = DeviceBox(6);
+  mfem::ParMesh mesh(MPI_COMM_WORLD, serial);
+  DeviceFields fields(mesh);
+  std::array<double, 2> planted = {};  // the ranks that planted it; read before
+  std::string told;
+  try
+  {
+    ServeEnergies(mesh, s.route, Mpi::Root(mesh.GetComm()) ? s.plan : ServingPlan(),
+                  Options(), fields.pointers, excitation, settings, {}, excitation.size(),
+                  [&](const SectionPass &pass)
+                  {
+                    auto &held = const_cast<HeldEntries &>(pass.held);
+                    const auto b = held.builds.find(s.section);
+                    if (b != held.builds.end())
+                    {
+                      planted[1] += (b->second.cell.state == CellState::kRead) ? 1.0 : 0.0;
+                      b->second.cell = StoredCell{};
+                      b->second.cell.state = CellState::kRead;
+                      planted[0] += 1.0;
+                    }
+                  });
+  }
+  catch (const std::runtime_error &e)
+  {
+    told = e.what();
+  }
+  Mpi::GlobalSum(2, planted.data(), mesh.GetComm());
+  CAPTURE(told);
+  CHECK(planted[0] > 0.0);
+  CHECK(planted[1] == 0.0);
+  CHECK(told.rfind("IDENTIFICATION v2 STOP in the serving: ", 0) == 0);
+  CHECK(told.find("the cell form holds no sub-slot 0") != std::string::npos);
+}
+
 }  // namespace palace::identv2

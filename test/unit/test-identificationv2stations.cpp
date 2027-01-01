@@ -11,6 +11,7 @@
 #include <cstddef>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include <fstream>
 #include <functional>
 #include <limits>
@@ -2419,4 +2420,80 @@ TEST_CASE(
                      CHECK(counts[0] > 0.0);
                      CHECK(counts[1] > 0.0);
                    });
+}
+
+TEST_CASE(
+    "IdentificationV2 stations: a read cell form without its sub-slot keeps a station's "
+    "amplitudes, forms no cell energy and is refused again where the records read them",
+    "[identificationv2][Serial][Parallel]")
+{
+  // The walk told to consume the amplitudes on a build whose cell form is read but holds no
+  // sub-slot: at a p + 1 station (set 0) the cell energy is refused (caught in the walk),
+  // so its amplitudes are kept, bit for bit those of the walk not told, and it has no cell
+  // energy; OwnedCellEnergy, the records' own reading of them, refuses them again; a p + 2
+  // station (set 1) forms none and keeps none (nothing reads them), in every partition.
+  HeldEntries held;
+  StoredBuild planted = SectionBuild("read", 3.0, 6, 6);
+  planted.cell.state = CellState::kRead;
+  planted.cell.sub_slots.clear();
+  held.builds.emplace("read", planted);
+  const std::vector<SectionStretch> stretches = {
+      Stretch(0, "read", {0, 0, 0, 20, 0, 0}, 1.0, 19.0, 1, 1, {{10, -5, 0}, {10, 5, 0}})};
+  const BoxSpec box;
+  ForEachPartition(
+      [&](bool renumbered) { return Box(box, renumbered); },
+      [&](mfem::ParMesh &mesh)
+      {
+        const auto kept = RunStations(mesh, stretches, held, Quadratic, 2);
+        const auto used =
+            RunStations(mesh, stretches, held, Quadratic, 2, 1.0, 0.0, {}, nullptr, true);
+        REQUIRE(kept.apps.size() == used.apps.size());
+        // set 0: with amplitudes, the same bits, a cell energy, refused again; set 1: with
+        // amplitudes, consumed
+        std::array<double, 6> n = {};
+        for (std::size_t a = 0; a < kept.apps.size(); a++)
+        {
+          const auto &k = kept.apps[a], &u = used.apps[a];
+          REQUIRE(k.stations.size() == u.stations.size());
+          for (std::size_t j = 0; j < k.stations.size(); j++)
+          {
+            for (std::size_t f = 0; f < k.stations[j].fields.size(); f++)
+            {
+              const auto &x = k.stations[j].fields[f], &y = u.stations[j].fields.at(f);
+              if (x.amplitudes.empty())
+              {
+                continue;
+              }
+              if (kept.stations.at(k.stretch).stations.at(j).set != 0)
+              {
+                n[4] += 1.0, n[5] += y.amplitudes.empty() ? 1.0 : 0.0;
+                continue;
+              }
+              n[0] += 1.0;
+              n[1] += (x.amplitudes.size() == y.amplitudes.size() &&
+                       std::memcmp(x.amplitudes.data(), y.amplitudes.data(),
+                                   sizeof(double) * x.amplitudes.size()) == 0)
+                          ? 1.0
+                          : 0.0;
+              n[2] += y.cell.has_value() ? 1.0 : 0.0;
+              try
+              {
+                OwnedCellEnergy(planted.cell, y.amplitudes, std::vector<int>{0});
+              }
+              catch (const std::logic_error &)
+              {
+                n[3] += 1.0;
+              }
+            }
+          }
+        }
+        Mpi::GlobalSum(6, n.data(), mesh.GetComm());
+        CAPTURE(n[0], n[1], n[2], n[3], n[4], n[5]);
+        CHECK(n[0] > 0.0);
+        CHECK(n[1] == n[0]);
+        CHECK(n[2] == 0.0);
+        CHECK(n[3] == n[0]);
+        CHECK(n[4] > 0.0);
+        CHECK(n[5] == n[4]);
+      });
 }
