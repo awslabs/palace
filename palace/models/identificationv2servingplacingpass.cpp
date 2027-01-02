@@ -239,7 +239,8 @@ BatchPlacing PlaceBatchByEnergy(MPI_Comm comm, const ServingRoute &route,
   }
   Mpi::Print(comm,
              "Identification v2 stored models by the solved field: the batch places {} of "
-             "{} 3D owners for its {} fields{}\n",
+             "{} 3D owners for its {} fields{}; \"StoredModelPlacing\": \"All\" places "
+             "every stored model\n",
              out.placed, np, fields,
              on ? " (an owner not placed at a field reads raw there: NOT-PLACED-LOW-ENERGY)"
                 : "");
