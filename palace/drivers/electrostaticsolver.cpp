@@ -2967,6 +2967,10 @@ ElectrostaticSolver::Solve(const std::vector<std::unique_ptr<Mesh>> &mesh) const
                "(summed over the processes)\n",
                memory_reporting::FormatBytes(static_cast<double>(released)));
   }
+  // The stiffness matrix and its corrected sum (which refers to it) are read by no step
+  // below: released before the terminal and sensitivity passes, as upstream releases K.
+  corrected_K.reset();
+  K.reset();
   if (iodata.boundaries.prescribed_potential.empty())
   {
     const auto C = PostprocessTerminals(post_op, laplace_op.GetSources(), V);
