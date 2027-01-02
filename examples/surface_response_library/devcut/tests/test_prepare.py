@@ -147,6 +147,7 @@ class Prepare(PlanFixture):
             files.append({os.path.relpath(os.path.join(d, f), M): open(os.path.join(d, f), "rb").read()
                           for d, _, fs in os.walk(M) for f in fs if f != "prepare.json"})
             pj = json.load(open(os.path.join(M, "prepare.json")))
+            self.assertEqual("device_root" in pj, bool(extra))   # named where given only: today's record without it
             shutil.rmtree(M)
         self.assertEqual(files[0], files[1])
         self.assertEqual((pj["device_root"], pj["result"].split()[0]), (root, "PREPARED"))
