@@ -177,6 +177,11 @@ private:
   void FindModes(std::vector<std::pair<double, Record>> &shifts);
   // The window of the modes: the band and a margin on either side (nondimensional ω).
   std::pair<double, double> ModesWindow() const;
+  // The neighborhoods of the modes held apart where a mode's term exceeds a sample by more
+  // than the sampling's tolerance over the modes': there its error takes the sample's past
+  // the sampling's tolerance, so the sampling takes no sample there. After the first sample
+  // (see ScaleRecord).
+  std::vector<std::pair<double, double>> ModeNeighborhoods() const;
   // The modes of a model saved by a run with EnvironmentModesOnly, of this environment,
   // its excitations and ports, and a window covering this sweep's, with their couplings on
   // this interface (whose order follows the processes).
@@ -676,6 +681,46 @@ void DrivenSubstructuredSweep::FindModes(std::vector<std::pair<double, Record>> 
   }
 }
 
+std::vector<std::pair<double, double>> DrivenSubstructuredSweep::ModeNeighborhoods() const
+{
+  // A mode's term at ω, in the scales of the samples: 1 / |iω - λ| times the norms of the
+  // lower triangle of u uᵀ, of u srcᵀ and u portᵀ, and of port srcᵀ.
+  const auto &modal = model.modal;
+  const std::size_t ne = model.excitations.size(), np = model.ports.size();
+  const double ratio = modal.tol / iodata.solver.driven.adaptive_tol;
+  std::vector<std::pair<double, double>> near;
+  for (std::size_t m = 0; m < modal.Size() && ratio > 0.0; m++)
+  {
+    double u2 = 0.0, u4 = 0.0, s2 = 0.0, p2 = 0.0;
+    for (const auto &c : modal.u[m])
+    {
+      u2 += std::norm(c);
+      u4 += std::norm(c) * std::norm(c);
+    }
+    for (std::size_t e = 0; e < ne; e++)
+    {
+      s2 += std::norm(modal.src[m * ne + e]);
+    }
+    for (std::size_t j = 0; j < np; j++)
+    {
+      p2 += std::norm(modal.port[m * np + j]);
+    }
+    const std::array<double, 4> parts = {0.5 * (u2 * u2 + u4), u2 * s2, u2 * p2, s2 * p2};
+    double n2 = 0.0;
+    for (std::size_t p = 0; p < parts.size(); p++)
+    {
+      n2 += part_scale[p] * part_scale[p] * parts[p];
+    }
+    const double r = ratio * std::sqrt(n2), a = std::abs(modal.lambda[m].real());
+    if (r > a)
+    {
+      const double d = std::sqrt(r * r - a * a), w = modal.lambda[m].imag();
+      near.emplace_back(w - d, w + d);
+    }
+  }
+  return near;
+}
+
 void DrivenSubstructuredSweep::SampleEnvironment()
 {
   BlockTimer bt(Timer::KSP);
@@ -787,6 +832,24 @@ void DrivenSubstructuredSweep::SampleEnvironment()
   // The regions of the band where the samples are not accurate to the tolerance, on root,
   // which chooses the samples (see SampleAccuracy): the sampling samples them no more.
   SampleAccuracy accuracy(tol, omega_sample.front(), omega_sample.back());
+  const auto near = modes ? ModeNeighborhoods() : std::vector<std::pair<double, double>>{};
+  if (!near.empty())
+  {
+    double widest = 0.0;
+    for (const auto &[lo, hi] : near)
+    {
+      widest = std::max(widest, hi - lo);
+    }
+    Mpi::Print(
+        " No samples near {:d} of the modes held apart, within {:.1e} of the band at "
+        "most\n",
+        near.size(), widest / (w_hi - w_lo));
+  }
+  auto near_mode = [&near](double x)
+  {
+    return std::ranges::any_of(near,
+                               [x](const auto &n) { return x > n.first && x < n.second; });
+  };
   bool exhausted = false;
   while (model.omega.size() < max_samples && memory < memory_size && room())
   {
@@ -795,8 +858,11 @@ void DrivenSubstructuredSweep::SampleEnvironment()
     {
       omega =
           (accuracy.Limits() || modes)
-              ? fit.FindMaxError([&](double x)
-                                 { return x < w_lo || x > w_hi || accuracy.Excludes(x); })
+              ? fit.FindMaxError(
+                    [&](double x)
+                    {
+                      return x < w_lo || x > w_hi || accuracy.Excludes(x) || near_mode(x);
+                    })
               : fit.FindMaxError();
     }
     Mpi::Broadcast(1, &omega, 0, comm);
