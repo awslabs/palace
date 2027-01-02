@@ -264,6 +264,41 @@ KeptIndex BuildKeptIndex(const EdgeClassification &classification, const ChainSe
     index.cell.reserve(2 * (nt / 4 + 1));
     BuildCell(index, centroid, 0, nt);
   }
+  // The metal by layer: each layer's metal triangles (increasing id within a layer) and
+  // their tree by the same rule, built in an index of their own whose cells and ids become
+  // metal_cell and metal_id (a tree of n holds at most 2 (n / 4 + 1) cells: its leaves hold
+  // 4 to 8).
+  KeptIndex by_layer;
+  by_layer.classification = &classification;
+  for (std::size_t t = 0; t < nt; t++)
+  {
+    if (metal.metal_kind[t])
+    {
+      by_layer.id.push_back(static_cast<std::int64_t>(t));
+    }
+  }
+  std::vector<std::int64_t> &ids = by_layer.id;
+  std::stable_sort(ids.begin(), ids.end(),
+                   [&](std::int64_t a, std::int64_t b) { return layer[a] < layer[b]; });
+  std::size_t layers = 0;
+  for (std::size_t i = 0; i < ids.size(); i++)
+  {
+    layers += (i == 0 || layer[ids[i]] != layer[ids[i - 1]]) ? 1 : 0;
+  }
+  by_layer.cell.reserve(2 * (ids.size() / 4 + layers));
+  for (std::size_t i = 0; i < ids.size();)
+  {
+    const std::int32_t l = layer[ids[i]];
+    const std::size_t begin = i;
+    while (i < ids.size() && layer[ids[i]] == l)
+    {
+      i++;
+    }
+    index.metal_layer.push_back(l);
+    index.metal_root.push_back(BuildCell(by_layer, centroid, begin, i));
+  }
+  index.metal_cell = std::move(by_layer.cell);
+  index.metal_id = std::move(by_layer.id);
   return index;
 }
 
@@ -278,21 +313,32 @@ MetalInBox QueryMetalInBox(const KeptIndex &index, const MetalInBoxQuery &query)
   const auto &metal = *index.metal;
   std::vector<std::int32_t> layers = query.layers;
   std::sort(layers.begin(), layers.end());
+  layers.erase(std::unique(layers.begin(), layers.end()), layers.end());
   const auto Plan2 = [&](std::int64_t v) { return Plan{cl.node[v][0], cl.node[v][1]}; };
   const double inf = std::numeric_limits<double>::infinity();
   MetalInBox out;
-  index.Visit({query.x0, query.y0, -inf}, {query.x1, query.y1, inf},
-              [&](std::int64_t t)
-              {
-                const auto &v = cl.triangle[t];
-                const std::array<Plan, 3> p = {Plan2(v[0]), Plan2(v[1]), Plan2(v[2])};
-                if (metal.metal_kind[t] &&
-                    std::binary_search(layers.begin(), layers.end(), (*index.layer)[t]) &&
-                    PlanMeetsBox(p.data(), 3, query))
-                {
-                  out.triangle.push_back(t);
-                }
-              });
+  // Each query layer's metal tree (metal_kind set and the layer by construction), so that
+  // the plan test alone keeps a triangle; the set is the same as the whole tree's, sorted.
+  for (const std::int32_t l : layers)
+  {
+    const auto at = std::lower_bound(index.metal_layer.begin(), index.metal_layer.end(), l);
+    if (at == index.metal_layer.end() || *at != l)
+    {
+      continue;  // no metal on the layer
+    }
+    index.VisitMetal(static_cast<std::size_t>(at - index.metal_layer.begin()),
+                     {query.x0, query.y0, -inf}, {query.x1, query.y1, inf},
+                     [&](std::int64_t t)
+                     {
+                       const auto &v = cl.triangle[t];
+                       const std::array<Plan, 3> p = {Plan2(v[0]), Plan2(v[1]),
+                                                      Plan2(v[2])};
+                       if (PlanMeetsBox(p.data(), 3, query))
+                       {
+                         out.triangle.push_back(t);
+                       }
+                     });
+  }
   std::sort(out.triangle.begin(), out.triangle.end());
   for (const std::int64_t t : out.triangle)
   {

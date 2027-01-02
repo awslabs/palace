@@ -874,7 +874,7 @@ PreflightAtSeam(const IoData &iodata, bool preflight_only, const LibraryProcess 
   // The first pass's digest of each output directory (ruling P6-R96 Q5).
   static std::map<std::string, std::string> first_digest;
   const std::string none = StationSha256Hex("");
-  const std::string mesh = MeshFileSha256(iodata.model.mesh);
+  const std::string &mesh = device.mesh_sha256;  // the device stage's one read of the file
   const PreflightSeam seam{preflight_only, mesh.empty() ? none : mesh,
                            iodata.config_sha256.empty() ? none : iodata.config_sha256,
                            iodata.units.GetMeshLengthRelativeScale()};
