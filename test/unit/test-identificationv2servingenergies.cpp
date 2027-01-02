@@ -2090,7 +2090,7 @@ TEST_CASE(
   const int rank = Mpi::Rank(comm);
   std::array<int, 3> at = {-1, -1, -1};  // evaluated a piece; read a station; its feet
   int raised = 0, where = -1;  // 1: a piece's values, 2: a station's reading, 3: its feet
-  int hooked = 0;               // the section hook was called on this process
+  int hooked = 0;              // the section hook was called on this process
   SectionIntegrand integrand;
   integrand.piece = [&](const mfem::ParGridFunction *field, int cell,
                         std::span<const mfem::IntegrationPoint> ip,
