@@ -1030,12 +1030,21 @@ std::vector<MaxwellPlacementRead> ReadMaxwellChunk(
   std::vector<LinePiece> local;
   std::vector<double> values;
   auto lap = std::chrono::steady_clock::now();  // the stage's parts (log only)
-  const auto part = [&](std::size_t k, bool count = true)
+  const auto part = [&](std::size_t k)
   {
     const auto now = std::chrono::steady_clock::now();
-    if (rounds != nullptr && count)
+    if (rounds != nullptr)
     {
       rounds->seconds.at(k) += std::chrono::duration<double>(now - lap).count();
+    }
+    lap = now;
+  };
+  const auto waited = [&](std::size_t k, double own = 0.0)  // a named wait (log only)
+  {
+    const auto now = std::chrono::steady_clock::now();
+    if (rounds != nullptr)
+    {
+      rounds->waits.at(k) += std::chrono::duration<double>(now - lap).count() - own;
     }
     lap = now;
   };
@@ -1049,12 +1058,12 @@ std::vector<MaxwellPlacementRead> ReadMaxwellChunk(
   }
   part(5);
   StopOnAnyRank(comm, error);
-  part(5, false);
+  waited(1);
   std::array<double, 4> counted = {0.0, 0.0, 0.0, 0.0};  // held, given, helped; seconds
   values =
       IntegrateLinePiecesLevelled(walk, local, walked.visits, fields, tau, packet_bytes,
                                   &counted);  // collective: its defects stop every rank
-  part(6, false);  // its own seconds (counted[3]): the waits for the slowest rank out
+  waited(0, counted[3]);  // its wall less its own seconds (counted[3]): the waits
   std::vector<double> carried;
   if (rounds != nullptr)
   {
@@ -1082,7 +1091,7 @@ std::vector<MaxwellPlacementRead> ReadMaxwellChunk(
   }
   part(8);
   StopOnAnyRank(comm, error);
-  part(8, false);
+  waited(1);
   const auto foot = ReadMaxwellFeet(walk, placements, located, held, wall_of, fields, feet);
   part(8);
   std::vector<MaxwellPlacementRead> out(placements.size());
@@ -1126,6 +1135,7 @@ std::vector<MaxwellPlacementRead> ReadMaxwellChunk(
   }
   part(9);
   StopOnAnyRank(comm, error);
+  waited(1);
   return out;
 }
 

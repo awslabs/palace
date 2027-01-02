@@ -12,6 +12,7 @@
 #include <algorithm>
 #include <array>
 #include <bit>
+#include <chrono>
 #include <cmath>
 #include <limits>
 #include <map>
@@ -568,6 +569,10 @@ public:
   }
   void Flood(int slot, int start, std::vector<std::vector<double>> &to);
   void Rounds(std::vector<std::vector<double>> to);
+  // The walk's parts (log only): the seconds of the floods and of the exchange rounds' sums
+  // and exchanges, the exchange rounds, the floods and the cells they tested.
+  double flood_seconds = 0.0, exchange_seconds = 0.0, rounds = 0.0, floods = 0.0,
+         cells = 0.0;
   // The visit records freed once a phase's results are taken (the review's MAJOR-1).
   void Release();
   // Every item freed once the held points are made.
@@ -676,6 +681,7 @@ void Walker::Flood(int slot, int start, std::vector<std::vector<double>> &to)
       }
     }
   }
+  floods += 1.0, cells += static_cast<double>(now.size());  // log only
   const auto middle = item.visited.insert(item.visited.end(), now.begin(), now.end());
   std::sort(middle, item.visited.end());
   std::inplace_merge(item.visited.begin(), middle, item.visited.end());
@@ -702,6 +708,14 @@ void Walker::Free()
 void Walker::Rounds(std::vector<std::vector<double>> to)
 {
   MPI_Comm comm = walk.mesh.GetComm();
+  auto lap = std::chrono::steady_clock::now();  // the parts (log only)
+  const auto since = [&lap]()
+  {
+    const auto now = std::chrono::steady_clock::now();
+    const double s = std::chrono::duration<double>(now - lap).count();
+    lap = now;
+    return s;
+  };
   while (true)
   {
     double count = 0.0;
@@ -712,9 +726,11 @@ void Walker::Rounds(std::vector<std::vector<double>> to)
     Mpi::GlobalSum(1, &count, comm);
     if (count == 0.0)
     {
+      exchange_seconds += since();
       return;
     }
     const auto from = Exchange(std::move(to), comm);
+    exchange_seconds += since(), rounds += 1.0;
     to.assign(from.size(), {});
     for (std::size_t r = 0; r < from.size(); r++)
     {
@@ -728,6 +744,7 @@ void Walker::Rounds(std::vector<std::vector<double>> to)
         Flood(Slot(record), start, to);
       }
     }
+    flood_seconds += since();
   }
 }
 
@@ -888,6 +905,9 @@ WalkedWalls WalkPlacedWalls(mfem::ParMesh &mesh, const std::vector<Placement> &b
                             const HeldEntries &held, const LocatedWalls &walls,
                             const WalkSettings &settings)
 {
+  const auto begun = std::chrono::steady_clock::now();  // the parts (log only)
+  const auto since = [](std::chrono::steady_clock::time_point t)
+  { return std::chrono::duration<double>(std::chrono::steady_clock::now() - t).count(); };
   MPI_Comm comm = mesh.GetComm();
   const int size = Mpi::Size(comm), me = Mpi::Rank(comm);
   WalkMesh walk(mesh);
@@ -902,6 +922,7 @@ WalkedWalls WalkPlacedWalls(mfem::ParMesh &mesh, const std::vector<Placement> &b
       settings.crack_attributes.empty()
           ? std::vector<bool>(points.size(), false)
           : OnCrack(walk, points, settings.crack_attributes, settings.tau);
+  walked.seconds[0] = since(begun);
   // Each triangle to the cells of its vertices off a crack; with none, its centroid's
   // decision point is located (design note 19.8 (7)).
   std::vector<std::vector<double>> to(size);
@@ -963,7 +984,9 @@ WalkedWalls WalkPlacedWalls(mfem::ParMesh &mesh, const std::vector<Placement> &b
     return TriangleRecord(me, t, PlacedOrientation(block[p], held), 0x7F, 0, vertex);
   };
   walked.centroid_starts = centroids.size() / 3;
+  auto started = std::chrono::steady_clock::now();
   LocateStarts(mesh, centroids, centroid_records, to);
+  walked.seconds[1] += since(started);
   walker.Rounds(std::move(to));
   if (settings.record_holders)
   {
@@ -1049,7 +1072,9 @@ WalkedWalls WalkPlacedWalls(mfem::ParMesh &mesh, const std::vector<Placement> &b
   // The mirror images walked as items of their own (design note 19.9), then counted.
   const std::size_t walked_items = walker.items.size();
   std::vector<std::vector<double>> mirror_to(size);
+  started = std::chrono::steady_clock::now();
   LocateStarts(mesh, mirror_points, mirror_records, mirror_to);
+  walked.seconds[1] += since(started);
   walker.Rounds(std::move(mirror_to));
   MergeResults(Exchange(Results(walker, settings.record_holders, size, walked_items), comm),
                walked, settings.record_holders);
@@ -1118,6 +1143,11 @@ WalkedWalls WalkPlacedWalls(mfem::ParMesh &mesh, const std::vector<Placement> &b
     }
     walked.drive.push_back(drive);
   }
+  walked.seconds[2] = walker.flood_seconds, walked.seconds[3] = walker.exchange_seconds;
+  walked.seconds[4] = since(begun) - walked.seconds[0] - walked.seconds[1] -
+                      walked.seconds[2] - walked.seconds[3];
+  walked.exchange_rounds = walker.rounds, walked.floods = walker.floods;
+  walked.cells = walker.cells;
   return walked;
 }
 
