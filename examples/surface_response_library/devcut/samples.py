@@ -488,12 +488,15 @@ def model_of(s, rank):
     return me[0]
 
 
-def device_of(s, m):
-    """the device file of model M's set, refused (DEVICE-DIGEST) unless its bytes are the ones the samples were cut on."""
+def device_of(s, m, root=None):
+    """the device file of model M's set, refused (DEVICE-DIGEST) unless its bytes are the ones the samples were cut on. ROOT
+    (prepare --device-root, a plan read on another host): the file of the recorded name under ROOT, found by the recorded
+    sha256 alone (the recorded path is not read); None: the recorded path, as the samples step wrote it."""
     d = next(d for d in s["devices"] if d["label"] == m["label"])
-    if not os.path.isfile(d["path"]) or sha256(d["path"]) != d["sha256"]:
-        raise Refused("DEVICE-DIGEST: %s is not the device the samples were cut on" % d["path"])
-    return d["path"]
+    p = d["path"] if root is None else os.path.join(root, os.path.basename(d["path"]))
+    if not os.path.isfile(p) or sha256(p) != d["sha256"]:
+        raise Refused("DEVICE-DIGEST: %s is not the device the samples were cut on" % p)
+    return p
 
 
 def _extract(path, s, doc):

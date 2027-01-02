@@ -171,6 +171,22 @@ class Pooled(unittest.TestCase):
             samples.bind_devices(self.D, rows, [("chip1", self.a), ("chip2", self.b)])
         self.assertTrue(str(x.exception).startswith("OWNER"))
 
+    def test_a_plan_read_on_another_host_finds_each_device_under_a_root_by_its_recorded_sha256(self):
+        """a plan made on another host (prepare --device-root): the device of the recorded file name under the root, bound by the
+        recorded sha256 alone (the recorded path is not read); another file of that name refused DEVICE-DIGEST; no root: the
+        recorded path, as the samples step wrote it."""
+        devs, _ = samples.bind_devices(self.D, samples.plan_rows(self.D), [("chip1", self.a), ("chip2", self.b)])
+        s, m, root = {"devices": devs}, {"label": "chip2"}, os.path.join(self.tmp.name, "elsewhere")
+        self.assertEqual(samples.device_of(s, m), self.b)
+        os.makedirs(root)
+        os.rename(self.b, os.path.join(root, "b.npz"))   # the recorded path gone, as on another host
+        self.assertEqual(samples.device_of(s, m, root), os.path.join(root, "b.npz"))
+        for r in (None, root):
+            r is None or device(os.path.join(root, "b.npz"), "c" * 64)   # another file of the recorded name
+            with self.assertRaises(samples.Refused) as x:
+                samples.device_of(s, m, r)
+            self.assertEqual(str(x.exception).split(":")[0], "DEVICE-DIGEST")
+
     def test_a_moved_pool_file_refuses_the_samples_by_samples_plan(self):
         """P10BC-R165 (3) m5 (the review's mutant R2): the samples of a pooled plan are bound to its POOL.json's sha256 too;
         a POOL.json changed or removed after the draw is another plan: SAMPLES-PLAN."""

@@ -132,6 +132,29 @@ class Prepare(PlanFixture):
         cfg = json.load(open(os.path.join(self.tmp, "prep", "m%d" % ks[0], "lib", "thick-r", "config.json")))
         self.assertTrue(json.dumps(cfg).count("/stage/m%d/traces/" % ks[0]) > 0)  # the run folder handed in (gap B4)
 
+    def test_a_plan_read_on_another_host_prepares_by_the_device_root_byte_for_byte_another_file_refused_by_name(self):
+        """--device-root (a plan made on another host): the set's device found under the root by the plan's sha256 (its
+        recorded path gone), every prepared file byte for byte today's but prepare.json (its device_root named, its times);
+        another file of the recorded name under the root: PREPARE REFUSED DEVICE-DIGEST, exit 2, no model folder."""
+        k, files = self.plain[0], []
+        root = os.path.join(self.tmp, "elsewhere")
+        for extra in ((), ("--device-root", root)):
+            if extra:
+                os.makedirs(root)
+                os.rename(self.dev, os.path.join(root, "dev.npz"))
+            rc, out, M = self.run_prepare(k, extra=extra)
+            self.assertEqual((rc, out[-1].split()[0]), (0, "PREPARED"), out[-3:])
+            files.append({os.path.relpath(os.path.join(d, f), M): open(os.path.join(d, f), "rb").read()
+                          for d, _, fs in os.walk(M) for f in fs if f != "prepare.json"})
+            pj = json.load(open(os.path.join(M, "prepare.json")))
+            shutil.rmtree(M)
+        self.assertEqual(files[0], files[1])
+        self.assertEqual((pj["device_root"], pj["result"].split()[0]), (root, "PREPARED"))
+        device(os.path.join(root, "dev.npz"), "1" * 64)
+        rc, out, M = self.run_prepare(k, extra=("--device-root", root))
+        self.assertEqual((rc, out[-1].split()[:2], "DEVICE-DIGEST" in out[-1], os.path.exists(M)),
+                         (2, ["PREPARE", "REFUSED"], True, False))
+
     def test_the_class_model_and_the_first_model_get_their_count_and_gap_legs_from_the_samples(self):
         for k, legs in ((CLASS.copy().pop(), ("thick-gapcheck", "thick-countcheck")), (self.plain[0], ())):
             rc, out, M = self.run_prepare(k)

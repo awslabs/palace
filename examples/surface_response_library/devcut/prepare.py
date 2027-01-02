@@ -147,9 +147,9 @@ def far_net_row(D, K, rv, s):
     return next((x for x in rows if x["rank"] == K), None)
 
 
-def prepare(D, K, M, S, solver=None, entry_version=None, fill=False):
-    """the model of plan rank K of D into the new folder M (its legs' run folder S; FILL: the plan's --fill): (the result
-    line, its Steps)."""
+def prepare(D, K, M, S, solver=None, entry_version=None, fill=False, device_root=None):
+    """the model of plan rank K of D into the new folder M (its legs' run folder S; FILL: the plan's --fill; DEVICE_ROOT: the
+    folder its set's device is found in by the plan's sha256, samples.device_of): (the result line, its Steps)."""
     D, M, S = (os.path.abspath(x) for x in (D, M, S))
     if os.path.lexists(M):
         raise samples.Refused("MODEL-DIR: %s exists: prepare writes a new folder" % M)
@@ -169,7 +169,7 @@ def prepare(D, K, M, S, solver=None, entry_version=None, fill=False):
     if (2 if isinstance(p, dict) and set(entry.entrycheck.PROBLEM_BOX) <= set(p) else 1) != want:
         raise samples.Refused("ENTRY-VERSION: rank %d's plan row is not of version %d (the version asked: default "
                               "devcut.recipe.ENTRY_VERSION; another only by --entry-version)" % (K, want))
-    dev, name, st, t0 = samples.device_of(s, m), os.path.basename(M), Steps(), time.time()
+    dev, name, st, t0 = samples.device_of(s, m, device_root), os.path.basename(M), Steps(), time.time()
     os.makedirs(M)
     lv = ",".join(recipe.CORNER_LEVELS)
 
@@ -242,6 +242,9 @@ def main(argv):
                     help="a plan row of another version than devcut.recipe.ENTRY_VERSION is refused unless asked here")
     ap.add_argument("--causes", action="store_true", help="print the closed lists of causes, details and faults")
     ap.add_argument("--fill", action="store_true", help="the plan step's --fill (est_min the fill where it was measured)")
+    ap.add_argument("--device-root", type=os.path.abspath, default=None,
+                    help="the folder holding the plan's devices by their file names, each checked by the plan's sha256 "
+                         "(a plan made on another host; default: the path the samples step recorded)")
     a = ap.parse_args(argv)
     if a.causes:
         print("\n".join(causes_lines()))
@@ -250,7 +253,7 @@ def main(argv):
         ap.error("--plan-dir, --rank, --model-dir and --run-dir are required")
     name = os.path.basename(a.model_dir)
     try:
-        line, st = prepare(a.plan_dir, a.rank, a.model_dir, a.run_dir, a.solver, a.entry_version, a.fill)
+        line, st = prepare(a.plan_dir, a.rank, a.model_dir, a.run_dir, a.solver, a.entry_version, a.fill, a.device_root)
     except Fault as x:
         print("PREPARE FAULT %s %s" % (name, str(x)[:600].replace("\n", " ")))
         return 3
@@ -267,10 +270,11 @@ def main(argv):
         print("PREPARE FAULT %s OSERROR %s" % (name, str(x)[:600].replace("\n", " ")))
         return 3
     use = [resource.getrusage(w).ru_maxrss / 1e6 for w in (resource.RUSAGE_SELF, resource.RUSAGE_CHILDREN)]
-    records.write_json(os.path.join(a.model_dir, "prepare.json"), {
+    records.write_json(os.path.join(a.model_dir, "prepare.json"), dict({
         "plan_dir": a.plan_dir, "rank": a.rank, "run_dir": a.run_dir, "solver": a.solver or recipe.LINEAR_SOLVER_3D,
         "result": line, "walls_s": st.walls, "peak_rss_gb": {"self": round(use[0], 3), "children": round(use[1], 3)},
-        "est_min": st.details.get("plan", "").partition("EST-MIN ")[2] or None})   # the plan's one line: FILL or UPPER
+        "est_min": st.details.get("plan", "").partition("EST-MIN ")[2] or None},   # the plan's one line: FILL or UPPER
+        **({} if a.device_root is None else {"device_root": a.device_root})))   # recorded where given only
     print(line)
     return 0
 
