@@ -196,8 +196,9 @@ def prepare(D, K, M, S, solver=None, entry_version=None, fill=False, device_root
             third = entry.load(os.path.join(planned, "build.json"))["check_sample"]["third_level"] or {}
             if set(str(third.get("reason")).split("+")) & set(FAULTS):   # P10BC-R165 (2): a fault, never the level's gate
                 raise Fault("THIRD-LEVEL %s: the check sample's third level %s" % (third["reason"], third["tag"]))
-        except BL.StepRefused as x:                    # CHECK-SAMPLE-MESH: the first build planned with its record
-            if not str(x).startswith("CHECK-SAMPLE-MESH") or not os.path.isfile(os.path.join(M, SECOND, "build.json")):
+        except BL.StepRefused as x:                    # CHECK-SAMPLE-MESH / -FRONT: the first build planned with its record
+            if not str(x).startswith(("CHECK-SAMPLE-MESH", "CHECK-SAMPLE-FRONT")) or not os.path.isfile(
+                    os.path.join(M, SECOND, "build.json")):
                 raise
             if not entry.load(os.path.join(M, SECOND, "build.json"))["built"]:
                 not_built(os.path.join(M, SECOND))     # a fault in the second build is a fault (raises), never a record

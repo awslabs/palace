@@ -374,6 +374,34 @@ class TheRecord(unittest.TestCase):
         rc, out = run(cmd + ["--second", self.s])
         self.assertEqual((rc, "was not refused" in " ".join(out)), (2, True))
 
+    def test_a_second_build_whose_front_the_check_level_decided_is_check_sample_front_read_from_its_record(self):
+        """the stated limit CHECK-SAMPLE-FRONT: a second build whose front_decided_by is its check level and whose every differing
+        mesh is of a level the front joined: its own word in the refusal, the record's cause and the stored entry; a front of
+        another level, a differing level the front did not join, or no front: CHECK-SAMPLE-MESH, today's text."""
+        f, pf, _ = se.write_model(os.path.join(self.tmp, "f"), ("base", "cr2"))
+        smp = entry.load(self.sample)
+        smp["models"][0]["model"] = f
+        se.dump(self.sample, smp)
+        b = entry.load(os.path.join(self.s, "build.json"))
+        check = buildlist.THIRD_LEVEL   # the second build's check level (the build's record: the level marked check_level)
+        b["levels"] = [x for x in b.get("levels", []) if not x.get("check_level")] + [{"tag": check, "check_level": True}]
+        b["check_sample"].update(first=f, sample_sha256=entry.entrycheck.sha256(self.sample),
+                                 meshes_differ=["thick-base.msh2", "thick-cr2-plane-L1.msh2"])
+        mesh = "CHECK-SAMPLE-MESH: 2 of the first build's meshes differ: thick-base.msh2,thick-cr2-plane-L1.msh2"
+        for front, joined, want in ((check, ["base", "cr2", check], "CHECK-SAMPLE-FRONT"), ("cr2", ["base", "cr2", check], mesh),
+                                    (check, ["base", check], mesh), (None, None, mesh)):
+            c = dict(b, **({"front_decided_by": {"tag": front}, "joined_by_front": joined} if front else {}))
+            why = bl.mesh_refusal(c)
+            self.assertEqual(why.split(":")[0] if want != mesh else why, want)
+        self.assertTrue(bl.mesh_refusal(dict(b, front_decided_by={"tag": check}, joined_by_front=["base", "cr2"])).endswith(
+            "(the check level %s decided the front; every differing level joined by it)" % check))
+        se.dump(os.path.join(self.s, "build.json"), dict(b, front_decided_by={"tag": check}, joined_by_front=["base", "cr2"]))
+        rc, out = run(["plan", "--model", f, "--problem", pf, "--prefix", "x", "--form", "THEORY", "--check-sample", self.sample,
+                       "--second", self.s])
+        rec = entry.load(os.path.join(f, entry.CHECK_SAMPLE_PLAN))
+        w, c, _ = self.write({"thick-r": "DONE", "thick-r2": "DONE"}, 1, f, pf)
+        self.assertEqual((rc, rec["cause"], w, c["check_sample"]["cause"]), (0, "CHECK-SAMPLE-FRONT", "STORED", "CHECK-SAMPLE-FRONT"))
+
     def test_a_third_level_not_made_size_is_named_and_the_entry_stored(self):
         """P10BC-R117 MAJOR-1: a third level above the node table: its leg not made, the reason SIZE, the entry stored."""
         e0 = self.write({"thick-r": "DONE", "thick-r2": "DONE"})[2]["npz_sha256"]

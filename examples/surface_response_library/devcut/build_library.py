@@ -170,13 +170,21 @@ def check_sample_proof(b, cs):
 
 def mesh_refusal(b):
     """the refusal CHECK-SAMPLE-MESH of a second build B (its build.json, check_sample written) not built or with a mesh of
-    the first build differing, else None (the mesh step's and, P10BC-R117 MINOR-5, the plan step's reading)."""
+    the first build differing, else None (the mesh step's and, P10BC-R117 MINOR-5, the plan step's reading). CHECK-SAMPLE-FRONT
+    (a stated limit, its own word): the differing meshes are all of levels the front joined (joined_by_front) and the front
+    was decided by the check level itself (front_decided_by: the third level's crashes gave the model its one join way, so
+    the levels the first build joined by the first way were joined again by the front): read from the record alone."""
     cs = b["check_sample"]
     if not b["built"]:
         return "CHECK-SAMPLE-MESH: the second build of %s is not built (%s)" % (cs["first"], b["cause"])
     if cs["meshes_differ"]:
-        return "CHECK-SAMPLE-MESH: %d of the first build's meshes differ: %s" % (len(cs["meshes_differ"]),
-                                                                              ",".join(cs["meshes_differ"]))
+        check = next((x["tag"] for x in b.get("levels", []) if x.get("check_level")), None)
+        front, joined = (b.get("front_decided_by") or {}).get("tag"), set(b.get("joined_by_front") or [])
+        by_front = check is not None and front == check and all(
+            m.split(".")[0][len("thick-"):].split("-plane-")[0] in joined for m in cs["meshes_differ"])
+        return "%s: %d of the first build's meshes differ: %s%s" % (
+            "CHECK-SAMPLE-FRONT" if by_front else "CHECK-SAMPLE-MESH", len(cs["meshes_differ"]), ",".join(cs["meshes_differ"]),
+            " (the check level %s decided the front; every differing level joined by it)" % front if by_front else "")
     return None
 
 
@@ -392,7 +400,8 @@ def check_sampled(a, rows):
     None). A sampled model's second build keeps its third level's row and each element-order row its own row holds, the
     others dropped (cause SIZE: not made); a model the sample holds not sampled: no row changed, cause NOT SAMPLED; both
     recorded in MODEL_DIR/entry.CHECK_SAMPLE_PLAN (the entry writer's input). Refused (CHECK-SAMPLE): a sampled model's first
-    build (its second build is the one planned; with --second its refused second build: cause CHECK-SAMPLE-MESH), a model the sample does not hold once, a second build of another sample or
+    build (its second build is the one planned; with --second its refused second build: cause its refusal's word, CHECK-SAMPLE-MESH
+    or CHECK-SAMPLE-FRONT), a model the sample does not hold once, a second build of another sample or
     without its sample."""
     cs = entry.load(os.path.join(a.model, "build.json")).get("check_sample")
     if not a.check_sample:
@@ -410,7 +419,7 @@ def check_sampled(a, rows):
     rec = dict({k: me[0][k] for k in ("chip", "kind", "order", "forced", "sampled")}, rule=s["rule"], sample=a.check_sample,
                sample_sha256=sha, first=me[0]["model"], cause=None if cs else entry.NOT_SAMPLED, legs={})
     if second:                                           # its second mesh step refused: this first build, the cause named
-        rec.update(cause="CHECK-SAMPLE-MESH", second=second)
+        rec.update(cause=second["refusal"].split(":")[0], second=second)   # CHECK-SAMPLE-MESH or CHECK-SAMPLE-FRONT
     for r in [r for r in rows if r["name"].endswith(tuple("-" + x for x in buildlist.ORDER_LEGS))] if cs else []:
         leg = r["name"][len(a.prefix) + 1:]
         rec["legs"][leg] = {"order": buildlist.ORDER_LEGS[leg], "unknowns": r["unknowns"], "layout": r["layout"] or None,
@@ -422,7 +431,7 @@ def check_sampled(a, rows):
 def second_build_refused(a, sha):
     """P10BC-R117 MINOR-5: a sampled model's second mesh step refused (--second, its folder): that build.json's check_sample
     (this model's, this sample's: SHA) read by mesh_refusal -> {folder, refusal}; the first build is then planned with its
-    record's cause CHECK-SAMPLE-MESH, never silently without its sample. Refused (CHECK-SAMPLE): another model's or sample's
+    record's cause the refusal's word (CHECK-SAMPLE-MESH, or CHECK-SAMPLE-FRONT), never silently without its sample. Refused (CHECK-SAMPLE): another model's or sample's
     second build, or one the mesh step did not refuse (that build is the one planned)."""
     b = entry.load(os.path.join(a.second, "build.json"))
     c = b.get("check_sample") or {}

@@ -155,6 +155,24 @@ class Prepare(PlanFixture):
         self.assertEqual((rc, out[-1].split()[:2], "DEVICE-DIGEST" in out[-1], os.path.exists(M)),
                          (2, ["PREPARE", "REFUSED"], True, False))
 
+    def test_a_check_sample_whose_check_level_decided_the_front_plans_its_first_build_named_check_sample_front(self):
+        """the stated limit CHECK-SAMPLE-FRONT at the prepare: the second build's front decided by its check level, its base
+        joined again by the front (so it differs from the first build's): the first build planned (PREPARED), the record's
+        cause the word; the front decided at r / 2 instead: CHECK-SAMPLE-MESH (today's)."""
+        k = self.sampled[0]
+        for front, word in ((BL.buildlist.THIRD_LEVEL, "CHECK-SAMPLE-FRONT"), ("cr2", "CHECK-SAMPLE-MESH")):
+            def second_by_front(mdir, R, kind, profile, levels=(), keep_meshes=False, check_level=None, front=front):
+                b = fake_build(None)(mdir, R, kind, profile, levels, keep_meshes, check_level)
+                if mdir.endswith("/check-second"):
+                    b["meshes"]["thick-base.msh2"] = ["f" * 64, 1]
+                    b.update(front_decided_by={"tag": front}, joined_by_front=["base"] + list(levels))
+                    se.dump(os.path.join(mdir, "build.json"), b)
+                return b
+            rc, out, M = self.run_prepare(k, word=second_by_front, M=os.path.join(self.tmp, "prep", word.lower()))
+            self.assertEqual((rc, out[-1].split()[0], "MESH REFUSED" in " ".join(out), word + ":" in " ".join(out)),
+                             (0, "PREPARED", True, True), out[-4:])
+            self.assertEqual(json.load(open(os.path.join(M, "check-sample-plan.json")))["cause"], word)
+
     def test_the_class_model_and_the_first_model_get_their_count_and_gap_legs_from_the_samples(self):
         for k, legs in ((CLASS.copy().pop(), ("thick-gapcheck", "thick-countcheck")), (self.plain[0], ())):
             rc, out, M = self.run_prepare(k)
