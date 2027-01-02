@@ -143,6 +143,8 @@ TEST_CASE("IdentificationV2 Maxwell run THE INPUTS: the density of each part in 
   CHECK(inputs.feet.metal_thickness == (*process.profile)[0]);
   CHECK(inputs.feet.delta_out == run.settings.models.walk.delta_out);
   CHECK(inputs.feet.length_scale == run.settings.models.length_scale);
+  // The block names no "StoredModelPlacing": the run places by energy (the default).
+  CHECK(run.placing.mode == StoredModelPlacing::kByEnergy);
   // Palace's coefficient on E itself, at the top face's element centres.
   auto reference = surf.eps_surfs.at(1).GetUnfilteredCoefficient(E, nullptr, materials);
   std::vector<std::pair<int, Point3>> samples;
