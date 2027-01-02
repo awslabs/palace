@@ -972,6 +972,45 @@ double MeanPlacementTriangles(const ServingRoute &route, const StoreReadOptions 
   return mean;
 }
 
+std::vector<int> RanksByNodeOrder(std::span<const int> node, std::span<const int> index)
+{
+  const std::size_t P = node.size();
+  std::set<std::pair<int, int>> named;
+  for (std::size_t r = 0; r < P && index.size() == P; r++)
+  {
+    named.insert({node[r], index[r]});
+  }
+  if (index.size() != P || named.size() != P)
+  {
+    throw std::runtime_error("the deal spread by node: the ranks' nodes and places there "
+                             "do not name each rank once");
+  }
+  std::vector<int> order(P);
+  for (std::size_t r = 0; r < P; r++)
+  {
+    order[r] = static_cast<int>(r);
+  }
+  const auto key = [&](int r)
+  {
+    const auto k = static_cast<std::size_t>(r);
+    return std::pair(index[k], node[k]);
+  };
+  std::sort(order.begin(), order.end(), [&](int a, int b) { return key(a) < key(b); });
+  return order;
+}
+
+std::vector<int> DealBlocksByNode(std::span<const int> rank_of, const NodeMap &nodes)
+{
+  const auto by_node = RanksByNodeOrder(nodes.node, nodes.index);
+  std::vector<int> dealt;
+  dealt.reserve(rank_of.size());
+  for (const int b : rank_of)
+  {
+    dealt.push_back(by_node.at(static_cast<std::size_t>(b)));
+  }
+  return dealt;
+}
+
 namespace
 {
 
@@ -1183,6 +1222,14 @@ ServedEnergies ServeEnergies(mfem::ParMesh &mesh, const ServingRoute &route,
   auto lap = std::chrono::steady_clock::now();  // the stage lines (WR-R25 (A))
   const auto stage = [&](std::string_view what)
   { PrintServingStage(comm, what, lap), lap = std::chrono::steady_clock::now(); };
+  auto stage_lap = lap;  // the stored models' stage outside its rounds (log only)
+  std::array<double, kStoredModelsStagePartNames.size()> stage_s = {};
+  const auto stage_part = [&](std::size_t k)
+  {
+    const auto now = std::chrono::steady_clock::now();
+    stage_s.at(k) += std::chrono::duration<double>(now - stage_lap).count(),
+        stage_lap = now;
+  };
   const std::size_t parts = (field_parts == 0) ? fields.size() : field_parts;
   std::string error;
   StoreIndex index;  // M2 (WR-R58): the whole index, read on the root alone
@@ -1235,13 +1282,25 @@ ServedEnergies ServeEnergies(mfem::ParMesh &mesh, const ServingRoute &route,
     first.push_back(work_list[i].candidates.empty() ? std::string()
                                                     : work_list[i].candidates[0].build);
   }
-  const auto rank_of = EntryBlocks(PlacementWork(route.store, index, work_list, comm),
-                                   FirstCandidateRows(index, first, comm), P);
+  stage_part(0);
+  auto rank_of = EntryBlocks(PlacementWork(route.store, index, work_list, comm),
+                             FirstCandidateRows(index, first, comm), P);
+  const NodeMap nodes = NodeMapOf(comm);  // one a serving
+  try  // THE DEAL SPREAD BY NODE: block b to its b-th rank
+  {
+    rank_of = DealBlocksByNode(rank_of, nodes);
+  }
+  catch (const std::exception &e)
+  {
+    error = std::string(e.what()) + "\n";
+  }
+  StopOnAnyRank(comm, error);
   auto block = ScatterPlacements(to_place, rank_of, comm);
   if (placing)  // this rank's booked flags, in its block's order
   {
     placing->block = ScatterBlockFlags(placing->booked, placed_at, rank_of, parts, comm);
   }
+  stage_part(1);
   const auto booked_at = [&](std::size_t i, std::size_t f)
   { return !placing || placing->block.at(i * parts + f) != 0; };
   std::vector<PlacementServing> served;
@@ -1279,7 +1338,8 @@ ServedEnergies ServeEnergies(mfem::ParMesh &mesh, const ServingRoute &route,
     // run's scale a rank with its floor, inside the share of the node's headroom): a stored
     // triangle's bytes counting the batch's field parts.
     ServingSettings models = settings.models;
-    const NodeHeadroom node = GetNodeHeadroom(comm);
+    models.node = nodes.node.at(static_cast<std::size_t>(Mpi::Rank(comm)));
+    const NodeHeadroom node = GetNodeHeadroom(comm, nullptr, &nodes);
     const double chunk = ChunkRankBytes(node.bytes, node.resident_least, node.ranks);
     models.triangle_budget = ChunkTriangleBudget(
         models.triangle_budget, parts,
@@ -1293,13 +1353,16 @@ ServedEnergies ServeEnergies(mfem::ParMesh &mesh, const ServingRoute &route,
         "most ranks {})",
         models.triangle_budget, chunk, parts, node.bytes, node.total, node.available,
         node.resident_least, node.resident_most, node.ranks);
+    stage_part(2);
     served = ServeStoredModels(mesh, block, held, route.store, block_rows, options, fields,
                                excitation, models, consumer, &rounds);
     held_3d = static_cast<double>(held.builds.size());
   }
+  stage_lap = std::chrono::steady_clock::now();       // the rounds' own parts are theirs
   const double given_3d = GiveBackFreedMemory(comm);  // Q4: the held models' pages
   Mpi::GlobalSum(1, &held_3d, comm);
   Mpi::GlobalSum(1, &rows_3d, comm);
+  stage_part(9);
   std::vector<ServedRecord> records;
   std::vector<std::int64_t> fallback;  // (owner, part or -1: every part, its cause)
   try
@@ -1365,10 +1428,18 @@ ServedEnergies ServeEnergies(mfem::ParMesh &mesh, const ServingRoute &route,
   {
     error = std::string(e.what()) + "\n";
   }
+  stage_part(10);
   StopOnAnyRank(comm, error);
+  for (const std::size_t k : std::array<std::size_t, 5>{0, 1, 2, 9, 10})  // the serving's
+  {
+    rounds.stage.at(k) = stage_s.at(k);
+  }
+  rounds.stage_seconds =
+      std::chrono::duration<double>(std::chrono::steady_clock::now() - lap).count();
   stage(StoredModelsStageLine(held_3d, distinct.size(), rows_3d, index.rows.size(),
                               given_3d, chunk_words, rounds));
-  PrintStoredModelsParts(comm, rounds, parts);
+  PrintStoredModelsParts(comm, rounds, parts,
+                         nodes.node.at(static_cast<std::size_t>(Mpi::Rank(comm))));
   auto placement_contacts =
       PlacementContactCounts(served, parts, comm,
                              placing ? std::span<const std::uint8_t>(placing->block)
@@ -1540,10 +1611,19 @@ ServedEnergies ServeEnergies(mfem::ParMesh &mesh, const ServingRoute &route,
                                     ls, settings.models.t_um, true};
   const bool own = !section_fields.empty();  // a Maxwell run's (WR-R10)
   SectionApplicationBytes passing;           // the call's holders (log only)
-  auto apps = ApplySectionsAtStations(
-      mesh, stretches, run_rank, stations, sections, own ? section_fields : fields,
-      own ? std::span<const double>{} : excitation, walk, integrand, &passing);
+  std::vector<StretchApplication> apps;
+  try  // a stop one rank raises in the walk leaves it after the walk's last collective step
+  {
+    apps = ApplySectionsAtStations(
+        mesh, stretches, run_rank, stations, sections, own ? section_fields : fields,
+        own ? std::span<const double>{} : excitation, walk, integrand, &passing);
+  }
+  catch (const SectionWalkStop &e)  // any other exception leaves as it comes
+  {
+    error = "the sections at their stations: " + std::string(e.what()) + "\n";
+  }
   part_end(2);
+  StopOnAnyRank(comm, error);  // told on every rank by name, before the hook reads a value
   for (const auto &[name, b] : sections.builds)  // the bytes by holder (log only)
   {
     const auto n = HeldBuildBytes(b);
