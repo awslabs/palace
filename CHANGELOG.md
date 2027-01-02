@@ -92,8 +92,8 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     run that corrects every point. Refused by name on an eigenmode or boundary-mode run,
     in the electrostatic block, and at load where the run holds no new route; on an
     electrostatic, magnetostatic or transient run the whole `SurfaceResponseCorrection`
-    block is refused already, and an empty list by the configuration schema. SchemaVer
-    9-2-0
+    block is refused already, and an empty list by the configuration schema.
+    SchemaVer 9-2-0
 
   - THE WORDS OF A ROW WHERE `"StoredModelPlacing": "ByEnergy"` ACTED (texts; no number
     changes): a row's information in `surface-participation.csv` reads
