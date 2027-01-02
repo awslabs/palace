@@ -25,6 +25,17 @@ namespace palace
 namespace
 {
 
+// The root of a λ² + b λ + c nearest to λ0 (a nonzero), by the roots' stable forms.
+std::complex<double> NearestRoot(std::complex<double> a, std::complex<double> b,
+                                 std::complex<double> c, std::complex<double> lambda0)
+{
+  const std::complex<double> d = std::sqrt(b * b - 4.0 * a * c);
+  const std::complex<double> q =
+      -0.5 * (b + ((std::real(std::conj(b) * d) >= 0.0) ? d : -d));
+  const std::complex<double> r1 = q / a, r2 = (q != 0.0) ? c / q : r1;
+  return (std::abs(r1 - lambda0) <= std::abs(r2 - lambda0)) ? r1 : r2;
+}
+
 // The inverse of the system with the held DOFs eliminated, rows and columns, which is the
 // identity on them: the solve on the environment's interior, and the held entries passed
 // through.
@@ -233,9 +244,10 @@ EnvironmentModes::Solve(SpaceOperator &space_op, const SubstructureInterface &if
     phi[k].UseDevice(true);
     eigen->GetEigenvector(k, phi[k]);
   }
-  ComplexVector y(nt), z(nt);
+  ComplexVector y(nt), z(nt), t(nt);
   y.UseDevice(true);
   z.UseDevice(true);
+  t.UseDevice(true);
   // y = (2λM + C) x.
   auto derivative =
       [&](std::complex<double> lambda, const ComplexVector &x, ComplexVector &w)
@@ -310,18 +322,27 @@ EnvironmentModes::Solve(SpaceOperator &space_op, const SubstructureInterface &if
   };
   for (int k = 0; k < num_conv; k++)
   {
-    // The eigenvector normalized, and the rows of Γ of (K + λC + λ²M) φ.
-    const std::complex<double> lambda = modes[k].lambda;
-    derivative(lambda, phi[k], y);
-    phi[k] *= 1.0 / std::sqrt(Pairing(comm, phi[k], y));
+    // The eigenvalue refined to the root of φᵀ (K + λC + λ²M) φ = 0 nearest the
+    // eigensolve's: the pencil being complex symmetric, its error is about the square of
+    // the eigenvector's, where the error of the eigensolve's enters the mode's term near
+    // its pole amplified by 1 / |iω - λ|². Then the eigenvector normalized, φᵀ (2λM + C) φ
+    // = 1, and the rows of Γ of (K + λC + λ²M) φ.
     K->Mult(phi[k], y);
     M->Mult(phi[k], z);
-    y.AXPY(lambda * lambda, z);
+    t = 0.0;
     if (C)
     {
-      C->Mult(phi[k], z);
-      y.AXPY(lambda, z);
+      C->Mult(phi[k], t);
     }
+    const std::complex<double> pk = Pairing(comm, phi[k], y), pm = Pairing(comm, phi[k], z),
+                               pc = C ? Pairing(comm, phi[k], t) : 0.0;
+    const std::complex<double> lambda = NearestRoot(pm, pc, pk, modes[k].lambda);
+    modes[k].lambda = lambda;
+    const std::complex<double> scale = 1.0 / std::sqrt(2.0 * lambda * pm + pc);
+    y.AXPY(lambda * lambda, z);
+    y.AXPY(lambda, t);
+    y *= scale;
+    phi[k] *= scale;
     modes[k].u = gamma_rows(y);
   }
   // The pairings with the vectors, one vector at a time.
