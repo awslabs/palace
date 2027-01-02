@@ -61,15 +61,20 @@ configuration. This directory holds the Python package `devcut/`:
     r the first row of the attempt the level is made from, one answer an end at every level of a
     model) would fold the band's first row: it makes
     no station and is listed unmatched with that end point (`build.json` `far.cure`
-    `unmatched_ends`, key `vertex`). A STATED LIMIT, in two forms: an end just outside that bound
+    `unmatched_ends`, key `vertex`). A STATED LIMIT, in three forms: an end just outside that bound
     (1.0006 times it, beside a 90-degree end point), where the band's first-row quad is nearly a
-    triangle, or an end a fraction of a nanometre beside a vertex ladder's rung, leaves an element
-    that G1 refuses; such a model stays NOT-BUILT by name (in a two-chip plan of 2,125 models: 3
-    of the first 1,850, two of the first form, one of the second; 0.015 % of its weight). A FURTHER
+    triangle, an end a fraction of a nanometre beside a vertex ladder's rung, or an end a few
+    nanometres from a sharp end point (5.456 nm from a 6.82-degree end point, 9.16 times the bound),
+    leaves an element that G1 refuses; such a model stays NOT-BUILT by name (in a two-chip plan of
+    2,125 models: 5, two of the first form, one of the second, two of the third; 0.0167 % of its
+    weight). A FURTHER
     STATED LIMIT: the cure takes no bound at a curve's end on the window wall; where the wall meets
     the curve at theta < 90 degrees on the band's side, an end at s <= r / tan(theta) from that end
     folds the band's first row too and the band mesher refuses the model by its own words (NO-MESH);
-    that plan holds no such end. The join's
+    that plan holds no such end. A NOTE, NO CURE IN THIS RECIPE: at a narrow crossing the far mesh's
+    vertex spacing can leave an owner's deepest contact short of the contact rule's edge margin (0.9
+    to 32 nm short of 0.088 um), and the product answers that owner GROUP-UNMAPPED (on that plan's
+    release 169 owners, at most 0.01 % of a source's near-edge energy). The join's
     cavity is meshed by Delaunay with Gmsh's and Netgen's optimizers; on a few geometries (both
     planes' metal outlines identical in plan, a bump clipped by the cut's box) Gmsh 4.15.2's
     Netgen optimizer dies by SIGSEGV on zero-volume slivers of exactly coplanar nodes. The join's
@@ -324,12 +329,16 @@ THE STEPS (`python -m devcut.build_library <step> ...`; DIR the model directory)
     # extract of them is what --count-sample, --gap-sample and --check-sample read: `prepare` writes it)
     mesh      --device DEVICE.npz --problem P.json --model DIR2 --levels cr2,cr4 --check-sample CHECK.json --first DIR
     # (a sampled model's second build: its first build's r and r / 2 meshes proven equal by sha256, else CHECK-SAMPLE-MESH;
+    # CHECK-SAMPLE-FRONT, A STATED LIMIT, where its own check level decided the model's one join way (build.json
+    # front_decided_by) and every differing mesh is of a level that way joined again (joined_by_front): the first build
+    # is planned and the check is not made;
     # the third level cr4 over the cell cap (G8 alone) not built, CAP, else by its gates: never the model's cause)
     configure --model DIR --problem P.json [--run-dir RUN] [--run-mesh-dir MESHDIR] [--count-sample SAMPLE.json]
     traces    --model DIR
     plan      --model DIR --problem P.json --prefix NAME [--form NONE] [--check-sample CHECK.json [--second DIR2]]
     # (P10BC-R104 (3): with the sample, DIR/check-sample-plan.json: a second build's legs and causes, else NOT SAMPLED;
-    # a sampled model whose second mesh step was refused: its first build DIR with --second DIR2, CHECK-SAMPLE-MESH)
+    # a sampled model whose second mesh step was refused: its first build DIR with --second DIR2, the cause its refusal's
+    # word: CHECK-SAMPLE-MESH or CHECK-SAMPLE-FRONT)
       (the job driver solves the legs of DIR/build-list.tsv and gives each its end word)
     entry     --problem P.json --plan-row ROW --legs LEGS --basis DIR/drive/basis.npz --target T
     recheck   --model DIR                                               # after the runs
@@ -368,7 +377,7 @@ reads only what its row names; `python -m` from `examples/surface_response_libra
 | 3 | `devcut.build_library device --mesh CHIP.msh2 --config CHIP.json --out DEV.npz` | a chip's thin mesh and configuration | DEV.npz, once a chip |
 | 4 | `devcut.build_library samples --plan-dir D --device [LABEL=]DEV [...] [--solver X] [--workers W]` | D; each set's device, bound by its mesh digest | D/samples.json, once: each model's set, class and gap (its cut, no mesh); the count, gap and check samples |
 | 5 | `devcut.build_library index-template --out F [--test]` | the code's stamps: the recipe, the profile, limit/, the rule version | F: the store's empty index (the driver's index_template) |
-| 6 | `devcut.build_library prepare --plan-dir D --rank K --model-dir M --run-dir S [--solver X] [--fill]` | D: rank K's row, samples.json, the device | M (new): the builds, configurations, traces; M/build-list.tsv (21 columns) or M/not-built.tsv (one row); M/prepare.json (its est_min: FILL or UPPER and why) |
+| 6 | `devcut.build_library prepare --plan-dir D --rank K --model-dir M --run-dir S [--solver X] [--fill] [--device-root DIR]` | D: rank K's row, samples.json, the device (with `--device-root`, a plan made on another host: DIR/<the recorded file name>, bound by the sha256 samples.json records; the recorded path is not read) | M (new): the builds, configurations, traces; M/build-list.tsv (21 columns) or M/not-built.tsv (one row); M/prepare.json (its est_min: FILL or UPPER and why) |
 | 7 | the job driver | every M's rows; BUILD.json (plan_dir D, index_template F) | the legs' runs; `devcut.build_library entry` a model, into the store |
 | 8 | `sections2d.planfile --set LABEL STATIONS RECORD [--set ...] --out PLAN.json [--nproc N]` | each chip's section stations and records | the pooled section plan |
 | 9 | `sections2d.buildlist --set ... --plan PLAN.json --out SECTIONS.tsv` | the same sets; the plan | the section list (its entry column names the version) |

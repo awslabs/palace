@@ -4410,6 +4410,19 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     of its image with its sha256; `devcut.mesh` refuses an image whose file differs from the
     disk's (MESHER-IMAGE-STALE). `mesher.jl` still runs as a script (its jobs are `run_job`, its
     loop `serve`). The image is built once an extract (README, about 250 s, 41 MB).
+  - A PLAN PREPARED ON ANOTHER HOST, AND THE CHECK SAMPLE'S FRONT NAMED (the surface-response
+    library's builders; examples only; no byte of a plan, a samples file or a model that builds
+    today changes): `prepare --device-root DIR` finds each set's device as DIR/<the file name
+    samples.json records>, bound by the sha256 samples.json records (the recorded path is not
+    read; without the option the recorded path as before, so old plans load unchanged). A
+    check-sampled model whose second build's own check level decided its one join way
+    (build.json `front_decided_by`) and whose every differing mesh is of a level that way joined
+    again (`joined_by_front`) is refused `CHECK-SAMPLE-FRONT`, a stated limit (its first build
+    is planned, the check is not made; its check-sample record's cause is that word), where
+    `CHECK-SAMPLE-MESH` was written; every other difference stays `CHECK-SAMPLE-MESH`. The
+    guide's stated limits: the far cure's G1 limit in three forms (5 models of a two-chip plan
+    of 2,125, 0.0167 % of its weight) and a note on owners answered GROUP-UNMAPPED at narrow
+    crossings (no cure in this recipe).
 
 #### Bug Fixes
 

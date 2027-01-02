@@ -132,6 +132,48 @@ class Prepare(PlanFixture):
         cfg = json.load(open(os.path.join(self.tmp, "prep", "m%d" % ks[0], "lib", "thick-r", "config.json")))
         self.assertTrue(json.dumps(cfg).count("/stage/m%d/traces/" % ks[0]) > 0)  # the run folder handed in (gap B4)
 
+    def test_a_plan_read_on_another_host_prepares_by_the_device_root_byte_for_byte_another_file_refused_by_name(self):
+        """--device-root (a plan made on another host): the set's device found under the root by the plan's sha256 (its
+        recorded path gone), every prepared file byte for byte today's but prepare.json (its device_root named, its times);
+        another file of the recorded name under the root: PREPARE REFUSED DEVICE-DIGEST, exit 2, no model folder."""
+        k, files = self.plain[0], []
+        root = os.path.join(self.tmp, "elsewhere")
+        for extra in ((), ("--device-root", root)):
+            if extra:
+                os.makedirs(root)
+                os.rename(self.dev, os.path.join(root, "dev.npz"))
+            rc, out, M = self.run_prepare(k, extra=extra)
+            self.assertEqual((rc, out[-1].split()[0]), (0, "PREPARED"), out[-3:])
+            files.append({os.path.relpath(os.path.join(d, f), M): open(os.path.join(d, f), "rb").read()
+                          for d, _, fs in os.walk(M) for f in fs if f != "prepare.json"})
+            pj = json.load(open(os.path.join(M, "prepare.json")))
+            self.assertEqual("device_root" in pj, bool(extra))   # named where given only: today's record without it
+            shutil.rmtree(M)
+        self.assertEqual(files[0], files[1])
+        self.assertEqual((pj["device_root"], pj["result"].split()[0]), (root, "PREPARED"))
+        device(os.path.join(root, "dev.npz"), "1" * 64)
+        rc, out, M = self.run_prepare(k, extra=("--device-root", root))
+        self.assertEqual((rc, out[-1].split()[:2], "DEVICE-DIGEST" in out[-1], os.path.exists(M)),
+                         (2, ["PREPARE", "REFUSED"], True, False))
+
+    def test_a_check_sample_whose_check_level_decided_the_front_plans_its_first_build_named_check_sample_front(self):
+        """the stated limit CHECK-SAMPLE-FRONT at the prepare: the second build's front decided by its check level, its base
+        joined again by the front (so it differs from the first build's): the first build planned (PREPARED), the record's
+        cause the word; the front decided at r / 2 instead: CHECK-SAMPLE-MESH (today's)."""
+        k = self.sampled[0]
+        for front, word in ((BL.buildlist.THIRD_LEVEL, "CHECK-SAMPLE-FRONT"), ("cr2", "CHECK-SAMPLE-MESH")):
+            def second_by_front(mdir, R, kind, profile, levels=(), keep_meshes=False, check_level=None, front=front):
+                b = fake_build(None)(mdir, R, kind, profile, levels, keep_meshes, check_level)
+                if mdir.endswith("/check-second"):
+                    b["meshes"]["thick-base.msh2"] = ["f" * 64, 1]
+                    b.update(front_decided_by={"tag": front}, joined_by_front=["base"] + list(levels))
+                    se.dump(os.path.join(mdir, "build.json"), b)
+                return b
+            rc, out, M = self.run_prepare(k, word=second_by_front, M=os.path.join(self.tmp, "prep", word.lower()))
+            self.assertEqual((rc, out[-1].split()[0], "MESH REFUSED" in " ".join(out), word + ":" in " ".join(out)),
+                             (0, "PREPARED", True, True), out[-4:])
+            self.assertEqual(json.load(open(os.path.join(M, "check-sample-plan.json")))["cause"], word)
+
     def test_the_class_model_and_the_first_model_get_their_count_and_gap_legs_from_the_samples(self):
         for k, legs in ((CLASS.copy().pop(), ("thick-gapcheck", "thick-countcheck")), (self.plain[0], ())):
             rc, out, M = self.run_prepare(k)
