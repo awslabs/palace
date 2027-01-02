@@ -648,7 +648,9 @@ void DrivenSubstructuredSweep::FindModes(std::vector<std::pair<double, Record>> 
                "{:d} FGMRES iterations)\n",
                shift * unit_GHz, found.size(), kept, stats.seconds, stats.solves,
                stats.iterations);
-    if (shift >= omega_sample.front() && shift <= omega_sample.back())
+    // EXPERIMENT, not for commit: "STRUMPACKCompressionType": "HSS" keeps every shift.
+    if ((shift >= omega_sample.front() && shift <= omega_sample.back()) ||
+        iodata.solver.linear.strumpack_compression_type == SparseCompression::HSS)
     {
       shifts.emplace_back(shift, std::move(rec));
     }
@@ -712,6 +714,10 @@ std::vector<std::pair<double, double>> DrivenSubstructuredSweep::ModeNeighborhoo
       n2 += part_scale[p] * part_scale[p] * parts[p];
     }
     const double r = ratio * std::sqrt(n2), a = std::abs(modal.lambda[m].real());
+    // EXPERIMENT, not for commit: the calibration of the neighborhoods.
+    Mpi::Print(
+        "  EXP mode {:.6e} GHz: radius {:.3e}, half-width {:.3e} (relative {:.3e})\n",
+        modal.lambda[m].imag() * unit_GHz, r, a, r / modal.lambda[m].imag());
     if (r > a)
     {
       const double d = std::sqrt(r * r - a * a), w = modal.lambda[m].imag();
@@ -832,7 +838,10 @@ void DrivenSubstructuredSweep::SampleEnvironment()
   // The regions of the band where the samples are not accurate to the tolerance, on root,
   // which chooses the samples (see SampleAccuracy): the sampling samples them no more.
   SampleAccuracy accuracy(tol, omega_sample.front(), omega_sample.back());
-  const auto near = modes ? ModeNeighborhoods() : std::vector<std::pair<double, double>>{};
+  // EXPERIMENT, not for commit: "STRUMPACKCompressionTol": 0.25 keeps no neighborhoods out.
+  const auto near = (modes && iodata.solver.linear.strumpack_lr_tol != 0.25)
+                        ? ModeNeighborhoods()
+                        : std::vector<std::pair<double, double>>{};
   if (!near.empty())
   {
     double widest = 0.0;
