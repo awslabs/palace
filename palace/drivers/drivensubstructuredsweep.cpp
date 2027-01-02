@@ -643,7 +643,9 @@ void DrivenSubstructuredSweep::FindModes(std::vector<std::pair<double, Record>> 
                "{:d} FGMRES iterations)\n",
                shift * unit_GHz, found.size(), kept, stats.seconds, stats.solves,
                stats.iterations);
-    if (shift >= omega_sample.front() && shift <= omega_sample.back())
+    // EXPERIMENT, not for commit: "STRUMPACKCompressionType": "HSS" keeps every shift.
+    if ((shift >= omega_sample.front() && shift <= omega_sample.back()) ||
+        iodata.solver.linear.strumpack_compression_type == SparseCompression::HSS)
     {
       shifts.emplace_back(shift, std::move(rec));
     }
