@@ -41,7 +41,9 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     outputs of a run on more than one process move at solver accuracy. (2) A uniform driven
     sweep with several excitations solves the excitations of a frequency before the next one
     (PR 1397): the rows of `surface-participation.csv` and the fields of identification v2
-    follow that order, with the same values. (3) A self-consistent correction of an
+    follow that order, with the same values under the default `"ConductorConsistency":
+    {"Exclusion": "PerExcitation"}` (the developer `"Sticky"` exclusion follows the solve
+    order). (3) A self-consistent correction of an
     eigenmode problem (parked, `"Developer"`) is refused unless
     `config["Solver"]["Linear"]["DivFreeMaxIts"]` is 0: the divergence-free projection takes
     the mass of the problem (PR 1340), so the corrected solve has none of its own. (4) The
