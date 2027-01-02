@@ -691,4 +691,7 @@ TEST_CASE("IdentificationV2 placing pass: a field's log line, its words and the 
                  "owners: kept 5, sampled ") != std::string::npos);
   CHECK(log.find("; the target entries' own lines keep 5 owners, 2 of them beyond the "
                  "Types' and the boxes' lines\n") != std::string::npos);
+  CHECK(log.find(" 3D owners for its 1 fields (an owner not placed at a field reads raw "
+                 "there: NOT-PLACED-LOW-ENERGY); \"StoredModelPlacing\": \"All\" places "
+                 "every stored model\n") != std::string::npos);
 }
