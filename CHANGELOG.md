@@ -75,8 +75,9 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     `surface-participation.csv`; the log); a row where an owner not placed holds its region
     and no sampled owner has a term prints that it is not estimated by the sample and its
     thin share not placed. A field with fewer than 4,096 3D owners places every one. The new
-    key `"StoredModelPlacing"` of the response-correction block: `"All"` (the default: every
-    stored model placed, as before) or `"ByEnergy"` (the rule above). SchemaVer 9-1-0
+    key `"StoredModelPlacing"` of the response-correction block: `"All"` (the default until
+    schema version 10-0-0, see A DEFAULT CHANGED above; every stored model placed, as
+    before) or `"ByEnergy"` (the rule above). SchemaVer 9-1-0
 
   - THE DRIVEN POINTS IDENTIFICATION v2 CORRECTS, BY NAME: the new key
     `"CorrectedFrequencies"` of `Solver.SurfaceResponseCorrection` lists the sample
