@@ -451,9 +451,19 @@ void SegmentWalker::Flood(std::size_t slot, int start, std::vector<std::vector<d
   }
 }
 
+// A stop's words, never empty: a stop carried to the walk's last collective step is told
+// by them.
+std::string StopWords(const std::exception &e)
+{
+  const std::string words = e.what();
+  return words.empty() ? std::string("a stop without words") : words;
+}
+
 // The rounds of the walk: the records each rank received start or continue their items
-// (a ghost slot read as the sender's face-neighbour position), until no rank sends one.
-void WalkSegments(SegmentWalker &walker, std::vector<std::vector<double>> to, MPI_Comm comm)
+// (a ghost slot read as the sender's face-neighbour position), until no rank sends one;
+// a flood's stop is kept in `failed`, and this rank floods no more.
+void WalkSegments(SegmentWalker &walker, std::vector<std::vector<double>> to, MPI_Comm comm,
+                  std::string &failed)
 {
   const int size = Mpi::Size(comm);
   while (true)
@@ -470,17 +480,24 @@ void WalkSegments(SegmentWalker &walker, std::vector<std::vector<double>> to, MP
     }
     const auto from = Exchange(std::move(to), comm);
     to.assign(size, {});
-    for (int r = 0; r < size; r++)
+    try
     {
-      for (std::size_t k = 0; k + kSegmentRecord <= from[r].size(); k += kSegmentRecord)
+      for (int r = 0; r < size && failed.empty(); r++)
       {
-        const double *rec = from[r].data() + k;
-        const std::size_t slot = walker.Slot(rec);
-        const int start = (rec[2] >= 0.0)
-                              ? static_cast<int>(rec[2])
-                              : walker.walk.LocalCellOf(r, static_cast<int>(rec[3]));
-        walker.Flood(slot, start, to);
+        for (std::size_t k = 0; k + kSegmentRecord <= from[r].size(); k += kSegmentRecord)
+        {
+          const double *rec = from[r].data() + k;
+          const std::size_t slot = walker.Slot(rec);
+          const int start = (rec[2] >= 0.0)
+                                ? static_cast<int>(rec[2])
+                                : walker.walk.LocalCellOf(r, static_cast<int>(rec[3]));
+          walker.Flood(slot, start, to);
+        }
       }
+    }
+    catch (const std::exception &e)
+    {
+      failed = StopWords(e);
     }
   }
 }
@@ -549,8 +566,10 @@ struct OwnerItem
 };
 
 // The fallback word of a stretch's build (the lane's contract 1): not held or not listed
-// LISTING; refused or not accepted by the core's at-load checks STAMP; not a BUILT section
-// with its arrays SECTION; GroupPoints not one a stored group GROUPS.
+// LISTING; refused by a store's hash check that check's own name (JSON-SHA, NPZ-SHA: the
+// library changed under the run); refused otherwise or not accepted by the core's at-load
+// checks STAMP; not a BUILT section with its arrays SECTION; GroupPoints not one a stored
+// group GROUPS.
 std::string StretchFallback(const SectionStretch &s, const HeldEntries &held)
 {
   const auto it = held.builds.find(s.build);
@@ -562,6 +581,11 @@ std::string StretchFallback(const SectionStretch &s, const HeldEntries &held)
   if (b.refusal && b.refusal->check == "LISTING")
   {
     return "LISTING";
+  }
+  if (b.refusal &&
+      (b.refusal->check == kHashChecks[0] || b.refusal->check == kHashChecks[1]))
+  {
+    return b.refusal->check;
   }
   if (b.refusal || !b.prepared.accepted)
   {
@@ -596,12 +620,17 @@ double SectionContactDeparture(std::span<const ContactRun> runs,
   return ContactRunDeparture(runs, std::span(&phi, 1), std::span(&V, 1), drive);
 }
 
-std::vector<StretchApplication> ApplySectionsAtStations(
+namespace
+{
+
+// ApplySectionsAtStations' walk; `walked` is set once the values' exchange, its last
+// collective step, has returned.
+std::vector<StretchApplication> SectionsAtStationsWalked(
     mfem::ParMesh &mesh, const std::vector<SectionStretch> &stretches,
     std::span<const int> rank_of, const std::vector<StretchStations> &stations,
     const HeldEntries &held, std::span<const mfem::ParGridFunction *const> fields,
     std::span<const double> excitation, const StationWalkSettings &settings,
-    const SectionIntegrand &integrand, SectionApplicationBytes *bytes)
+    const SectionIntegrand &integrand, SectionApplicationBytes *bytes, bool &walked)
 {
   MPI_Comm comm = mesh.GetComm();
   const int size = Mpi::Size(comm), rank = Mpi::Rank(comm);
@@ -633,73 +662,86 @@ std::vector<StretchApplication> ApplySectionsAtStations(
     }
     owned.push_back(item);
   };
-  for (std::size_t i = 0; i < stretches.size(); i++)
+  // A STOP THIS RANK RAISES IN A STEP OF ITS OWN before the values' exchange (its items,
+  // its floods, its pieces' values) is carried to just after it: this rank takes its part
+  // in every collective step until then (with no items of its own, no values sent where
+  // they failed).
+  std::string failed;
+  try
   {
-    if (rank_of[i] != rank)
+    for (std::size_t i = 0; i < stretches.size(); i++)
     {
-      continue;
-    }
-    const auto &s = stretches[i];
-    StretchApplication app;
-    app.stretch = i;
-    app.fallback = StretchFallback(s, held);
-    subs.emplace_back();
-    if (app.fallback.empty())
-    {
-      const auto &b = held.builds.at(s.build);
-      const int s_z =
-          SectionStationSz(s.substrate_side);  // WR-R22: the member's side alone
-      const auto &xy = b.stored.X;
-      const std::size_t n = xy.size() / 2;
-      subs.back() = WallSubSegments(xy, b.stored.group);
-      app.stations.resize(stations[i].stations.size());
-      for (std::size_t j = 0; j < stations[i].stations.size(); j++)
+      if (rank_of[i] != rank)
       {
-        const auto frame = FrameOfStation(stations[i].stations[j], s.metal_side, s_z);
-        for (std::size_t u = 0; u < subs.back().size(); u++)
+        continue;
+      }
+      const auto &s = stretches[i];
+      StretchApplication app;
+      app.stretch = i;
+      app.fallback = StretchFallback(s, held);
+      subs.emplace_back();
+      if (app.fallback.empty())
+      {
+        const auto &b = held.builds.at(s.build);
+        const int s_z =
+            SectionStationSz(s.substrate_side);  // WR-R22: the member's side alone
+        const auto &xy = b.stored.X;
+        const std::size_t n = xy.size() / 2;
+        subs.back() = WallSubSegments(xy, b.stored.group);
+        app.stations.resize(stations[i].stations.size());
+        for (std::size_t j = 0; j < stations[i].stations.size(); j++)
         {
-          const auto &sub = subs.back()[u];
-          const std::size_t last = (sub.first + sub.segments) % n;
-          Point3 inward;
-          for (int c = 0; c < 3; c++)
+          const auto frame = FrameOfStation(stations[i].stations[j], s.metal_side, s_z);
+          for (std::size_t u = 0; u < subs.back().size(); u++)
           {
-            inward[c] = sub.inward[0] * frame.normal[c] + sub.inward[1] * frame.up[c];
+            const auto &sub = subs.back()[u];
+            const std::size_t last = (sub.first + sub.segments) % n;
+            Point3 inward;
+            for (int c = 0; c < 3; c++)
+            {
+              inward[c] = sub.inward[0] * frame.normal[c] + sub.inward[1] * frame.up[c];
+            }
+            add({apps.size(), 0, j, u,
+                 std::hypot(xy[2 * last] - xy[2 * sub.first],
+                            xy[2 * last + 1] - xy[2 * sub.first + 1])},
+                PlacedKnot(frame, &xy[2 * sub.first], ls),
+                PlacedKnot(frame, &xy[2 * last], ls), inward);
           }
-          add({apps.size(), 0, j, u,
-               std::hypot(xy[2 * last] - xy[2 * sub.first],
-                          xy[2 * last + 1] - xy[2 * sub.first + 1])},
-              PlacedKnot(frame, &xy[2 * sub.first], ls),
-              PlacedKnot(frame, &xy[2 * last], ls), inward);
+          const auto extra =
+              integrand.feet  // the station's own places (WR-R75)
+                  ? integrand.feet(apps.size(), j, b,
+                                   UnreadPlacesAt(s, stations[i].stations[j].xi))
+                  : std::vector<std::array<double, 6>>{};
+          for (std::size_t e = 0; e < extra.size(); e++)
+          {
+            const auto &x = extra[e];
+            Point3 inward;
+            for (int c = 0; c < 3; c++)
+            {
+              inward[c] = x[4] * frame.normal[c] + x[5] * frame.up[c];
+            }
+            add({apps.size(), 2, j, e, std::hypot(x[2] - x[0], x[3] - x[1])},
+                PlacedKnot(frame, &x[0], ls), PlacedKnot(frame, &x[2], ls), inward);
+          }
         }
-        const auto extra =
-            integrand.feet  // the station's own places (WR-R75)
-                ? integrand.feet(apps.size(), j, b,
-                                 UnreadPlacesAt(s, stations[i].stations[j].xi))
-                : std::vector<std::array<double, 6>>{};
-        for (std::size_t e = 0; e < extra.size(); e++)
+        for (std::size_t k = 0; k < s.group_points.size() && !integrand.station; k++)
         {
-          const auto &x = extra[e];
-          Point3 inward;
-          for (int c = 0; c < 3; c++)
+          for (std::size_t q = 0; q < s.group_points[k].size() / 3; q++)
           {
-            inward[c] = x[4] * frame.normal[c] + x[5] * frame.up[c];
+            const double *x = &s.group_points[k][3 * q];
+            const Point3 p0 = {x[0] * ls, x[1] * ls, x[2] * ls};
+            add({apps.size(), 1, k, q, 0.0}, p0, {p0[0], p0[1], p0[2] + 2.0 * tau},
+                {1.0, 0.0, 0.0});
           }
-          add({apps.size(), 2, j, e, std::hypot(x[2] - x[0], x[3] - x[1])},
-              PlacedKnot(frame, &x[0], ls), PlacedKnot(frame, &x[2], ls), inward);
         }
       }
-      for (std::size_t k = 0; k < s.group_points.size() && !integrand.station; k++)
-      {
-        for (std::size_t q = 0; q < s.group_points[k].size() / 3; q++)
-        {
-          const double *x = &s.group_points[k][3 * q];
-          const Point3 p0 = {x[0] * ls, x[1] * ls, x[2] * ls};
-          add({apps.size(), 1, k, q, 0.0}, p0, {p0[0], p0[1], p0[2] + 2.0 * tau},
-              {1.0, 0.0, 0.0});
-        }
-      }
+      apps.push_back(std::move(app));
     }
-    apps.push_back(std::move(app));
+  }
+  catch (const std::exception &e)
+  {
+    failed = StopWords(e);
+    seeds.clear(), records.clear();  // no item of this rank walked
   }
   // THE SEEDS (one per item end), located; each found seed starts its item in the holding
   // cell's rank.
@@ -739,7 +781,7 @@ std::vector<StretchApplication> ApplySectionsAtStations(
   std::vector<double>().swap(seeds);  // the seeds and their records: no reader after this
   std::vector<double>().swap(records);
   SegmentWalker walker(walk, settings.delta_out);
-  WalkSegments(walker, std::move(to), comm);
+  WalkSegments(walker, std::move(to), comm, failed);
   for (const auto &item : walker.items)
   {
     counted.walked +=
@@ -750,45 +792,57 @@ std::vector<StretchApplication> ApplySectionsAtStations(
   // rank at its p + 1 parameters, every field; one record a piece to the item's owner: id,
   // t0, t1, then the values field after field.
   to.assign(size, {});
-  for (const auto &item : walker.items)
+  try
   {
-    for (const auto &[cell, piece] : item.pieces)
+    if (!failed.empty())
     {
-      auto &r = to[item.owner];
-      r.insert(r.end(), {double(item.id), piece.t0, piece.t1});
-      const auto t = PieceParameters(piece.t0, piece.t1, order);
-      std::vector<mfem::IntegrationPoint> ip;
-      for (const double u : t)
-      {
-        ip.push_back(ExtendedReference(mesh, cell,
-                                       {item.p0[0] + u * (item.p1[0] - item.p0[0]),
-                                        item.p0[1] + u * (item.p1[1] - item.p0[1]),
-                                        item.p0[2] + u * (item.p1[2] - item.p0[2])}));
-      }
-      if (integrand.pieces)  // every field at once
-      {
-        const auto before = r.size();
-        r.resize(before + F * ip.size());
-        integrand.pieces(fields, cell, ip, item.p0, item.p1,
-                         std::span<double>(r).subspan(before));
-      }
-      for (std::size_t fi = 0; fi < F && !integrand.pieces; fi++)
-      {
-        const auto before = r.size();
-        r.resize(before + ip.size());
-        if (integrand.piece)
-        {
-          integrand.piece(fields[fi], cell, ip, item.p0, item.p1,
-                          std::span<double>(r).subspan(before));
-        }
-        for (std::size_t q = 0; q < ip.size() && !integrand.piece; q++)
-        {
-          r[before + q] = fields[fi]->GetValue(cell, ip[q]);
-        }
-      }
-      const auto knot = WalkedKnotPiece(mesh, cell, item.p0, item.p1, knot_unit);
-      r.insert(r.end(), knot.begin(), knot.end());  // the walls census's report
+      throw std::runtime_error(failed);  // carried: no values of this rank
     }
+    for (const auto &item : walker.items)
+    {
+      for (const auto &[cell, piece] : item.pieces)
+      {
+        auto &r = to[item.owner];
+        r.insert(r.end(), {double(item.id), piece.t0, piece.t1});
+        const auto t = PieceParameters(piece.t0, piece.t1, order);
+        std::vector<mfem::IntegrationPoint> ip;
+        for (const double u : t)
+        {
+          ip.push_back(ExtendedReference(mesh, cell,
+                                         {item.p0[0] + u * (item.p1[0] - item.p0[0]),
+                                          item.p0[1] + u * (item.p1[1] - item.p0[1]),
+                                          item.p0[2] + u * (item.p1[2] - item.p0[2])}));
+        }
+        if (integrand.pieces)  // every field at once
+        {
+          const auto before = r.size();
+          r.resize(before + F * ip.size());
+          integrand.pieces(fields, cell, ip, item.p0, item.p1,
+                           std::span<double>(r).subspan(before));
+        }
+        for (std::size_t fi = 0; fi < F && !integrand.pieces; fi++)
+        {
+          const auto before = r.size();
+          r.resize(before + ip.size());
+          if (integrand.piece)
+          {
+            integrand.piece(fields[fi], cell, ip, item.p0, item.p1,
+                            std::span<double>(r).subspan(before));
+          }
+          for (std::size_t q = 0; q < ip.size() && !integrand.piece; q++)
+          {
+            r[before + q] = fields[fi]->GetValue(cell, ip[q]);
+          }
+        }
+        const auto knot = WalkedKnotPiece(mesh, cell, item.p0, item.p1, knot_unit);
+        r.insert(r.end(), knot.begin(), knot.end());  // the walls census's report
+      }
+    }
+  }
+  catch (const std::exception &e)
+  {
+    failed = failed.empty() ? StopWords(e) : failed;
+    to.assign(size, {});  // no values of this rank sent
   }
   std::vector<SegmentItem>().swap(walker.items);  // the walked lists: no reader after this
   walker.slot_of.clear();
@@ -805,6 +859,11 @@ std::vector<StretchApplication> ApplySectionsAtStations(
         sizeof(item.pieces[0]) * item.pieces.capacity());
   }
   const auto from = Exchange(std::move(to), comm);
+  walked = true;
+  if (!failed.empty())
+  {
+    throw SectionWalkStop(failed);  // after the last collective step: told by the caller
+  }
   for (const auto &r : from)
   {
     counted.got += 8.0 * static_cast<double>(r.size());
@@ -1111,6 +1170,35 @@ std::vector<StretchApplication> ApplySectionsAtStations(
     }
   }
   return apps;
+}
+
+}  // namespace
+
+std::vector<StretchApplication> ApplySectionsAtStations(
+    mfem::ParMesh &mesh, const std::vector<SectionStretch> &stretches,
+    std::span<const int> rank_of, const std::vector<StretchStations> &stations,
+    const HeldEntries &held, std::span<const mfem::ParGridFunction *const> fields,
+    std::span<const double> excitation, const StationWalkSettings &settings,
+    const SectionIntegrand &integrand, SectionApplicationBytes *bytes)
+{
+  bool walked = false;
+  try
+  {
+    return SectionsAtStationsWalked(mesh, stretches, rank_of, stations, held, fields,
+                                    excitation, settings, integrand, bytes, walked);
+  }
+  catch (const SectionWalkStop &)
+  {
+    throw;
+  }
+  catch (const std::exception &e)
+  {
+    if (!walked)
+    {
+      throw;  // raised inside a collective step or before the walk: as it comes
+    }
+    throw SectionWalkStop(StopWords(e));  // the assembly's, after the last collective step
+  }
 }
 
 std::map<std::string, std::string>

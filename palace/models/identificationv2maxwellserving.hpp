@@ -255,6 +255,8 @@ struct MaxwellServingState
   std::span<const MaxwellFieldParts> fields;
   double tau = 0.0;
   const MaxwellFeet *feet = nullptr;
+  // The builds' prepared walls: held from round to round of the stored models' stage,
+  // released after its give-back (MaxwellWallsRelease): no later step reads a wall.
   MaxwellHeldWalls walls;
   std::vector<MaxwellPlacementRead> reads;
   std::vector<double> amax;
@@ -278,6 +280,12 @@ struct MaxwellServingState
 // owners counted in `state` by cause; their (OwnerList row, field) gathered on every rank
 // into `conductors_at`). A DRIVE of the chunk's own (its rule points) stays as it is.
 ChunkConsumer MaxwellChunkConsumer(MaxwellServingState &state);
+
+// THE WALLS' RELEASE: ServeMaxwellEnergies's hook after the stored
+// models' give-back (ServingRunSettings::models_given_back): it clears state.walls, so that
+// no trim returns their pages and the section pass re-uses their blocks. Not collective;
+// it cannot throw.
+std::function<void()> MaxwellWallsRelease(MaxwellServingState &state);
 
 // THE 3D OWNERS' RUNS AND THEIR OWNERLIST ROWS ON EVERY RANK (F4; MINOR-C and MINOR-D of
 // the second re-check; collective): per stretch of the root's `plan` served by a stored
@@ -305,6 +313,7 @@ PassOfFields(const std::map<std::int64_t, std::int64_t> &row_of_run,
 // A_max (state.amax). `scales`: per field the sections' (WM-R6: the run prints the scale
 // and the count). `run_checks`: this rank's per-run rows (FinishMaxwellSections's, with
 // their entries: MaxwellRunEntries; WM-R23 (A)). Collective.
+// The walls go after the stage's give-back (MaxwellWallsRelease).
 struct MaxwellServedEnergies
 {
   ServedEnergies served;

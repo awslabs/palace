@@ -91,9 +91,19 @@ struct NodeHeadroom
          available = 0.0;
   long ranks = 1;
 };
+// THE PROCESSES' NODES (one map a serving): rank r's node node[r] (the ranks that share
+// its memory, MPI_COMM_TYPE_SHARED, named by its lowest rank) and its place index[r] among
+// them in rank order, on every rank.
+struct NodeMap
+{
+  std::vector<int> node, index;
+};
+// The map of `comm`. Collective (a split, a MIN on it, an Allgather of two ints a rank).
+NodeMap NodeMapOf(MPI_Comm comm);
 // `own`: this rank's own reading in bytes {total, available, resident} (a test's entry
-// point; null: read here).
-NodeHeadroom GetNodeHeadroom(MPI_Comm comm, const std::array<double, 3> *own = nullptr);
+// point; null: read here). `nodes`: the ranks' nodes (null: read here).
+NodeHeadroom GetNodeHeadroom(MPI_Comm comm, const std::array<double, 3> *own = nullptr,
+                             const NodeMap *nodes = nullptr);
 // One node's memory in bytes as GetNodeHeadroom combines it: the total and available one
 // of its ranks read (0: not read), its ranks' resident memory summed and their number.
 struct NodeMemory
@@ -152,6 +162,7 @@ struct ServingSettings
   double length_scale = 1.0;
   WalkSettings walk;
   std::int64_t triangle_budget = kServingTriangleBudget;
+  int node = -1;  // this rank's node (NodeMapOf's node of this rank: every caller sets it)
 };
 
 // ONE APPLIED PLACEMENT AT ONE FIELD PART: the group potentials (V_ref first; CONDUCTORS:
@@ -301,6 +312,28 @@ inline constexpr std::array<const char *, 10> kStoredModelsPartNames = {
     "the reads"};
 inline constexpr std::array<bool, kStoredModelsPartNames.size()> kStoredModelsPartWaits = {
     true, true, true, true, false, false, false, true, true, false};
+// THE STAGE OUTSIDE ITS ROUNDS, by part in the stage's order (ServeStoredModels times the
+// builds read, the centres, the schedules and their gathers and the last call; the serving
+// the others); each read before the collective that ends it where one does.
+inline constexpr std::array<const char *, 11> kStoredModelsStagePartNames = {
+    "the index read and the placements listed",
+    "the deal (the work, the blocks, the placements sent)",
+    "the index rows and the headroom",
+    "the builds read (each placement's candidates)",
+    "the centres located",
+    "the schedule (the root's)",
+    "the schedule without the node bound (the root's, log only)",
+    "the schedule's gathers",
+    "the last call",
+    "the give-back",
+    "the records"};
+inline constexpr std::array<bool, kStoredModelsStagePartNames.size()>
+    kStoredModelsStagePartWaits = {true,  true, true, false, true, false,
+                                   false, true, true, true,  false};
+// THE WAITS WHERE PARTS END, named (log only): the levelled line integrals' call's wall
+// less its own work, and each stop's (StopOnAnyRank after a part: read when it returns).
+inline constexpr std::array<const char *, 2> kStoredModelsWaitNames = {
+    "the line integrals' waits", "the stops' waits"};
 struct ChunkRounds
 {
   double rounds = 0.0, above = 0.0;
@@ -313,6 +346,19 @@ struct ChunkRounds
   std::array<double, 2> receipts = {0.0, 0.0};
   std::array<double, 3> unbounded = {0.0, 0.0, 0.0};
   double above_node = 0.0;
+  // The builds held refused at the serving by each hash check (kHashChecks' order; summed
+  // over the ranks: SumHashRefusals): the stage's line says them (LibraryChangedWords).
+  HashRefusals refused_by_hash;
+  // THE WALK'S PARTS AND THE STAGE'S OTHER PARTS (log only: no value, count or choice reads
+  // them): the walk's by kWalkPartNames summed over the rounds, its exchange rounds summed
+  // and the most in one walk, the items flooded, the cells they tested; the stage outside
+  // the rounds by kStoredModelsStagePartNames; the stage's own seconds (what no part holds:
+  // the seconds between the parts' reads); the waits named by kStoredModelsWaitNames.
+  std::array<double, kWalkPartNames.size()> walk = {};
+  double walk_rounds = 0.0, walk_rounds_most = 0.0, floods = 0.0, cells = 0.0;
+  std::array<double, kStoredModelsStagePartNames.size()> stage = {};
+  double stage_seconds = 0.0;
+  std::array<double, kStoredModelsWaitNames.size()> waits = {};
 };
 std::vector<PlacementServing>
 ServeStoredModels(mfem::ParMesh &mesh, std::vector<ServedPlacement> &block,
@@ -343,11 +389,14 @@ std::array<double, 2> RoundReceipts(std::span<const std::int64_t> round,
 // row (StoredModelsRow of ServeStoredModels' `rounds`, its node the ranks that share its
 // memory, MPI_COMM_TYPE_SHARED, named by its lowest rank) gathered on the root, there
 // StoredModelsPartsWords printed. `parts`: the batch's field parts (a stored triangle's
-// bytes by the walls' law).
-void PrintStoredModelsParts(MPI_Comm comm, const ChunkRounds &rounds, std::size_t parts);
+// bytes by the walls' law). `node`: this rank's node (NodeMapOf's node of this rank).
+void PrintStoredModelsParts(MPI_Comm comm, const ChunkRounds &rounds, std::size_t parts,
+                            int node);
 // One rank's row of the parts line: its node, then the parts of `rounds` in their order
-// (seconds, owned_most to helped, the high water before and after).
-inline constexpr std::size_t kStoredModelsRow = 21;
+// (seconds, owned_most to helped, the high water before and after; the walk's parts, its
+// rounds summed and most, floods and cells; the stage's other parts and its own seconds;
+// the waits by kStoredModelsWaitNames).
+inline constexpr std::size_t kStoredModelsRow = 44;
 std::array<double, kStoredModelsRow> StoredModelsRow(const ChunkRounds &rounds, int node);
 // The words of the parts line from every rank's row (rank order): per part the most (its
 // rank) and the least; the line pieces; the schedule's receipts (the root's `rounds`); BY
@@ -493,6 +542,9 @@ struct ServingRunSettings
   ServingSettings models;
   int order = 1;
   double R_um = 0.0;
+  // Called on every rank right after the stored models' give-back, before the section
+  // pass (empty: nothing); no collective; a throw stops every rank with its words.
+  std::function<void()> models_given_back;
 };
 
 // ONE RUN OF THE SECTION PASS: the run, its owner (-1: a section home's), its cause (a 3D
@@ -567,9 +619,20 @@ std::array<double, kServedTypes> RunServedSums(const StretchApplication &app,
 void SubIntervalEndsOf(const StretchApplication &app, const StretchStations &at,
                        const SectionStretch &s, ServedRun &out);
 
+// THE DEAL SPREAD BY NODE: the ranks in the order (index in its node, node) where rank r's
+// node is node[r] (the ranks that share its memory, named by its lowest rank) and index[r]
+// its place among them in rank order; the stored models' block b goes to the b-th rank of
+// it, so that the first blocks lie on every node. One node: the identity. Throws
+// std::runtime_error unless the two lists are one pair a rank, each pair named once.
+std::vector<int> RanksByNodeOrder(std::span<const int> node, std::span<const int> index);
+// The deal spread by node applied to the placements' blocks: each `rank_of` entry (a block
+// b) becomes the b-th rank of RanksByNodeOrder(nodes.node, nodes.index). No collective;
+// throws as RanksByNodeOrder does, or std::out_of_range for a block beyond the ranks.
+std::vector<int> DealBlocksByNode(std::span<const int> rank_of, const NodeMap &nodes);
+
 // THE SERVING OF A RUN (contract 1 S8, 3; W3d), every field part at once ({f, 0}): the
 // root's plan placements to their ranks by their first candidate and work (PlacementWork,
-// EntryBlocks), the
+// EntryBlocks; block b to the b-th rank of RanksByNodeOrder), the
 // index read once a rank, the stored models served (ServeStoredModels; `consumer` its
 // second consumer); the fallback set on the root (DRIVE, SLOTS, NO-SHARED-GROUP: every
 // part; CONDUCTORS: its parts); THE SECTION PASS: the section homes', the NOT-BUILT owners'
@@ -612,6 +675,9 @@ struct ServedEnergies
   std::vector<ServedRun> runs;
   std::vector<ServedCover> covers;
   std::vector<ContactCounts> contacts;  // per part: the 3D placements' share (every rank)
+  // The section pass's builds held refused by each hash check, summed over the ranks (the
+  // pass's line says them), the same on every rank.
+  HashRefusals sections_refused_by_hash;
 };
 // THE BOOKED TABLE of the stored 3D models (identificationv2servingplacing.hpp; null in
 // ServeEnergies: every plan placement placed and booked at every part). `booked` on the
@@ -633,6 +699,18 @@ ServeEnergies(mfem::ParMesh &mesh, const ServingRoute &route, const ServingPlan 
               const SectionConsumer &section_consumer = {},
               std::span<const mfem::ParGridFunction *const> section_fields = {},
               const SectionIntegrand &integrand = {}, PlacingBooked *placing = nullptr);
+
+// THE TWO STAGE LINES OF ServeEnergies (log only), formed from their counts: the stored
+// models' (builds held summed over the ranks and distinct, index rows held summed and on
+// the root, the bytes given back, the chunks' words, the walk's rounds of `rounds`) and the
+// section pass's (sections held summed and distinct, index rows held, the bytes given
+// back); each ends with LibraryChangedWords of its hash refusals (none: nothing).
+std::string StoredModelsStageLine(double held, std::size_t distinct, double rows,
+                                  std::size_t index_rows, double given_bytes,
+                                  const std::string &chunk_words,
+                                  const ChunkRounds &rounds);
+std::string SectionPassStageLine(double held, std::size_t distinct, double rows,
+                                 double given_bytes, const HashRefusals &refused);
 
 // THE PLAN'S MEAN PLACEMENT (the Maxwell batch law's read, once a run): the stored
 // triangles of the plan's placements with a BUILT candidate (PlacementWork) over their

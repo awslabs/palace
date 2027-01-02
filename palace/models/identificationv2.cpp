@@ -759,6 +759,7 @@ RouteIdentification(const config::ElectrostaticSolverData::ResponseCorrectionDat
   route->owner_row = std::move(wired.owner_row);
   route->builds = std::move(wired.builds), route->handover_bytes = wired.handover_bytes;
   route->checked = std::move(wired.checked);
+  route->process = std::make_shared<const LibraryProcess>(process);
   route->root = std::move(wiring);
   if (Mpi::Root(comm))
   {

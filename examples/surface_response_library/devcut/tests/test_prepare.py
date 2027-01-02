@@ -20,7 +20,7 @@ import unittest
 from unittest import mock
 
 from devcut import build, build_library as BL, clip, cut, drive, entrycheck, gates, join, mesh, prepare, recipe, records, samples
-from devcut.tests import synth_entry as se
+from devcut.tests import mesher_env, synth_entry as se
 from devcut.tests.test_configure import DRIVE, MANIFEST
 from devcut.tests.test_samples import device, plan_dir
 from devcut.tests.test_sub_slots import SQUARE
@@ -368,7 +368,8 @@ import json, os, signal, sys
 mode, state = os.environ["STANDIN_MODE"], os.environ["STANDIN_STATE"]
 n = len(os.listdir(state))
 open(os.path.join(state, "worker-%%d" %% n), "w").close()
-print("GMSH_LIB -\nGMSH_LIBPATH -\nGMSH_VERSION " + os.environ["STANDIN_GMSH"] + "\nREADY", flush=True)
+print("GMSH_LIB -\nGMSH_LIBPATH -\nGMSH_VERSION " + os.environ["STANDIN_GMSH"] + "\n" + os.environ["STANDIN_IMAGE"] + "\nREADY",
+      flush=True)
 for line in sys.stdin:
     d, tag = line.split()[:2]
     if mode == "kill":
@@ -469,7 +470,8 @@ class MesherFaultsThroughPrepare(PlanFixture):
         M = os.path.join(self.tmp, "prep", mode)
         argv = ["prepare", "--plan-dir", self.D, "--rank", str(self.plain[0] if rank is None else rank), "--model-dir", M,
                 "--run-dir", "/stage/m"]   # RANK: a check-sampled model's (its second build) where given
-        env = {"STANDIN_MODE": mode, "STANDIN_STATE": state, "STANDIN_GMSH": records.lock_check()["lock"]["gmsh"]}
+        env = {"STANDIN_MODE": mode, "STANDIN_STATE": state, "STANDIN_GMSH": records.lock_check()["lock"]["gmsh"],
+               "STANDIN_IMAGE": mesher_env.image_line()}
         out = io.StringIO()
         with contextlib.redirect_stdout(out), mock.patch.dict(os.environ, env), \
                 mock.patch.object(mesh.subprocess, "Popen", popen), mock.patch.object(build, "window_at", window_at), \
@@ -480,6 +482,16 @@ class MesherFaultsThroughPrepare(PlanFixture):
                 more.enter_context(p)
             rc = BL.main(argv)
         return rc, out.getvalue().splitlines(), M, len(os.listdir(state))
+
+    def test_a_stale_compiled_image_is_a_fault_named_exit_3(self):
+        """the worker names a file of its image whose sha256 is not the disk's: refused at its start (devcut.mesh.check_image),
+        the prepare's FAULT line names it; nothing NOT-BUILT."""
+        stale = mesher_env.image_line().rsplit("=", 1)[0] + "=" + "0" * 64
+        rc, out, M, n = self.run_standin("geometry", patches=(mock.patch.dict(os.environ, {"STANDIN_IMAGE": stale}),))
+        self.assertEqual((rc, out[-1].split()[:2]), (3, ["PREPARE", "FAULT"]), out[-3:])
+        self.assertIn("MESHER-IMAGE-STALE: surface_response_library/devcut/mesh.py", out[-1])
+        self.assertFalse(any("NOT-BUILT" in x for x in out))
+        self.assertFalse(os.path.exists(os.path.join(M, "not-built.tsv")))
 
     def test_a_worker_killed_in_the_base_attempt_and_a_dead_join_child_are_faults_exit_3(self):
         for mode, word, workers in (("kill", "WORKER-DIED", 1), ("killrecord", "WORKER-DIED", 1), ("norecord", "WORKER-DIED", 1),

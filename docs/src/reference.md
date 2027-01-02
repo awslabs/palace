@@ -1375,6 +1375,38 @@ response of a Type) is refused instead: MODEL-MALFORMED, a run-time fallback lik
 It is counted on the coverage line, in `palace.json`'s `ByCause` and the per-record file; a
 designer who sees it reports it: it is a defect of the library's builders, not of his mesh.
 
+**A library that changes under the run.** Nothing stored is served from bytes that were not
+checked, and a changed library costs its builds, never the run after its solve. The store
+read before the solve checks each entry.json against the sha256 its index row pins. Every
+later read checks its bytes before any parse: the serving reads each held 3D build's
+entry.json again (after the solve) and compares its sha256 with that pin right after the
+read; each read of an archive (the lookup's contacts read of a candidate before the solve,
+a stored model's and a section's full read at the serving) hashes the bytes it parses, read
+once, against the sha256 its entry.json pins. A build refused by a hash check, `JSON-SHA`
+(its entry.json is no longer the one checked before the solve, the serving cannot read the
+index, or the index no longer lists it) or `NPZ-SHA` (its archive is not the one its
+entry.json pins: changed since it was written), serves nothing; a file that cannot be read
+(removed, unreadable) is refused by the same check with the word `UNREADABLE`. A placement
+whose candidate is refused is served by its next candidate where there is one, else raw by
+the refusing check's own name, `JSON-SHA` or `NPZ-SHA`, a word of its own in every table
+and in `RawByWord` (`STAMP` keeps its meaning alone); a section's pieces likewise. The
+stage's line (the stored models', the section pass's) counts those builds by each check's
+name after the words `THE LIBRARY CHANGED`: the holds summed over the processes, the
+distinct builds, the unreadable and the first by name; a warning says it once a stage; the
+lookup's line counts its own refusals the same way; an unchanged library prints none of it.
+The served builds' records (MA's numbers, the stored entry's list and key) come from what
+the store read checked, kept on the root (about 6.7 MB for a library of 2,121 3D builds and
+22,545 sections): no index and no entry.json is read for them after the solve. A change
+after the stage read a build can still reach a later batch of the same run (a driven or
+eigenmode run of several batches reads its builds again: refused from that batch on, told
+on that batch's line). The archive's hash costs about 1 s a GB a process with the CPU's
+SHA-2 instructions (measured on an aarch64 Neoverse V1 core); a build without that hardware
+path takes the portable routine, 7 to 8 times slower. A run takes t, R and a Maxwell run's
+metal thickness from the process the load read (the root's one read of the index, broadcast
+to every process; an index that cannot be read or parsed there stops the run by name before
+the solve), never from the index read again: a Maxwell run no longer re-reads the index a
+batch.
+
 **GROUP-UNMAPPED, for a designer.** A 3D owner reads GROUP-UNMAPPED when the stored model
 within t has a conductor group none of whose contacts, placed on the device, lies on a
 device conductor at least t + OveretchDepth from its edge: the model cannot tell which
@@ -3849,8 +3881,8 @@ run on a Version-4 library asking for a self-consistent correction (`CorrectionM
 runs go on with adaptive mesh refinement (each level re-makes its route).
 
 THE STORED 3D MODELS PLACED BY THE SOLVED FIELD (`"StoredModelPlacing"` in the same block:
-`"All"`, the default, places every stored model; `"ByEnergy"`, asked by the key, places them
-as follows). After the solve and before any stored 3D model is
+`"ByEnergy"`, the default, places them as follows; `"All"`, asked by the key, places every
+stored model). After the solve and before any stored 3D model is
 placed, each field (each source of an electrostatic run) reads its own solved field over
 the whole region of every owner the plan gives a stored model (a 3D owner). It keeps the
 largest owners by their share of the thin near-edge energy, summed over the types, until
@@ -3877,7 +3909,16 @@ of 12 and 36 of 36); on small test windows 87 to 98 % inside over 1,000 redrawn 
 weaker where few owners are sampled; the expected sample is about the number of owners the
 line leaves out over 32, whatever the number of 3D owners. One draw serves every field (the
 hash reads the owner alone), so the fields' estimates are not independent: summing over
-fields (modes, frequencies, sources), add their spreads s, not in quadrature. In
+fields (modes, frequencies, sources), add their spreads s, not in quadrature. THE ESTIMATE
+IS PRINTED ONLY WHERE AT LEAST 25 EFFECTIVE OWNERS WERE DRAWN ON THE ROW: n = (D/s)² ≥ 25,
+n the effective number of sampled owners on the row (the number of equally weighted owners
+that would give the estimate the same relative spread: 1 where a single owner was drawn,
+however many the row holds). IT IS AN ESTIMATE, NOT A BOUND: it can miss where an owner
+that was not drawn carries a large share of the loss, which no count of the drawn owners
+can see. The 25 is Cochran's rule (n > 25 G₁², which keeps a 95 % normal interval's misses
+near 5 %) for owners of equal corrections drawn at one p; with unequal corrections n counts
+only the drawn owners and does not meet the rule. An owner drawn at probability p weighs
+1/p, and with one such term D ± 5 s is about [-4 D, 6 D] whatever the row lost. In
 `palace.json` as
 `Placing` of the field or source (`Owners3D`, `Kept`, `Sampled`, `NotPlaced`; per type
 `NearEdge`, `ThinNotPlaced`, `Estimate`, `Spread`; per target entry `Entry`, `Boxed`,
@@ -3890,14 +3931,18 @@ have added to it) and on a log line after the field's totals. The row's
 share, which no line estimates: an owner not placed takes its cut-cell terms out of E_cons
 (measured at most 3e-7 of the value on two full-chip pairs, a driven and an electrostatic
 run, and on a small test window); `p corrected over the raw total` moves by U's share
-alone. A row where an owner not placed holds the row's
-region (energy or area in the field's own reading, whatever its thin energy: a region of
-thin energy 0 can still be served, as MA's often is) but on which no sampled owner has a
-term is NOT ESTIMATED BY THE SAMPLE (its D = 0 would read as nothing lost): it prints that
-and its thin energy not placed as a share of the row's energy (`Estimate` and `Spread`
-null), and
-the log line counts such target rows; that thin share is no bound of the loss, which is
-that thin energy's correction (larger or smaller than it). A batch
+alone. EACH ROW (a type's total, a target row) READS ONE OF THREE CASES: NONE ON THIS ROW
+where no owner not placed holds the row's region (energy or area in the field's own
+reading, whatever its thin energy: a region of thin energy 0 can still be served, as MA's
+often is): its energy loses exactly 0 (`EstimatedBySample` false, `Estimate` and `Spread`
+0); THE ESTIMATE D ± 5 s where at least 25 effective owners were drawn on the row
+(`EstimatedBySample` true; an estimate that can miss, not a bound); else NOT
+ESTIMATED BY THE SAMPLE: it prints n (rounded down to one decimal), its thin energy not
+placed as a share of the row's
+energy and of its own near-edge energy (the rule holds the latter at most 1e-4), and that
+this is no bound of the loss, which is that thin energy's correction (larger or smaller
+than it); `EstimatedBySample` false, `Estimate` and `Spread` null, so that no pair can be
+read as an interval without ignoring the flag; the log line counts such target rows. A batch
 places the union of its fields' owners; a field's outputs do not depend on its batch (the
 union is on the batch's log line alone).
 `"All"` places every stored model: run it to check the estimate on a new design. Known

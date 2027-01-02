@@ -352,12 +352,12 @@ using CellIntegrand =
 CellIntegrand PotentialDensity(const mfem::ParGridFunction &phi,
                                std::shared_ptr<ReferenceValueTable> gradients);
 
-// THE CELLS' RULES OF ONE PARTITION, FORMED ONCE A GEOMETRY (ruling WR-R34): on this
-// process's elements of a space, each element near a wanted slot with, per such slot that
-// meets it (increasing; none may), its index in `slots` and its rules at levels 2 and 3
-// (BuildSlotRules at the space's rule order), in element order; the build's work. Each such
-// element also keeps its rule order and its near segments (indices in the build's segments,
-// in their order; a streamed block's bytes count them).
+// THE CELLS' RULES OF ONE PARTITION ARE FORMED AN ELEMENT AT A TIME: an Element is one of
+// this process's elements of a space near a wanted slot with, per such slot that meets it
+// (increasing; none may), its index in `slots` and its rules at levels 2 and 3
+// (BuildSlotRules at the space's rule order), its rule order and its near segments
+// (indices in the build's segments, in their order; a streamed block's bytes count them):
+// the build's unit, given to its sink in element order.
 struct PartitionCellRules
 {
   struct Element
@@ -367,12 +367,6 @@ struct PartitionCellRules
     int order = 0;
     std::vector<std::uint32_t> near;
   };
-  const mfem::ParMesh *mesh = nullptr;
-  std::size_t slots = 0, segments = 0;
-  bool axisymmetric = false;
-  double radius = 0.0, tie_tolerance = 0.0;
-  std::vector<Element> elements;
-  PartitionWork work;
 };
 // THE REACH OF A PROCESS'S RULES: the box [lo, hi] of its local elements' ball centres
 // (each the whole element's ball; lo > hi: no element) widened by `reach`. A segment from u
@@ -483,15 +477,16 @@ struct CompensatedSum
   double Value() const { return sum + compensation; }
 };
 
-// THE RULES' BUILD (its one loop, the streamed form's): each
-// element's rules moved to `sink` in element order (the sink's to hold or drop); the rules
-// returned hold no element and the build's work. The unit cases' held rules are this build
-// with a sink that keeps every element.
+// THE RULES' BUILD (its one loop, the streamed form's): each element's rules moved to
+// `sink` in element order (the sink's to hold or drop); returned: the build's work. The
+// unit cases' held rules are this build with a sink that keeps every element.
 using ElementSink = std::function<void(PartitionCellRules::Element &&)>;
-PartitionCellRules BuildPartitionCellRulesInto(
-    const mfem::ParFiniteElementSpace &fespace, const std::vector<Segment> &segments,
-    double radius, double tie_tolerance, const std::vector<int> &slots, bool axisymmetric,
-    std::array<double, 3> whole_scale, const ElementSink &sink);
+PartitionWork BuildPartitionCellRulesInto(const mfem::ParFiniteElementSpace &fespace,
+                                          const std::vector<Segment> &segments,
+                                          double radius, double tie_tolerance,
+                                          const std::vector<int> &slots, bool axisymmetric,
+                                          std::array<double, 3> whole_scale,
+                                          const ElementSink &sink);
 
 // ONE ELEMENT'S ENERGIES ADDED TO THE SLOTS' SUMS (the streamed form's per-element body,
 // never inlined): the element's transformation and permittivity, then per slot it holds

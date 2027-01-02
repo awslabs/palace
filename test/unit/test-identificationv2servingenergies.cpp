@@ -3,11 +3,13 @@
 
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <cmath>
 #include <functional>
 #include <limits>
 #include <map>
 #include <memory>
+#include <set>
 #include <string>
 #include <string_view>
 #include <tuple>
@@ -222,6 +224,14 @@ ServingSettings Settings()
   return s;
 }
 
+// `s` with this process's node of `comm` (NodeMapOf's; collective): the stored models'
+// serving reads it (ServingSettings::node).
+ServingSettings OnItsNode(ServingSettings s, MPI_Comm comm)
+{
+  s.node = NodeMapOf(comm).node.at(static_cast<std::size_t>(Mpi::Rank(comm)));
+  return s;
+}
+
 // The largest difference of two parts' amplitudes and energies, relative to the largest
 // amplitude and energy of `y` (infinite where their CONDUCTORS or sizes differ).
 double Worst(const PlacementField &x, const PlacementField &y)
@@ -373,8 +383,9 @@ TEST_CASE("IdentificationV2 serving ENERGIES BY KNOWN ANSWER: a block's stored m
   DeviceFields fields(mesh);
   const std::vector<double> excitation = {1.0, 1.0};
   const auto index = ReadStoreIndex(EnergiesStore(), Options());
-  const auto out = ServeStoredModels(mesh, block, held, EnergiesStore(), index, Options(),
-                                     fields.pointers, excitation, Settings());
+  const auto out =
+      ServeStoredModels(mesh, block, held, EnergiesStore(), index, Options(),
+                        fields.pointers, excitation, OnItsNode(Settings(), mesh.GetComm()));
   REQUIRE(out.size() == block.size());
   for (std::size_t p = 0; p < 3; p++)
   {
@@ -417,7 +428,8 @@ TEST_CASE("IdentificationV2 serving ENERGIES BY KNOWN ANSWER: a block's stored m
   auto &origin = bad[0].candidates[0].placed.origin[0];
   origin = std::nextafter(origin, INFINITY);
   CHECK_THROWS_AS(ServeStoredModels(mesh, bad, held, EnergiesStore(), index, Options(),
-                                    fields.pointers, excitation, Settings()),
+                                    fields.pointers, excitation,
+                                    OnItsNode(Settings(), mesh.GetComm())),
                   std::runtime_error);
 }
 
@@ -452,7 +464,7 @@ TEST_CASE("IdentificationV2 serving THE MESH'S UNIT: a mesh in another length un
     }
     mfem::ParMesh mesh(MPI_COMM_SELF, serial);
     DeviceFields fields(mesh, mfem::BasisType::GaussLobatto, s);
-    ServingSettings settings = Settings();
+    ServingSettings settings = OnItsNode(Settings(), mesh.GetComm());
     settings.length_scale = 1.0 / s;
     settings.walk.tau /= s;
     settings.walk.delta_out /= s;
@@ -490,7 +502,7 @@ TEST_CASE("IdentificationV2 serving CHUNKS AND RANKS: a block's values at every 
   {
     DeviceFields fields(mesh, basis);
     HeldEntries held;
-    auto settings = Settings();
+    auto settings = OnItsNode(Settings(), mesh.GetComm());
     settings.triangle_budget = budget;
     std::size_t calls = 0, members = 0, last = 0;  // the second consumer's view
     const auto out = ServeStoredModels(
@@ -1142,9 +1154,9 @@ TEST_CASE_METHOD(
   DeviceFields fields(whole);
   HeldEntries held;
   auto block = plan.placements;
-  const auto direct =
-      ServeStoredModels(whole, block, held, EnergiesStore(), index, Options(),
-                        fields.pointers, excitation, settings.models);
+  const auto direct = ServeStoredModels(whole, block, held, EnergiesStore(), index,
+                                        Options(), fields.pointers, excitation,
+                                        OnItsNode(settings.models, whole.GetComm()));
   std::vector<ServedRecord> expected;
   for (std::size_t i = 0; i < block.size(); i++)
   {
@@ -1367,7 +1379,7 @@ TEST_CASE("IdentificationV2 serving CONDUCTORS AT ITS BAR: a spread 1e-6 either 
     }
     HeldEntries held;
     return ServeStoredModels(mesh, block, held, EnergiesStore(), index, Options(), pointers,
-                             excitation, Settings());
+                             excitation, OnItsNode(Settings(), mesh.GetComm()));
   };
   const auto largest = [](const PlacementField &f)
   { return *std::max_element(f.groups.spread.begin(), f.groups.spread.end()); };
@@ -1441,7 +1453,8 @@ TEST_CASE(
     block[0].candidates.at(0).placement.unread_contacts = std::move(unread);
     HeldEntries held;
     return ServeStoredModels(whole, block, held, EnergiesStore(), index, Options(), fields,
-                             std::vector<double>{1.0}, Settings());
+                             std::vector<double>{1.0},
+                             OnItsNode(Settings(), whole.GetComm()));
   };
   const auto plain = serve({});
   const auto masked = serve(std::vector<int>(group0.begin() + 1, group0.end()));
@@ -1541,8 +1554,9 @@ TEST_CASE("IdentificationV2 serving THE CELL FORM'S STORED SIDE: a^T D a over th
   DeviceFields fields(mesh);
   const std::vector<double> excitation = {1.0, 1.0};
   const auto index = ReadStoreIndex(EnergiesStore(), Options());
-  const auto out = ServeStoredModels(mesh, block, held, EnergiesStore(), index, Options(),
-                                     fields.pointers, excitation, Settings());
+  const auto out =
+      ServeStoredModels(mesh, block, held, EnergiesStore(), index, Options(),
+                        fields.pointers, excitation, OnItsNode(Settings(), mesh.GetComm()));
   REQUIRE(out.size() == 2);
   for (std::size_t p = 0; p < 2; p++)
   {
@@ -1656,8 +1670,9 @@ TEST_CASE("IdentificationV2 serving MODEL-MALFORMED IN A BLOCK: a held model the
   mfem::ParMesh mesh(MPI_COMM_SELF, serial);
   DeviceFields fields(mesh);
   const std::vector<double> excitation = {1.0, 1.0};
-  const auto served = ServeStoredModels(mesh, block, held, EnergiesStore(), index,
-                                        Options(), fields.pointers, excitation, Settings());
+  const auto served =
+      ServeStoredModels(mesh, block, held, EnergiesStore(), index, Options(),
+                        fields.pointers, excitation, OnItsNode(Settings(), mesh.GetComm()));
   REQUIRE(served.size() == 2);
   CHECK(served[0].by == ServedBy::kSectionMalformed);
   CHECK(served[0].word == kModelMalformedWord);
@@ -1868,7 +1883,8 @@ TEST_CASE(
       {
         try
         {
-          RoundsOfBlocks(mesh, block, out, held, Settings(), made);
+          RoundsOfBlocks(mesh, block, out, held, OnItsNode(Settings(), mesh.GetComm()),
+                         made);
         }
         catch (const std::runtime_error &e)
         {
@@ -2049,6 +2065,353 @@ TEST_CASE(
   CHECK(n[0] > 0.0);
   CHECK(n[1] == 0.0);
   CHECK(n[2] == n[3]);
+}
+
+TEST_CASE(
+    "IdentificationV2 serving A STOP ONE PROCESS RAISES IN THE SECTION PASS'S WALK is "
+    "told on every process by name, before and after the values' exchange",
+    "[identificationv2][Serial][Parallel]")
+{
+  // The section pass in the Maxwell form (its fields given apart, an integrand): a piece's
+  // values are the field's own, a station's group potentials 0. A first pass reads the
+  // highest process that evaluates a piece, reads a station and forms a station's feet
+  // (no extra segment); then a stop is raised there, in a piece's values (before the
+  // values' exchange, the walk's last collective step), in a station's reading (after it)
+  // and in the owner's items (a station's feet, before the walk's first collective step):
+  // every process stops by the serving's name with that process's words, and the section
+  // hook, called on the first pass, is called on no process. (A process left waiting for
+  // the others never ends: the case runs under the test's time limit.)
+  const auto s = SectionHomeRuns();
+  const ServingRunSettings settings = {Settings(), 4, 1.9};
+  auto serial = DeviceBox(6);
+  mfem::ParMesh mesh(MPI_COMM_WORLD, serial);
+  MPI_Comm comm = mesh.GetComm();
+  DeviceFields fields(mesh);
+  const int rank = Mpi::Rank(comm);
+  std::array<int, 3> at = {-1, -1, -1};  // evaluated a piece; read a station; its feet
+  int raised = 0, where = -1;  // 1: a piece's values, 2: a station's reading, 3: its feet
+  int hooked = 0;              // the section hook was called on this process
+  SectionIntegrand integrand;
+  integrand.piece = [&](const mfem::ParGridFunction *field, int cell,
+                        std::span<const mfem::IntegrationPoint> ip,
+                        const std::array<double, 3> &, const std::array<double, 3> &,
+                        std::span<double> values)
+  {
+    at[0] = rank;
+    if (raised == 1 && rank == where)
+    {
+      throw std::runtime_error("a piece's values refused here");
+    }
+    for (std::size_t q = 0; q < ip.size(); q++)
+    {
+      values[q] = field->GetValue(cell, ip[q]);
+    }
+  };
+  integrand.station = [&](std::size_t, std::size_t, std::size_t, const StoredBuild &build,
+                          std::span<const WallSubSegment>, std::span<const double>,
+                          std::vector<std::vector<PieceValues>> &, GroupPotentials &groups)
+  {
+    at[1] = rank;
+    if (raised == 2 && rank == where)
+    {
+      throw std::runtime_error("a station's reading refused here");
+    }
+    groups.potential.assign(static_cast<std::size_t>(build.stored.groups), 0.0);
+    groups.spread.assign(static_cast<std::size_t>(build.stored.groups), 0.0);
+  };
+  integrand.feet = [&](std::size_t, std::size_t, const StoredBuild &, std::uint8_t)
+  {  // the owner's items: no extra segment
+    at[2] = rank;
+    if (raised == 3 && rank == where)
+    {
+      throw std::runtime_error("a station's feet refused here");
+    }
+    return std::vector<std::array<double, 6>>{};
+  };
+  const auto serve = [&]()
+  {
+    std::string told;
+    hooked = 0;
+    try
+    {
+      ServeEnergies(
+          mesh, s.route, Mpi::Root(comm) ? s.plan : ServingPlan(), Options(), {}, {},
+          settings, {}, fields.pointers.size(), [&](const SectionPass &) { hooked = 1; },
+          fields.pointers, integrand);
+    }
+    catch (const std::runtime_error &e)
+    {
+      told = e.what();
+    }
+    return told;
+  };
+  REQUIRE(serve().empty());
+  Mpi::GlobalMax(1, &hooked, comm);
+  CHECK(hooked == 1);
+  Mpi::GlobalMax(3, at.data(), comm);
+  const std::array<int, 3> highest = at;  // `at` is written again by the raising passes
+  REQUIRE((highest[0] >= 0 && highest[1] >= 0 && highest[2] >= 0));
+  const std::array<std::string, 3> words = {"a piece's values refused here",
+                                            "a station's reading refused here",
+                                            "a station's feet refused here"};
+  for (raised = 1; raised <= 3; raised++)
+  {
+    where = highest[raised - 1];
+    CAPTURE(raised, where);
+    CHECK(serve() == "IDENTIFICATION v2 STOP in the serving: the sections at their "
+                     "stations: " +
+                         words[raised - 1] + "\n");
+    Mpi::GlobalMax(1, &hooked, comm);
+    CHECK(hooked == 0);  // stopped before the section hook, on every process
+  }
+}
+
+TEST_CASE(
+    "IdentificationV2 serving A THROW INSIDE ONE OF THE WALK'S COLLECTIVE STEPS leaves "
+    "the serving as it comes, never as the walk's carried stop",
+    "[identificationv2][Serial][Parallel]")
+{
+  // The device box in hexahedra: the walk's mesh tables (a collective step) refuse a cell
+  // that is not a tetrahedron on each process, after their box reductions. That exception
+  // is no stop the walk carried: it leaves the serving with its own words, not the
+  // serving's stop (which would send one process to tell it while another waited inside
+  // the step).
+  const auto s = SectionHomeRuns();
+  const std::vector<double> excitation = {1.0, 1.0};
+  const ServingRunSettings settings = {Settings(), 4, 1.9};
+  auto serial =
+      mfem::Mesh::MakeCartesian3D(6, 6, 6, mfem::Element::HEXAHEDRON, 60.0, 60.0, 60.0);
+  for (int v = 0; v < serial.GetNV(); v++)
+  {
+    double *x = serial.GetVertex(v);
+    x[0] -= 30.0, x[1] -= 30.0, x[2] -= 30.0;
+  }
+  mfem::ParMesh mesh(MPI_COMM_WORLD, serial);
+  DeviceFields fields(mesh);
+  std::string told;
+  bool stop = false;
+  try
+  {
+    ServeEnergies(mesh, s.route, Mpi::Root(mesh.GetComm()) ? s.plan : ServingPlan(),
+                  Options(), fields.pointers, excitation, settings, {}, excitation.size());
+  }
+  catch (const SectionWalkStop &e)
+  {
+    told = e.what(), stop = true;
+  }
+  catch (const std::exception &e)
+  {
+    told = e.what();
+  }
+  CAPTURE(told);
+  CHECK(!stop);
+  CHECK(told.find("The ruled projection form walks tetrahedral cells only!") !=
+        std::string::npos);
+  CHECK(told.find("IDENTIFICATION v2 STOP") == std::string::npos);
+}
+
+TEST_CASE(
+    "IdentificationV2 serving THE DEAL SPREAD BY NODE: the ranks in the order (place in "
+    "its node, node) by known answer; one node is the identity; a map that does not "
+    "name each rank once stops",
+    "[identificationv2][Serial]")
+{
+  using V = std::vector<int>;
+  CHECK(RanksByNodeOrder(V{0, 0, 0, 0}, V{0, 1, 2, 3}) == V{0, 1, 2, 3});  // one node
+  // Two nodes of two ranks each, in blocks (0, 1 | 2, 3): block b on node b mod 2; the
+  // same nodes taken in turn (0, 2 | 1, 3): the identity again.
+  CHECK(RanksByNodeOrder(V{0, 0, 2, 2}, V{0, 1, 0, 1}) == V{0, 2, 1, 3});
+  CHECK(RanksByNodeOrder(V{0, 1, 0, 1}, V{0, 0, 1, 1}) == V{0, 1, 2, 3});
+  // Four nodes of two at eight ranks; two nodes of four; nodes of three and two.
+  CHECK(RanksByNodeOrder(V{0, 0, 2, 2, 4, 4, 6, 6}, V{0, 1, 0, 1, 0, 1, 0, 1}) ==
+        V{0, 2, 4, 6, 1, 3, 5, 7});
+  CHECK(RanksByNodeOrder(V{0, 0, 0, 0, 4, 4, 4, 4}, V{0, 1, 2, 3, 0, 1, 2, 3}) ==
+        V{0, 4, 1, 5, 2, 6, 3, 7});
+  CHECK(RanksByNodeOrder(V{0, 0, 0, 3, 3}, V{0, 1, 2, 0, 1}) == V{0, 3, 1, 4, 2});
+  // A place named twice on one node; the lists of unequal length: no deal.
+  CHECK_THROWS_AS(RanksByNodeOrder(V{0, 0, 2, 2}, V{0, 1, 0, 0}), std::runtime_error);
+  CHECK_THROWS_AS(RanksByNodeOrder(V{0, 0, 2}, V{0, 1}), std::runtime_error);
+}
+
+TEST_CASE(
+    "IdentificationV2 serving THE STORED MODELS' PARTS: the walk's parts and the stage's "
+    "other parts on every rank, inside the parts that hold them, and their words",
+    "[identificationv2][Serial][Parallel]")
+{
+  // Log only. A block served at every rank count (placement p on rank p mod np): on every
+  // rank each part is at least 0; the walk's parts sum to at most the walk's part (they lie
+  // inside it); its counts are those of a walk (a rank's floods test at least one cell
+  // each); the stored models' own parts and its named waits (the stops', read after each
+  // stop; no line integral here) sum to at most the call's seconds (they lie inside it).
+  // Then two ranks' rows by known answer: each new part's most, its rank and least, the
+  // named waits, and what no part holds.
+  HeldEntries all;
+  const std::vector<ServedPlacement> placements = {
+      Served(0, kOneGroup, all, kI, {0.0, 0.0}),
+      Served(1, kThreeGroups, all, kTurn, {5.0, -3.0}),
+      Served(2, kOneGroup, all, kMirror, {-4.0, 6.0}, 1.5)};
+  const auto index = ReadStoreIndex(EnergiesStore(), Options());
+  const std::vector<double> excitation = {1.0, 1.0};
+  auto serial = DeviceBox(6);
+  mfem::ParMesh mesh(MPI_COMM_WORLD, serial);
+  const int np = Mpi::Size(mesh.GetComm()), rank = Mpi::Rank(mesh.GetComm());
+  std::vector<ServedPlacement> block;
+  for (std::size_t p = 0; p < placements.size(); p++)
+  {
+    if (static_cast<int>(p) % np == rank)
+    {
+      block.push_back(placements[p]);
+    }
+  }
+  DeviceFields fields(mesh);
+  HeldEntries held;
+  ChunkRounds r;
+  const auto begun = std::chrono::steady_clock::now();
+  const auto out = ServeStoredModels(mesh, block, held, EnergiesStore(), index, Options(),
+                                     fields.pointers, excitation,
+                                     OnItsNode(Settings(), mesh.GetComm()), {}, &r);
+  const double call =
+      std::chrono::duration<double>(std::chrono::steady_clock::now() - begun).count();
+  double walk = 0.0, own = 0.0;
+  for (const double s : r.walk)
+  {
+    CHECK(s >= 0.0);
+    walk += s;
+  }
+  for (const double s : r.seconds)
+  {
+    CHECK(s >= 0.0);
+    own += s;
+  }
+  for (const double s : r.waits)  // the named waits lie between the parts, inside the call
+  {
+    CHECK(s >= 0.0);
+    own += s;
+  }
+  CHECK(r.waits[0] == 0.0);
+  CHECK(r.waits[1] > 0.0);
+  for (std::size_t k = 3; k <= 8; k++)  // ServeStoredModels' own parts of the stage
+  {
+    CHECK(r.stage[k] >= 0.0);
+    own += r.stage[k];
+  }
+  CHECK(walk <= r.seconds[1]);
+  CHECK(own <= call);
+  CHECK(r.cells >= r.floods);
+  CHECK((r.floods == 0.0 || r.walk[2] > 0.0));       // the floods' own seconds, apart
+  CHECK((r.walk_rounds == 0.0 || r.walk[3] > 0.0));  // from the exchange rounds'
+  CHECK(r.walk_rounds_most <= r.walk_rounds);
+  std::array<double, 2> counts = {r.walk_rounds, r.floods};
+  Mpi::GlobalSum(2, counts.data(), mesh.GetComm());
+  CHECK(counts[0] > 0.0);
+  CHECK(counts[1] > 0.0);
+  // The walk's parts against the call's seconds on the case's own clock: the block's
+  // applied placements walked again in one call on every process; its parts sum to at most
+  // them.
+  std::vector<Placement> chunk;
+  for (std::size_t i = 0; i < block.size(); i++)
+  {
+    if (out.at(i).by == ServedBy::kStoredModel && block[i].taken >= 0)
+    {
+      chunk.push_back(
+          block[i].candidates.at(static_cast<std::size_t>(block[i].taken)).placement);
+      chunk.back().owned_slots = block[i].sub_slots;
+    }
+  }
+  const auto located = LocatePlacedWalls(mesh, chunk, held, Settings().length_scale,
+                                         Settings().walk.delta_out);
+  const auto called = std::chrono::steady_clock::now();
+  const auto walked = WalkPlacedWalls(mesh, chunk, held, located, Settings().walk);
+  const double walk_call =
+      std::chrono::duration<double>(std::chrono::steady_clock::now() - called).count();
+  double parts = 0.0;
+  for (const double s : walked.seconds)
+  {
+    CHECK(s >= 0.0);
+    parts += s;
+  }
+  CHECK(parts <= walk_call);
+  // Two ranks' rows: rank 1 the slower walk's tables and the longer builds read.
+  std::array<ChunkRounds, 2> two;
+  two[0].seconds = {1.0, 2.0}, two[1].seconds = {1.0, 3.0};
+  two[0].walk = {0.5, 0.25, 0.75, 0.25, 0.25}, two[1].walk = {1.5, 0.25, 0.5, 0.5, 0.25};
+  two[0].walk_rounds = 6.0, two[0].walk_rounds_most = 4.0, two[0].floods = 10.0;
+  two[0].cells = 30.0, two[1].walk_rounds = 8.0, two[1].walk_rounds_most = 5.0;
+  two[1].floods = 20.0, two[1].cells = 90.0;
+  two[0].stage[3] = 0.5, two[1].stage[3] = 2.5, two[0].stage[10] = 1.0;
+  two[0].stage_seconds = 5.75, two[1].stage_seconds = 8.25;  // 0.5 and 0.5 under no part
+  two[0].waits = {0.25, 0.5}, two[1].waits = {1.0, 0.25};
+  std::vector<double> rows;
+  for (int k = 0; k < 2; k++)
+  {
+    const auto row = StoredModelsRow(two[k], 0);
+    rows.insert(rows.end(), row.begin(), row.end());
+  }
+  const std::string words = StoredModelsPartsWords(rows, two[0], 2);
+  CAPTURE(words);
+  for (
+      const char *says :
+      {"; THE WALK'S PARTS (summed over the rounds): its mesh tables and walker made "
+       "(waits "
+       "in) 1.50 s at most (rank 1), 0.50 s at least; its starts located (waits in) 0.25 s "
+       "at most (rank 0), 0.25 s at least; its floods 0.75 s at most (rank 0), 0.50 s at "
+       "least;",
+       "; its exchange rounds summed 8 at most (rank 1), 6 at least; its exchange rounds "
+       "in "
+       "one walk 5 at most (rank 1), 4 at least; its items flooded 20 at most (rank 1), 10 "
+       "at least; the cells they tested 90 at most (rank 1), 30 at least",
+       "; THE STAGE OUTSIDE ITS ROUNDS: the index read and the placements listed (waits "
+       "in) 0.00 s at most (rank 0), 0.00 s at least;",
+       "the builds read (each placement's candidates) 2.50 s at most (rank 1), 0.50 s at "
+       "least;",
+       "the records 1.00 s at most (rank 0), 0.00 s at least; THE WAITS WHERE PARTS END: "
+       "the line integrals' waits 1.00 s at most (rank 1), 0.25 s at least; the stops' "
+       "waits 0.50 s at most (rank 0), 0.25 s at least; under no part (the seconds "
+       "between the parts' reads) 0.50 s at most (rank 0), 0.50 s at least;"})
+  {
+    CHECK(words.find(says) != std::string::npos);
+  }
+}
+
+TEST_CASE("IdentificationV2 serving THE DEAL UNDER A FORGED NODE MAP: block b on the b-th "
+          "process of the map's order; the serving's own map deals each block once",
+          "[identificationv2][Serial][Parallel]")
+{
+  // DealBlocksByNode, the serving's deal, by known answer under forged maps: one node (the
+  // identity); two nodes of two in blocks; four nodes of two; a node of three and one of
+  // two; blocks dealt again (each its process); a block beyond the processes and a map
+  // that names a process twice stop. Then the map the serving reads (NodeMapOf): the
+  // blocks 0 .. P - 1 land on P distinct processes, the same on every process.
+  using V = std::vector<int>;
+  const auto map = [](V node, V index)
+  { return NodeMap{std::move(node), std::move(index)}; };
+  CHECK(DealBlocksByNode(V{0, 1, 2, 3}, map({0, 0, 0, 0}, {0, 1, 2, 3})) == V{0, 1, 2, 3});
+  CHECK(DealBlocksByNode(V{0, 1, 2, 3}, map({0, 0, 2, 2}, {0, 1, 0, 1})) == V{0, 2, 1, 3});
+  CHECK(DealBlocksByNode(V{3, 3, 1, 0, 2, 1}, map({0, 0, 2, 2}, {0, 1, 0, 1})) ==
+        V{3, 3, 2, 0, 1, 2});
+  CHECK(DealBlocksByNode(V{0, 1, 2, 3, 4, 5, 6, 7},
+                         map({0, 0, 2, 2, 4, 4, 6, 6}, {0, 1, 0, 1, 0, 1, 0, 1})) ==
+        V{0, 2, 4, 6, 1, 3, 5, 7});
+  CHECK(DealBlocksByNode(V{4, 2, 0}, map({0, 0, 0, 3, 3}, {0, 1, 2, 0, 1})) == V{2, 1, 0});
+  CHECK(DealBlocksByNode(V{}, map({0, 0}, {0, 1})).empty());
+  CHECK_THROWS_AS(DealBlocksByNode(V{0, 4}, map({0, 0, 2, 2}, {0, 1, 0, 1})),
+                  std::out_of_range);
+  CHECK_THROWS_AS(DealBlocksByNode(V{0}, map({0, 0, 2, 2}, {0, 1, 0, 0})),
+                  std::runtime_error);
+  MPI_Comm comm = MPI_COMM_WORLD;
+  const int P = Mpi::Size(comm);
+  V blocks(static_cast<std::size_t>(P));
+  for (int b = 0; b < P; b++)
+  {
+    blocks[static_cast<std::size_t>(b)] = b;
+  }
+  const auto dealt = DealBlocksByNode(blocks, NodeMapOf(comm));
+  CHECK(std::set<int>(dealt.begin(), dealt.end()) ==
+        std::set<int>(blocks.begin(), blocks.end()));
+  V most = dealt, least = dealt;
+  Mpi::GlobalMax(P, most.data(), comm);
+  Mpi::GlobalMin(P, least.data(), comm);
+  CHECK(most == least);
 }
 
 }  // namespace palace::identv2

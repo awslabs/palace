@@ -23,6 +23,7 @@
 #include <catch2/catch_test_macros.hpp>
 #include <nlohmann/json.hpp>
 #include <catch2/matchers/catch_matchers_string.hpp>
+#include "embedded_schema.hpp"
 #include "fem/mesh.hpp"
 #include "fixtures.hpp"
 #include "models/identificationv2.hpp"
@@ -157,6 +158,37 @@ TEST_CASE("IdentificationV2 switch is refused by name without Developer",
                       Catch::Matchers::ContainsSubstring("must be a boolean"));
     // Off needs no switch: the default, spelled out.
     CHECK_FALSE(identv2::SwitchOn(Parse(Correction({{"IdentificationV2", false}}), block)));
+  }
+}
+
+// THE KEY "StoredModelPlacing" as both blocks read it: absent, the one default
+// (kStoredModelPlacingDefault), which is ByEnergy and which the schema states as the key's
+// "default"; "All" and "ByEnergy" as written; another word or a non-string refused.
+TEST_CASE("IdentificationV2 StoredModelPlacing: absent reads the default ByEnergy, which "
+          "the schema states; All and ByEnergy as written; another word refused",
+          "[identificationv2][Serial]")
+{
+  using Placing = Request::StoredModelPlacing;
+  const json schema = json::parse(schema::GetSchemaMap().at("config-schema.json"));
+  CHECK(schema.at(json::json_pointer("/$defs/Electrostatic/properties/ResponseCorrection/"
+                                     "properties/StoredModelPlacing/default")) ==
+        "ByEnergy");
+  CHECK(Request::kStoredModelPlacingDefault == Placing::BY_ENERGY);
+  for (const auto block : {Block::ELECTROSTATIC, Block::MAXWELL})
+  {
+    CAPTURE(static_cast<int>(block));
+    CHECK(Parse(Correction(), block).stored_model_placing == Placing::BY_ENERGY);
+    CHECK(Parse(Correction({{"StoredModelPlacing", "All"}}), block).stored_model_placing ==
+          Placing::ALL);
+    CHECK(Parse(Correction({{"StoredModelPlacing", "ByEnergy"}}), block)
+              .stored_model_placing == Placing::BY_ENERGY);
+    for (const json &bad : {json("all"), json("Energy"), json(1), json(true)})
+    {
+      CAPTURE(bad.dump());
+      CHECK_THROWS_WITH(
+          Parse(Correction({{"StoredModelPlacing", bad}}), block),
+          Catch::Matchers::ContainsSubstring("\"StoredModelPlacing\" must be"));
+    }
   }
 }
 
