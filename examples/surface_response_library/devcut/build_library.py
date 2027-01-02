@@ -170,10 +170,11 @@ def check_sample_proof(b, cs):
 
 def mesh_refusal(b):
     """the refusal CHECK-SAMPLE-MESH of a second build B (its build.json, check_sample written) not built or with a mesh of
-    the first build differing, else None (the mesh step's and, P10BC-R117 MINOR-5, the plan step's reading). CHECK-SAMPLE-FRONT
-    (a stated limit, its own word): the differing meshes are all of levels the front joined (joined_by_front) and the front
-    was decided by the check level itself (front_decided_by: the third level's crashes gave the model its one join way, so
-    the levels the first build joined by the first way were joined again by the front): read from the record alone."""
+    the first build differing, else None (the mesh step's and, P10BC-R117 MINOR-5, the plan step's reading)."""
+    # CHECK-SAMPLE-FRONT (a stated limit, its own word): the differing meshes are all of levels the front joined
+    # (joined_by_front) and the front was decided by the check level itself (front_decided_by: the third level's crashes
+    # gave the model its one join way, so the levels the first build joined by the first way were joined again by the
+    # front): read from the record alone.
     cs = b["check_sample"]
     if not b["built"]:
         return "CHECK-SAMPLE-MESH: the second build of %s is not built (%s)" % (cs["first"], b["cause"])
