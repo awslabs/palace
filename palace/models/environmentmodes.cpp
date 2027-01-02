@@ -6,6 +6,8 @@
 #include <algorithm>
 #include <cmath>
 #include <memory>
+#include <vector>
+#include <Eigen/Dense>
 #include <mfem.hpp>
 #include "fem/substructure.hpp"
 #include "linalg/ksp.hpp"
@@ -78,6 +80,144 @@ std::complex<double> Pairing(MPI_Comm comm, const ComplexVector &x, const Comple
   }
   Mpi::GlobalSum(2, s, comm);
   return {s[0], s[1]};
+}
+
+// The eigenpairs (λ, φ) refined by Rayleigh-Ritz over the span of the eigenvectors: the
+// pencil K + λC + λ²M projected, without conjugation so that it stays complex symmetric,
+// onto an orthonormal basis Q of the span, and for each pair the nearest eigenvalue of the
+// projected pencil, with its eigenvector in Q. It separates the eigenvectors of nearby
+// eigenvalues, which an eigensolve mixes within its tolerance over their gap, and leaves
+// each eigenvalue off by about the square of its eigenvector's error. Without C, λ = i √μ
+// for the eigenvalues μ of the projected (K, M). The pairs stay as they are if the
+// projected M is singular, or the span holds fewer of them than the pairs. Collective.
+void RayleighRitz(MPI_Comm comm, const ComplexOperator &K, const ComplexOperator *C,
+                  const ComplexOperator &M, std::vector<std::complex<double>> &lambda,
+                  std::vector<ComplexVector> &phi)
+{
+  using namespace std::complex_literals;
+  const int k = static_cast<int>(phi.size());
+  if (k == 0)
+  {
+    return;
+  }
+  const int nt = phi[0].Size();
+  // The Hermitian product, and Q by Gram-Schmidt twice (a vector in the span of those
+  // before it dropped).
+  auto dot = [comm](const ComplexVector &x, const ComplexVector &y)
+  {
+    const double *xr = x.Real().HostRead(), *xi = x.Imag().HostRead(),
+                 *yr = y.Real().HostRead(), *yi = y.Imag().HostRead();
+    double s[2] = {0.0, 0.0};
+    for (int i = 0; i < x.Size(); i++)
+    {
+      s[0] += xr[i] * yr[i] + xi[i] * yi[i];
+      s[1] += xr[i] * yi[i] - xi[i] * yr[i];
+    }
+    Mpi::GlobalSum(2, s, comm);
+    return std::complex<double>(s[0], s[1]);
+  };
+  std::vector<ComplexVector> Q;
+  for (int j = 0; j < k; j++)
+  {
+    ComplexVector q(phi[j]);
+    q.UseDevice(true);
+    const double n0 = std::sqrt(dot(q, q).real());
+    for (int pass = 0; pass < 2; pass++)
+    {
+      for (const auto &b : Q)
+      {
+        q.AXPY(-dot(b, q), b);
+      }
+    }
+    const double n = std::sqrt(dot(q, q).real());
+    if (n > 1.0e-8 * n0)
+    {
+      q *= 1.0 / n;
+      Q.push_back(std::move(q));
+    }
+  }
+  const int m = static_cast<int>(Q.size());
+  // Qᵀ A Q, a column at a time.
+  ComplexVector w(nt);
+  w.UseDevice(true);
+  auto project = [&](const ComplexOperator &A)
+  {
+    Eigen::MatrixXcd P(m, m);
+    std::vector<double> s(2 * static_cast<std::size_t>(m));
+    for (int j = 0; j < m; j++)
+    {
+      w = 0.0;
+      A.Mult(Q[j], w);
+      const double *wr = w.Real().HostRead(), *wi = w.Imag().HostRead();
+      std::fill(s.begin(), s.end(), 0.0);
+      for (int i = 0; i < m; i++)
+      {
+        const double *qr = Q[i].Real().HostRead(), *qi = Q[i].Imag().HostRead();
+        for (int r = 0; r < nt; r++)
+        {
+          s[2 * i] += qr[r] * wr[r] - qi[r] * wi[r];
+          s[2 * i + 1] += qr[r] * wi[r] + qi[r] * wr[r];
+        }
+      }
+      Mpi::GlobalSum(2 * m, s.data(), comm);
+      for (int i = 0; i < m; i++)
+      {
+        P(i, j) = {s[2 * i], s[2 * i + 1]};
+      }
+    }
+    return P;
+  };
+  const Eigen::MatrixXcd Kp = project(K), Mp = project(M);
+  const Eigen::PartialPivLU<Eigen::MatrixXcd> lu(Mp);
+  if ((C ? 2 * m : m) < k || !(lu.rcond() > 1.0e-12))
+  {
+    return;
+  }
+  // The eigenvalues of the projected pencil (λ), and the coefficients y of its
+  // eigenvectors in Q.
+  std::vector<std::complex<double>> mu;
+  Eigen::MatrixXcd Y;
+  if (C)
+  {
+    const Eigen::MatrixXcd Cp = project(*C);
+    Eigen::MatrixXcd L = Eigen::MatrixXcd::Zero(2 * m, 2 * m);
+    L.topRightCorner(m, m).setIdentity();
+    L.bottomLeftCorner(m, m) = -lu.solve(Kp);
+    L.bottomRightCorner(m, m) = -lu.solve(Cp);
+    const Eigen::ComplexEigenSolver<Eigen::MatrixXcd> es(L);
+    mu.assign(es.eigenvalues().data(), es.eigenvalues().data() + 2 * m);
+    Y = es.eigenvectors().topRows(m);
+  }
+  else
+  {
+    const Eigen::ComplexEigenSolver<Eigen::MatrixXcd> es(lu.solve(Kp));
+    for (int i = 0; i < m; i++)
+    {
+      mu.push_back(1i * std::sqrt(es.eigenvalues()(i)));
+    }
+    Y = es.eigenvectors();
+  }
+  // Each pair's nearest eigenvalue not yet taken, its eigenvector Q y.
+  std::vector<char> taken(mu.size(), 0);
+  for (int j = 0; j < k; j++)
+  {
+    int best = -1;
+    for (std::size_t i = 0; i < mu.size(); i++)
+    {
+      if (!taken[i] &&
+          (best < 0 || std::abs(mu[i] - lambda[j]) < std::abs(mu[best] - lambda[j])))
+      {
+        best = static_cast<int>(i);
+      }
+    }
+    taken[best] = 1;
+    lambda[j] = mu[best];
+    phi[j] = 0.0;
+    for (int i = 0; i < m; i++)
+    {
+      phi[j].AXPY(Y(i, best), Q[i]);
+    }
+  }
 }
 
 }  // namespace
@@ -232,6 +372,18 @@ EnvironmentModes::Solve(SpaceOperator &space_op, const SubstructureInterface &if
     phi[k].SetSize(nt);
     phi[k].UseDevice(true);
     eigen->GetEigenvector(k, phi[k]);
+  }
+  {
+    std::vector<std::complex<double>> lambda(num_conv);
+    for (int k = 0; k < num_conv; k++)
+    {
+      lambda[k] = modes[k].lambda;
+    }
+    RayleighRitz(comm, *K, C.get(), *M, lambda, phi);
+    for (int k = 0; k < num_conv; k++)
+    {
+      modes[k].lambda = lambda[k];
+    }
   }
   ComplexVector y(nt), z(nt);
   y.UseDevice(true);
