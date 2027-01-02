@@ -66,6 +66,18 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     3 digits), or mixes words with the words pandas reads as missing or non-finite (`nan`,
     `inf`, `NA`, `None`, ...); every line is read, a `#` line too.
 
+  - A DEFAULT CHANGED: `"StoredModelPlacing"` NOW DEFAULTS TO `"ByEnergy"` (IT WAS `"All"`):
+    a response-correction block of identification v2 that names no key places its stored
+    3D models by the solved field (the rule below), on the electrostatic, eigenmode and
+    driven routes alike; `"All"` stays selectable and places every stored model as before.
+    A field with fewer than 4,096 3D owners places every one: its values and tables are
+    `"All"`'s, with one more log line. Where the rule acts, a run that names no key reads
+    its words (the information cells and statements of the rows and types, `palace.json`'s
+    `Placing` block, the field's log line), its owners not placed read raw under
+    `NOT-PLACED-LOW-ENERGY`, and its corrected values leave out their corrections. Write
+    `"StoredModelPlacing": "All"` for the previous behaviour. A run without identification
+    v2, and a `PreflightOnly` run, are unchanged. SchemaVer 10-0-0
+
   - THE STORED 3D MODELS OF IDENTIFICATION v2 PLACED BY THE SOLVED FIELD, ASKED BY THE KEY:
     with `"StoredModelPlacing": "ByEnergy"`, after the solve, each field (each source) keeps
     the 3D owners holding the largest shares of its own thin near-edge energy until those
