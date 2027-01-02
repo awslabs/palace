@@ -331,6 +331,17 @@ TEST_CASE("PostOperator", "[idempotent][Serial]")
       CHECK_FALSE(m->lumped_port_vi.at(1).inductive_energy_participation);
     }
   }
+  // The polarization basis of the Floquet port S-parameters selects the columns of
+  // port-floquet-S.csv, so it survives the unit conversions.
+  for (bool circular : {false, true})
+  {
+    Measurement floquet;
+    floquet.floquet_circular_output = circular;
+    const auto dim = Measurement::Dimensionalize(units, floquet);
+    const auto back = Measurement::Nondimensionalize(units, dim);
+    CHECK(dim.floquet_circular_output == circular);
+    CHECK(back.floquet_circular_output == circular);
+  }
   auto check_port_data = [&](const auto &c, const auto &dc, const auto &ndc)
   {
     CAPTURE(c, dc, ndc);
@@ -1060,7 +1071,7 @@ TEST_CASE_METHOD(test::SharedTempDir, "Field export",
     E = 0.0;
     B = 0.0;
     std::function<double(double)> J_coef = [](double x) -> double { return x; };
-    post_op.MeasureAndPrintAll(0, E, B, 0.0, J_coef(0.0));
+    post_op.MeasureAndPrintAll(0, E, B, 0.0, J_coef(0.0), {});
     check_files("transient", 0, post_op.GetPadDigitsDefault(),
                 {"E", "B", "S", "U_e", "U_m"});
   }
@@ -2347,7 +2358,7 @@ TEST_CASE_METHOD(test::SharedTempDir, "Transient FluxRecovery sets the recovered
   auto Measured = [&](const Vector &flux, int step)
   {
     post_op.SetRecoveredElectricFlux(flux);
-    post_op.MeasureAndPrintAll(step, e, b, 0.1 * step, 0.0);
+    post_op.MeasureAndPrintAll(step, e, b, 0.1 * step, 0.0, {});
     REQUIRE(post_op.Cache().interface_eps_i.size() == 1);
     return post_op.Cache().interface_eps_i.front().energy;
   };
@@ -2371,7 +2382,7 @@ TEST_CASE_METHOD(test::SharedTempDir, "Transient FluxRecovery sets the recovered
 
   // Each D serves one measurement: the next time step without a new D is refused.
   CHECK_THROWS_WITH(
-      post_op.MeasureAndPrintAll(2, e, b, 0.2, 0.0),
+      post_op.MeasureAndPrintAll(2, e, b, 0.2, 0.0, {}),
       ContainsSubstring("requires the recovered electric flux of the current time step"));
 }
 

@@ -10,6 +10,7 @@
 #include <map>
 #include <memory>
 #include <numbers>
+#include <optional>
 #include <tuple>
 #include <vector>
 #include <mfem.hpp>
@@ -17,6 +18,7 @@
 #include <nlohmann/json.hpp>
 #include <catch2/generators/catch_generators_all.hpp>
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
+#include <catch2/matchers/catch_matchers_string.hpp>
 
 #include "fem/gridfunction.hpp"
 #include "fem/mesh.hpp"
@@ -171,9 +173,14 @@ TEST_CASE_METHOD(test::SharedTempDir, "Floquet port terminating an evanescent fi
   // which carries power, and so no S-parameters. The reflection is total,
   // S11 = r exp(−2i γ₁ L / 2) with γ₁ = √2 k₀ and the Fresnel coefficient
   // r = (λ₁ − λ₂) / (λ₁ + λ₂) of the DtN eigenvalues λ = γ (TE) and ω²ε/γ (TM), |r| = 1.
+  // With gain in the medium of port 2, from a Debye term with a negative increment, the
+  // field at port 2 still decays, and the reflection is amplified, |r| > 1. This medium is
+  // the vacuum, ε₂ = 0.95 + 0.05i, or a metal with a Drude term, ε₂ = −3.05 + 0.03i.
   using json = nlohmann::json;
   const bool is_te = GENERATE(true, false);
-  CAPTURE(is_te);
+  const auto [gain, metal] =
+      GENERATE(table<bool, bool>({{false, false}, {true, false}, {true, true}}));
+  CAPTURE(is_te, gain, metal);
   MPI_Comm comm = Mpi::World();
   IoData iodata{Units(1.0e-3, 1.0e-3)};
   iodata.model.L0 = 1.0e-3;
@@ -191,10 +198,28 @@ TEST_CASE_METHOD(test::SharedTempDir, "Floquet port terminating an evanescent fi
   constexpr double eps1 = 4.0, eps2 = 1.0;
   const double k0 = 2.0 * std::numbers::pi * 1.0e11 * 1.0e-3 / electromagnetics::c0_;
   const double kF = std::sqrt(eps1) * k0 * std::sin(std::numbers::pi / 4.0);
-  iodata.domains = config::DomainData(
-      json{{"Materials",
-            json::array({{{"Attributes", json::array({1})}, {"Permittivity", eps1}},
-                         {{"Attributes", json::array({2})}, {"Permittivity", eps2}}})}});
+  json permittivity2 = eps2;
+  std::complex<double> eps2_f = eps2;
+  if (gain)
+  {
+    constexpr double pole = -6.0e11, residue = -6.0e10;  // rad/s
+    eps2_f += residue / (2.0i * std::numbers::pi * 1.0e11 - pole);
+    json terms =
+        json::array({{{"Type", "PoleResidue"}, {"Pole", pole}, {"Residue", residue}}});
+    if (metal)
+    {
+      constexpr double plasma = 200.0, collision = 0.5;  // GHz
+      eps2_f -= plasma * plasma / (100.0 * (100.0 - 1i * collision));
+      terms.push_back({{"Type", "Drude"},
+                       {"PlasmaFrequency", plasma},
+                       {"CollisionFrequency", collision}});
+    }
+    permittivity2 = {{"HighFrequencyLimit", eps2}, {"Terms", terms}};
+  }
+  iodata.domains = config::DomainData(json{
+      {"Materials", json::array({{{"Attributes", json::array({1})}, {"Permittivity", eps1}},
+                                 {{"Attributes", json::array({2})},
+                                  {"Permittivity", permittivity2}}})}});
   // MakeCartesian3D boundary attributes: 1 (z = 0), 6 (z = L), 5 and 3 (x faces), 2 and
   // 4 (y faces).
   iodata.boundaries = config::BoundaryData(json{
@@ -239,8 +264,18 @@ TEST_CASE_METHOD(test::SharedTempDir, "Floquet port terminating an evanescent fi
   REQUIRE_THAT(omega, WithinRel(k0, 1.0e-12));
   auto &floquet_op = space_op.GetFloquetPortOp();
   floquet_op.Initialize(omega);
-  // The (0,0) order of port 2 carries no power, and its Robin reference is zero.
-  REQUIRE(floquet_op.GetPort(2).GetGamma0() == 0.0);
+  // The (0,0) order of port 2 carries no power outward. Its Robin reference is the decaying
+  // root in the metal, and otherwise zero.
+  const std::complex<double> gamma2 = -1i * std::sqrt(kF * kF - eps2_f * k0 * k0);
+  const auto gamma0 = floquet_op.GetPort(2).GetGamma0();
+  if (metal)
+  {
+    REQUIRE(std::abs(gamma0 - gamma2) < 1.0e-12 * k0);
+  }
+  else
+  {
+    REQUIRE(gamma0 == 0.0);
+  }
 
   ComplexVector E;
   {
@@ -270,19 +305,172 @@ TEST_CASE_METHOD(test::SharedTempDir, "Floquet port terminating an evanescent fi
   REQUIRE_NOTHROW(S1 = floquet_op.GetPort(1).GetAllSParameters(E_gf, true));
   REQUIRE_NOTHROW(S2 = floquet_op.GetPort(2).GetAllSParameters(E_gf));
   CHECK(S2.empty());
+  // An evanescent order cannot be the incident mode.
+  CHECK_THROWS(floquet_op.GetPort(2).GetAllSParameters(E_gf, true));
 
   const double gamma1 = std::sqrt(eps1 * k0 * k0 - kF * kF);
-  const std::complex<double> gamma2(0.0, -std::sqrt(kF * kF - eps2 * k0 * k0));
   const std::complex<double> lambda1 = is_te ? gamma1 : eps1 * k0 * k0 / gamma1;
-  const std::complex<double> lambda2 = is_te ? gamma2 : eps2 * k0 * k0 / gamma2;
+  const std::complex<double> lambda2 = is_te ? gamma2 : eps2_f * k0 * k0 / gamma2;
   const auto r = (lambda1 - lambda2) / (lambda1 + lambda2);
-  REQUIRE_THAT(std::abs(r), WithinRel(1.0, 1.0e-14));
+  if (gain)
+  {
+    REQUIRE(std::abs(r) > 1.001);
+  }
+  else
+  {
+    REQUIRE_THAT(std::abs(r), WithinRel(1.0, 1.0e-14));
+  }
   const auto S11_expected = r * std::exp(-1i * gamma1 * L);
   REQUIRE(S1.size() == 2);
   const auto S11 = S1.at({0, 0, is_te}), S11_cross = S1.at({0, 0, !is_te});
   CAPTURE(S11, S11_expected, S11_cross);
   CHECK(std::abs(S11 - S11_expected) < 1.0e-8);
   CHECK(std::abs(S11_cross) < 1.0e-8);
+}
+
+// =============================================================================
+// The port through which a plane wave enters the domain
+// =============================================================================
+TEST_CASE_METHOD(test::SharedTempDir, "Floquet port illuminated by a plane wave",
+                 "[floquetport][Serial][Parallel]")
+{
+  // Floquet ports 1 (z = 0) and, optionally, 2 (z = L) of a box: their normals point out of
+  // the domain, so a plane wave which propagates up enters through port 1, and one which
+  // propagates down through port 2, or through none of the ports without it. A plane wave
+  // along the ports enters through none of them.
+  using json = nlohmann::json;
+  const bool two_ports = GENERATE(true, false);
+  CAPTURE(two_ports);
+  MPI_Comm comm = Mpi::World();
+  IoData iodata{Units(1.0e-3, 1.0e-3)};
+  iodata.model.L0 = 1.0e-3;
+  iodata.model.Lc = 1.0;
+  iodata.problem.type = ProblemType::DRIVEN;
+  iodata.solver.order = 1;
+  iodata.solver.driven.sample_f = {100.0};  // GHz
+  iodata.domains =
+      config::DomainData(json{{"Materials", json::array({{{"Attributes", {1}}}})}});
+  // MakeCartesian3D boundary attributes: 1 (z = 0), 6 (z = L), 5 and 3 (x faces), 2 and
+  // 4 (y faces).
+  auto ports = json::array(
+      {{{"Index", 1}, {"Attributes", {1}}, {"Excitation", true}, {"MaxOrder", 0}}});
+  if (two_ports)
+  {
+    ports.push_back({{"Index", 2}, {"Attributes", {6}}, {"MaxOrder", 0}});
+  }
+  iodata.boundaries = config::BoundaryData(
+      json{{"Periodic",
+            {{"BoundaryPairs", json::array({{{"DonorAttributes", json::array({5})},
+                                             {"ReceiverAttributes", json::array({3})}},
+                                            {{"DonorAttributes", json::array({2})},
+                                             {"ReceiverAttributes", json::array({4})}}})}}},
+           {"FloquetPort", ports}});
+  iodata.CheckConfiguration();
+  iodata.model.mesh = (temp_dir / "floquet_box.mesh").string();
+  if (Mpi::Root(comm))
+  {
+    auto box =
+        mfem::Mesh::MakeCartesian3D(3, 3, 2, mfem::Element::HEXAHEDRON, 0.5, 0.5, 0.25);
+    std::ofstream ofs(iodata.model.mesh);
+    box.Print(ofs);
+  }
+  Mpi::Barrier(comm);
+  auto smesh = mesh::Load(iodata, comm);
+  iodata.NondimensionalizeInputs(smesh);
+  std::vector<std::unique_ptr<Mesh>> mesh;
+  mesh.push_back(std::make_unique<Mesh>(mesh::Partition(iodata, std::move(smesh), comm)));
+  SpaceOperator space_op(iodata, mesh);
+  const auto &floquet_op = space_op.GetFloquetPortOp();
+
+  CHECK_THAT(floquet_op.GetPort(1).GetNormal()(2), WithinAbs(-1.0, 1.0e-12));
+  if (two_ports)
+  {
+    CHECK_THAT(floquet_op.GetPort(2).GetNormal()(2), WithinAbs(1.0, 1.0e-12));
+  }
+  auto Direction = [](double z)
+  {
+    mfem::Vector d(3);
+    d(0) = 0.0;
+    d(1) = std::sqrt(1.0 - z * z);
+    d(2) = z;
+    return d;
+  };
+  CHECK(floquet_op.GetIlluminatedPort(Direction(0.5)) == std::optional<int>(1));
+  CHECK(floquet_op.GetIlluminatedPort(Direction(-0.5)) ==
+        (two_ports ? std::optional<int>(2) : std::nullopt));
+  CHECK_FALSE(floquet_op.GetIlluminatedPort(Direction(0.0)).has_value());
+}
+
+TEST_CASE_METHOD(test::SharedTempDir,
+                 "Background material outside the total-field region of a plane wave",
+                 "[floquetport][Serial][Parallel]")
+{
+  // A box with Floquet ports at z = 0 (port 1) and z = L (port 2), in six layers of
+  // elements: the total-field region of a plane wave is the fourth (attribute 3), in vacuum
+  // (attribute 1), and the bottom layer next to port 1 has attribute 2, a dielectric or
+  // vacuum. The incident wave would pass through a dielectric outside of the total-field
+  // region unchanged, whether the plane wave enters through port 1 (up) or leaves through
+  // it (down), so the dielectric is rejected in both directions.
+  using json = nlohmann::json;
+  const double eps_bottom = GENERATE(1.0, 2.0);
+  const double kz = GENERATE(1.0, -1.0);
+  CAPTURE(eps_bottom, kz);
+  MPI_Comm comm = Mpi::World();
+  IoData iodata{Units(1.0e-3, 1.0e-3)};
+  iodata.model.L0 = 1.0e-3;
+  iodata.model.Lc = 1.0;
+  iodata.problem.type = ProblemType::DRIVEN;
+  iodata.solver.order = 1;
+  iodata.solver.driven.sample_f = {100.0};  // GHz
+  iodata.domains = config::DomainData(json{
+      {"Materials", json::array({{{"Attributes", {1, 3}}},
+                                 {{"Attributes", {2}}, {"Permittivity", eps_bottom}}})},
+      {"PlaneWave", json::array({{{"Index", 1},
+                                  {"Excitation", 1},
+                                  {"Attributes", {3}},
+                                  {"Direction", {0.0, 0.0, kz}},
+                                  {"Polarization", "+X"}}})}});
+  iodata.boundaries = config::BoundaryData(
+      json{{"Periodic",
+            {{"BoundaryPairs", json::array({{{"DonorAttributes", json::array({5})},
+                                             {"ReceiverAttributes", json::array({3})}},
+                                            {{"DonorAttributes", json::array({2})},
+                                             {"ReceiverAttributes", json::array({4})}}})}}},
+           {"FloquetPort",
+            json::array({{{"Index", 1}, {"Attributes", {1}}, {"MaxOrder", 0}},
+                         {{"Index", 2}, {"Attributes", {6}}, {"MaxOrder", 0}}})}});
+  iodata.CheckConfiguration();
+  iodata.model.mesh = (temp_dir / "floquet_layers.mesh").string();
+  if (Mpi::Root(comm))
+  {
+    auto box =
+        mfem::Mesh::MakeCartesian3D(3, 3, 6, mfem::Element::HEXAHEDRON, 0.5, 0.5, 0.75);
+    for (int e = 0; e < box.GetNE(); e++)
+    {
+      mfem::Vector x(3);
+      box.GetElementCenter(e, x);
+      const int layer = static_cast<int>(x(2) / 0.125);
+      box.SetAttribute(e, (layer == 0) ? 2 : (layer == 3) ? 3 : 1);
+    }
+    box.SetAttributes();
+    std::ofstream ofs(iodata.model.mesh);
+    box.Print(ofs);
+  }
+  Mpi::Barrier(comm);
+  auto smesh = mesh::Load(iodata, comm);
+  iodata.NondimensionalizeInputs(smesh);
+  std::vector<std::unique_ptr<Mesh>> mesh;
+  mesh.push_back(std::make_unique<Mesh>(mesh::Partition(iodata, std::move(smesh), comm)));
+  if (eps_bottom != 1.0)
+  {
+    CHECK_THROWS_WITH(SpaceOperator(iodata, mesh),
+                      ContainsSubstring("domain attribute 2 outside of the total-field "
+                                        "region does not have the background material"));
+  }
+  else
+  {
+    CHECK_NOTHROW(SpaceOperator(iodata, mesh));
+  }
 }
 
 }  // namespace palace

@@ -97,6 +97,14 @@ message(STATUS "HYPRE_OPTIONS: ${HYPRE_OPTIONS_PRINT}")
 include(PatchHelpers)
 set(HYPRE_PATCH_FILES)
 
+# Build with CUDA 13.5, whose Thrust does not compile the reverse iterators over device
+# pointers of hypre v3.2.1 (https://github.com/hypre-space/hypre/pull/1650)
+download_patch(HYPRE_PATCH_FILES "${CMAKE_BINARY_DIR}/extern/hypre-patches"
+  hypre_pr1650.patch
+  "https://github.com/hypre-space/hypre/commit/ff50a2832ee666e356f785f0ae8ed3b36f66e30f.patch?full_index=1"
+  1c9e7d3897a131431b1586cb5139617f2891080975b39ca260158c43460cb494
+)
+
 # Skip the halo exchange of a zero initial guess in hybrid Gauss-Seidel relaxation
 # (https://github.com/hypre-space/hypre/pull/1651)
 download_patch(HYPRE_PATCH_FILES "${CMAKE_BINARY_DIR}/extern/hypre-patches"

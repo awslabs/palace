@@ -110,6 +110,8 @@ Measurement Measurement::Dimensionalize(const Units &units,
   measurement_cache.wave_port_vi =
       dimensionalize_port_post_data(nondim_measurement_cache.wave_port_vi);
   measurement_cache.floquet_port_s = nondim_measurement_cache.floquet_port_s;
+  measurement_cache.floquet_circular_output =
+      nondim_measurement_cache.floquet_circular_output;
 
   measurement_cache.probe_E_field = units.Dimensionalize<Units::ValueType::FIELD_E>(
       nondim_measurement_cache.probe_E_field);
@@ -320,6 +322,7 @@ Measurement Measurement::Nondimensionalize(const Units &units,
   measurement_cache.wave_port_vi =
       dimensionalize_port_post_data(dim_measurement_cache.wave_port_vi);
   measurement_cache.floquet_port_s = dim_measurement_cache.floquet_port_s;
+  measurement_cache.floquet_circular_output = dim_measurement_cache.floquet_circular_output;
 
   measurement_cache.probe_E_field = units.Nondimensionalize<Units::ValueType::FIELD_E>(
       dim_measurement_cache.probe_E_field);
@@ -440,6 +443,23 @@ Measurement Measurement::Nondimensionalize(const Units &units,
   return measurement_cache;
 }
 
+int PrecIndexCol(const ProblemType solver_t)
+{
+  switch (solver_t)
+  {
+    case ProblemType::DRIVEN:
+    case ProblemType::TRANSIENT:
+      return 8;
+    case ProblemType::EIGENMODE:
+    case ProblemType::ELECTROSTATIC:
+    case ProblemType::MAGNETOSTATIC:
+    case ProblemType::BOUNDARYMODE:
+      return 2;
+    default:
+      return 8;
+  }
+}
+
 namespace
 {
 
@@ -477,22 +497,6 @@ constexpr std::string LabelIndexCol(const ProblemType solver_t)
       return "unknown";
   }
 }
-int PrecIndexCol(const ProblemType solver_t)
-{
-  switch (solver_t)
-  {
-    case ProblemType::DRIVEN:
-    case ProblemType::TRANSIENT:
-      return 8;
-    case ProblemType::EIGENMODE:
-    case ProblemType::ELECTROSTATIC:
-    case ProblemType::MAGNETOSTATIC:
-    case ProblemType::BOUNDARYMODE:
-      return 2;
-    default:
-      return 8;
-  }
-}
 
 // Index checking when adding to a new excitation block: When adding data to data_col with
 // index idx, checks that idx matches what is already written in the corresponding row of
@@ -522,17 +526,13 @@ void CheckAppendIndex(Column &idx_col, double idx_value, std::size_t m_idx_row)
 
 std::vector<std::size_t> _impl::table_expected_filling(std::size_t m_idx_row,
                                                        std::size_t ex_idx_i,
-                                                       std::size_t nr_rows,
                                                        std::size_t nr_col_blocks)
 {
-  // Expected column group filling pattern. Include leading index (freq, ...)
-  std::vector<std::size_t> filling_pattern(nr_col_blocks + 1, 0);
-  filling_pattern.at(0) = (ex_idx_i == 0) ? m_idx_row : nr_rows;  // index column
-  for (std::size_t i = 1; i < ex_idx_i + 1; i++)
-  {
-    filling_pattern.at(i) = nr_rows;
-  }
-  filling_pattern.at(ex_idx_i + 1) = m_idx_row;
+  // Expected column group filling pattern. Include leading index (freq, ...). All
+  // excitations have the rows before the current one. The leading index and the excitations
+  // before the current one also have the current row.
+  std::vector<std::size_t> filling_pattern(nr_col_blocks + 1, m_idx_row);
+  std::fill_n(filling_pattern.begin(), (ex_idx_i > 0) ? ex_idx_i + 1 : 0, m_idx_row + 1);
   return filling_pattern;
 }
 
@@ -622,13 +622,13 @@ void PostOperatorCSV<solver_t>::MoveTableValidateReload(
     // values, the row counts read back from disk, are validated here.
     expected_ex_idx_nrows.assign(base_ex_idx_nrows.size(),
                                  *rows_per_measurement *
-                                     (ex_idx_i * nr_expected_measurement_rows + row_i));
+                                     (row_i * ex_idx_v_all.size() + ex_idx_i));
     filling_desc = "per measurement";
   }
   else
   {
-    expected_ex_idx_nrows = _impl::table_expected_filling(
-        row_i, ex_idx_i, nr_expected_measurement_rows, ex_idx_v_all.size());
+    expected_ex_idx_nrows =
+        _impl::table_expected_filling(row_i, ex_idx_i, ex_idx_v_all.size());
   }
 
   // Copy over other options from reference table, since we don't recover them on load.
@@ -1342,8 +1342,7 @@ void PostOperatorCSV<solver_t>::InitializeFarFieldRCS(
   std::vector<std::size_t> ex_idx_v_pw;
   for (const auto ex_idx : ex_idx_v_all)
   {
-    if (std::ranges::any_of(plane_wave_op, [ex_idx](const auto &src)
-                            { return static_cast<std::size_t>(src.first) == ex_idx; }))
+    if (plane_wave_op.GetExcitationPlaneWave(static_cast<int>(ex_idx)))
     {
       ex_idx_v_pw.push_back(ex_idx);
     }
@@ -1397,9 +1396,9 @@ template <ProblemType solver_t>
 void PostOperatorCSV<solver_t>::PrintFarFieldRCS(const SpaceOperator &fem_op)
   requires(solver_t == ProblemType::DRIVEN)
 {
-  if ((!farfield_rcs && !rcs_monostatic) ||
-      std::ranges::none_of(fem_op.GetPlaneWaveOp(), [this](const auto &src)
-                           { return static_cast<std::size_t>(src.first) == m_ex_idx; }))
+  const auto &plane_wave_op = fem_op.GetPlaneWaveOp();
+  const auto pw_idx = plane_wave_op.GetExcitationPlaneWave(static_cast<int>(m_ex_idx));
+  if ((!farfield_rcs && !rcs_monostatic) || !pw_idx)
   {
     return;
   }
@@ -1437,7 +1436,7 @@ void PostOperatorCSV<solver_t>::PrintFarFieldRCS(const SpaceOperator &fem_op)
 
   if (rcs_monostatic)
   {
-    const auto &src = fem_op.GetPlaneWaveOp().GetSource(static_cast<int>(m_ex_idx));
+    const auto &src = plane_wave_op.GetSource(*pw_idx);
     const double p[3] = {src.polarization(0), src.polarization(1), src.polarization(2)};
     const double q[3] = {src.direction(1) * p[2] - src.direction(2) * p[1],
                          src.direction(2) * p[0] - src.direction(0) * p[2],
@@ -1986,8 +1985,20 @@ void PostOperatorCSV<solver_t>::InitializeFloquetPortS(const SpaceOperator &fem_
   {
     return;
   }
-  // Only power-normalized port sources define S-parameters, so omitted without them.
-  if (!fem_op.GetPortExcitations().HasSParameters())
+  // Only power-normalized port sources and single plane waves define S-parameters, so
+  // omitted without them. A plane wave has them, normalized to the plane wave, when it
+  // enters the domain through one of the ports.
+  auto has_floquet_port_s = [&fem_op](int ex_idx)
+  {
+    const auto [simple, type, idx] =
+        fem_op.GetPortExcitations().excitations.at(ex_idx).IsSimple();
+    return type != PortType::PlaneWave ||
+           fem_op.GetFloquetPortOp()
+               .GetIlluminatedPort(fem_op.GetPlaneWaveOp().GetSource(idx).direction)
+               .has_value();
+  };
+  if (!fem_op.GetPortExcitations().HasFloquetPortSParameters() ||
+      std::ranges::none_of(ex_idx_v_all, has_floquet_port_s))
   {
     RemoveOmittedTable("port-floquet-S.csv");
     return;
@@ -2013,10 +2024,7 @@ void PostOperatorCSV<solver_t>::InitializeFloquetPortS(const SpaceOperator &fem_
   };
   for (const auto ex_idx : ex_idx_v_all)
   {
-    // Floquet port S-parameters are normalized to the incident Floquet mode of a port, so
-    // they are not written for the excitations with a plane wave.
-    if (std::ranges::any_of(fem_op.GetPlaneWaveOp(),
-                            [ex_idx](const auto &kv) { return kv.first == ex_idx; }))
+    if (!has_floquet_port_s(ex_idx))
     {
       continue;
     }
@@ -2639,8 +2647,9 @@ PostOperatorCSV<solver_t>::PostOperatorCSV(const config::ProblemData &problem,
     defer_table_writes = (solver.driven.adaptive_tol > 0.0);
     last_deferred_flush = std::chrono::steady_clock::now();
 
-    row_i = std::size_t(solver.driven.restart - 1) % nr_expected_measurement_rows;
-    ex_idx_i = std::size_t(solver.driven.restart - 1) / nr_expected_measurement_rows;
+    // The uniform sweep solves all excitations at each frequency before the next one.
+    row_i = std::size_t(solver.driven.restart - 1) / ex_idx_v_all.size();
+    ex_idx_i = std::size_t(solver.driven.restart - 1) % ex_idx_v_all.size();
     m_ex_idx = ex_idx_v_all.at(ex_idx_i);
   }
 

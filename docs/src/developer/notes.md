@@ -58,7 +58,12 @@ reference values are effectively chosen to satisfy the constraints on space,
 time and power given above. For example, the magnetic field strength `H` solved
 for is actually `H/Hc`, where `Hc` satisfies `Hc² × Z₀ × Lc² = 1 W`, with `Z₀`
 impedance of free space. Similarly, the non-dimensional electric field `E` is
-`E/Ec` with `Ec = Z₀ × Hc`.
+`E/Ec` with `Ec = Z₀ × Hc`. The units of voltage and current,
+`Vc = Ec × Lc = √(Z₀ × 1 W) ≈ 19.41 V` and `Ic = Hc × Lc = √(1 W / Z₀) ≈ 51.5 mA`, do not
+depend on `Lc`: they are the unit voltage of a terminal in electrostatic simulations and
+the unit current of a surface current source. The unit of magnetic flux,
+`Φc = μ₀ × Ic × Lc` with `Lc` in meters (as printed in the log), does depend on
+`Lc`: it is the unit of a flux loop's `"FluxAmounts"`.
 
 !!! note "Example: converting times and distances"
 
@@ -234,6 +239,14 @@ The generator reads the following JSON Schema fields:
   - `"x-palace-advanced"`: Custom field; shows `advanced` badge if `true`.
   - `"x-palace-deprecated"`: Custom field; shows `deprecated` badge if `true`.
 
+The generator does not render one other custom field, for tools which write configuration
+files:
+
+  - `"x-palace-index-pool"`: Custom field on the schema of an `"Index"`, the name of its
+    pool. `"Index"` values with the same pool must be unique across all those sections, and
+    the others only within their own array. `config::Validate` checks the `"sources"` pool
+    of `$defs/SourceIndex`, and a unit test checks that the two agree.
+
 ### Schema versioning
 
 The root schema (`scripts/schema/config-schema.json`) carries a standard `"$id"` field
@@ -393,11 +406,13 @@ The categories for breaking down the total simulation time are:
 
 ```
 Initialization                  // < Time spent initializing the device, parsing the
-                                //   configuration file, and preprocessing and
-                                //   partitioning the mesh
+                                //   configuration file, and preprocessing the mesh
   MPI Startup                   // < Time spent initializing MPI, which includes waiting
                                 //   for all processes to start (on runs over many
                                 //   nodes, this can dominate Initialization)
+Mesh Partition                  // < Time spent partitioning new and adapted meshes
+Mesh Redistribution             // < Time spent moving the elements of adapted meshes to
+                                //   their new processes
 Operator Construction           // < Time spent constructing finite element spaces and
                                 //   setting up linear and bilinear forms on those spaces
   Wave Ports                    // < Time spent configuring and computing the modes
@@ -425,7 +440,8 @@ Estimation                      // < Time spent computing element-wise error est
                                 //   solve
   Solve                         // < Solve time for error estimation global linear solve
 Adaptation                      // < Time spent performing adaptive mesh refinement (AMR)
-  Rebalancing                   // < Rebalancing time for AMR simulations with rebalancing
+  Rebalancing                   // < Rebalancing time for AMR simulations with rebalancing,
+                                //   mostly to save the adapted mesh
 Postprocessing                  // < Time spent in postprocessing once the field solution
                                 //   has been computed
   Far Fields                    // < Time spent computing surface integrals to extrapolate

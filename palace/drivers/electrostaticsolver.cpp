@@ -10,6 +10,7 @@
 #include "fem/errorindicator.hpp"
 #include "fem/integrator.hpp"
 #include "fem/mesh.hpp"
+#include "fem/shapederivativeform.hpp"
 #include "linalg/errorestimator.hpp"
 #include "linalg/ksp.hpp"
 #include "linalg/operator.hpp"
@@ -18,6 +19,7 @@
 #include "models/laplaceoperator.hpp"
 #include "models/postoperator.hpp"
 #include "models/responsetables.hpp"
+#include "models/sensitivity.hpp"
 #include "models/surfaceparticipationtable.hpp"
 #include "models/surfaceresponselibrarycheck.hpp"
 #include "models/surfaceresponseoperator.hpp"
@@ -2237,6 +2239,7 @@ ElectrostaticSolver::Solve(const std::vector<std::unique_ptr<Mesh>> &mesh) const
       const auto iterations_before = ksp.NumTotalMultIterations();
       const auto solve_start = Timer::Now();
       ksp.Mult(RHS, V[step]);
+      AddFailure("LinearSolve", {{"Terminal", idx}}, ksp.TakeFailure());
       source_solve_seconds = Timer::Duration(Timer::Now() - solve_start).count();
       source_iterations = ksp.NumTotalMultIterations() - iterations_before;
       raw_linear_solves += ksp.NumTotalMult() - solves_before;
@@ -2964,9 +2967,17 @@ ElectrostaticSolver::Solve(const std::vector<std::unique_ptr<Mesh>> &mesh) const
                "(summed over the processes)\n",
                memory_reporting::FormatBytes(static_cast<double>(released)));
   }
+  // The stiffness matrix and its corrected sum (which refers to it) are read by no step
+  // below: released before the terminal and sensitivity passes, as upstream releases K.
+  corrected_K.reset();
+  K.reset();
   if (iodata.boundaries.prescribed_potential.empty())
   {
-    PostprocessTerminals(post_op, laplace_op.GetSources(), V);
+    const auto C = PostprocessTerminals(post_op, laplace_op.GetSources(), V);
+    if (!iodata.sensitivity.empty())
+    {
+      PostprocessSensitivities(laplace_op, laplace_op.GetSources(), V, C);
+    }
     if (response_correction)
     {
       BlockTimer response_timer(Timer::POSTPRO_RESPONSE);
@@ -4523,7 +4534,7 @@ void ElectrostaticSolver::PostprocessResponseMatrix(
   }
 }
 
-void ElectrostaticSolver::PostprocessTerminals(
+mfem::DenseMatrix ElectrostaticSolver::PostprocessTerminals(
     PostOperator<ProblemType::ELECTROSTATIC> &post_op,
     const std::map<int, mfem::Array<int>> &terminal_sources,
     const std::vector<Vector> &V) const
@@ -4568,7 +4579,7 @@ void ElectrostaticSolver::PostprocessTerminals(
   // Only root writes to disk (every process has full matrices).
   if (!root)
   {
-    return;
+    return C;
   }
   using VT = Units::ValueType;
 
@@ -4614,6 +4625,82 @@ void ElectrostaticSolver::PostprocessTerminals(
     }
     terminal_V.WriteFullTableTrunc();
   }
+  return C;
+}
+
+void ElectrostaticSolver::PostprocessSensitivities(
+    const LaplaceOperator &laplace_op,
+    const std::map<int, mfem::Array<int>> &terminal_sources, const std::vector<Vector> &V,
+    const mfem::DenseMatrix &C) const
+{
+  // Each C_ij = V_jᵀ K V_i is stationary with respect to the free DOFs of the solutions, so
+  // its derivatives are those of the form at fixed V_i and V_j, with no adjoint solve. With
+  // respect to a relative change of the permittivity of a material, it is its share of the
+  // form.
+  const DesignVelocities velocities(design_velocities.get(), iodata, laplace_op.GetMesh());
+  std::unique_ptr<NodalGradients> gradients;
+  if (iodata.sensitivity.gradient)
+  {
+    gradients = std::make_unique<NodalGradients>(iodata, laplace_op.GetMesh());
+  }
+  Mpi::Print("\nComputing the sensitivities of the capacitance matrix\n");
+  const auto comm = laplace_op.GetComm();
+  const double F = iodata.units.Dimensionalize<Units::ValueType::CAPACITANCE>(1.0);
+  const int n = C.Height();
+  std::vector<int> terminals;
+  for (const auto &[idx, data] : terminal_sources)
+  {
+    terminals.push_back(idx);
+  }
+  auto derivatives = nlohmann::json::object();
+  if (velocities.Size() > 0 || gradients)
+  {
+    const auto dK = laplace_op.GetStiffnessShapeDerivative();
+    std::vector<mfem::DenseMatrix> dC(velocities.Size(), mfem::DenseMatrix(n));
+    Vector g;
+    for (int i = 0; i < n; i++)
+    {
+      for (int j = i; j < n; j++)
+      {
+        dK->Mult(V[i], V[j], g);
+        const auto d = velocities.Contract(g);
+        for (std::size_t p = 0; p < d.size(); p++)
+        {
+          dC[p](i, j) = dC[p](j, i) = d[p];
+        }
+        if (gradients)
+        {
+          gradients->Add(
+              {{"Quantity", "Capacitance"}, {"Terminals", {terminals[i], terminals[j]}}}, g,
+              F);
+        }
+      }
+    }
+    for (std::size_t p = 0; p < dC.size(); p++)
+    {
+      derivatives[velocities.GetNames()[p]] = ToJson(dC[p], F);
+    }
+  }
+  const auto &h1_fespace = laplace_op.GetH1Space();
+  std::vector<Vector> u(n);
+  for (int i = 0; i < n; i++)
+  {
+    u[i].SetSize(h1_fespace.GetVSize());
+    u[i].UseDevice(true);
+    h1_fespace.GetProlongationMatrix()->Mult(V[i], u[i]);
+  }
+  for (std::size_t m = 0; m < iodata.domains.materials.size(); m++)
+  {
+    const auto K_m = laplace_op.GetStiffness(iodata.domains.materials[m].attributes);
+    derivatives[MaterialDerivativeName(m, "Permittivity")] =
+        ToJson(GramMatrix(*K_m, u, comm), F);
+  }
+  const nlohmann::json sensitivities = {{"Capacitance",
+                                         {{"Unit", "F"},
+                                          {"Terminals", terminals},
+                                          {"Value", ToJson(C, F)},
+                                          {"Derivatives", std::move(derivatives)}}}};
+  WriteSensitivities(sensitivities, post_dir, comm, gradients.get());
 }
 
 void ElectrostaticSolver::PostprocessCorrectedTerminals(

@@ -13,6 +13,7 @@ target_sources(${LIB_TARGET_NAME}
   ${CMAKE_CURRENT_SOURCE_DIR}/currentdipoleoperator.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/domainpostoperator.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/farfieldboundaryoperator.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/floquetphase.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/floquetportoperator.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/identificationv2.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/identificationv2application.cpp
@@ -98,6 +99,7 @@ target_sources(${LIB_TARGET_NAME}
   ${CMAKE_CURRENT_SOURCE_DIR}/postoperatorcsv.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/portexcitations.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/romoperator.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/sensitivity.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/strattonchu.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/spaceoperator.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/surfaceconductivityoperator.cpp

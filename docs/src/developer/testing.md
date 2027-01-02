@@ -38,8 +38,9 @@ make -j $(nproc) palace-tests
 The `PALACE_MFEM_USE_EXCEPTIONS` option is required: the unit tests check that
 MFEM assertions throw, and the unit-test build stops without it. If you want to
 also measure test coverage, turn `PALACE_BUILD_WITH_COVERAGE` on. See
-[Unit test coverage](#Unit-test-coverage) for more details on this. For Spack,
-these are the `mfem+exceptions` and the `palace+coverage` variants.
+[Unit test coverage](#Unit-test-coverage) for more details on this. With Spack,
+`--test root` builds MFEM with exceptions, and the `palace+coverage` variant
+turns coverage on.
 
 ### Enzyme-backed MMS tests
 
@@ -80,16 +81,22 @@ installation, additionally set `ENZYME_DIR` to its CMake package directory.
 The Enzyme-specific tests are omitted entirely when `PALACE_WITH_ENZYME` is
 disabled.
 
-The analytic electrostatic MMS tests are available in every test-enabled build:
+The analytic MMS tests of the electrostatic, magnetostatic, and driven
+operators are available in every test-enabled build. The convergence studies
+and the branch-by-branch impedance exactness check are tagged `[Long]`, so a
+bare `palace-unit-tests` run and the default `ctest` sweep skip them, while the
+other exactness checks run by default; an explicit tag selector runs all of
+them:
 
 ```bash
-bin/palace-unit-tests "[electrostatic][mms][analytic]" --skip-benchmarks
-mpirun -np 2 bin/palace-unit-tests \
-  "[electrostatic][mms][analytic]" --skip-benchmarks
+bin/palace-unit-tests "[mms][analytic]" --skip-benchmarks
+mpirun -np 2 bin/palace-unit-tests "[mms][analytic]" --skip-benchmarks
 ```
 
+Narrow the selection with `[electrostatic]`, `[magnetostatic]`, or `[driven]`.
 In an Enzyme-enabled build, replace `[analytic]` with `[enzyme]` to run the
-Enzyme-backed tests.
+Enzyme-backed tests, which are not tagged `[Long]` and also run in the default
+sweep. See [Numerical Verification](verification.md) for what the tests check.
 
 With Palace's local Spack recipe registered, enable `+enzyme`, select a
 supported upstream LLVM compiler, and request root-package tests:
@@ -266,14 +273,24 @@ to group cases into separate sweeps.
     more MPI processes than `PALACE_TESTS_NUMPROC` (2 in CI) to be meaningful
     can also be tagged `[Regression]`, so that it runs at
     `PALACE_REGRESSION_NUMPROC`.
-  - `[Long]` is a *modifier* on a regression case for solves that take
-    long enough (~10 minutes) that they shouldn't run on every PR.
-    These cases are tagged `[Regression][Long]` and registered as
-    `long-*` ctest entries (label `long`); the long-tests CI workflow
-    runs them via `ctest -L "^long$"` when the `trigger-long-tests`
-    PR label is applied. In an installed test tree, the `debug` label
-    selects the unit tests on the debug device (`debug-np1-*` and
-    `debug-np2-*`), and the `long` label covers them too.
+  - `[Long]` is a *modifier* for tests too slow to run on every PR: regression
+    cases whose solves take ~10 minutes (tagged `[Regression][Long]`), and
+    unit tests such as the analytic MMS convergence studies. `[Long]` cases
+    are excluded from the `serial-*`, `mpi-*`, and `regression-*` entries
+    and registered only as `long-*` ctest entries (label `long`). These run
+    on `PALACE_REGRESSION_NUMPROC` processes in a build tree, and on
+    `PALACE_TEST_NUMPROC` processes in an installed test tree, which CI sets
+    to the physical core count of the runner; the long-tests CI workflow
+    runs them via `ctest -L "^long$"` when the `trigger-long-tests` PR label
+    is applied. Because `long-*` entries always run on several processes, a
+    `[Long]` test must also be tagged `[Parallel]` to run in CI, and must
+    tolerate however many processes the runner has (including processes
+    that own no elements of a small mesh). The
+    long-tests workflow also builds without optional test dependencies such
+    as Enzyme, so tests that need them should not be tagged `[Long]`. In an
+    installed test tree, the `debug` label selects the unit tests on the
+    debug device (`debug-np1-*` and `debug-np2-*`), and the `long` label
+    covers them too.
 
 Category tags are orthogonal to execution-style tags: a regression case is
 still `[Serial][Parallel][GPU][Regression]` because the same case is valid
@@ -521,9 +538,11 @@ data rather than reading from the source-tree `examples/` directory.
     `operator()` do not synchronize, so on a GPU such an access reads stale
     data. Use `HostRead`, `HostWrite`, or `HostReadWrite` in tests too.
  3. Long tests (`long-tests.yml`): Expensive test cases (e.g.,
-    `transmon/transmon_amr`) that are too slow to run on every push, on a
-    Graviton4 (`arm64-8g`) runner. They also run the unit tests on the debug
-    device.
+    `transmon/transmon_amr`, the driven and eigenmode simulations of the
+    17-transmon processor in `qpu17/`, and the analytic MMS convergence
+    studies) that are too slow to run on every push, on a Graviton4
+    (`arm64-8g`) runner. They also run the unit tests on
+    the debug device.
 
 The `long-tests` check is required for merging, but long test execution is
 opt-in. The check passes when long testing is deferred. To request an
@@ -590,7 +609,7 @@ ctest -L "^regression$" -j "$(nproc)" --output-on-failure
 # Just the cpw eigen cases
 ctest -L "^regression$" -R cpw_.*_eigen -j "$(nproc)" --output-on-failure
 
-# Long regression cases (transmon eigenmodes)
+# Long regression cases (transmon eigenmodes, driven and eigenmode 17-transmon processor)
 ctest -L "^long$" -j "$(nproc)" --output-on-failure
 ```
 

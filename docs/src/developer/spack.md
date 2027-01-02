@@ -46,10 +46,10 @@ spack:
 
 The `path` field should point to wherever you've cloned the *Palace* repository
 on your system. The `specs` section defines what you want to install, and you
-can customize this with variants. For instance, if you need the test suite
-built, you would change the spec to `palace@develop+tests`. Spack's variant
-system is quite flexible, so you can enable or disable features as needed for
-your development work.
+can customize this with variants. Spack's variant system is quite flexible, so
+you can enable or disable features as needed for your development work. To also
+build the unit tests, concretize and install with `--test root`, which builds
+MFEM with exceptions, as the tests need.
 
 Before running the installation, it's sometimes worth taking advantage of
 packages that are already installed on your system. Spack calls these "external
@@ -286,6 +286,22 @@ one for that dependency as well. You can check that Spack finds it with
 
 ```sh
 spack info local.mfem | head -n 4
+```
+
+#### Dependency Versions
+
+The Spack CI jobs build the dependency versions of the superbuild, in
+`cmake/ExternalGitTags.cmake`, without requiring them in the recipe: they come
+from the `spack-packages` commit that CI pins, and from the patches in
+`spack_repo/patches`, which add the versions that `spack-packages` lacks. After
+they concretize, the jobs check that every dependency has the version of the
+superbuild (`scripts/check-spack-versions` lists the differences that it
+allows), so a change of the pin or of a tag of the superbuild has to update the
+other side as well. To check an environment locally:
+
+```sh
+spack -e . concretize -f --test root
+scripts/check-spack-versions spack.lock
 ```
 
 ## Iterating on Package Changes

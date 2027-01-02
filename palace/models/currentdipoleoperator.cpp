@@ -3,6 +3,7 @@
 
 #include "currentdipoleoperator.hpp"
 
+#include <algorithm>
 #include "fem/coefficient.hpp"
 #include "utils/communication.hpp"
 #include "utils/geodata.hpp"
@@ -14,7 +15,7 @@ namespace palace
 
 CurrentDipoleData::CurrentDipoleData(const config::CurrentDipoleData &data,
                                      const mfem::ParMesh &mesh, const Units &units)
-  : coef(mesh.SpaceDimension())
+  : coef(mesh.SpaceDimension()), coef_imag(mesh.SpaceDimension())
 {
   // Set up normalized direction
   direction.SetSize(mesh.SpaceDimension());
@@ -43,10 +44,14 @@ CurrentDipoleData::CurrentDipoleData(const config::CurrentDipoleData &data,
     center[d] = data.center[d];
   }
 
-  // Assemble the coefficient.
-  coef.SetDeltaCenter(center);
-  coef.SetDirection(direction);
+  // Assemble the coefficients.
+  for (auto *c : {&coef, &coef_imag})
+  {
+    c->SetDeltaCenter(center);
+    c->SetDirection(direction);
+  }
   coef.SetScale(-moment);
+  coef_imag.SetScale(0.0);
 }
 
 CurrentDipoleOperator::CurrentDipoleOperator(const IoData &iodata,
@@ -108,13 +113,37 @@ void CurrentDipoleOperator::AddExcitationDomainIntegrator(int idx, mfem::LinearF
   rhs.AddDomainIntegrator(new mfem::VectorFEDomainLFIntegrator(it->second.coef));
 }
 
-void CurrentDipoleOperator::AddExcitationDomainIntegrators(mfem::LinearForm &rhs)
+void CurrentDipoleOperator::SetUpFloquetPhase(const MaterialOperator &mat_op)
+{
+  for (auto &[idx, dipole] : dipoles)
+  {
+    dipole.floquet_phase = FloquetPhase(mat_op);
+  }
+}
+
+bool CurrentDipoleOperator::HasFloquetPhase() const
+{
+  return std::ranges::any_of(dipoles, [](const auto &dipole)
+                             { return bool(dipole.second.floquet_phase); });
+}
+
+void CurrentDipoleOperator::AddExcitationDomainIntegrators(mfem::LinearForm &rhs,
+                                                           mfem::LinearForm *rhs_imag,
+                                                           double omega)
 {
   // Add each dipole as a separate integrator
   for (auto &[idx, dipole] : dipoles)
   {
     // Create a VectorDeltaCoefficient for this specific dipole (RHS = -iω J_e),
     // where J_e = moment × δ(x-x₀). RHS will be scaled by iω later in SpaceOperator.
+    if (dipole.floquet_phase)
+    {
+      MFEM_VERIFY(rhs_imag, "A current dipole with a Floquet phase is complex!");
+      const auto phase = dipole.floquet_phase.GetWave(omega).Eval(dipole.center);
+      dipole.coef.SetScale(-dipole.moment * phase.real());
+      dipole.coef_imag.SetScale(-dipole.moment * phase.imag());
+      rhs_imag->AddDomainIntegrator(new mfem::VectorFEDomainLFIntegrator(dipole.coef_imag));
+    }
     rhs.AddDomainIntegrator(new mfem::VectorFEDomainLFIntegrator(dipole.coef));
   }
 }

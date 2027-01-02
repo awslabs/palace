@@ -34,6 +34,7 @@
 #include "utils/filesystem.hpp"
 #include "utils/geodata.hpp"
 #include "utils/iodata.hpp"
+#include "utils/permittivitymodel.hpp"
 #include "utils/tablecsv.hpp"
 #include "utils/timer.hpp"
 #include "utils/units.hpp"
@@ -377,7 +378,9 @@ inline void ComputeMRI(const Eigen::MatrixXcd &R, Eigen::VectorXcd &q)
 {
   // Compute the coefficients of the minimal rational interpolation (MRI):
   // u = [sum_i u_i q_i / (z - z_i)] / [sum_i q_i / (z - z_i)]. The coefficients are given
-  // by the right singular vector of R corresponding to the minimum singular value.
+  // by the right singular vector of R corresponding to the minimum singular value, skipping
+  // those below the orthogonalization tolerance relative to the largest one (R is then rank
+  // deficient, for example with a sample in the span of the previous ones), with a warning.
   const auto S = R.rows();
   MFEM_ASSERT(S > 0 && R.cols() == S, "Invalid dimension mismatch when computing MRI!");
   Eigen::JacobiSVD<Eigen::MatrixXcd, Eigen::ComputeFullV> svd;
@@ -386,14 +389,18 @@ inline void ComputeMRI(const Eigen::MatrixXcd &R, Eigen::VectorXcd &q)
   auto m = S - 1;
   while (m > 0 && sigma[m] < ORTHOG_TOL * sigma[0])
   {
-    Mpi::Warning("Minimal rational interpolation encountered a rank-deficient matrix: "
-                 "σ[{:d}] = {:.3e} (σ[0] = {:.3e}). This can indicate that the "
-                 "adaptive interpolation is near the accuracy limit of the HDM solves; "
-                 "if adaptive convergence is poor, try tightening "
+    m--;
+  }
+  if (const auto k = S - 1 - m; k > 0)
+  {
+    Mpi::Warning("Minimal rational interpolation encountered a rank-deficient matrix: {:d} "
+                 "of its {:d} singular values {} below {:.0e} σ[0], down to σ[{:d}] = "
+                 "{:.3e} (σ[0] = {:.3e}). This can indicate that the adaptive "
+                 "interpolation is near the accuracy limit of the HDM solves; if adaptive "
+                 "convergence is poor, try tightening "
                  "config[\"Solver\"][\"Linear\"][\"Tol\"] or using a looser "
                  "config[\"Solver\"][\"Driven\"][\"AdaptiveTol\"].\n",
-                 m, sigma[m], sigma[0]);
-    m--;
+                 k, S, (k == 1) ? "is" : "are", ORTHOG_TOL, S - 1, sigma[S - 1], sigma[0]);
   }
   q = svd.matrixV().col(m);
 }
@@ -452,25 +459,36 @@ void MinimalRationalInterpolation::AddSolutionSample(double omega,
   // Compute the coefficients for the minimal rational interpolation of the state u = V c
   // used as an error indicator. The complex-valued snapshot matrix U = [{u_i, (iω) u_i}] is
   // stored by its QR decomposition, computed from the coefficients since V is orthonormal.
+  MFEM_VERIFY(std::ranges::find(z, omega) == z.end(),
+              "Minimal rational interpolation sample at a support point (the same "
+              "frequency added twice)!");
   const auto S = static_cast<Eigen::Index>(z.size());
   const auto m = std::max(Q.rows(), 2 * c.size());
   Eigen::VectorXcd x = Eigen::VectorXcd::Zero(m);
   x(Eigen::seqN(0, c.size(), 2)) = c;
   x(Eigen::seqN(1, c.size(), 2)) = (1i * omega) * c;
+  const double x_norm = x.norm();
+  MFEM_VERIFY(std::isfinite(x_norm),
+              "Minimal rational interpolation sample is not finite!");
   Q.conservativeResizeLike(Eigen::MatrixXcd::Zero(m, S + 1));
   R.conservativeResizeLike(Eigen::MatrixXcd::Zero(S + 1, S + 1));
-  const double x_norm = x.norm();
   for (int pass = 0; pass < 2; pass++)  // CGS2
   {
     const Eigen::VectorXcd h = Q.leftCols(S).adjoint() * x;
     x -= Q.leftCols(S) * h;
     R.col(S).head(S) += h;
   }
-  R(S, S) = x.norm();
-  MFEM_VERIFY(R(S, S).real() > ORTHOG_TOL * x_norm,
-              "Minimal rational interpolation sample in the span of the previous ones (the "
-              "same frequency and solution added twice)!");
-  Q.col(S) = x / R(S, S).real();
+  // The snapshot at a new frequency can be in the span of the previous ones, to the
+  // orthogonalization tolerance: the snapshot matrix is then rank deficient, as for samples
+  // of a rational function with few poles, or samples dominated by the same few high-Q
+  // modes. The sample still adds a support point, which FindMaxError does not return again,
+  // but no direction: its column of Q and its diagonal entry of R stay zero, and ComputeMRI
+  // skips the zero singular value of R.
+  if (const double x_rem = x.norm(); x_rem > ORTHOG_TOL * x_norm)
+  {
+    R(S, S) = x_rem;
+    Q.col(S) = x / x_rem;
+  }
   ComputeMRI(R, q);
   z.push_back(omega);
 }
@@ -794,6 +812,7 @@ RomOperator::RomOperator(const IoData &iodata, SpaceOperator &space_op,
     sweep_omega_min = *std::ranges::min_element(sample_f);
     sweep_omega_max = *std::ranges::max_element(sample_f);
   }
+  conductor_terms = permittivity::ConductorTerms(iodata.domains, iodata.boundaries);
   if (iodata.solver.driven.adaptive_circuit_synthesis)
   {
     // The response of a wave port or absorbing boundary next to a frequency-dependent
@@ -835,6 +854,45 @@ RomOperator::RomOperator(const IoData &iodata, SpaceOperator &space_op,
     WarnResonances(fmt::format("The absorbing boundary (attributes {})",
                                fmt::join(farfield_attrs, ", ")),
                    farfield_attrs);
+
+    // The conductivity of a Mattis-Bardeen term changes abruptly at the gap frequency 2Δ/h,
+    // the onset of pair breaking, which the fits of the conductor terms do not represent.
+    std::vector<std::string> gaps;
+    auto AddGaps = [&](const std::vector<config::PermittivityTermData> &terms,
+                       const std::string &name, const std::vector<int> &attrs)
+    {
+      for (const auto &term : terms)
+      {
+        const auto *mb = std::get_if<config::MattisBardeenData>(&term);
+        if (mb && 2.0 * mb->omega_gap >= sweep_omega_min &&
+            2.0 * mb->omega_gap <= sweep_omega_max)
+        {
+          gaps.push_back(fmt::format("{:.6g} GHz ({} with attributes {})",
+                                     2.0 * mb->omega_gap * unit_GHz, name,
+                                     fmt::join(attrs, ", ")));
+        }
+      }
+    };
+    for (const auto &material : iodata.domains.materials)
+    {
+      AddGaps(material.permittivity_terms, "material", material.attributes);
+    }
+    for (const auto &data : iodata.boundaries.conductivity)
+    {
+      if (data.permittivity)
+      {
+        AddGaps(data.permittivity->terms, "conductivity boundary", data.attributes);
+      }
+    }
+    if (!gaps.empty())
+    {
+      Mpi::Warning(
+          "The gap frequency 2Δ/h of a MattisBardeen permittivity term lies inside "
+          "the band of the sweep, at {}!\nCircuit synthesis fits the conductor "
+          "terms, which change abruptly at the gap, and can miss AdaptiveTol "
+          "there: split the band at the gap frequency.\n",
+          fmt::join(gaps, ", "));
+    }
   }
   // Floor the fit/rank tolerances at the synthesis EVP accuracy floor: resolving finer than
   // the port modes are solved just chases eigensolver noise (see
@@ -874,14 +932,14 @@ RomOperator::RomOperator(const IoData &iodata, SpaceOperator &space_op,
     const auto &attr_marker = src.attr_marker;
     auto shared = std::ranges::find_if(
         plane_wave_terms, [&](const PlaneWaveTerm &pw)
-        { return plane_wave_op.GetSource(pw.excitations[0]).attr_marker == attr_marker; });
+        { return plane_wave_op.GetSource(pw.plane_waves[0]).attr_marker == attr_marker; });
     if (shared != plane_wave_terms.end())
     {
-      shared->excitations.push_back(idx);
+      shared->plane_waves.push_back(idx);
       continue;
     }
     auto &pw = plane_wave_terms.emplace_back();
-    pw.excitations = {idx};
+    pw.plane_waves = {idx};
     pw.tf_marker = &plane_wave_op.GetTotalFieldMarker(idx, nd_fespace);
     plane_wave_op.GetLayer(idx, nd_fespace, pw.tdofs, pw.elements);
     ComplexVector z(r.Size()), y(r.Size());
@@ -1054,7 +1112,11 @@ void RomOperator::AddWavePortModalCorrection(double omega)
     V_wp_dim = V.size();
   }
   wave_port_op.PrepareFrequency(omega);
-  Eigen::MatrixXcd sV(n, 2 * wave_port_op.Size());
+  // With a Floquet phase, the modes as sources (u) differ from those as projections.
+  const bool floquet = std::ranges::any_of(wave_port_op, [](const auto &port)
+                                           { return bool(port.second.floquet_phase); });
+  const auto np = static_cast<Eigen::Index>(2 * wave_port_op.Size());
+  Eigen::MatrixXcd sV(n, floquet ? 2 * np : np);
   for (Eigen::Index p = 0; const auto &[port_idx, port_data] : wave_port_op)
   {
     const auto &vp = V_wp.at(port_idx);
@@ -1063,6 +1125,12 @@ void RomOperator::AddWavePortModalCorrection(double omega)
       const auto pairing = port_data.LocalModePairing(vp[j]);
       sV(j, 2 * p) = pairing.full;
       sV(j, 2 * p + 1) = pairing.scalar;
+      if (floquet)
+      {
+        const auto source = port_data.LocalModePairing(vp[j], /*source*/ true);
+        sV(j, np + 2 * p) = source.full;
+        sV(j, np + 2 * p + 1) = source.scalar;
+      }
     }
     p++;
   }
@@ -1071,7 +1139,10 @@ void RomOperator::AddWavePortModalCorrection(double omega)
   for (Eigen::Index p = 0; const auto &[port_idx, port_data] : wave_port_op)
   {
     const auto s_full = sV.col(2 * p), s_scalar = sV.col(2 * p + 1);
+    const auto u_full = sV.col(2 * p + (floquet ? np : 0));
+    const auto u_scalar = sV.col(2 * p + 1 + (floquet ? np : 0));
     sV_wp_full[port_idx] = s_full;
+    uV_wp_full[port_idx] = u_full;
     p++;
     if (!port_data.active)
     {
@@ -1092,9 +1163,9 @@ void RomOperator::AddWavePortModalCorrection(double omega)
       continue;
     }
     Wr.noalias() += (std::complex<double>(0.0, -omega) / port_data.modal_reaction) *
-                    s_full * s_full.transpose();
+                    u_full * s_full.transpose();
     Wr.noalias() += (std::complex<double>(0.0, omega) / port_data.modal_reaction_scalar) *
-                    s_scalar * s_scalar.transpose();
+                    u_scalar * s_scalar.transpose();
   }
   if (wp_pairing_error < 0.0 && n > 0)
   {
@@ -1113,6 +1184,12 @@ void RomOperator::CheckWavePortModePairings(double omega, const Eigen::MatrixXcd
            omega, space_op.GetNDSpace(), space_op.GetNDDbcTDofLists().back()))
   {
     const Eigen::VectorXcd sV = ProjectVectors(comm, V, {term.s.get()}).col(0);
+    if (term.w)
+    {
+      const Eigen::VectorXcd wV = ProjectVectors(comm, V, {term.w.get()}).col(0);
+      Wr_hdm.noalias() += term.g * sV * wV.transpose();
+      continue;
+    }
     Wr_hdm.noalias() += term.g * sV * sV.transpose();
   }
   double err = (Wr - Wr_hdm).cwiseAbs().maxCoeff();
@@ -1123,7 +1200,7 @@ void RomOperator::CheckWavePortModePairings(double omega, const Eigen::MatrixXcd
     {
       const auto s = space_op.GetWavePortModeVector(port_idx, omega);
       const Eigen::VectorXcd sV = ProjectVectors(comm, V, {s.get()}).col(0);
-      const auto &sV_port = sV_wp_full.at(port_idx);
+      const auto &sV_port = uV_wp_full.at(port_idx);
       err = std::max(err, (sV_port - sV).cwiseAbs().maxCoeff());
       ref = std::max({ref, sV_port.cwiseAbs().maxCoeff(), sV.cwiseAbs().maxCoeff()});
     }
@@ -1458,14 +1535,14 @@ void RomOperator::AddLumpedPortAnchorModesForSynthesis(const std::vector<double>
   // The anchor is the screened quasistatic response (K₀ + ν²M) x(ν) = b_p to the drive b_p
   // of the port node (see below), where K₀ = K + A2(0) is the static system stiffness: the
   // ω → 0 limit of the system matrix A(ω) = K + iωC − ω²M + A2(ω) without its mass term.
-  // Damping (iωC) vanishes in this limit, and so do the frequency-dependent terms A2(ω) of
-  // frequency-dependent permittivity (whose ε∞ is part of M), and of surface conductivity,
-  // which enters at s = ν instead, where a good conductor is nearly PEC; an inductive
-  // rational surface impedance (Zs ~ s·L as s → 0) keeps a finite DC Robin term,
-  // the capacitive (s²) terms of the rational surface impedances, which synthesis puts in
-  // the capacitance matrix, are evaluated at s = ν with the screening term ν²M, and the
-  // wave ports (whose DC limit this is for TEM modes only) and the second-order
-  // farfield pole at ω = 0 are omitted (see
+  // The damping of ports and boundaries (iωC) vanishes in this limit. The conductivity and
+  // the frequency-dependent permittivity of materials (whose ε∞ is part of M) and surface
+  // conductivity enter at s = ν instead, where a good conductor is nearly PEC and a
+  // superconductor of London depth λ has the term 1/λ²; an inductive rational surface
+  // impedance (Zs ~ s·L as s → 0) keeps a finite DC Robin term, the capacitive (s²) terms
+  // of the rational surface impedances, which synthesis puts in the capacitance matrix, are
+  // evaluated at s = ν with the screening term ν²M, and the wave ports (whose DC limit this
+  // is for TEM modes only) and the second-order farfield pole at ω = 0 are omitted (see
   // SpaceOperator::AddExtraSystemBdrCoefficients(QuasistaticLimit, ...)). When no port or
   // boundary inductance is negative, the positive mass coefficient makes the (real part of
   // the) system positive definite — unlike the driven system at real frequency ω, which is
@@ -1475,7 +1552,7 @@ void RomOperator::AddLumpedPortAnchorModesForSynthesis(const std::vector<double>
   // biased at a phase beyond π/2, for example) makes both indefinite, and the system
   // singular when ν² = −ω_m² for a mode of the linearized model with ω_m² < 0; the anchor
   // is otherwise still the quasistatic response of the port. The preconditioner is
-  // assembled from the same quasistatic boundary terms (no boundary is evaluated at ω = 0,
+  // assembled from the same quasistatic terms (no boundary is evaluated at ω = 0,
   // where the second-order farfield and surface conductivity terms are singular and a wave
   // port has no mode).
   //
@@ -1488,16 +1565,17 @@ void RomOperator::AddLumpedPortAnchorModesForSynthesis(const std::vector<double>
   // O((ν/ω)²) relative deviation from the bare L-column identity. With x(ν) in the basis,
   // the static response b_pᵀ K₀⁻¹ b_p of the reduced model is accurate to O(ν⁴) all the
   // same, since the Galerkin error of a quadratic form is the square of the field error.
+  // With a material conductivity, whose term is ν σ, these errors are O(ν) and O(ν²).
   //
   // Each further screening frequency ν_k adds the screened response x(ν_k) of every
-  // anchored port, the response of the lossless DC-limit model at the imaginary frequency
-  // s = ν_k, as its own basis vector.
-  // As the reduced system is a Galerkin projection of a symmetric system, the synthesized
-  // matrices then reproduce the screened port response b_pᵀ (K₀ + ν_k²M)⁻¹ b_p and its
-  // derivative in ν_k² exactly, and, when no port inductance is negative (the system is
-  // then positive definite), the response at every other imaginary frequency is a lower
-  // bound which each added vector raises toward the full one. This is useful above the
-  // sweep band, where the samples do not resolve the response.
+  // anchored port, the response of the quasistatic model at the imaginary frequency s =
+  // ν_k, as its own basis vector. As the reduced system is a Galerkin projection of a
+  // symmetric system, the synthesized matrices then reproduce the screened port response
+  // b_pᵀ (K₀ + ν_k²M)⁻¹ b_p and its derivative in ν_k² exactly, and, when no port
+  // inductance is negative (the system is then positive definite), the response at every
+  // other imaginary frequency is a lower bound which each added vector raises toward the
+  // full one. This is useful above the sweep band, where the samples do not resolve the
+  // response.
   Mpi::Print("\nComputing anchor solves for {:d} lumped port{} at {:d} screening "
              "frequenc{} (ν² screening)\n",
              NumSynthesisAnchorPorts(), (NumSynthesisAnchorPorts() > 1) ? "s" : "",
@@ -1511,8 +1589,9 @@ void RomOperator::AddLumpedPortAnchorModesForSynthesis(const std::vector<double>
 
   // One (expensive) operator and preconditioner assembly for each frequency, shared by all
   // anchored ports: the quasistatic anchors at the lowest frequency, and the screened ones
-  // at the others. The DC limit of the frequency-dependent boundary terms (null when none
-  // contributes) has the capacitive terms of the rational surface impedances at s = ν.
+  // at the others. The quasistatic limit of the frequency-dependent terms (null when none
+  // contributes) has the capacitive terms of the rational surface impedances, the surface
+  // conductivity, and the material terms at s = ν.
   for (std::size_t k = 0; k < nu.size(); k++)
   {
     const SpaceOperator::QuasistaticLimit qs{nu[k] * nu[k]};
@@ -1739,7 +1818,7 @@ Eigen::VectorXcd RomOperator::UpdatePROM(const ComplexVector &u,
         }
         Mpi::GlobalSum(2, norm2, space_op.GetComm());
         MFEM_VERIFY(norm2[1] <= 1.0e-24 * norm2[0],
-                    "Plane wave " << pw.excitations[0]
+                    "Plane wave " << pw.plane_waves[0]
                                   << ": the coupling of the total-field region and the "
                                      "rest of the domain has rows outside of the layer of "
                                      "dofs of its excitation (relative norm "
@@ -1858,6 +1937,7 @@ void RomOperator::TruncatePROM(std::size_t n)
   Ar.resize(0, 0);
   Y.resize(0, 0);
   sV_wp_full.clear();
+  uV_wp_full.clear();
 }
 
 RomOperator::SampleUpdate RomOperator::AddSamplePROM(int excitation_idx, double omega,
@@ -1978,10 +2058,11 @@ void RomOperator::SolvePROM(double omega, std::optional<int> only_excitation)
   // the matrix Aᵣ(ω) = Kᵣ + iω Cᵣ - ω² (Mᵣ + Rᵣ) + Vᴴ (A2(ω) + F(ω)) V and source vectors
   // RHSᵣ(ω) = iω RHS1ᵣ + Vᴴ RHS2(ω), all from reduced quantities (no HDM-size work), except
   // for the incident field of plane waves, which is interpolated on the layer of elements
-  // around their total-field region. The optional Rᵣ is the projected fabrication-response
-  // mass. It is factored once and solved for every excitation. The PROM is solved on every
-  // process so the matrix-vector product for vector expansion does not require
-  // communication.
+  // around their total-field region, and for lumped ports and current sources with a
+  // Floquet phase which depends on frequency. The optional Rᵣ is the projected
+  // fabrication-response mass. It is factored once and solved for every excitation. The
+  // PROM is solved on every process so the matrix-vector product for vector expansion does
+  // not require communication.
   const auto &excitations = space_op.GetPortExcitations();
   Y.resize(V.size(), excitations.Size());
   if (V.empty())
@@ -2039,7 +2120,8 @@ void RomOperator::SolvePROM(double omega, std::optional<int> only_excitation)
   }
 
   // Add the low-rank wave-port modal correction Wᵣ(ω) = Σ_k g_k(ω) (Vᵀs_k)(Vᵀs_k)ᵀ, the
-  // Galerkin projection of the complex-symmetric W = Σ_k g_k s_k s_kᵀ that the uniform
+  // Galerkin projection of the complex-symmetric W = Σ_k g_k s_k s_kᵀ (or g_k s_k w_kᵀ with
+  // a Floquet phase, see WavePortOperator::ModalCorrectionTerm) that the uniform
   // path applies via GetExtraSystemOperator (V is real, so Vᴴ = Vᵀ). Reassembled per ω
   // since the modal fields and reactions change with frequency, but independent of the
   // excitation so it is shared by every excitation at this ω. Without it Aᵣ carries only
@@ -2076,17 +2158,22 @@ void RomOperator::SolvePROM(double omega, std::optional<int> only_excitation)
     }
     const int excitation_idx = idx;
 
+    // The sources whose Floquet phase depends on frequency are not part of RHS1.
+    Eigen::VectorXcd b = (1i * omega) * RHS1r.col(k);
+    if (ComplexVector s; space_op.GetFloquetSourceVector(excitation_idx, omega, s))
+    {
+      b += ProjectVectors(space_op.GetComm(), V, {&s}).col(0);
+    }
     // Wave-port excitation RHS2(ω) = −2iω sqrt(2) Σ_p s_full,p over the ports excited by
     // this excitation index (see WavePortOperator::AddExcitationBdrCoefficients), from the
     // pairings Vᵀs_full,p at this frequency.
-    Eigen::VectorXcd b = (1i * omega) * RHS1r.col(k);
     for (const auto &[port_idx, port_data] : space_op.GetWavePortOp())
     {
       if (port_data.excitation == excitation_idx)
       {
         b += std::complex<double>(0.0, -2.0 * omega *
                                            electromagnetics::UnitPowerAmplitude(true)) *
-             sV_wp_full.at(port_idx);
+             uV_wp_full.at(port_idx);
       }
     }
     // Floquet port excitation Σ_p s_p conj(v_p) over the (0,0) modes of the ports excited
@@ -2110,15 +2197,16 @@ void RomOperator::SolvePROM(double omega, std::optional<int> only_excitation)
     }
     // Plane wave excitation Σ_X c_X U_Xᵀ g(ω), with the incident field on the layer dofs
     // only, summed over the processes.
+    const auto pw_idx = space_op.GetPlaneWaveOp().GetExcitationPlaneWave(excitation_idx);
     for (const auto &pw : plane_wave_terms)
     {
-      if (std::ranges::find(pw.excitations, excitation_idx) == pw.excitations.end())
+      if (!pw_idx || std::ranges::find(pw.plane_waves, *pw_idx) == pw.plane_waves.end())
       {
         continue;
       }
       ComplexVector g;
-      space_op.GetPlaneWaveOp().GetIncidentField(excitation_idx, omega,
-                                                 space_op.GetNDSpace(), pw.elements, g);
+      space_op.GetPlaneWaveOp().GetIncidentField(*pw_idx, omega, space_op.GetNDSpace(),
+                                                 pw.elements, g);
       Eigen::VectorXcd gl(pw.tdofs.Size());
       const auto *gr = g.Real().HostRead();
       const auto *gi = g.Imag().HostRead();
@@ -2656,8 +2744,9 @@ void RomOperator::AddFrequencyDependentPermittivitySynthesis(
   // s - p on its diagonal and couplings s·q_j·u_j, q_j² = -r·λ_j (BuildAugmentedPencil).
   // Splitting it instead into r·(s + p) + r·p²/(s - p) cancels catastrophically for a pole
   // far from the band, and the truncation of weak directions would then remove only the
-  // proper part. A Djordjevic-Sarkar term is fit, with its polynomial part restricted to
-  // the directions of its aux block for the same reason.
+  // proper part. The non-rational terms (Djordjevic-Sarkar and conductor terms) are fit,
+  // with their polynomial part restricted to the directions of their aux block for the same
+  // reason.
   const auto &mat_op = space_op.GetMaterialOp();
   constexpr std::complex<double> i(0.0, 1.0);
   WavePortAuxBlock exact;
@@ -2669,14 +2758,14 @@ void RomOperator::AddFrequencyDependentPermittivitySynthesis(
     exact.poles.push_back(term.pole);
     exact.residues.push_back(term.residue);
   }
-  if (mat_op.HasDjordjevicSarkarPermittivity(material_idx))
+  if (mat_op.HasNonRationalPermittivity(material_idx))
   {
     MFEM_VERIFY(sweep_omega_max > sweep_omega_min,
-                "Circuit synthesis of a DjordjevicSarkar permittivity requires a nonzero "
-                "frequency band!");
+                "Circuit synthesis of a non-rational permittivity (DjordjevicSarkar, "
+                "MattisBardeen, TabulatedConductivity) requires a nonzero frequency band!");
     auto f = [&mat_op, material_idx, i](std::complex<double> omega)
-    { return mat_op.EvaluateDjordjevicSarkarPermittivityA2(material_idx, i * omega) / i; };
-    const auto ds = FitScalarDispersion(label + "_djordjevic_sarkar", Mp_r, f,
+    { return mat_op.EvaluateNonRationalPermittivityA2(material_idx, i * omega) / i; };
+    const auto ds = FitScalarDispersion(label + "_nonrational", Mp_r, f,
                                         /*allow_augment=*/true);
     Eigen::MatrixXcd Mp_kept = Mp_r;
     if (ds.aux)
@@ -3315,8 +3404,8 @@ RomOperator::CalculateNormalizedPROMMatrices(const Units &units) const
   }
 
   // Frequency-dependent permittivity, one material at a time. Outside the band guard: the
-  // pole terms are realized exactly without sampling, and a Djordjevic-Sarkar term without
-  // a band is an error rather than silently omitted.
+  // pole terms are realized exactly without sampling, and a non-rational term without a
+  // band is an error rather than silently omitted.
   for (const auto &term : bdr_terms)
   {
     if (term.kind == BoundaryTermKind::Permittivity)
@@ -4161,6 +4250,9 @@ void RomOperator::PrintPROMMatrices(
     }
   }
 
+  // All synthesis port solves are done. Restore EigenTol and KSPTol on every rank.
+  space_op.GetWavePortOp().RestoreEigTol();
+
   if (!Mpi::Root(space_op.GetComm()))
   {
     return;
@@ -4670,7 +4762,7 @@ void RomOperator::ComputeEigenvalueEstimateErrors(
   res.UseDevice(true);
   const double freq_to_omega_nd =
       2.0 * std::numbers::pi * units.Nondimensionalize<Units::ValueType::FREQUENCY>(1.0);
-  std::string unavailable;
+  std::string unavailable, inaccurate;
   for (auto &est : estimates)
   {
     // Physical complex frequency f (GHz) → nondimensional complex angular frequency.
@@ -4695,6 +4787,18 @@ void RomOperator::ComputeEigenvalueEstimateErrors(
       // Pure aux-state root: no basis content at all; flag with an O(1) sentinel since
       // the mode has no HDM representation.
       est.error_abs = est.error_bkwd = 1.0;
+      continue;
+    }
+
+    // Outside a table of the conductor terms, or where the first-order continuation of
+    // their conductivity is inaccurate, the residual does not measure the error.
+    if (permittivity::GetConductorTermAccuracy(conductor_terms, omega) !=
+        permittivity::ConductorTermAccuracy::ACCURATE)
+    {
+      est.errors_available = false;
+      est.error_abs = est.error_bkwd = std::numeric_limits<double>::quiet_NaN();
+      inaccurate +=
+          fmt::format("\n f = {:+.6e} {:+.6e}i GHz", est.freq_re_GHz, est.freq_im_GHz);
       continue;
     }
 
@@ -4735,6 +4839,16 @@ void RomOperator::ComputeEigenvalueEstimateErrors(
                  "Errors of synthesized-system eigenvalue estimates not evaluated (NaN), "
                  "as a wave port mode did not converge at the complex frequency:{}\n",
                  unavailable);
+  }
+  if (!inaccurate.empty())
+  {
+    Mpi::Warning(comm,
+                 "Errors of synthesized-system eigenvalue estimates not evaluated (NaN), "
+                 "as the conductor permittivity terms are not accurate at the complex "
+                 "frequency: outside a TabulatedConductivity table, or at Q < 10 or above "
+                 "the gap frequency 2Δ/h of a MattisBardeen term, for the first-order "
+                 "continuation of the conductivity:{}\n",
+                 inaccurate);
   }
 }
 

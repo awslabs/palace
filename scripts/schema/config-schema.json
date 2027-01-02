@@ -1,6 +1,6 @@
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
-  "$id": "urn:palace:schema:10-0-0",
+  "$id": "urn:palace:schema:11-0-0",
   "title": "Configuration File Schema",
   "description": "Palace configuration file schema for 3D electromagnetic simulations.",
   "type": "object",
@@ -127,7 +127,7 @@
         },
         "ExportPrerefinedMesh": {
           "type": "boolean",
-          "description": "Export the mesh after preprocessing but before AMR refinement.",
+          "description": "Save the mesh after preprocessing, before cracking, as `<mesh>_preprocessed.meshgz` in the output directory (`.mesh` without `zlib`).",
           "default": false,
           "x-palace-advanced": true
         },
@@ -160,6 +160,7 @@
         "Materials": {
           "type": "array",
           "description": "Array of material property objects.",
+          "minItems": 1,
           "additionalItems": false,
           "items": {
             "$ref": "#/$defs/Material"
@@ -360,6 +361,7 @@
         "Terminal": {
           "type": "array",
           "description": "Array of terminal boundaries for electrostatic simulations. Capacitance matrix entries are extracted for each terminal.",
+          "minItems": 1,
           "additionalItems": false,
           "items": {
             "$ref": "#/$defs/Terminal"
@@ -464,6 +466,23 @@
           "description": "Configuration for the linear solver used by all simulation types."
         }
       }
+    },
+    "Sensitivity": {
+      "type": "object",
+      "title": "Sensitivity",
+      "description": "Derivatives of the capacitances, the inductances, or the frequencies and quality factors of the eigenmodes, with respect to the properties of each material of [`/Domains/Materials`](@ref config-domains-materials), the resistance, inductance and capacitance of each [`/Boundaries/LumpedPort`](@ref config-boundaries-lumpedport) of eigenmode problems, and the design parameters of `\"Velocities\"`, written to `sensitivity.json` in [`/Problem/Output`](@ref config-problem-output). Available when [`/Problem/Type`](@ref config-problem-type) is `\"Electrostatic\"`, `\"Magnetostatic\"` or `\"Eigenmode\"`.",
+      "additionalProperties": false,
+      "properties": {
+        "Velocities": {
+          "type": "string",
+          "description": "Path to a CSV table of the velocities of the design parameters at nodes of the input mesh: the columns `x`, `y` and `z` of the coordinates of each node, in mesh length units, then the columns `<name>.x`, `<name>.y` and `<name>.z` of the velocity of each parameter, in mesh length units per unit of the parameter. The velocity is zero at the nodes the table does not list."
+        },
+        "Gradient": {
+          "type": "boolean",
+          "default": false,
+          "description": "Write the gradients of the outputs with respect to the positions of the nodes of the mesh to `sensitivity-gradient.bin`, so that their derivatives along any velocities are their dot products with the velocities at the nodes, without a table of velocities."
+        }
+      }
     }
   },
   "$defs": {
@@ -512,6 +531,21 @@
           "type": "boolean",
           "description": "Set to `true` to output fields in MFEM grid function format for visualization with [GLVis](https://glvis.org/).",
           "default": false
+        },
+        "InteriorBoundaries": {
+          "type": "string",
+          "description": "Representation of interior boundary faces, which have domain elements on both sides (such as metal sheets with a `\"PEC\"` boundary condition, or material interfaces), in the boundary data collection of the [ParaView output](../guide/postprocessing.md#Visualization). Exterior boundary faces have a single side, and are written once with either value.",
+          "oneOf": [
+            {
+              "const": "Average",
+              "description": "One cell for each face. The fields, energy densities, and Poynting vector are the averages of their values on the two sides of the face, and the surface charge `Q_s` and surface current `J_s` are the total charge and current of both sides."
+            },
+            {
+              "const": "TwoSided",
+              "description": "One cell for each side of the face, as for a mesh cracked along the face: the fields, energy densities, Poynting vector, surface charge `Q_s`, and surface current `J_s` are those of that side. The cell field `DomainAttribute` is the attribute of the domain element on that side, and the point field `Normal` the unit normal to the face pointing into it."
+            }
+          ],
+          "default": "Average"
         }
       }
     },
@@ -586,7 +620,7 @@
         },
         "SaveAdaptMesh": {
           "type": "boolean",
-          "description": "Save the final adapted mesh to disk.",
+          "description": "Save the mesh of the final solve to disk: the final adapted mesh or, when no adaptation iteration runs, the mesh of the initial solve, such as a mesh refined with refinement boxes.",
           "default": false,
           "x-palace-advanced": true
         },
@@ -871,6 +905,12 @@
               },
               {
                 "$ref": "#/$defs/PermittivityDjordjevicSarkar"
+              },
+              {
+                "$ref": "#/$defs/PermittivityMattisBardeen"
+              },
+              {
+                "$ref": "#/$defs/PermittivityTabulatedConductivity"
               }
             ]
           },
@@ -1008,6 +1048,93 @@
         }
       }
     },
+    "PermittivityMattisBardeen": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "Type",
+        "NormalConductivity",
+        "Temperature"
+      ],
+      "oneOf": [
+        {
+          "required": [
+            "Gap"
+          ]
+        },
+        {
+          "required": [
+            "CriticalTemperature"
+          ]
+        }
+      ],
+      "properties": {
+        "Type": {
+          "const": "MattisBardeen"
+        },
+        "NormalConductivity": {
+          "type": "number",
+          "exclusiveMinimum": 0.0,
+          "description": "Normal-state conductivity of the superconductor, S/m."
+        },
+        "Temperature": {
+          "type": "number",
+          "minimum": 0.0,
+          "description": "Temperature, K."
+        },
+        "Gap": {
+          "type": "number",
+          "exclusiveMinimum": 0.0,
+          "description": "Superconducting gap `Δ(T)` at the temperature, eV. Exclusive with `\"CriticalTemperature\"`."
+        },
+        "CriticalTemperature": {
+          "type": "number",
+          "exclusiveMinimum": 0.0,
+          "description": "Critical temperature, K, from which the gap follows from the weak-coupling BCS theory. Exclusive with `\"Gap\"`."
+        }
+      }
+    },
+    "PermittivityTabulatedConductivity": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "Type",
+        "Frequency",
+        "Sigma1",
+        "Sigma2"
+      ],
+      "properties": {
+        "Type": {
+          "const": "TabulatedConductivity"
+        },
+        "Frequency": {
+          "type": "array",
+          "minItems": 2,
+          "items": {
+            "type": "number",
+            "exclusiveMinimum": 0.0
+          },
+          "description": "Strictly increasing frequencies, GHz. The simulated frequencies must lie within the table: the samples of a driven simulation, the frequency of a boundary mode, or the range from `Target` to `TargetUpper` of an eigenmode simulation, which warns of a mode outside the table."
+        },
+        "Sigma1": {
+          "type": "array",
+          "minItems": 2,
+          "items": {
+            "type": "number",
+            "minimum": 0.0
+          },
+          "description": "Real part `σ₁` of the conductivity `σ = σ₁ - iσ₂` at each frequency, S/m."
+        },
+        "Sigma2": {
+          "type": "array",
+          "minItems": 2,
+          "items": {
+            "type": "number"
+          },
+          "description": "Negative imaginary part `σ₂` of the conductivity at each frequency, S/m (positive for an inductive response)."
+        }
+      }
+    },
     "Material": {
       "type": "object",
       "additionalProperties": false,
@@ -1120,6 +1247,7 @@
       "additionalProperties": false,
       "required": [
         "Index",
+        "Excitation",
         "Attributes",
         "Direction",
         "Polarization"
@@ -1128,7 +1256,17 @@
         "Index": {
           "type": "integer",
           "exclusiveMinimum": 0,
-          "description": "Excitation index of this plane wave."
+          "description": "Index of this plane wave."
+        },
+        "Excitation": {
+          "description": "Excitation index of this plane wave. Plane waves are always excited, together with the ports of the same excitation index. An excitation can have only one plane wave.",
+          "type": "integer",
+          "exclusiveMinimum": 0,
+          "allOf": [
+            {
+              "$ref": "#/$defs/ExcitationIndex"
+            }
+          ]
         },
         "Attributes": {
           "$ref": "#/$defs/Attributes",
@@ -1605,8 +1743,24 @@
       "type": "object",
       "additionalProperties": false,
       "required": [
-        "Attributes",
-        "Conductivity"
+        "Attributes"
+      ],
+      "oneOf": [
+        {
+          "required": [
+            "Conductivity"
+          ]
+        },
+        {
+          "required": [
+            "Permittivity"
+          ],
+          "not": {
+            "required": [
+              "Conductivity"
+            ]
+          }
+        }
       ],
       "properties": {
         "Attributes": {
@@ -1615,7 +1769,19 @@
         },
         "Conductivity": {
           "type": "number",
-          "description": "Electrical conductivity for this boundary, S/m."
+          "description": "Electrical conductivity for this boundary, S/m. Required unless `\"Permittivity\"` is given."
+        },
+        "Permittivity": {
+          "oneOf": [
+            {
+              "type": "number",
+              "exclusiveMinimum": 0.0
+            },
+            {
+              "$ref": "#/$defs/PermittivityModel"
+            }
+          ],
+          "description": "Optional relative permittivity of the conductor, for the displacement and polarization currents in its surface impedance, `σ(ω) + iωε₀ε(ω)` in place of `σ`: a number, or the object form of a frequency-dependent permittivity, as for domain materials (for example a `\"MattisBardeen\"` term for a superconducting film)."
         },
         "Permeability": {
           "type": "number",
@@ -1648,9 +1814,8 @@
       ],
       "properties": {
         "Index": {
-          "type": "integer",
-          "description": "Index of this lumped port, used in postprocessing output files. Must be unique across all port and source types.",
-          "exclusiveMinimum": 0
+          "$ref": "#/$defs/SourceIndex",
+          "description": "Index of this lumped port, used in postprocessing output files. Must be unique across all `LumpedPort`, `WavePort`, `FloquetPort`, `SurfaceCurrent`, `FluxLoop`, and `Terminal` entries."
         },
         "Attributes": {
           "$ref": "#/$defs/Attributes",
@@ -1753,13 +1918,13 @@
       ],
       "properties": {
         "Index": {
-          "type": "integer",
-          "description": "Index of this lumped port, used in postprocessing output files. Must be unique across all port and source types.",
-          "exclusiveMinimum": 0
+          "$ref": "#/$defs/SourceIndex",
+          "description": "Index of this lumped port, used in postprocessing output files. Must be unique across all `LumpedPort`, `WavePort`, `FloquetPort`, `SurfaceCurrent`, `FluxLoop`, and `Terminal` entries."
         },
         "Elements": {
           "type": "array",
           "description": "Sub-elements for a multielement lumped port. Use this instead of the top-level `\"Attributes\"`/`\"Direction\"`/`\"CoordinateSystem\"` when the port spans multiple disjoint boundary surfaces. Elements add in parallel.",
+          "minItems": 1,
           "additionalItems": false,
           "items": {
             "$ref": "#/$defs/Element"
@@ -1951,9 +2116,8 @@
       ],
       "properties": {
         "Index": {
-          "type": "integer",
-          "description": "Index of this wave port, used in postprocessing output files. Must be unique across all port and source types.",
-          "exclusiveMinimum": 0
+          "$ref": "#/$defs/SourceIndex",
+          "description": "Index of this wave port, used in postprocessing output files. Must be unique across all `LumpedPort`, `WavePort`, `FloquetPort`, `SurfaceCurrent`, `FluxLoop`, and `Terminal` entries."
         },
         "Attributes": {
           "$ref": "#/$defs/Attributes",
@@ -2059,6 +2223,7 @@
         "VoltagePath": {
           "type": "array",
           "description": "Open path of coordinate points across the port face, specified in mesh length units. Each entry is a floating point array of length equal to the spatial dimension. The path is **directed from the signal (high-potential) terminal to the ground (low-potential) terminal**, matching the lumped-port `\"Direction\"` convention. When specified, this: 1. Pins the wave-port mode polarity so that ``\\int E_{\\text{mode}} \\cdot dl`` along the path is real-positive (required for consistent S-parameter signs when mixing wave and lumped ports in a driven simulation; without it, cross-type S-parameters may be ``180^\\circ`` out of phase). 2. Enables voltage and characteristic impedance ``Z_{PV}`` postprocessing for the wave port. For example, in a coaxial wave port the first point is on the inner conductor (signal) and the last point is on the outer conductor (ground); for a CPW port, the first point is on the center trace and the last point in the gap. The path is projected onto the port plane and split at the port mesh element boundaries, and each piece is integrated with a Gauss-Legendre rule exact for the finite element field on affine elements (triangles, parallelograms), so the voltage is the exact line integral of the discrete field however finely the mesh is refined along the path.",
+          "minItems": 2,
           "items": {
             "type": "array",
             "minItems": 2,
@@ -2090,9 +2255,8 @@
       ],
       "properties": {
         "Index": {
-          "type": "integer",
-          "description": "Index of this Floquet port, used in postprocessing output files. Must be unique across all port and source types.",
-          "exclusiveMinimum": 0
+          "$ref": "#/$defs/SourceIndex",
+          "description": "Index of this Floquet port, used in postprocessing output files. Must be unique across all `LumpedPort`, `WavePort`, `FloquetPort`, `SurfaceCurrent`, `FluxLoop`, and `Terminal` entries."
         },
         "Attributes": {
           "$ref": "#/$defs/Attributes",
@@ -2150,9 +2314,8 @@
       ],
       "properties": {
         "Index": {
-          "type": "integer",
-          "description": "Index of this surface current source, used in postprocessing output files. Must be unique across all port and source types.",
-          "exclusiveMinimum": 0
+          "$ref": "#/$defs/SourceIndex",
+          "description": "Index of this surface current source, used in postprocessing output files. Must be unique across all `LumpedPort`, `WavePort`, `FloquetPort`, `SurfaceCurrent`, `FluxLoop`, and `Terminal` entries."
         },
         "Attributes": {
           "$ref": "#/$defs/Attributes",
@@ -2193,9 +2356,8 @@
       ],
       "properties": {
         "Index": {
-          "type": "integer",
-          "description": "Index of this surface current source, used in postprocessing output files. Must be unique across all port and source types.",
-          "exclusiveMinimum": 0
+          "$ref": "#/$defs/SourceIndex",
+          "description": "Index of this surface current source, used in postprocessing output files. Must be unique across all `LumpedPort`, `WavePort`, `FloquetPort`, `SurfaceCurrent`, `FluxLoop`, and `Terminal` entries."
         },
         "Elements": {
           "type": "array",
@@ -2224,9 +2386,8 @@
       ],
       "properties": {
         "Index": {
-          "type": "integer",
-          "description": "Index of this flux loop, used in postprocessing output files.",
-          "exclusiveMinimum": 0
+          "$ref": "#/$defs/SourceIndex",
+          "description": "Index of this flux loop, used in postprocessing output files. Must be unique across all `LumpedPort`, `WavePort`, `FloquetPort`, `SurfaceCurrent`, `FluxLoop`, and `Terminal` entries."
         },
         "FilmAttributes": {
           "$ref": "#/$defs/Attributes",
@@ -2239,6 +2400,7 @@
         "FluxAmounts": {
           "type": "array",
           "description": "Prescribed nondimensional flux-loop excitation amplitude through each hole. Must have the same length as HoleAttributes.",
+          "minItems": 1,
           "additionalItems": false,
           "items": {
             "type": "number"
@@ -2283,9 +2445,8 @@
       ],
       "properties": {
         "Index": {
-          "type": "integer",
-          "description": "Index of this terminal, used in postprocessing output files and to index the computed capacitance matrix.",
-          "exclusiveMinimum": 0
+          "$ref": "#/$defs/SourceIndex",
+          "description": "Index of this terminal, used in postprocessing output files and to index the computed capacitance matrix. Must be unique across all `LumpedPort`, `WavePort`, `FloquetPort`, `SurfaceCurrent`, `FluxLoop`, and `Terminal` entries."
         },
         "Attributes": {
           "$ref": "#/$defs/Attributes",
@@ -2303,9 +2464,8 @@
       ],
       "properties": {
         "Index": {
-          "type": "integer",
-          "description": "Index of this prescribed-potential excitation, used in postprocessing output columns.",
-          "exclusiveMinimum": 0
+          "$ref": "#/$defs/SourceIndex",
+          "description": "Index of this prescribed-potential excitation, used in postprocessing output columns."
         },
         "Attributes": {
           "$ref": "#/$defs/Attributes",
@@ -2433,7 +2593,8 @@
       "properties": {
         "Index": {
           "type": "integer",
-          "description": "Index of this impedance postprocessing boundary, used in postprocessing output files."
+          "description": "Index of this impedance postprocessing boundary, used in postprocessing output files.",
+          "exclusiveMinimum": 0
         },
         "VoltageAttributes": {
           "$ref": "#/$defs/Attributes",
@@ -2448,8 +2609,8 @@
           "description": "Array of coordinate points defining an open path for computing the voltage line integral ``V = \\int \\mathbf{E} \\cdot d\\mathbf{l}``. Each element is a floating point array of length equal to the spatial dimension. At least two points are required. Specified in mesh length units. The path is split at element boundaries and each piece is integrated exactly for affine elements (triangles, parallelograms), so this is as accurate as the attribute-based method without requiring integration boundaries in the mesh."
         },
         "CurrentPath": {
-          "$ref": "#/$defs/CoordinatePath",
-          "description": "Array of coordinate points defining a closed loop for computing the current line integral ``I = \\oint \\mathbf{H}_t \\cdot d\\mathbf{l}``. Each element is a floating point array of length equal to the spatial dimension. The last point connects back to the first. Specified in mesh length units."
+          "$ref": "#/$defs/CoordinateLoop",
+          "description": "Array of coordinate points defining a closed loop for computing the current line integral ``I = \\oint \\mathbf{H}_t \\cdot d\\mathbf{l}``. Each element is a floating point array of length equal to the spatial dimension. The last point connects back to the first. At least three points are required. Specified in mesh length units."
         }
       }
     },
@@ -2462,7 +2623,8 @@
       "properties": {
         "Index": {
           "type": "integer",
-          "description": "Index of this voltage postprocessing boundary, used in postprocessing output files."
+          "description": "Index of this voltage postprocessing boundary, used in postprocessing output files.",
+          "exclusiveMinimum": 0
         },
         "VoltageAttributes": {
           "$ref": "#/$defs/Attributes",
@@ -2899,6 +3061,11 @@
       "type": "integer",
       "minimum": 0
     },
+    "SourceIndex": {
+      "type": "integer",
+      "exclusiveMinimum": 0,
+      "x-palace-index-pool": "sources"
+    },
     "ExcitationAmplitude": {
       "type": "number",
       "exclusiveMinimum": 0.0,
@@ -3015,6 +3182,19 @@
     },
     "CoordinatePath": {
       "type": "array",
+      "minItems": 2,
+      "items": {
+        "type": "array",
+        "minItems": 2,
+        "maxItems": 3,
+        "items": {
+          "type": "number"
+        }
+      }
+    },
+    "CoordinateLoop": {
+      "type": "array",
+      "minItems": 3,
       "items": {
         "type": "array",
         "minItems": 2,
@@ -3272,6 +3452,27 @@
         }
       ]
     },
+    "MultigridCycle": {
+      "type": "string",
+      "oneOf": [
+        {
+          "const": "Default",
+          "description": "Use Palace's default V-cycles for the problem type and Krylov solver."
+        },
+        {
+          "const": "Symmetric",
+          "description": "Pre-smooth and post-smooth on each multigrid level."
+        },
+        {
+          "const": "OneSided",
+          "description": "Pre-smooth only, at twice the smoothing order of each level (see [`\"MGSmoothOrder\"`](@ref config-solver-linear-mgsmoothorder)), apart from the auxiliary space correction of distributive relaxation, which follows the coarse-grid correction. The preconditioner is not symmetric, so this requires the GMRES or FGMRES Krylov solver."
+        },
+        {
+          "const": "Auto",
+          "description": "Solve the first linear system with symmetric V-cycles, and the second with one-sided ones, limited to the smoothing work of the first. The next solves use one-sided V-cycles if the second solve converged within the limit, and otherwise symmetric ones, with which the second solve is finished. Requires the GMRES or FGMRES Krylov solver."
+        }
+      ]
+    },
     "MultigridCoarsening": {
       "type": "string",
       "default": "Logarithmic",
@@ -3300,7 +3501,7 @@
         },
         {
           "const": "Direct",
-          "description": "Use a sparse direct solver on the PML subdomain: the solver specified by `\"Type\"` if it is a sparse direct solver, otherwise the default sparse direct solver. The factorization is exact (without the low-rank compression of `\"STRUMPACKCompressionType\"`, and in double precision for `\"STRUMPACK-MP\"`), in complex arithmetic with SuperLU_DIST, STRUMPACK, and MUMPS (and as the equivalent real-valued system of twice the size with cuDSS)."
+          "description": "Use a sparse direct solver on the PML subdomain: the solver specified by `\"Type\"` if it is a sparse direct solver, otherwise the default sparse direct solver. The factorization is exact (without the low-rank compression of `\"STRUMPACKCompressionType\"`, and in double precision for `\"STRUMPACK-MP\"`), in complex arithmetic with SuperLU_DIST, STRUMPACK, MUMPS, and cuDSS."
         }
       ]
     },
@@ -3587,7 +3788,7 @@
         },
         "Restart": {
           "type": "integer",
-          "description": "1-based sample index from which to restart a partial frequency sweep (i.e. `\"Restart\": x` starts from the *x*-th sample of the combined sample set). Not valid for adaptive sweep.",
+          "description": "1-based index of the solve from which to restart a partial frequency sweep (i.e. `\"Restart\": x` starts from the *x*-th solve, as counted in the log). The sweep solves all excitations at each frequency before the next one. Not valid for adaptive sweep.",
           "exclusiveMinimum": 0,
           "default": 1
         },
@@ -4810,13 +5011,13 @@
         },
         "MGSmoothIts": {
           "type": "integer",
-          "description": "Number of pre- and post-smooth iterations for multigrid preconditioners, when the geometric multigrid preconditioner is enabled.",
+          "description": "Number of pre- and post-smooth iterations for multigrid preconditioners, when the geometric multigrid preconditioner is enabled. One-sided V-cycles ([`\"MGCycleType\"`](@ref config-solver-linear-mgcycletype)) only pre-smooth.",
           "exclusiveMinimum": 0,
           "default": 1
         },
         "MGSmoothOrder": {
           "type": "integer",
-          "description": "Polynomial smoothing order for geometric multigrid. If omitted, Palace uses `max(2 \u00d7 solution order, 4)`.",
+          "description": "Polynomial smoothing order for geometric multigrid, of the pre- and post-smoothers of symmetric V-cycles. One-sided V-cycles ([`\"MGCycleType\"`](@ref config-solver-linear-mgcycletype)) smooth once per level, for about the same smoothing work per V-cycle: at twice this order scaled by the default order of the level relative to the finest level, `2 \u2308m max(2 \u00d7 p_l, 4) / max(2 \u00d7 p, 4)\u2309` for this order `m`, the finite element order `p_l` of the level and the solution order `p`, so at twice the default of each level, `max(4 \u00d7 p_l, 8)`, with the default. If omitted, Palace uses `max(2 \u00d7 solution order, 4)`.",
           "exclusiveMinimum": 0
         },
         "MGSmoothEigScaleMax": {
@@ -4837,6 +5038,11 @@
           "type": "boolean",
           "description": "Use 4th-kind Chebyshev polynomial smoother.",
           "default": true,
+          "x-palace-advanced": true
+        },
+        "MGCycleType": {
+          "$ref": "#/$defs/MultigridCycle",
+          "description": "Multigrid V-cycles. If omitted, Palace uses `\"Auto\"` for eigenmode simulations with GMRES or FGMRES, and `\"Symmetric\"` otherwise: one-sided V-cycles can slow down the strongly indefinite linear systems of some driven simulations and boundary mode solves.",
           "x-palace-advanced": true
         },
         "PCMatReal": {
@@ -4952,7 +5158,7 @@
         },
         "DivFreeTol": {
           "type": "number",
-          "description": "Relative tolerance for divergence-free cleaning used in the eigenmode simulation type. Ignored when a nonzero Floquet wave vector is specified or when a nonzero [LondonDepth](@ref config-domains-materials-londondepth) is used.",
+          "description": "Relative tolerance for divergence-free cleaning used in the eigenmode simulation type. Ignored when a nonzero Floquet wave vector is specified, or with a nonzero [LondonDepth](@ref config-domains-materials-londondepth), a [Conductivity](@ref config-domains-materials-conductivity) or a frequency-dependent [Permittivity](@ref config-domains-materials-permittivity) in a material, or a [PML](@ref config-domains-pml).",
           "minimum": 0.0,
           "default": 1e-12
         },

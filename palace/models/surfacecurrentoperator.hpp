@@ -10,6 +10,7 @@
 #include <vector>
 #include <mfem.hpp>
 #include "fem/lumpedelement.hpp"
+#include "models/floquetphase.hpp"
 
 namespace palace
 {
@@ -53,6 +54,9 @@ public:
   // inductance extraction is configured.
   std::vector<SurfaceCurrentElement> elements;
 
+  // The Floquet phase of the source, if it has one.
+  FloquetPhase floquet_phase;
+
   SurfaceCurrentData(const config::SurfaceCurrentData &data, const mfem::ParMesh &mesh);
 
   double GetExcitationCurrent() const;
@@ -85,13 +89,21 @@ public:
   auto rend() const { return sources.rend(); }
   auto Size() const { return sources.size(); }
 
+  // Give the sources the phase of the Floquet wave vector, except in the directions in
+  // which they continue in the neighboring cells.
+  void SetUpFloquetPhase(const MaterialOperator &mat_op,
+                         const PeriodicContinuation &continuation);
+
   // Returns array of surface current source attributes.
   mfem::Array<int> GetAttrList() const;
 
   // Add contributions to the right-hand side source term vector for a surface current
   // excitation at the specified boundaries, -J_inc for the real version (versus the
-  // full -iω J_inc for the complex one).
-  void AddExcitationBdrCoefficients(SumVectorCoefficient &fb);
+  // full -iω J_inc for the complex one). The first one adds the imaginary part, which is
+  // only nonzero with a Floquet phase, to fbi, and uses the angular frequency only for a
+  // phase which depends on it. The others do not include the phase.
+  void AddExcitationBdrCoefficients(SumVectorCoefficient &fb, SumVectorCoefficient &fbi,
+                                    double omega = 0.0);
   void AddExcitationBdrCoefficients(int idx, SumVectorCoefficient &fb);
   void AddExcitationBdrCoefficients(const SurfaceCurrentData &data,
                                     SumVectorCoefficient &fb);

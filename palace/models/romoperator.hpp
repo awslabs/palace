@@ -23,6 +23,7 @@
 #include "linalg/vector.hpp"
 #include "models/surfaceterms.hpp"
 #include "utils/communication.hpp"
+#include "utils/configfile.hpp"
 #include "utils/filesystem.hpp"
 #include "utils/units.hpp"
 
@@ -142,6 +143,9 @@ private:
   std::vector<double> z;
 
 public:
+  // Add the sample with coefficients c at a frequency which is not a support point yet. A
+  // sample whose snapshot is in the span of the previous ones adds the support point, but
+  // no direction to the snapshot matrix.
   void AddSolutionSample(double omega, const Eigen::VectorXcd &c);
   // Location of the maximum error in the range of the samples. With a communicator, the
   // search is split over its processes (same result).
@@ -257,10 +261,11 @@ protected:
   // restricted to the port submesh (V_wp, kept on the host and extended as the basis
   // grows) and the port-space mode forms refreshed by WavePortData::Initialize, without
   // any per-frequency assembly and projection of HDM-size vectors. sV_wp_full caches
-  // Vᵀs_full of every port at the frequency of the last SolvePROM.
+  // Vᵀs_full of every port at the frequency of the last SolvePROM, and uV_wp_full that of
+  // the mode as a source, which only differs with a Floquet phase.
   std::map<int, std::vector<Vector>> V_wp;
   std::size_t V_wp_dim = 0;
-  std::map<int, Eigen::VectorXcd> sV_wp_full;
+  std::map<int, Eigen::VectorXcd> sV_wp_full, uV_wp_full;
 
   // Add the wave-port modal correction Wᵣ(ω) to Ar and cache the pairings of the basis
   // with the mode of every wave port at ω.
@@ -278,6 +283,8 @@ protected:
   std::vector<double> sweep_omega_samples;
   double sweep_omega_min = 0.0;
   double sweep_omega_max = 0.0;
+  // The conductor terms of the model, for the errors of the eigenvalue estimates.
+  std::vector<config::PermittivityTermData> conductor_terms;
   // Synthesis-side fit configuration derived from AdaptiveTol. The AAA order and SVD rank
   // cutoff are internal guards so users only configure the adaptive sweep tolerance.
   double waveport_synthesis_tol = 0.0;
@@ -335,7 +342,7 @@ protected:
   // region, so the plane waves with the same one share them.
   struct PlaneWaveTerm
   {
-    std::vector<int> excitations;       // Plane waves (excitation indices) of the term
+    std::vector<int> plane_waves;       // Indices of the plane waves of the term
     const Vector *tf_marker;            // True-dof marker of P_T (not owned)
     mfem::Array<int> tdofs, elements;   // Local layer true dofs and elements
     std::array<Eigen::MatrixXcd, 3> U;  // Rows of U_X on tdofs, for X = K, C, M
@@ -713,24 +720,26 @@ public:
   // system stiffness, K plus the DC limit of the frequency-dependent terms
   // (SpaceOperator::GetExtraSystemMatrix(QuasistaticLimit, ...)): the Robin term of an
   // inductive rational surface impedance, with the capacitive terms of the rational surface
-  // impedances and the surface conductivity terms at the screening frequency s = ν, while
-  // the frequency-dependent permittivity terms vanish at DC like the damping matrix, and
-  // the wave-port terms and the second-order farfield pole at ω = 0 are omitted. When no
-  // port inductance is negative, the positive screening term makes the system symmetric
-  // positive definite, so the solve cannot resonate with band or near-degenerate basis
-  // modes; a negative port inductance makes it indefinite, and singular when ν² = −ω_m² for
-  // a mode of the linearized model with ω_m² < 0. With ν well below the sweep band the
-  // solution is the quasistatic (inductive-limit) response of the port. Must be called
-  // after AddLumpedPortModesForSynthesis and before the offline sampling loop, so the
-  // leading port-mode block and the RHS1r projection bookkeeping stay consistent.
+  // impedances, the surface conductivity terms, and the conductivity and
+  // frequency-dependent permittivity of materials at the screening frequency s = ν, while
+  // the damping of ports and boundaries, which vanishes at DC, the wave-port terms, and the
+  // second-order farfield pole at ω = 0 are omitted. When no port inductance is negative,
+  // the positive screening term makes the system symmetric positive definite, so the solve
+  // cannot resonate with band or near-degenerate basis modes; a negative port inductance
+  // makes it indefinite, and singular when ν² = −ω_m² for a mode of the linearized model
+  // with ω_m² < 0. With ν well below the sweep band the solution is the quasistatic
+  // (inductive-limit) response of the port. Must be called after
+  // AddLumpedPortModesForSynthesis and before the offline sampling loop, so the leading
+  // port-mode block and the RHS1r projection bookkeeping stay consistent.
   //
   // On the rows and columns of the basis, the exported column satisfies the screened
   // identity (Re L⁻¹ + ν² Re C) v = s e_p when the anchor system projects onto these rows
-  // and columns of Re L⁻¹ + ν² Re C (not exactly with surface conductivity, which the
-  // synthesized matrices have as a fit over the sweep band), and the unscreened L-column
-  // identity Re L⁻¹ v = s e_p up to O((ν/ω)²). The static response of the port in the
-  // reduced model is accurate to O(ν⁴) all the same: the Galerkin error of its quadratic
-  // form is the square of the O(ν²) field error.
+  // and columns of Re L⁻¹ + ν² Re C (not with surface conductivity or material terms at
+  // s = ν, which the synthesized matrices have in part in R⁻¹ and auxiliary states), and
+  // the unscreened L-column identity Re L⁻¹ v = s e_p up to O((ν/ω)²). The static response
+  // of the port in the reduced model is accurate to O(ν⁴) all the same: the Galerkin error
+  // of its quadratic form is the square of the O(ν²) field error. With a material
+  // conductivity, the field error is O(ν), and that of the static response O(ν²).
   //
   // With several screening frequencies, in ascending order, the lowest gives the
   // quasistatic anchor above ("anchor_<idx>") and each other frequency ν_k adds the
@@ -835,8 +844,8 @@ public:
     // operator at the complex eigenfrequency.
     double error_abs = -1.0;   // ‖(K + iωC − ω²M + A2(ω)) u‖₂ / ‖u‖₂
     double error_bkwd = -1.0;  // error_abs / (‖K‖₂ + |ω|‖C‖₂ + |ω|²‖M‖₂)
-    // False when a wave port mode did not converge at ω: the errors are then NaN, not
-    // evaluated.
+    // False when the errors are not evaluated, NaN: a wave port mode did not converge at
+    // ω, or the conductor terms are not accurate there.
     bool errors_available = true;
   };
   static std::vector<EigenvalueEstimate>

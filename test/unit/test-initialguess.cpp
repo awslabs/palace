@@ -40,11 +40,10 @@ TEST_CASE("MinimalResidualCombination", "[initialguess][Serial][Parallel][GPU]")
     SetRandomTestVector(X2, 2);
     SetRandomTestVector(X3, 3);
     zero = 0.0;
-    linalg::SolutionHistory<OperType> history(4, n);
     auto Combine = [&](std::vector<const VecType *> X, const VecType &rhs, VecType &z)
     {
       // Store the vectors with the first one as the most recent.
-      history.Clear();
+      linalg::SolutionHistory<OperType> history(4, n);
       for (auto it = X.rbegin(); it != X.rend(); ++it)
       {
         history.Push(**it);
@@ -205,7 +204,7 @@ TEST_CASE("MinimalResidualCombination", "[initialguess][Serial][Parallel][GPU]")
 // The history of previous solutions used for the initial guesses of frequency sweeps.
 TEST_CASE("SolutionHistory", "[initialguess][Serial][Parallel][GPU]")
 {
-  // The most recent solutions first, up to the capacity, until cleared.
+  // The most recent solutions first, up to the capacity, until released.
   constexpr int n = 10;
   linalg::SolutionHistory<ComplexOperator> history(3, n);
   CHECK(history.Vectors().empty());
@@ -225,13 +224,8 @@ TEST_CASE("SolutionHistory", "[initialguess][Serial][Parallel][GPU]")
   CHECK(First(X[2]) == 3.0);
   x = 6.0;
   CHECK(First(X[0]) == 5.0);  // A copy.
-  history.Clear();
-  CHECK(history.Vectors().empty());
-  history.Push(x);
-  X = history.Vectors();
-  REQUIRE(X.size() == 1);
-  CHECK(First(X[0]) == 6.0);
   history.Release();
+  CHECK(history.Vectors().empty());
   history.Push(x);
   CHECK(history.Vectors().empty());
   linalg::SolutionHistory<ComplexOperator> none(0, n);

@@ -28,6 +28,28 @@ namespace palace::permittivity
 // the state for which the identity holds for every E, so the stored energy is that of the
 // physical model, and positive parameters make W and D nonnegative.
 //
+// A conductor term (MattisBardeen, TabulatedConductivity) is the current J = σ(ω)E of its
+// carriers, χ(s) = σ(ω)/(ε₀s), with σ(ω) given at real frequencies. Its stored energy is
+// the kinetic energy of the carriers, −Re χ(iω) = σ₂/(ωε₀), as for a Drude term: that of
+// Drude and London carriers, nonnegative for an inductive σ₂. At a complex frequency, σ is
+// continued from Re ω to first order, σ(Re ω) + i Im ω σ'(Re ω), which is accurate to
+// second order in Im ω / Re ω, so to O(1/Q²) for a mode of quality factor Q, and less near
+// the gap of a Mattis-Bardeen superconductor, where σ changes on a scale of Re ω. At a
+// real s = ν > 0, as in the static anchor solves of circuit synthesis, σ(s) is real and
+// positive, and is taken as σ₁(ν) + |σ₂(ν)|, exact for the two-fluid model of a constant σ₁
+// and London carriers, σ₂ ∝ 1/ω, and within a table for a constant permittivity, σ₂ ∝ -ω.
+// For a cold Mattis-Bardeen superconductor, √σ is then within 1% of its exact value for ν
+// below 0.15 of the gap frequency, and within 30% above it.
+//
+// The wave number of a medium with the admittivity y(s) = σ + s ε(s) is k = √(s μ) √y(s),
+// with principal roots. For a passive medium, Re y ≥ 0 at a real ω, which is off the branch
+// cut, and Re k ≥ 0: a decaying or outgoing wave. A lossless dielectric, k = iω√(με), is on
+// the branch cut of √(s μ y). At the complex ω of a damped mode, k is that of the larger
+// part of the Lorentzian line of the mode, with center Re ω and half width Im ω: a decaying
+// wave if most of the line is in a band with Re ε < 0, and an outgoing one otherwise. This
+// is exact for a lossless medium, up to the tail of the line at negative frequencies: arg y
+// is harmonic at Re s > 0, with the boundary values ±π/2, and y(s) = −y(−s̄)*.
+//
 // A PoleResidue term specifies a susceptibility, not a model of the polarization: the same
 // χ(s) has many realizations with different stored energies, and termwise energies depend
 // on how χ(s) is split into poles (a passive fit can have a negative residue). A material
@@ -45,9 +67,32 @@ namespace palace::permittivity
 std::vector<config::PermittivityPoleData>
 PoleTerms(const std::vector<config::PermittivityTermData> &terms);
 
-// The Djordjevic-Sarkar terms.
-std::vector<config::DjordjevicSarkarData>
-DjordjevicSarkarTerms(const std::vector<config::PermittivityTermData> &terms);
+// The terms without a pole-residue form, for the solver: Djordjevic-Sarkar and the
+// conductor terms.
+std::vector<config::PermittivityTermData>
+NonRationalTerms(const std::vector<config::PermittivityTermData> &terms);
+
+// Whether a term is a conductor term (MattisBardeen, TabulatedConductivity).
+bool IsConductorTerm(const config::PermittivityTermData &term);
+
+// The conductor terms of the materials and of the conductivity boundaries.
+std::vector<config::PermittivityTermData>
+ConductorTerms(const config::DomainData &domains, const config::BoundaryData &boundaries);
+
+// The accuracy of conductor terms at the frequency ω of a mode. A TabulatedConductivity
+// term holds σ constant outside its table, and the first-order continuation of σ from Re ω
+// to complex ω is inaccurate for a quality factor |Re ω| / (2|Im ω|) below 10, with a
+// relative error of the order of 1/(4Q²), and above the gap frequency 2Δ/h of a
+// MattisBardeen term.
+enum class ConductorTermAccuracy
+{
+  ACCURATE,
+  INACCURATE_CONTINUATION,
+  OUTSIDE_TABLE
+};
+ConductorTermAccuracy
+GetConductorTermAccuracy(const std::vector<config::PermittivityTermData> &terms,
+                         std::complex<double> omega);
 
 // Susceptibility χ(s) = Σₖ χₖ(s) at complex s.
 std::complex<double> Susceptibility(const std::vector<config::PermittivityTermData> &terms,

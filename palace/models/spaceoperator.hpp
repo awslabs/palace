@@ -8,6 +8,7 @@
 #include <complex>
 #include <functional>
 #include <memory>
+#include <optional>
 #include <utility>
 #include <vector>
 #include <mfem.hpp>
@@ -30,6 +31,7 @@ namespace palace
 
 class IoData;
 class Mesh;
+class ShapeDerivativeOperator;
 
 namespace config
 {
@@ -41,6 +43,7 @@ struct SolverData;
 
 }  // namespace config
 
+enum class MaterialProperty : char;
 enum class ProblemType : char;
 
 //
@@ -53,12 +56,14 @@ public:
   // an alternative to a real or complex frequency in GetExtraSystemMatrix and
   // GetPreconditionerMatrix. Used by the screened quasistatic anchor solves of circuit
   // synthesis; see AddExtraSystemBdrCoefficients(QuasistaticLimit, ...) for which boundary
-  // terms survive the limit (the volume terms of frequency-dependent materials do not).
+  // terms survive the limit, and AddFrequencyDependentPermittivityA2Coefficients for the
+  // material terms.
   struct QuasistaticLimit
   {
     // Square of the screening frequency s = ν of the anchor solves, at which the capacitive
     // (s²) terms of the rational surface impedances, which circuit synthesis puts in the
-    // capacitance matrix, and the finite conductivity terms are evaluated.
+    // capacitance matrix, the finite conductivity terms, and the material terms are
+    // evaluated.
     double nu2 = 0.0;
   };
 
@@ -234,28 +239,29 @@ private:
   void
   AddFrequencyDependentPermittivityA2Coefficients(std::complex<double> omega,
                                                   MaterialPropertyCoefficient &f) const;
-  // The volume A2 terms vanish in the quasistatic limit: the pole terms r s²/(s − p) of
-  // the nonzero poles and the Djordjevic-Sarkar terms tend to zero as s → 0, and the exact
-  // zero poles are conductivity, which vanishes with the damping term. No coefficients.
-  void AddFrequencyDependentPermittivityA2Coefficients(QuasistaticLimit,
-                                                       MaterialPropertyCoefficient &,
-                                                       MaterialPropertyCoefficient &) const
+  // The material terms of the quasistatic anchor solves, at the screening frequency s = ν:
+  // the A2 terms and the conductivity ν σ, which has their exact zero poles. They are real
+  // at a real s, and their sum is 1/λ² for a superconductor of London depth λ with little
+  // loss.
+  void AddFrequencyDependentPermittivityA2Coefficients(QuasistaticLimit qs,
+                                                       MaterialPropertyCoefficient &f);
+  void AddFrequencyDependentPermittivityA2Coefficients(QuasistaticLimit qs,
+                                                       MaterialPropertyCoefficient &fr,
+                                                       MaterialPropertyCoefficient &)
   {
-  }
-  void AddFrequencyDependentPermittivityA2Coefficients(QuasistaticLimit,
-                                                       MaterialPropertyCoefficient &) const
-  {
+    AddFrequencyDependentPermittivityA2Coefficients(qs, fr);
   }
 
   // Helper functions for excitation vector assembly. The first adds the real part of the
-  // frequency independent excitation to RHS1r, and its imaginary part (nonzero for a
-  // lumped port with a complex excitation weight) to RHS1i, which must be provided unless
-  // the excitation is real. Lumped port excitations carry unit time-averaged incident
-  // power in the time-harmonic RHS and unit instantaneous power in the time domain one,
-  // times the squared amplitude of the excitation weight (see LumpedPortOperator::
-  // AddExcitationBdrCoefficients). Impressed current sources carry unit current.
+  // excitation which is linear in frequency to RHS1r, and its imaginary part (nonzero for a
+  // lumped port with a complex excitation weight, or a Floquet phase) to RHS1i, which must
+  // be provided unless the excitation is real. Lumped port excitations carry unit
+  // time-averaged incident power in the time-harmonic RHS and unit instantaneous power in
+  // the time domain one, times the squared amplitude of the excitation weight (see
+  // LumpedPortOperator::AddExcitationBdrCoefficients). Impressed current sources carry
+  // unit current.
   bool AddExcitationVector1Internal(int excitation_idx, Vector &RHS1r, Vector *RHS1i,
-                                    bool time_harmonic);
+                                    bool time_harmonic, double omega = 0.0);
   bool AddExcitationVector2Internal(int excitation_idx, double omega, ComplexVector &RHS);
 
   // Print a summary of the PML regions.
@@ -306,12 +312,18 @@ public:
   }
 
   // Returns lists of all boundary condition true dofs, PEC included, for the auxiliary
-  // H1 space hierarchy. These are all boundaries which affect the stiffness and damping
-  // (K and C) matrices, used for nullspace corrections.
+  // H1 space hierarchy. These are all boundaries with terms in the stiffness, damping or
+  // frequency-dependent matrices, used for nullspace corrections: these terms vanish on the
+  // gradients of potentials which are zero on them. The boundary terms of the mass matrix
+  // are those of GetMassBdrCoefficient.
   const std::vector<mfem::Array<int>> &GetAuxBdrTDofLists() const
   {
     return aux_bdr_tdof_lists;
   }
+
+  // The coefficient of the boundary terms of the mass matrix: the capacitances of lumped
+  // ports and impedance boundaries.
+  MaterialPropertyCoefficient GetMassBdrCoefficient();
 
   // Return material operator for postprocessing.
   const MaterialOperator &GetMaterialOp() const { return mat_op; }
@@ -457,9 +469,10 @@ public:
   // (inductive-limit) anchor solves of circuit synthesis. The static system stiffness is
   // then K + A2(QuasistaticLimit). Only boundaries with a finite, nonzero DC term
   // contribute (an inductive rational surface impedance, Zs(s) ~ s·L as s → 0), with the
-  // capacitive terms of the rational surface impedances and the finite conductivity terms
-  // at the screening frequency; returns null when there are none. See
-  // AddExtraSystemBdrCoefficients(QuasistaticLimit, ...).
+  // capacitive terms of the rational surface impedances, the finite conductivity terms, and
+  // the material terms at the screening frequency; returns null when there are none. See
+  // AddExtraSystemBdrCoefficients(QuasistaticLimit, ...) and
+  // AddFrequencyDependentPermittivityA2Coefficients(QuasistaticLimit, ...).
   std::unique_ptr<ComplexOperator>
   GetExtraSystemMatrix(QuasistaticLimit, Operator::DiagonalPolicy diag_policy);
 
@@ -615,7 +628,7 @@ public:
   std::unique_ptr<OperType> GetPreconditionerMatrix(ScalarType a0, ScalarType a1,
                                                     ScalarType a2, A3Type a3);
 
-  // The driven system operator A = K + iω C - ω² (Mr + i Mi) + A2(ω), with
+  // The system operator A = K + iω C - ω² (Mr + i Mi) + A2(ω) at a real frequency ω, with
   // A2(ω) = GetExtraSystemOperator(ω), applied through the finest level of
   // P = GetPreconditionerMatrix<ComplexOperator>(1, iω, -ω², ω), which assembles the same
   // terms, plus the matrix-free terms of A2. It refers to P, which must outlive it. Returns
@@ -623,6 +636,27 @@ public:
   // shifted) or is the assembled coarse matrix (a single level). Then use GetSystemMatrix.
   std::unique_ptr<ComplexOperator> GetSystemOperator(double omega,
                                                      const ComplexOperator &P);
+
+  // Construct the derivatives with respect to the positions of the mesh nodes of the real
+  // and imaginary parts of the form a0 K + a1 C + a2 M + A2(ω), with A2 at complex ω as for
+  // the eigenmode solve. Not available with Floquet periodicity or wave ports.
+  std::array<std::unique_ptr<ShapeDerivativeOperator>, 2>
+  GetSystemShapeDerivative(std::complex<double> a0, std::complex<double> a1,
+                           std::complex<double> a2, std::complex<double> omega);
+
+  // Construct the derivative of the same form with respect to a relative change of a
+  // property of the material of the given domain attributes, without the terms of A2 if
+  // omega is not given, and those with respect to relative changes of the R, L and C of
+  // element elem of lumped port idx, or of all its elements if elem < 0 (null for those of
+  // R, L and C it does not have).
+  std::unique_ptr<ComplexOperator>
+  GetSystemMaterialDerivative(MaterialProperty property, const std::vector<int> &attributes,
+                              std::complex<double> a0, std::complex<double> a1,
+                              std::complex<double> a2,
+                              std::optional<std::complex<double>> omega);
+  std::array<std::unique_ptr<ComplexOperator>, 3>
+  GetLumpedPortDerivatives(int idx, int elem, std::complex<double> a0,
+                           std::complex<double> a1, std::complex<double> a2);
 
   // Construct and return the discrete curl or gradient matrices.
   const Operator &GetGradMatrix() const
@@ -671,10 +705,16 @@ public:
   const auto &GetPlaneWaveOp() const { return plane_wave_op; }
 
   // Separate out RHS vector as RHS = iω RHS1 + RHS2(ω). RHS1 does not depend on frequency,
-  // and is complex when a lumped port has a complex excitation weight. The return value
-  // indicates whether or not the excitation is nonzero (and thus is true most of the time).
+  // and is complex when a lumped port has a complex excitation weight, or with a Floquet
+  // phase. If the phase depends on frequency, RHS1 is zero, and RHS2 contains the sources
+  // which are otherwise in RHS1 (GetFloquetSourceVector). The return value indicates
+  // whether or not the excitation is nonzero (and thus is true most of the time).
   bool GetExcitationVector1(int excitation_idx, ComplexVector &RHS1);
   bool GetExcitationVector2(int excitation_idx, double omega, ComplexVector &RHS2);
+
+  // The sources whose Floquet phase depends on frequency, which are part of RHS2(ω).
+  // Without such a phase, returns false and leaves the vector as it is.
+  bool GetFloquetSourceVector(int excitation_idx, double omega, ComplexVector &RHS);
 
   // Fill vector corresponding to the tangential electric field E_t on a lumped port, with
   // overall normalization such that the reference impedance \vert Z_R \vert = 1 in internal

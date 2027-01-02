@@ -18,7 +18,10 @@ on:
     branches: [main]
 
 permissions:
-  packages: read
+  # The job pushes the dependencies it builds to the GHCR buildcache (see the
+  # palace-ci action): no other workflow builds them for the neoverse_v2 target
+  # of the Graviton4 runner, so without the push every run builds them again.
+  packages: write
   contents: read
 
 # Pull request workflows cannot filter label events by name. Unrelated label

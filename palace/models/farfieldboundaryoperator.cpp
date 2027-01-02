@@ -402,17 +402,8 @@ std::complex<double>
 FarfieldBoundaryOperator::GetDispersiveScale(std::size_t k,
                                              std::complex<double> omega) const
 {
-  // Take the passive lossy limit on the negative-real branch cut: the outgoing root
-  // decays below the plasma frequency. User conductivity is included once in ε_wave.
-  const auto m = ceed_attr_dispersive.at(k).first;
-  auto eps = mat_op.EvaluateFrequencyDependentWavePermittivity(
-                 m, std::complex<double>(0.0, 1.0) * omega) /
-             mat_op.GetFrequencyDependentPermittivityHighFrequency(m);
-  if (eps.imag() == 0.0)
-  {
-    eps.imag(-0.0);
-  }
-  return std::sqrt(eps);
+  return mat_op.EvaluateFrequencyDependentWaveScale(ceed_attr_dispersive.at(k).first,
+                                                    std::complex<double>(0.0, 1.0) * omega);
 }
 
 void FarfieldBoundaryOperator::AddDispersiveDampingBdrCoefficients(
