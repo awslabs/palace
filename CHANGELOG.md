@@ -49,7 +49,7 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     the mass of the problem (PR 1340), so the corrected solve has none of its own. (4) The
     STRUMPACK patch `strumpack_cholesky_fronts.diff` is re-cut over the selective inversion
     patches of PR 1359 (a front factored by Cholesky is not inverted, as before). Our two
-    older tags which upstream now uses read "this branch's schema". SchemaVer 10-0-0
+    older tags which upstream now uses read "this branch's schema". SchemaVer 11-0-0
   - KEYS AND HASHES IN THE CSV OUTPUT TABLES WRITTEN AS WORDS: every cell of a key or hash
     column writes a full SHA-256 digest as `sha256:` followed by its 64 hexadecimal digits
     (several keys of one cell joined by `+`, each so; `-`, `MIXED` and the other words as
